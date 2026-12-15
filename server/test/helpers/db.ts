@@ -14,26 +14,32 @@ export async function createTestDb(): Promise<{ pool: Pool; url: string; drop: (
   if (!isLocalDatabaseUrl(admin)) throw new Error("TEST_DATABASE_URL은 이 PC의 PostgreSQL만 쓸 수 있어요.");
 
   const name = `pos_test_${randomBytes(6).toString("hex")}`;
-  const adminClient = new pg.Client({ connectionString: admin });
-  await adminClient.connect();
-  await adminClient.query(`CREATE DATABASE ${name}`);
-  await adminClient.end();
+  const adminQuery = async (sql: string) => {
+    const c = new pg.Client({ connectionString: admin });
+    try {
+      await c.connect();
+      await c.query(sql);
+    } finally {
+      await c.end().catch(() => undefined);
+    }
+  };
+  await adminQuery(`CREATE DATABASE ${name}`);
 
   const u = new URL(admin);
   u.pathname = `/${name}`;
   const url = u.toString();
   const pool = createPool(url);
-  await migrate(pool);
-
-  return {
-    pool,
-    url,
-    async drop() {
-      await pool.end();
-      const c = new pg.Client({ connectionString: admin });
-      await c.connect();
-      await c.query(`DROP DATABASE IF EXISTS ${name} WITH (FORCE)`);
-      await c.end();
-    },
+  const drop = async () => {
+    await pool.end().catch(() => undefined);
+    await adminQuery(`DROP DATABASE IF EXISTS ${name} WITH (FORCE)`);
   };
+  try {
+    await migrate(pool);
+  } catch (err) {
+    // 마이그레이션이 실패해도 임시 DB를 남기지 않는다.
+    await drop().catch(() => undefined);
+    throw err;
+  }
+
+  return { pool, url, drop };
 }

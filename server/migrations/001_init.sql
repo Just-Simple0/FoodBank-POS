@@ -110,7 +110,7 @@ CREATE INDEX provisions_lifelove ON provisions(quarter_key) WHERE lifelove;
 CREATE TABLE provision_items (
   id                 bigserial PRIMARY KEY,
   provision_id       bigint NOT NULL REFERENCES provisions(id) ON DELETE CASCADE,
-  product_id         bigint REFERENCES products(id),       -- 상품이 지워졌으면 NULL
+  product_id         bigint REFERENCES products(id) ON DELETE SET NULL,  -- 상품이 지워졌으면 NULL(기록은 이름·가격으로 남음)
   legacy_product_id  text,
   name               text NOT NULL,
   category           text NOT NULL DEFAULT '',
