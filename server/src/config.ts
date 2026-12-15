@@ -1,3 +1,4 @@
+import { parse as parseConnectionString } from "pg-connection-string";
 import { isLoopback, isTailnetIp } from "./net.js";
 
 export type IdentityMode = "serve" | "direct";
@@ -11,27 +12,28 @@ export interface Config {
   /** tailscale CLI 경로. Windows 기본 설치는 PATH에 tailscale.exe가 들어간다. */
   tailscaleBin: string;
   maxDevicesPerUser: number;
+  /** Host 검사에서 추가로 허용할 이름. 예: 서버 PC의 MagicDNS 전체 이름. */
+  publicHosts: string[];
 }
 
 export class ConfigError extends Error {}
 
-/** DATABASE_URL이 이 PC(localhost/소켓)를 가리키는지 확인. */
+/**
+ * DATABASE_URL이 이 PC의 PostgreSQL을 가리키는지 확인.
+ * pg가 쓰는 것과 같은 해석기로 읽는다(쿼리의 ?host=가 주소의 호스트보다 우선하는 것까지 같게).
+ * 호스트를 비우면 pg가 PGHOST 환경 변수를 따르므로 받지 않는다.
+ */
 export function isLocalDatabaseUrl(url: string): boolean {
-  let u: URL;
+  let parsed: ReturnType<typeof parseConnectionString>;
   try {
-    u = new URL(url);
+    parsed = parseConnectionString(url);
   } catch {
     return false;
   }
-  const host = decodeURIComponent(u.hostname || u.searchParams.get("host") || "");
-  return (
-    host === "" ||
-    host === "localhost" ||
-    host === "127.0.0.1" ||
-    host === "::1" ||
-    host === "[::1]" ||
-    host.startsWith("/")
-  );
+  const extra = parsed as Record<string, unknown>;
+  if (extra.hostaddr !== undefined) return false;
+  const host = (parsed.host ?? "").trim().toLowerCase();
+  return host === "localhost" || host === "127.0.0.1" || host === "::1" || host === "[::1]" || host.startsWith("/");
 }
 
 export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
@@ -71,5 +73,9 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     identityMode,
     tailscaleBin: (env.TAILSCALE_BIN ?? "tailscale").trim() || "tailscale",
     maxDevicesPerUser,
+    publicHosts: (env.PUBLIC_HOST ?? "")
+      .split(",")
+      .map((h) => h.trim())
+      .filter(Boolean),
   };
 }

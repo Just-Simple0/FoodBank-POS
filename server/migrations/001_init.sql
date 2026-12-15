@@ -27,11 +27,13 @@ CREATE TABLE devices (
   first_seen   timestamptz NOT NULL DEFAULT now(),
   last_seen    timestamptz NOT NULL DEFAULT now(),
   revoked_by   bigint REFERENCES users(id),
-  revoked_at   timestamptz
+  revoked_at   timestamptz,
+  blocked      boolean NOT NULL DEFAULT false        -- 관리직이 해제한 기기: 다시 허용하기 전까지 자동 등록하지 않음
 );
 -- 해제되지 않은 기기 행은 노드마다 하나.
 CREATE UNIQUE INDEX devices_live_node ON devices(node_id) WHERE status <> 'revoked';
 CREATE INDEX devices_user ON devices(user_id, status);
+CREATE INDEX devices_blocked_node ON devices(node_id) WHERE blocked;
 -- 사용자당 active 3대 제한은 등록 트랜잭션에서 users 행을 SELECT ... FOR UPDATE로 잠근 뒤 개수 검사로 강제.
 
 CREATE TABLE login_events (               -- 예전 앱의 로그인 이력

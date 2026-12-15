@@ -25,6 +25,7 @@ export interface DeviceRow {
   last_seen: Date;
   revoked_by: number | null;
   revoked_at: Date | null;
+  blocked: boolean;
 }
 
 /**
@@ -34,16 +35,18 @@ export interface DeviceRow {
  * - disabled: 사용 중지된 계정
  * - device_limit: 등록 기기가 이미 최대(기존 기기를 해제해야 함)
  * - device_conflict: 이 기기가 다른 계정에 등록돼 있음(관리직이 해제해야 함)
+ * - device_blocked: 관리직이 해제한 기기(관리직이 다시 허용해야 함)
  */
 export type AccessState =
   | { state: "ok"; user: UserRow; device: DeviceRow }
   | { state: "pending_user"; user: UserRow }
   | { state: "disabled"; user: UserRow }
   | { state: "device_limit"; user: UserRow; activeDevices: number }
-  | { state: "device_conflict"; user: UserRow };
+  | { state: "device_conflict"; user: UserRow }
+  | { state: "device_blocked"; user: UserRow };
 
 const USER_COLS = "id, tailscale_login, display_name, role, status";
-const DEVICE_COLS = "id, user_id, node_id, node_name, os, status, first_seen, last_seen, revoked_by, revoked_at";
+const DEVICE_COLS = "id, user_id, node_id, node_name, os, status, first_seen, last_seen, revoked_by, revoked_at, blocked";
 /** last_seen은 이 간격보다 자주 고치지 않는다(매 요청마다 쓰기 방지). */
 const TOUCH_INTERVAL = "1 minute";
 
@@ -98,6 +101,12 @@ async function liveDeviceForNode(c: Client, nodeId: string): Promise<DeviceRow |
   return rows[0];
 }
 
+/** 관리직이 해제해 막아 둔 노드인지. 다시 허용하기 전까지 자동 등록하지 않는다. */
+async function isBlockedNode(c: Queryable, nodeId: string): Promise<boolean> {
+  const { rows } = await c.query("SELECT 1 FROM devices WHERE node_id = $1 AND blocked LIMIT 1", [nodeId]);
+  return rows.length > 0;
+}
+
 async function countActive(c: Queryable, userId: number): Promise<number> {
   const { rows } = await c.query<{ n: number }>(
     "SELECT count(*) AS n FROM devices WHERE user_id = $1 AND status = 'active'",
@@ -143,6 +152,7 @@ export async function resolveAccess(pool: Pool, id: Identity, maxDevices: number
 
     const existing = await liveDeviceForNode(c, id.node.id);
     if (existing && existing.user_id !== user.id) return { state: "device_conflict", user };
+    if (!existing && (await isBlockedNode(c, id.node.id))) return { state: "device_blocked", user };
 
     if (user.status === "pending") {
       // 승인 전에는 접속한 기기를 대기 상태로만 기록한다.

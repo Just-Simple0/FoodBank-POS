@@ -52,3 +52,27 @@ export function lastForwardedFor(header: string | string[] | undefined): string 
   const last = parts.at(-1);
   return last ? normalizeIp(last) : null;
 }
+
+/**
+ * 요청의 Host가 이 앱을 부르는 이름인지. DNS 리바인딩(남의 도메인을 127.0.0.1로 돌려 브라우저로 부르는 공격)을 막는다.
+ * 허용: IP 주소, localhost, 점 없는 MagicDNS 이름, *.ts.net, 따로 정한 이름(PUBLIC_HOST).
+ */
+export function isAllowedHost(rawHost: string | undefined, extra: readonly string[] = []): boolean {
+  if (!rawHost) return false;
+  let host = rawHost.trim().toLowerCase();
+  if (host.startsWith("[")) {
+    const end = host.indexOf("]");
+    if (end < 0) return false;
+    host = host.slice(1, end);
+  } else {
+    const colon = host.lastIndexOf(":");
+    if (colon >= 0 && host.indexOf(":") === colon) host = host.slice(0, colon);
+  }
+  if (host.endsWith(".")) host = host.slice(0, -1);
+  if (!host) return false;
+  if (net.isIP(host)) return true;
+  if (host === "localhost") return true;
+  if (/^[a-z0-9-]+$/.test(host)) return true;
+  if (host.endsWith(".ts.net")) return true;
+  return extra.some((h) => h.trim().toLowerCase().replace(/\.$/, "") === host);
+}

@@ -20,6 +20,10 @@ declare module "express-serve-static-core" {
 
 export const LOGIN_HEADER = "tailscale-user-login";
 
+export function normalizeLogin(login: string): string {
+  return login.trim().toLowerCase();
+}
+
 export interface IdentityOptions {
   mode: IdentityMode;
   whois: WhoIs;
@@ -65,12 +69,13 @@ export function identityMiddleware(opts: IdentityOptions): RequestHandler {
       if (who.tags.length > 0) {
         throw new HttpError(403, "TAGGED_DEVICE", "태그가 붙은 기기에서는 쓸 수 없어요. 개인 계정으로 로그인한 기기에서 접속하세요.");
       }
-      if (opts.mode === "serve" && who.login.toLowerCase() !== headerLogin.toLowerCase()) {
+      if (opts.mode === "serve" && normalizeLogin(who.login) !== normalizeLogin(headerLogin)) {
         throw new HttpError(403, "IDENTITY_MISMATCH", "로그인 계정과 기기 주인이 달라요.");
       }
 
       req.identity = {
-        login: who.login,
+        // Tailscale 로그인 이름은 대소문자를 가리지 않는다. 저장·비교는 소문자로 한다.
+        login: normalizeLogin(who.login),
         displayName: who.displayName,
         ip,
         node: { id: who.nodeId, name: who.nodeName, os: who.os },

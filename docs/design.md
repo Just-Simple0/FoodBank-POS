@@ -36,29 +36,38 @@ Serve가 접속 IP를 앱에 넘겨주는지는 공식 문서에 없다. 서버 
 - serve 방식에서 `X-Forwarded-For` 앞쪽 항목은 클라이언트가 넣을 수 있으므로 쓰지 않는다. 마지막 항목도 whois 계정이 헤더 계정과 같아야 통과하므로, 다른 사람 기기 주소를 넣어도 막힌다.
 - serve 방식에서 127.0.0.1이 아닌 곳에서 온 요청은 거절한다.
 
+### 브라우저를 통한 공격 막기
+신원이 쿠키가 아니라 기기에서 오므로, 직원 브라우저에서 열린 다른 사이트가 요청을 보내도 신원이 붙는다. 그래서:
+- 읽기(GET) 외의 요청은 JSON 본문(`Content-Type: application/json`)만 받는다. 본문이 없는 요청도 `{}`를 보낸다(415 `JSON_ONLY`). 폼 전송은 JSON을 보낼 수 없고, 다른 사이트의 JSON 요청은 CORS 사전 요청에서 막힌다.
+- 브라우저가 `Sec-Fetch-Site`를 보내면 같은 출처(`same-origin`)만 받는다(403 `CROSS_SITE`).
+- `Host`는 IP, `localhost`, 점 없는 MagicDNS 이름, `*.ts.net`, `PUBLIC_HOST`만 받는다(421 `BAD_HOST`). 남의 도메인을 127.0.0.1로 돌리는 DNS 리바인딩을 막는다.
+- 서버 PC에서 도는 다른 프로그램은 serve 방식의 헤더를 흉내 낼 수 있다. 서버 PC는 관리직만 쓰는 믿는 PC로 둔다.
+
 ### 계정·기기 흐름
 1. 처음 보는 계정이 접속 → `users.status = pending`, 접속 기기는 `devices.status = pending`으로 기록, 관리직 알림(`pending_user`). 화면은 "승인 대기".
 2. 관리직이 승인하며 역할(`staff` 사무직 / `manager` 관리직)을 정함 → 계정 `active`, 대기 기기는 최대 대수까지 `active`, 알림은 확인 처리.
 3. 승인된 계정의 새 기기 → 등록 기기가 3대 미만이면 자동 등록.
 4. 이미 3대면 차단(`device_limit`). 기존 기기를 해제해야 한다.
-- 본인 해제: 사무직도 자기 기기를 해제할 수 있고, 관리직에게 알림(`device_self_revoked`)이 간다. 지금 쓰는 기기는 해제할 수 없다.
-- 다른 사람 기기 해제, 역할 변경, 사용 중지/재개는 관리직만. 마지막 관리직은 내리거나 중지할 수 없다.
+- 본인 해제: 사무직도 자기 기기를 해제할 수 있고, 관리직에게 알림(`device_self_revoked`)이 간다. 지금 쓰는 기기는 해제할 수 없다. 본인이 해제한 기기는 다시 쓰면 자리가 있을 때 다시 등록된다.
+- 관리직 해제: 잃어버린 기기를 막는 용도. 그 기기는 관리직이 다시 허용하기 전까지 자동 등록되지 않는다(`device_blocked`, `devices.blocked`).
+- 다른 사람 기기 해제·다시 허용, 역할 변경, 사용 중지/재개는 관리직만. 마지막 관리직은 내리거나 중지할 수 없다. 계정 변경은 사용 중인 관리직 행을 id 순서로 먼저 잠가, 두 관리직이 동시에 서로를 내려도 한 명은 남는다.
 - 해제·중지는 행을 지우지 않고 상태만 바꾼다. 모든 변경은 `audit_logs`에 남긴다.
-- 첫 관리직은 서버 PC에서 `pos create-manager --login <계정>`으로 만든다.
+- 첫 관리직은 서버 PC에서 `pos create-manager --login <계정>`으로 만든다. 로그인 이름은 대소문자를 가리지 않고 소문자로 저장·비교한다.
 - 3대 제한은 계정 행을 잠근 트랜잭션 안에서 센다. 노드 하나에는 해제되지 않은 기기 행이 하나만 있을 수 있다(부분 유니크 인덱스).
 
 ### API (1단계)
 | 주소 | 누가 | 하는 일 |
 |---|---|---|
 | `GET /api/health` | 누구나 | 상태 확인(정보 없음) |
-| `GET /api/me` | 신원 확인된 모두 | 내 상태(`ok`/`pending_user`/`disabled`/`device_limit`/`device_conflict`), 역할, 지금 기기 |
+| `GET /api/me` | 신원 확인된 모두 | 내 상태(`ok`/`pending_user`/`disabled`/`device_limit`/`device_conflict`/`device_blocked`), 역할, 지금 기기 |
 | `GET /api/me/devices` | 승인+등록 | 내 기기 목록 |
 | `POST /api/me/devices/:id/revoke` | 승인+등록 | 내 다른 기기 해제(관리직 알림) |
 | `GET /api/admin/users?status=` | 관리직 | 계정 목록 |
 | `POST /api/admin/users/:id/approve` `{role}` | 관리직 | 첫 접속 승인 |
 | `PATCH /api/admin/users/:id` `{role?, status?}` | 관리직 | 역할 변경, 사용 중지/재개 |
 | `GET /api/admin/users/:id/devices` | 관리직 | 그 계정의 기기 |
-| `POST /api/admin/devices/:id/revoke` | 관리직 | 기기 해제 |
+| `POST /api/admin/devices/:id/revoke` | 관리직 | 기기 해제(다시 허용할 때까지 막음) |
+| `POST /api/admin/devices/:id/unblock` | 관리직 | 막아 둔 기기 다시 허용 |
 | `GET /api/admin/notifications?open=1` | 관리직 | 알림 |
 | `POST /api/admin/notifications/:id/resolve` | 관리직 | 알림 확인 처리 |
 

@@ -21,6 +21,7 @@ const BLOCKED: Record<Exclude<AccessState["state"], "ok">, [number, string]> = {
   disabled: [403, "사용이 중지된 계정이에요. 관리직에게 문의하세요."],
   device_limit: [403, "등록할 수 있는 기기 수를 넘었어요. 쓰지 않는 기기를 해제하거나 관리직에게 요청하세요."],
   device_conflict: [403, "이 기기는 다른 계정에 등록돼 있어요. 관리직에게 해제를 요청하세요."],
+  device_blocked: [403, "관리직이 해제한 기기예요. 다시 쓰려면 관리직에게 허용을 요청하세요."],
 };
 
 /** 승인된 계정 + 등록된 기기만 통과. */

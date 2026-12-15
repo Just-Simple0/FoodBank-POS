@@ -276,11 +276,36 @@ describe("기기 3대 제한", () => {
     const me = await as(s.ip, s.login).get("/api/me");
     const r = await as(s.mgr.ip, s.mgr.login).post(`/api/admin/devices/${me.body.device.id}/revoke`);
     assert.equal(r.status, 200);
-    // 해제된 기기로 다시 오면 빈자리가 있으니 새로 등록된다
+    assert.equal(r.body.device.blocked, true);
+    // 관리직이 해제한 기기는 자리가 있어도 다시 등록되지 않는다(잃어버린 기기 막기)
+    const blocked = await as(s.ip, s.login).get("/api/me");
+    assert.equal(blocked.body.state, "device_blocked");
+    const denied = await as(s.ip, s.login).get("/api/me/devices");
+    assert.equal(denied.status, 403);
+    assert.equal(denied.body.error, "DEVICE_BLOCKED");
+    assert.equal(await count("SELECT count(*) AS n FROM audit_logs WHERE type = 'device_revoked'"), 1);
+
+    // 다시 허용하면 다음 접속에 새로 등록된다. 해제 기록은 남는다.
+    const un = await as(s.mgr.ip, s.mgr.login).post(`/api/admin/devices/${me.body.device.id}/unblock`);
+    assert.equal(un.status, 200);
+    assert.equal(un.body.device.status, "revoked");
     const again = await as(s.ip, s.login).get("/api/me");
     assert.equal(again.body.state, "ok");
     assert.notEqual(again.body.device.id, me.body.device.id);
-    assert.equal(await count("SELECT count(*) AS n FROM audit_logs WHERE type = 'device_revoked'"), 1);
+    assert.equal(await count("SELECT count(*) AS n FROM devices WHERE id = $1 AND status = 'revoked'", [me.body.device.id]), 1);
+    const twice = await as(s.mgr.ip, s.mgr.login).post(`/api/admin/devices/${me.body.device.id}/unblock`);
+    assert.equal(twice.status, 404);
+  });
+
+  it("본인이 해제한 기기는 막히지 않는다(자리가 있으면 다시 등록)", async () => {
+    const s = await approvedStaff();
+    const second = net.addDevice(s.login);
+    const me2 = await as(second, s.login).get("/api/me");
+    const r = await as(s.ip, s.login).post(`/api/me/devices/${me2.body.device.id}/revoke`);
+    assert.equal(r.status, 200);
+    assert.equal(r.body.device.blocked, false);
+    const again = await as(second, s.login).get("/api/me");
+    assert.equal(again.body.state, "ok");
   });
 });
 
@@ -328,5 +353,74 @@ describe("계정 관리", () => {
     const mgr = await makeManager();
     const r = await as(mgr.ip, mgr.login).get("/api/nope");
     assert.equal(r.status, 404);
+  });
+});
+
+describe("요청 막기", () => {
+  it("다른 이름(Host)으로 들어온 요청은 421", async () => {
+    const ip = net.addDevice("a@example.com");
+    const r = await as(ip, "a@example.com").get("/api/me").set("Host", "attacker.example");
+    assert.equal(r.status, 421);
+    assert.equal(r.body.error, "BAD_HOST");
+  });
+
+  it("JSON이 아닌 POST(폼 전송)는 415", async () => {
+    const mgr = await makeManager();
+    const r = await request(app)
+      .post("/api/admin/notifications/1/resolve")
+      .set("X-Forwarded-For", mgr.ip)
+      .set("Tailscale-User-Login", mgr.login)
+      .type("form")
+      .send("a=1");
+    assert.equal(r.status, 415);
+    assert.equal(r.body.error, "JSON_ONLY");
+    const empty = await request(app)
+      .post("/api/admin/notifications/1/resolve")
+      .set("X-Forwarded-For", mgr.ip)
+      .set("Tailscale-User-Login", mgr.login);
+    assert.equal(empty.status, 415);
+  });
+
+  it("다른 사이트에서 보낸 요청은 403", async () => {
+    const mgr = await makeManager();
+    const r = await as(mgr.ip, mgr.login).get("/api/me").set("Sec-Fetch-Site", "cross-site");
+    assert.equal(r.status, 403);
+    assert.equal(r.body.error, "CROSS_SITE");
+    const same = await as(mgr.ip, mgr.login).get("/api/me").set("Sec-Fetch-Site", "same-origin");
+    assert.equal(same.status, 200);
+  });
+
+  it("너무 큰 본문은 413", async () => {
+    const mgr = await makeManager();
+    const r = await as(mgr.ip, mgr.login).post("/api/admin/users/1/approve", { role: "x".repeat(1_100_000) });
+    assert.equal(r.status, 413);
+    assert.equal(r.body.error, "BODY_TOO_LARGE");
+  });
+
+  it("로그인 이름 대소문자가 달라도 같은 계정", async () => {
+    await pool.query(
+      "INSERT INTO users(tailscale_login, display_name, role, status, approved_at) VALUES ('mixed@example.com', 'M', 'manager', 'active', now())",
+    );
+    const ip = net.addDevice("Mixed@Example.com");
+    const r = await as(ip, "MIXED@example.com").get("/api/me");
+    assert.equal(r.status, 200);
+    assert.equal(r.body.state, "ok");
+    assert.equal(r.body.user.login, "mixed@example.com");
+  });
+
+  it("두 관리직이 동시에 서로를 내려도 한 명은 남고 서버 오류가 없다", async () => {
+    const a = await makeManager("m1@example.com");
+    const b = await makeManager("m2@example.com");
+    for (let i = 0; i < 5; i++) {
+      const [ra, rb] = await Promise.all([
+        as(a.ip, a.login).patch(`/api/admin/users/${b.id}`, { role: "staff" }),
+        as(b.ip, b.login).patch(`/api/admin/users/${a.id}`, { role: "staff" }),
+      ]);
+      const statuses = [ra.status, rb.status].sort();
+      assert.ok(!statuses.includes(500), JSON.stringify([ra.body, rb.body]));
+      assert.equal(await count("SELECT count(*) AS n FROM users WHERE role = 'manager' AND status = 'active'"), 1);
+      // 되돌려 다시 시도
+      await pool.query("UPDATE users SET role = 'manager' WHERE id IN ($1, $2)", [a.id, b.id]);
+    }
   });
 });

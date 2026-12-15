@@ -36,15 +36,15 @@ async function lockUser(c: Client, id: number): Promise<UserRow> {
   return rows[0];
 }
 
-/** 관리직이 하나도 남지 않게 되는 변경을 막는다. */
-async function assertManagerRemains(c: Client, changingUserId: number): Promise<void> {
-  // 관리직 행을 모두 잠가 두 관리직이 동시에 서로를 내리는 경우도 막는다.
+/**
+ * 사용 중인 관리직 행을 id 순서로 모두 잠근다.
+ * 계정 변경은 항상 이것부터 해서, 두 관리직이 동시에 서로를 내려도 잠금 순서가 엇갈리지 않게 한다.
+ */
+async function lockActiveManagers(c: Client): Promise<number[]> {
   const { rows } = await c.query<{ id: number }>(
     "SELECT id FROM users WHERE role = 'manager' AND status = 'active' ORDER BY id FOR UPDATE",
   );
-  if (rows.filter((r) => r.id !== changingUserId).length === 0) {
-    throw new HttpError(409, "LAST_MANAGER", "관리직이 최소 한 명은 있어야 해요.");
-  }
+  return rows.map((r) => r.id);
 }
 
 export function adminRouter(pool: Pool, deps: AccessDeps): Router {
@@ -105,12 +105,15 @@ export function adminRouter(pool: Pool, deps: AccessDeps): Router {
     const body = patchBody.parse(req.body);
     const actor = req.access!.user;
     const result = await withTx(pool, async (c) => {
+      const managers = await lockActiveManagers(c);
       const u = await lockUser(c, id);
       if (u.status === "pending") throw new HttpError(409, "PENDING_USER", "승인 대기 계정은 먼저 승인하세요.");
       const nextRole = body.role ?? u.role;
       const nextStatus = body.status ?? u.status;
       const losesManager = u.role === "manager" && u.status === "active" && (nextRole !== "manager" || nextStatus !== "active");
-      if (losesManager) await assertManagerRemains(c, id);
+      if (losesManager && managers.every((m) => m === id)) {
+        throw new HttpError(409, "LAST_MANAGER", "관리직이 최소 한 명은 있어야 해요.");
+      }
       const { rows } = await c.query<UserRow>(
         `UPDATE users SET role = $2, status = $3 WHERE id = $1 RETURNING ${USER_COLS}`,
         [id, nextRole, nextStatus],
@@ -134,20 +137,38 @@ export function adminRouter(pool: Pool, deps: AccessDeps): Router {
     res.json({ devices: rows.map((d) => deviceView(d, req.access!.device.id)) });
   });
 
-  // 다른 사람 기기 해제는 관리직만. 행은 지우지 않고 revoked로 남긴다.
+  // 관리직의 기기 해제. 행은 지우지 않고 revoked로 남기며, 그 기기는 다시 허용하기 전까지 자동 등록되지 않는다
+  // (잃어버린 기기를 막는 용도). 본인이 해제한 기기와 다른 점.
   r.post("/devices/:id/revoke", async (req, res) => {
     const { id } = idParam.parse(req.params);
     const actor = req.access!;
     if (id === actor.device.id) throw new HttpError(409, "CURRENT_DEVICE", "지금 쓰는 기기는 해제할 수 없어요.");
     const device = await withTx(pool, async (c) => {
       const { rows } = await c.query<DeviceRow>(
-        `UPDATE devices SET status = 'revoked', revoked_by = $2, revoked_at = now()
+        `UPDATE devices SET status = 'revoked', revoked_by = $2, revoked_at = now(), blocked = true
           WHERE id = $1 AND status <> 'revoked' RETURNING ${DEVICE_COLS}`,
         [id, actor.user.id],
       );
       const d = rows[0];
       if (!d) throw new HttpError(404, "DEVICE_NOT_FOUND", "해제할 기기가 없어요.");
       await audit(c, "device_revoked", actor.user.tailscale_login, { user_id: d.user_id, device_id: d.id, by: "manager" });
+      return d;
+    });
+    res.json({ device: deviceView(device) });
+  });
+
+  // 관리직이 막아 둔 기기를 다시 허용한다. 해제 기록은 그대로 두고, 다음 접속 때 자리가 있으면 새로 등록된다.
+  r.post("/devices/:id/unblock", async (req, res) => {
+    const { id } = idParam.parse(req.params);
+    const actor = req.access!;
+    const device = await withTx(pool, async (c) => {
+      const { rows } = await c.query<DeviceRow>(
+        `UPDATE devices SET blocked = false WHERE id = $1 AND blocked RETURNING ${DEVICE_COLS}`,
+        [id],
+      );
+      const d = rows[0];
+      if (!d) throw new HttpError(404, "DEVICE_NOT_FOUND", "막아 둔 기기가 아니에요.");
+      await audit(c, "device_unblocked", actor.user.tailscale_login, { user_id: d.user_id, device_id: d.id });
       return d;
     });
     res.json({ device: deviceView(device) });

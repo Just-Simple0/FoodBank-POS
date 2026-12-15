@@ -78,6 +78,7 @@ const server = http.createServer(async (req, res) => {
   lines.push(`소켓 주소(앱이 보는 상대): ${remote}`);
   lines.push(`X-Forwarded-For: ${xff ?? "(없음)"}`);
   lines.push(`X-Forwarded-Proto: ${req.headers["x-forwarded-proto"] ?? "(없음)"}`);
+  lines.push(`Host: ${req.headers.host ?? "(없음)"} (앱은 IP, localhost, *.ts.net, PUBLIC_HOST만 받음)`);
   lines.push(`Tailscale-User-Login 헤더: ${login ? "있음" : "없음"}`);
 
   let verdict;

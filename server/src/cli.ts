@@ -6,8 +6,9 @@ import { audit } from "./access.js";
 import { createApp } from "./app.js";
 import { ConfigError, loadConfig } from "./config.js";
 import { createPool, withTx } from "./db.js";
+import { normalizeLogin } from "./identity.js";
 import { migrate, pendingMigrations } from "./migrate.js";
-import { cliWhoIs } from "./tailscale/whois.js";
+import { cliWhoIs, WhoIsUnavailableError } from "./tailscale/whois.js";
 
 const HELP = `pos <명령>
 
@@ -31,18 +32,21 @@ async function main(argv: string[]): Promise<number> {
   // 설정 파일: POS_ENV_FILE, 없으면 현재 폴더의 .env. 이미 정해진 환경 변수가 우선한다.
   const envFile = process.env.POS_ENV_FILE ?? path.resolve(".env");
   if (fs.existsSync(envFile)) process.loadEnvFile(envFile);
-  const config = loadConfig();
 
+  // whois는 DB 없이 Tailscale만 확인한다(처음 설치할 때 .env 없이도 쓰도록).
   if (cmd === "whois") {
     const ip = rest[0];
     if (!ip) {
       console.error("사용법: pos whois <tailnet IP>");
       return 2;
     }
-    const r = await cliWhoIs(config.tailscaleBin).lookup(ip);
+    const bin = (process.env.TAILSCALE_BIN ?? "tailscale").trim() || "tailscale";
+    const r = await cliWhoIs(bin).lookup(ip);
     console.log(r ? JSON.stringify(r, null, 2) : "tailnet에서 찾지 못했어요.");
     return r ? 0 : 1;
   }
+
+  const config = loadConfig();
 
   const pool = createPool(config.databaseUrl);
   try {
@@ -54,7 +58,7 @@ async function main(argv: string[]): Promise<number> {
 
     if (cmd === "create-manager") {
       const { values } = parseArgs({ args: rest, options: { login: { type: "string" }, name: { type: "string" } } });
-      const login = values.login?.trim();
+      const login = values.login ? normalizeLogin(values.login) : "";
       if (!login) {
         console.error("사용법: pos create-manager --login <Tailscale 로그인 계정> [--name <이름>]");
         return 2;
@@ -93,10 +97,17 @@ async function main(argv: string[]): Promise<number> {
         whois: cliWhoIs(config.tailscaleBin),
         identityMode: config.identityMode,
         maxDevicesPerUser: config.maxDevicesPerUser,
+        publicHosts: config.publicHosts,
       });
-      const server = app.listen(config.port, config.host, () => {
-        console.log(`POS API: http://${config.host}:${config.port} (신원 확인: ${config.identityMode})`);
+      // 포트가 이미 쓰이는 등 시작에 실패하면 성공 메시지 없이 오류로 끝낸다(서비스 관리자가 알아채도록).
+      const server = await new Promise<ReturnType<typeof app.listen>>((resolve, reject) => {
+        const s = app.listen(config.port, config.host, (err?: Error) => (err ? reject(err) : resolve(s)));
+      }).catch((err: NodeJS.ErrnoException) => {
+        console.error(`API를 시작하지 못했어요(${config.host}:${config.port}): ${err.code ?? err.message}`);
+        return null;
       });
+      if (!server) return 1;
+      console.log(`POS API: http://${config.host}:${config.port} (신원 확인: ${config.identityMode})`);
       await new Promise<void>((resolve) => {
         const stop = () => server.close(() => resolve());
         process.once("SIGINT", stop);
@@ -115,7 +126,9 @@ async function main(argv: string[]): Promise<number> {
 main(process.argv.slice(2)).then(
   (code) => process.exit(code),
   (err) => {
-    console.error(err instanceof ConfigError ? `설정 오류: ${err.message}` : err);
+    if (err instanceof ConfigError) console.error(`설정 오류: ${err.message}`);
+    else if (err instanceof WhoIsUnavailableError) console.error(err.message);
+    else console.error(err);
     process.exit(1);
   },
 );

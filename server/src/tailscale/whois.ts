@@ -55,6 +55,11 @@ interface CacheEntry {
   value: WhoIsResult | null;
 }
 
+/** whois가 '그런 주소 없음'으로 끝났는지. */
+export function isNoMatch(stderr: string): boolean {
+  return /no match|404 not found|peer not found/i.test(stderr);
+}
+
 /**
  * tailscale CLI로 조회하는 WhoIs. 같은 주소는 ttlMs 동안 다시 묻지 않는다.
  * Windows에서는 tailscale.exe가 LocalAPI(named pipe)를 대신 불러 준다.
@@ -74,12 +79,13 @@ export function cliWhoIs(bin: string, opts: { ttlMs?: number; timeoutMs?: number
             reject(new WhoIsUnavailableError(`tailscale 실행 파일을 찾지 못했어요(${bin}). TAILSCALE_BIN을 확인하세요.`));
             return;
           }
-          // tailnet에 없는 주소면 whois가 0이 아닌 코드로 끝난다.
-          if (/no match|not found|unknown/i.test(String(stderr)) || typeof err.code === "number") {
+          // tailnet에 없는 주소면 LocalAPI가 404 "no match for IP:port"를 돌려주고 whois가 0이 아닌 코드로 끝난다.
+          // 그 밖의 실패(tailscaled가 꺼짐 등)는 '모르는 기기'가 아니라 서버 쪽 문제로 알린다.
+          if (isNoMatch(String(stderr))) {
             resolve(null);
             return;
           }
-          reject(new WhoIsUnavailableError(`tailscale whois 실패: ${err.message}`));
+          reject(new WhoIsUnavailableError(`tailscale whois 실패: ${String(stderr).trim() || err.message}`));
           return;
         }
         try {

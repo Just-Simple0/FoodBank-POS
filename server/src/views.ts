@@ -9,6 +9,7 @@ export function deviceView(d: DeviceRow, currentId?: number) {
     firstSeen: d.first_seen,
     lastSeen: d.last_seen,
     revokedAt: d.revoked_at,
+    blocked: d.blocked,
     current: currentId === undefined ? undefined : d.id === currentId,
   };
 }
