@@ -1,0 +1,57 @@
+# FoodBank POS
+
+푸드마켓(푸드뱅크)에서 물품 제공·고객·통계를 관리하는 로컬 POS 웹앱입니다.
+
+- 사무실 PC 한 대(Windows)가 서버입니다. 데이터는 그 PC의 PostgreSQL에만 저장됩니다.
+- 직원은 [Tailscale](https://tailscale.com)로 서버에 접속해 브라우저로 씁니다. 별도 비밀번호 없이 Tailscale 계정으로 확인합니다.
+- 계정은 첫 접속 때 관리직이 승인하고, 승인된 계정은 기기를 3대까지 자동 등록합니다.
+
+설계는 [`docs/design.md`](docs/design.md), 작업 규칙은 [`AGENTS.md`](AGENTS.md)에 있습니다.
+
+## 진행 상황
+
+1단계(지금): DB 스키마, API 서버, Tailscale 신원·기기 확인. 화면(React)은 다음 단계부터입니다.
+
+## 개발
+
+Node.js 20.12 이상과 PostgreSQL 16이 필요합니다.
+
+```powershell
+npm install
+copy .env.example .env      # 값 채우기
+npm run pos -- migrate
+npm run pos -- create-manager --login 관리직계정@example.com --name 이름
+npm run pos -- start
+```
+
+테스트는 로컬 PostgreSQL에 임시 DB를 만들어 돌립니다.
+
+```powershell
+$env:TEST_DATABASE_URL = "postgres://postgres:암호@127.0.0.1:5432/postgres"
+npm test
+```
+
+## Tailscale Serve 시험
+
+서버 PC에서 Serve가 접속한 기기의 주소를 앱에 넘겨주는지 확인합니다. 결과에 따라 `.env`의 `IDENTITY_MODE`를 정합니다.
+
+```powershell
+node tools/serve-check.mjs          # 창 1
+tailscale serve 3999                # 창 2, 나온 https 주소를 다른 기기 브라우저에서 열기
+```
+
+## `pos` 명령
+
+| 명령 | 하는 일 |
+|---|---|
+| `pos start` | API 서버 시작(DB 변경이 남아 있으면 시작하지 않음) |
+| `pos migrate` | DB 구조 변경 적용 |
+| `pos create-manager --login <계정>` | 첫 관리직 계정 만들기 |
+| `pos whois <tailnet IP>` | 그 주소의 기기·계정 확인 |
+
+설치(Scoop, 이후 `.exe`), 서비스 등록, 백업, `pos update`는 다음 단계에서 붙습니다(`docs/design.md` 6장).
+
+## 데이터 원칙
+
+- 앱은 스스로 데이터를 지우지 않습니다. 지울 때가 된 것은 관리직에게 알리고, 관리직이 확인하고 실행합니다.
+- 저장소에는 실제 데이터·비밀값을 넣지 않습니다. 테스트는 가짜 데이터만 씁니다.

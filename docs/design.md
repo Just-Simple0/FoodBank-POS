@@ -1,0 +1,126 @@
+# 설계
+
+예전 클라우드(Firebase) 기반 POS를 사무실 PC 한 대에서 도는 로컬 웹앱으로 옮긴다. 이 문서는 새 앱의 결정 사항을 모은 것이다.
+
+## 1. 구조
+
+```
+직원 PC (Windows, Tailscale 로그인)
+  └─ 브라우저 ──tailnet(HTTPS)──▶ 서버 PC: tailscale serve
+                                        └▶ 127.0.0.1:3000  Node API (+ 화면 정적 파일)
+                                              └▶ 127.0.0.1:5432  PostgreSQL
+```
+
+- 서버 PC: 사무실에 늘 켜 둔 Windows PC. PostgreSQL·API·Tailscale을 Windows 서비스로 등록해 부팅 때 자동 실행.
+- API와 DB는 127.0.0.1에서만 듣는다. 밖에서는 `tailscale serve`로만 들어온다.
+- 화면(React) 빌드 결과는 API 서버가 같은 주소에서 내보낸다(CORS 불필요).
+- 직원 접속: 서버 운영자의 tailnet에서 서버 기기를 각 직원의 Tailscale 계정에 공유한다. 공유받은 사람은 그 기기 하나에만 닿는다.
+
+## 2. 로그인과 기기
+
+### 신원
+- 별도 비밀번호·OAuth·세션 없음. 요청마다 Tailscale로 사람과 기기를 확인한다.
+- 접속한 기기의 tailnet IP를 `tailscale whois --json <ip>`로 조회해 기기(노드 StableID)와 계정(LoginName)을 얻는다. Windows에서는 `tailscale.exe`가 LocalAPI를 불러 준다. 결과는 30초 캐시.
+- 태그가 붙은 기기는 받지 않는다(태그 기기는 사람 계정이 없음).
+
+### 두 가지 방식 (`IDENTITY_MODE`)
+Serve가 접속 IP를 앱에 넘겨주는지는 공식 문서에 없다. 서버 PC에서 `tools/serve-check.mjs`로 확인하고 고른다.
+
+| | serve (기본) | direct (대안) |
+|---|---|---|
+| 앱이 듣는 곳 | 127.0.0.1 | 서버 PC의 tailnet IP |
+| 기기 IP | Serve가 붙인 `X-Forwarded-For`의 **마지막** 항목 | 소켓 상대 주소 |
+| 계정 | whois 계정 = `Tailscale-User-Login` 헤더여야 통과 | whois 계정 |
+| HTTPS | Serve가 처리 | 따로 필요(`tailscale cert`) |
+
+- serve 방식에서 `X-Forwarded-For` 앞쪽 항목은 클라이언트가 넣을 수 있으므로 쓰지 않는다. 마지막 항목도 whois 계정이 헤더 계정과 같아야 통과하므로, 다른 사람 기기 주소를 넣어도 막힌다.
+- serve 방식에서 127.0.0.1이 아닌 곳에서 온 요청은 거절한다.
+
+### 계정·기기 흐름
+1. 처음 보는 계정이 접속 → `users.status = pending`, 접속 기기는 `devices.status = pending`으로 기록, 관리직 알림(`pending_user`). 화면은 "승인 대기".
+2. 관리직이 승인하며 역할(`staff` 사무직 / `manager` 관리직)을 정함 → 계정 `active`, 대기 기기는 최대 대수까지 `active`, 알림은 확인 처리.
+3. 승인된 계정의 새 기기 → 등록 기기가 3대 미만이면 자동 등록.
+4. 이미 3대면 차단(`device_limit`). 기존 기기를 해제해야 한다.
+- 본인 해제: 사무직도 자기 기기를 해제할 수 있고, 관리직에게 알림(`device_self_revoked`)이 간다. 지금 쓰는 기기는 해제할 수 없다.
+- 다른 사람 기기 해제, 역할 변경, 사용 중지/재개는 관리직만. 마지막 관리직은 내리거나 중지할 수 없다.
+- 해제·중지는 행을 지우지 않고 상태만 바꾼다. 모든 변경은 `audit_logs`에 남긴다.
+- 첫 관리직은 서버 PC에서 `pos create-manager --login <계정>`으로 만든다.
+- 3대 제한은 계정 행을 잠근 트랜잭션 안에서 센다. 노드 하나에는 해제되지 않은 기기 행이 하나만 있을 수 있다(부분 유니크 인덱스).
+
+### API (1단계)
+| 주소 | 누가 | 하는 일 |
+|---|---|---|
+| `GET /api/health` | 누구나 | 상태 확인(정보 없음) |
+| `GET /api/me` | 신원 확인된 모두 | 내 상태(`ok`/`pending_user`/`disabled`/`device_limit`/`device_conflict`), 역할, 지금 기기 |
+| `GET /api/me/devices` | 승인+등록 | 내 기기 목록 |
+| `POST /api/me/devices/:id/revoke` | 승인+등록 | 내 다른 기기 해제(관리직 알림) |
+| `GET /api/admin/users?status=` | 관리직 | 계정 목록 |
+| `POST /api/admin/users/:id/approve` `{role}` | 관리직 | 첫 접속 승인 |
+| `PATCH /api/admin/users/:id` `{role?, status?}` | 관리직 | 역할 변경, 사용 중지/재개 |
+| `GET /api/admin/users/:id/devices` | 관리직 | 그 계정의 기기 |
+| `POST /api/admin/devices/:id/revoke` | 관리직 | 기기 해제 |
+| `GET /api/admin/notifications?open=1` | 관리직 | 알림 |
+| `POST /api/admin/notifications/:id/resolve` | 관리직 | 알림 확인 처리 |
+
+## 3. 권한과 승인
+
+- 사무직 변경 중 승인이 필요한 것: 고객 추가·수정·삭제, 고객 엑셀 일괄 업로드, 제공 기록 수정·삭제, 생명사랑 취소.
+- 승인 없이 되는 것: 물품 제공, 교환, 상품 등록·수정. 상품 삭제는 관리직만.
+- 승인 요청은 처리 후에도 상태(`pending/approved/rejected/cancelled`)로 남긴다. 승인 시 "요청 상태 + 실제 반영 + 감사 로그"를 한 트랜잭션으로.
+- 사무직은 `지원` 상태 고객만 보고, 상태·구분·분류 열은 숨긴다. 실제 차단은 API에서.
+
+## 4. 보관과 정리: 자동 삭제 없음
+
+- 앱은 스스로 지우지 않는다. 지울 때가 된 것은 관리직 알림 → 관리직이 확인하고 실행. 실행은 `audit_logs`에 건수만 남긴다.
+- 기록 보관 3년: 오늘(KST)에서 3년을 뺀 날 0시보다 앞선 제공·방문·승인·로그 기록이 대상. 관리직 화면에서 표별 건수 미리 보기 → 확인 문구 → 한 트랜잭션.
+- 오래된 비활성 고객: 중단·제외·사망이고 마지막 방문(없으면 등록)이 3년보다 앞선 고객 → 관리직이 명단에서 골라 삭제. 남은 기록의 `customer_id`는 NULL.
+- 90일 넘게 안 쓴 기기, 3년 넘은 백업 파일도 알림만.
+- 알림은 앱 안에서만 보인다(관리직 첫 화면 안내, 메뉴 배지). 메일·메신저로 보내지 않는다. 알림 내용에는 개인정보 없이 건수·기기 이름·id만.
+
+## 5. 서버 PC와 백업
+
+- 절전·최대 절전 끄기, 업데이트 재부팅은 업무 시간 밖, 디스크 암호화(BitLocker) 켜기.
+- 매일 밤 `pg_dump`를 암호화해 외장 디스크에. 실패하거나 디스크가 없으면 다음 날 관리직 알림.
+- 백업 내보내기: 관리직만, 등록된 본인 기기에서. 내보낼 때 정한 암호로 `pg_dump` 전체를 암호화한 한 파일. 암호는 저장하지 않는다. 복원은 서버 PC의 스크립트로만(앱 화면에 복원 없음). `audit_logs`에 누가·언제·크기, 다른 관리직에게 알림.
+
+## 6. 설치와 업데이트 (Windows)
+
+서버 PC와 직원 PC 모두 Windows. 직원 PC는 Tailscale만 설치하고 브라우저로 접속한다. Tailscale은 공식 설치 파일로 따로 설치한다.
+
+### 1트랙: Scoop (지금부터)
+- 공개 Scoop bucket 저장소에 `pos` 매니페스트를 둔다. 매니페스트는 이 저장소의 GitHub Release에 올린 zip(빌드된 서버 + 마이그레이션 + 화면)을 가리킨다.
+- 의존: Scoop의 `nodejs-lts`, `postgresql`. `pos`는 `bin` 심(shim)으로 PATH에 잡힌다.
+- 설정·데이터는 Scoop 폴더 밖 `%ProgramData%\FoodBankPOS\`(설정 파일 `pos.env`, 백업, 로그)에 둔다. 앱을 지우거나 다시 깔아도 남는다.
+- 서비스 등록: `pos service install`(관리자 권한 PowerShell에서 한 번). PostgreSQL은 `pg_ctl register`, 앱은 WinSW 같은 서비스 래퍼로 등록. `pos service status|uninstall`.
+- 설치 순서: `scoop bucket add ...` → `scoop install pos` → `pos setup`(DB 만들기, `pos.env` 작성, 마이그레이션, 첫 관리직 계정) → `pos service install` → `tailscale serve --bg 3000`.
+
+### `pos update`
+1. 새 버전 확인(GitHub Releases, 공개 저장소라 토큰 불필요).
+2. DB 백업(암호화 `pg_dump`, 업데이트 전용 파일).
+3. 앱 서비스 중지.
+4. 새 버전 받기: Scoop 트랙은 `scoop update pos`, `.exe` 트랙은 설치 파일을 받아 조용히 실행.
+5. `pos migrate`.
+6. 앱 서비스 시작, `/api/health` 확인.
+- 마이그레이션이나 시작이 실패하면 이전 버전으로 되돌리고(`scoop reset pos@이전버전` 등) 2번 백업으로 복원하는 방법을 안내한다. 자동으로 DB를 덮어쓰지 않는다.
+
+### 2트랙: `.exe` 설치 파일 (앱 완성 뒤)
+- GitHub Actions에서 설치 파일(Inno Setup 등)을 만들어 Releases에 올린다. 직원들이 익숙한 "다운로드 → 실행" 방식.
+- 설치 파일이 Node 런타임과 앱을 함께 넣고, PostgreSQL은 함께 넣거나 설치를 안내하고, 두 서비스 등록과 첫 관리직 계정 입력까지 마법사로 진행한다.
+- 코드 서명이 없으면 Windows SmartScreen 경고가 뜬다. 서명 인증서는 비용이 들어 따로 결정.
+- 관리직 화면 업데이트 안내: 하루 한 번 GitHub Releases를 확인해 "새 버전 있음"을 관리직에게만 보여 준다. 관리직이 누르면 서비스가 별도 업데이트 프로세스를 띄워 `pos update`와 같은 순서로 진행하고, 재시작 후 결과를 보여 준다. 자동 업데이트는 하지 않는다.
+
+## 7. 진행 순서
+
+1. DB 스키마 + API + 신원/기기 확인, `pos` CLI 뼈대, Serve 시험 도구 ← 지금
+2. 앱 틀(레이아웃, 내 정보, 권한 분기, 공통 표·모달·토스트), 승인 대기·차단 화면
+3. 물품 제공/교환
+4. 고객 관리(엑셀 업로드 포함)
+5. 상품, 분류 정책
+6. 통계, 엑셀 내보내기
+7. 관리자: 승인 큐, 감사 로그, 사용자·기기, 알림, 오래된 기록·고객 정리, 백업 내보내기
+8. 대시보드, 내 정보
+9. 설치·운영 1트랙: Scoop 매니페스트, `pos setup`, `pos service`, 매일 밤 백업, `pos update`
+10. 데이터 이전 후 병행 검증
+11. 설치 2트랙: `.exe` 설치 파일, 관리직 화면 업데이트 안내
+
+Scoop 매니페스트와 `pos service`는 실제로 서버 PC에서 써 보며 다듬어야 해서 9단계에 두었다. 앞 단계에서 서버 PC에 먼저 올려 보고 싶으면 9단계를 앞당길 수 있다.
