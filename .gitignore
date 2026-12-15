@@ -1,0 +1,37 @@
+# 의존성·빌드
+node_modules/
+dist/
+*.tsbuildinfo
+coverage/
+
+# 설정·비밀 (예시는 .env.example만 올림)
+.env
+.env.*
+!.env.example
+
+# 데이터·백업·내보내기: 실제 데이터는 저장소에 절대 넣지 않음
+*.dump
+*.dump.enc
+*.sql.gz
+*.backup
+backups/
+exports/
+export/
+*.jsonl
+*.xlsx
+*.csv
+
+# 키·인증서
+*.pem
+*.key
+*.p12
+*.pfx
+*service-account*.json
+*-firebase-adminsdk-*.json
+
+# OS·편집기
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
+*.log
