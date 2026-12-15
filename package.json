@@ -9,7 +9,8 @@
     "build": "npm run build -w server",
     "test": "npm test -w server",
     "typecheck": "npm run typecheck -w server",
-    "pos": "npm run pos -w server --"
+    "pos": "npm run pos -w server --",
+    "test:unit": "npm run test:unit -w server"
   },
   "engines": {
     "node": ">=20.12"
