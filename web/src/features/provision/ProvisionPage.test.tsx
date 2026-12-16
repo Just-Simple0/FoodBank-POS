@@ -284,10 +284,13 @@ describe("물품 제공", () => {
       await screen.findByRole("table", { name: "담은 물건" });
       vi.setSystemTime(new Date("2026-12-16T15:01:00Z"));
       await user.click(screen.getByRole("button", { name: "되돌리기" }));
+      // 임시 저장은 화면이 바뀐 뒤에 적히므로 적힐 때까지 기다린다(느린 PC에서는 늦게 적힌다).
+      await waitFor(() => {
+        const saved = JSON.parse(localStorage.getItem(draftKey(1, 1, "2026-12-16")) ?? "null");
+        expect(saved.visitors).toHaveLength(1);
+        expect(saved.visitors[0].lines).toEqual([]);
+      });
       expect(localStorage.getItem(draftKey(1, 1, "2026-12-17"))).toBeNull();
-      const saved = JSON.parse(localStorage.getItem(draftKey(1, 1, "2026-12-16")) ?? "null");
-      expect(saved.visitors).toHaveLength(1);
-      expect(saved.visitors[0].lines).toEqual([]);
     } finally {
       vi.useRealTimers();
     }
