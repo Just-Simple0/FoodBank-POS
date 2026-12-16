@@ -10,7 +10,7 @@ export function PageHeader({ title, description, actions }: { title: string; des
         <h1 className="text-[26px] leading-tight font-bold tracking-tight text-balance">{title}</h1>
         {description && <p className="mt-1.5 text-ink-soft">{description}</p>}
       </div>
-      {actions && <div className="flex gap-2">{actions}</div>}
+      {actions && <div className="flex flex-wrap gap-2">{actions}</div>}
     </header>
   );
 }

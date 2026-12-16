@@ -43,7 +43,7 @@
 - 시각 확인: 브라우저나 Playwright로 실제 화면을 열어 확인(가짜 데이터).
 
 ## 스택
-Vite + React + TypeScript, React Router, TanStack Query, TanStack Table(50행, ▲▼ 정렬), Tailwind + shadcn/ui, react-day-picker, React Hook Form + Zod, SheetJS/ExcelJS(npm).
+Vite + React + TypeScript, React Router, TanStack Query, TanStack Table(50행, ▲▼ 정렬), Tailwind + shadcn/ui, react-day-picker, React Hook Form + Zod, 엑셀은 fflate(압축)와 브라우저 DOMParser로 직접 읽고 쓴다(web/src/lib/xlsx.ts). SheetJS는 npm 판이 오래됐고 ExcelJS는 알려진 취약점이 있는 의존성을 끌고 와서 쓰지 않는다.
 
 ## 차트·숫자·전환 (지금 POS 화면 기준으로 고른 것만)
 - 차트: Recharts(shadcn/ui Charts). 지금 차트는 대시보드의 방문 추이 선 그래프 하나뿐이다. 이걸 옮기고, 새 차트는 요청이 있을 때만 추가한다.

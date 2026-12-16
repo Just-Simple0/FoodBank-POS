@@ -1,0 +1,661 @@
+import assert from "node:assert/strict";
+import { after, before, beforeEach, describe, it } from "node:test";
+import request from "supertest";
+import { createApp } from "../src/app.js";
+import { extractPhones, hasRrn, NAME_NORM_SQL, normalizeName, parseBirth, parseGender, pickPhones, stripRrn } from "../src/customer-data.js";
+import { cleanName, MAX_IMPORT_ROWS, type ImportRow } from "../src/customer-import.js";
+import type { Pool } from "../src/db.js";
+import { createTestDb } from "./helpers/db.js";
+import { FakeTailnet } from "./helpers/fake.js";
+
+// 고객·계정은 모두 가짜다(지어낸 이름, example.com, 100.64.0.0/10, 0100000000x 번호).
+let db: Awaited<ReturnType<typeof createTestDb>>;
+let pool: Pool;
+let net: FakeTailnet;
+let app: ReturnType<typeof createApp>;
+let staff: { ip: string; login: string };
+let manager: { ip: string; login: string };
+
+before(async () => {
+  db = await createTestDb();
+  pool = db.pool;
+});
+after(async () => {
+  await db.drop();
+});
+
+beforeEach(async () => {
+  await pool.query(
+    `TRUNCATE notifications, audit_logs, approvals, devices, login_events, users, provision_exchanges, provision_items, provisions, visits,
+              customers, products RESTART IDENTITY CASCADE`,
+  );
+  net = new FakeTailnet();
+  // 2026-12-16 10:00 KST
+  const clock = new Date("2026-12-16T01:00:00Z");
+  app = createApp({ pool, whois: net, identityMode: "serve", maxDevicesPerUser: 3, logError: () => undefined, now: () => clock });
+  staff = await makeUser("staff@example.com", "staff");
+  manager = await makeUser("boss@example.com", "manager");
+});
+
+function as(who: { ip: string; login: string }) {
+  const agent = request(app);
+  const wrap = (r: request.Test) => r.set("X-Forwarded-For", who.ip).set("Tailscale-User-Login", who.login);
+  return {
+    get: (p: string) => wrap(agent.get(p)),
+    post: (p: string, body?: object) => wrap(agent.post(p)).send(body ?? {}),
+    patch: (p: string, body?: object) => wrap(agent.patch(p)).send(body ?? {}),
+  };
+}
+
+async function makeUser(login: string, role: "staff" | "manager") {
+  await pool.query("INSERT INTO users(tailscale_login, display_name, role, status, approved_at) VALUES ($1, 'Test', $2, 'active', now())", [login, role]);
+  const ip = net.addDevice(login);
+  const me = await as({ ip, login }).get("/api/me");
+  assert.equal(me.body.state, "ok");
+  return { ip, login };
+}
+
+async function customer(over: Record<string, unknown> = {}) {
+  const v = {
+    name: "김하늘",
+    birth: "1948-03-12",
+    status: "지원",
+    region1: "가나동",
+    address: "",
+    phone_primary: "01000000001",
+    user_type: "",
+    category: "",
+    note: "",
+    ...over,
+  };
+  const { rows } = await pool.query<{ id: number }>(
+    `INSERT INTO customers(name, birth, status, region1, address, phone_primary, user_type, category, note)
+     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9) RETURNING id`,
+    [v.name, v.birth, v.status, v.region1, v.address, v.phone_primary, v.user_type, v.category, v.note],
+  );
+  return rows[0]!.id;
+}
+
+async function count(sql: string, params: unknown[] = []): Promise<number> {
+  const { rows } = await pool.query<{ n: number }>(sql, params);
+  return Number(rows[0]!.n);
+}
+
+/** 요약에서 대상 전체를 줄인 값(digest)을 뺀 수만. */
+function counts(summary: Record<string, unknown>) {
+  const { digest, ...rest } = summary;
+  assert.equal(typeof digest, "string");
+  return rest;
+}
+
+const form = (over: Record<string, unknown> = {}) => ({
+  name: "박구름",
+  birth: "1950-07-01",
+  gender: "여",
+  status: "지원",
+  region1: "다라동",
+  address: "",
+  phonePrimary: "010-0000-0002",
+  phoneSecondary: "",
+  userType: "",
+  category: "",
+  note: "",
+  ...over,
+});
+
+const row = (over: Partial<ImportRow> = {}): ImportRow => ({
+  row: 2,
+  name: "박구름",
+  birth: "1950.07.01",
+  gender: "여",
+  status: "",
+  region1: "다라동",
+  address: "",
+  mobile: "010-0000-0002",
+  tel: "",
+  phone1: "",
+  phone2: "",
+  userType: "",
+  category: "",
+  note: "",
+  broken: [],
+  ...over,
+});
+
+describe("정리 함수", () => {
+  it("생년월일은 8자리 숫자만, 있는 날짜만, 오늘까지만", () => {
+    const t = "2026-12-16";
+    assert.equal(parseBirth("19480312", t), "1948-03-12");
+    assert.equal(parseBirth("1948.3.12", t), "1948-03-12");
+    assert.equal(parseBirth("1948-03-12", t), "1948-03-12");
+    assert.equal(parseBirth("2000.02.29", t), "2000-02-29");
+    assert.equal(parseBirth("1900.02.29", t), null);
+    assert.equal(parseBirth("480312", t), null);
+    assert.equal(parseBirth("1948312", t), null);
+    assert.equal(parseBirth("2027-01-01", t), null);
+    assert.equal(parseBirth("1948-13-01", t), null);
+  });
+
+  it("전화번호: 여러 개, 섞인 구분자, 주민번호 조각은 버린다", () => {
+    assert.deepEqual(extractPhones("010-0000-0001 / (02)000-0003, 01000000004"), ["01000000001", "020000003", "01000000004"]);
+    assert.deepEqual(extractPhones("050312-3000000"), []);
+    assert.deepEqual(extractPhones("없음"), []);
+    const p = pickPhones("02-000-0003", "010-0000-0001 010-0000-0005 010-0000-0006");
+    assert.deepEqual(p, { primary: "01000000001", secondary: "01000000005", dropped: 2 });
+  });
+
+  it("이름 비교: JS와 SQL이 같은 공백류(전각·줄바꿈 없는 공백)를 지운다", async () => {
+    const raw = "김\u00a0하\u3000늘-\t A";
+    const { rows } = await pool.query<{ n: string }>(`SELECT ${NAME_NORM_SQL.replace("(name)", "($1::text)")} AS n`, [raw]);
+    assert.equal(rows[0]!.n, normalizeName(raw));
+    assert.equal(normalizeName(raw), "김하늘a");
+    // 색인도 같은 식이어야 쓰인다
+    const idx = await pool.query<{ def: string }>("SELECT indexdef AS def FROM pg_indexes WHERE indexname = 'customers_name_norm_birth'");
+    assert.ok(idx.rows[0]!.def.includes("\\u3000\\ufeff-]"));
+  });
+
+  it("주민번호 모양을 알아보고 지운다", () => {
+    assert.ok(hasRrn("480312-2000000"));
+    assert.ok(hasRrn("메모 4803122000000 끝"));
+    assert.ok(hasRrn("480312 - 2000000"));
+    assert.ok(!hasRrn("010-0000-0001"));
+    assert.ok(!hasRrn("20000000000001"));
+    assert.equal(stripRrn("480312-2000000"), "");
+    // 엑셀이 숫자로 바꿔 앞의 0을 잃은 2000년대생 번호(12자리)
+    assert.equal(stripRrn("메모 103124000000"), "메모");
+    assert.ok(!hasRrn("01000000001"));
+    // 뒤를 가린 번호
+    assert.equal(stripRrn("참고 480312-2****** 끝"), "참고  끝");
+    assert.ok(!hasRrn("480312-2"));
+    // 온전한 번호 뒤에 *·x가 붙어도 지운다
+    assert.equal(stripRrn("메모 4803122000000x"), "메모 x");
+    assert.equal(stripRrn("메모 480312-2000000*"), "메모 *");
+  });
+
+  it("성별과 이름", () => {
+    assert.equal(parseGender("여자"), "여");
+    assert.equal(parseGender("M"), "남");
+    assert.equal(parseGender(""), null);
+    assert.equal(parseGender("?"), undefined);
+    assert.equal(cleanName(" 7. 김하늘 "), "김하늘");
+    assert.equal(cleanName("12-이바다"), "이바다");
+    assert.equal(cleanName("\u3000김\u00a0하늘 "), "김 하늘");
+  });
+});
+
+describe("고객 목록", () => {
+  it("사무직은 지원 고객만, 숨기는 칸 없이 본다", async () => {
+    await customer({ name: "김하늘", user_type: "차상위계층" });
+    await customer({ name: "김바다", status: "중단", birth: "1950-01-01" });
+    const s = await as(staff).get("/api/customers").query({ status: "중단" });
+    assert.equal(s.status, 200);
+    assert.deepEqual(
+      s.body.customers.map((c: { name: string }) => c.name),
+      ["김하늘"],
+    );
+    assert.equal(s.body.customers[0].status, undefined);
+    assert.equal(s.body.customers[0].userType, undefined);
+    assert.equal(s.body.total, 1);
+
+    const m = await as(manager).get("/api/customers");
+    assert.equal(m.body.total, 2);
+    assert.equal(m.body.customers.find((c: { name: string }) => c.name === "김하늘").userType, "차상위계층");
+    const stopped = await as(manager).get("/api/customers").query({ status: "중단" });
+    assert.deepEqual(
+      stopped.body.customers.map((c: { name: string }) => c.name),
+      ["김바다"],
+    );
+  });
+
+  it("낱말마다 모두 맞아야 하고, 숫자는 전화·생년월일에서 찾는다", async () => {
+    await customer({ name: "김하늘", region1: "가나동", phone_primary: "01000000011" });
+    await customer({ name: "김하나", region1: "다라동", birth: "1955-05-05", phone_primary: "01000000022" });
+    await customer({ name: "이하늘", region1: "가나동", birth: "1960-01-01", phone_primary: null, note: "휠체어" });
+    const names = async (q: string) =>
+      (await as(manager).get("/api/customers").query({ q })).body.customers.map((c: { name: string }) => c.name).sort();
+    assert.deepEqual(await names("김 가나"), ["김하늘"]);
+    assert.deepEqual(await names("0011"), ["김하늘"]);
+    assert.deepEqual(await names("1955"), ["김하나"]);
+    assert.deepEqual(await names("휠체어"), ["이하늘"]);
+    assert.deepEqual(await names("하늘"), ["김하늘", "이하늘"]);
+    // LIKE 특수 문자는 글자 그대로
+    assert.deepEqual(await names("%"), []);
+  });
+
+  it("50명씩 나누고, 최근 방문일로 정렬한다", async () => {
+    for (let i = 0; i < 55; i++) await customer({ name: `가${String(i).padStart(2, "0")}`, birth: "1950-01-01" });
+    const p2 = await as(manager).get("/api/customers").query({ page: 2 });
+    assert.equal(p2.body.total, 55);
+    assert.equal(p2.body.customers.length, 5);
+    assert.equal(p2.body.customers[0].name, "가50");
+    const past = await as(manager).get("/api/customers").query({ page: 9 });
+    assert.equal(past.body.customers.length, 0);
+    assert.equal(past.body.total, 55);
+
+    await pool.query("TRUNCATE customers RESTART IDENTITY CASCADE");
+    const a = await customer({ name: "가" });
+    const b = await customer({ name: "나" });
+    await customer({ name: "다" });
+    await pool.query("INSERT INTO visits(customer_id, visit_date, period_key) VALUES ($1, '2026-11-02', '26-27'), ($2, '2026-10-01', '26-27')", [a, b]);
+    await pool.query(
+      "INSERT INTO provisions(customer_id, customer_name, provided_at, total, quarter_key) VALUES ($1, '나', '2026-12-01T00:00:00Z', 0, '2026-Q4')",
+      [b],
+    );
+    const r = await as(manager).get("/api/customers").query({ sort: "lastVisit", dir: "desc" });
+    assert.deepEqual(
+      r.body.customers.map((c: { name: string; lastVisit: string | null }) => [c.name, c.lastVisit]),
+      [
+        ["나", "2026-12-01"],
+        ["가", "2026-11-02"],
+        ["다", null],
+      ],
+    );
+  });
+
+  it("사무직은 지원이 아닌 고객을 한 명 보기로도 볼 수 없다", async () => {
+    const id = await customer({ status: "제외" });
+    assert.equal((await as(staff).get(`/api/customers/${id}`)).status, 404);
+    const m = await as(manager).get(`/api/customers/${id}`);
+    assert.equal(m.status, 200);
+    assert.equal(m.body.customer.status, "제외");
+    assert.ok(m.body.customer.version);
+  });
+});
+
+describe("고객 추가·수정·삭제", () => {
+  it("관리직은 바로 추가하고, 이름·생년월일이 같으면 확인을 받는다", async () => {
+    const r = await as(manager).post("/api/customers", { customer: form() });
+    assert.equal(r.status, 201);
+    const c = (await as(manager).get(`/api/customers/${r.body.customer.id}`)).body.customer;
+    assert.equal(c.phonePrimary, "01000000002");
+    assert.equal(c.birth, "1950-07-01");
+
+    const dup = await as(manager).post("/api/customers", { customer: form({ name: "박 구름", birth: "19500701" }) });
+    assert.equal(dup.status, 409);
+    assert.equal(dup.body.error, "DUPLICATE");
+    assert.deepEqual(dup.body.details.customerIds, [r.body.customer.id]);
+    const again = await as(manager).post("/api/customers", { customer: form({ name: "박 구름" }), allowDuplicate: true });
+    assert.equal(again.status, 201);
+    assert.equal(await count("SELECT count(*) AS n FROM customers"), 2);
+    assert.equal(await count("SELECT count(*) AS n FROM audit_logs WHERE type = 'customer_create'"), 2);
+  });
+
+  it("생년월일·전화번호가 틀리면 받지 않는다", async () => {
+    assert.equal((await as(manager).post("/api/customers", { customer: form({ birth: "1950-02-30" }) })).status, 400);
+    assert.equal((await as(manager).post("/api/customers", { customer: form({ phonePrimary: "12345" }) })).status, 400);
+    assert.equal((await as(manager).post("/api/customers", { customer: form({ name: " " }) })).status, 400);
+  });
+
+  it("사무직의 추가는 승인 요청이 되고, 숨긴 칸은 쓰지 않는다. 승인하면 들어간다", async () => {
+    const r = await as(staff).post("/api/customers", { customer: form({ status: "사망", userType: "차상위계층" }) });
+    assert.equal(r.status, 202);
+    assert.equal(await count("SELECT count(*) AS n FROM customers"), 0);
+    assert.equal(await count("SELECT count(*) AS n FROM notifications WHERE kind = 'pending_approval' AND resolved_at IS NULL"), 1);
+
+    const mine = await as(staff).get("/api/me/approvals");
+    assert.equal(mine.body.approvals[0].status, "pending");
+    assert.equal(mine.body.approvals[0].payload.customer.status, "지원");
+    assert.equal(mine.body.approvals[0].payload.customer.userType, "");
+
+    // 사무직은 승인할 수 없다
+    assert.equal((await as(staff).post(`/api/admin/approvals/${r.body.approval.id}/approve`)).status, 403);
+    const ok = await as(manager).post(`/api/admin/approvals/${r.body.approval.id}/approve`);
+    assert.equal(ok.status, 200);
+    assert.equal(ok.body.approval.status, "approved");
+    assert.equal(await count("SELECT count(*) AS n FROM customers WHERE status = '지원' AND user_type = ''"), 1);
+    assert.equal(await count("SELECT count(*) AS n FROM notifications WHERE kind = 'pending_approval' AND resolved_at IS NULL"), 0);
+    // 두 번 승인하지 않는다
+    assert.equal((await as(manager).post(`/api/admin/approvals/${r.body.approval.id}/approve`)).status, 409);
+  });
+
+  it("사무직의 중복 확인은 지원 고객만 보고, 승인 때 다시 본다", async () => {
+    await customer({ name: "박구름", birth: "1950-07-01", status: "중단" });
+    const r = await as(staff).post("/api/customers", { customer: form() });
+    assert.equal(r.status, 202);
+    const dup = await as(manager).post(`/api/admin/approvals/${r.body.approval.id}/approve`);
+    assert.equal(dup.status, 409);
+    assert.equal(dup.body.error, "DUPLICATE");
+    const ok = await as(manager).post(`/api/admin/approvals/${r.body.approval.id}/approve`, { allowDuplicate: true });
+    assert.equal(ok.status, 200);
+    assert.equal(await count("SELECT count(*) AS n FROM customers"), 2);
+  });
+
+  it("사무직이 '그대로 요청'해도 승인 때는 지원이 아닌 고객과 다시 비교한다", async () => {
+    await customer({ name: "박구름", birth: "1950-07-01", status: "지원" });
+    await customer({ name: "박 구름", birth: "1950-07-01", status: "제외" });
+    const r = await as(staff).post("/api/customers", { customer: form(), allowDuplicate: true });
+    assert.equal(r.status, 202);
+    const dup = await as(manager).post(`/api/admin/approvals/${r.body.approval.id}/approve`);
+    assert.equal(dup.status, 409);
+    assert.equal(dup.body.error, "DUPLICATE");
+    assert.equal(dup.body.details.customerIds.length, 2);
+  });
+
+  it("이름의 이상한 공백은 보통 공백으로 저장하고, 주민번호는 받지 않는다", async () => {
+    const r = await as(manager).post("/api/customers", { customer: form({ name: "\u3000박\u00a0구름" }) });
+    assert.equal(r.status, 201);
+    const { rows } = await pool.query<{ name: string }>("SELECT name FROM customers WHERE id = $1", [r.body.customer.id]);
+    assert.equal(rows[0]!.name, "박 구름");
+    const dup = await as(manager).post("/api/customers", { customer: form({ name: "박구름" }) });
+    assert.equal(dup.body.error, "DUPLICATE");
+    const rrn = await as(manager).post("/api/customers", { customer: form({ name: "이바다", note: "500701-2000000" }) });
+    assert.equal(rrn.status, 400);
+  });
+
+  it("고칠 때는 불러온 판(version)이 같아야 하고, 바뀐 칸만 기록한다", async () => {
+    const id = await customer();
+    const c = (await as(manager).get(`/api/customers/${id}`)).body.customer;
+    const edit = { ...form({ name: "김하늘", birth: "1948-03-12", phonePrimary: "01000000001", region1: "새동", gender: null }) };
+    const r = await as(manager).patch(`/api/customers/${id}`, { version: c.version, customer: edit });
+    assert.equal(r.status, 200);
+    const log = await pool.query<{ data: { fields: string[] } }>("SELECT data FROM audit_logs WHERE type = 'customer_update'");
+    assert.deepEqual(log.rows[0]!.data.fields.sort(), ["region1"]);
+    // 옛 판으로 다시 고치면 막는다
+    const old = await as(manager).patch(`/api/customers/${id}`, { version: c.version, customer: { ...edit, region1: "또동" } });
+    assert.equal(old.status, 409);
+    assert.equal(old.body.error, "STALE");
+    // 바뀐 게 없으면
+    const now = (await as(manager).get(`/api/customers/${id}`)).body.customer;
+    assert.equal((await as(manager).patch(`/api/customers/${id}`, { version: now.version, customer: edit })).body.error, "NO_CHANGES");
+  });
+
+  it("사무직의 수정은 승인 요청. 숨긴 칸은 바꾸지 못하고, 그사이 고쳐졌으면 승인 때 막는다", async () => {
+    const id = await customer({ user_type: "차상위계층" });
+    const c = (await as(staff).get(`/api/customers/${id}`)).body.customer;
+    const edit = form({ name: "김하늘", birth: "1948-03-12", phonePrimary: "01000000009", region1: "가나동", gender: null, status: "사망", userType: "" });
+    const r = await as(staff).patch(`/api/customers/${id}`, { version: c.version, customer: edit });
+    assert.equal(r.status, 202);
+    const a = await pool.query<{ changes: Record<string, unknown> }>("SELECT changes FROM approvals WHERE id = $1", [r.body.approval.id]);
+    assert.deepEqual(Object.keys(a.rows[0]!.changes), ["phonePrimary"]);
+
+    // 관리직이 먼저 고치면 요청은 반영되지 않는다
+    const m = (await as(manager).get(`/api/customers/${id}`)).body.customer;
+    await as(manager).patch(`/api/customers/${id}`, { version: m.version, customer: { ...form({ ...m, phoneSecondary: "", note: "메모" }) } });
+    const late = await as(manager).post(`/api/admin/approvals/${r.body.approval.id}/approve`);
+    assert.equal(late.status, 409);
+    assert.equal(late.body.error, "STALE");
+    const rej = await as(manager).post(`/api/admin/approvals/${r.body.approval.id}/reject`, { note: "다시 요청" });
+    assert.equal(rej.body.approval.status, "rejected");
+  });
+
+  it("지우기: 관리직은 바로(기록은 남음), 사무직은 승인 요청, 취소할 수 있다", async () => {
+    const id = await customer();
+    await pool.query("INSERT INTO visits(customer_id, visit_date, period_key) VALUES ($1, '2026-11-02', '26-27')", [id]);
+    const v = (await as(staff).get(`/api/customers/${id}`)).body.customer.version;
+    const req = await as(staff).post(`/api/customers/${id}/delete`, { version: v });
+    assert.equal(req.status, 202);
+    assert.equal(await count("SELECT count(*) AS n FROM customers"), 1);
+    const cancel = await as(staff).post(`/api/me/approvals/${req.body.approval.id}/cancel`);
+    assert.equal(cancel.body.approval.status, "cancelled");
+    // 다른 사람은 내 요청을 취소할 수 없다
+    const req2 = await as(staff).post(`/api/customers/${id}/delete`, { version: v });
+    assert.equal((await as(manager).post(`/api/me/approvals/${req2.body.approval.id}/cancel`)).status, 404);
+
+    const del = await as(manager).post(`/api/customers/${id}/delete`, { version: v });
+    assert.equal(del.status, 200);
+    assert.equal(await count("SELECT count(*) AS n FROM customers"), 0);
+    assert.equal(await count("SELECT count(*) AS n FROM visits WHERE customer_id IS NULL"), 1);
+    // 이미 지워진 고객에 대한 요청은 승인해도 반영할 것이 없다
+    const gone = await as(manager).post(`/api/admin/approvals/${req2.body.approval.id}/approve`);
+    assert.equal(gone.body.error, "TARGET_GONE");
+  });
+});
+
+describe("엑셀 올리기", () => {
+  it("새 고객, 고칠 고객, 그대로, 오류를 나눠 보여 주고, 빈 칸은 지우지 않는다", async () => {
+    await customer({ name: "김하늘", birth: "1948-03-12", region1: "가나동", note: "메모", phone_primary: "01000000001" });
+    await customer({ name: "이바다", birth: "1951-01-01", region1: "가나동", phone_primary: null });
+    const rows = [
+      row({ row: 2 }),
+      row({ row: 3, name: "김 하늘", birth: "19480312", region1: "새동", note: "", mobile: "" }),
+      row({ row: 4, name: "이바다", birth: "1951-01-01", region1: "가나동", mobile: "", gender: "" }),
+      row({ row: 5, name: "", birth: "1950-01-01" }),
+      row({ row: 6, name: "최별", birth: "1950-02-30" }),
+      row({ row: 7, name: "박구름", birth: "1950-07-01" }),
+      row({ row: 8, name: "정솔", birth: "1952-02-02", gender: "모름", status: "보류" }),
+    ];
+    const p = await as(manager).post("/api/customers/import/preview", { rows, mode: "file" });
+    assert.equal(p.status, 200);
+    assert.deepEqual(counts(p.body.summary), { total: 7, new: 1, update: 1, same: 1, error: 4, stop: 0 });
+    const byRow = Object.fromEntries(p.body.rows.map((r: { row: number }) => [r.row, r]));
+    assert.equal(byRow[2].action, "new");
+    assert.deepEqual(byRow[3].values, { region1: "새동", gender: "여" });
+    assert.equal(byRow[4].action, "same");
+    assert.match(byRow[7].errors[0], /2행/);
+    assert.equal(byRow[8].errors.length, 2);
+
+    const commit = await as(manager).post("/api/customers/import", { rows, mode: "file", expected: p.body.summary });
+    assert.equal(commit.status, 200);
+    assert.deepEqual(commit.body.result, { created: 1, updated: 1, stopped: 0 });
+    const kim = await pool.query("SELECT region1, note, phone_primary FROM customers WHERE name = '김하늘'");
+    assert.deepEqual(kim.rows[0], { region1: "새동", note: "메모", phone_primary: "01000000001" });
+  });
+
+  it("미리 본 뒤 바뀌면 반영하지 않는다", async () => {
+    const rows = [row()];
+    const p = await as(manager).post("/api/customers/import/preview", { rows, mode: "file" });
+    await customer({ name: "박구름", birth: "1950-07-01" });
+    const r = await as(manager).post("/api/customers/import", { rows, mode: "file", expected: p.body.summary });
+    assert.equal(r.status, 409);
+    assert.equal(r.body.error, "PREVIEW_STALE");
+    assert.equal(await count("SELECT count(*) AS n FROM customers"), 1);
+  });
+
+  it("모두 지원 + 명단에 없는 지원 고객은 중단. 오류 줄이 있으면 막는다", async () => {
+    await customer({ name: "김하늘", birth: "1948-03-12", status: "중단" });
+    await customer({ name: "이바다", birth: "1951-01-01" });
+    await customer({ name: "최별", birth: "1952-01-01", status: "사망" });
+    const rows = [row({ row: 2, name: "김하늘", birth: "1948-03-12" }), row({ row: 3 })];
+    const p = await as(manager).post("/api/customers/import/preview", { rows, mode: "all-support-stop-others" });
+    assert.deepEqual(counts(p.body.summary), { total: 2, new: 1, update: 1, same: 0, error: 0, stop: 1 });
+    assert.deepEqual(
+      p.body.stop.map((s: { name: string }) => s.name),
+      ["이바다"],
+    );
+    const r = await as(manager).post("/api/customers/import", { rows, mode: "all-support-stop-others", expected: p.body.summary });
+    assert.deepEqual(r.body.result, { created: 1, updated: 1, stopped: 1 });
+    const st = await pool.query<{ name: string; status: string }>("SELECT name, status FROM customers ORDER BY id");
+    assert.deepEqual(
+      st.rows.map((x) => [x.name, x.status]),
+      [
+        ["김하늘", "지원"],
+        ["이바다", "중단"],
+        ["최별", "사망"],
+        ["박구름", "지원"],
+      ],
+    );
+
+    const bad = [row({ row: 2, name: "김하늘", birth: "1948-03-12", gender: "?" })];
+    const pb = await as(manager).post("/api/customers/import/preview", { rows: bad, mode: "all-support-stop-others" });
+    const rb = await as(manager).post("/api/customers/import", { rows: bad, mode: "all-support-stop-others", expected: pb.body.summary });
+    assert.equal(rb.body.error, "IMPORT_HAS_ERRORS");
+    // 오류가 있어도 이름·생년월일이 맞는 고객은 중단 명단에 들지 않는다
+    assert.ok(!pb.body.stop.some((s: { name: string }) => s.name === "김하늘"));
+  });
+
+  it("수가 같아도 중단할 고객이 바뀌면 다시 미리 보게 한다", async () => {
+    await customer({ name: "이바다", birth: "1951-01-01" });
+    const rows = [row()];
+    const p = await as(manager).post("/api/customers/import/preview", { rows, mode: "all-support-stop-others" });
+    assert.equal(p.body.summary.stop, 1);
+    // 그사이 이바다는 다른 자리에서 중단되고, 다른 지원 고객이 생겼다
+    await pool.query("UPDATE customers SET status = '중단'");
+    await customer({ name: "최별", birth: "1952-01-01" });
+    const r = await as(manager).post("/api/customers/import", { rows, mode: "all-support-stop-others", expected: p.body.summary });
+    assert.equal(r.status, 409);
+    assert.equal(r.body.error, "PREVIEW_STALE");
+  });
+
+  it("미리 본 뒤 중단할 고객의 정보만 바뀌어도 다시 미리 보게 한다", async () => {
+    const id = await customer({ name: "이바다", birth: "1951-01-01" });
+    const rows = [row()];
+    const p = await as(manager).post("/api/customers/import/preview", { rows, mode: "all-support-stop-others" });
+    assert.deepEqual(p.body.stop, [{ id, name: "이바다", birth: "1951-01-01" }]);
+    // 같은 고객, 같은 수지만 다른 자리에서 생년월일을 바로잡았다
+    await pool.query("UPDATE customers SET birth = '1951-01-02', updated_at = clock_timestamp() WHERE id = $1", [id]);
+    const r = await as(manager).post("/api/customers/import", { rows, mode: "all-support-stop-others", expected: p.body.summary });
+    assert.equal(r.status, 409);
+    assert.equal(r.body.error, "PREVIEW_STALE");
+    assert.equal(await count("SELECT count(*) AS n FROM customers WHERE status = '중단'"), 0);
+  });
+
+  it("미리 본 뒤 고칠 고객의 기존 값만 바뀌어도 다시 미리 보게 한다", async () => {
+    const id = await customer({ name: "박구름", birth: "1950-07-01", phone_primary: "01000000001" });
+    const rows = [row({ mobile: "010-0000-0009" })];
+    const p = await as(manager).post("/api/customers/import/preview", { rows, mode: "file" });
+    assert.equal(p.body.summary.update, 1);
+    // 다른 자리에서 같은 고객의 전화번호를 고쳤다(고칠 내용과 수는 그대로)
+    await pool.query("UPDATE customers SET phone_primary = '01000000005', updated_at = clock_timestamp() WHERE id = $1", [id]);
+    const r = await as(manager).post("/api/customers/import", { rows, mode: "file", expected: p.body.summary });
+    assert.equal(r.status, 409);
+    assert.equal(r.body.error, "PREVIEW_STALE");
+    const { rows: now } = await pool.query<{ phone_primary: string }>("SELECT phone_primary FROM customers WHERE id = $1", [id]);
+    assert.equal(now[0]!.phone_primary, "01000000005");
+  });
+
+  it("엑셀 오류 값이 든 줄은 오류로 두고, 그러면 명단에 없는 고객 중단도 막는다", async () => {
+    await customer({ name: "이바다", birth: "1951-01-01" });
+    const rows = [row(), row({ row: 3, name: "", birth: "", region1: "가나동", broken: ["이름", "생년월일"] })];
+    const p = await as(manager).post("/api/customers/import/preview", { rows, mode: "all-support-stop-others" });
+    assert.equal(p.body.summary.error, 1);
+    assert.match(p.body.rows[1].errors.join(" "), /엑셀 오류 값/);
+    const r = await as(manager).post("/api/customers/import", { rows, mode: "all-support-stop-others", expected: p.body.summary });
+    assert.equal(r.body.error, "IMPORT_HAS_ERRORS");
+    assert.equal(await count("SELECT count(*) AS n FROM customers WHERE status = '중단'"), 0);
+  });
+
+  it("대표·보조 칸이 나뉜 명단은 적힌 순서대로 둔다", async () => {
+    const rows = [row({ mobile: "", phone1: "031-000-0001", phone2: "010-0000-0004" })];
+    const p = await as(manager).post("/api/customers/import/preview", { rows, mode: "file" });
+    assert.equal(p.body.rows[0].values.phonePrimary, "0310000001");
+    assert.equal(p.body.rows[0].values.phoneSecondary, "01000000004");
+  });
+
+  it("대표·보조 칸이 나뉜 명단에서 보조만 적으면 대표는 그대로 둔다", async () => {
+    const id = await customer({ name: "박구름", birth: "1950-07-01", phone_primary: "01000000001", phone_secondary: "01000000002" });
+    const rows = [row({ mobile: "", phone1: "", phone2: "010-0000-0003" }), row({ row: 3, name: "새사람", birth: "1960-06-06", mobile: "", phone2: "010-0000-0004" })];
+    const p = await as(manager).post("/api/customers/import/preview", { rows, mode: "file" });
+    assert.equal(p.body.rows[0].values.phonePrimary, undefined);
+    assert.equal(p.body.rows[0].values.phoneSecondary, "01000000003");
+    // 새 고객은 보조만 있으면 대표로 올린다
+    assert.equal(p.body.rows[1].values.phonePrimary, "01000000004");
+    assert.equal(p.body.rows[1].values.phoneSecondary, null);
+    const r = await as(manager).post("/api/customers/import", { rows, mode: "file", expected: p.body.summary });
+    assert.equal(r.status, 200);
+    const { rows: now } = await pool.query("SELECT phone_primary, phone_secondary FROM customers WHERE id = $1", [id]);
+    assert.deepEqual(now[0], { phone_primary: "01000000001", phone_secondary: "01000000003" });
+  });
+
+  it("한 명 고치기와 엑셀 반영이 같은 고객에서 겹쳐도 서로 기다리다 멈추지 않는다", async () => {
+    const id = await customer({ name: "박구름", birth: "1950-07-01", phone_primary: "01000000001" });
+    const rows = [row({ mobile: "010-0000-0009" })];
+    const p = await as(manager).post("/api/customers/import/preview", { rows, mode: "file" });
+    // 한 명 고치기와 같은 순서로 다른 연결에서 고객을 잠근다
+    const c = await pool.connect();
+    try {
+      await c.query("BEGIN");
+      const { lockCustomer, updateCustomer } = await import("../src/customer-store.js");
+      await lockCustomer(c, id);
+      const importing = as(manager).post("/api/customers/import", { rows, mode: "file", expected: p.body.summary }).then((r) => r);
+      await new Promise((res) => setTimeout(res, 300));
+      await updateCustomer(c, id, { note: { from: "", to: "다른 자리" } }, "boss@example.com");
+      await c.query("COMMIT");
+      const r = await importing;
+      // 교착 오류(500) 없이, 그사이 고친 것을 알아보고 다시 미리 보게 한다
+      assert.equal(r.status, 409);
+      assert.equal(r.body.error, "PREVIEW_STALE");
+    } finally {
+      c.release();
+    }
+  });
+
+  it("파일에 섞인 주민번호는 저장 전에 지운다(승인 요청에도 남지 않는다)", async () => {
+    const rows = [
+      row({ row: 2, birth: "500701-2000000", note: "참고 5007012000000" }),
+      row({ row: 3, name: "이바다", birth: "1951-01-01", address: "가나로 1 103124000000", note: "번호 103124000000" }),
+    ];
+    const p = await as(staff).post("/api/customers/import/preview", { rows, mode: "file" });
+    assert.equal(p.body.summary.error, 1);
+    const r = await as(staff).post("/api/customers/import", { rows, mode: "file", expected: p.body.summary });
+    assert.equal(r.status, 202);
+    const { rows: saved } = await pool.query<{ payload: unknown }>("SELECT payload FROM approvals");
+    const text = JSON.stringify(saved[0]!.payload);
+    assert.ok(!text.includes("2000000"), text);
+    assert.ok(!text.includes("103124000000"), text);
+  });
+
+  it("같은 이름·생년월일이 여럿이면 그 줄은 오류", async () => {
+    await customer({ name: "박구름", birth: "1950-07-01" });
+    await customer({ name: "박구름", birth: "1950-07-01", region1: "다른동" });
+    const p = await as(manager).post("/api/customers/import/preview", { rows: [row()], mode: "file" });
+    assert.equal(p.body.rows[0].action, "error");
+    assert.match(p.body.rows[0].errors[0], /여럿/);
+  });
+
+  it("사무직: 상태·구분 칸은 읽지 않고, 지원이 아닌 고객과 겹치면 오류, 올리기는 승인 요청", async () => {
+    await customer({ name: "박구름", birth: "1950-07-01", region1: "다라동", phone_primary: "01000000002", user_type: "" });
+    await customer({ name: "최별", birth: "1952-01-01", status: "중단" });
+    const rows = [
+      row({ status: "사망", gender: "", userType: "차상위계층", region1: "새동" }),
+      row({ row: 3, name: "새사람", birth: "1960-06-06", status: "보류", category: "가" }),
+      row({ row: 4, name: "최별", birth: "1952-01-01" }),
+    ];
+    const p = await as(staff).post("/api/customers/import/preview", { rows, mode: "file" });
+    assert.deepEqual(counts(p.body.summary), { total: 3, new: 1, update: 1, same: 0, error: 1, stop: 0 });
+    assert.deepEqual(p.body.rows[0].values, { region1: "새동" });
+    assert.equal(p.body.rows[1].action, "new");
+    assert.equal(p.body.rows[1].values.status, undefined);
+    assert.match(p.body.rows[2].errors[0], /지원 중이 아닌/);
+    // 상태를 한꺼번에 바꾸는 방식은 관리직만
+    assert.equal((await as(staff).post("/api/customers/import/preview", { rows, mode: "all-support" })).status, 403);
+
+    const r = await as(staff).post("/api/customers/import", { rows, mode: "file", expected: p.body.summary });
+    assert.equal(r.status, 202);
+    assert.equal(await count("SELECT count(*) AS n FROM customers"), 2);
+    const list = await as(manager).get("/api/admin/approvals");
+    assert.equal(list.body.approvals[0].payload.rowCount, 3);
+    assert.equal(list.body.approvals[0].payload.rows, undefined);
+    const ok = await as(manager).post(`/api/admin/approvals/${r.body.approval.id}/approve`);
+    assert.equal(ok.status, 200);
+    assert.deepEqual(ok.body.approval.result, { created: 1, updated: 1, stopped: 0 });
+    const st = await pool.query("SELECT name, status, user_type, category, region1 FROM customers ORDER BY id");
+    assert.deepEqual(st.rows, [
+      { name: "박구름", status: "지원", user_type: "", category: "", region1: "새동" },
+      { name: "최별", status: "중단", user_type: "", category: "", region1: "가나동" },
+      { name: "새사람", status: "지원", user_type: "", category: "", region1: "다라동" },
+    ]);
+  });
+
+  it("줄 수와 본문 크기 제한", async () => {
+    const many = Array.from({ length: MAX_IMPORT_ROWS + 1 }, (_, i) => row({ row: i + 2 }));
+    assert.equal((await as(manager).post("/api/customers/import/preview", { rows: many, mode: "file" })).status, 400);
+    // 5,000줄은 1MB를 넘어도 받는다
+    const big = Array.from({ length: MAX_IMPORT_ROWS }, (_, i) => row({ row: i + 2, name: `가${i}`, note: "비고".repeat(50) }));
+    const r = await as(manager).post("/api/customers/import/preview", { rows: big, mode: "file" });
+    assert.equal(r.status, 200);
+    assert.equal(r.body.summary.new, MAX_IMPORT_ROWS);
+  });
+
+  it("승인되지 않은 신원은 큰 본문을 읽기 전에 막는다", async () => {
+    const big = Array.from({ length: 3000 }, (_, i) => row({ row: i + 2, note: "비고".repeat(100) }));
+    const r = await request(app).post("/api/customers/import/preview").set("X-Forwarded-For", "100.64.9.9").set("Tailscale-User-Login", "x@example.com").send({ rows: big, mode: "file" });
+    assert.ok(r.status === 401 || r.status === 403, `status ${r.status}`);
+  });
+});
+
+describe("내보내기", () => {
+  it("사무직은 숨긴 칸 없이, 감사 기록에는 건수만", async () => {
+    await customer({ name: "김하늘", user_type: "차상위계층" });
+    await customer({ name: "이바다", birth: "1951-01-01", status: "중단" });
+    const s = await as(staff).get("/api/customers/export");
+    assert.equal(s.body.customers.length, 1);
+    assert.equal(s.body.customers[0].userType, undefined);
+    const m = await as(manager).get("/api/customers/export");
+    assert.equal(m.body.customers.length, 2);
+    const log = await pool.query<{ data: object }>("SELECT data FROM audit_logs WHERE type = 'customer_export' ORDER BY id");
+    assert.deepEqual(
+      log.rows.map((x) => x.data),
+      [{ count: 1 }, { count: 2 }],
+    );
+  });
+});
