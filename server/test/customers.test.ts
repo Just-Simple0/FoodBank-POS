@@ -167,6 +167,9 @@ describe("정리 함수", () => {
     // 뒤를 가린 번호
     assert.equal(stripRrn("참고 480312-2****** 끝"), "참고  끝");
     assert.ok(!hasRrn("480312-2"));
+    // 온전한 번호 뒤에 *·x가 붙어도 지운다
+    assert.equal(stripRrn("메모 4803122000000x"), "메모 x");
+    assert.equal(stripRrn("메모 480312-2000000*"), "메모 *");
   });
 
   it("성별과 이름", () => {

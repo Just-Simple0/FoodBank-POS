@@ -33,7 +33,8 @@ export function tidyName(s: string): string {
  * 화면이 먼저 생년월일·성별만 뽑아 보내고, 서버는 남은 것을 지우거나 막는다.
  */
 // 13자리(가운데 하이픈 가능), 뒤를 *로 가린 모양, 엑셀이 숫자로 바꿔 앞의 0을 잃은 12자리(2000년대생).
-const RRN_SOURCE = "(?<!\\d)(?:\\d{6}[ \\t]*-?[ \\t]*\\d{7}|\\d{6}[ \\t]*-[ \\t]*\\d[*xX]{6}|\\d{12})(?![\\d*xX])";
+// 끝 경계는 모양마다 따로 둔다(온전한 번호 뒤에 *·x가 붙어도 지운다).
+const RRN_SOURCE = "(?<!\\d)(?:\\d{6}[ \\t]*-?[ \\t]*\\d{7}(?!\\d)|\\d{6}[ \\t]*-[ \\t]*\\d[*xX]{6}(?![\\d*xX])|\\d{12}(?!\\d))";
 export function hasRrn(s: string): boolean {
   return new RegExp(RRN_SOURCE).test(s);
 }

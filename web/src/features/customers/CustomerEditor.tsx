@@ -69,9 +69,10 @@ export function CustomerEditor({
   }
 
   // 창을 열 때, 고객을 바꿀 때만 입력칸을 새로 채운다. 창을 연 동안 고객 정보를 다시 받아 와도 고친 내용을 덮지 않는다.
-  // 캐시에 남은 옛 정보로 채우지 않게, 새로 받아 오는 중이면 끝날 때까지 기다린다.
+  // 캐시에 남은 옛 정보로 채우지 않게, 이 창에서 새로 받아 오기에 성공한 뒤에 처음 채운다(실패하면 다시 받을 때까지 기다린다).
   const editKey = target?.kind === "edit" ? `edit:${target.id}` : null;
-  const sourceKey = target ? (target.kind === "new" ? "new" : detail.data && (loadedFrom === editKey || !detail.isFetching) ? editKey : null) : null;
+  const freshDetail = detail.isSuccess && detail.isFetchedAfterMount && !detail.isFetching;
+  const sourceKey = target ? (target.kind === "new" ? "new" : loadedFrom === editKey || freshDetail ? editKey : null) : null;
   useEffect(() => {
     if (!sourceKey || sourceKey === loadedFrom) return;
     seed(sourceKey, target?.kind === "edit" ? (detail.data ?? null) : null);
@@ -156,6 +157,8 @@ export function CustomerEditor({
 
   const open = target !== null;
   const isNew = target?.kind === "new";
+  // 채운 뒤에 다시 받아 오기가 실패해도 고치던 입력은 그대로 둔다.
+  const loadFailed = !isNew && loadedFrom !== editKey && detail.isError;
   const loading = !isNew && loadedFrom !== editKey && !detail.isError;
   const title = isNew ? "고객 추가" : "고객 정보";
   const saveLabel = manager ? (isNew ? "추가" : "저장") : "승인 요청";
@@ -171,7 +174,7 @@ export function CustomerEditor({
         initialFocus={() => nameRef.current}
         footer={
           !loading &&
-          !detail.isError && (
+          !loadFailed && (
             <div className="flex w-full flex-wrap items-center justify-between gap-2">
               <div>
                 {!isNew && (
@@ -194,7 +197,7 @@ export function CustomerEditor({
           <p role="status" className="py-10 text-center text-ink-soft">
             불러오는 중…
           </p>
-        ) : detail.isError && !isNew ? (
+        ) : loadFailed ? (
           <p role="alert" className="rounded-ctl bg-danger-soft px-3 py-2 font-medium text-danger-strong">
             {detail.error instanceof ApiError ? detail.error.message : "고객 정보를 불러오지 못했어요."}
           </p>
