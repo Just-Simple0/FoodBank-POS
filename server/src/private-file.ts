@@ -19,9 +19,9 @@ export function createPrivateDir(parent: string): string {
     // 물려받은 권한을 모두 끊고, 지금 사용자 하나에게만 안으로 물려주는 권한을 준 뒤, 정말 그 하나만 남았는지 다시 읽어 확인한다.
     powershell(OWNER_ONLY_DIR, dir);
     return dir;
-  } catch {
+  } catch (cause) {
     fs.rmSync(dir, { recursive: true, force: true });
-    throw new PrivateFileError("이 폴더에서는 파일을 본인만 읽게 막을 수 없어 풀지 않았어요. 본인 폴더(예: 문서)를 골라 다시 하세요.");
+    throw new PrivateFileError("이 폴더에서는 파일을 본인만 읽게 막을 수 없어 풀지 않았어요. 본인 폴더(예: 문서)를 골라 다시 하세요.", { cause });
   }
 }
 
@@ -30,40 +30,49 @@ export function sealPrivateFile(file: string) {
   if (process.platform !== "win32") return;
   try {
     powershell(SEAL_FILE, file);
-  } catch {
-    throw new PrivateFileError("푼 파일의 권한을 고정하지 못해 풀지 않았어요. 본인 폴더(예: 문서)를 골라 다시 하세요.");
+  } catch (cause) {
+    throw new PrivateFileError("푼 파일의 권한을 고정하지 못해 풀지 않았어요. 본인 폴더(예: 문서)를 골라 다시 하세요.", { cause });
   }
 }
 
-/** 지금 사용자 SID와 그 사용자에게만 준 규칙인지 확인하는 부분(두 스크립트가 같이 쓴다). */
-const CHECK_ONLY_ME = `
+// 권한(DACL)만 읽고 쓴다. 소유자까지 다시 쓰면 관리자 계정에서 실패할 수 있어 Set-Acl은 쓰지 않는다.
+const PS_COMMON = `
+$ErrorActionPreference = 'Stop'
+$p = $env:POS_TARGET
+$isDir = [System.IO.Directory]::Exists($p)
+$access = [System.Security.AccessControl.AccessControlSections]::Access
+function Read-Acl { if ($isDir) { [System.IO.Directory]::GetAccessControl($p, $access) } else { [System.IO.File]::GetAccessControl($p, $access) } }
+function Write-Acl($a) { if ($isDir) { [System.IO.Directory]::SetAccessControl($p, $a) } else { [System.IO.File]::SetAccessControl($p, $a) } }
 $me = [System.Security.Principal.WindowsIdentity]::GetCurrent().User
-$check = Get-Acl -LiteralPath $env:POS_TARGET
-$rules = @($check.Access)
-if (-not $check.AreAccessRulesProtected -or $rules.Count -ne 1 -or $rules[0].AccessControlType -ne 'Allow' -or
-    $rules[0].IdentityReference.Translate([System.Security.Principal.SecurityIdentifier]) -ne $me) { exit 3 }
 `;
 
-const OWNER_ONLY_DIR = `
-$ErrorActionPreference = 'Stop'
-$me = [System.Security.Principal.WindowsIdentity]::GetCurrent().User
-$acl = Get-Acl -LiteralPath $env:POS_TARGET
-$acl.SetAccessRuleProtection($true, $false)
-foreach ($r in @($acl.Access)) { [void]$acl.RemoveAccessRuleSpecific($r) }
-$acl.AddAccessRule((New-Object System.Security.AccessControl.FileSystemAccessRule($me, 'FullControl', 'ContainerInherit,ObjectInherit', 'None', 'Allow')))
-Set-Acl -LiteralPath $env:POS_TARGET -AclObject $acl
-${CHECK_ONLY_ME}`;
+/** 물려받지 않는 규칙 하나, 지금 사용자에게만 허용인지 다시 읽어 확인한다. */
+const PS_CHECK = `
+$check = Read-Acl
+$rules = @($check.GetAccessRules($true, $true, [System.Security.Principal.SecurityIdentifier]))
+if (-not $check.AreAccessRulesProtected) { throw 'not protected' }
+if ($rules.Count -ne 1) { throw ('rules: ' + $rules.Count) }
+if ($rules[0].AccessControlType -ne 'Allow' -or $rules[0].IdentityReference.Value -ne $me.Value) { throw 'not owner-only' }
+`;
 
-const SEAL_FILE = `
-$ErrorActionPreference = 'Stop'
-$acl = Get-Acl -LiteralPath $env:POS_TARGET
+const OWNER_ONLY_DIR = `${PS_COMMON}
+$acl = Read-Acl
+$acl.SetAccessRuleProtection($true, $false)
+foreach ($r in @($acl.GetAccessRules($true, $false, [System.Security.Principal.SecurityIdentifier]))) { [void]$acl.RemoveAccessRuleSpecific($r) }
+$acl.AddAccessRule((New-Object System.Security.AccessControl.FileSystemAccessRule($me, 'FullControl', 'ContainerInherit,ObjectInherit', 'None', 'Allow')))
+Write-Acl $acl
+${PS_CHECK}`;
+
+const SEAL_FILE = `${PS_COMMON}
+$acl = Read-Acl
 $acl.SetAccessRuleProtection($true, $true)
-Set-Acl -LiteralPath $env:POS_TARGET -AclObject $acl
-${CHECK_ONLY_ME}`;
+Write-Acl $acl
+${PS_CHECK}`;
 
 function powershell(script: string, target: string) {
   execFileSync("powershell.exe", ["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-Command", script], {
-    stdio: "ignore",
+    stdio: ["ignore", "ignore", "pipe"],
+    encoding: "utf8",
     windowsHide: true,
     env: { ...process.env, POS_TARGET: target },
   });

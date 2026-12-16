@@ -210,7 +210,13 @@ describe("백업을 푼 파일", () => {
 
   it("본인만 쓰는 임시 폴더에서 만든 파일은 처음부터 남이 읽을 수 없다", () => {
     const d = dir();
-    const priv = createPrivateDir(d);
+    let priv: string;
+    try {
+      priv = createPrivateDir(d);
+    } catch (err) {
+      // 실패하면 Windows가 왜 거절했는지까지 보이게.
+      throw new Error(`${(err as Error).message} / ${String((err as Error).cause)}`);
+    }
     assert.equal(path.dirname(priv), d);
     const file = path.join(priv, "a.part");
     fs.writeFileSync(file, "x", { flag: "wx", mode: 0o600 });
