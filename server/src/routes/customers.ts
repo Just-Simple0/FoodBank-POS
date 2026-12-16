@@ -184,7 +184,7 @@ export function customersRouter(pool: Pool, deps: AccessDeps, now: () => Date): 
   // 엑셀 올리기 미리 보기: 새로 넣을 고객, 고칠 고객, 그대로인 고객, 오류 줄, 중단될 고객.
   r.post("/import/preview", importJson, async (req, res) => {
     const body = importBody.parse(req.body);
-    const plan = await planImport(pool, body.rows, body.mode, today());
+    const plan = await planImport(pool, body.rows, body.mode, today(), { staff: !manager(req) });
     res.json(planView(plan, manager(req)));
   });
 
@@ -194,7 +194,7 @@ export function customersRouter(pool: Pool, deps: AccessDeps, now: () => Date): 
     const out = await withTx(pool, async (c) => {
       // 미리 보기와 반영 사이에 다른 자리에서 고객을 바꾸지 못하게 표를 잠근다(읽기는 된다).
       await c.query("LOCK TABLE customers IN SHARE ROW EXCLUSIVE MODE");
-      const plan = await planImport(c, body.rows, body.mode, today());
+      const plan = await planImport(c, body.rows, body.mode, today(), { staff: !manager(req) });
       if (!sameSummary(plan.summary, body.expected)) {
         throw new HttpError(409, "PREVIEW_STALE", "미리 본 뒤 고객 정보가 바뀌었어요. 다시 미리 보고 올리세요.", { summary: plan.summary });
       }
@@ -202,9 +202,6 @@ export function customersRouter(pool: Pool, deps: AccessDeps, now: () => Date): 
         throw new HttpError(400, "NOTHING_TO_IMPORT", "새로 넣거나 고칠 고객이 없어요.");
       }
       if (!manager(req)) {
-        if (body.mode === "all-support-stop-others" && plan.summary.error > 0) {
-          throw new HttpError(400, "IMPORT_HAS_ERRORS", "오류가 있는 줄이 있으면 '명단에 없는 고객 중단'을 할 수 없어요. 파일을 고친 뒤 다시 올리세요.");
-        }
         const id = await requestApproval(c, { type: "customer_bulk_upload", payload: { rows: body.rows, mode: body.mode, summary: plan.summary } }, actor(req));
         return { status: 202, body: { approval: { id } } };
       }

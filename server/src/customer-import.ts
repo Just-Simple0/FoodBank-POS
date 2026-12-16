@@ -86,7 +86,9 @@ export function cleanName(s: string): string {
   return s.trim().replace(/^\d+\s*[.)\-]\s*/, "").trim();
 }
 
-export function normalizeRow(r: ImportRow, today: string): Normalized {
+export function normalizeRow(raw: ImportRow, today: string, staff = false): Normalized {
+  // 사무직이 올린 파일의 상태·이용자구분·이용자분류 칸은 읽지 않는다.
+  const r = staff ? { ...raw, status: "", userType: "", category: "" } : raw;
   const errors: string[] = [];
   const warnings: string[] = [];
   const given: Partial<CustomerFields> = {};
@@ -164,8 +166,17 @@ export interface ImportPlan {
  * 파일 줄을 있던 고객과 맞춰 본다. 이름(공백·하이픈·대소문자 무시)과 생년월일이 같으면 같은 고객.
  * 같은 이름·생년월일이 여럿이면 누구인지 알 수 없어 그 줄은 오류로 둔다.
  */
-export async function planImport(db: Queryable, rows: readonly ImportRow[], mode: ImportMode, today: string): Promise<ImportPlan> {
-  const norm = rows.map((r) => normalizeRow(r, today));
+export async function planImport(
+  db: Queryable,
+  rows: readonly ImportRow[],
+  mode: ImportMode,
+  today: string,
+  opts: { staff?: boolean } = {},
+): Promise<ImportPlan> {
+  const staff = opts.staff === true;
+  // 사무직은 한 명씩 고칠 때처럼 상태·이용자구분·이용자분류를 정하지 못한다. 명단에 없는 고객 중단도 관리직만.
+  if (staff && mode !== "file") throw new HttpError(403, "MANAGER_ONLY", "상태를 한꺼번에 바꾸는 올리기는 관리직만 할 수 있어요.");
+  const norm = rows.map((r) => normalizeRow(r, today, staff));
   const keys = [...new Set(norm.map((n) => n.key).filter(Boolean))];
   const names = keys.map((k) => k.split("|")[0]!);
   const births = keys.map((k) => k.split("|")[1]!);
@@ -195,6 +206,10 @@ export async function planImport(db: Queryable, rows: readonly ImportRow[], mode
     // 이름·생년월일이 맞는 고객은 오류가 있어도 '파일에 있는 고객'으로 친다(중단 처리에서 빠지게).
     for (const c of existing) matched.add(c.id);
     if (existing.length > 1) base.errors.push("같은 이름·생년월일 고객이 여럿이라 누구인지 알 수 없어요. 고객 화면에서 직접 고치세요.");
+    else if (staff && existing.length === 1 && existing[0]!.status !== "지원") {
+      // 사무직이 볼 수 없는 고객이다. 새로 넣으면 같은 사람이 둘이 되니 관리직에게 넘긴다.
+      base.errors.push("지원 중이 아닌 고객과 이름·생년월일이 같아요. 관리직에게 확인을 받으세요.");
+    }
     if (base.errors.length > 0) return { ...base, action: "error" as const, values: {} };
 
     if (existing.length === 0) {
@@ -247,16 +262,15 @@ export async function planImport(db: Queryable, rows: readonly ImportRow[], mode
   };
 }
 
-/** 사무직에게 보여 줄 계획. 숨기는 칸의 값과 바뀜은 뺀다. */
+/** 화면에 보여 줄 계획. 사무직에게는 숨기는 칸의 값을 뺀다. */
 export function planView(plan: ImportPlan, manager: boolean) {
   return {
     summary: plan.summary,
     rows: plan.rows.map((r) => {
       const values = { ...r.values };
+      // 사무직 계획에는 숨기는 칸의 바뀜이 없다(planImport가 뺀다). 새 고객의 기본값도 보이지 않게 뺀다.
       if (!manager) for (const k of MANAGER_ONLY_FIELDS) delete values[k];
-      // 바뀌는 것이 숨긴 칸뿐이면 사무직에게는 '그대로'로 보인다.
-      const action = !manager && r.action === "update" && Object.keys(values).length === 0 ? "same" : r.action;
-      return { row: r.row, action, customerId: r.customerId, values, errors: r.errors, warnings: r.warnings };
+      return { row: r.row, action: r.action, customerId: r.customerId, values, errors: r.errors, warnings: r.warnings };
     }),
     stop: plan.stop,
   };

@@ -420,23 +420,38 @@ describe("엑셀 올리기", () => {
     assert.match(p.body.rows[0].errors[0], /여럿/);
   });
 
-  it("사무직은 숨긴 칸의 바뀜을 보지 못하고, 올리기는 승인 요청이 된다", async () => {
-    await customer({ name: "박구름", birth: "1950-07-01", status: "중단", region1: "다라동", phone_primary: "01000000002" });
-    const rows = [row({ status: "지원", gender: "", userType: "차상위계층" }), row({ row: 3, name: "새사람", birth: "1960-06-06" })];
+  it("사무직: 상태·구분 칸은 읽지 않고, 지원이 아닌 고객과 겹치면 오류, 올리기는 승인 요청", async () => {
+    await customer({ name: "박구름", birth: "1950-07-01", region1: "다라동", phone_primary: "01000000002", user_type: "" });
+    await customer({ name: "최별", birth: "1952-01-01", status: "중단" });
+    const rows = [
+      row({ status: "사망", gender: "", userType: "차상위계층", region1: "새동" }),
+      row({ row: 3, name: "새사람", birth: "1960-06-06", status: "보류", category: "가" }),
+      row({ row: 4, name: "최별", birth: "1952-01-01" }),
+    ];
     const p = await as(staff).post("/api/customers/import/preview", { rows, mode: "file" });
-    assert.deepEqual(p.body.summary, { total: 2, new: 1, update: 1, same: 0, error: 0, stop: 0 });
-    // 바뀌는 것이 숨긴 칸뿐이라 사무직에게는 '그대로'
-    assert.equal(p.body.rows[0].action, "same");
-    assert.deepEqual(p.body.rows[0].values, {});
+    assert.deepEqual(p.body.summary, { total: 3, new: 1, update: 1, same: 0, error: 1, stop: 0 });
+    assert.deepEqual(p.body.rows[0].values, { region1: "새동" });
+    assert.equal(p.body.rows[1].action, "new");
+    assert.equal(p.body.rows[1].values.status, undefined);
+    assert.match(p.body.rows[2].errors[0], /지원 중이 아닌/);
+    // 상태를 한꺼번에 바꾸는 방식은 관리직만
+    assert.equal((await as(staff).post("/api/customers/import/preview", { rows, mode: "all-support" })).status, 403);
+
     const r = await as(staff).post("/api/customers/import", { rows, mode: "file", expected: p.body.summary });
     assert.equal(r.status, 202);
-    assert.equal(await count("SELECT count(*) AS n FROM customers"), 1);
+    assert.equal(await count("SELECT count(*) AS n FROM customers"), 2);
     const list = await as(manager).get("/api/admin/approvals");
-    assert.equal(list.body.approvals[0].payload.rowCount, 2);
+    assert.equal(list.body.approvals[0].payload.rowCount, 3);
     assert.equal(list.body.approvals[0].payload.rows, undefined);
     const ok = await as(manager).post(`/api/admin/approvals/${r.body.approval.id}/approve`);
     assert.equal(ok.status, 200);
     assert.deepEqual(ok.body.approval.result, { created: 1, updated: 1, stopped: 0 });
+    const st = await pool.query("SELECT name, status, user_type, category, region1 FROM customers ORDER BY id");
+    assert.deepEqual(st.rows, [
+      { name: "박구름", status: "지원", user_type: "", category: "", region1: "새동" },
+      { name: "최별", status: "중단", user_type: "", category: "", region1: "가나동" },
+      { name: "새사람", status: "지원", user_type: "", category: "", region1: "다라동" },
+    ]);
   });
 
   it("줄 수와 본문 크기 제한", async () => {

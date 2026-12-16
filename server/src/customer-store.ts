@@ -155,7 +155,8 @@ export async function applyApproval(c: Client, a: ApprovalRow, actor: string, to
     case "customer_bulk_upload": {
       const p = a.payload as { rows: ImportRow[]; mode: ImportMode; summary: ImportSummary };
       await c.query("LOCK TABLE customers IN SHARE ROW EXCLUSIVE MODE");
-      const plan = await planImport(c, p.rows, p.mode, today);
+      // 여러 줄 올리기는 사무직만 승인 요청을 하므로 사무직 규칙으로 다시 계획한다.
+      const plan = await planImport(c, p.rows, p.mode, today, { staff: true });
       if (!sameSummary(plan.summary, p.summary)) {
         throw new HttpError(409, "PREVIEW_STALE", "요청한 뒤 고객 정보가 바뀌어 결과가 달라졌어요. 거절하고 다시 올려 달라고 하세요.", { summary: plan.summary });
       }
