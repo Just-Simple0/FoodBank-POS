@@ -87,6 +87,10 @@ export function ProductEditor({
   // 지운 뒤에는 돌아갈 줄이 없어 찾기 칸으로 간다.
   const deleted = useRef(false);
   const nameRef = useRef<HTMLInputElement>(null);
+  // 새 정보를 받아 오는 동안에는 입력·저장을 막는다. 받아 온 값으로 채울 때 그사이 적은 값이 사라지지 않게.
+  const reloading = useRef(false);
+  const [reloadPending, setReloadPending] = useState(false);
+  const currentKey = useRef<string | null>(null);
 
   function seed(key: string, p: ProductView | null) {
     const f = p ? formOf(p) : emptyForm();
@@ -100,6 +104,7 @@ export function ProductEditor({
   // 창을 열 때, 상품을 바꿀 때만 채운다. 열린 동안 다시 받아 와도 고친 내용을 덮지 않는다.
   // 캐시에 남은 옛 정보로 채우지 않게, 이 창에서 새로 받아 오기에 성공한 뒤에 처음 채운다.
   const editKey = target?.kind === "edit" ? `edit:${target.id}` : null;
+  currentKey.current = editKey;
   const freshDetail = detail.isSuccess && detail.isFetchedAfterMount && !detail.isFetching;
   const sourceKey = target ? (target.kind === "new" ? "new" : loadedFrom === editKey || freshDetail ? editKey : null) : null;
   useEffect(() => {
@@ -118,7 +123,7 @@ export function ProductEditor({
 
   const dirty = base !== null && loadedFrom !== null && JSON.stringify(form) !== JSON.stringify(base.form);
   const set = (k: keyof Form, v: string) => {
-    if (saving.current) return;
+    if (saving.current || reloading.current) return;
     setForm((f) => ({ ...f, [k]: v }));
     if (errors[k]) setErrors((e) => ({ ...e, [k]: undefined }));
     if (k === "barcode") setProblem((p) => (p?.kind === "barcode" ? null : p));
@@ -133,7 +138,7 @@ export function ProductEditor({
   }
 
   async function save() {
-    if (pending || !target) return;
+    if (pending || reloading.current || !target) return;
     const v = validateProduct(form, target.kind === "edit" ? base?.form : undefined);
     setErrors(v.errors);
     if (!v.input) {
@@ -176,12 +181,23 @@ export function ProductEditor({
   }
 
   async function reload() {
-    if (target?.kind !== "edit") return;
-    setProblem(null);
-    const r = await detail.refetch();
-    // 다시 받아 오기에 실패하면 남아 있는 옛 캐시로 채우지 않는다(적던 내용을 지우고 옛 판으로 돌아가므로).
-    if (r.status === "success" && r.data) seed(`edit:${target.id}`, r.data);
-    else setProblem({ kind: "error", message: "상품 정보를 불러오지 못했어요. 잠시 뒤 다시 시도하세요." });
+    if (target?.kind !== "edit" || reloading.current) return;
+    const key = `edit:${target.id}`;
+    reloading.current = true;
+    setReloadPending(true);
+    try {
+      const r = await detail.refetch();
+      // 그사이 창을 닫거나 다른 상품으로 바꿨으면 채우지 않는다.
+      if (currentKey.current !== key) return;
+      // 다시 받아 오기에 실패하면 남아 있는 옛 캐시로 채우지 않는다(적던 내용을 지우고 옛 판으로 돌아가므로).
+      if (r.status === "success" && r.data) {
+        seed(key, r.data);
+        requestAnimationFrame(() => nameRef.current?.focus());
+      } else setProblem({ kind: "error", message: "상품 정보를 불러오지 못했어요. 잠시 뒤 다시 시도하세요." });
+    } finally {
+      reloading.current = false;
+      setReloadPending(false);
+    }
   }
 
   function requestClose() {
@@ -222,14 +238,14 @@ export function ProductEditor({
             <div className="flex w-full flex-wrap items-center justify-between gap-2">
               <div>
                 {!isNew && manager && (
-                  <Button variant="ghost" className="text-danger hover:bg-danger-soft hover:text-danger-strong" onClick={() => setConfirmDelete(true)}>
+                  <Button variant="ghost" className="text-danger hover:bg-danger-soft hover:text-danger-strong" disabled={reloadPending} onClick={() => setConfirmDelete(true)}>
                     상품 지우기
                   </Button>
                 )}
               </div>
               <div className="flex gap-2">
                 <Button onClick={requestClose}>취소</Button>
-                <Button variant="primary" pending={pending} onClick={() => void save()}>
+                <Button variant="primary" pending={pending} disabled={reloadPending} onClick={() => void save()}>
                   {isNew ? "추가" : "저장"}
                 </Button>
               </div>
@@ -258,7 +274,8 @@ export function ProductEditor({
             }}
             className="grid gap-4"
           >
-            <ProblemBox problem={problem} onOpen={openOther} onReload={() => void reload()} />
+            <ProblemBox problem={problem} reloading={reloadPending} onOpen={openOther} onReload={() => void reload()} />
+            <fieldset disabled={reloadPending} className="contents">
             <Field id="product-name" label="상품 이름" error={errors.name}>
               <input
                 ref={nameRef}
@@ -342,6 +359,7 @@ export function ProductEditor({
               </p>
             )}
             {!isNew && detail.data && <p className="text-sm text-ink-soft">등록: {formatDateTime(detail.data.createdAt)}</p>}
+            </fieldset>
             <button type="submit" hidden tabIndex={-1} aria-hidden />
           </form>
         )}
@@ -377,7 +395,17 @@ export function ProductEditor({
   );
 }
 
-function ProblemBox({ problem, onOpen, onReload }: { problem: Problem | null; onOpen: (id: number) => void; onReload: () => void }) {
+function ProblemBox({
+  problem,
+  reloading,
+  onOpen,
+  onReload,
+}: {
+  problem: Problem | null;
+  reloading: boolean;
+  onOpen: (id: number) => void;
+  onReload: () => void;
+}) {
   return (
     <div role="alert" className="empty:hidden">
       {problem?.kind === "barcode" && (
@@ -395,8 +423,8 @@ function ProblemBox({ problem, onOpen, onReload }: { problem: Problem | null; on
         <div className="rounded-ctl bg-danger-soft px-4 py-3 text-danger-strong">
           <p className="font-semibold">다른 자리에서 이 상품을 먼저 고쳤어요.</p>
           <p className="mt-1 text-sm">새 정보를 불러온 뒤 다시 고쳐 주세요. 지금 적은 내용은 사라져요.</p>
-          <Button size="sm" className="mt-3" onClick={onReload}>
-            새 정보 불러오기
+          <Button size="sm" className="mt-3" pending={reloading} onClick={onReload}>
+            {reloading ? "불러오는 중…" : "새 정보 불러오기"}
           </Button>
         </div>
       )}

@@ -58,6 +58,10 @@ export function CustomerEditor({
   const [confirmDiscard, setConfirmDiscard] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
   const nameRef = useRef<HTMLInputElement>(null);
+  // 새 정보를 받아 오는 동안에는 입력·저장을 막는다. 받아 온 값으로 채울 때 그사이 적은 값이 사라지지 않게.
+  const reloading = useRef(false);
+  const [reloadPending, setReloadPending] = useState(false);
+  const currentKey = useRef<string | null>(null);
 
   function seed(key: string, c: CustomerDetail | null) {
     const f = c ? formOf(c) : emptyForm();
@@ -71,6 +75,7 @@ export function CustomerEditor({
   // 창을 열 때, 고객을 바꿀 때만 입력칸을 새로 채운다. 창을 연 동안 고객 정보를 다시 받아 와도 고친 내용을 덮지 않는다.
   // 캐시에 남은 옛 정보로 채우지 않게, 이 창에서 새로 받아 오기에 성공한 뒤에 처음 채운다(실패하면 다시 받을 때까지 기다린다).
   const editKey = target?.kind === "edit" ? `edit:${target.id}` : null;
+  currentKey.current = editKey;
   const freshDetail = detail.isSuccess && detail.isFetchedAfterMount && !detail.isFetching;
   const sourceKey = target ? (target.kind === "new" ? "new" : loadedFrom === editKey || freshDetail ? editKey : null) : null;
   useEffect(() => {
@@ -87,7 +92,7 @@ export function CustomerEditor({
 
   const dirty = base !== null && loadedFrom !== null && JSON.stringify(form) !== JSON.stringify(base.form);
   const set = <K extends keyof CustomerForm>(k: K, v: CustomerForm[K]) => {
-    if (saving.current) return;
+    if (saving.current || reloading.current) return;
     setForm((f) => ({ ...f, [k]: v }));
     if (errors[k]) setErrors((e) => ({ ...e, [k]: undefined }));
     // 중복 안내는 그때 값에 대한 것이라, 고치면 지운다(다시 저장하면 지금 값으로 다시 확인).
@@ -101,7 +106,7 @@ export function CustomerEditor({
   }
 
   async function save(allowDuplicate = false, fieldsOverride?: CustomerFields) {
-    if (pending || !target) return;
+    if (pending || reloading.current || !target) return;
     let fields = fieldsOverride;
     if (!fields) {
       const v = validate(form, todayKst());
@@ -142,12 +147,23 @@ export function CustomerEditor({
   }
 
   async function reload() {
-    if (target?.kind !== "edit") return;
-    setProblem(null);
-    const r = await detail.refetch();
-    // 다시 받아 오기에 실패하면 남아 있는 옛 캐시로 채우지 않는다(적던 내용을 지우고 옛 판으로 돌아가므로).
-    if (r.status === "success" && r.data) seed(`edit:${target.id}`, r.data);
-    else setProblem({ kind: "error", message: "고객 정보를 불러오지 못했어요. 잠시 뒤 다시 시도하세요." });
+    if (target?.kind !== "edit" || reloading.current) return;
+    const key = `edit:${target.id}`;
+    reloading.current = true;
+    setReloadPending(true);
+    try {
+      const r = await detail.refetch();
+      // 그사이 창을 닫거나 다른 고객으로 바꿨으면 채우지 않는다.
+      if (currentKey.current !== key) return;
+      // 다시 받아 오기에 실패하면 남아 있는 옛 캐시로 채우지 않는다(적던 내용을 지우고 옛 판으로 돌아가므로).
+      if (r.status === "success" && r.data) {
+        seed(key, r.data);
+        requestAnimationFrame(() => nameRef.current?.focus());
+      } else setProblem({ kind: "error", message: "고객 정보를 불러오지 못했어요. 잠시 뒤 다시 시도하세요." });
+    } finally {
+      reloading.current = false;
+      setReloadPending(false);
+    }
   }
 
   function requestClose() {
@@ -179,14 +195,14 @@ export function CustomerEditor({
             <div className="flex w-full flex-wrap items-center justify-between gap-2">
               <div>
                 {!isNew && (
-                  <Button variant="ghost" className="text-danger hover:bg-danger-soft hover:text-danger-strong" onClick={() => setConfirmDelete(true)}>
+                  <Button variant="ghost" className="text-danger hover:bg-danger-soft hover:text-danger-strong" disabled={reloadPending} onClick={() => setConfirmDelete(true)}>
                     {manager ? "고객 지우기" : "삭제 요청"}
                   </Button>
                 )}
               </div>
               <div className="flex gap-2">
                 <Button onClick={requestClose}>취소</Button>
-                <Button variant="primary" pending={pending} onClick={() => void save()}>
+                <Button variant="primary" pending={pending} disabled={reloadPending} onClick={() => void save()}>
                   {saveLabel}
                 </Button>
               </div>
@@ -218,8 +234,10 @@ export function CustomerEditor({
               pending={pending}
               onOpen={onOpen}
               onAllow={(fields) => void save(true, fields)}
+              reloading={reloadPending}
               onReload={() => void reload()}
             />
+            <fieldset disabled={reloadPending} className="contents">
             <Field id="customer-name" label="이름" error={errors.name}>
               <input
                 ref={nameRef}
@@ -301,6 +319,7 @@ export function CustomerEditor({
             {!isNew && detail.data && (
               <p className="text-sm text-ink-soft sm:col-span-2">최근 방문: {detail.data.lastVisit ? formatDay(detail.data.lastVisit) : "기록 없음"}</p>
             )}
+            </fieldset>
             {/* Enter로 저장 */}
             <button type="submit" hidden tabIndex={-1} aria-hidden />
           </form>
@@ -384,6 +403,7 @@ function ProblemBox({
   problem,
   manager,
   pending,
+  reloading,
   onOpen,
   onAllow,
   onReload,
@@ -391,6 +411,7 @@ function ProblemBox({
   problem: Problem | null;
   manager: boolean;
   pending: boolean;
+  reloading: boolean;
   onOpen: (id: number) => void;
   onAllow: (fields: CustomerFields) => void;
   onReload: () => void;
@@ -417,8 +438,8 @@ function ProblemBox({
         <div className="rounded-ctl bg-danger-soft px-4 py-3 text-danger-strong">
           <p className="font-semibold">다른 자리에서 이 고객을 먼저 고쳤어요.</p>
           <p className="mt-1 text-sm">새 정보를 불러온 뒤 다시 고쳐 주세요. 지금 적은 내용은 사라져요.</p>
-          <Button size="sm" className="mt-3" onClick={onReload}>
-            새 정보 불러오기
+          <Button size="sm" className="mt-3" pending={reloading} onClick={onReload}>
+            {reloading ? "불러오는 중…" : "새 정보 불러오기"}
           </Button>
         </div>
       )}
