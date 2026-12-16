@@ -1,0 +1,41 @@
+import { createBrowserRouter } from "react-router";
+import { MePage } from "../pages/MePage";
+import { NotFound } from "../pages/NotFound";
+import { Placeholder } from "../pages/Placeholder";
+import { AppShell } from "./AppShell";
+import { Gate } from "./Gate";
+import { RequireManager } from "./RequireManager";
+import { RouteError } from "./RouteError";
+
+export const routes = [
+  {
+    path: "/",
+    element: (
+      <Gate>
+        <AppShell />
+      </Gate>
+    ),
+    errorElement: <RouteError />,
+    children: [
+      { index: true, element: <Placeholder title="대시보드" /> },
+      { path: "provision", element: <Placeholder title="물품 제공" /> },
+      { path: "customers", element: <Placeholder title="고객" /> },
+      { path: "products", element: <Placeholder title="상품" /> },
+      { path: "statistics", element: <Placeholder title="통계" /> },
+      { path: "me", element: <MePage /> },
+      {
+        path: "admin",
+        element: (
+          <RequireManager>
+            <Placeholder title="관리" />
+          </RequireManager>
+        ),
+      },
+      { path: "*", element: <NotFound /> },
+    ],
+  },
+];
+
+export function createRouter() {
+  return createBrowserRouter(routes);
+}

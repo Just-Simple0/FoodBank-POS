@@ -1,3 +1,4 @@
+import path from "node:path";
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { ConfigError, isLocalDatabaseUrl, loadConfig } from "../src/config.js";
@@ -109,6 +110,9 @@ describe("loadConfig", () => {
     assert.equal(c.maxDevicesPerUser, 3);
     assert.deepEqual(c.publicHosts, []);
     assert.deepEqual(loadConfig({ ...base, PUBLIC_HOST: "pos.example.com, other.example.com" }).publicHosts, ["pos.example.com", "other.example.com"]);
+    assert.equal(c.webDir, undefined);
+    // 상대 경로는 시작할 때의 폴더 기준 절대 경로로 바꿔 둔다.
+    assert.equal(loadConfig({ ...base, WEB_DIR: "web/dist" }).webDir, path.resolve("web/dist"));
   });
   it("로컬이 아닌 DB는 거절", () => {
     assert.throws(() => loadConfig({ DATABASE_URL: "postgres://pos:x@db.example.com/pos" }), ConfigError);

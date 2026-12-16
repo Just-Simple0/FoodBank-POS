@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import { after, before, describe, it } from "node:test";
 import { defaultMigrationsDir, listMigrations, migrate, pendingMigrations } from "../src/migrate.js";
@@ -46,6 +47,17 @@ describe("마이그레이션", () => {
     for (const f of fs.readdirSync(defaultMigrationsDir)) {
       const sql = fs.readFileSync(path.join(defaultMigrationsDir, f), "utf8").replace(/--.*$/gm, "");
       assert.doesNotMatch(sql, /\bDELETE\s+FROM\b|\bCREATE\s+(OR\s+REPLACE\s+)?TRIGGER\b|\bTRUNCATE\b/i, f);
+    }
+  });
+
+  it("같은 번호의 마이그레이션 파일이 둘이면 거절", () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "pos-mig-"));
+    try {
+      fs.writeFileSync(path.join(dir, "001_first.sql"), "SELECT 1;");
+      fs.writeFileSync(path.join(dir, "001_second.sql"), "SELECT 1;");
+      assert.throws(() => listMigrations(dir), /001/);
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
     }
   });
 });

@@ -1,0 +1,141 @@
+@import "@fontsource-variable/suit/index.css";
+@import "tailwindcss";
+
+/*
+ * 잎초록·쌀알: 회백색 바탕, 짙은 초록 강조, 노란 상태 표시.
+ * 색은 여기서만 정한다. 화면에서는 bg-leaf, text-ink 같은 이름만 쓴다.
+ */
+@theme {
+  --font-sans: "SUIT Variable", "Malgun Gothic", "Apple SD Gothic Neo", system-ui, sans-serif;
+
+  --color-rice: #f4f6f1; /* 바탕 */
+  --color-paper: #ffffff; /* 표·카드 면 */
+  --color-husk: #e9ede6; /* 머리줄, 눌린 면 */
+  --color-line: #d9dfd5; /* 선 */
+  --color-ink: #1b231e; /* 본문 */
+  --color-ink-soft: #4f5b53; /* 보조 글 */
+  --color-ink-faint: #6b766e; /* 흐린 글(4.5:1 이상) */
+
+  --color-leaf: #1e6a44; /* 강조 */
+  --color-leaf-strong: #154f32; /* 강조 눌림 */
+  --color-leaf-soft: #e1eee5; /* 강조 옅은 면 */
+
+  --color-forest: #163d29; /* 왼쪽 메뉴 바탕 */
+  --color-forest-ink: #e8efe9; /* 왼쪽 메뉴 글 */
+
+  --color-grain: #fbf0c4; /* 노란 상태 표시 면 */
+  --color-grain-ink: #6a5210; /* 노란 상태 표시 글 */
+
+  --color-danger: #a8321f;
+  --color-danger-strong: #86271a;
+  --color-danger-soft: #f8e5e0;
+
+  --radius-ctl: 6px;
+  --radius-panel: 10px;
+
+  --ease-out-quick: cubic-bezier(0.23, 1, 0.32, 1);
+}
+
+@layer base {
+  html {
+    -webkit-text-size-adjust: 100%;
+  }
+  body {
+    @apply bg-rice text-ink font-sans antialiased;
+    font-size: 15px;
+    line-height: 1.55;
+    /* 한국어는 단어 단위로 줄을 바꾼다. */
+    word-break: keep-all;
+    overflow-wrap: anywhere;
+  }
+  :focus-visible {
+    outline: 2px solid var(--color-leaf);
+    outline-offset: 2px;
+  }
+  button {
+    cursor: pointer;
+  }
+  a,
+  button {
+    touch-action: manipulation;
+    -webkit-tap-highlight-color: transparent;
+  }
+  button:disabled {
+    cursor: not-allowed;
+  }
+}
+
+/* 숫자는 자릿수를 맞춘다(표, 개수, 날짜). */
+@utility num {
+  font-variant-numeric: tabular-nums;
+}
+
+/* 움직임 줄이기: 움직임(이동·확대)은 빼고, 이해를 돕는 서서히 나타나기만 남긴다. */
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    transition-property: color, background-color, border-color, opacity !important;
+  }
+  .animate-spin,
+  .animate-pulse {
+    animation: none !important;
+  }
+}
+
+/* 모달: 아래에서 살짝 올라오며 나타난다. 닫힐 때는 더 빠르게. */
+@keyframes overlay-in {
+  from {
+    opacity: 0;
+  }
+}
+@keyframes dialog-in {
+  from {
+    opacity: 0;
+    transform: translate(-50%, calc(-50% + 6px)) scale(0.98);
+  }
+}
+@keyframes dialog-out {
+  to {
+    opacity: 0;
+    transform: translate(-50%, -50%) scale(0.98);
+  }
+}
+.overlay[data-state="open"] {
+  animation: overlay-in 160ms var(--ease-out-quick);
+}
+.overlay[data-state="closed"] {
+  animation: overlay-in 120ms var(--ease-out-quick) reverse;
+}
+.dialog {
+  translate: none;
+  transform: translate(-50%, -50%);
+}
+.dialog[data-state="open"] {
+  animation: dialog-in 200ms var(--ease-out-quick);
+}
+.dialog[data-state="closed"] {
+  animation: dialog-out 120ms var(--ease-out-quick);
+}
+@media (prefers-reduced-motion: reduce) {
+  .dialog[data-state="open"] {
+    animation: overlay-in 160ms ease;
+  }
+  .dialog[data-state="closed"] {
+    animation: overlay-in 100ms ease reverse;
+  }
+  .progress-bar {
+    animation: none !important;
+    width: 100% !important;
+    opacity: 0.6;
+  }
+}
+
+@keyframes progress {
+  from {
+    transform: translateX(-100%);
+  }
+  to {
+    transform: translateX(300%);
+  }
+}
