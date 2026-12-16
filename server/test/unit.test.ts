@@ -6,7 +6,7 @@ import assert from "node:assert/strict";
 import { Readable, Writable } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import { describe, it } from "node:test";
-import { backupFileName, createDecryptor, createEncryptor } from "../src/backup.js";
+import { backupFileName, createDecryptor, createEncryptor, pgDumpEnv } from "../src/backup.js";
 import { ConfigError, isLocalDatabaseUrl, loadConfig } from "../src/config.js";
 import { cutoffDay } from "../src/retention.js";
 import { clientTailnetIp } from "../src/identity.js";
@@ -194,6 +194,69 @@ describe("백업 파일 암호화", () => {
 
   it("파일 이름은 한국 시간", () => {
     assert.equal(backupFileName(new Date("2026-12-16T15:30:00Z")), "foodbank-pos-backup-20261217-0030.posbak");
+  });
+});
+
+describe("pg_dump 접속 환경", () => {
+  const pgKeys = (env: NodeJS.ProcessEnv) =>
+    Object.fromEntries(Object.entries(env).filter(([k]) => k.toUpperCase().startsWith("PG")).sort(([a], [b]) => a.localeCompare(b)));
+
+  it("물려받은 접속 변수는 지우고 DATABASE_URL의 로컬 대상만 쓴다", () => {
+    const base = {
+      PATH: "/usr/bin",
+      PGHOSTADDR: "192.0.2.10",
+      PGHOST: "db.example.com",
+      pgport: "6543",
+      PGSERVICE: "other",
+      PGOPTIONS: "-c search_path=x",
+      PGSSLROOTCERT: "/elsewhere/root.crt",
+      PGTARGETSESSIONATTRS: "read-write",
+    };
+    const env = pgDumpEnv("postgres://pos:fake-pw@127.0.0.1:5432/pos", base);
+    assert.equal(env.PATH, "/usr/bin");
+    assert.deepEqual(pgKeys(env), {
+      PGDATABASE: "pos",
+      PGHOST: "127.0.0.1",
+      PGPASSWORD: "fake-pw",
+      PGPORT: "5432",
+      PGUSER: "pos",
+    });
+  });
+
+  it("주소에 없는 값은 앱(pg)처럼 원래 환경을 따른다", () => {
+    const base = { PGUSER: "pos", PGPASSWORD: "fake-pw", PGDATABASE: "pos", PGPORT: "5433", PGPASSFILE: "/fake/pgpass", PGSSLMODE: "no-verify" };
+    assert.deepEqual(pgKeys(pgDumpEnv("postgres://127.0.0.1", base)), {
+      PGDATABASE: "pos",
+      PGHOST: "127.0.0.1",
+      PGPASSFILE: "/fake/pgpass",
+      PGPASSWORD: "fake-pw",
+      PGPORT: "5433",
+      PGSSLMODE: "require",
+      PGUSER: "pos",
+    });
+  });
+
+  it("주소의 TLS 설정을 libpq 변수로 넘긴다", () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "pos-ssl-"));
+    try {
+      const f = (n: string) => {
+        const p = path.join(dir, n);
+        fs.writeFileSync(p, "fake");
+        return p;
+      };
+      const [ca, cert, key] = [f("root.crt"), f("client.crt"), f("client.key")];
+      const url = `postgres://pos@127.0.0.1/pos?sslmode=verify-full&sslrootcert=${encodeURIComponent(ca)}&sslcert=${encodeURIComponent(cert)}&sslkey=${encodeURIComponent(key)}`;
+      const env = pgDumpEnv(url, { PGSSLMODE: "disable" });
+      assert.equal(env.PGSSLMODE, "verify-full");
+      assert.equal(env.PGSSLROOTCERT, ca);
+      assert.equal(env.PGSSLCERT, cert);
+      assert.equal(env.PGSSLKEY, key);
+      assert.equal(pgDumpEnv("postgres://pos@127.0.0.1/pos?ssl=true", {}).PGSSLMODE, "require");
+      assert.equal(pgDumpEnv("postgres://pos@127.0.0.1/pos?ssl=0", { PGSSLMODE: "require" }).PGSSLMODE, "disable");
+      assert.equal(pgDumpEnv("postgres://pos@127.0.0.1/pos", {}).PGSSLMODE, undefined);
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
   });
 });
 

@@ -140,18 +140,43 @@ export interface DumpRun {
 export type DumpSource = () => DumpRun;
 
 /**
- * DATABASE_URL로 pg_dump를 띄운다. 암호는 명령줄이 아닌 환경 변수로 넘긴다(다른 프로그램에 보이지 않게).
- * 결과는 pg_restore로 되살리는 custom 형식.
+ * pg_dump에 넘길 환경 변수. 앱(pg)이 접속하는 것과 같은 DB에만 붙도록 접속 관련 libpq 변수(PG로 시작하는 것)를
+ * 모두 지운 뒤, 검증된 DATABASE_URL에서 다시 채운다. 주소에 없는 값은 pg처럼 원래 환경의 같은 변수를 따른다.
+ * 호스트는 항상 주소의 것(설정에서 로컬만 허용, hostaddr는 거부)이다. 암호는 명령줄이 아닌 환경 변수로만 넘긴다.
  */
+export function pgDumpEnv(databaseUrl: string, base: NodeJS.ProcessEnv = process.env): NodeJS.ProcessEnv {
+  const cs = parseConnectionString(databaseUrl) as ReturnType<typeof parseConnectionString> & Record<string, unknown>;
+  const fromBase = (name: string): string | undefined => {
+    // Windows의 환경 변수 이름은 대소문자를 가리지 않는다.
+    for (const [k, v] of Object.entries(base)) if (k.toUpperCase() === name && v) return v;
+    return undefined;
+  };
+  const env: NodeJS.ProcessEnv = {};
+  for (const [k, v] of Object.entries(base)) if (!k.toUpperCase().startsWith("PG")) env[k] = v;
+  const str = (v: unknown): string | undefined => (typeof v === "string" && v !== "" ? v : undefined);
+  const set = (name: string, v: string | undefined) => {
+    if (v !== undefined) env[name] = v;
+  };
+  set("PGHOST", str(cs.host));
+  set("PGPORT", str(cs.port) ?? fromBase("PGPORT"));
+  set("PGUSER", str(cs.user) ?? fromBase("PGUSER"));
+  set("PGPASSWORD", str(cs.password) ?? fromBase("PGPASSWORD"));
+  set("PGDATABASE", str(cs.database) ?? fromBase("PGDATABASE"));
+  set("PGPASSFILE", fromBase("PGPASSFILE"));
+  // TLS: 주소의 설정을 그대로 넘기고, 주소에 없으면 pg처럼 PGSSLMODE를 따른다.
+  // pg만 아는 값은 libpq 말로 바꾼다(no-verify·ssl=true → require, ssl=0 → disable).
+  const urlSsl = str(cs.sslmode) ?? (cs.ssl === true ? "require" : cs.ssl === false ? "disable" : undefined);
+  const mode = urlSsl ?? fromBase("PGSSLMODE");
+  set("PGSSLMODE", mode === "no-verify" ? "require" : mode);
+  set("PGSSLROOTCERT", str(cs.sslrootcert));
+  set("PGSSLCERT", str(cs.sslcert));
+  set("PGSSLKEY", str(cs.sslkey));
+  return env;
+}
+
+/** DATABASE_URL로 pg_dump를 띄운다. 결과는 pg_restore로 되살리는 custom 형식. */
 export function pgDumpSource(databaseUrl: string, bin = "pg_dump"): DumpSource {
-  const cs = parseConnectionString(databaseUrl);
-  const env: NodeJS.ProcessEnv = { ...process.env };
-  for (const k of ["PGHOST", "PGPORT", "PGUSER", "PGPASSWORD", "PGDATABASE", "PGSERVICE", "PGPASSFILE"]) delete env[k];
-  if (cs.host) env.PGHOST = cs.host;
-  if (cs.port) env.PGPORT = String(cs.port);
-  if (cs.user) env.PGUSER = cs.user;
-  if (cs.password) env.PGPASSWORD = cs.password;
-  if (cs.database) env.PGDATABASE = cs.database;
+  const env = pgDumpEnv(databaseUrl);
   return () => {
     const child = spawn(bin, ["--format=custom", "--no-password"], { env, stdio: ["ignore", "pipe", "pipe"], windowsHide: true });
     let stderr = "";
