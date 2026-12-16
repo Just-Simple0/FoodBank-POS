@@ -1,0 +1,121 @@
+import express, { type ErrorRequestHandler, type Request } from "express";
+import { ZodError } from "zod";
+import { resolveAccess, type AccessState } from "./access.js";
+import type { IdentityMode } from "./config.js";
+import type { Pool } from "./db.js";
+import { HttpError } from "./errors.js";
+import { identityMiddleware } from "./identity.js";
+import { isAllowedHost } from "./net.js";
+import type { AccessDeps } from "./gate.js";
+import { adminRouter } from "./routes/admin.js";
+import { meRouter } from "./routes/me.js";
+import { WhoIsUnavailableError, type WhoIs } from "./tailscale/whois.js";
+
+export interface AppOptions {
+  pool: Pool;
+  whois: WhoIs;
+  identityMode: IdentityMode;
+  maxDevicesPerUser: number;
+  /** Host 검사에서 추가로 허용할 이름(PUBLIC_HOST). */
+  publicHosts?: readonly string[];
+  /** 테스트용. 기본은 소켓의 상대 주소. */
+  remoteAddressOf?: (req: Request) => string | undefined;
+  /** 서버 오류를 남길 곳. 개인정보가 담길 수 있는 요청 본문은 남기지 않는다. */
+  logError?: (err: unknown) => void;
+}
+
+export function createApp(opts: AppOptions) {
+  const app = express();
+  app.disable("x-powered-by");
+  app.set("trust proxy", false);
+  app.use((_req, res, next) => {
+    res.set({
+      "X-Content-Type-Options": "nosniff",
+      "Referrer-Policy": "no-referrer",
+      "X-Frame-Options": "DENY",
+      "Cache-Control": "no-store",
+    });
+    next();
+  });
+
+  // DNS 리바인딩 막기: 남의 도메인 이름으로 들어온 요청은 받지 않는다.
+  app.use((req, _res, next) => {
+    if (!isAllowedHost(req.headers.host, opts.publicHosts)) {
+      next(new HttpError(421, "BAD_HOST", "이 주소로는 접속할 수 없어요."));
+      return;
+    }
+    next();
+  });
+
+  // 다른 사이트가 브라우저를 시켜 보내는 요청(CSRF) 막기. 신원이 쿠키가 아니라 기기에서 오므로 SameSite가 통하지 않는다.
+  // - 읽기 외의 요청은 JSON 본문만 받는다(폼 전송은 JSON을 보낼 수 없고, JSON fetch는 CORS 사전 요청에서 막힌다).
+  // - 브라우저가 출처를 알려 주면 같은 출처만 받는다.
+  app.use((req, _res, next) => {
+    const site = req.get("sec-fetch-site");
+    if (site && site !== "same-origin" && site !== "none") {
+      next(new HttpError(403, "CROSS_SITE", "다른 사이트에서 보낸 요청은 받지 않아요."));
+      return;
+    }
+    if (req.method !== "GET" && req.method !== "HEAD" && !req.is("application/json")) {
+      next(new HttpError(415, "JSON_ONLY", "요청 본문은 JSON(application/json)이어야 해요."));
+      return;
+    }
+    next();
+  });
+
+  app.use(express.json({ limit: "1mb" }));
+
+  // 서버 PC에서 상태 확인용. 신원 확인 없이 열리지만 아무 정보도 돌려주지 않는다.
+  app.get("/api/health", (_req, res) => {
+    res.json({ ok: true });
+  });
+
+  app.use("/api", identityMiddleware({ mode: opts.identityMode, whois: opts.whois, remoteAddressOf: opts.remoteAddressOf }));
+
+  const deps: AccessDeps = {
+    maxDevices: opts.maxDevicesPerUser,
+    async resolve(req): Promise<AccessState> {
+      if (!req.accessState) req.accessState = await resolveAccess(opts.pool, req.identity!, opts.maxDevicesPerUser);
+      return req.accessState;
+    },
+  };
+
+  app.use("/api/me", meRouter(opts.pool, deps));
+  app.use("/api/admin", adminRouter(opts.pool, deps));
+
+  app.use("/api", (_req, _res, next) => next(new HttpError(404, "NOT_FOUND", "없는 주소예요.")));
+
+  const onError: ErrorRequestHandler = (err, _req, res, _next) => {
+    if (err instanceof HttpError) {
+      res.status(err.status).json({ error: err.code, message: err.message });
+      return;
+    }
+    if (err instanceof ZodError) {
+      res.status(400).json({ error: "BAD_REQUEST", message: "요청 값이 올바르지 않아요.", issues: err.issues.map((i) => i.path.join(".")) });
+      return;
+    }
+    if (err instanceof WhoIsUnavailableError) {
+      (opts.logError ?? ((e) => console.error(e)))(err);
+      res.status(503).json({ error: "TAILSCALE_UNAVAILABLE", message: "서버 PC의 Tailscale에 연결하지 못했어요." });
+      return;
+    }
+    if (err?.type === "entity.parse.failed") {
+      res.status(400).json({ error: "BAD_JSON", message: "요청 본문을 읽지 못했어요." });
+      return;
+    }
+    if (err?.type === "entity.too.large") {
+      res.status(413).json({ error: "BODY_TOO_LARGE", message: "요청 본문이 너무 커요." });
+      return;
+    }
+    // 그 밖의 본문 읽기 오류(인코딩 등)는 요청 쪽 문제다.
+    if (err?.expose === true && typeof err.status === "number" && err.status >= 400 && err.status < 500) {
+      res.status(err.status).json({ error: "BAD_REQUEST", message: "요청을 읽지 못했어요." });
+      return;
+    }
+    (opts.logError ?? ((e) => console.error(e)))(err);
+    res.status(500).json({ error: "SERVER_ERROR", message: "서버 오류가 났어요." });
+  };
+  app.use(onError);
+
+  return app;
+}

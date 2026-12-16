@@ -1,0 +1,75 @@
+import fs from "node:fs";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+import type { Pool, Queryable } from "./db.js";
+
+/** src/와 dist/ 어느 쪽에서 실행해도 server/migrations를 가리킨다. */
+export const defaultMigrationsDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "migrations");
+
+// 여러 프로세스가 동시에 마이그레이션하지 않게 잡는 advisory lock 번호(임의 상수).
+const LOCK_KEY = 4_270_331;
+
+export interface MigrationFile {
+  version: string;
+  file: string;
+}
+
+export function listMigrations(dir = defaultMigrationsDir): MigrationFile[] {
+  return fs
+    .readdirSync(dir)
+    .filter((f) => /^\d{3}_[a-z0-9_]+\.sql$/.test(f))
+    .sort()
+    .map((f) => ({ version: f.slice(0, 3), file: path.join(dir, f) }));
+}
+
+async function ensureTable(pool: Queryable): Promise<void> {
+  await pool.query(`CREATE TABLE IF NOT EXISTS schema_migrations (
+    version    text PRIMARY KEY,
+    name       text NOT NULL,
+    applied_at timestamptz NOT NULL DEFAULT now()
+  )`);
+}
+
+export async function appliedVersions(pool: Pool): Promise<Set<string>> {
+  await ensureTable(pool);
+  const { rows } = await pool.query<{ version: string }>("SELECT version FROM schema_migrations");
+  return new Set(rows.map((r) => r.version));
+}
+
+export async function pendingMigrations(pool: Pool, dir = defaultMigrationsDir): Promise<MigrationFile[]> {
+  const done = await appliedVersions(pool);
+  return listMigrations(dir).filter((m) => !done.has(m.version));
+}
+
+/** 아직 적용하지 않은 파일을 차례로 적용한다. 파일 하나는 한 트랜잭션. 적용한 버전 목록을 돌려준다. */
+export async function migrate(pool: Pool, dir = defaultMigrationsDir): Promise<string[]> {
+  const client = await pool.connect();
+  const applied: string[] = [];
+  try {
+    await client.query("SELECT pg_advisory_lock($1)", [LOCK_KEY]);
+    await ensureTable(client);
+    const { rows } = await client.query<{ version: string }>("SELECT version FROM schema_migrations");
+    const done = new Set(rows.map((r) => r.version));
+    for (const m of listMigrations(dir)) {
+      if (done.has(m.version)) continue;
+      const sql = fs.readFileSync(m.file, "utf8");
+      try {
+        await client.query("BEGIN");
+        await client.query(sql);
+        await client.query("INSERT INTO schema_migrations(version, name) VALUES ($1, $2)", [
+          m.version,
+          path.basename(m.file),
+        ]);
+        await client.query("COMMIT");
+      } catch (err) {
+        await client.query("ROLLBACK").catch(() => undefined);
+        throw new Error(`마이그레이션 ${path.basename(m.file)} 실패: ${(err as Error).message}`);
+      }
+      applied.push(m.version);
+    }
+  } finally {
+    await client.query("SELECT pg_advisory_unlock($1)", [LOCK_KEY]).catch(() => undefined);
+    client.release();
+  }
+  return applied;
+}
