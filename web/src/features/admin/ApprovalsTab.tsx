@@ -20,7 +20,7 @@ function ApproveDescription({ a }: { a: Approval }) {
     <>
       {label(a)} 요청을 승인할까요? 바로 반영돼요.
       {changes.length > 0 && (
-        <span className="mt-2 block max-h-48 overflow-y-auto rounded-ctl bg-husk/60 px-3 py-2 text-sm">
+        <span className="mt-2 block max-h-48 overflow-y-auto rounded-ctl bg-husk/60 px-3 py-2 text-sm" tabIndex={0} aria-label="바뀌는 내용">
           {changes.map((c) => (
             <span key={c} className="block break-words">
               {c}
@@ -29,6 +29,26 @@ function ApproveDescription({ a }: { a: Approval }) {
         </span>
       )}
     </>
+  );
+}
+
+/** 일괄 승인 창에서 고객 수정 요청마다 바뀌는 칸을 모두 보인다(목록에서 잘린 것까지). */
+function BulkChanges({ targets }: { targets: readonly Approval[] }) {
+  const withChanges = targets.map((a) => ({ a, changes: approvalChanges(a) })).filter((x) => x.changes.length > 0);
+  if (withChanges.length === 0) return null;
+  return (
+    <span className="mt-2 block max-h-64 overflow-y-auto rounded-ctl bg-husk/60 px-3 py-2 text-sm" tabIndex={0} aria-label="바뀌는 내용">
+      {withChanges.map(({ a, changes }) => (
+        <span key={a.id} className="mb-2 block last:mb-0">
+          <span className="block font-semibold">{label(a)}</span>
+          {changes.map((c) => (
+            <span key={c} className="block break-words">
+              {c}
+            </span>
+          ))}
+        </span>
+      ))}
+    </span>
   );
 }
 
@@ -134,9 +154,13 @@ export function ApprovalsTab() {
     const verb = kind === "approve" ? "승인" : "거부";
     confirm({
       title: `일괄 ${verb}`,
-      description: `고른 ${formatCount(targets.length)}건을 하나씩 ${verb}해요. 처리하지 못한 요청이 나오면 거기서 멈춰요.${
-        kind === "approve" ? " 같은 고객이 있는 요청은 하나씩 승인하세요." : ""
-      }`,
+      description: (
+        <>
+          고른 {formatCount(targets.length)}건을 하나씩 {verb}해요. 처리하지 못한 요청이 나오면 거기서 멈춰요.
+          {kind === "approve" && " 같은 고객이 있는 요청은 하나씩 승인하세요."}
+          {kind === "approve" && <BulkChanges targets={targets} />}
+        </>
+      ),
       confirmLabel: `${formatCount(targets.length)}건 ${verb}`,
       destructive: kind === "reject",
       restoreFocus: focusStatus,

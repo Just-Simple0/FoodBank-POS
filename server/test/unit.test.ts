@@ -1,3 +1,6 @@
+import { execFileSync } from "node:child_process";
+import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import assert from "node:assert/strict";
 import { Readable, Writable } from "node:stream";
@@ -8,6 +11,7 @@ import { ConfigError, isLocalDatabaseUrl, loadConfig } from "../src/config.js";
 import { cutoffDay } from "../src/retention.js";
 import { clientTailnetIp } from "../src/identity.js";
 import { isAllowedHost, isLoopback, isTailnetIp, lastForwardedFor, normalizeIp } from "../src/net.js";
+import { createPrivateFile, publishNoOverwrite } from "../src/private-file.js";
 import { isNoMatch, parseWhoIs } from "../src/tailscale/whois.js";
 
 describe("net", () => {
@@ -198,5 +202,41 @@ describe("보관 기준일", () => {
     assert.equal(cutoffDay(new Date("2026-12-16T01:00:00Z")), "2023-12-16");
     assert.equal(cutoffDay(new Date("2026-12-31T15:00:00Z")), "2024-01-01");
     assert.equal(cutoffDay(new Date("2028-02-29T03:00:00Z")), "2025-02-28");
+  });
+});
+
+describe("백업을 푼 파일", () => {
+  const dir = () => fs.mkdtempSync(path.join(os.tmpdir(), "pos-private-"));
+
+  it("새 파일은 본인만 읽고 쓸 수 있다", () => {
+    const d = dir();
+    const file = path.join(d, "a.part");
+    fs.closeSync(createPrivateFile(file));
+    if (process.platform === "win32") {
+      // 물려받은 권한((I))도, 다른 사용자·그룹의 권한도 없어야 한다.
+      // 경로(C:\\Users\\...)는 빼고 권한 항목만 본다.
+      const acl = execFileSync("icacls", [file], { encoding: "utf8" }).split(file).join("");
+      assert.doesNotMatch(acl, /\(I\)/);
+      assert.doesNotMatch(acl, /Users|Everyone|Authenticated|Administrators|SYSTEM/i);
+    } else {
+      assert.equal(fs.statSync(file).mode & 0o777, 0o600);
+    }
+    assert.throws(() => createPrivateFile(file), { code: "EEXIST" });
+    fs.rmSync(d, { recursive: true, force: true });
+  });
+
+  it("이름을 붙일 때 이미 있는 파일은 덮어쓰지 않는다", () => {
+    const d = dir();
+    const tmp = path.join(d, "a.part");
+    const out = path.join(d, "a.dump");
+    fs.writeFileSync(tmp, "새 내용");
+    fs.writeFileSync(out, "원래 내용");
+    assert.throws(() => publishNoOverwrite(tmp, out), { code: "EEXIST" });
+    assert.equal(fs.readFileSync(out, "utf8"), "원래 내용");
+    fs.rmSync(out);
+    publishNoOverwrite(tmp, out);
+    assert.equal(fs.readFileSync(out, "utf8"), "새 내용");
+    assert.equal(fs.existsSync(tmp), false);
+    fs.rmSync(d, { recursive: true, force: true });
   });
 });

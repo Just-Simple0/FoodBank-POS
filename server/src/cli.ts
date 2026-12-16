@@ -9,6 +9,7 @@ import { createApp } from "./app.js";
 import { BackupDecryptError, createDecryptor, pgDumpSource } from "./backup.js";
 import { ConfigError, loadConfig } from "./config.js";
 import { createPool, withTx } from "./db.js";
+import { createPrivateFile, PrivateFileError, publishNoOverwrite } from "./private-file.js";
 import { normalizeLogin } from "./identity.js";
 import { migrate, pendingMigrations } from "./migrate.js";
 import { runRetentionChecks } from "./retention.js";
@@ -71,21 +72,6 @@ async function askHidden(prompt: string): Promise<string> {
   });
 }
 
-/** 임시 파일을 최종 이름으로. 이미 있는 파일은 덮어쓰지 않는다(링크를 못 거는 곳에서는 확인 뒤 이름 바꾸기). */
-function publish(tmp: string, out: string) {
-  try {
-    fs.linkSync(tmp, out);
-    fs.rmSync(tmp, { force: true });
-    return;
-  } catch (err) {
-    const code = (err as NodeJS.ErrnoException).code;
-    if (code === "EEXIST") throw err;
-    if (code !== "EPERM" && code !== "ENOTSUP" && code !== "EXDEV" && code !== "EINVAL") throw err;
-  }
-  if (fs.existsSync(out)) throw Object.assign(new Error("exists"), { code: "EEXIST" });
-  fs.renameSync(tmp, out);
-}
-
 async function decryptBackup(rest: string[]): Promise<number> {
   const [input, outArg] = rest;
   if (!input) {
@@ -105,17 +91,17 @@ async function decryptBackup(rest: string[]): Promise<number> {
   const password = process.env.POS_BACKUP_PASSWORD ?? (await askHidden("백업 암호: "));
   // 인증 태그를 확인하기 전 내용은 본인만 읽을 수 있는 임시 파일에 쓰고, 다 확인한 뒤에만 이름을 붙인다.
   const tmp = `${out}.${randomBytes(4).toString("hex")}.part`;
-  const target = fs.createWriteStream(tmp, { flags: "wx", mode: 0o600 });
   let opened = false;
-  target.once("open", () => (opened = true));
   try {
+    const target = fs.createWriteStream(tmp, { fd: createPrivateFile(tmp) });
+    opened = true;
     await pipeline(fs.createReadStream(input), createDecryptor(password), target);
-    publish(tmp, out);
+    publishNoOverwrite(tmp, out);
   } catch (err) {
     // 확인되지 않은 내용이 남지 않게 지운다. 이 명령이 만든 임시 파일만.
     if (opened) fs.rmSync(tmp, { force: true });
     const code = (err as NodeJS.ErrnoException).code;
-    if (err instanceof BackupDecryptError) console.error(err.message);
+    if (err instanceof BackupDecryptError || err instanceof PrivateFileError) console.error(err.message);
     else if (code === "EEXIST") console.error(`이미 있는 파일이라 덮어쓰지 않아요: ${out}`);
     else if (code === "ENOENT") console.error(`풀어 낼 폴더가 없어요: ${path.dirname(path.resolve(out))}`);
     else throw err;

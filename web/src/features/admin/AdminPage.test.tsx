@@ -344,6 +344,25 @@ describe("승인 요청", () => {
     expect(ask).toHaveTextContent("이용자분류: 예전 category → 새 category");
   });
 
+  it("일괄 승인 창에도 고객 수정 요청마다 바뀌는 칸을 모두 보인다", async () => {
+    const u = userEvent.setup();
+    const changes = Object.fromEntries(["name", "address", "phonePrimary", "note", "region1", "category"].map((k) => [k, { from: `예전 ${k}`, to: `새 ${k}` }]));
+    base({
+      "GET /api/admin/approvals": () => ({
+        body: { approvals: [approval({}), approval({ id: 12, type: "customer_update", targetId: 3, payload: { version: "1" }, changes, target: { name: "김하늘", birth: null } })] },
+      }),
+    });
+    renderApp("/admin?tab=approvals");
+    const table = await screen.findByRole("table", { name: "승인 요청" });
+    await within(table).findByText("김하늘");
+    await u.click(within(table).getByRole("checkbox", { name: "요청 모두 고르기" }));
+    await u.click(screen.getByRole("button", { name: "고른 요청 승인" }));
+    const box = within(await screen.findByRole("alertdialog", { name: "일괄 승인" })).getByLabelText("바뀌는 내용");
+    expect(box).toHaveTextContent("고객 수정(김하늘)");
+    expect(box).toHaveTextContent("이용자분류: 예전 category → 새 category");
+    expect(box).not.toHaveTextContent("박구름");
+  });
+
   it("목록을 불러오지 못하면 알리고 다시 불러온다", async () => {
     const u = userEvent.setup();
     let ok = false;
@@ -524,6 +543,29 @@ describe("데이터 관리", () => {
     await u.click(within(ask).getByRole("button", { name: "삭제" }));
     await waitFor(() => expect(sent(calls, "POST", "/api/admin/cleanup/customers")).toEqual([{ cutoff: "2023-12-16", customers: [{ id: 32, version: "v32" }] }]));
     expect(await screen.findByText("1명을 지웠어요.")).toBeInTheDocument();
+  });
+
+  it("고른 뒤 목록이 새로 와 정보가 바뀐 고객은 고르기가 풀리고, 고를 때의 판으로 보낸다", async () => {
+    const u = userEvent.setup();
+    let round = 0;
+    const row = (id: number, version: string, name: string) => ({ id, version, name, birth: null, status: "중단", lastVisit: null, createdAt: "2020-01-01T00:00:00.000Z" });
+    const calls = base({
+      "GET /api/admin/cleanup/customers": () => ({
+        body: { cutoff: "2023-12-16", total: 2, customers: [row(31, round > 0 ? "v31-new" : "v31", "정바람"), row(32, "v32", "한구슬")] },
+      }),
+      "POST /api/admin/cleanup/customers": () => ({ body: { deleted: 1, skipped: 0 } }),
+    });
+    const { qc } = renderApp("/admin?tab=data");
+    const table = await screen.findByRole("table", { name: "오래된 비활성 고객" });
+    await u.click(within(table).getByRole("checkbox", { name: "고객 모두 고르기" }));
+    expect(screen.getByRole("button", { name: "고른 2명 삭제" })).toBeInTheDocument();
+    round = 1;
+    await qc.invalidateQueries();
+    expect(await screen.findByText(/고른 뒤 정보가 바뀌었거나 명단에서 빠진 1명은 고르기를 풀었어요/)).toBeInTheDocument();
+    expect(within(table).getByRole("checkbox", { name: "정바람 고르기" })).not.toBeChecked();
+    await u.click(screen.getByRole("button", { name: "고른 1명 삭제" }));
+    await u.click(within(await screen.findByRole("alertdialog", { name: "고객 삭제" })).getByRole("button", { name: "삭제" }));
+    await waitFor(() => expect(sent(calls, "POST", "/api/admin/cleanup/customers")).toEqual([{ cutoff: "2023-12-16", customers: [{ id: 32, version: "v32" }] }]));
   });
 
   it("전체 백업은 암호를 확인한 뒤 파일로 받는다", async () => {

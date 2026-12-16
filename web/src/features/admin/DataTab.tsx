@@ -333,14 +333,18 @@ function focusFirst(...ids: string[]) {
 function OldCustomers() {
   const qc = useQueryClient();
   const q = useOldCustomers();
-  const [selected, setSelected] = useState<Set<number>>(new Set());
+  /** 고른 고객과 고를 때의 판. 목록이 새로 와서 판이 달라진 고객은 고르지 않은 것으로 본다(다시 확인하고 고르게). */
+  const [selected, setSelected] = useState<Map<number, string>>(new Map());
   const [open, setOpen] = useState(false);
   /** 확인 창을 열 때 고른 고객과 기준일. 창에 보인 그대로 보낸다. */
   const [asked, setAsked] = useState<{ cutoff: string; customers: OldCustomer[] } | null>(null);
   const data = q.data;
   const rows = data?.customers ?? [];
-  const picked = rows.filter((c) => selected.has(c.id));
-  const allPicked = rows.length > 0 && rows.slice(0, MAX_PICK).every((c) => selected.has(c.id));
+  const isPicked = (c: OldCustomer) => selected.get(c.id) === c.version;
+  const picked = rows.filter(isPicked);
+  const allPicked = rows.length > 0 && rows.slice(0, MAX_PICK).every(isPicked);
+  // 고른 뒤 정보가 바뀌었거나 명단에서 빠진 고객(고르기가 풀림).
+  const dropped = selected.size - picked.length;
 
   const columns: ColumnDef<OldCustomer>[] = [
     {
@@ -354,7 +358,7 @@ function OldCustomers() {
           className="size-4 accent-leaf"
           checked={allPicked}
           disabled={rows.length === 0}
-          onChange={(e) => setSelected(e.target.checked ? new Set(rows.slice(0, MAX_PICK).map((c) => c.id)) : new Set())}
+          onChange={(e) => setSelected(e.target.checked ? new Map(rows.slice(0, MAX_PICK).map((c) => [c.id, c.version])) : new Map())}
         />
       ),
       cell: ({ row }) => (
@@ -362,12 +366,13 @@ function OldCustomers() {
           type="checkbox"
           aria-label={`${row.original.name} 고르기`}
           className="size-4 accent-leaf"
-          checked={selected.has(row.original.id)}
-          disabled={!selected.has(row.original.id) && selected.size >= MAX_PICK}
+          checked={isPicked(row.original)}
+          disabled={!isPicked(row.original) && picked.length >= MAX_PICK}
           onChange={(e) =>
             setSelected((s) => {
-              const n = new Set(s);
-              if (e.target.checked) n.add(row.original.id);
+              // 판이 달라진 채 남은 것은 여기서 털어 낸다.
+              const n = new Map([...s].filter(([id, v]) => rows.some((c) => c.id === id && c.version === v)));
+              if (e.target.checked) n.set(row.original.id, row.original.version);
               else n.delete(row.original.id);
               return n;
             })
@@ -411,6 +416,11 @@ function OldCustomers() {
             <p id="old-customers-status" tabIndex={-1} className="mr-auto outline-none">
               <strong className="num">{formatCount(data.total)}</strong>명
               {data.total > rows.length && <span className="text-ink-soft"> (먼저 {formatCount(rows.length)}명만 보여요)</span>}
+              {dropped > 0 && (
+                <span role="status" className="block text-sm text-danger">
+                  고른 뒤 정보가 바뀌었거나 명단에서 빠진 {formatCount(dropped)}명은 고르기를 풀었어요. 다시 확인하고 고르세요.
+                </span>
+              )}
             </p>
             {picked.length > 0 && (
               <Button
@@ -439,7 +449,7 @@ function OldCustomers() {
                   asked!.cutoff,
                   asked!.customers.map((c) => ({ id: c.id, version: c.version })),
                 );
-                setSelected(new Set());
+                setSelected(new Map());
                 toastSuccess(
                   r.skipped > 0
                     ? `${formatCount(r.deleted)}명을 지웠어요. ${formatCount(r.skipped)}명은 그사이 방문했거나 정보가 바뀌어 남겼어요.`
