@@ -77,9 +77,10 @@ export function createApp(opts: AppOptions) {
     next();
   });
 
-  // 엑셀 올리기는 본문이 커서 신원·권한을 확인한 뒤에 따로 읽는다(routes/customers.ts).
+  // 엑셀 올리기는 본문이 커서 신원·권한을 확인한 뒤에 따로 읽는다(routes/customers.ts, routes/products.ts).
   const json = express.json({ limit: "1mb" });
-  app.use((req, res, next) => (req.path.startsWith("/api/customers/import") ? next() : json(req, res, next)));
+  const bigBody = (path: string) => path.startsWith("/api/customers/import") || path.startsWith("/api/products/import");
+  app.use((req, res, next) => (bigBody(req.path) ? next() : json(req, res, next)));
 
   // 서버 PC에서 상태 확인용. 신원 확인 없이 열리지만 아무 정보도 돌려주지 않는다.
   app.get("/api/health", (_req, res) => {

@@ -1,5 +1,8 @@
 import { violationText, type Violation } from "../../lib/points";
 
+/** 경고 확인창에서 보냈는데 그사이 경고가 달라졌을 때 창 안에 보이는 안내. */
+export const CONFIRM_CHANGED = "확인하는 사이 분류 정책이 바뀌어 경고가 달라졌어요. 바뀐 내용을 보고 다시 확인하세요.";
+
 export interface ServerWarnings {
   violations: Violation[];
   lifeloveRepeat: { quarter: string } | null;

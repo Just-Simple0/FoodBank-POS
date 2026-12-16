@@ -1,5 +1,5 @@
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import type { CategoryPolicy } from "../lib/points";
+import type { CategoryPolicy, Violation } from "../lib/points";
 import { api } from "./client";
 
 /** 가짜 데이터로만 시험한다. 실제 고객 정보는 서버에서만 온다. */
@@ -54,7 +54,8 @@ export interface Provision {
 }
 
 export interface Confirm {
-  categoryLimits?: boolean;
+  /** 화면이 보여 주고 확인받은 분류 한도 초과 목록. 서버는 지금 경고와 같을 때만 넘어간다. */
+  categoryLimits?: Violation[];
   lifeloveRepeat?: boolean;
 }
 

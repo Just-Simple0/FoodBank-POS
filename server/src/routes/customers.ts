@@ -30,7 +30,8 @@ import { withTx } from "../db.js";
 import { HttpError } from "../errors.js";
 import { requireAccess, type AccessDeps } from "../gate.js";
 import { dayKey, kstDate, monthRange, quarterKey } from "../kst.js";
-import { escapeLike, text } from "./products.js";
+import { escapeLike } from "./products.js";
+import { text } from "../text.js";
 
 export { NAME_NORM_SQL, normalizeName };
 

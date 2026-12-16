@@ -95,13 +95,16 @@ describe("물품 제공", () => {
       "POST /api/provisions": (init) => {
         const body = JSON.parse(String(init?.body));
         bodies.push(body);
-        if (!body.confirm.categoryLimits) {
+        // 두 번째에는 그사이 다른 자리에서 한도를 1로 바꿨다고 친다.
+        const limit = bodies.length === 1 ? 2 : 1;
+        const seen = (body.confirm.categoryLimits ?? []) as { limit: number }[];
+        if (seen[0]?.limit !== limit) {
           return {
             status: 409,
             body: {
               error: "CONFIRM_REQUIRED",
               message: "확인이 필요한 내용이 있어요.",
-              details: { violations: [{ category: "라면", mode: "category", limit: 2, quantity: 3 }], lifeloveRepeat: null },
+              details: { violations: [{ category: "라면", mode: "category", limit, quantity: 3 }], lifeloveRepeat: null },
             },
           };
         }
@@ -118,14 +121,20 @@ describe("물품 제공", () => {
     const dialog = await screen.findByRole("alertdialog", { name: "이대로 기록할까요?" });
     expect(dialog).toHaveTextContent("라면 3개 (한도 2개)");
     await user.click(within(dialog).getByRole("button", { name: "확인하고 기록" }));
+    // 확인하는 사이 정책이 바뀌어 경고가 달라지면 창을 닫지 않고 새 경고로 다시 묻는다.
+    expect(await within(dialog).findByText(/경고가 달라졌어요/)).toBeInTheDocument();
+    expect(dialog).toHaveTextContent("라면 3개 (한도 1개)");
+    await user.click(within(dialog).getByRole("button", { name: "확인하고 기록" }));
     expect(await screen.findByText("김하늘님 제공을 기록했어요(6점).")).toBeInTheDocument();
-    expect(bodies).toHaveLength(2);
-    const [first, second] = bodies as { requestId: string; items: unknown; confirm: object }[];
+    expect(bodies).toHaveLength(3);
+    const [first, second, third] = bodies as { requestId: string; items: unknown; confirm: object }[];
     expect(first!.items).toEqual([{ productId: 2, quantity: 3 }]);
     // 확인하고 다시 보낼 때도 같은 요청 번호(두 번 기록 방지).
     expect(second!.requestId).toBe(first!.requestId);
-    // 보여 준 경고(분류 한도)만 승인한다.
-    expect(second!.confirm).toEqual({ categoryLimits: true, lifeloveRepeat: false });
+    expect(third!.requestId).toBe(first!.requestId);
+    // 보여 준 경고만 승인한다.
+    expect(second!.confirm).toEqual({ categoryLimits: [{ category: "라면", mode: "category", limit: 2, quantity: 3 }], lifeloveRepeat: false });
+    expect(third!.confirm).toEqual({ categoryLimits: [{ category: "라면", mode: "category", limit: 1, quantity: 3 }], lifeloveRepeat: false });
     // 기록하면 대기에서 빠진다.
     await waitFor(() => expect(screen.queryByRole("heading", { name: "김하늘" })).not.toBeInTheDocument());
   });
@@ -232,7 +241,7 @@ describe("물품 제공", () => {
     expect(bodies).toHaveLength(2);
     expect(bodies[1]!.items).toEqual(bodies[0]!.items);
     expect(bodies[1]!.lifelove).toBe(false);
-    expect(bodies[1]!.confirm).toEqual({ categoryLimits: true, lifeloveRepeat: false });
+    expect(bodies[1]!.confirm).toEqual({ categoryLimits: [{ category: "라면", mode: "category", limit: 2, quantity: 3 }], lifeloveRepeat: false });
   });
 
   it("고객 확인을 기다리는 사이 이름을 고치면 앞서 고른 고객은 넣지 않는다", async () => {
@@ -275,10 +284,13 @@ describe("물품 제공", () => {
       await screen.findByRole("table", { name: "담은 물건" });
       vi.setSystemTime(new Date("2026-12-16T15:01:00Z"));
       await user.click(screen.getByRole("button", { name: "되돌리기" }));
+      // 임시 저장은 화면이 바뀐 뒤에 적히므로 적힐 때까지 기다린다(느린 PC에서는 늦게 적힌다).
+      await waitFor(() => {
+        const saved = JSON.parse(localStorage.getItem(draftKey(1, 1, "2026-12-16")) ?? "null");
+        expect(saved.visitors).toHaveLength(1);
+        expect(saved.visitors[0].lines).toEqual([]);
+      });
       expect(localStorage.getItem(draftKey(1, 1, "2026-12-17"))).toBeNull();
-      const saved = JSON.parse(localStorage.getItem(draftKey(1, 1, "2026-12-16")) ?? "null");
-      expect(saved.visitors).toHaveLength(1);
-      expect(saved.visitors[0].lines).toEqual([]);
     } finally {
       vi.useRealTimers();
     }

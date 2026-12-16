@@ -4,6 +4,7 @@ import { NotFound } from "../pages/NotFound";
 import { ProvisionPage } from "../features/provision/ProvisionPage";
 import { Placeholder } from "../pages/Placeholder";
 import { CustomersPage } from "../features/customers/CustomersPage";
+import { ProductsPage } from "../features/products/ProductsPage";
 import { AppShell } from "./AppShell";
 import { Gate } from "./Gate";
 import { RequireManager } from "./RequireManager";
@@ -22,7 +23,7 @@ export const routes = [
       { index: true, element: <Placeholder title="대시보드" /> },
       { path: "provision", element: <ProvisionPage /> },
       { path: "customers", element: <CustomersPage /> },
-      { path: "products", element: <Placeholder title="상품" /> },
+      { path: "products", element: <ProductsPage /> },
       { path: "statistics", element: <Placeholder title="통계" /> },
       { path: "me", element: <MePage /> },
       {

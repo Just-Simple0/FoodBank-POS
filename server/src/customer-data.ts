@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { text } from "./routes/products.js";
+import { text } from "./text.js";
 
 /** 고객 상태. 사무직은 '지원'만 본다(설계 3장). */
 export const STATUSES = ["지원", "중단", "제외", "사망"] as const;
@@ -19,6 +19,10 @@ const NAME_STRIP_RE = new RegExp(`[${SPACE_CHARS}-]`, "g");
 export const NAME_NORM_SQL = nameNormSql("name");
 export function nameNormSql(col: string): string {
   return `regexp_replace(lower(${col}), '[${SPACE_CHARS}-]', '', 'g')`;
+}
+/** tidyName과 같은 정리를 SQL에서(공백류를 보통 공백 하나로, 앞뒤 공백 없앰). */
+export function tidyNameSql(col: string): string {
+  return `btrim(regexp_replace(${col}, '[${SPACE_CHARS}]+', ' ', 'g'))`;
 }
 export function normalizeName(s: string): string {
   return s.toLowerCase().replace(NAME_STRIP_RE, "");

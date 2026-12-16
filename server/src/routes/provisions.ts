@@ -16,9 +16,23 @@ const LIMIT_TENTHS = POINT_LIMIT * 10;
 
 const MAX_QTY = 999;
 const quantity = z.number().int().min(1).max(MAX_QTY);
+/** 화면이 보여 주고 확인받은 분류 한도 초과 목록. 그사이 정책이 바뀌어 목록이 달라지면 다시 묻는다. */
+const seenViolation = z.union([
+  z.object({ category: z.string().max(200), mode: z.literal("category"), limit: z.number(), quantity: z.number() }),
+  z.object({ category: z.string().max(200), mode: z.literal("price"), limit: z.number(), price: z.number(), quantity: z.number() }),
+]);
 const confirmSchema = z
-  .object({ categoryLimits: z.boolean().default(false), lifeloveRepeat: z.boolean().default(false) })
+  .object({ categoryLimits: z.array(seenViolation).max(500).default([]), lifeloveRepeat: z.boolean().default(false) })
   .default({});
+
+const violationKey = (v: Violation) => JSON.stringify([v.category, v.mode, v.mode === "price" ? v.price : null, v.limit, v.quantity]);
+/** 지금 경고가 확인받은 목록과 똑같은지(순서는 보지 않는다). */
+function sameViolations(now: readonly Violation[], seen: readonly Violation[]): boolean {
+  if (now.length !== seen.length) return false;
+  const a = now.map(violationKey).sort();
+  const b = seen.map(violationKey).sort();
+  return a.every((k, i) => k === b[i]);
+}
 
 const createBody = z.object({
   requestId: z.string().uuid(),
@@ -73,16 +87,29 @@ function mergeByProduct<T extends { productId: number; quantity: number }>(items
   return m;
 }
 
-async function productLines(c: Client, qty: Map<number, number>): Promise<Line[]> {
-  if (qty.size === 0) return [];
-  const ids = [...qty.keys()];
-  const { rows } = await c.query<{ id: number; name: string; category: string; price: string }>(
-    "SELECT id, name, category, price FROM products WHERE id = ANY($1::bigint[])",
+type ProductRef = { id: number; name: string; category: string; price: string };
+
+/**
+ * 품목에 넣을 상품 줄을 id 순서로 잠근다(FOR KEY SHARE: 지우기만 막고 고치기는 막지 않는다).
+ * 상품 지우기는 상품 줄을 먼저 잠근 뒤 품목을 바꾸므로, 품목을 지우거나 넣기 전에 여기서 먼저 잠가야
+ * 잠금 순서가 같아져 교착이 생기지 않는다. 그사이 지워진 상품은 PRODUCT_GONE으로 알린다.
+ */
+async function lockProducts(c: Client, ids: readonly number[]): Promise<Map<number, ProductRef>> {
+  if (ids.length === 0) return new Map();
+  const { rows } = await c.query<ProductRef>(
+    "SELECT id, name, category, price FROM products WHERE id = ANY($1::bigint[]) ORDER BY id FOR KEY SHARE",
     [ids],
   );
   const found = new Map(rows.map((r) => [r.id, r]));
   const gone = ids.filter((id) => !found.has(id));
   if (gone.length) throw new HttpError(409, "PRODUCT_GONE", "지워진 상품이 있어요. 목록에서 빼고 다시 해 주세요.", { productIds: gone });
+  return found;
+}
+
+async function productLines(c: Client, qty: Map<number, number>): Promise<Line[]> {
+  if (qty.size === 0) return [];
+  const ids = [...qty.keys()];
+  const found = await lockProducts(c, ids);
   return ids.map((id) => {
     const p = found.get(id)!;
     return { productId: id, name: p.name, category: p.category, priceTenths: toTenths(p.price), quantity: qty.get(id)! };
@@ -98,9 +125,9 @@ function checkLimit(totalTenths: number) {
 /** 확인이 필요한 경고. 하나라도 확인 안 받았으면 모두 함께 돌려준다(화면에서 한 번에 묻게). */
 function requireConfirm(
   warnings: { violations: Violation[]; lifeloveRepeat: string | null },
-  confirm: { categoryLimits: boolean; lifeloveRepeat: boolean },
+  confirm: { categoryLimits: readonly Violation[]; lifeloveRepeat: boolean },
 ) {
-  const needCat = warnings.violations.length > 0 && !confirm.categoryLimits;
+  const needCat = warnings.violations.length > 0 && !sameViolations(warnings.violations, confirm.categoryLimits);
   const needLife = warnings.lifeloveRepeat !== null && !confirm.lifeloveRepeat;
   if (needCat || needLife) {
     throw new HttpError(409, "CONFIRM_REQUIRED", "확인이 필요한 내용이 있어요.", {
@@ -345,6 +372,8 @@ export function provisionsRouter(pool: Pool, deps: AccessDeps, now: () => Date):
           addQty(prodQty, it.productId, it.quantity);
         }
       }
+      // 남길 상품과 새로 넣을 상품을 품목을 바꾸기 전에 먼저 잠근다(상품 지우기와 잠금 순서를 맞춘다).
+      await lockProducts(c, [...prodQty.keys()]);
       const newProducts = new Map([...prodQty].filter(([pid]) => !byOriginalProduct.has(pid)));
       const fresh = await productLines(c, newProducts);
       const freshById = new Map(fresh.map((l) => [l.productId!, l]));

@@ -27,7 +27,7 @@ import { draftKey, loadDraft, saveDraft } from "./draft";
 import { PointsMeter } from "./PointsMeter";
 import { ProductEntry, type ProductEntryHandle } from "./ProductEntry";
 import { useCartShortcuts } from "./useCartShortcuts";
-import { Warnings, type ServerWarnings } from "./Warnings";
+import { CONFIRM_CHANGED, Warnings, type ServerWarnings } from "./Warnings";
 
 interface Visitor {
   customerId: number;
@@ -109,6 +109,17 @@ export function ProvideTab() {
   const active = queue.visitors.find((v) => v.customerId === queue.active) ?? null;
 
   const focusEntry = () => entryRef.current?.focus();
+  // 대기를 바꾼 뒤(넣기·고르기·끝내기) 초점은 바뀐 화면이 그려진 다음에 옮긴다.
+  // 다음 프레임에 옮기면 느린 PC에서 화면이 아직 안 그려져 초점이 그대로 남을 수 있다.
+  const afterQueue = useRef<(() => void) | null>(null);
+  const focusAfterQueue = (run: () => void) => {
+    afterQueue.current = run;
+  };
+  useEffect(() => {
+    const run = afterQueue.current;
+    afterQueue.current = null;
+    run?.();
+  }, [queue]);
 
   /** 대기에 넣기. 이번 달에 이미 받아 간 고객은 넣지 않고 까닭을 돌려준다(찾기 칸에 뜬다). */
   async function addVisitor(c: CustomerHit, isCurrent: () => boolean): Promise<string | void> {
@@ -128,8 +139,8 @@ export function ProvideTab() {
       // 기다리는 사이 지금 고객의 바코드 조회나 기록이 시작됐으면 바꾸지 않는다.
       if (panelBusyRef.current) return BUSY;
     }
+    focusAfterQueue(focusEntry);
     dispatch({ type: "add", customerId: c.id });
-    requestAnimationFrame(focusEntry);
   }
 
   /** 대기에서 뺀 뒤 초점: 그다음 고객, 없으면 고객 찾기 칸. */
@@ -164,8 +175,8 @@ export function ProvideTab() {
                 onSelect={() => {
                   if (v.customerId === queue.active) return focusEntry();
                   if (panelBusy) return void toastError(null, BUSY);
+                  focusAfterQueue(focusEntry);
                   dispatch({ type: "select", customerId: v.customerId });
-                  requestAnimationFrame(focusEntry);
                 }}
                 removeLocked={panelBusy && v.customerId === queue.active}
                 onRemove={() => removeVisitor(v.customerId)}
@@ -188,9 +199,9 @@ export function ProvideTab() {
           setLifelove={(value) => dispatch({ type: "lifelove", customerId: active.customerId, value })}
           onDone={() => {
             const others = queue.visitors.length > 1;
-            dispatch({ type: "remove", customerId: active.customerId });
             // 기다리는 고객이 더 있으면 다음 고객을 바로 담게, 없으면 새 고객을 찾게.
-            requestAnimationFrame(() => (others ? focusEntry() : searchRef.current?.focus()));
+            focusAfterQueue(() => (others ? focusEntry() : searchRef.current?.focus()));
+            dispatch({ type: "remove", customerId: active.customerId });
           }}
         />
       ) : (
@@ -399,8 +410,13 @@ function VisitorPanel({
       return;
     }
     try {
-      await send(warn.payload, { categoryLimits: warn.w.violations.length > 0, lifeloveRepeat: warn.w.lifeloveRepeat !== null });
+      await send(warn.payload, { categoryLimits: warn.w.violations, lifeloveRepeat: warn.w.lifeloveRepeat !== null });
     } catch (err) {
+      if (err instanceof ApiError && err.code === "CONFIRM_REQUIRED") {
+        // 확인하는 사이 분류 정책이 바뀌어 경고가 달라졌다. 새 경고를 보여 주고 다시 확인받는다.
+        setWarn({ w: err.details as unknown as ServerWarnings, payload: warn.payload });
+        throw new ApiError(409, "CONFIRM_CHANGED", CONFIRM_CHANGED);
+      }
       if (unknownOutcome(err)) setUnanswered(true);
       throw err;
     }

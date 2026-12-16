@@ -21,7 +21,7 @@ import { CustomerSearch } from "./CustomerSearch";
 import { PointsMeter } from "./PointsMeter";
 import { ProductEntry, type ProductEntryHandle } from "./ProductEntry";
 import { useCartShortcuts } from "./useCartShortcuts";
-import { Warnings, type ServerWarnings } from "./Warnings";
+import { CONFIRM_CHANGED, Warnings, type ServerWarnings } from "./Warnings";
 
 /** 제공 기록의 품목을 장바구니 줄로. 같은 상품이 두 줄이면 합친다. */
 export function linesOf(p: Provision): CartLine[] {
@@ -257,6 +257,8 @@ function ExchangeEditor({
     } catch (err) {
       if (err instanceof ApiError && err.code === "CONFIRM_REQUIRED") {
         setWarn(err.details as unknown as ServerWarnings);
+        // 경고 확인창에서 보냈는데 경고가 달라졌으면(그사이 분류 정책이 바뀜) 창을 닫지 않고 새 경고로 다시 묻는다.
+        if (confirm.categoryLimits) throw new ApiError(409, "CONFIRM_CHANGED", CONFIRM_CHANGED);
         return;
       }
       if (err instanceof ApiError && err.code === "PRODUCT_GONE") {
@@ -381,7 +383,7 @@ function ExchangeEditor({
         title="이대로 교환할까요?"
         description={warn ? <Warnings w={warn} /> : ""}
         confirmLabel="확인하고 교환"
-        onConfirm={() => send({ categoryLimits: true })}
+        onConfirm={() => send({ categoryLimits: warn?.violations ?? [] })}
         restoreFocus={focusEntry}
       />
     </section>
