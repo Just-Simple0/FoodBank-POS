@@ -11,8 +11,16 @@ import { draftKey } from "./draft";
 // 모두 지어낸 가짜 데이터.
 afterEach(() => {
   vi.unstubAllGlobals();
+  vi.restoreAllMocks();
   localStorage.clear();
 });
+
+/** 바코드 스캐너 흉내: 시계를 멈춰 두면 그동안 친 글자는 한꺼번에 들어온 것으로 보인다. pause()로만 시간이 흐른다. */
+function scannerClock() {
+  let t = 1_000_000;
+  vi.spyOn(performance, "now").mockImplementation(() => t);
+  return { pause: () => void (t += 1000) };
+}
 
 const hit = (over: Partial<CustomerHit> = {}): CustomerHit => ({
   id: 7,
@@ -275,10 +283,11 @@ describe("물품 제공", () => {
   it("상품 수량 칸에 바코드가 찍히면 친 수량은 두고 바코드만 넘긴다", async () => {
     routes();
     const user = await addCustomer();
+    const clock = scannerClock();
     const qty = screen.getByRole("textbox", { name: "수량" });
     await user.clear(qty);
     await user.type(qty, "3");
-    await new Promise((r) => setTimeout(r, 60));
+    clock.pause();
     await user.type(qty, "2000000000015{Enter}", { initialSelectionStart: 1, initialSelectionEnd: 1 });
     const table = await screen.findByRole("table", { name: "담은 물건" });
     expect(within(table).getByRole("textbox", { name: /쌀 4kg/ })).toHaveValue("3");
@@ -329,7 +338,7 @@ describe("물품 제공", () => {
     const table = await screen.findByRole("table", { name: "담은 물건" });
     const qty = within(table).getByRole("textbox", { name: /쌀 4kg/ });
     // 칸에 원래 수(1)가 남아 있는 채로 찍혀도 바코드만 골라낸다.
-    await new Promise((r) => setTimeout(r, 60));
+    scannerClock().pause();
     await user.type(qty, "2000000000022{Enter}", { initialSelectionStart: 1, initialSelectionEnd: 1 });
     expect(await within(table).findByText("컵라면")).toBeInTheDocument();
     expect(within(table).getByRole("textbox", { name: /쌀 4kg/ })).toHaveValue("1");
