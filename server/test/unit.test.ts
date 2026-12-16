@@ -11,7 +11,7 @@ import { ConfigError, isLocalDatabaseUrl, loadConfig } from "../src/config.js";
 import { cutoffDay } from "../src/retention.js";
 import { clientTailnetIp } from "../src/identity.js";
 import { isAllowedHost, isLoopback, isTailnetIp, lastForwardedFor, normalizeIp } from "../src/net.js";
-import { createPrivateDir, publishNoOverwrite, sealPrivateFile } from "../src/private-file.js";
+import { createPrivateDir, psEnv, publishNoOverwrite, sealPrivateFile } from "../src/private-file.js";
 import { isNoMatch, parseWhoIs } from "../src/tailscale/whois.js";
 
 describe("net", () => {
@@ -232,12 +232,13 @@ describe("백업을 푼 파일", () => {
             "$p = $env:F; $s = if ([System.IO.Directory]::Exists($p)) { [System.IO.Directory]::GetAccessControl($p) } else { [System.IO.File]::GetAccessControl($p) }; " +
               "$s.GetAccessRules($true, $true, [System.Security.Principal.SecurityIdentifier]) | ForEach-Object { $_.IdentityReference.Value + '|' + $_.IsInherited }",
           ],
-          { encoding: "utf8", env: { ...process.env, PSModulePath: undefined, F: f } },
+          { encoding: "utf8", env: { ...psEnv(), F: f } },
         )
           .trim()
           .split(/\r?\n/);
       const me = execFileSync("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", "[System.Security.Principal.WindowsIdentity]::GetCurrent().User.Value"], {
         encoding: "utf8",
+        env: psEnv(),
       }).trim();
       assert.deepEqual(rulesOf(priv), [`${me}|False`]);
       assert.deepEqual(rulesOf(file), [`${me}|True`]);

@@ -69,13 +69,18 @@ $acl.SetAccessRuleProtection($true, $true)
 Write-Acl $acl
 ${PS_CHECK}`;
 
+/** PowerShell에 넘길 환경. Windows는 이름의 대소문자를 가리지 않으므로 PSModulePath를 어떤 표기든 뺀다. */
+export function psEnv(): NodeJS.ProcessEnv {
+  return Object.fromEntries(Object.entries(process.env).filter(([k]) => k.toLowerCase() !== "psmodulepath"));
+}
+
 function powershell(script: string, target: string) {
   execFileSync("powershell.exe", ["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-Command", script], {
     stdio: ["ignore", "ignore", "pipe"],
     encoding: "utf8",
     windowsHide: true,
     // PowerShell 7 쪽 모듈 경로가 섞이면 Windows PowerShell이 모듈을 못 읽으므로 기본값으로 둔다(.NET만 쓰지만 만일을 위해).
-    env: { ...process.env, PSModulePath: undefined, POS_TARGET: target },
+    env: { ...psEnv(), POS_TARGET: target },
   });
 }
 
