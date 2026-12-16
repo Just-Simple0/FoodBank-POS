@@ -562,6 +562,48 @@ describe("교환", () => {
     assert.equal(await count("SELECT count(*) AS n FROM provision_exchanges"), 1);
   });
 
+  it("상품 지우기와 교환이 겹쳐도 교착 없이 교환이 PRODUCT_GONE으로 끝난다", async () => {
+    const { rice, milk, prov } = await setup();
+    // 상품 지우기가 먼저 상품 줄을 잠근 상태를 만든다(지우기 경로와 같은 순서).
+    const del = await pool.connect();
+    try {
+      await del.query("BEGIN");
+      await del.query("LOCK TABLE products IN ROW EXCLUSIVE MODE");
+      await del.query("SELECT id FROM products WHERE id = $1 FOR UPDATE", [rice]);
+      const ex = api()
+        .post(`/api/provisions/${prov.id}/exchange`, {
+          version: prov.version,
+          items: [
+            { productId: rice, quantity: 2 },
+            { productId: milk, quantity: 3 },
+          ],
+        })
+        .then((r) => r);
+      // 교환이 상품 잠금을 기다릴 때까지 기다린다.
+      for (let i = 0; ; i++) {
+        const w = await count(
+          "SELECT count(*) AS n FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock' AND pid <> $1",
+          [(await del.query<{ pid: number }>("SELECT pg_backend_pid() AS pid")).rows[0]!.pid],
+        );
+        if (w > 0) break;
+        assert.ok(i < 200, "교환이 잠금을 기다리지 않았어요");
+        await new Promise((res) => setTimeout(res, 10));
+      }
+      // 지우기가 품목을 바꿔도(ON DELETE SET NULL) 교환이 품목을 잡고 있지 않아 막히지 않는다.
+      await del.query("DELETE FROM products WHERE id = $1", [rice]);
+      await del.query("COMMIT");
+      const r = await ex;
+      assert.equal(r.status, 409);
+      assert.equal(r.body.error, "PRODUCT_GONE");
+      assert.deepEqual(r.body.details.productIds, [rice]);
+    } finally {
+      await del.query("ROLLBACK").catch(() => undefined);
+      del.release();
+    }
+    assert.equal(await count("SELECT count(*) AS n FROM provision_exchanges"), 0);
+    assert.equal(await count("SELECT count(*) AS n FROM provision_items WHERE provision_id = $1", [prov.id]), 2);
+  });
+
   it("사무직은 지원 중이 아닌 고객의 제공을 보거나 교환할 수 없다(관리직은 된다)", async () => {
     const { c, rice, prov } = await setup();
     await pool.query("UPDATE customers SET status = '중단' WHERE id = $1", [c]);
