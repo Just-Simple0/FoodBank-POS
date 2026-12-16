@@ -201,17 +201,22 @@ function colName(i: number): string {
   return s;
 }
 
+/** 쓸 칸 값. 숫자는 엑셀에서 더하고 정렬할 수 있게 숫자 칸으로 쓴다. */
+export type SheetCell = string | number;
+
 /**
- * 머리줄 + 줄들을 한 시트짜리 .xlsx로. 모든 칸은 글자 칸(inlineStr)이라 '='로 시작해도 수식이 되지 않고,
- * 0으로 시작하는 전화번호도 그대로 남는다.
+ * 한 시트짜리 표를 만든다. 첫 줄(머리줄)은 굵게. 글자 값은 글자 칸(inlineStr)이라 '='로 시작해도
+ * 수식이 되지 않고, 0으로 시작하는 전화번호도 그대로 남는다.
+ * boldRows: 굵게 쓸 본문 줄 번호(rows 안에서 0부터, 예: 소계 줄).
  */
-export function writeSheet(opts: { sheetName: string; header: string[]; rows: string[][]; widths?: number[] }): Uint8Array {
-  const { header, rows, widths } = opts;
+export function writeSheet(opts: { sheetName: string; header: string[]; rows: SheetCell[][]; widths?: number[]; boldRows?: ReadonlySet<number> }): Uint8Array {
+  const { header, rows, widths, boldRows } = opts;
   const sheetName = esc(opts.sheetName.replace(/[\\/?*[\]:]/g, "").slice(0, 31) || "Sheet1");
-  const rowXml = (cells: string[], r: number, style: number) =>
-    `<row r="${r}">${cells
-      .map((v, i) => `<c r="${colName(i)}${r}" t="inlineStr"${style ? ` s="${style}"` : ""}><is><t xml:space="preserve">${esc(v)}</t></is></c>`)
-      .join("")}</row>`;
+  const cellXml = (v: SheetCell, ref: string, style: number) =>
+    typeof v === "number" && Number.isFinite(v)
+      ? `<c r="${ref}"${style ? ` s="${style}"` : ""}><v>${v}</v></c>`
+      : `<c r="${ref}" t="inlineStr"${style ? ` s="${style}"` : ""}><is><t xml:space="preserve">${esc(String(v))}</t></is></c>`;
+  const rowXml = (cells: SheetCell[], r: number, style: number) => `<row r="${r}">${cells.map((v, i) => cellXml(v, `${colName(i)}${r}`, style)).join("")}</row>`;
   const cols = widths?.length
     ? `<cols>${widths.map((w, i) => `<col min="${i + 1}" max="${i + 1}" width="${w}" customWidth="1"/>`).join("")}</cols>`
     : "";
@@ -220,7 +225,7 @@ export function writeSheet(opts: { sheetName: string; header: string[]; rows: st
     `<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">` +
     `<sheetViews><sheetView workbookViewId="0"><pane ySplit="1" topLeftCell="A2" activePane="bottomLeft" state="frozen"/></sheetView></sheetViews>` +
     `<sheetFormatPr defaultRowHeight="15"/>${cols}` +
-    `<sheetData>${rowXml(header, 1, 1)}${rows.map((r, i) => rowXml(r, i + 2, 0)).join("")}</sheetData></worksheet>`;
+    `<sheetData>${rowXml(header, 1, 1)}${rows.map((r, i) => rowXml(r, i + 2, boldRows?.has(i) ? 1 : 0)).join("")}</sheetData></worksheet>`;
 
   const files: Record<string, Uint8Array> = {
     "[Content_Types].xml": strToU8(

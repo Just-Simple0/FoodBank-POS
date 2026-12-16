@@ -7,6 +7,7 @@ import { withTx } from "../db.js";
 import { HttpError } from "../errors.js";
 import { requireAccess, requireManager, type AccessDeps } from "../gate.js";
 import { dayKey, kstDate } from "../kst.js";
+import { applyProvisionApproval, PROVISION_APPROVAL_TYPES } from "../provision-store.js";
 import { text } from "../text.js";
 
 const idParam = z.object({ id: z.coerce.number().int().positive() });
@@ -55,7 +56,7 @@ async function closeNotice(c: Client, id: number, userId: number) {
 }
 
 /**
- * 관리직의 승인 처리(4단계는 고객 요청만). 승인하면 요청 상태·실제 반영·감사 기록을 한 트랜잭션으로.
+ * 관리직의 승인 처리(고객 요청과 6단계의 제공 기록 요청). 승인하면 요청 상태·실제 반영·감사 기록을 한 트랜잭션으로.
  * 승인 큐 화면은 7단계.
  */
 export function adminApprovalsRouter(pool: Pool, deps: AccessDeps, now: () => Date): Router {
@@ -74,10 +75,14 @@ export function adminApprovalsRouter(pool: Pool, deps: AccessDeps, now: () => Da
     const me = req.access!.user;
     const out = await withTx(pool, async (c) => {
       const a = await lockPending(c, id);
-      if (!(CUSTOMER_APPROVAL_TYPES as readonly string[]).includes(a.type)) {
+      let result: Record<string, unknown>;
+      if ((CUSTOMER_APPROVAL_TYPES as readonly string[]).includes(a.type)) {
+        result = await applyApproval(c, a, me.tailscale_login, dayKey(kstDate(now())), allowDuplicate);
+      } else if ((PROVISION_APPROVAL_TYPES as readonly string[]).includes(a.type)) {
+        result = await applyProvisionApproval(c, a, me.tailscale_login, now());
+      } else {
         throw new HttpError(400, "UNSUPPORTED_APPROVAL", "이 화면에서 처리할 수 없는 요청이에요.");
       }
-      const result = await applyApproval(c, a, me.tailscale_login, dayKey(kstDate(now())), allowDuplicate);
       const { rows } = await c.query<ApprovalRow>(
         `UPDATE approvals SET status = 'approved', decided_by = $2, decided_at = now(), applied_result = $3 WHERE id = $1 RETURNING ${COLS}`,
         [id, me.tailscale_login, JSON.stringify(result)],

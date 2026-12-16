@@ -399,6 +399,77 @@ describe("물품 제공", () => {
     expect(bodies[1]!.requestId).toBe(bodies[0]!.requestId);
   });
 
+  it("다시 보낸 사이 그 제공이 지워졌으면 알리고, 다음에는 새 요청 번호로 보낸다", async () => {
+    const bodies: { requestId: string }[] = [];
+    routes({
+      "GET /api/customers/7/provision-status": () => ({ body: status({ visitedThisMonth: null }) }),
+      "POST /api/provisions": (init) => {
+        bodies.push(JSON.parse(String(init?.body)));
+        if (bodies.length === 1) throw new TypeError("network");
+        if (bodies.length === 2) return { status: 409, body: { error: "REQUEST_DELETED", message: "이 제공은 기록된 뒤 다른 자리에서 지워졌어요. 통계에서 제공 내역을 확인해 주세요." } };
+        return { status: 201, body: { provision: { id: 2, total: 7 } } };
+      },
+    });
+    const user = await addCustomer();
+    await user.type(entry(), "2000000000015{Enter}");
+    await screen.findByRole("table", { name: "담은 물건" });
+    const save = screen.getByRole("button", { name: /제공 기록하기/ });
+    await user.click(save);
+    await waitFor(() => expect(save).toBeEnabled());
+    await user.click(save);
+    expect((await screen.findAllByText(/다른 자리에서 지워졌어요/)).length).toBeGreaterThan(0);
+    await waitFor(() => expect(save).toBeEnabled());
+    await user.click(save);
+    expect((await screen.findAllByText("김하늘님 제공을 기록했어요(7점).")).length).toBeGreaterThan(0);
+    expect(bodies[1]!.requestId).toBe(bodies[0]!.requestId);
+    expect(bodies[2]!.requestId).not.toBe(bodies[0]!.requestId);
+  });
+
+  it("경고 확인 뒤 답을 못 받고 그사이 지워졌으면 확인창을 닫고, 다음에는 새 요청 번호로 보낸다", async () => {
+    const bodies: { requestId: string; confirm: { categoryLimits?: unknown[] } }[] = [];
+    routes({
+      "GET /api/customers/7/provision-status": () => ({ body: status({ visitedThisMonth: null }) }),
+      "GET /api/products/barcode/2000000000015": () => ({ body: { product: { ...ramen, barcode: "2000000000015" } } }),
+      "POST /api/provisions": (init) => {
+        const body = JSON.parse(String(init?.body));
+        bodies.push(body);
+        if (!body.confirm.categoryLimits?.length) {
+          return {
+            status: 409,
+            body: {
+              error: "CONFIRM_REQUIRED",
+              message: "확인이 필요한 내용이 있어요.",
+              details: { violations: [{ category: "라면", mode: "category", limit: 2, quantity: 3 }], lifeloveRepeat: null },
+            },
+          };
+        }
+        if (bodies.length === 2) throw new TypeError("network");
+        if (bodies.length === 3) return { status: 409, body: { error: "REQUEST_DELETED", message: "이 제공은 기록된 뒤 다른 자리에서 지워졌어요. 통계에서 제공 내역을 확인해 주세요." } };
+        return { status: 201, body: { provision: { id: 2, total: 6 } } };
+      },
+    });
+    const user = await addCustomer();
+    await user.clear(screen.getByRole("textbox", { name: "수량" }));
+    await user.type(screen.getByRole("textbox", { name: "수량" }), "3");
+    await user.type(entry(), "2000000000015{Enter}");
+    await screen.findByRole("list", { name: "분류 한도를 넘은 것" });
+    await user.click(screen.getByRole("button", { name: /제공 기록하기/ }));
+    const dialog = await screen.findByRole("alertdialog", { name: "이대로 기록할까요?" });
+    await user.click(within(dialog).getByRole("button", { name: "확인하고 기록" }));
+    await waitFor(() => expect(within(dialog).getByRole("button", { name: "확인하고 기록" })).toBeEnabled());
+    // 같은 확인창에서 다시 누른다 → 그사이 지워졌다는 답 → 창을 닫고 알린다.
+    await user.click(within(dialog).getByRole("button", { name: "확인하고 기록" }));
+    expect((await screen.findAllByText(/다른 자리에서 지워졌어요/)).length).toBeGreaterThan(0);
+    await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
+    expect(bodies[2]!.requestId).toBe(bodies[0]!.requestId);
+    // 새로 시작하면 새 요청 번호로, 경고도 다시 묻는다.
+    await user.click(screen.getByRole("button", { name: /제공 기록하기/ }));
+    const again = await screen.findByRole("alertdialog", { name: "이대로 기록할까요?" });
+    await user.click(within(again).getByRole("button", { name: "확인하고 기록" }));
+    expect((await screen.findAllByText("김하늘님 제공을 기록했어요(6점).")).length).toBeGreaterThan(0);
+    expect(bodies.at(-1)!.requestId).not.toBe(bodies[0]!.requestId);
+  });
+
   it("수량 칸에서 바로 Ctrl+Enter를 눌러도 고친 수량으로 기록한다", async () => {
     let body: { items: unknown } | undefined;
     routes({

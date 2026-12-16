@@ -5,6 +5,7 @@ import { ProvisionPage } from "../features/provision/ProvisionPage";
 import { Placeholder } from "../pages/Placeholder";
 import { CustomersPage } from "../features/customers/CustomersPage";
 import { ProductsPage } from "../features/products/ProductsPage";
+import { StatisticsPage } from "../features/stats/StatisticsPage";
 import { AppShell } from "./AppShell";
 import { Gate } from "./Gate";
 import { RequireManager } from "./RequireManager";
@@ -24,7 +25,7 @@ export const routes = [
       { path: "provision", element: <ProvisionPage /> },
       { path: "customers", element: <CustomersPage /> },
       { path: "products", element: <ProductsPage /> },
-      { path: "statistics", element: <Placeholder title="통계" /> },
+      { path: "statistics", element: <StatisticsPage /> },
       { path: "me", element: <MePage /> },
       {
         path: "admin",

@@ -15,6 +15,8 @@ import { customersRouter } from "./routes/customers.js";
 import { meRouter } from "./routes/me.js";
 import { categoryPoliciesRouter, productsRouter } from "./routes/products.js";
 import { provisionsRouter } from "./routes/provisions.js";
+import { statsRouter } from "./routes/stats.js";
+import { HolidayCalendar, nagerHolidays, type HolidaySource } from "./holidays.js";
 import { WhoIsUnavailableError, type WhoIs } from "./tailscale/whois.js";
 
 export interface AppOptions {
@@ -32,6 +34,10 @@ export interface AppOptions {
   logError?: (err: unknown) => void;
   /** 테스트용 현재 시각. 기본은 실제 시각. */
   now?: () => Date;
+  /** 공휴일을 얻는 곳(통계 기준일). 기본은 공개 API(date.nager.at). 테스트에서는 가짜를 넣는다. */
+  holidays?: HolidaySource;
+  /** 테스트용 엑셀 내려받기 최대 줄 수. 기본은 50,000. */
+  exportMax?: number;
 }
 
 export function createApp(opts: AppOptions) {
@@ -106,6 +112,7 @@ export function createApp(opts: AppOptions) {
   app.use("/api/products", productsRouter(opts.pool, deps));
   app.use("/api/category-policies", categoryPoliciesRouter(opts.pool, deps));
   app.use("/api/provisions", provisionsRouter(opts.pool, deps, now));
+  app.use("/api/stats", statsRouter(opts.pool, deps, now, new HolidayCalendar(opts.holidays ?? nagerHolidays(), now), opts.exportMax));
 
   app.use("/api", (_req, _res, next) => next(new HttpError(404, "NOT_FOUND", "없는 주소예요.")));
 

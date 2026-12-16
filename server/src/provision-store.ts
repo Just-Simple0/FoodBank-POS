@@ -1,0 +1,213 @@
+import type { Client } from "./db.js";
+import { HttpError } from "./errors.js";
+import { addDays } from "./holidays.js";
+import { dayKey, kstDate, periodKey } from "./kst.js";
+
+/**
+ * 제공 기록 고치기·지우기·생명사랑 취소(6단계, 통계 화면). 관리직이 바로 할 때와 사무직 요청을 승인할 때가 같은 함수를 쓴다.
+ * 예전 앱처럼 고칠 수 있는 것은 고객과 처리자뿐이다. 제공일시·품목은 고치지 않는다(품목은 지우고 다시 등록).
+ *
+ * 잠금 순서: 고객 표(ROW EXCLUSIVE) → 고객 줄(id 순) → 제공 줄. 제공 등록·고객 지우기와 같은 순서라 서로 기다리다 멈추지 않는다.
+ */
+
+export const PROVISION_APPROVAL_TYPES = ["provision_update", "provision_delete", "lifelove_delete"] as const;
+
+export interface ProvisionChanges {
+  customerId?: { from: number | null; to: number };
+  handledBy?: { from: string | null; to: string };
+}
+
+export interface ProvisionTarget {
+  id: number;
+  customer_id: number | null;
+  customer_name: string;
+  customer_birth: string | null;
+  provided_at: Date;
+  handled_by: string | null;
+  lifelove: boolean;
+  quarter_key: string | null;
+  total: string;
+  version: number;
+}
+const COLS = "id, customer_id, customer_name, customer_birth::text AS customer_birth, provided_at, handled_by, lifelove, quarter_key, total, version";
+
+export interface CustomerRef {
+  id: number;
+  name: string;
+  birth: string | null;
+  status: string;
+}
+
+export const provisionNotFound = () => new HttpError(404, "PROVISION_NOT_FOUND", "제공 기록을 찾지 못했어요.");
+const customerNotFound = () => new HttpError(404, "CUSTOMER_NOT_FOUND", "고객을 찾지 못했어요.");
+export const provisionStale = () => new HttpError(409, "STALE", "그사이 다른 자리에서 이 제공을 바꿨어요. 목록을 새로 불러와 주세요.");
+
+/** 사무직은 지원 중인 고객의 기록만 다룬다(설계 3장). 고객이 지워진 기록은 관리직만. */
+export function checkVisible(manager: boolean, target: ProvisionTarget, customers: Map<number, CustomerRef>) {
+  if (manager) return;
+  const cust = target.customer_id === null ? undefined : customers.get(target.customer_id);
+  if (cust?.status !== "지원") throw provisionNotFound();
+}
+
+/** 옮겨 갈 고객: 있어야 하고 지원 중이어야 한다. 사무직에게는 지원 중이 아닌 고객이 있는지도 알리지 않는다. */
+export function checkNewCustomer(manager: boolean, id: number, customers: Map<number, CustomerRef>): CustomerRef {
+  const c = customers.get(id);
+  if (!c || (!manager && c.status !== "지원")) throw customerNotFound();
+  if (c.status !== "지원") throw new HttpError(409, "CUSTOMER_NOT_SUPPORTED", `지원 중인 고객이 아니에요(${c.status}).`);
+  return c;
+}
+
+/**
+ * 제공 줄과 관련 고객 줄을 잠근다. lock이 false면 잠그지 않고 읽기만 한다(사무직의 요청 만들기).
+ * 고객 줄을 먼저 잡아야 해서 제공의 고객 번호를 먼저 읽고, 잠근 뒤에 바뀌었으면 STALE로 알린다.
+ * 잠그지 않을 때는 그사이 바뀌었으면 다시 읽는다(사무직에게 볼 수 없는 기록의 STALE이 나가지 않게).
+ */
+export async function loadTarget(
+  c: Client,
+  id: number,
+  opts: { newCustomerId?: number; lock: boolean },
+): Promise<{ target: ProvisionTarget; customers: Map<number, CustomerRef> }> {
+  for (let tries = 0; ; tries++) {
+    const r = await loadOnce(c, id, opts);
+    if (r) return r;
+    if (opts.lock || tries >= 2) throw provisionStale();
+  }
+}
+
+async function loadOnce(
+  c: Client,
+  id: number,
+  opts: { newCustomerId?: number; lock: boolean },
+): Promise<{ target: ProvisionTarget; customers: Map<number, CustomerRef> } | null> {
+  const pre = await c.query<{ customer_id: number | null }>("SELECT customer_id FROM provisions WHERE id = $1", [id]);
+  if (!pre.rows[0]) throw provisionNotFound();
+  const ids = [...new Set([pre.rows[0].customer_id, opts.newCustomerId].filter((x): x is number => x != null))].sort((a, b) => a - b);
+  const customers = new Map<number, CustomerRef>();
+  if (ids.length) {
+    if (opts.lock) await c.query("LOCK TABLE customers IN ROW EXCLUSIVE MODE");
+    const { rows } = await c.query<CustomerRef>(
+      `SELECT id, name, birth::text AS birth, status FROM customers WHERE id = ANY($1::bigint[]) ORDER BY id${opts.lock ? " FOR UPDATE" : ""}`,
+      [ids],
+    );
+    for (const r of rows) customers.set(r.id, r);
+  }
+  const { rows } = await c.query<ProvisionTarget>(`SELECT ${COLS} FROM provisions WHERE id = $1${opts.lock ? " FOR UPDATE" : ""}`, [id]);
+  const target = rows[0];
+  if (!target) throw provisionNotFound();
+  if (target.customer_id !== pre.rows[0].customer_id) return null;
+  return { target, customers };
+}
+
+/** 처리자는 비우면 그대로 둔다(예전 앱과 같음). 바뀌는 것만 모은다. */
+export function planChanges(target: ProvisionTarget, body: { customerId?: number; handledBy?: string }): ProvisionChanges {
+  const changes: ProvisionChanges = {};
+  if (body.customerId !== undefined && body.customerId !== target.customer_id) changes.customerId = { from: target.customer_id, to: body.customerId };
+  const h = body.handledBy?.trim() ?? "";
+  if (h && h !== (target.handled_by ?? "")) changes.handledBy = { from: target.handled_by, to: h };
+  if (!changes.customerId && !changes.handledBy) throw new HttpError(400, "NO_CHANGES", "바뀐 내용이 없어요.");
+  return changes;
+}
+
+const kstStart = (i: number) => `($${i}::date)::timestamp AT TIME ZONE 'Asia/Seoul'`;
+
+/**
+ * 그날(KST) 이 고객의 다른 제공이 없으면 방문 기록을 지운다.
+ * 예전 앱은 다른 제공이 있어도 지워서 방문 인원이 줄었다(고친 버그).
+ */
+async function dropVisitIfLast(c: Client, customerId: number, providedAt: Date, exceptId: number) {
+  const day = dayKey(kstDate(providedAt));
+  const other = await c.query(
+    `SELECT 1 FROM provisions WHERE customer_id = $1 AND id <> $2 AND provided_at >= ${kstStart(3)} AND provided_at < ${kstStart(4)} LIMIT 1`,
+    [customerId, exceptId, day, addDays(day, 1)],
+  );
+  if (!other.rowCount) await c.query("DELETE FROM visits WHERE customer_id = $1 AND visit_date = $2::date", [customerId, day]);
+}
+
+/** 고객·처리자를 바꾼다. 고객이 바뀌면 제공 당시 이름·생년월일도 새 고객 것으로, 방문 기록도 옮긴다(예전 앱과 같음). */
+export async function applyEdit(
+  c: Client,
+  target: ProvisionTarget,
+  customers: Map<number, CustomerRef>,
+  changes: ProvisionChanges,
+  actor: string,
+  at: Date,
+): Promise<{ provisionId: number; version: number; fromCustomerId?: number | null; toCustomerId?: number; handledBy?: true }> {
+  const next = changes.customerId ? checkNewCustomer(true, changes.customerId.to, customers) : undefined;
+  const { rows } = await c.query<{ version: number }>(
+    `UPDATE provisions
+        SET customer_id = COALESCE($2, customer_id), customer_name = COALESCE($3, customer_name),
+            customer_birth = CASE WHEN $2::bigint IS NULL THEN customer_birth ELSE $4::date END,
+            handled_by = COALESCE($5, handled_by), updated_at = $6, updated_by = $7, version = version + 1
+      WHERE id = $1 RETURNING version`,
+    [target.id, next?.id ?? null, next?.name ?? null, next?.birth ?? null, changes.handledBy?.to ?? null, at, actor],
+  );
+  if (next) {
+    if (target.customer_id !== null) await dropVisitIfLast(c, target.customer_id, target.provided_at, target.id);
+    const kd = kstDate(target.provided_at);
+    await c.query(
+      `INSERT INTO visits(customer_id, visit_date, period_key, created_at, created_by, source)
+       VALUES ($1, $2, $3, $4, $5, 'app')
+       ON CONFLICT (customer_id, visit_date) WHERE customer_id IS NOT NULL DO NOTHING`,
+      [next.id, dayKey(kd), periodKey(kd), at, actor],
+    );
+  }
+  return {
+    provisionId: target.id,
+    version: rows[0]!.version,
+    ...(next ? { fromCustomerId: target.customer_id, toCustomerId: next.id } : {}),
+    ...(changes.handledBy ? { handledBy: true as const } : {}),
+  };
+}
+
+/** 제공 기록을 지운다(품목·교환 기록도 함께). 그날 이 고객의 다른 제공이 없을 때만 방문 기록도 지운다. 요청 번호는 남긴다. */
+export async function applyDelete(c: Client, target: ProvisionTarget, at: Date): Promise<{ provisionId: number; customerId: number | null; total: number }> {
+  const del = await c.query<{ request_id: string | null }>("DELETE FROM provisions WHERE id = $1 RETURNING request_id", [target.id]);
+  // 요청 번호를 남겨, 응답을 못 받은 첫 창이 다시 보내도 지운 제공을 되살리지 않게 한다.
+  const req = del.rows[0]?.request_id;
+  if (req) await c.query("INSERT INTO deleted_provision_requests(request_id, deleted_at) VALUES ($1, $2) ON CONFLICT DO NOTHING", [req, at]);
+  if (target.customer_id !== null) await dropVisitIfLast(c, target.customer_id, target.provided_at, target.id);
+  return { provisionId: target.id, customerId: target.customer_id, total: Number(target.total) };
+}
+
+/** 생명사랑 표시만 뗀다(예전 앱과 같음). */
+export async function applyLifeloveCancel(c: Client, target: ProvisionTarget, actor: string, at: Date): Promise<{ provisionId: number; quarter: string | null; version: number }> {
+  if (!target.lifelove) throw new HttpError(409, "NOT_LIFELOVE", "생명사랑으로 제공한 기록이 아니에요.");
+  const { rows } = await c.query<{ version: number }>(
+    "UPDATE provisions SET lifelove = false, updated_at = $2, updated_by = $3, version = version + 1 WHERE id = $1 RETURNING version",
+    [target.id, at, actor],
+  );
+  return { provisionId: target.id, quarter: target.quarter_key, version: rows[0]!.version };
+}
+
+/** 승인 요청 반영. 요청 뒤 제공이 바뀌었으면(버전) 반영하지 않는다. */
+export async function applyProvisionApproval(
+  c: Client,
+  a: { type: string; target_id: string | null; payload: unknown; changes: unknown },
+  actor: string,
+  at: Date,
+): Promise<Record<string, unknown>> {
+  const id = Number(a.target_id);
+  const p = a.payload as { version: number };
+  const changes = (a.changes ?? {}) as ProvisionChanges;
+  let loaded;
+  try {
+    loaded = await loadTarget(c, id, { newCustomerId: changes.customerId?.to, lock: true });
+  } catch (err) {
+    if (err instanceof HttpError && err.code === "PROVISION_NOT_FOUND") throw targetGone();
+    throw err;
+  }
+  const { target, customers } = loaded;
+  if (target.version !== p.version) throw provisionStale();
+  switch (a.type) {
+    case "provision_update":
+      return applyEdit(c, target, customers, changes, actor, at);
+    case "provision_delete":
+      return applyDelete(c, target, at);
+    case "lifelove_delete":
+      return applyLifeloveCancel(c, target, actor, at);
+    default:
+      throw new HttpError(400, "UNSUPPORTED_APPROVAL", "이 화면에서 처리할 수 없는 요청이에요.");
+  }
+}
+
+const targetGone = () => new HttpError(409, "TARGET_GONE", "요청한 제공 기록이 이미 지워졌어요. 거절해 주세요.");

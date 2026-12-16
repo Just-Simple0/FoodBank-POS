@@ -1,4 +1,4 @@
-import { strToU8, zipSync } from "fflate";
+import { strFromU8, strToU8, unzipSync, zipSync } from "fflate";
 import { describe, expect, it } from "vitest";
 import { excelSerialToDay, readFirstSheet, writeSheet, XlsxError } from "./xlsx";
 
@@ -82,6 +82,16 @@ describe("엑셀 쓰기", () => {
       { row: 2, cells: ["김하늘", "010-0000-0001", "=1+1"] },
       { row: 3, cells: ["이<바다>&", "01000000002", "줄\n바꿈"] },
     ]);
+  });
+
+  it("숫자는 숫자 칸으로, 고른 줄은 굵게 쓴다", () => {
+    const bytes = writeSheet({ sheetName: "제공내역", header: ["품목", "수량"], rows: [["두부", 2], ["소계", 2.5]], boldRows: new Set([1]) });
+    const sheet = strFromU8(unzipSync(bytes)["xl/worksheets/sheet1.xml"]!);
+    expect(sheet).toContain('<c r="B2"><v>2</v></c>');
+    expect(sheet).toContain('<c r="A3" t="inlineStr" s="1">');
+    expect(sheet).toContain('<c r="B3" s="1"><v>2.5</v></c>');
+    expect(sheet).not.toContain('<c r="A2" t="inlineStr" s="1">');
+    expect(readFirstSheet(bytes)[1]).toEqual({ row: 2, cells: ["두부", "2"] });
   });
 
   it("줄이 없어도 머리줄만 있는 파일", () => {
