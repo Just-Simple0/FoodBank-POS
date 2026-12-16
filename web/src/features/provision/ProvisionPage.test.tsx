@@ -124,7 +124,8 @@ describe("물품 제공", () => {
     expect(first!.items).toEqual([{ productId: 2, quantity: 3 }]);
     // 확인하고 다시 보낼 때도 같은 요청 번호(두 번 기록 방지).
     expect(second!.requestId).toBe(first!.requestId);
-    expect(second!.confirm).toEqual({ categoryLimits: true, lifeloveRepeat: true });
+    // 보여 준 경고(분류 한도)만 승인한다.
+    expect(second!.confirm).toEqual({ categoryLimits: true, lifeloveRepeat: false });
     // 기록하면 대기에서 빠진다.
     await waitFor(() => expect(screen.queryByRole("heading", { name: "김하늘" })).not.toBeInTheDocument());
   });
@@ -186,6 +187,101 @@ describe("물품 제공", () => {
     await user.type(entry(), "{Enter}");
     const table = await screen.findByRole("table", { name: "담은 물건" });
     expect(within(table).getByText("봉지라면")).toBeInTheDocument();
+  });
+
+  it("보내는 동안에는 담은 내용을 바꿀 수 없고, 확인하면 처음 보낸 내용 그대로 보낸다", async () => {
+    const bodies: { items: unknown; lifelove: boolean; confirm: object }[] = [];
+    let release!: () => void;
+    const gate = new Promise<void>((r) => (release = r));
+    routes({
+      "GET /api/products/barcode/2000000000015": () => ({ body: { product: { ...ramen, barcode: "2000000000015" } } }),
+      "POST /api/provisions": async (init) => {
+        const body = JSON.parse(String(init?.body));
+        bodies.push(body);
+        if (bodies.length === 1) {
+          await gate;
+          return {
+            status: 409,
+            body: {
+              error: "CONFIRM_REQUIRED",
+              message: "확인이 필요한 내용이 있어요.",
+              details: { violations: [{ category: "라면", mode: "category", limit: 2, quantity: 3 }], lifeloveRepeat: null },
+            },
+          };
+        }
+        return { status: 201, body: { provision: { id: 1, total: 5 } } };
+      },
+    });
+    const user = await addCustomer();
+    await user.clear(screen.getByRole("textbox", { name: "수량" }));
+    await user.type(screen.getByRole("textbox", { name: "수량" }), "3");
+    await user.type(entry(), "2000000000015{Enter}");
+    await screen.findByRole("table", { name: "담은 물건" });
+
+    await user.click(screen.getByRole("button", { name: /제공 기록하기/ }));
+    const lifelove = screen.getByRole("checkbox", { name: /생명사랑/ });
+    await waitFor(() => expect(lifelove).toBeDisabled());
+    expect(entry()).toBeDisabled();
+    await user.click(lifelove);
+    expect(lifelove).not.toBeChecked();
+    release();
+
+    const dialog = await screen.findByRole("alertdialog", { name: "이대로 기록할까요?" });
+    await user.click(within(dialog).getByRole("button", { name: "확인하고 기록" }));
+    expect(await screen.findByText("김하늘님 제공을 기록했어요(5점).")).toBeInTheDocument();
+    expect(bodies).toHaveLength(2);
+    expect(bodies[1]!.items).toEqual(bodies[0]!.items);
+    expect(bodies[1]!.lifelove).toBe(false);
+    expect(bodies[1]!.confirm).toEqual({ categoryLimits: true, lifeloveRepeat: false });
+  });
+
+  it("고객 확인을 기다리는 사이 이름을 고치면 앞서 고른 고객은 넣지 않는다", async () => {
+    let release!: () => void;
+    const gate = new Promise<void>((r) => (release = r));
+    routes({
+      "GET /api/customers/7/provision-status": async () => {
+        await gate;
+        return { body: status() };
+      },
+    });
+    const user = userEvent.setup();
+    renderApp("/provision");
+    const search = await screen.findByRole("textbox", { name: "고객 이름" });
+    await user.type(search, "김하{Enter}");
+    await user.type(search, "나");
+    release();
+    await waitFor(() => expect(screen.getByRole("button", { name: "추가" })).not.toHaveAttribute("aria-busy", "true"));
+    await new Promise((r) => setTimeout(r, 20));
+    expect(screen.queryByRole("heading", { name: "김하늘" })).not.toBeInTheDocument();
+    expect(search).toHaveValue("김하나");
+  });
+
+  it("한 글자 상품도 이름으로 찾아 담는다", async () => {
+    routes({ "GET /api/products/search?q=%EC%8C%80": () => ({ body: { products: [{ id: 4, name: "쌀", category: "곡류", price: 5, barcode: null }] } }) });
+    const user = await addCustomer();
+    await user.type(entry(), "쌀{Enter}");
+    const table = await screen.findByRole("table", { name: "담은 물건" });
+    expect(within(table).getByText("쌀")).toBeInTheDocument();
+  });
+
+  it("자정을 넘겨도 열어 둔 날의 임시 저장에만 적는다", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    try {
+      // 12월 16일 23:59 KST
+      vi.setSystemTime(new Date("2026-12-16T14:59:00Z"));
+      routes();
+      const user = await addCustomer();
+      await user.type(entry(), "2000000000015{Enter}");
+      await screen.findByRole("table", { name: "담은 물건" });
+      vi.setSystemTime(new Date("2026-12-16T15:01:00Z"));
+      await user.click(screen.getByRole("button", { name: "되돌리기" }));
+      expect(localStorage.getItem(draftKey(1, 1, "2026-12-17"))).toBeNull();
+      const saved = JSON.parse(localStorage.getItem(draftKey(1, 1, "2026-12-16")) ?? "null");
+      expect(saved.visitors).toHaveLength(1);
+      expect(saved.visitors[0].lines).toEqual([]);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("30점을 넘으면 기록할 수 없다", async () => {
@@ -313,6 +409,7 @@ describe("물품 제공", () => {
     let release!: () => void;
     const gate = new Promise<void>((r) => (release = r));
     routes({
+      "GET /api/customers/search?q=%EA%B9%80%EB%B0%94": () => ({ body: { customers: [hit({ id: 8, name: "김바다" })] } }),
       "GET /api/products/barcode/2000000000022": async () => {
         await gate;
         return { body: { product: { ...cupRamen, barcode: "2000000000022" } } };
@@ -325,6 +422,11 @@ describe("물품 제공", () => {
     const save = screen.getByRole("button", { name: /제공 기록하기/ });
     await waitFor(() => expect(save).toBeDisabled());
     expect(screen.getByText("바코드를 찾는 중이에요. 다 담기면 기록할 수 있어요.")).toBeInTheDocument();
+    // 찾는 동안에는 다른 고객으로 바꾸거나 이 고객을 뺄 수 없다(바꾸면 찾던 물건이 빠진다).
+    await user.type(screen.getByRole("textbox", { name: "고객 이름" }), "김바{Enter}");
+    expect(await screen.findByText("바코드를 찾거나 기록하는 중이에요. 끝난 뒤에 고객을 바꿀 수 있어요.")).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "김하늘" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "김하늘 대기에서 빼기" })).toBeDisabled();
     release();
     await waitFor(() => expect(save).toBeEnabled());
     expect(within(screen.getByRole("table", { name: "담은 물건" })).getByText("컵라면")).toBeInTheDocument();

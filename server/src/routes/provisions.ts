@@ -220,6 +220,8 @@ export function provisionsRouter(pool: Pool, deps: AccessDeps, now: () => Date):
       );
       const customer = cust.rows[0];
       if (!customer) throw notFound();
+      // 사무직에게는 지원 중이 아닌 고객이 있는지도 모르게 한다(설계 3장). 다시 보낸 요청이어도 먼저 본다.
+      if (customer.status !== "지원" && !isManager(me)) throw notFound();
 
       // 같은 요청이 다시 온 것(두 번 누름, 응답을 못 받아 다시 보냄)이면 처음 기록을 돌려준다.
       const dup = await c.query<ProvisionRow>(`SELECT ${PROVISION_COLS} FROM provisions WHERE request_id = $1`, [body.requestId]);
@@ -230,8 +232,7 @@ export function provisionsRouter(pool: Pool, deps: AccessDeps, now: () => Date):
       }
 
       if (customer.status !== "지원") {
-        // 사무직은 지원 중이 아닌 고객이 있는지도 모르게 한다(설계 3장). 관리직에게만 상태를 알린다.
-        if (!isManager(me)) throw notFound();
+        // 여기까지 오면 관리직이다. 관리직에게만 상태를 알린다.
         throw new HttpError(409, "CUSTOMER_NOT_SUPPORTED", `지원 중인 고객이 아니에요(${customer.status}).`);
       }
 
@@ -282,16 +283,20 @@ export function provisionsRouter(pool: Pool, deps: AccessDeps, now: () => Date):
     const { customerId } = z.object({ customerId: z.coerce.number().int().positive() }).parse(req.query);
     const cust = await pool.query<{ status: string }>("SELECT status FROM customers WHERE id = $1", [customerId]);
     if (!visibleTo(req.access!, cust.rows[0]?.status)) throw notFound();
-    const { rows } = await pool.query<ProvisionRow & { exchanges: number }>(
-      `SELECT ${PROVISION_COLS},
-              (SELECT count(*) FROM provision_exchanges e WHERE e.provision_id = p.id) AS exchanges
-         FROM provisions p
-        WHERE customer_id = $1 AND provided_at >= $2::timestamptz - make_interval(days => $3)
-        ORDER BY provided_at DESC
-        LIMIT 20`,
-      [customerId, now(), EXCHANGE_DAYS],
-    );
-    const items = await loadItems(pool, rows.map((p) => p.id));
+    // 목록(합계·버전)과 품목을 한 시점에서 읽는다. 그사이 다른 자리에서 교환해도 섞이지 않게.
+    const { rows, items } = await withTx(pool, async (c) => {
+      await c.query("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY");
+      const { rows } = await c.query<ProvisionRow & { exchanges: number }>(
+        `SELECT ${PROVISION_COLS},
+                (SELECT count(*) FROM provision_exchanges e WHERE e.provision_id = p.id) AS exchanges
+           FROM provisions p
+          WHERE customer_id = $1 AND provided_at >= $2::timestamptz - make_interval(days => $3)
+          ORDER BY provided_at DESC
+          LIMIT 20`,
+        [customerId, now(), EXCHANGE_DAYS],
+      );
+      return { rows, items: await loadItems(c, rows.map((p) => p.id)) };
+    });
     res.json({ provisions: rows.map((p) => provisionView(p, items.get(p.id) ?? [], p.exchanges)), days: EXCHANGE_DAYS });
   });
 

@@ -19,7 +19,11 @@ export const CustomerSearch = forwardRef<
   CustomerSearchHandle,
   {
     /** 고른 고객을 받는다. 받을 수 없으면 그 까닭(글)을 돌려주고, 찾기 칸에 안내로 뜬다. */
-    onPick: (c: CustomerHit) => void | string | Promise<void | string>;
+    /**
+     * 고른 고객을 받는다. 막을 까닭이 있으면 문구를 돌려준다.
+     * 기다리는 동안 찾기 칸이 바뀌었는지 isCurrent()로 확인하고, 바뀌었으면 아무것도 하지 않는다.
+     */
+    onPick: (c: CustomerHit, isCurrent: () => boolean) => void | string | Promise<void | string>;
     label?: string;
     buttonLabel?: string;
     /** 고른 뒤 초점을 둘 곳. 없으면 찾기 칸. */
@@ -49,7 +53,7 @@ export const CustomerSearch = forwardRef<
       if (hits.length === 0) {
         setMessage({ text: `‘${term}’(으)로 시작하는 지원 중인 고객이 없어요. 이름을 다시 확인하세요.` });
       } else if (hits.length === 1) {
-        await pick(hits[0]!);
+        await pick(hits[0]!, term);
       } else {
         setLastQuery(term);
         picked.current = false;
@@ -64,14 +68,17 @@ export const CustomerSearch = forwardRef<
   }
 
   /** 받아들여지면 칸을 비우고, 막히면(이번 달에 이미 받음 등) 까닭을 보여 주고 찾기 칸에 남는다. */
-  async function pick(c: CustomerHit) {
+  async function pick(c: CustomerHit, term?: string) {
+    // 바로 찾은 한 명이면 찾기 칸이 그대로인지 본다(목록에서 고를 때는 창이 칸을 가린다).
+    const isCurrent = () => term === undefined || inputRef.current?.value.trim() === term;
     setBusy(true);
     let refused: string | void;
     try {
-      refused = await onPick(c);
+      refused = await onPick(c, isCurrent);
     } finally {
       setBusy(false);
     }
+    if (!isCurrent()) return;
     picked.current = !refused;
     setChoices(null);
     if (refused) {

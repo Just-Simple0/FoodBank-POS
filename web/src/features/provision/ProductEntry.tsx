@@ -85,7 +85,8 @@ export const ProductEntry = forwardRef<
 
   const term = text.trim();
   const isDigits = /^\d+$/.test(term);
-  const isName = !isDigits && term.length >= 2;
+  // 한 글자 상품(쌀 등)도 이름으로 찾을 수 있게 한 글자부터 찾는다.
+  const isName = !isDigits && term.length >= 1;
   const debounced = useDebounced(isName ? term : "", 150);
   const search = useProductSearch(debounced);
   // 지금 적은 글자에 맞는 결과인지. 아니면(앞 글자의 결과) 흐리게 보여 주기만 하고 고를 수 없다.
@@ -199,10 +200,7 @@ export const ProductEntry = forwardRef<
       scan(term, q);
       return;
     }
-    if (term.length < 2) {
-      setMessage({ tone: "error", text: "상품 이름은 두 글자 이상 적으세요." });
-      return;
-    }
+    if (!term) return;
     const picked = showList && fresh && active >= 0 ? results[active] : undefined;
     if (picked) {
       add(picked, q);

@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { after, before, beforeEach, describe, it } from "node:test";
+import pg from "pg";
 import request from "supertest";
 import { createApp } from "../src/app.js";
 import type { Pool } from "../src/db.js";
@@ -337,6 +338,24 @@ describe("물품 제공", () => {
     assert.equal(reused.body.error, "REQUEST_REUSED");
   });
 
+  it("다시 보낸 요청이어도 지원 중이 아닌 고객의 기록은 사무직에게 돌려주지 않는다", async () => {
+    const c = await customer("타");
+    const p = await product("쌀", 5);
+    const body = { requestId: randomUUID(), customerId: c, items: [{ productId: p, quantity: 1 }] };
+    assert.equal((await api().post("/api/provisions", body)).status, 201);
+    assert.equal((await api().post("/api/provisions", body)).status, 200);
+    await pool.query("UPDATE customers SET status = '중단' WHERE id = $1", [c]);
+    const again = await api().post("/api/provisions", body);
+    assert.equal(again.status, 404);
+    assert.equal(again.body.error, "CUSTOMER_NOT_FOUND");
+    assert.equal(again.body.provision, undefined);
+    // 관리직은 처음 기록을 그대로 받는다.
+    const mgr = await makeUser("boss@example.com", "manager");
+    const m = await as(mgr.ip, mgr.login).post("/api/provisions", body);
+    assert.equal(m.status, 200);
+    assert.equal(await count("SELECT count(*) AS n FROM provisions"), 1);
+  });
+
   it("두 자리에서 같은 고객을 동시에 제공하면 하나만 된다", async () => {
     const c = await customer("타");
     const p = await product("쌀", 5);
@@ -390,6 +409,36 @@ describe("교환", () => {
     assert.equal(r.status, 201);
     return { c, rice, milk, prov: r.body.provision as { id: number; version: number; items: { id: number; productId: number }[] } };
   }
+
+  it("교환 목록은 합계·버전과 품목을 한 시점에서 읽는다", async () => {
+    const { c, rice, prov } = await setup();
+    const proto = pg.Client.prototype as unknown as { query: (...args: unknown[]) => unknown };
+    const orig = proto.query;
+    let fired = false;
+    // 목록을 읽은 뒤 품목을 읽기 직전에 다른 자리에서 교환이 끝난 것처럼 바꾼다.
+    proto.query = function (this: unknown, ...args: unknown[]) {
+      const text = typeof args[0] === "string" ? args[0] : "";
+      if (!fired && text.startsWith("SELECT id, provision_id")) {
+        fired = true;
+        return (async () => {
+          await pool.query("UPDATE provision_items SET quantity = 5 WHERE provision_id = $1 AND product_id = $2", [prov.id, rice]);
+          await pool.query("UPDATE provisions SET version = version + 1, total = 28 WHERE id = $1", [prov.id]);
+          return orig.apply(this, args);
+        })();
+      }
+      return orig.apply(this, args);
+    };
+    let l;
+    try {
+      l = await api().get("/api/provisions/exchangeable").query({ customerId: c });
+    } finally {
+      proto.query = orig;
+    }
+    assert.ok(fired);
+    const got = l.body.provisions[0] as { version: number; total: number; items: { productId: number; quantity: number }[] };
+    assert.equal(got.version, prov.version);
+    assert.equal(got.items.find((i) => i.productId === rice)!.quantity, 2);
+  });
 
   it("최근 50일 제공만 목록에 나온다", async () => {
     const { c, prov } = await setup();

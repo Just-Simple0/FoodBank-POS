@@ -85,7 +85,7 @@ export function useProductSearch(q: string) {
   return useQuery({
     queryKey: ["products", "search", term],
     queryFn: () => api.get<{ products: Product[] }>(`/api/products/search?q=${encodeURIComponent(term)}`).then((r) => r.products),
-    enabled: term.length >= 2 && !/^\d+$/.test(term),
+    enabled: term.length >= 1 && !/^\d+$/.test(term),
     placeholderData: keepPreviousData,
   });
 }
