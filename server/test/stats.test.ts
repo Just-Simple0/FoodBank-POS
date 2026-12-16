@@ -3,6 +3,7 @@ import { after, before, beforeEach, describe, it } from "node:test";
 import request from "supertest";
 import { createApp } from "../src/app.js";
 import { deleteCustomer } from "../src/customer-store.js";
+import { readSnapshot } from "../src/db.js";
 import type { Pool } from "../src/db.js";
 import { businessDays, HolidayCalendar, nagerHolidays } from "../src/holidays.js";
 import { dayKey, kstDate, periodKey, quarterKey } from "../src/kst.js";
@@ -334,6 +335,21 @@ describe("제공 내역", () => {
     assert.match(over.body.message, /5줄까지/);
     // 목록은 그대로 나뉘어 나온다.
     assert.equal((await as(manager).get("/api/stats/provisions", q)).body.total, 3);
+  });
+
+  it("한 시점 읽기는 두 조회 사이의 교환·삭제를 보지 않는다", async () => {
+    const a = await customer("가나다");
+    const id = await prov(a, "2026-12-01T01:00:00Z", [["쌀", 1, 2]], { visit: false });
+    const seen = await readSnapshot(pool, async (c) => {
+      const t = (await c.query<{ total: string }>("SELECT total FROM provisions WHERE id = $1", [id])).rows[0]!.total;
+      // 다른 자리에서 교환(품목·합계 바꿈)한 뒤 지운다.
+      await pool.query("UPDATE provision_items SET quantity = 5 WHERE provision_id = $1", [id]);
+      await pool.query("UPDATE provisions SET total = 5 WHERE id = $1", [id]);
+      await pool.query("DELETE FROM provisions WHERE id = $1", [id]);
+      const q = (await c.query<{ quantity: number }>("SELECT quantity FROM provision_items WHERE provision_id = $1", [id])).rows;
+      return { total: Number(t), quantities: q.map((r) => r.quantity) };
+    });
+    assert.deepEqual(seen, { total: 2, quantities: [2] });
   });
 
   it("목록의 합계와 품목은 한 시점에서 읽는다", async () => {

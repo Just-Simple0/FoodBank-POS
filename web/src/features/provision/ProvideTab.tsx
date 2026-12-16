@@ -377,6 +377,17 @@ function VisitorPanel({
     onDone();
   }
 
+  /**
+   * 처음 보낸 것이 기록됐다가 다른 자리에서 지워졌으면(REQUEST_DELETED) 이 요청 번호를 끝낸다.
+   * 다시 보내도 같은 답만 오므로, 새 제공은 제공 기록하기를 다시 눌러 새 요청 번호로 시작한다.
+   */
+  function endIfDeleted(err: unknown): boolean {
+    if (!(err instanceof ApiError && err.code === "REQUEST_DELETED")) return false;
+    request.current = null;
+    setUnanswered(false);
+    return true;
+  }
+
   /** 서버가 받았는지 모르는 실패(연결 끊김, 서버 오류)인지. */
   const unknownOutcome = (err: unknown) => !(err instanceof ApiError) || err.status === 0 || err.status >= 500;
 
@@ -392,11 +403,7 @@ function VisitorPanel({
       }
       requestAnimationFrame(focusEntry);
       if (unknownOutcome(err)) setUnanswered(true);
-      if (err instanceof ApiError && err.code === "REQUEST_DELETED") {
-        // 처음 보낸 것은 기록됐다가 다른 자리에서 지워졌다. 이 요청 번호는 끝났으니, 다시 누르면 새로 기록한다.
-        request.current = null;
-        setUnanswered(false);
-      }
+      endIfDeleted(err);
       if (err instanceof ApiError && err.code === "PRODUCT_GONE") {
         const ids = (err.details?.productIds as number[] | undefined) ?? [];
         const names = lines.filter((l) => l.productId !== null && ids.includes(l.productId)).map((l) => l.name);
@@ -421,6 +428,11 @@ function VisitorPanel({
         // 확인하는 사이 분류 정책이 바뀌어 경고가 달라졌다. 새 경고를 보여 주고 다시 확인받는다.
         setWarn({ w: err.details as unknown as ServerWarnings, payload: warn.payload });
         throw new ApiError(409, "CONFIRM_CHANGED", CONFIRM_CHANGED);
+      }
+      if (endIfDeleted(err)) {
+        // 확인창을 닫고 알린다(창은 돌려준 뒤 닫힌다).
+        toastError(err);
+        return;
       }
       if (unknownOutcome(err)) setUnanswered(true);
       throw err;

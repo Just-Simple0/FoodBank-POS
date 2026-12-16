@@ -1,7 +1,7 @@
 import { Router, type Request } from "express";
 import { z } from "zod";
 import { nameNormSql, normalizeName } from "../customer-data.js";
-import type { Client, Pool, Queryable } from "../db.js";
+import { readSnapshot as snapshot, type Pool, type Queryable } from "../db.js";
 import { HttpError } from "../errors.js";
 import { requireAccess, type AccessDeps } from "../gate.js";
 import { addDays, businessDays, type HolidayCalendar } from "../holidays.js";
@@ -106,23 +106,6 @@ const dot = (col: string) => `to_char(${col}, 'YYYY.MM.DD')`;
 const tooMany = (max: number, unit: string, hint: string) =>
   new HttpError(413, "TOO_MANY_ROWS", `한 번에 ${max.toLocaleString("ko-KR")}${unit}까지 내려받을 수 있어요. ${hint}`);
 
-/**
- * 목록과 품목처럼 여러 번 읽는 것을 한 시점의 데이터로 읽는다(그사이 교환·삭제가 끼어 합계와 품목이 어긋나지 않게).
- */
-async function snapshot<T>(pool: Pool, fn: (c: Client) => Promise<T>): Promise<T> {
-  const c = await pool.connect();
-  try {
-    await c.query("BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY");
-    const out = await fn(c);
-    await c.query("COMMIT");
-    return out;
-  } catch (err) {
-    await c.query("ROLLBACK").catch(() => undefined);
-    throw err;
-  } finally {
-    c.release();
-  }
-}
 
 // ── 제공 내역 ─────────────────────────────────────────
 

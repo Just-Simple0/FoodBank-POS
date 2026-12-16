@@ -33,3 +33,21 @@ export async function withTx<T>(pool: Pool, fn: (c: Client) => Promise<T>): Prom
     client.release();
   }
 }
+
+/**
+ * 여러 번 읽는 것을 한 시점의 데이터로 읽는다(목록과 품목 사이에 교환·삭제가 끼어도 어긋나지 않게). 읽기만 한다.
+ */
+export async function readSnapshot<T>(pool: Pool, fn: (c: Client) => Promise<T>): Promise<T> {
+  const client = await pool.connect();
+  try {
+    await client.query("BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY");
+    const result = await fn(client);
+    await client.query("COMMIT");
+    return result;
+  } catch (err) {
+    await client.query("ROLLBACK").catch(() => undefined);
+    throw err;
+  } finally {
+    client.release();
+  }
+}
