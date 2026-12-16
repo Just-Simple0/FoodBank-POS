@@ -27,7 +27,7 @@ import { draftKey, loadDraft, saveDraft } from "./draft";
 import { PointsMeter } from "./PointsMeter";
 import { ProductEntry, type ProductEntryHandle } from "./ProductEntry";
 import { useCartShortcuts } from "./useCartShortcuts";
-import { Warnings, type ServerWarnings } from "./Warnings";
+import { CONFIRM_CHANGED, Warnings, type ServerWarnings } from "./Warnings";
 
 interface Visitor {
   customerId: number;
@@ -399,8 +399,13 @@ function VisitorPanel({
       return;
     }
     try {
-      await send(warn.payload, { categoryLimits: warn.w.violations.length > 0, lifeloveRepeat: warn.w.lifeloveRepeat !== null });
+      await send(warn.payload, { categoryLimits: warn.w.violations, lifeloveRepeat: warn.w.lifeloveRepeat !== null });
     } catch (err) {
+      if (err instanceof ApiError && err.code === "CONFIRM_REQUIRED") {
+        // 확인하는 사이 분류 정책이 바뀌어 경고가 달라졌다. 새 경고를 보여 주고 다시 확인받는다.
+        setWarn({ w: err.details as unknown as ServerWarnings, payload: warn.payload });
+        throw new ApiError(409, "CONFIRM_CHANGED", CONFIRM_CHANGED);
+      }
       if (unknownOutcome(err)) setUnanswered(true);
       throw err;
     }

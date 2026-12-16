@@ -28,16 +28,22 @@ const formOf = (p: ProductView): Form => ({ name: p.name, category: p.category, 
 
 export const PRICE_HINT = "점수는 0부터 999.5까지 0.5점 단위로 적으세요(예: 1, 1.5).";
 
-/** 입력을 확인한다. 서버도 같은 규칙으로 다시 본다. */
-export function validateProduct(f: Form): { input?: ProductInput; errors: Errors } {
+/**
+ * 입력을 확인한다. 서버도 같은 규칙으로 다시 본다.
+ * 고치기에서 이름·분류를 불러온 그대로 두면 정리하지 않고 원래 글자를 보낸다. 옛 데이터의 분류(겹친 띄어쓰기 등)에
+ * 분류 정책이 걸려 있을 수 있어서, 점수만 고쳐도 분류가 바뀌면 정책이 끊긴다.
+ */
+export function validateProduct(f: Form, base?: Form): { input?: ProductInput; errors: Errors } {
   const errors: Errors = {};
-  const name = f.name.trim().replace(/\s+/g, " ");
-  const category = f.category.trim().replace(/\s+/g, " ");
+  const keepName = base !== undefined && f.name === base.name;
+  const keepCategory = base !== undefined && f.category === base.category;
+  const name = keepName ? f.name : f.name.trim().replace(/\s+/g, " ");
+  const category = keepCategory ? f.category : f.category.trim().replace(/\s+/g, " ");
   const price = Number(f.price.trim());
   const barcode = f.barcode.replace(/[\s-]/g, "");
-  if (!name) errors.name = "상품 이름을 적으세요.";
-  else if (name.length > 60) errors.name = "상품 이름은 60자까지예요.";
-  if (category.length > 30) errors.category = "분류는 30자까지예요.";
+  if (!name.trim()) errors.name = "상품 이름을 적으세요.";
+  else if (!keepName && name.length > 60) errors.name = "상품 이름은 60자까지예요.";
+  if (!keepCategory && category.length > 30) errors.category = "분류는 30자까지예요.";
   if (f.price.trim() === "" || !Number.isFinite(price) || price < 0 || price > 999.5 || !Number.isInteger(price * 2)) errors.price = PRICE_HINT;
   if (barcode && !isEan13(barcode)) errors.barcode = "바코드는 13자리 숫자(EAN-13)예요. 비워 둘 수도 있어요.";
   if (Object.keys(errors).length > 0) return { errors };
@@ -128,7 +134,7 @@ export function ProductEditor({
 
   async function save() {
     if (pending || !target) return;
-    const v = validateProduct(form);
+    const v = validateProduct(form, target.kind === "edit" ? base?.form : undefined);
     setErrors(v.errors);
     if (!v.input) {
       const first = Object.keys(v.errors)[0];
@@ -173,7 +179,8 @@ export function ProductEditor({
     if (target?.kind !== "edit") return;
     setProblem(null);
     const r = await detail.refetch();
-    if (r.data) seed(`edit:${target.id}`, r.data);
+    // 다시 받아 오기에 실패하면 남아 있는 옛 캐시로 채우지 않는다(적던 내용을 지우고 옛 판으로 돌아가므로).
+    if (r.status === "success" && r.data) seed(`edit:${target.id}`, r.data);
     else setProblem({ kind: "error", message: "상품 정보를 불러오지 못했어요. 잠시 뒤 다시 시도하세요." });
   }
 

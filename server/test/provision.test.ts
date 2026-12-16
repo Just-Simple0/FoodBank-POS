@@ -300,7 +300,15 @@ describe("물품 제공", () => {
     assert.equal(first.body.error, "CONFIRM_REQUIRED");
     assert.deepEqual(first.body.details.violations, [{ category: "라면", mode: "category", limit: 2, quantity: 3 }]);
     assert.equal(first.body.details.lifeloveRepeat, null);
-    const ok = await provide(c, [{ productId: p, quantity: 3 }], { confirm: { categoryLimits: true } });
+    // 예전처럼 true만 보내면 받지 않는다(본 경고를 보내야 한다)
+    assert.equal((await provide(c, [{ productId: p, quantity: 3 }], { confirm: { categoryLimits: true } })).status, 400);
+    // 확인창을 보는 사이 정책이 바뀌면, 본 적 없는 경고는 건너뛰지 않고 다시 묻는다
+    await pool.query("UPDATE category_policies SET limit_qty = 1 WHERE category = '라면'");
+    const again = await provide(c, [{ productId: p, quantity: 3 }], { confirm: { categoryLimits: first.body.details.violations } });
+    assert.equal(again.body.error, "CONFIRM_REQUIRED");
+    assert.deepEqual(again.body.details.violations, [{ category: "라면", mode: "category", limit: 1, quantity: 3 }]);
+    assert.equal(await count("SELECT count(*) AS n FROM provisions"), 0);
+    const ok = await provide(c, [{ productId: p, quantity: 3 }], { confirm: { categoryLimits: again.body.details.violations } });
     assert.equal(ok.status, 201);
   });
 
@@ -579,7 +587,10 @@ describe("교환", () => {
     ];
     const r = await api().post(`/api/provisions/${prov.id}/exchange`, { version: prov.version, items });
     assert.equal(r.body.error, "CONFIRM_REQUIRED");
-    const ok = await api().post(`/api/provisions/${prov.id}/exchange`, { version: prov.version, items, confirm: { categoryLimits: true } });
+    await pool.query("UPDATE category_policies SET mode = 'price' WHERE category = '음료'");
+    const again = await api().post(`/api/provisions/${prov.id}/exchange`, { version: prov.version, items, confirm: { categoryLimits: r.body.details.violations } });
+    assert.equal(again.body.error, "CONFIRM_REQUIRED");
+    const ok = await api().post(`/api/provisions/${prov.id}/exchange`, { version: prov.version, items, confirm: { categoryLimits: again.body.details.violations } });
     assert.equal(ok.status, 200);
   });
 });

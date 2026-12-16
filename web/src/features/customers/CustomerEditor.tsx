@@ -145,7 +145,8 @@ export function CustomerEditor({
     if (target?.kind !== "edit") return;
     setProblem(null);
     const r = await detail.refetch();
-    if (r.data) seed(`edit:${target.id}`, r.data);
+    // 다시 받아 오기에 실패하면 남아 있는 옛 캐시로 채우지 않는다(적던 내용을 지우고 옛 판으로 돌아가므로).
+    if (r.status === "success" && r.data) seed(`edit:${target.id}`, r.data);
     else setProblem({ kind: "error", message: "고객 정보를 불러오지 못했어요. 잠시 뒤 다시 시도하세요." });
   }
 

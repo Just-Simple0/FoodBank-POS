@@ -131,6 +131,24 @@ describe("상품 목록", () => {
     expect(patches[1]).toEqual({ version: "v1", product: { name: "쌀 10kg", category: "곡류", price: 4.5, barcode: B1 } });
   });
 
+  it("점수만 고치면 옛 분류 글자(겹친 띄어쓰기)를 그대로 보낸다", async () => {
+    const user = userEvent.setup();
+    const { calls } = routes({
+      "GET /api/products/1": () => ({ body: { product: prod({ name: "쌀  10kg", category: "곡  류" }) } }),
+      "PATCH /api/products/1": () => ({ body: { product: prod({ price: 6 }) } }),
+    });
+    renderApp("/products");
+    await user.click(await screen.findByRole("button", { name: "쌀 10kg" }));
+    const dialog = await screen.findByRole("dialog", { name: "상품 정보" });
+    const price = await within(dialog).findByLabelText("점수");
+    await user.clear(price);
+    await user.type(price, "6");
+    await user.click(within(dialog).getByRole("button", { name: "저장" }));
+    await toastShown("상품을 저장했어요.");
+    const patch = calls.find((c) => c.init?.method === "PATCH")!;
+    expect(JSON.parse(String(patch.init!.body)).product).toEqual({ name: "쌀  10kg", category: "곡  류", price: 6, barcode: B1 });
+  });
+
   it("사무직은 추가·고치기만 되고 지우기 버튼이 없다", async () => {
     const user = userEvent.setup();
     const { calls } = routes(
@@ -303,5 +321,34 @@ describe("분류 정책", () => {
     await waitFor(() => expect(within(table).getByRole("switch", { name: "곡류 정책 사용" })).toBeChecked());
     await user.click(screen.getByRole("tab", { name: "상품" }));
     await waitFor(() => expect(router.state.location.search).toBe(""));
+  });
+  it("고치는 사이 다른 자리에서 바꾼 판이 새로 오면 덮어 저장하지 않고 다시 불러오게 한다", async () => {
+    const user = userEvent.setup();
+    let n = 0;
+    const { calls } = routes({
+      // 두 번째로 받을 때는 다른 자리에서 곡류 정책을 점수당으로 바꿨다.
+      "GET /api/category-policies/board": () =>
+        ++n === 1
+          ? { body: board() }
+          : {
+              body: board({
+                version: "pv2",
+                categories: [
+                  { category: "곡류", products: 3, policy: { mode: "price", limit: 1, active: true } },
+                  { category: "면류", products: 2, policy: null },
+                  { category: "옛분류", products: 0, policy: { mode: "price", limit: 2, active: true } },
+                ],
+              }),
+            },
+    });
+    const { qc } = renderApp("/products?tab=policies");
+    const table = await screen.findByRole("table", { name: "분류 정책" });
+    const limit = within(table).getByRole("textbox", { name: "곡류 한 번에 줄 수 있는 개수" });
+    await user.clear(limit);
+    await user.type(limit, "3");
+    await qc.invalidateQueries({ queryKey: ["category-policies", "board"] });
+    expect(await screen.findByText(/다른 자리에서 분류 정책을 먼저 바꿨어요/)).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "저장" }));
+    expect(calls.some((c) => c.init?.method === "PUT")).toBe(false);
   });
 });

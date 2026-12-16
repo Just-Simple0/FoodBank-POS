@@ -51,6 +51,11 @@ export function PoliciesTab() {
   // 저장·버리기로 고정 줄이 사라지면 초점을 둘 곳.
   const introRef = useRef<HTMLParagraphElement>(null);
   const [discarded, setDiscarded] = useState(false);
+  // 고치기 시작할 때의 판. 그사이 다른 자리에서 바꿔 판이 새로 오면, 고친 내용으로 덮지 않고 다시 불러오게 한다.
+  const [editVersion, setEditVersion] = useState<string | null>(null);
+  useEffect(() => {
+    if (edits.size === 0) setEditVersion(null);
+  }, [edits]);
 
   const categories = board.data?.categories ?? [];
   // 판을 다시 받아 없어진 분류의 고친 내용은 센다고 치지 않는다.
@@ -60,6 +65,7 @@ export function PoliciesTab() {
     return d === "removed" ? c.policy !== null : !sameRow(d, baseRow(c));
   });
   const dirty = changed.length > 0;
+  const outdated = dirty && editVersion !== null && board.data !== undefined && board.data.version !== editVersion;
   const invalid = categories.some((c) => {
     const d = edits.get(c.category);
     return d && d !== "removed" && d.active && limitError(d) !== null;
@@ -77,6 +83,7 @@ export function PoliciesTab() {
     if (pending) return;
     const c = categories.find((x) => x.category === category);
     if (!c) return;
+    setEditVersion((v) => v ?? board.data?.version ?? null);
     setEdits((m) => {
       const next = new Map(m);
       const cur = m.get(category);
@@ -91,6 +98,7 @@ export function PoliciesTab() {
 
   function remove(category: string, removed: boolean) {
     if (pending) return;
+    setEditVersion((v) => v ?? board.data?.version ?? null);
     setEdits((m) => {
       const next = new Map(m);
       if (removed) next.set(category, "removed");
@@ -101,6 +109,10 @@ export function PoliciesTab() {
 
   async function save() {
     if (pending || !board.data || !dirty) return;
+    if (outdated) {
+      setProblem({ kind: "stale" });
+      return;
+    }
     if (invalid) {
       setShowErrors(true);
       document.querySelector<HTMLInputElement>('[data-policy-limit][aria-invalid="true"]')?.focus();
@@ -119,7 +131,7 @@ export function PoliciesTab() {
     setPending(true);
     setProblem(null);
     try {
-      const next = await savePolicies(board.data.version, policies);
+      const next = await savePolicies(editVersion ?? board.data.version, policies);
       qc.setQueryData(policyBoardKey, next);
       setEdits(new Map());
       setShowErrors(false);
@@ -320,7 +332,7 @@ export function PoliciesTab() {
       {(dirty || problem) && (
         <div className="sticky bottom-0 z-10 -mx-5 mt-6 border-t border-line bg-rice px-5 pt-3 pb-4 md:-mx-10 md:px-10">
           <div role="alert" className="empty:hidden mb-3">
-            {problem?.kind === "stale" && (
+            {(problem?.kind === "stale" || outdated) && (
               <div className="flex flex-wrap items-center justify-between gap-3 rounded-ctl bg-danger-soft px-4 py-3 text-danger-strong">
                 <p className="font-semibold">다른 자리에서 분류 정책을 먼저 바꿨어요. 새로 불러온 뒤 다시 고쳐 주세요. 지금 고친 내용은 사라져요.</p>
                 <Button size="sm" onClick={() => void reload()}>
