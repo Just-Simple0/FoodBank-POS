@@ -1,5 +1,5 @@
 import type { SortingState } from "@tanstack/react-table";
-import { useEffect, useId, useRef, useState, type ReactNode } from "react";
+import { useEffect, useId, useRef, useState, type ReactNode, type Ref } from "react";
 import { PAGE_SIZES, type SearchParams } from "../../api/stats";
 import { cn } from "../../lib/cn";
 import { inputClass } from "../provision/Field";
@@ -40,7 +40,10 @@ export function useListState<S extends string>(defaultSort: S, defaultDir: "asc"
     /** 내려받기 등에서 아직 반영 전인 검색어까지 쓰려고. */
     flush: () => {
       const next = { ...draft, q: draft.q.trim(), fq: draft.fq.trim() };
-      setSearch(next);
+      if (next.q !== search.q || next.fq !== search.fq || next.field !== search.field || next.exact !== search.exact) {
+        setSearch(next);
+        setPage(1);
+      }
       return next;
     },
     resetSearch: () => {
@@ -74,11 +77,14 @@ export function SearchBar({
   fields,
   placeholder,
   trailing,
+  inputRef,
 }: {
   state: Pick<ListState, "draft" | "setDraft" | "pageSize" | "setPageSize">;
   fields: { id: string; label: string }[];
   placeholder: string;
   trailing?: ReactNode;
+  /** 줄을 지운 뒤 초점을 돌려줄 곳으로 쓴다. */
+  inputRef?: Ref<HTMLInputElement>;
 }) {
   const id = useId();
   const [detail, setDetail] = useState(state.draft.field !== "");
@@ -92,6 +98,7 @@ export function SearchBar({
             통합 검색
           </label>
           <input
+            ref={inputRef}
             id={`${id}-q`}
             type="search"
             autoComplete="off"

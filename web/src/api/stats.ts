@@ -1,5 +1,5 @@
-import { keepPreviousData, useQuery } from "@tanstack/react-query";
-import { api } from "./client";
+import { keepPreviousData, useQuery, type QueryClient } from "@tanstack/react-query";
+import { api, ApiError } from "./client";
 import type { Applied } from "./customers";
 
 /** 통계(6단계). 가짜 데이터로만 시험한다. */
@@ -82,6 +82,27 @@ interface Paged {
 export const PAGE_SIZES = [10, 20, 50, 100] as const;
 export const statsKey = ["stats"] as const;
 
+/** 제공을 고치거나 지운 뒤 다시 불러올 것: 통계, 고객(제공 현황), 교환할 제공 목록. */
+export function refreshAfterProvisionChange(qc: QueryClient) {
+  return Promise.all([
+    qc.invalidateQueries({ queryKey: statsKey }),
+    qc.invalidateQueries({ queryKey: ["customers"] }),
+    qc.invalidateQueries({ queryKey: ["provisions"] }),
+  ]);
+}
+
+/**
+ * 그사이 다른 자리에서 바뀌었거나 지워진 경우의 안내. 목록을 새로 불러온 뒤 보여 준다.
+ * 열린 창은 옛 판을 들고 있어 다시 눌러도 같으므로 닫는다.
+ */
+export function goneMessage(err: unknown): string | null {
+  if (!(err instanceof ApiError)) return null;
+  if (err.code === "STALE") return "그사이 다른 자리에서 바뀌었어요. 목록을 새로 불러왔으니 다시 확인하세요.";
+  if (err.code === "PROVISION_NOT_FOUND") return "이미 지워진 제공 내역이에요. 목록을 새로 불러왔어요.";
+  if (err.code === "NOT_LIFELOVE") return "이미 생명사랑 표시가 없는 제공이에요. 목록을 새로 불러왔어요.";
+  return null;
+}
+
 function qs(o: Record<string, string | number | boolean | undefined>): string {
   const s = new URLSearchParams();
   for (const [k, v] of Object.entries(o)) {
@@ -115,11 +136,12 @@ export interface ProvisionQuery extends SearchParams {
 const provisionQs = (p: ProvisionQuery & Partial<PageParams>) =>
   qs({ from: p.from, to: p.to, sort: p.sort, dir: p.dir, page: p.page, pageSize: p.pageSize, ...searchQs(p) });
 
-export function useProvisionList(p: ProvisionQuery & PageParams) {
+export function useProvisionList(p: ProvisionQuery & PageParams, enabled = true) {
   return useQuery({
     queryKey: [...statsKey, "provisions", p],
     queryFn: () => api.get<Paged & { provisions: ProvisionRow[] }>(`/api/stats/provisions${provisionQs(p)}`),
     placeholderData: keepPreviousData,
+    enabled,
   });
 }
 export const exportProvisions = (p: ProvisionQuery & { dir: "asc" | "desc" }) =>

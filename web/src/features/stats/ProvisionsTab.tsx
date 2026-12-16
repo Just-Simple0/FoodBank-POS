@@ -1,12 +1,11 @@
 import type { ColumnDef } from "@tanstack/react-table";
 import { useQueryClient } from "@tanstack/react-query";
-import { useMemo, useState } from "react";
-import { customersKey } from "../../api/customers";
-import { deleteProvision, exportProvisions, statsKey, useProvisionList, type ProvisionRow, type ProvisionSort } from "../../api/stats";
+import { useMemo, useRef, useState } from "react";
+import { deleteProvision, exportProvisions, goneMessage, refreshAfterProvisionChange, useProvisionList, type ProvisionRow, type ProvisionSort } from "../../api/stats";
 import { Button } from "../../components/Button";
 import { ConfirmDialog } from "../../components/ConfirmDialog";
 import { DataTable } from "../../components/DataTable";
-import { toastError, toastSuccess } from "../../components/toast";
+import { toastError, toastInfo, toastSuccess } from "../../components/toast";
 import { cn } from "../../lib/cn";
 import { formatCount, formatDateTime, formatDay, todayKst } from "../../lib/format";
 import { inputClass } from "../provision/Field";
@@ -47,19 +46,30 @@ export function ProvisionsTab({ manager }: { manager: boolean }) {
   const [range, setRange] = useState(() => quickRange("today"));
   const s = useListState<ProvisionSort>("date");
   const params = { ...range, ...s.search, sort: s.sort.id, dir: s.sort.dir, page: s.page, pageSize: s.pageSize };
-  const list = useProvisionList(params);
+  const rangeInvalid = range.from > range.to;
+  const list = useProvisionList(params, !rangeInvalid);
+  // 날짜 칸은 다 고친 뒤(칸을 떠나거나 Enter) 반영한다. 연도를 치는 동안 요청·검색 비우기가 일어나지 않게.
+  const [dateDraft, setDateDraft] = useState(range);
+  const searchRef = useRef<HTMLInputElement>(null);
   const data = list.data;
   useClampPage(data, s.page, s.setPage);
   const [editing, setEditing] = useState<ProvisionRow | null>(null);
+  // 닫힌 뒤에도 창을 잠깐 남겨 두어야 초점을 돌려줄 수 있어서, 대상과 열림을 따로 둔다.
   const [deleting, setDeleting] = useState<ProvisionRow | null>(null);
+  const [deleteOpen, setDeleteOpen] = useState(false);
   const [exporting, setExporting] = useState(false);
 
   const changeRange = (r: { from: string; to: string }) => {
+    setDateDraft(r);
+    if (r.from === range.from && r.to === range.to) return;
     setRange(r);
     s.resetSearch();
   };
+  const commitDates = () => {
+    const r = { from: dateDraft.from || range.from, to: dateDraft.to || range.to };
+    changeRange(r);
+  };
   const today = todayKst();
-  const rangeInvalid = range.from > range.to;
 
   const columns = useMemo<ColumnDef<ProvisionRow>[]>(
     () => [
@@ -132,10 +142,19 @@ export function ProvisionsTab({ manager }: { manager: boolean }) {
         meta: { align: "center" },
         cell: ({ row }) => (
           <div className="flex justify-center gap-1">
-            <Button size="sm" variant="ghost" onClick={() => setEditing(row.original)} aria-label={`${row.original.customerName} 제공 내역 고치기`}>
+            <Button size="sm" variant="ghost" onClick={() => setEditing(row.original)} aria-label={`${row.original.customerName} ${formatDateTime(row.original.providedAt)} 제공 내역 고치기`}>
               고치기
             </Button>
-            <Button size="sm" variant="ghost" className="text-danger hover:text-danger-strong" onClick={() => setDeleting(row.original)} aria-label={`${row.original.customerName} 제공 내역 지우기`}>
+            <Button
+              size="sm"
+              variant="ghost"
+              className="text-danger hover:text-danger-strong"
+              onClick={() => {
+                setDeleting(row.original);
+                setDeleteOpen(true);
+              }}
+              aria-label={`${row.original.customerName} ${formatDateTime(row.original.providedAt)} 제공 내역 지우기`}
+            >
               지우기
             </Button>
           </div>
@@ -151,7 +170,7 @@ export function ProvisionsTab({ manager }: { manager: boolean }) {
     try {
       const search = s.flush();
       const rows = await exportProvisions({ ...range, ...search, sort: s.sort.id, dir: s.sort.dir });
-      if (!rows.length) toastSuccess("내려받을 제공 내역이 없어요.");
+      if (!rows.length) toastInfo("내려받을 제공 내역이 없어요.");
       else await download(provisionSheet(rows));
     } catch (err) {
       toastError(err, "내려받지 못했어요. 잠시 뒤 다시 시도하세요.");
@@ -174,13 +193,31 @@ export function ProvisionsTab({ manager }: { manager: boolean }) {
           <label htmlFor="prov-from" className="mb-1.5 block text-sm font-semibold">
             시작일
           </label>
-          <input id="prov-from" type="date" max={today} value={range.from} onChange={(e) => e.target.value && changeRange({ ...range, from: e.target.value })} className={inputClass(rangeInvalid, "num w-40")} />
+          <input
+            id="prov-from"
+            type="date"
+            max={today}
+            value={dateDraft.from}
+            onChange={(e) => setDateDraft({ ...dateDraft, from: e.target.value })}
+            onBlur={commitDates}
+            onKeyDown={(e) => e.key === "Enter" && commitDates()}
+            className={inputClass(rangeInvalid, "num w-40")}
+          />
         </div>
         <div>
           <label htmlFor="prov-to" className="mb-1.5 block text-sm font-semibold">
             끝일
           </label>
-          <input id="prov-to" type="date" max={today} value={range.to} onChange={(e) => e.target.value && changeRange({ ...range, to: e.target.value })} className={inputClass(rangeInvalid, "num w-40")} />
+          <input
+            id="prov-to"
+            type="date"
+            max={today}
+            value={dateDraft.to}
+            onChange={(e) => setDateDraft({ ...dateDraft, to: e.target.value })}
+            onBlur={commitDates}
+            onKeyDown={(e) => e.key === "Enter" && commitDates()}
+            className={inputClass(rangeInvalid, "num w-40")}
+          />
         </div>
         <div role="group" aria-label="기간 바로 고르기" className="flex flex-wrap gap-1">
           {QUICK_RANGES.map((r) => {
@@ -209,7 +246,7 @@ export function ProvisionsTab({ manager }: { manager: boolean }) {
         </p>
       )}
 
-      <SearchBar state={s} fields={FIELDS} placeholder="고객명, 생년월일, 품목, 처리자…" />
+      <SearchBar state={s} fields={FIELDS} placeholder="고객명, 생년월일, 품목, 처리자…" inputRef={searchRef} />
 
       {list.isError && !rangeInvalid ? (
         <div role="alert" className="rounded-panel border border-line bg-paper px-6 py-10 text-center">
@@ -246,8 +283,8 @@ export function ProvisionsTab({ manager }: { manager: boolean }) {
       <EditProvisionDialog target={editing} manager={manager} onClose={() => setEditing(null)} />
       {deleting && (
         <ConfirmDialog
-          open
-          onOpenChange={(o) => !o && setDeleting(null)}
+          open={deleteOpen}
+          onOpenChange={setDeleteOpen}
           title={manager ? "이 제공 내역을 지울까요?" : "제공 내역 삭제를 요청할까요?"}
           description={
             <>
@@ -257,10 +294,17 @@ export function ProvisionsTab({ manager }: { manager: boolean }) {
           }
           confirmLabel={manager ? "제공 내역 지우기" : "삭제 요청"}
           destructive
+          restoreFocus={manager ? () => searchRef.current?.focus() : undefined}
           onConfirm={async () => {
-            const r = await deleteProvision(deleting.id, deleting.version);
-            toastSuccess(r.kind === "requested" ? REQUESTED : "제공 내역을 지웠어요.");
-            await Promise.all([qc.invalidateQueries({ queryKey: statsKey }), qc.invalidateQueries({ queryKey: customersKey })]);
+            try {
+              const r = await deleteProvision(deleting.id, deleting.version);
+              toastSuccess(r.kind === "requested" ? REQUESTED : "제공 내역을 지웠어요.");
+            } catch (err) {
+              const gone = goneMessage(err);
+              if (!gone) throw err;
+              toastError(undefined, gone);
+            }
+            await refreshAfterProvisionChange(qc);
           }}
         />
       )}

@@ -160,7 +160,7 @@ describe("물품 제공 내역", () => {
       "PATCH /api/provisions/7": () => ({ body: { provision: { id: 7, version: 2 } } }),
     });
     renderApp("/statistics");
-    await user.click(await screen.findByRole("button", { name: "김하늘 제공 내역 고치기" }));
+    await user.click(await screen.findByRole("button", { name: /^김하늘 .+ 제공 내역 고치기$/ }));
     const dialog = await screen.findByRole("dialog");
     await user.type(within(dialog).getByRole("textbox", { name: "바꿀 고객" }), "이바");
     await user.click(within(dialog).getByRole("button", { name: "찾기" }));
@@ -175,7 +175,7 @@ describe("물품 제공 내역", () => {
     const user = userEvent.setup();
     const calls = base();
     renderApp("/statistics");
-    await user.click(await screen.findByRole("button", { name: "김하늘 제공 내역 고치기" }));
+    await user.click(await screen.findByRole("button", { name: /^김하늘 .+ 제공 내역 고치기$/ }));
     const dialog = await screen.findByRole("dialog");
     await user.click(within(dialog).getByRole("button", { name: "저장" }));
     expect(await within(dialog).findByRole("alert")).toHaveTextContent("바뀐 내용이 없어요.");
@@ -187,7 +187,7 @@ describe("물품 제공 내역", () => {
     const calls = base(staffMe(), { "PATCH /api/provisions/7": () => ({ status: 202, body: { approval: { id: 4 } } }) });
     renderApp("/statistics");
     expect(await screen.findByText(/지원 중인 고객의 내역만 보이고/)).toBeInTheDocument();
-    await user.click(await screen.findByRole("button", { name: "김하늘 제공 내역 고치기" }));
+    await user.click(await screen.findByRole("button", { name: /^김하늘 .+ 제공 내역 고치기$/ }));
     const dialog = await screen.findByRole("dialog");
     await user.type(within(dialog).getByLabelText("처리자"), "박도움");
     await user.click(within(dialog).getByRole("button", { name: "승인 요청" }));
@@ -195,11 +195,45 @@ describe("물품 제공 내역", () => {
     expect(JSON.parse(String(lastCall(calls, "/api/provisions/7")!.init!.body))).toEqual({ version: 1, handledBy: "박도움" });
   });
 
+  it("그사이 바뀌었으면 목록을 새로 불러오고 창을 닫는다", async () => {
+    const user = userEvent.setup();
+    let listCalls = 0;
+    base(me(), {
+      "GET /api/stats/provisions": () => (listCalls++, { body: { provisions: [prov()], total: 1, page: 1, pageSize: 20 } }),
+      "PATCH /api/provisions/7": () => ({ status: 409, body: { error: "STALE", message: "다른 자리에서 바뀌었어요." } }),
+    });
+    renderApp("/statistics");
+    await user.click(await screen.findByRole("button", { name: /^김하늘 .+ 제공 내역 고치기$/ }));
+    const dialog = await screen.findByRole("dialog");
+    await user.type(within(dialog).getByLabelText("처리자"), "박도움");
+    const before = listCalls;
+    await user.click(within(dialog).getByRole("button", { name: "저장" }));
+    expect((await screen.findAllByText(/목록을 새로 불러왔으니 다시 확인하세요/)).length).toBeGreaterThan(0);
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(listCalls).toBeGreaterThan(before);
+  });
+
+  it("날짜 칸은 다 고친 뒤에 반영하고, 시작일이 늦으면 부르지 않는다", async () => {
+    const user = userEvent.setup();
+    const calls = base();
+    renderApp("/statistics");
+    await screen.findByRole("table", { name: "물품 제공 내역" });
+    const count = () => calls.filter((c) => c.url.pathname === "/api/stats/provisions").length;
+    const before = count();
+    const from = screen.getByLabelText("시작일");
+    await user.clear(from);
+    await user.type(from, "2099-01-01");
+    expect(count()).toBe(before);
+    await user.tab();
+    expect(await screen.findByText("시작일이 끝일보다 늦어요. 기간을 다시 고르세요.")).toBeInTheDocument();
+    expect(count()).toBe(before);
+  });
+
   it("지우기는 한 번 더 묻고, 사무직은 삭제 요청이 된다", async () => {
     const user = userEvent.setup();
     const calls = base(staffMe(), { "POST /api/provisions/7/delete": () => ({ status: 202, body: { approval: { id: 5 } } }) });
     renderApp("/statistics");
-    await user.click(await screen.findByRole("button", { name: "김하늘 제공 내역 지우기" }));
+    await user.click(await screen.findByRole("button", { name: /^김하늘 .+ 제공 내역 지우기$/ }));
     const dialog = await screen.findByRole("alertdialog", { name: "제공 내역 삭제를 요청할까요?" });
     await user.click(within(dialog).getByRole("button", { name: "삭제 요청" }));
     expect((await screen.findAllByText(REQUESTED)).length).toBeGreaterThan(0);
@@ -233,7 +267,7 @@ describe("다른 탭", () => {
     renderApp("/statistics?tab=lifelove");
     const table = await screen.findByRole("table", { name: "생명사랑 제공 현황" });
     expect(await within(table).findByText("독거노인")).toBeInTheDocument();
-    await user.click(within(table).getByRole("button", { name: "김하늘 생명사랑 내역 지우기" }));
+    await user.click(within(table).getByRole("button", { name: /^김하늘 .+ 생명사랑 내역 지우기$/ }));
     const dialog = await screen.findByRole("alertdialog", { name: "생명사랑 내역을 지울까요?" });
     await user.click(within(dialog).getByRole("button", { name: "생명사랑 내역 지우기" }));
     expect((await screen.findAllByText("생명사랑 내역을 지웠어요.")).length).toBeGreaterThan(0);

@@ -44,36 +44,57 @@ const monthQuery = z.object({ month: z.string().regex(/^\d{4}-(0[1-9]|1[0-2])$/)
  */
 const norm = (s: string) => normalizeName(s).replaceAll(".", "");
 const n = (col: string) => `replace(${nameNormSql(`coalesce(${col}, '')`)}, '.', '')`;
+/** 날짜 칸의 SQL 쪽 정리(시각의 ':'도 뺀다). */
+const nd = (col: string) => `replace(${n(col)}, ':', '')`;
+
+/**
+ * 날짜 칸에 쓰는 정리. 화면이 보여 주는 '1950. 1. 2.'처럼 한 자리 월·일도 두 자리로 맞춘다
+ * (숫자와 구분 기호만 있고 숫자 묶음이 둘 이상일 때). 시각의 ':'도 뺀다. 나머지는 norm과 같다.
+ */
+export function normDate(s: string): string {
+  const groups = s.match(/\d+/g);
+  if (!groups || groups.length < 2 || !/^[\d\s.\-/:]+$/.test(s.trim())) return norm(s).replaceAll(":", "");
+  return groups.map((g, i) => (i > 0 || g.length !== 4) && g.length === 1 ? `0${g}` : g).join("");
+}
 
 type SearchParams = { q: string; field: string; fq: string; exact: "0" | "1" };
 
+/** 찾을 수 있는 칸. date가 참이면 날짜 칸(normDate로 정리). exact는 정확히 일치에 쓸 다른 식(제공일시의 날짜만 등). */
+interface SearchField {
+  expr: string;
+  array?: boolean;
+  date?: boolean;
+  exact?: string;
+}
+
 /**
  * 통합 검색(모든 칸 중 하나라도 포함)과 상세 검색(고른 칸, 정확히 일치 또는 포함)을 WHERE 조각으로.
- * fields: 칸 이름 → 그 칸의 글자 식. 목록 칸(품목 이름, 방문일)은 배열 식이라 따로 받는다.
+ * 목록 칸(품목 이름, 방문일)은 배열 식이라 unnest로 본다. 칸 이름은 이 목록에 있는 것만 받는다.
  */
-function searchWhere(
-  p: SearchParams,
-  fields: Record<string, string>,
-  arrays: Record<string, string>,
-  params: unknown[],
-): string {
+function searchWhere(p: SearchParams, fields: Record<string, SearchField>, params: unknown[]): string {
   const parts: string[] = [];
-  const q = norm(p.q);
-  if (q) {
-    params.push(q);
-    const i = params.length;
-    const ors = [
-      ...Object.values(fields).map((e) => `strpos(${n(e)}, $${i}) > 0`),
-      ...Object.values(arrays).map((e) => `EXISTS (SELECT 1 FROM unnest(${e}) AS x(v) WHERE strpos(${n("x.v")}, $${i}) > 0)`),
-    ];
+  const param = (v: string) => {
+    params.push(v);
+    return `$${params.length}`;
+  };
+  const onField = (f: SearchField, cond: (e: string) => string) =>
+    f.array ? `EXISTS (SELECT 1 FROM unnest(${f.expr}) AS x(v) WHERE ${cond("x.v")})` : cond(f.expr);
+  if (norm(p.q)) {
+    const text = param(norm(p.q));
+    const date = normDate(p.q) === norm(p.q) ? text : param(normDate(p.q));
+    const ors = Object.values(fields).map((f) => onField(f, (e) => (f.date ? `strpos(${nd(e)}, ${date}) > 0` : `strpos(${n(e)}, ${text}) > 0`)));
     parts.push(`(${ors.join(" OR ")})`);
   }
-  const fq = norm(p.fq);
-  if (fq && (p.field in fields || p.field in arrays)) {
-    params.push(fq);
-    const i = params.length;
-    const test = (e: string) => (p.exact === "1" ? `${n(e)} = $${i}` : `strpos(${n(e)}, $${i}) > 0`);
-    parts.push(p.field in fields ? test(fields[p.field]!) : `EXISTS (SELECT 1 FROM unnest(${arrays[p.field]}) AS x(v) WHERE ${test("x.v")})`);
+  const f = Object.hasOwn(fields, p.field) ? fields[p.field] : undefined;
+  const fq = f ? (f.date ? normDate(p.fq) : norm(p.fq)) : "";
+  if (f && fq) {
+    const i = param(fq);
+    const ne = f.date ? nd : n;
+    parts.push(
+      p.exact === "1"
+        ? onField(f, (e) => (f.exact ? `(${ne(e)} = ${i} OR ${ne(f.exact)} = ${i})` : `${ne(e)} = ${i}`))
+        : onField(f, (e) => `strpos(${ne(e)}, ${i}) > 0`),
+    );
   }
   return parts.length ? parts.join(" AND ") : "true";
 }
@@ -82,7 +103,7 @@ const isManager = (req: Request) => req.access!.user.role === "manager";
 /** 'YYYY-MM-DD' 0시(KST)의 시각 식. */
 const kstStart = (i: number) => `($${i}::date)::timestamp AT TIME ZONE 'Asia/Seoul'`;
 const dot = (col: string) => `to_char(${col}, 'YYYY.MM.DD')`;
-const tooMany = () => new HttpError(413, "TOO_MANY_ROWS", `한 번에 ${EXPORT_MAX.toLocaleString("ko-KR")}건까지 내려받을 수 있어요. 기간을 줄여 주세요.`);
+const tooMany = (hint: string) => new HttpError(413, "TOO_MANY_ROWS", `한 번에 ${EXPORT_MAX.toLocaleString("ko-KR")}건까지 내려받을 수 있어요. ${hint}`);
 
 // ── 제공 내역 ─────────────────────────────────────────
 
@@ -105,12 +126,12 @@ function provisionSql(req: Request, qy: z.infer<typeof provisionQuery>, paged: b
   const where = searchWhere(
     qy,
     {
-      date: "b.at_text",
-      name: "b.customer_name",
-      birth: "b.birth_text",
-      handler: "b.handled_by",
+      date: { expr: "b.at_text", date: true, exact: "b.day_text" },
+      name: { expr: "b.customer_name" },
+      birth: { expr: "b.birth_text", date: true },
+      items: { expr: "b.item_names", array: true },
+      handler: { expr: "b.handled_by" },
     },
-    { items: "b.item_names" },
     params,
   );
   const order = {
@@ -129,6 +150,7 @@ function provisionSql(req: Request, qy: z.infer<typeof provisionQuery>, paged: b
     WITH b AS (
       SELECT p.id, p.customer_id, p.customer_name, p.customer_birth::text AS customer_birth, p.provided_at, p.handled_by, p.total, p.lifelove, p.version,
              to_char(p.provided_at AT TIME ZONE 'Asia/Seoul', 'YYYY.MM.DD HH24:MI') AS at_text,
+             to_char(p.provided_at AT TIME ZONE 'Asia/Seoul', 'YYYY.MM.DD') AS day_text,
              ${dot("p.customer_birth")} AS birth_text,
              ARRAY(SELECT i.name FROM provision_items i WHERE i.provision_id = p.id ORDER BY i.id) AS item_names
         FROM provisions p ${join}
@@ -191,7 +213,7 @@ function visitSql(req: Request, qy: z.infer<typeof visitQuery>, paged: boolean) 
   const params: unknown[] = [qy.fy];
   // 지워진 고객의 방문은 이름 없이(예전 앱의 '-') 예전 고객 번호별로 묶는다. 사무직에게는 보이지 않는다.
   const join = isManager(req) ? "LEFT JOIN customers c ON c.id = v.customer_id" : "JOIN customers c ON c.id = v.customer_id AND c.status = '지원'";
-  const where = searchWhere(qy, { name: "g.name", birth: "g.birth_text" }, { dates: "g.date_texts" }, params);
+  const where = searchWhere(qy, { name: { expr: "g.name" }, birth: { expr: "g.birth_text", date: true }, dates: { expr: "g.date_texts", array: true, date: true } }, params);
   const order = {
     name: `g.name COLLATE "C" ${qy.dir} NULLS LAST, g.birth, g.key`,
     birth: `g.birth ${qy.dir} NULLS LAST, g.name COLLATE "C", g.key`,
@@ -242,9 +264,9 @@ function lifeSql(req: Request, qy: z.infer<typeof lifeQuery>, paged: boolean) {
   const params: unknown[] = [qy.quarter];
   const join = manager ? "LEFT JOIN customers c ON c.id = p.customer_id" : "JOIN customers c ON c.id = p.customer_id AND c.status = '지원'";
   // 사무직은 이용자구분·분류를 보지 않는다(설계 3장). 검색에서도 뺀다.
-  const fields: Record<string, string> = { name: "l.name", birth: "l.birth_text", gender: "l.gender" };
-  if (manager) Object.assign(fields, { userType: "l.user_type", category: "l.category" });
-  const where = searchWhere(qy, fields, {}, params);
+  const fields: Record<string, SearchField> = { name: { expr: "l.name" }, birth: { expr: "l.birth_text", date: true }, gender: { expr: "l.gender" } };
+  if (manager) Object.assign(fields, { userType: { expr: "l.user_type" }, category: { expr: "l.category" } });
+  const where = searchWhere(qy, fields, params);
   const order = {
     date: `l.provided_at ${qy.dir}, l.id ${qy.dir}`,
     name: `l.name COLLATE "C" ${qy.dir}, l.provided_at, l.id`,
@@ -351,7 +373,7 @@ export function statsRouter(pool: Pool, deps: AccessDeps, now: () => Date, holid
     const qy = provisionQuery.parse(req.query);
     const { sql, params } = provisionSql(req, qy, false);
     const { rows } = await pool.query<ProvisionListRow>(sql, params);
-    if (rows.length > EXPORT_MAX) throw tooMany();
+    if (rows.length > EXPORT_MAX) throw tooMany("기간을 줄이거나 검색으로 좁혀 주세요.");
     res.json({ provisions: await provisionRows(pool, rows) });
   });
 
@@ -366,7 +388,7 @@ export function statsRouter(pool: Pool, deps: AccessDeps, now: () => Date, holid
     const qy = visitQuery.parse(req.query);
     const { sql, params } = visitSql(req, qy, false);
     const { rows } = await pool.query<VisitRow>(sql, params);
-    if (rows.length > EXPORT_MAX) throw tooMany();
+    if (rows.length > EXPORT_MAX) throw tooMany("검색으로 좁혀 주세요.");
     res.json({ visits: rows.map(visitView) });
   });
 
@@ -386,7 +408,7 @@ export function statsRouter(pool: Pool, deps: AccessDeps, now: () => Date, holid
     const qy = lifeQuery.parse(req.query);
     const { sql, params } = lifeSql(req, qy, false);
     const { rows } = await pool.query<LifeRow>(sql, params);
-    if (rows.length > EXPORT_MAX) throw tooMany();
+    if (rows.length > EXPORT_MAX) throw tooMany("검색으로 좁혀 주세요.");
     res.json({ lifelove: rows.map((x) => lifeView(x, isManager(req))) });
   });
 

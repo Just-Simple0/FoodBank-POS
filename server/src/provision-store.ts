@@ -60,12 +60,25 @@ export function checkNewCustomer(manager: boolean, id: number, customers: Map<nu
 /**
  * 제공 줄과 관련 고객 줄을 잠근다. lock이 false면 잠그지 않고 읽기만 한다(사무직의 요청 만들기).
  * 고객 줄을 먼저 잡아야 해서 제공의 고객 번호를 먼저 읽고, 잠근 뒤에 바뀌었으면 STALE로 알린다.
+ * 잠그지 않을 때는 그사이 바뀌었으면 다시 읽는다(사무직에게 볼 수 없는 기록의 STALE이 나가지 않게).
  */
 export async function loadTarget(
   c: Client,
   id: number,
   opts: { newCustomerId?: number; lock: boolean },
 ): Promise<{ target: ProvisionTarget; customers: Map<number, CustomerRef> }> {
+  for (let tries = 0; ; tries++) {
+    const r = await loadOnce(c, id, opts);
+    if (r) return r;
+    if (opts.lock || tries >= 2) throw provisionStale();
+  }
+}
+
+async function loadOnce(
+  c: Client,
+  id: number,
+  opts: { newCustomerId?: number; lock: boolean },
+): Promise<{ target: ProvisionTarget; customers: Map<number, CustomerRef> } | null> {
   const pre = await c.query<{ customer_id: number | null }>("SELECT customer_id FROM provisions WHERE id = $1", [id]);
   if (!pre.rows[0]) throw provisionNotFound();
   const ids = [...new Set([pre.rows[0].customer_id, opts.newCustomerId].filter((x): x is number => x != null))].sort((a, b) => a - b);
@@ -81,7 +94,7 @@ export async function loadTarget(
   const { rows } = await c.query<ProvisionTarget>(`SELECT ${COLS} FROM provisions WHERE id = $1${opts.lock ? " FOR UPDATE" : ""}`, [id]);
   const target = rows[0];
   if (!target) throw provisionNotFound();
-  if (target.customer_id !== pre.rows[0].customer_id) throw provisionStale();
+  if (target.customer_id !== pre.rows[0].customer_id) return null;
   return { target, customers };
 }
 

@@ -201,15 +201,12 @@ function colName(i: number): string {
   return s;
 }
 
-/**
- * 머리줄 + 줄들을 한 시트짜리 .xlsx로. 글자 값은 글자 칸(inlineStr)이라 '='로 시작해도 수식이 되지 않고,
- * 0으로 시작하는 전화번호도 그대로 남는다.
- */
 /** 쓸 칸 값. 숫자는 엑셀에서 더하고 정렬할 수 있게 숫자 칸으로 쓴다. */
 export type SheetCell = string | number;
 
 /**
- * 한 시트짜리 표를 만든다. 첫 줄(머리줄)은 굵게.
+ * 한 시트짜리 표를 만든다. 첫 줄(머리줄)은 굵게. 글자 값은 글자 칸(inlineStr)이라 '='로 시작해도
+ * 수식이 되지 않고, 0으로 시작하는 전화번호도 그대로 남는다.
  * boldRows: 굵게 쓸 본문 줄 번호(rows 안에서 0부터, 예: 소계 줄).
  */
 export function writeSheet(opts: { sheetName: string; header: string[]; rows: SheetCell[][]; widths?: number[]; boldRows?: ReadonlySet<number> }): Uint8Array {

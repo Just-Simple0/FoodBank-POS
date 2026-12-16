@@ -27,10 +27,16 @@ function Change({ now, prev, unit }: { now: number; prev: number; unit: string }
 
 function Card({ label, value, unit, children }: { label: string; value: number | undefined; unit: string; children?: ReactNode }) {
   return (
-    <section className="rounded-panel border border-line bg-paper px-5 py-4" aria-label={label}>
+    <section className="rounded-panel border border-line bg-paper px-5 py-4" aria-label={label} aria-busy={value === undefined}>
       <h2 className="text-sm font-semibold text-ink-soft">{label}</h2>
       <p className="num mt-1 text-[30px] leading-tight font-bold tracking-tight">
-        {value === undefined ? <span className="inline-block h-8 w-20 animate-pulse rounded bg-husk align-middle" /> : formatCount(value)}
+        {value === undefined ? (
+          <span className="inline-block h-8 w-20 animate-pulse rounded bg-husk align-middle">
+            <span className="sr-only">불러오는 중…</span>
+          </span>
+        ) : (
+          formatCount(value)
+        )}
         {value !== undefined && <span className="ml-1 text-lg font-semibold text-ink-soft">{unit}</span>}
       </p>
       {children}
@@ -114,8 +120,15 @@ function MonthModal({ month, onMonthChange }: { month: string | null; onMonthCha
         </div>
       )}
       {q.isError ? (
-        <p role="alert" className="py-6 text-center text-ink-soft">
-          불러오지 못했어요. 잠시 뒤 다시 열어 보세요.
+        <div role="alert" className="py-6 text-center">
+          <p className="text-ink-soft">날짜별 방문을 불러오지 못했어요.</p>
+          <Button className="mt-3" size="sm" onClick={() => void q.refetch()}>
+            다시 불러오기
+          </Button>
+        </div>
+      ) : q.isPending ? (
+        <p className="py-6 text-center text-ink-soft" aria-live="polite">
+          불러오는 중…
         </p>
       ) : (
         <table className={cn("w-full text-[15px]", q.isFetching && "opacity-60")}>

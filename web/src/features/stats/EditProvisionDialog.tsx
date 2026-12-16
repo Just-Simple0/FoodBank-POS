@@ -1,12 +1,11 @@
 import { useQueryClient } from "@tanstack/react-query";
 import { useEffect, useId, useState } from "react";
 import { ApiError } from "../../api/client";
-import { customersKey } from "../../api/customers";
 import type { CustomerHit } from "../../api/provision";
-import { editProvision, statsKey, type ProvisionRow } from "../../api/stats";
+import { editProvision, goneMessage, refreshAfterProvisionChange, type ProvisionRow } from "../../api/stats";
 import { Button } from "../../components/Button";
 import { Modal } from "../../components/Modal";
-import { toastSuccess } from "../../components/toast";
+import { toastError, toastSuccess } from "../../components/toast";
 import { formatDateTime, formatDay } from "../../lib/format";
 import { CustomerSearch } from "../provision/CustomerSearch";
 import { inputClass } from "../provision/Field";
@@ -46,10 +45,16 @@ export function EditProvisionDialog({ target, manager, onClose }: { target: Prov
     try {
       const r = await editProvision(target.id, { version: target.version, customerId: nextCustomer, handledBy: nextHandler });
       toastSuccess(r.kind === "requested" ? REQUESTED : "제공 내역을 고쳤어요.");
-      await Promise.all([qc.invalidateQueries({ queryKey: statsKey }), qc.invalidateQueries({ queryKey: customersKey })]);
+      await refreshAfterProvisionChange(qc);
       onClose();
     } catch (err) {
-      setError(err instanceof ApiError ? err.message : "저장하지 못했어요. 잠시 뒤 다시 시도하세요.");
+      const gone = goneMessage(err);
+      if (gone) {
+        // 창은 옛 판을 들고 있어 다시 눌러도 같으므로, 목록을 새로 불러오고 닫는다.
+        toastError(undefined, gone);
+        await refreshAfterProvisionChange(qc);
+        onClose();
+      } else setError(err instanceof ApiError ? err.message : "저장하지 못했어요. 잠시 뒤 다시 시도하세요.");
     } finally {
       setSaving(false);
     }
@@ -58,7 +63,8 @@ export function EditProvisionDialog({ target, manager, onClose }: { target: Prov
   return (
     <Modal
       open={target !== null}
-      onOpenChange={(o) => !o && onClose()}
+      // 저장하는 동안은 닫지 않는다(늦게 온 답이 다음에 연 창을 닫지 않게).
+      onOpenChange={(o) => !o && !saving && onClose()}
       title="제공 내역 고치기"
       description={manager ? undefined : "저장하면 관리직에게 승인 요청이 가요."}
       className="w-[min(92vw,32rem)]"
@@ -125,7 +131,7 @@ export function EditProvisionDialog({ target, manager, onClose }: { target: Prov
             </p>
           )}
           <div className="flex justify-end gap-2">
-            <Button onClick={onClose}>취소</Button>
+            <Button onClick={onClose} disabled={saving}>취소</Button>
             <Button variant="primary" pending={saving} onClick={() => void submit()}>
               {manager ? "저장" : "승인 요청"}
             </Button>

@@ -1,11 +1,11 @@
 import type { ColumnDef } from "@tanstack/react-table";
 import { useQueryClient } from "@tanstack/react-query";
-import { useMemo, useState } from "react";
-import { cancelLifelove, exportLife, statsKey, useLifeList, type LifeRow, type LifeSort } from "../../api/stats";
+import { useMemo, useRef, useState } from "react";
+import { cancelLifelove, exportLife, goneMessage, refreshAfterProvisionChange, useLifeList, type LifeRow, type LifeSort } from "../../api/stats";
 import { Button } from "../../components/Button";
 import { ConfirmDialog } from "../../components/ConfirmDialog";
 import { DataTable } from "../../components/DataTable";
-import { toastError, toastSuccess } from "../../components/toast";
+import { toastError, toastInfo, toastSuccess } from "../../components/toast";
 import { formatDateTime, formatDay } from "../../lib/format";
 import { download, lifeSheet } from "./exports";
 import { FilterRow, SearchBar, selectClass, useClampPage, useListState } from "./ListControls";
@@ -24,7 +24,10 @@ export function LifeloveTab({ manager }: { manager: boolean }) {
   const data = list.data;
   useClampPage(data, s.page, s.setPage);
   const [exporting, setExporting] = useState(false);
+  // 닫힌 뒤에도 창을 잠깐 남겨 두어야 초점을 돌려줄 수 있어서, 대상과 열림을 따로 둔다.
   const [cancelling, setCancelling] = useState<LifeRow | null>(null);
+  const [cancelOpen, setCancelOpen] = useState(false);
+  const searchRef = useRef<HTMLInputElement>(null);
 
   const fields = useMemo(
     () => [
@@ -68,7 +71,12 @@ export function LifeloveTab({ manager }: { manager: boolean }) {
       enableSorting: false,
       meta: { align: "center" },
       cell: ({ row }) => (
-        <Button size="sm" variant="ghost" className="text-danger hover:text-danger-strong" onClick={() => setCancelling(row.original)} aria-label={`${row.original.name} 생명사랑 내역 지우기`}>
+        <Button size="sm" variant="ghost" className="text-danger hover:text-danger-strong" onClick={() => {
+            setCancelling(row.original);
+            setCancelOpen(true);
+          }}
+          aria-label={`${row.original.name} ${formatDateTime(row.original.providedAt)} 생명사랑 내역 지우기`}
+        >
           지우기
         </Button>
       ),
@@ -81,7 +89,7 @@ export function LifeloveTab({ manager }: { manager: boolean }) {
     setExporting(true);
     try {
       const rows = await exportLife({ quarter, ...s.flush(), sort: s.sort.id, dir: s.sort.dir });
-      if (!rows.length) toastSuccess("내려받을 생명사랑 내역이 없어요.");
+      if (!rows.length) toastInfo("내려받을 생명사랑 내역이 없어요.");
       else await download(lifeSheet(rows, manager));
     } catch (err) {
       toastError(err, "내려받지 못했어요. 잠시 뒤 다시 시도하세요.");
@@ -143,7 +151,7 @@ export function LifeloveTab({ manager }: { manager: boolean }) {
         </div>
       </FilterRow>
 
-      <SearchBar state={s} fields={fields} placeholder={manager ? "성명, 생년월일, 성별, 이용자구분·분류…" : "성명, 생년월일, 성별…"} />
+      <SearchBar state={s} fields={fields} placeholder={manager ? "성명, 생년월일, 성별, 이용자구분·분류…" : "성명, 생년월일, 성별…"} inputRef={searchRef} />
 
       {list.isError ? (
         <div role="alert" className="rounded-panel border border-line bg-paper px-6 py-10 text-center">
@@ -173,21 +181,28 @@ export function LifeloveTab({ manager }: { manager: boolean }) {
 
       {cancelling && (
         <ConfirmDialog
-          open
-          onOpenChange={(o) => !o && setCancelling(null)}
+          open={cancelOpen}
+          onOpenChange={setCancelOpen}
           title={manager ? "생명사랑 내역을 지울까요?" : "생명사랑 내역 삭제를 요청할까요?"}
           description={
             <>
-              {cancelling.name}, {formatDateTime(cancelling.providedAt)} 제공의 생명사랑 표시를 떼요. 제공 내역은 그대로 남아요.
-              {manager ? "" : " 관리직이 승인하면 반영돼요."}
+              {cancelling.name}, {formatDateTime(cancelling.providedAt)} 제공이에요.{" "}
+              {manager ? "생명사랑 표시만 떼고 제공 내역은 그대로 남아요." : "관리직이 승인하면 생명사랑 표시가 떼어지고, 제공 내역은 그대로 남아요."}
             </>
           }
           confirmLabel={manager ? "생명사랑 내역 지우기" : "삭제 요청"}
           destructive
+          restoreFocus={manager ? () => searchRef.current?.focus() : undefined}
           onConfirm={async () => {
-            const r = await cancelLifelove(cancelling.id, cancelling.version);
-            toastSuccess(r.kind === "requested" ? REQUESTED : "생명사랑 내역을 지웠어요.");
-            await qc.invalidateQueries({ queryKey: statsKey });
+            try {
+              const r = await cancelLifelove(cancelling.id, cancelling.version);
+              toastSuccess(r.kind === "requested" ? REQUESTED : "생명사랑 내역을 지웠어요.");
+            } catch (err) {
+              const gone = goneMessage(err);
+              if (!gone) throw err;
+              toastError(undefined, gone);
+            }
+            await refreshAfterProvisionChange(qc);
           }}
         />
       )}

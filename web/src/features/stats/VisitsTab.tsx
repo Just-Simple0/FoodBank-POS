@@ -3,7 +3,7 @@ import { useMemo, useState } from "react";
 import { exportVisits, useVisitList, type VisitRow, type VisitSort } from "../../api/stats";
 import { Button } from "../../components/Button";
 import { DataTable } from "../../components/DataTable";
-import { toastError, toastSuccess } from "../../components/toast";
+import { toastError, toastInfo } from "../../components/toast";
 import { formatDay } from "../../lib/format";
 import { download, visitSheet } from "./exports";
 import { FilterRow, SearchBar, selectClass, useClampPage, useListState } from "./ListControls";
@@ -53,7 +53,7 @@ export function VisitsTab() {
     setExporting(true);
     try {
       const rows = await exportVisits({ fy, ...s.flush(), sort: s.sort.id, dir: s.sort.dir });
-      if (!rows.length) toastSuccess("내려받을 방문 기록이 없어요.");
+      if (!rows.length) toastInfo("내려받을 방문 기록이 없어요.");
       else await download(visitSheet(rows));
     } catch (err) {
       toastError(err, "내려받지 못했어요. 잠시 뒤 다시 시도하세요.");
