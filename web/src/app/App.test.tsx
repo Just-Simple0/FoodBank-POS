@@ -44,14 +44,12 @@ describe("메뉴와 역할", () => {
   it("관리직은 관리 메뉴와 확인 안 한 알림 수를 본다", async () => {
     mockFetch({
       "GET /api/me": () => ({ body: me() }),
-      "GET /api/admin/notifications?open=1": () => ({
-        body: { notifications: [1, 2].map((id) => ({ id, kind: "pending_user", detail: {}, createdAt: "", resolvedBy: null, resolvedAt: null })) },
-      }),
+      "GET /api/admin/summary": () => ({ body: { pendingUsers: 0, pendingApprovals: 0, openNotifications: 2 } }),
     });
     renderApp();
     const nav = await screen.findByRole("navigation", { name: "메뉴" });
     const admin = within(nav).getByRole("link", { name: /관리/ });
-    await waitFor(() => expect(admin).toHaveTextContent("확인 안 한 알림 2건"));
+    await waitFor(() => expect(admin).toHaveAccessibleName("관리 확인 안 한 알림 2건"));
   });
 
   it("사무직에게는 관리 메뉴가 없고, 주소로 들어가도 막힌다", async () => {
@@ -95,7 +93,7 @@ describe("메뉴와 역할", () => {
       "GET /api/me/devices": () => ({
         body: { devices: who === "staff" ? [device({ id: 1, name: "staff-old-phone" })] : [device({ id: 7, name: "manager-laptop" })] },
       }),
-      "GET /api/admin/notifications?open=1": () => ({ body: { notifications: [] } }),
+      "GET /api/admin/summary": () => ({ body: { pendingUsers: 0, pendingApprovals: 0, openNotifications: 0 } }),
     });
     const { qc } = renderApp("/me");
     expect(await screen.findByText("staff-old-phone")).toBeInTheDocument();
@@ -174,7 +172,7 @@ describe("내 정보: 기기 해제", () => {
     ];
     const { calls } = mockFetch({
       "GET /api/me": () => ({ body: me() }),
-      "GET /api/admin/notifications?open=1": () => ({ body: { notifications: [] } }),
+      "GET /api/admin/summary": () => ({ body: { pendingUsers: 0, pendingApprovals: 0, openNotifications: 0 } }),
       "GET /api/me/devices": () => ({ body: { devices: devices() } }),
       "POST /api/me/devices/2/revoke": () => {
         revoked = true;

@@ -17,7 +17,14 @@ const rejectBody = z.object({ note: text().pipe(z.string().trim().max(200)).defa
 
 const COLS = "id, type, target_id, payload, changes, status, requested_by, requested_at, decided_by, decided_at, decision_note, applied_result";
 
-function view(a: ApprovalRow) {
+type ListRow = ApprovalRow & {
+  requested_by_name?: string | null;
+  decided_by_name?: string | null;
+  target_name?: string | null;
+  target_birth?: string | null;
+};
+
+function view(a: ListRow) {
   // 일괄 올리기 요청은 줄이 많아 목록에는 줄 수와 요약만 싣는다.
   const payload =
     a.type === "customer_bulk_upload" && a.payload && typeof a.payload === "object"
@@ -31,6 +38,9 @@ function view(a: ApprovalRow) {
     changes: a.changes,
     status: a.status,
     requestedBy: a.requested_by,
+    ...(a.requested_by_name !== undefined ? { requestedByName: a.requested_by_name || null, decidedByName: a.decided_by_name || null } : {}),
+    // 고객 고치기·지우기 요청의 지금 고객(관리 화면의 '대상'). 이미 지워졌으면 null.
+    ...(a.target_name !== undefined ? { target: a.target_name === null ? null : { name: a.target_name, birth: a.target_birth ?? null } } : {}),
     requestedAt: a.requested_at,
     decidedBy: a.decided_by,
     decidedAt: a.decided_at,
@@ -57,7 +67,7 @@ async function closeNotice(c: Client, id: number, userId: number) {
 
 /**
  * 관리직의 승인 처리(고객 요청과 6단계의 제공 기록 요청). 승인하면 요청 상태·실제 반영·감사 기록을 한 트랜잭션으로.
- * 승인 큐 화면은 7단계.
+ * 승인 큐 화면은 7단계(관리 → 승인 요청).
  */
 export function adminApprovalsRouter(pool: Pool, deps: AccessDeps, now: () => Date): Router {
   const r = Router();
@@ -65,7 +75,17 @@ export function adminApprovalsRouter(pool: Pool, deps: AccessDeps, now: () => Da
 
   r.get("/", async (req, res) => {
     const { status } = listQuery.parse(req.query);
-    const { rows } = await pool.query<ApprovalRow>(`SELECT ${COLS} FROM approvals WHERE status = $1 ORDER BY requested_at DESC, id DESC LIMIT 200`, [status]);
+    // 관리 화면에 요청자·처리자 이름과, 고객 요청이면 대상 고객의 이름도 보인다.
+    const { rows } = await pool.query<ListRow>(
+      `SELECT ${COLS.split(", ").map((c) => `a.${c}`).join(", ")}, ru.display_name AS requested_by_name, du.display_name AS decided_by_name,
+              tc.name AS target_name, to_char(tc.birth, 'YYYY-MM-DD') AS target_birth
+         FROM approvals a
+         LEFT JOIN users ru ON ru.tailscale_login = a.requested_by
+         LEFT JOIN users du ON du.tailscale_login = a.decided_by
+         LEFT JOIN customers tc ON a.type IN ('customer_update', 'customer_delete') AND tc.id::text = a.target_id
+        WHERE a.status = $1 ORDER BY a.requested_at DESC, a.id DESC LIMIT 200`,
+      [status],
+    );
     res.json({ approvals: rows.map(view) });
   });
 

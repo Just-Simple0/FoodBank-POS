@@ -1,0 +1,164 @@
+import { describe, expect, it } from "vitest";
+import type { Approval, AuditLog, Notification } from "../../api/admin";
+import type { ProvisionRow } from "../../api/stats";
+import { defaultBackupRange, lastYearRange, provisionBackupSheet, visitBackupSheet } from "./backupSheets";
+import { approvalSummary, approvalTarget, auditDetail, auditTypeLabel, formatBytes, notificationText } from "./labels";
+
+// 모두 지어낸 가짜 데이터.
+
+const approval = (over: Partial<Approval>): Approval => ({
+  id: 1,
+  type: "customer_add",
+  targetId: null,
+  payload: null,
+  changes: null,
+  status: "pending",
+  requestedBy: "lee.staff@example.com",
+  requestedByName: "이사무",
+  requestedAt: "2026-12-16T01:00:00.000Z",
+  decidedBy: null,
+  decidedByName: null,
+  decidedAt: null,
+  note: null,
+  result: null,
+  ...over,
+});
+
+describe("승인 요청 대상·내용", () => {
+  it("고객 등록은 요청에 담긴 이름·생년월일", () => {
+    const a = approval({ payload: { customer: { name: "박구름", birth: "1948-03-12", status: "지원" }, allowDuplicate: false } });
+    expect(approvalTarget(a)).toBe("박구름 (1948. 3. 12.)");
+    expect(approvalSummary(a)).toBe("새 고객 · 지원");
+  });
+
+  it("고객 수정은 지금 고객 이름과 바뀌는 칸(다섯 개까지)", () => {
+    const changes = Object.fromEntries(
+      ["name", "address", "phonePrimary", "note", "region1", "category"].map((k) => [k, { from: "x", to: k === "note" ? "" : `새 ${k}` }]),
+    );
+    const a = approval({ type: "customer_update", targetId: 3, payload: { version: "1" }, changes, target: { name: "김하늘", birth: null } });
+    expect(approvalTarget(a)).toBe("김하늘");
+    expect(approvalSummary(a)).toBe("이름 → 새 name, 주소 → 새 address, 전화번호 → 새 phonePrimary, 비고 → (비움), 행정구역 → 새 region1 …");
+  });
+
+  it("이미 지워진 고객은 그렇게 알린다", () => {
+    expect(approvalTarget(approval({ type: "customer_delete", targetId: 3, payload: { name: "김하늘", birth: "1950-01-02" }, target: null }))).toBe(
+      "김하늘 (1950. 1. 2.) · 지워짐",
+    );
+    expect(approvalTarget(approval({ type: "customer_update", targetId: 3, payload: {}, target: null }))).toBe("지워진 고객");
+  });
+
+  it("엑셀 올리기는 줄 수와 요약", () => {
+    const a = approval({ type: "customer_bulk_upload", payload: { rowCount: 12, mode: "file", summary: { total: 12, new: 3, update: 4, same: 5, error: 0, stop: 2 } } });
+    expect(approvalTarget(a)).toBe("12줄");
+    expect(approvalSummary(a)).toBe("새 고객 3, 고침 4, 중단 2");
+  });
+
+  it("제공 내역 수정은 고객·제공 시각과 바뀌는 것", () => {
+    const a = approval({
+      type: "provision_update",
+      targetId: 7,
+      payload: { version: 2, summary: { customerName: "김하늘", providedAt: "2026-12-16T01:05:00.000Z", newCustomerName: "박구름" } },
+      changes: { customerId: { from: 3, to: 4 }, handledBy: { from: "a", to: "kim.manager@example.com" } },
+    });
+    expect(approvalTarget(a)).toMatch(/^김하늘 · 2026\. 12\. 16\. 10:05$/);
+    expect(approvalSummary(a)).toBe("고객 → 박구름, 처리자 → kim.manager@example.com");
+  });
+});
+
+const log = (over: Partial<AuditLog>): AuditLog => ({
+  id: 1,
+  type: "user_updated",
+  at: "2026-12-16T01:00:00.000Z",
+  actor: "kim.manager@example.com",
+  actorName: "김관리",
+  target: null,
+  data: {},
+  source: "app",
+  ...over,
+});
+
+describe("감사 로그 내용", () => {
+  it("계정 변경은 바뀐 것만", () => {
+    expect(auditDetail(log({ data: { user_id: 2, role: ["staff", "manager"], status: ["active", "active"] } }))).toBe("역할 사무직 → 관리직");
+    expect(auditDetail(log({ data: { user_id: 2, role: ["staff", "staff"], status: ["active", "disabled"] } }))).toBe("사용 중 → 사용 중지");
+  });
+
+  it("정리·백업·요청", () => {
+    expect(auditDetail(log({ type: "records_purged", data: { cutoff: "2023-12-16", provisions: 3, visits: 2, auditLogs: 0 } }))).toBe("2023. 12. 16. 이전 5건");
+    expect(auditDetail(log({ type: "backup_exported", data: { size: 3 * 1024 * 1024 } }))).toBe("3MB");
+    expect(auditDetail(log({ type: "approval_approved", data: { approvalId: 4, type: "customer_delete" } }))).toBe("고객 삭제 · 요청 4번");
+  });
+
+  it("모르는 종류는 이름 그대로", () => {
+    expect(auditTypeLabel("legacy_thing")).toBe("legacy_thing");
+    expect(auditDetail(log({ type: "legacy_thing", data: { x: 1 } }))).toBe("");
+  });
+});
+
+describe("알림 내용", () => {
+  const n = (kind: string, detail: Record<string, unknown>): Notification => ({ id: 1, kind, detail, createdAt: "2026-12-16T01:00:00.000Z", resolvedBy: null, resolvedAt: null });
+  const name = (id: number) => (id === 2 ? "이사무" : null);
+  it("어느 탭에서 처리할지 함께", () => {
+    expect(notificationText(n("pending_user", { user_id: 2 }), name)).toEqual({ text: "이사무이(가) 처음 접속해 승인을 기다려요.", tab: "users" });
+    expect(notificationText(n("pending_approval", { approvalId: 1, type: "customer_add" }), name).tab).toBe("approvals");
+    expect(notificationText(n("old_records", { cutoff: "2023-12-16", provisions: 4, visits: 6 }), name)).toEqual({
+      text: "2023. 12. 16. 이전 기록 10건을 정리할 수 있어요.",
+      tab: "data",
+    });
+    expect(notificationText(n("idle_device", { deviceId: 5, userId: 9, nodeName: "old-laptop" }), name).text).toContain("어떤 계정의 기기 old-laptop");
+  });
+});
+
+describe("엑셀 백업", () => {
+  const prov: ProvisionRow = {
+    id: 7,
+    customerId: 3,
+    customerName: "김하늘",
+    customerBirth: "1950-01-02",
+    providedAt: "2026-12-16T01:05:00.000Z",
+    handledBy: null,
+    total: 6.5,
+    lifelove: true,
+    version: 1,
+    items: [
+      { name: "쌀 10kg", category: "곡류", price: 5, quantity: 1 },
+      { name: "두부", category: "", price: 0.75, quantity: 2 },
+    ],
+  };
+
+  it("제공 내역은 예전 앱의 칸 그대로", () => {
+    const s = provisionBackupSheet([prov], "2026-03-01", "2027-02-28");
+    expect(s.filename).toBe("물품제공내역_2026-03-01_2027-02-28.xlsx");
+    expect(s.sheetName).toBe("제공내역");
+    expect(s.header).toEqual(["No.", "제공일시", "이용자명", "생년월일", "품목 및 상세", "총액", "생명사랑", "처리자"]);
+    expect(s.rows).toEqual([[1, "2026.12.16 10:05", "김하늘", "1950.01.02", "쌀 10kg(1), 두부(2)", 6.5, "O", "-"]]);
+  });
+
+  it("방문 기록도", () => {
+    const s = visitBackupSheet(
+      [
+        { day: "2026-12-16", customerId: 3, customerRef: "3", name: "김하늘" },
+        { day: "2026-12-16", customerId: null, customerRef: "legacy-abc", name: null },
+      ],
+      "2026-12-01",
+      "2026-12-16",
+    );
+    expect(s.filename).toBe("방문기록_2026-12-01_2026-12-16.xlsx");
+    expect(s.rows).toEqual([
+      [1, "2026-12-16", "3", "김하늘"],
+      [2, "2026-12-16", "legacy-abc", "-"],
+    ]);
+  });
+
+  it("처음 기간은 작년 3월 1일부터 올해 2월 말일까지(예전 앱과 같음)", () => {
+    expect(defaultBackupRange("2026-12-16")).toEqual({ from: "2025-03-01", to: "2026-02-28" });
+    expect(defaultBackupRange("2028-01-05")).toEqual({ from: "2027-03-01", to: "2028-02-29" });
+    expect(lastYearRange("2028-02-29")).toEqual({ from: "2027-02-28", to: "2028-02-29" });
+    expect(lastYearRange("2026-12-16")).toEqual({ from: "2025-12-16", to: "2026-12-16" });
+  });
+
+  it("크기 표시", () => {
+    expect(formatBytes(10)).toBe("1KB");
+    expect(formatBytes(1536 * 1024)).toBe("1.5MB");
+  });
+});

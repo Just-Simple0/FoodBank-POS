@@ -43,7 +43,7 @@ const staffMe = () =>
 function routes(extra: Parameters<typeof mockFetch>[0] = {}, who = me()) {
   return mockFetch({
     "GET /api/me": () => ({ body: who }),
-    "GET /api/admin/notifications?open=1": () => ({ body: { notifications: [] } }),
+    "GET /api/admin/summary": () => ({ body: { pendingUsers: 0, pendingApprovals: 0, openNotifications: 0 } }),
     "GET /api/customers": () => ({ body: page([cust(), cust({ id: 8, name: "이바다", status: "중단", gender: null, phonePrimary: null, lastVisit: null })], 2) }),
     ...extra,
   });

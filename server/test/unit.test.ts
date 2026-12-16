@@ -1,7 +1,11 @@
 import path from "node:path";
 import assert from "node:assert/strict";
+import { Readable, Writable } from "node:stream";
+import { pipeline } from "node:stream/promises";
 import { describe, it } from "node:test";
+import { backupFileName, createDecryptor, createEncryptor } from "../src/backup.js";
 import { ConfigError, isLocalDatabaseUrl, loadConfig } from "../src/config.js";
+import { cutoffDay } from "../src/retention.js";
 import { clientTailnetIp } from "../src/identity.js";
 import { isAllowedHost, isLoopback, isTailnetIp, lastForwardedFor, normalizeIp } from "../src/net.js";
 import { isNoMatch, parseWhoIs } from "../src/tailscale/whois.js";
@@ -109,6 +113,7 @@ describe("loadConfig", () => {
     assert.equal(c.port, 3000);
     assert.equal(c.maxDevicesPerUser, 3);
     assert.deepEqual(c.publicHosts, []);
+    assert.equal(c.pgDumpBin, "pg_dump");
     assert.deepEqual(loadConfig({ ...base, PUBLIC_HOST: "pos.example.com, other.example.com" }).publicHosts, ["pos.example.com", "other.example.com"]);
     assert.equal(c.webDir, undefined);
     // 상대 경로는 시작할 때의 폴더 기준 절대 경로로 바꿔 둔다.
@@ -130,5 +135,68 @@ describe("loadConfig", () => {
   it("direct 방식은 tailnet IP에서만 듣는다", () => {
     assert.throws(() => loadConfig({ ...base, IDENTITY_MODE: "direct" }), ConfigError);
     assert.equal(loadConfig({ ...base, IDENTITY_MODE: "direct", HOST: "100.64.0.1" }).host, "100.64.0.1");
+  });
+});
+
+describe("백업 파일 암호화", () => {
+  async function run(input: Buffer[], t: import("node:stream").Transform): Promise<Buffer> {
+    const out: Buffer[] = [];
+    await pipeline(
+      Readable.from(input),
+      t,
+      new Writable({
+        write(c: Buffer, _e, cb) {
+          out.push(c);
+          cb();
+        },
+      }),
+    );
+    return Buffer.concat(out);
+  }
+  const plain = Buffer.from("PGDMP 가짜 덤프 ".repeat(3000));
+
+  it("같은 암호로 풀리고, 조각을 어떻게 나눠 읽어도 같다", async () => {
+    const file = await run([plain.subarray(0, 7), plain.subarray(7)], await createEncryptor("가짜 암호 abc"));
+    assert.equal(file.subarray(0, 8).toString("ascii"), "FBPOSBK1");
+    assert.equal(file.length, 40 + plain.length + 16);
+    // 1바이트씩 읽어도 풀린다
+    const bytes = [...file].map((b) => Buffer.from([b]));
+    assert.deepEqual(await run(bytes, createDecryptor("가짜 암호 abc")), plain);
+    // 같은 내용이라도 파일은 매번 다르다(salt·iv)
+    const again = await run([plain], await createEncryptor("가짜 암호 abc"));
+    assert.notDeepEqual(again.subarray(0, 40), file.subarray(0, 40));
+  });
+
+  it("틀린 암호, 잘린 파일, 바뀐 머리, 다른 파일은 풀지 않는다", async () => {
+    const file = await run([plain], await createEncryptor("가짜 암호 abc"));
+    await assert.rejects(run([file], createDecryptor("가짜 암호 abd")), /암호가 틀렸거나/);
+    await assert.rejects(run([file.subarray(0, file.length - 1)], createDecryptor("가짜 암호 abc")), /암호가 틀렸거나/);
+    await assert.rejects(run([file.subarray(0, 50)], createDecryptor("가짜 암호 abc")), /잘렸어요|틀렸거나/);
+    const tampered = Buffer.from(file);
+    tampered[20] = tampered[20]! ^ 1; // salt를 바꾸면 키가 달라진다
+    await assert.rejects(run([tampered], createDecryptor("가짜 암호 abc")), /암호가 틀렸거나/);
+    await assert.rejects(run([Buffer.from("PK\u0003\u0004 not a backup at all, just some other file....")], createDecryptor("x")), /이 앱의 백업 파일이 아니에요/);
+    // 메모리 한도를 넘는 값을 적은 머리는 손상으로(오류 더미 없이)
+    const huge = Buffer.from(file);
+    huge[9] = 20;
+    huge[10] = 16;
+    await assert.rejects(run([huge], createDecryptor("가짜 암호 abc")), /머리가 손상됐어요/);
+  });
+
+  it("pg_dump가 실패로 끝나면 인증 태그를 붙이지 않는다", async () => {
+    const enc = await createEncryptor("가짜 암호 abc", () => Promise.reject(new Error("pg_dump 실패")));
+    await assert.rejects(run([plain], enc), /pg_dump 실패/);
+  });
+
+  it("파일 이름은 한국 시간", () => {
+    assert.equal(backupFileName(new Date("2026-12-16T15:30:00Z")), "foodbank-pos-backup-20261217-0030.posbak");
+  });
+});
+
+describe("보관 기준일", () => {
+  it("오늘(KST)에서 3년 전", () => {
+    assert.equal(cutoffDay(new Date("2026-12-16T01:00:00Z")), "2023-12-16");
+    assert.equal(cutoffDay(new Date("2026-12-31T15:00:00Z")), "2024-01-01");
+    assert.equal(cutoffDay(new Date("2028-02-29T03:00:00Z")), "2025-02-28");
   });
 });

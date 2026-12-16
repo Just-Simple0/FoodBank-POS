@@ -6,6 +6,7 @@ import { Placeholder } from "../pages/Placeholder";
 import { CustomersPage } from "../features/customers/CustomersPage";
 import { ProductsPage } from "../features/products/ProductsPage";
 import { StatisticsPage } from "../features/stats/StatisticsPage";
+import { AdminPage } from "../features/admin/AdminPage";
 import { AppShell } from "./AppShell";
 import { Gate } from "./Gate";
 import { RequireManager } from "./RequireManager";
@@ -31,7 +32,7 @@ export const routes = [
         path: "admin",
         element: (
           <RequireManager>
-            <Placeholder title="관리" />
+            <AdminPage />
           </RequireManager>
         ),
       },

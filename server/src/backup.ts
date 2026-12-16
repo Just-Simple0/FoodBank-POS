@@ -1,0 +1,179 @@
+import { spawn } from "node:child_process";
+import { createCipheriv, createDecipheriv, randomBytes, scrypt as scryptCb, type DecipherGCM, type ScryptOptions } from "node:crypto";
+import { Transform, type Readable } from "node:stream";
+import { parse as parseConnectionString } from "pg-connection-string";
+
+/**
+ * 백업 내보내기(설계 5장). pg_dump 전체를 내보낼 때 정한 암호로 암호화한 한 파일로 만든다. 암호는 어디에도 남기지 않는다.
+ *
+ * 파일 모양(모두 바이트):
+ *   'FBPOSBK1'(8) | 판 1(1) | scrypt logN(1) | r(1) | p(1) | salt(16) | iv(12) | 암호문 | 인증 태그(16)
+ * 암호화는 AES-256-GCM, 키는 scrypt(암호, salt). 머리 40바이트는 추가 인증 데이터로 넣어 바꿔치기를 막는다.
+ * 복원은 서버 PC에서 `pos decrypt-backup`으로 푼 뒤 pg_restore로(앱 화면에 복원 없음).
+ */
+
+export const MAGIC = Buffer.from("FBPOSBK1", "ascii");
+const VERSION = 1;
+const HEADER_LEN = 40;
+const TAG_LEN = 16;
+const KDF = { logN: 15, r: 8, p: 1 } as const;
+export const MIN_PASSWORD = 8;
+const MAX_MEM = 256 * 1024 * 1024;
+
+export class BackupDecryptError extends Error {}
+
+function deriveKey(password: string, salt: Buffer, logN: number, r: number, p: number): Promise<Buffer> {
+  const opts: ScryptOptions = { N: 2 ** logN, r, p, maxmem: MAX_MEM };
+  return new Promise((resolve, reject) =>
+    scryptCb(password.normalize("NFC"), salt, 32, opts, (err, key) => (err ? reject(err) : resolve(key))),
+  );
+}
+
+/**
+ * 암호화하는 흐름. beforeEnd가 끝나야 인증 태그를 붙인다: pg_dump가 실패로 끝나면 태그 없이 끊겨
+ * 잘린 파일이 온전한 백업처럼 보이지 않는다.
+ */
+export async function createEncryptor(password: string, beforeEnd: () => Promise<void> = async () => undefined): Promise<Transform> {
+  const salt = randomBytes(16);
+  const iv = randomBytes(12);
+  const header = Buffer.concat([MAGIC, Buffer.from([VERSION, KDF.logN, KDF.r, KDF.p]), salt, iv]);
+  const key = await deriveKey(password, salt, KDF.logN, KDF.r, KDF.p);
+  const cipher = createCipheriv("aes-256-gcm", key, iv);
+  cipher.setAAD(header);
+  let started = false;
+  const start = (t: Transform) => {
+    if (!started) {
+      started = true;
+      t.push(header);
+    }
+  };
+  return new Transform({
+    transform(chunk: Buffer, _enc, cb) {
+      start(this);
+      cb(null, cipher.update(chunk));
+    },
+    flush(cb) {
+      start(this);
+      beforeEnd().then(() => {
+        this.push(cipher.final());
+        this.push(cipher.getAuthTag());
+        cb();
+      }, cb);
+    },
+  });
+}
+
+/** 푸는 흐름. 암호가 틀렸거나 파일이 잘렸으면 끝에서 BackupDecryptError. 실패하면 이미 내보낸 내용은 버려야 한다. */
+export function createDecryptor(password: string): Transform {
+  let head = Buffer.alloc(0);
+  let decipher: DecipherGCM | null = null;
+  let tail = Buffer.alloc(0);
+  const bad = (msg: string) => new BackupDecryptError(msg);
+
+  const feed = (t: Transform, data: Buffer) => {
+    tail = Buffer.concat([tail, data]);
+    if (tail.length > TAG_LEN) {
+      const body = tail.subarray(0, tail.length - TAG_LEN);
+      tail = Buffer.from(tail.subarray(tail.length - TAG_LEN));
+      t.push(decipher!.update(body));
+    }
+  };
+
+  return new Transform({
+    transform(chunk: Buffer, _enc, cb) {
+      if (decipher) {
+        feed(this, chunk);
+        cb();
+        return;
+      }
+      head = Buffer.concat([head, chunk]);
+      if (head.length < HEADER_LEN) {
+        cb();
+        return;
+      }
+      const header = head.subarray(0, HEADER_LEN);
+      if (!header.subarray(0, 8).equals(MAGIC) || header[8] !== VERSION) {
+        cb(bad("이 앱의 백업 파일이 아니에요."));
+        return;
+      }
+      const [logN, r, p] = [header[9]!, header[10]!, header[11]!];
+      // 메모리 한도(maxmem)를 넘는 값은 손상된 머리로 본다(128·r·N 바이트를 쓴다).
+      if (logN < 10 || logN > 20 || r < 1 || r > 16 || p < 1 || p > 4 || 128 * r * 2 ** logN > MAX_MEM / 2) {
+        cb(bad("백업 파일 머리가 손상됐어요."));
+        return;
+      }
+      deriveKey(password, Buffer.from(header.subarray(12, 28)), logN, r, p).then((key) => {
+        decipher = createDecipheriv("aes-256-gcm", key, Buffer.from(header.subarray(28, 40)));
+        decipher.setAAD(Buffer.from(header));
+        feed(this, Buffer.from(head.subarray(HEADER_LEN)));
+        cb();
+      }, () => cb(bad("백업 파일 머리가 손상됐어요.")));
+    },
+    flush(cb) {
+      if (!decipher || tail.length < TAG_LEN) {
+        cb(bad("백업 파일이 잘렸어요."));
+        return;
+      }
+      try {
+        decipher.setAuthTag(tail);
+        this.push(decipher.final());
+        cb();
+      } catch {
+        cb(bad("암호가 틀렸거나 파일이 손상됐어요."));
+      }
+    },
+  });
+}
+
+// ── pg_dump ─────────────────────────────────────────────
+
+export class DumpUnavailableError extends Error {}
+export class DumpFailedError extends Error {}
+
+export interface DumpRun {
+  stdout: Readable;
+  /** 프로세스가 정상으로 끝나면 풀리고, 실패하면 DumpUnavailableError·DumpFailedError로 거절된다. */
+  done: Promise<void>;
+  kill(): void;
+}
+
+export type DumpSource = () => DumpRun;
+
+/**
+ * DATABASE_URL로 pg_dump를 띄운다. 암호는 명령줄이 아닌 환경 변수로 넘긴다(다른 프로그램에 보이지 않게).
+ * 결과는 pg_restore로 되살리는 custom 형식.
+ */
+export function pgDumpSource(databaseUrl: string, bin = "pg_dump"): DumpSource {
+  const cs = parseConnectionString(databaseUrl);
+  const env: NodeJS.ProcessEnv = { ...process.env };
+  for (const k of ["PGHOST", "PGPORT", "PGUSER", "PGPASSWORD", "PGDATABASE", "PGSERVICE", "PGPASSFILE"]) delete env[k];
+  if (cs.host) env.PGHOST = cs.host;
+  if (cs.port) env.PGPORT = String(cs.port);
+  if (cs.user) env.PGUSER = cs.user;
+  if (cs.password) env.PGPASSWORD = cs.password;
+  if (cs.database) env.PGDATABASE = cs.database;
+  return () => {
+    const child = spawn(bin, ["--format=custom", "--no-password"], { env, stdio: ["ignore", "pipe", "pipe"], windowsHide: true });
+    let stderr = "";
+    child.stderr.on("data", (d: Buffer) => {
+      if (stderr.length < 4000) stderr += d.toString("utf8");
+    });
+    const done = new Promise<void>((resolve, reject) => {
+      child.once("error", (err: NodeJS.ErrnoException) =>
+        reject(err.code === "ENOENT" ? new DumpUnavailableError(`pg_dump를 찾지 못했어요(${bin}).`) : new DumpFailedError(err.message)),
+      );
+      child.once("close", (code, signal) => {
+        if (code === 0) resolve();
+        else reject(new DumpFailedError(`pg_dump가 실패했어요(${signal ?? code}): ${stderr.trim().slice(-500)}`));
+      });
+    });
+    return { stdout: child.stdout, done, kill: () => child.kill() };
+  };
+}
+
+/** 다운로드 파일 이름: foodbank-pos-backup-YYYYMMDD-HHmm.posbak(한국 시간). */
+export function backupFileName(now: Date): string {
+  const t = new Date(now.getTime() + 9 * 3600_000);
+  const p = (n: number) => String(n).padStart(2, "0");
+  return `foodbank-pos-backup-${t.getUTCFullYear()}${p(t.getUTCMonth() + 1)}${p(t.getUTCDate())}-${p(t.getUTCHours())}${p(t.getUTCMinutes())}.posbak`;
+}

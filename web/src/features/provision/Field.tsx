@@ -16,6 +16,7 @@ export function Field({ id, label, hint, error, children }: { id: string; label:
     <div className="min-w-0">
       <label htmlFor={id} className="mb-1.5 flex items-baseline gap-2 text-sm font-semibold">
         {label}
+        {hint && " "}
         {hint && <span className="font-medium text-ink-faint">{hint}</span>}
       </label>
       {children}

@@ -1,0 +1,324 @@
+import { useQueryClient } from "@tanstack/react-query";
+import type { ColumnDef } from "@tanstack/react-table";
+import { useRef, useState } from "react";
+import { approveRequest, isDuplicate, refreshAdmin, rejectRequest, useApprovals, type Approval, type ApprovalStatus } from "../../api/admin";
+import { refreshAfterProvisionChange } from "../../api/stats";
+import { Button } from "../../components/Button";
+import { ConfirmDialog } from "../../components/ConfirmDialog";
+import { DataTable } from "../../components/DataTable";
+import { Tag } from "../../components/Tag";
+import { toastSuccess } from "../../components/toast";
+import { formatCount, formatDateTime } from "../../lib/format";
+import { APPROVAL_STATUS_LABEL, approvalSummary, approvalTarget, approvalTone, approvalTypeLabel } from "./labels";
+import { runEach, selectClass, type Ask } from "./ui";
+
+const requester = (a: Approval) => a.requestedByName ?? a.requestedBy;
+const label = (a: Approval) => `${approvalTypeLabel(a.type)}(${approvalTarget(a)})`;
+
+function Truncated({ text }: { text: string }) {
+  return (
+    <span className="block max-w-64 truncate" title={text}>
+      {text}
+    </span>
+  );
+}
+
+/**
+ * 사무직이 보낸 승인 요청(예전 앱의 승인 요청 탭). 승인하면 바로 반영된다.
+ * 예전 앱처럼 거부 사유는 받지 않는다. 처리한 요청도 지우지 않고 남겨 두어 상태를 바꿔 볼 수 있다.
+ */
+export function ApprovalsTab() {
+  const qc = useQueryClient();
+  const [status, setStatus] = useState<ApprovalStatus>("pending");
+  const list = useApprovals(status);
+  const [selected, setSelected] = useState<Set<number>>(new Set());
+  /** 진행 중인 일. "3:approve"처럼 요청과 종류를, 한꺼번에 하는 일은 "bulk:approve"처럼. */
+  const [busy, setBusy] = useState<string | null>(null);
+  const [ask, setAsk] = useState<Ask | null>(null);
+  const [askOpen, setAskOpen] = useState(false);
+  /** 같은 고객이 있어 다시 물을 요청. 첫 확인 창이 닫힌 뒤 따로 묻는다. */
+  const duplicateOf = useRef<Approval | null>(null);
+  const [dup, setDup] = useState<Approval | null>(null);
+  const [dupOpen, setDupOpen] = useState(false);
+
+  const pending = status === "pending";
+  const rows = list.data ?? [];
+  const picked = pending ? rows.filter((a) => selected.has(a.id)) : [];
+  const allPicked = pending && rows.length > 0 && rows.every((a) => selected.has(a.id));
+
+  const refresh = () => Promise.all([refreshAdmin(qc), refreshAfterProvisionChange(qc)]);
+  const confirm = (a: Ask) => {
+    setAsk(a);
+    setAskOpen(true);
+  };
+  const focusStatus = () => document.getElementById("approval-status")?.focus();
+  const unpick = (id: number) =>
+    setSelected((s) => {
+      const n = new Set(s);
+      n.delete(id);
+      return n;
+    });
+
+  /** 일을 하고, 목록을 다시 받은 뒤에 버튼을 푼다. 실패하면 확인 창 안에 이유가 뜬다. */
+  async function act(key: string, fn: () => Promise<unknown>) {
+    setBusy(key);
+    try {
+      await fn();
+    } finally {
+      await refresh();
+      setBusy(null);
+    }
+  }
+
+  function approve(a: Approval) {
+    confirm({
+      title: "승인 확인",
+      description: `${label(a)} 요청을 승인할까요? 바로 반영돼요.`,
+      confirmLabel: "승인",
+      restoreFocus: focusStatus,
+      run: () =>
+        act(`${a.id}:approve`, async () => {
+          try {
+            await approveRequest(a.id);
+          } catch (err) {
+            if (!isDuplicate(err)) throw err;
+            // 같은 고객이 있으면 이 창을 닫고 따로 묻는다.
+            duplicateOf.current = a;
+            return;
+          }
+          unpick(a.id);
+          toastSuccess("승인했어요.");
+        }),
+    });
+  }
+
+  function reject(a: Approval) {
+    confirm({
+      title: "거부 확인",
+      description: `${label(a)} 요청을 거부할까요? 거부한 요청은 반영되지 않아요.`,
+      confirmLabel: "거부",
+      destructive: true,
+      restoreFocus: focusStatus,
+      run: () =>
+        act(`${a.id}:reject`, async () => {
+          await rejectRequest(a.id);
+          unpick(a.id);
+          toastSuccess("거부했어요.");
+        }),
+    });
+  }
+
+  function bulk(kind: "approve" | "reject") {
+    const targets = picked;
+    const verb = kind === "approve" ? "승인" : "거부";
+    confirm({
+      title: `일괄 ${verb}`,
+      description: `고른 ${formatCount(targets.length)}건을 하나씩 ${verb}해요. 처리하지 못한 요청이 나오면 거기서 멈춰요.${
+        kind === "approve" ? " 같은 고객이 있는 요청은 하나씩 승인하세요." : ""
+      }`,
+      confirmLabel: `${formatCount(targets.length)}건 ${verb}`,
+      destructive: kind === "reject",
+      restoreFocus: focusStatus,
+      run: () =>
+        act(`bulk:${kind}`, async () => {
+          const done = await runEach(targets, (a) => (kind === "approve" ? approveRequest(a.id) : rejectRequest(a.id)), label);
+          toastSuccess(`${formatCount(done)}건을 ${verb}했어요.`);
+          setSelected(new Set());
+        }),
+    });
+  }
+
+  const toggle = (id: number, on: boolean) =>
+    setSelected((s) => {
+      const n = new Set(s);
+      if (on) n.add(id);
+      else n.delete(id);
+      return n;
+    });
+
+  const columns: ColumnDef<Approval>[] = [
+    ...(pending
+      ? [
+          {
+            id: "pick",
+            enableSorting: false,
+            meta: { className: "w-10" },
+            header: () => (
+              <input
+                type="checkbox"
+                aria-label="요청 모두 고르기"
+                className="size-4 accent-leaf"
+                checked={allPicked}
+                disabled={rows.length === 0}
+                onChange={(e) => setSelected(e.target.checked ? new Set(rows.map((a) => a.id)) : new Set())}
+              />
+            ),
+            cell: ({ row }) => (
+              <input
+                type="checkbox"
+                aria-label={`${label(row.original)} 고르기`}
+                className="size-4 accent-leaf"
+                checked={selected.has(row.original.id)}
+                onChange={(e) => toggle(row.original.id, e.target.checked)}
+              />
+            ),
+          } satisfies ColumnDef<Approval>,
+        ]
+      : []),
+    {
+      id: "at",
+      header: "요청 시각",
+      accessorFn: (a) => a.requestedAt,
+      cell: ({ row }) => <span className="num whitespace-nowrap">{formatDateTime(row.original.requestedAt)}</span>,
+    },
+    { id: "by", header: "요청자", accessorFn: requester, cell: ({ row }) => <Truncated text={requester(row.original)} /> },
+    {
+      id: "type",
+      header: "유형",
+      accessorFn: (a) => approvalTypeLabel(a.type),
+      cell: ({ row }) => <Tag tone={approvalTone(row.original.type)}>{approvalTypeLabel(row.original.type)}</Tag>,
+    },
+    { id: "target", header: "대상", enableSorting: false, cell: ({ row }) => <Truncated text={approvalTarget(row.original)} /> },
+    { id: "summary", header: "내용", enableSorting: false, cell: ({ row }) => <Truncated text={approvalSummary(row.original)} /> },
+    pending
+      ? {
+          id: "actions",
+          enableSorting: false,
+          header: () => <span className="sr-only">승인·거부</span>,
+          meta: { align: "right" },
+          cell: ({ row }) => {
+            const a = row.original;
+            return (
+              <div className="flex justify-end gap-1">
+                <Button
+                  size="sm"
+                  variant="primary"
+                  pending={busy === `${a.id}:approve`}
+                  disabled={busy !== null && busy !== `${a.id}:approve`}
+                  onClick={() => approve(a)}
+                  aria-label={`${label(a)} 승인`}
+                >
+                  승인
+                </Button>
+                <Button
+                  size="sm"
+                  pending={busy === `${a.id}:reject`}
+                  disabled={busy !== null && busy !== `${a.id}:reject`}
+                  onClick={() => reject(a)}
+                  aria-label={`${label(a)} 거부`}
+                >
+                  거부
+                </Button>
+              </div>
+            );
+          },
+        }
+      : {
+          id: "decided",
+          header: "처리",
+          accessorFn: (a) => a.decidedAt ?? "",
+          cell: ({ row }) => {
+            const a = row.original;
+            return (
+              <div className="flex items-center gap-2 whitespace-nowrap">
+                <Tag tone={a.status === "approved" ? "leaf" : a.status === "rejected" ? "danger" : "neutral"}>{APPROVAL_STATUS_LABEL[a.status]}</Tag>
+                <span className="num text-sm text-ink-soft">
+                  {a.decidedByName ?? a.decidedBy ?? "-"} · {formatDateTime(a.decidedAt)}
+                </span>
+              </div>
+            );
+          },
+        },
+  ];
+
+  return (
+    <>
+      <div className="mb-4 flex flex-wrap items-center gap-3">
+        <label htmlFor="approval-status" className="text-sm font-semibold">
+          상태
+        </label>
+        <select
+          id="approval-status"
+          className={selectClass()}
+          value={status}
+          onChange={(e) => {
+            setStatus(e.target.value as ApprovalStatus);
+            setSelected(new Set());
+          }}
+        >
+          {(Object.keys(APPROVAL_STATUS_LABEL) as ApprovalStatus[]).map((s) => (
+            <option key={s} value={s}>
+              {APPROVAL_STATUS_LABEL[s]}
+            </option>
+          ))}
+        </select>
+        <Button size="sm" variant="ghost" pending={list.isFetching && !list.isPending} onClick={() => void list.refetch()}>
+          새로 고침
+        </Button>
+        {picked.length > 0 && (
+          <div className="ml-auto flex items-center gap-2">
+            <span className="font-semibold">
+              <span className="num">{formatCount(picked.length)}</span>건 고름
+            </span>
+            <Button size="sm" variant="primary" pending={busy === "bulk:approve"} disabled={busy !== null && busy !== "bulk:approve"} onClick={() => bulk("approve")}>
+              고른 요청 승인
+            </Button>
+            <Button size="sm" pending={busy === "bulk:reject"} disabled={busy !== null && busy !== "bulk:reject"} onClick={() => bulk("reject")}>
+              고른 요청 거부
+            </Button>
+          </div>
+        )}
+      </div>
+      <DataTable
+        label="승인 요청"
+        columns={columns}
+        data={rows}
+        getRowId={(a) => String(a.id)}
+        loading={list.isPending}
+        refreshing={list.isFetching}
+        pageResetKey={status}
+        empty={pending ? "기다리는 승인 요청이 없어요." : `${APPROVAL_STATUS_LABEL[status]}된 요청이 없어요.`}
+      />
+      {!pending && <p className="mt-2 text-sm text-ink-soft">최근 200건까지 보여요.</p>}
+      {ask && (
+        <ConfirmDialog
+          open={askOpen}
+          onOpenChange={(o) => {
+            setAskOpen(o);
+            const d = duplicateOf.current;
+            if (!o && d) {
+              duplicateOf.current = null;
+              setTimeout(() => {
+                setDup(d);
+                setDupOpen(true);
+              }, 0);
+            }
+          }}
+          title={ask.title}
+          description={ask.description}
+          confirmLabel={ask.confirmLabel}
+          destructive={ask.destructive}
+          onConfirm={ask.run}
+          restoreFocus={ask.restoreFocus}
+        />
+      )}
+      {dup && (
+        <ConfirmDialog
+          open={dupOpen}
+          onOpenChange={setDupOpen}
+          title="같은 고객이 이미 있어요"
+          description={`${label(dup)} 요청: 이름과 생년월일이 같은 고객이 이미 있어요. 다른 사람이 맞으면 그래도 승인하세요.`}
+          confirmLabel="그래도 승인"
+          restoreFocus={focusStatus}
+          onConfirm={() =>
+            act(`${dup.id}:approve`, async () => {
+              await approveRequest(dup.id, true);
+              unpick(dup.id);
+              toastSuccess("승인했어요.");
+            })
+          }
+        />
+      )}
+    </>
+  );
+}
