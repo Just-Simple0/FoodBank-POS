@@ -139,6 +139,37 @@ export interface DumpRun {
 
 export type DumpSource = () => DumpRun;
 
+/** 주소에 TLS 설정이 없을 때 pg가 PGSSLMODE를 읽는 방식(pg 8.23 connection-parameters.js와 같게). */
+function pgSslFromEnv(mode: string | undefined): unknown {
+  switch (mode) {
+    case "prefer":
+    case "require":
+    case "verify-ca":
+    case "verify-full":
+      return true;
+    case "no-verify":
+      return { rejectUnauthorized: false };
+    default:
+      return false;
+  }
+}
+
+/**
+ * pg의 ssl 값(pg-connection-string 2.14가 만든 것)을 같은 수준의 libpq sslmode로.
+ * - 없음·false → disable(pg는 기본으로 TLS를 쓰지 않는다)
+ * - rejectUnauthorized=false → require(암호화만, 인증서 확인 없음. libpq prefer는 평문으로 물러날 수 있어 쓰지 않는다)
+ * - checkServerIdentity를 끈 것(uselibpqcompat의 verify-ca, 루트 인증서를 준 require) → verify-ca
+ * - 나머지(true, 인증서만 준 경우, 기본 해석의 prefer·require·verify-ca·verify-full) → verify-full.
+ *   루트 인증서를 주지 않았으면 pg처럼 시스템 인증서 저장소를 쓴다(libpq 16의 sslrootcert=system).
+ */
+export function libpqTls(ssl: unknown, rootcert: string | undefined): { mode: string; rootcert?: string } {
+  if (!ssl) return { mode: "disable" };
+  const opts = typeof ssl === "object" ? (ssl as { rejectUnauthorized?: unknown; checkServerIdentity?: unknown }) : {};
+  if (opts.rejectUnauthorized === false) return { mode: "require", rootcert };
+  if (typeof opts.checkServerIdentity === "function") return { mode: "verify-ca", rootcert };
+  return { mode: "verify-full", rootcert: rootcert ?? "system" };
+}
+
 /**
  * pg_dump에 넘길 환경 변수. 앱(pg)이 접속하는 것과 같은 DB에만 붙도록 접속 관련 libpq 변수(PG로 시작하는 것)를
  * 모두 지운 뒤, 검증된 DATABASE_URL에서 다시 채운다. 주소에 없는 값은 pg처럼 원래 환경의 같은 변수를 따른다.
@@ -163,14 +194,14 @@ export function pgDumpEnv(databaseUrl: string, base: NodeJS.ProcessEnv = process
   set("PGPASSWORD", str(cs.password) ?? fromBase("PGPASSWORD"));
   set("PGDATABASE", str(cs.database) ?? fromBase("PGDATABASE"));
   set("PGPASSFILE", fromBase("PGPASSFILE"));
-  // TLS: 주소의 설정을 그대로 넘기고, 주소에 없으면 pg처럼 PGSSLMODE를 따른다.
-  // pg만 아는 값은 libpq 말로 바꾼다(no-verify·ssl=true → require, ssl=0 → disable).
-  const urlSsl = str(cs.sslmode) ?? (cs.ssl === true ? "require" : cs.ssl === false ? "disable" : undefined);
-  const mode = urlSsl ?? fromBase("PGSSLMODE");
-  set("PGSSLMODE", mode === "no-verify" ? "require" : mode);
-  set("PGSSLROOTCERT", str(cs.sslrootcert));
+  // TLS: 앱(pg)이 실제로 쓰는 설정을 libpq 모드로 옮긴다. 같은 이름이라도 둘의 뜻이 달라(pg는 require도 서버 이름까지
+  // 확인한다) 이름을 그대로 넘기지 않는다. 백업 쪽이 앱보다 약하게 접속하는 일은 없게 한다.
+  const tls = libpqTls(cs.ssl !== undefined ? cs.ssl : pgSslFromEnv(fromBase("PGSSLMODE")), str(cs.sslrootcert));
+  set("PGSSLMODE", tls.mode);
+  set("PGSSLROOTCERT", tls.rootcert);
   set("PGSSLCERT", str(cs.sslcert));
   set("PGSSLKEY", str(cs.sslkey));
+  set("PGSSLNEGOTIATION", str(cs.sslnegotiation) ?? fromBase("PGSSLNEGOTIATION"));
   return env;
 }
 

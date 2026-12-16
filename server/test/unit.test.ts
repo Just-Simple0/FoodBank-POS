@@ -219,6 +219,7 @@ describe("pg_dump 접속 환경", () => {
       PGHOST: "127.0.0.1",
       PGPASSWORD: "fake-pw",
       PGPORT: "5432",
+      PGSSLMODE: "disable",
       PGUSER: "pos",
     });
   });
@@ -236,7 +237,7 @@ describe("pg_dump 접속 환경", () => {
     });
   });
 
-  it("주소의 TLS 설정을 libpq 변수로 넘긴다", () => {
+  it("TLS는 앱(pg)이 실제로 확인하는 수준 그대로, 더 약하게 넘기지 않는다", () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), "pos-ssl-"));
     try {
       const f = (n: string) => {
@@ -245,15 +246,38 @@ describe("pg_dump 접속 환경", () => {
         return p;
       };
       const [ca, cert, key] = [f("root.crt"), f("client.crt"), f("client.key")];
-      const url = `postgres://pos@127.0.0.1/pos?sslmode=verify-full&sslrootcert=${encodeURIComponent(ca)}&sslcert=${encodeURIComponent(cert)}&sslkey=${encodeURIComponent(key)}`;
-      const env = pgDumpEnv(url, { PGSSLMODE: "disable" });
-      assert.equal(env.PGSSLMODE, "verify-full");
-      assert.equal(env.PGSSLROOTCERT, ca);
+      const q = (v: string) => encodeURIComponent(v);
+      const tls = (query: string, base: NodeJS.ProcessEnv = {}) => {
+        const env = pgDumpEnv(`postgres://pos@127.0.0.1/pos${query}`, base);
+        return [env.PGSSLMODE, env.PGSSLROOTCERT];
+      };
+      // pg 기본 해석: prefer·require·verify-ca도 서버 이름까지 확인한다.
+      for (const m of ["prefer", "require", "verify-ca", "verify-full"]) {
+        assert.deepEqual(tls(`?sslmode=${m}`), ["verify-full", "system"], m);
+        assert.deepEqual(tls(`?sslmode=${m}&sslrootcert=${q(ca)}`), ["verify-full", ca], `${m}+ca`);
+      }
+      assert.deepEqual(tls("?ssl=true"), ["verify-full", "system"]);
+      assert.deepEqual(tls("?ssl=1&sslrootcert=" + q(ca)), ["verify-full", ca]);
+      assert.deepEqual(tls(`?sslcert=${q(cert)}&sslkey=${q(key)}`), ["verify-full", "system"]);
+      assert.deepEqual(tls("?sslnegotiation=direct"), ["verify-full", "system"]);
+      assert.deepEqual(tls("?sslmode=no-verify"), ["require", undefined]);
+      assert.deepEqual(tls("?sslmode=disable"), ["disable", undefined]);
+      assert.deepEqual(tls("?ssl=0", { PGSSLMODE: "verify-full" }), ["disable", undefined]);
+      // uselibpqcompat=true: libpq 뜻을 따르되, prefer는 평문으로 물러나지 않게 require.
+      assert.deepEqual(tls("?uselibpqcompat=true&sslmode=prefer"), ["require", undefined]);
+      assert.deepEqual(tls("?uselibpqcompat=true&sslmode=require"), ["require", undefined]);
+      assert.deepEqual(tls(`?uselibpqcompat=true&sslmode=require&sslrootcert=${q(ca)}`), ["verify-ca", ca]);
+      assert.deepEqual(tls(`?uselibpqcompat=true&sslmode=verify-ca&sslrootcert=${q(ca)}`), ["verify-ca", ca]);
+      assert.deepEqual(tls("?uselibpqcompat=true&sslmode=verify-full"), ["verify-full", "system"]);
+      // 주소에 없으면 pg처럼 PGSSLMODE를 읽는다. 아무것도 없으면 pg처럼 TLS 없이.
+      assert.deepEqual(tls("", { PGSSLMODE: "require" }), ["verify-full", "system"]);
+      assert.deepEqual(tls("", { PGSSLMODE: "no-verify" }), ["require", undefined]);
+      assert.deepEqual(tls("", {}), ["disable", undefined]);
+      // 인증서 경로와 직접 연결 방식도 넘긴다.
+      const env = pgDumpEnv(`postgres://pos@127.0.0.1/pos?sslmode=verify-full&sslrootcert=${q(ca)}&sslcert=${q(cert)}&sslkey=${q(key)}&sslnegotiation=direct`, {});
       assert.equal(env.PGSSLCERT, cert);
       assert.equal(env.PGSSLKEY, key);
-      assert.equal(pgDumpEnv("postgres://pos@127.0.0.1/pos?ssl=true", {}).PGSSLMODE, "require");
-      assert.equal(pgDumpEnv("postgres://pos@127.0.0.1/pos?ssl=0", { PGSSLMODE: "require" }).PGSSLMODE, "disable");
-      assert.equal(pgDumpEnv("postgres://pos@127.0.0.1/pos", {}).PGSSLMODE, undefined);
+      assert.equal(env.PGSSLNEGOTIATION, "direct");
     } finally {
       fs.rmSync(dir, { recursive: true, force: true });
     }
