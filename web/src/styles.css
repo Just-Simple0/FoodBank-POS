@@ -31,6 +31,10 @@
   --color-danger-strong: #86271a;
   --color-danger-soft: #f8e5e0;
 
+  /* 통계의 늘고 줄어듦(예전 앱처럼 늘면 빨강, 줄면 파랑). 글자로도 '증가·감소'를 함께 쓴다. */
+  --color-rise: #b0321f;
+  --color-fall: #1d4e89;
+
   --radius-ctl: 6px;
   --radius-panel: 10px;
 
