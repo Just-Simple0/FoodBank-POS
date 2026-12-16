@@ -38,6 +38,13 @@ export function sealPrivateFile(file: string) {
 // 권한(DACL)만 읽고 쓴다. 소유자까지 다시 쓰면 관리자 계정에서 실패할 수 있고, 환경에 따라 모듈을 못 읽을 수 있어 Get-Acl·Set-Acl은 쓰지 않는다.
 const PS_COMMON = `
 $ErrorActionPreference = 'Stop'
+[Console]::OutputEncoding = [System.Text.Encoding]::UTF8
+# Exit code per stage (2 read, 3 write, 4 check); the reason keeps only the exception type and message, without the path.
+function Fail($stage, $code, $err) {
+  $msg = if ($err -is [System.Management.Automation.ErrorRecord]) { $err.Exception.GetType().Name + ': ' + $err.Exception.Message } else { [string]$err }
+  [Console]::Error.WriteLine('stage=' + $stage + ' ' + $msg.Replace($env:POS_TARGET, '<path>'))
+  exit $code
+}
 $p = $env:POS_TARGET
 $isDir = [System.IO.Directory]::Exists($p)
 $access = [System.Security.AccessControl.AccessControlSections]::Access
@@ -48,25 +55,29 @@ $me = [System.Security.Principal.WindowsIdentity]::GetCurrent().User
 
 /** 물려받지 않는 규칙 하나, 지금 사용자에게만 허용인지 다시 읽어 확인한다. */
 const PS_CHECK = `
-$check = Read-Acl
+try { $check = Read-Acl } catch { Fail 'check' 4 $_ }
 $rules = @($check.GetAccessRules($true, $true, [System.Security.Principal.SecurityIdentifier]))
-if (-not $check.AreAccessRulesProtected) { throw 'not protected' }
-if ($rules.Count -ne 1) { throw ('rules: ' + $rules.Count) }
-if ($rules[0].AccessControlType -ne 'Allow' -or $rules[0].IdentityReference.Value -ne $me.Value) { throw 'not owner-only' }
+if (-not $check.AreAccessRulesProtected) { Fail 'check' 4 'inheritance still on' }
+if ($rules.Count -ne 1) { Fail 'check' 4 ('expected 1 rule, found ' + $rules.Count) }
+if ($rules[0].AccessControlType -ne 'Allow' -or $rules[0].IdentityReference.Value -ne $me.Value) { Fail 'check' 4 'rule is not for the current user' }
 `;
 
 const OWNER_ONLY_DIR = `${PS_COMMON}
-$acl = Read-Acl
-$acl.SetAccessRuleProtection($true, $false)
-foreach ($r in @($acl.GetAccessRules($true, $false, [System.Security.Principal.SecurityIdentifier]))) { [void]$acl.RemoveAccessRuleSpecific($r) }
-$acl.AddAccessRule([System.Security.AccessControl.FileSystemAccessRule]::new($me, 'FullControl', 'ContainerInherit,ObjectInherit', 'None', 'Allow'))
-Write-Acl $acl
+try { $acl = Read-Acl } catch { Fail 'read' 2 $_ }
+try {
+  $acl.SetAccessRuleProtection($true, $false)
+  foreach ($r in @($acl.GetAccessRules($true, $false, [System.Security.Principal.SecurityIdentifier]))) { [void]$acl.RemoveAccessRuleSpecific($r) }
+  $acl.AddAccessRule([System.Security.AccessControl.FileSystemAccessRule]::new($me, 'FullControl', 'ContainerInherit,ObjectInherit', 'None', 'Allow'))
+  Write-Acl $acl
+} catch { Fail 'write' 3 $_ }
 ${PS_CHECK}`;
 
 const SEAL_FILE = `${PS_COMMON}
-$acl = Read-Acl
-$acl.SetAccessRuleProtection($true, $true)
-Write-Acl $acl
+try { $acl = Read-Acl } catch { Fail 'read' 2 $_ }
+try {
+  $acl.SetAccessRuleProtection($true, $true)
+  Write-Acl $acl
+} catch { Fail 'write' 3 $_ }
 ${PS_CHECK}`;
 
 /** PowerShell에 넘길 환경. Windows는 이름의 대소문자를 가리지 않으므로 PSModulePath를 어떤 표기든 뺀다. */
@@ -74,14 +85,21 @@ export function psEnv(): NodeJS.ProcessEnv {
   return Object.fromEntries(Object.entries(process.env).filter(([k]) => k.toLowerCase() !== "psmodulepath"));
 }
 
+/** 실패하면 어느 단계(read·write·check)에서 무슨 종료 코드로 멈췄는지를 담은 오류를 던진다. 파일 내용·암호는 담지 않는다. */
 function powershell(script: string, target: string) {
-  execFileSync("powershell.exe", ["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-Command", script], {
-    stdio: ["ignore", "ignore", "pipe"],
-    encoding: "utf8",
-    windowsHide: true,
-    // PowerShell 7 쪽 모듈 경로가 섞이면 Windows PowerShell이 모듈을 못 읽으므로 기본값으로 둔다(.NET만 쓰지만 만일을 위해).
-    env: { ...psEnv(), POS_TARGET: target },
-  });
+  try {
+    execFileSync("powershell.exe", ["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-Command", script], {
+      stdio: ["ignore", "ignore", "pipe"],
+      encoding: "utf8",
+      windowsHide: true,
+      // PowerShell 7 쪽 모듈 경로가 섞이면 Windows PowerShell이 모듈을 못 읽으므로 기본값으로 둔다(.NET만 쓰지만 만일을 위해).
+      env: { ...psEnv(), POS_TARGET: target },
+    });
+  } catch (err) {
+    const e = err as { status?: number | null; stderr?: string; code?: string };
+    const why = (e.stderr ?? "").split(/\r?\n/).find((l) => l.startsWith("stage=")) ?? (e.code ? `stage=start ${e.code}` : "stage=unknown");
+    throw new Error(`${why} (종료 코드 ${e.status ?? "없음"})`);
+  }
 }
 
 /**
@@ -102,4 +120,9 @@ export function publishNoOverwrite(tmp: string, out: string) {
   fs.rmSync(tmp, { force: true });
 }
 
-export class PrivateFileError extends Error {}
+export class PrivateFileError extends Error {
+  /** 무엇이 실패했는지(단계·종료 코드). 화면에 함께 보여 원인을 찾게 한다. */
+  get detail(): string | null {
+    return this.cause instanceof Error ? this.cause.message : null;
+  }
+}

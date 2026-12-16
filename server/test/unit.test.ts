@@ -11,7 +11,7 @@ import { ConfigError, isLocalDatabaseUrl, loadConfig } from "../src/config.js";
 import { cutoffDay } from "../src/retention.js";
 import { clientTailnetIp } from "../src/identity.js";
 import { isAllowedHost, isLoopback, isTailnetIp, lastForwardedFor, normalizeIp } from "../src/net.js";
-import { createPrivateDir, psEnv, publishNoOverwrite, sealPrivateFile } from "../src/private-file.js";
+import { createPrivateDir, PrivateFileError, psEnv, publishNoOverwrite, sealPrivateFile } from "../src/private-file.js";
 import { isNoMatch, parseWhoIs } from "../src/tailscale/whois.js";
 
 describe("net", () => {
@@ -215,7 +215,7 @@ describe("백업을 푼 파일", () => {
       priv = createPrivateDir(d);
     } catch (err) {
       // 실패하면 Windows가 왜 거절했는지까지 보이게.
-      throw new Error(`${(err as Error).message} / ${String((err as Error).cause)}`);
+      throw new Error(`${(err as Error).message} / ${(err as PrivateFileError).detail}`);
     }
     assert.equal(path.dirname(priv), d);
     const file = path.join(priv, "a.part");

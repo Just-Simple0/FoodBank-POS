@@ -98,7 +98,11 @@ async function decryptBackup(rest: string[]): Promise<number> {
     publishNoOverwrite(tmp, out);
   } catch (err) {
     const code = (err as NodeJS.ErrnoException).code;
-    if (err instanceof BackupDecryptError || err instanceof PrivateFileError) console.error(err.message);
+    if (err instanceof BackupDecryptError) console.error(err.message);
+    else if (err instanceof PrivateFileError) {
+      console.error(err.message);
+      if (err.detail) console.error(`  자세히: ${err.detail}`);
+    }
     else if (code === "EEXIST") console.error(`이미 있는 파일이라 덮어쓰지 않아요: ${out}`);
     else if (code === "ENOENT") console.error(`풀어 낼 폴더가 없어요: ${path.dirname(path.resolve(out))}`);
     else throw err;
