@@ -36,6 +36,8 @@ export interface AppOptions {
   now?: () => Date;
   /** 공휴일을 얻는 곳(통계 기준일). 기본은 공개 API(date.nager.at). 테스트에서는 가짜를 넣는다. */
   holidays?: HolidaySource;
+  /** 테스트용 엑셀 내려받기 최대 줄 수. 기본은 50,000. */
+  exportMax?: number;
 }
 
 export function createApp(opts: AppOptions) {
@@ -110,7 +112,7 @@ export function createApp(opts: AppOptions) {
   app.use("/api/products", productsRouter(opts.pool, deps));
   app.use("/api/category-policies", categoryPoliciesRouter(opts.pool, deps));
   app.use("/api/provisions", provisionsRouter(opts.pool, deps, now));
-  app.use("/api/stats", statsRouter(opts.pool, deps, now, new HolidayCalendar(opts.holidays ?? nagerHolidays(), now)));
+  app.use("/api/stats", statsRouter(opts.pool, deps, now, new HolidayCalendar(opts.holidays ?? nagerHolidays(), now), opts.exportMax));
 
   app.use("/api", (_req, _res, next) => next(new HttpError(404, "NOT_FOUND", "없는 주소예요.")));
 

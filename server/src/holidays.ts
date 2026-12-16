@@ -5,7 +5,7 @@
  * 보내는 것은 연도뿐이다.
  */
 
-/** 그해 공휴일('YYYY-MM-DD') 목록. 받지 못하면 null. */
+/** 그해 공휴일('YYYY-MM-DD') 목록. 받지 못하면 null. 빈 목록도 받지 못한 것으로 본다(한 해에 공휴일이 없을 수는 없다). */
 export type HolidaySource = (year: number) => Promise<string[] | null>;
 
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -21,7 +21,8 @@ export function nagerHolidays(fetchImpl: typeof fetch = fetch, timeoutMs = 5000)
       if (!res.ok) return null;
       const arr: unknown = await res.json();
       if (!Array.isArray(arr)) return null;
-      return arr.map((x) => String((x as { date?: unknown })?.date ?? "")).filter((s) => /^\d{4}-\d{2}-\d{2}$/.test(s) && s.startsWith(`${year}-`));
+      const days = arr.map((x) => String((x as { date?: unknown })?.date ?? "")).filter((s) => /^\d{4}-\d{2}-\d{2}$/.test(s) && s.startsWith(`${year}-`));
+      return days.length ? days : null;
     } catch {
       return null;
     }
@@ -81,7 +82,7 @@ export class HolidayCalendar {
   private async fetchYear(year: number, stale: Entry | undefined) {
     const list = await this.source(year).catch(() => null);
     const at = this.now().getTime();
-    if (list) {
+    if (list && list.length) {
       const days = new Set([...list, `${year}-05-01`]);
       this.cache.set(year, { days, until: at + TTL_MS, fallback: false });
       return { days, origin: "api" as const };

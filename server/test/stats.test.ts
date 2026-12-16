@@ -42,7 +42,7 @@ beforeEach(async () => {
     maxDevicesPerUser: 3,
     logError: () => undefined,
     now: () => clock,
-    holidays: async (y) => (y in holidays ? holidays[y]! : []),
+    holidays: async (y) => (y in holidays ? holidays[y]! : [`${y}-01-01`]),
   });
   staff = await makeUser("staff@example.com", "staff");
   manager = await makeUser("manager@example.com", "manager");
@@ -165,12 +165,34 @@ describe("영업일", () => {
     assert.ok(y.days.has("2026-12-25"));
   });
 
+  it("빈 공휴일 목록은 받지 못한 것으로 보고, 전에 받은 목록이나 기본값을 쓴다", async () => {
+    let list: string[] | null = [];
+    let t = new Date("2026-01-01T00:00:00Z");
+    const cal = new HolidayCalendar(async () => list, () => t);
+    const first = await cal.year(2026);
+    assert.equal(first.origin, "fallback", "빈 목록을 정상으로 기억하지 않는다");
+    assert.deepEqual(await businessDays(cal, "2026-03-02"), { refDay: "2026-03-02", prevDay: "2026-02-27", fallback: true });
+    list = ["2026-03-02"];
+    t = new Date("2026-01-01T01:00:01Z");
+    assert.equal((await cal.year(2026)).origin, "api");
+    // 30일 뒤 빈 목록이 와도 전에 받은 목록을 지킨다.
+    list = [];
+    t = new Date("2026-02-15T00:00:00Z");
+    await cal.year(2026);
+    await new Promise((r) => setImmediate(r));
+    const y = await cal.year(2026);
+    assert.equal(y.origin, "cache");
+    assert.ok(y.days.has("2026-03-02"));
+  });
+
   it("공개 API 응답에서 그해 날짜만 받고, 오류면 null", async () => {
     const ok = nagerHolidays((async (url: string) => {
       assert.equal(url, "https://date.nager.at/api/v3/PublicHolidays/2026/KR");
       return new Response(JSON.stringify([{ date: "2026-01-01" }, { date: "2025-12-31" }, { date: "bad" }, {}]), { status: 200 });
     }) as typeof fetch);
     assert.deepEqual(await ok(2026), ["2026-01-01"]);
+    const empty = nagerHolidays((async () => new Response(JSON.stringify([{ date: "2025-12-31" }]), { status: 200 })) as typeof fetch);
+    assert.equal(await empty(2026), null, "그해 날짜가 하나도 없으면 받지 못한 것");
     assert.equal(await nagerHolidays((async () => new Response("x", { status: 500 })) as typeof fetch)(2026), null);
     assert.equal(await nagerHolidays((async () => { throw new Error("offline"); }) as typeof fetch)(2026), null);
   });
@@ -283,6 +305,42 @@ describe("제공 내역", () => {
       assert.equal(r.status, 200, field);
       assert.equal(r.body.total, 2, field);
     }
+  });
+
+  it("내려받기 한도는 엑셀 줄 수(품목 줄 + 소계 줄)로 센다", async () => {
+    app = createApp({
+      pool,
+      whois: net,
+      identityMode: "serve",
+      maxDevicesPerUser: 3,
+      logError: () => undefined,
+      now: () => clock,
+      holidays: async (y) => [`${y}-01-01`],
+      exportMax: 5,
+    });
+    const a = await customer("가나다");
+    const q = { from: "2026-12-01", to: "2026-12-31" };
+    await prov(a, "2026-12-01T01:00:00Z", [["쌀", 1, 1], ["김", 1, 1]], { visit: false }); // 3줄
+    assert.equal((await as(manager).get("/api/stats/provisions/export", q)).status, 200);
+    await prov(a, "2026-12-02T01:00:00Z", [["쌀", 1, 1]], { visit: false }); // 2줄, 합 5줄
+    const ok = await as(manager).get("/api/stats/provisions/export", q);
+    assert.equal(ok.status, 200);
+    assert.equal(ok.body.provisions.length, 2);
+    await prov(a, "2026-12-03T01:00:00Z", [["쌀", 1, 1]], { visit: false }); // 합 7줄, 제공은 3건
+    const over = await as(manager).get("/api/stats/provisions/export", q);
+    assert.equal(over.status, 413);
+    assert.equal(over.body.error, "TOO_MANY_ROWS");
+    assert.match(over.body.message, /5줄까지/);
+    // 목록은 그대로 나뉘어 나온다.
+    assert.equal((await as(manager).get("/api/stats/provisions", q)).body.total, 3);
+  });
+
+  it("목록의 합계와 품목은 한 시점에서 읽는다", async () => {
+    const a = await customer("가나다");
+    await prov(a, "2026-12-01T01:00:00Z", [["쌀", 1, 2], ["김", 3, 1]], { visit: false });
+    const r = await as(manager).get("/api/stats/provisions", { from: "2026-12-01", to: "2026-12-31" });
+    const p = r.body.provisions[0];
+    assert.equal(p.total, p.items.reduce((s: number, it: { price: number; quantity: number }) => s + it.price * it.quantity, 0));
   });
 
   it("내려받기는 쪽을 나누지 않고 같은 조건·정렬로", async () => {

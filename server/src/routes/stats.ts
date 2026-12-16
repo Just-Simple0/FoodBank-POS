@@ -1,7 +1,7 @@
 import { Router, type Request } from "express";
 import { z } from "zod";
 import { nameNormSql, normalizeName } from "../customer-data.js";
-import type { Pool, Queryable } from "../db.js";
+import type { Client, Pool, Queryable } from "../db.js";
 import { HttpError } from "../errors.js";
 import { requireAccess, type AccessDeps } from "../gate.js";
 import { addDays, businessDays, type HolidayCalendar } from "../holidays.js";
@@ -17,7 +17,7 @@ import { text } from "../text.js";
 
 const day = z.string().regex(/^\d{4}-\d{2}-\d{2}$/).refine((s) => !Number.isNaN(Date.parse(`${s}T00:00:00Z`)) && new Date(`${s}T00:00:00Z`).toISOString().startsWith(s), "날짜가 잘못됐어요.");
 const PAGE_SIZES = [10, 20, 50, 100] as const;
-/** 엑셀로 한 번에 내려받을 수 있는 최대 줄 수(서버 메모리 보호). */
+/** 엑셀로 한 번에 내려받을 수 있는 최대 줄 수(서버 메모리 보호). 제공 내역은 품목 줄과 소계 줄을 센다. */
 export const EXPORT_MAX = 50_000;
 
 const searchQuery = {
@@ -103,7 +103,26 @@ const isManager = (req: Request) => req.access!.user.role === "manager";
 /** 'YYYY-MM-DD' 0시(KST)의 시각 식. */
 const kstStart = (i: number) => `($${i}::date)::timestamp AT TIME ZONE 'Asia/Seoul'`;
 const dot = (col: string) => `to_char(${col}, 'YYYY.MM.DD')`;
-const tooMany = (hint: string) => new HttpError(413, "TOO_MANY_ROWS", `한 번에 ${EXPORT_MAX.toLocaleString("ko-KR")}건까지 내려받을 수 있어요. ${hint}`);
+const tooMany = (max: number, unit: string, hint: string) =>
+  new HttpError(413, "TOO_MANY_ROWS", `한 번에 ${max.toLocaleString("ko-KR")}${unit}까지 내려받을 수 있어요. ${hint}`);
+
+/**
+ * 목록과 품목처럼 여러 번 읽는 것을 한 시점의 데이터로 읽는다(그사이 교환·삭제가 끼어 합계와 품목이 어긋나지 않게).
+ */
+async function snapshot<T>(pool: Pool, fn: (c: Client) => Promise<T>): Promise<T> {
+  const c = await pool.connect();
+  try {
+    await c.query("BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY");
+    const out = await fn(c);
+    await c.query("COMMIT");
+    return out;
+  } catch (err) {
+    await c.query("ROLLBACK").catch(() => undefined);
+    throw err;
+  } finally {
+    c.release();
+  }
+}
 
 // ── 제공 내역 ─────────────────────────────────────────
 
@@ -117,10 +136,14 @@ interface ProvisionListRow {
   total: string;
   lifelove: boolean;
   version: number;
+  item_count: number;
   total_rows: number;
 }
 
-function provisionSql(req: Request, qy: z.infer<typeof provisionQuery>, paged: boolean): { sql: string; params: unknown[] } {
+/** 엑셀에서 제공 한 건이 차지하는 줄: 품목마다 한 줄(없으면 빈 줄 하나)과 소계 줄. */
+export const provisionSheetLines = (rows: { item_count: number }[]) => rows.reduce((n, r) => n + Math.max(r.item_count, 1) + 1, 0);
+
+function provisionSql(req: Request, qy: z.infer<typeof provisionQuery>, paged: boolean, max = EXPORT_MAX): { sql: string; params: unknown[] } {
   const params: unknown[] = [qy.from, addDays(qy.to, 1)];
   const join = isManager(req) ? "" : "JOIN customers c ON c.id = p.customer_id AND c.status = '지원'";
   const where = searchWhere(
@@ -144,7 +167,7 @@ function provisionSql(req: Request, qy: z.infer<typeof provisionQuery>, paged: b
     params.push(qy.pageSize, (qy.page - 1) * qy.pageSize);
     limit = `LIMIT $${params.length - 1} OFFSET $${params.length}`;
   } else {
-    limit = `LIMIT ${EXPORT_MAX + 1}`;
+    limit = `LIMIT ${max + 1}`;
   }
   const sql = `
     WITH b AS (
@@ -157,7 +180,7 @@ function provisionSql(req: Request, qy: z.infer<typeof provisionQuery>, paged: b
        WHERE p.provided_at >= ${kstStart(1)} AND p.provided_at < ${kstStart(2)}
     )
     SELECT b.id, b.customer_id, b.customer_name, b.customer_birth, b.provided_at, b.handled_by, b.total, b.lifelove, b.version,
-           count(*) OVER () AS total_rows
+           cardinality(b.item_names) AS item_count, count(*) OVER () AS total_rows
       FROM b WHERE ${where}
      ORDER BY ${order}
      ${limit}`;
@@ -209,7 +232,7 @@ interface VisitRow {
   total_rows: number;
 }
 
-function visitSql(req: Request, qy: z.infer<typeof visitQuery>, paged: boolean) {
+function visitSql(req: Request, qy: z.infer<typeof visitQuery>, paged: boolean, max = EXPORT_MAX) {
   const params: unknown[] = [qy.fy];
   // 지워진 고객의 방문은 이름 없이(예전 앱의 '-') 예전 고객 번호별로 묶는다. 사무직에게는 보이지 않는다.
   const join = isManager(req) ? "LEFT JOIN customers c ON c.id = v.customer_id" : "JOIN customers c ON c.id = v.customer_id AND c.status = '지원'";
@@ -219,7 +242,7 @@ function visitSql(req: Request, qy: z.infer<typeof visitQuery>, paged: boolean) 
     birth: `g.birth ${qy.dir} NULLS LAST, g.name COLLATE "C", g.key`,
     dates: `g.last_date ${qy.dir}, g.name COLLATE "C", g.key`,
   }[qy.sort];
-  let limit = `LIMIT ${EXPORT_MAX + 1}`;
+  let limit = `LIMIT ${max + 1}`;
   if (paged) {
     params.push(qy.pageSize, (qy.page - 1) * qy.pageSize);
     limit = `LIMIT $${params.length - 1} OFFSET $${params.length}`;
@@ -259,7 +282,7 @@ interface LifeRow {
   total_rows: number;
 }
 
-function lifeSql(req: Request, qy: z.infer<typeof lifeQuery>, paged: boolean) {
+function lifeSql(req: Request, qy: z.infer<typeof lifeQuery>, paged: boolean, max = EXPORT_MAX) {
   const manager = isManager(req);
   const params: unknown[] = [qy.quarter];
   const join = manager ? "LEFT JOIN customers c ON c.id = p.customer_id" : "JOIN customers c ON c.id = p.customer_id AND c.status = '지원'";
@@ -272,7 +295,7 @@ function lifeSql(req: Request, qy: z.infer<typeof lifeQuery>, paged: boolean) {
     name: `l.name COLLATE "C" ${qy.dir}, l.provided_at, l.id`,
     birth: `l.birth ${qy.dir} NULLS LAST, l.provided_at, l.id`,
   }[qy.sort];
-  let limit = `LIMIT ${EXPORT_MAX + 1}`;
+  let limit = `LIMIT ${max + 1}`;
   if (paged) {
     params.push(qy.pageSize, (qy.page - 1) * qy.pageSize);
     limit = `LIMIT $${params.length - 1} OFFSET $${params.length}`;
@@ -320,7 +343,7 @@ async function dayNumbers(db: Queryable, d: string): Promise<{ visitors: number;
   return { visitors: rows[0]!.visitors, items: Number(rows[0]!.items ?? 0) };
 }
 
-export function statsRouter(pool: Pool, deps: AccessDeps, now: () => Date, holidays: HolidayCalendar): Router {
+export function statsRouter(pool: Pool, deps: AccessDeps, now: () => Date, holidays: HolidayCalendar, exportMax = EXPORT_MAX): Router {
   const r = Router();
   r.use(requireAccess(deps));
 
@@ -365,16 +388,23 @@ export function statsRouter(pool: Pool, deps: AccessDeps, now: () => Date, holid
   r.get("/provisions", async (req, res) => {
     const qy = provisionQuery.parse(req.query);
     const { sql, params } = provisionSql(req, qy, true);
-    const { rows } = await pool.query<ProvisionListRow>(sql, params);
-    res.json({ provisions: await provisionRows(pool, rows), total: rows[0]?.total_rows ?? (await countOnly(pool, sql, params)), page: qy.page, pageSize: qy.pageSize });
+    const out = await snapshot(pool, async (c) => {
+      const { rows } = await c.query<ProvisionListRow>(sql, params);
+      return { provisions: await provisionRows(c, rows), total: rows[0]?.total_rows ?? (await countOnly(c, sql, params)) };
+    });
+    res.json({ ...out, page: qy.page, pageSize: qy.pageSize });
   });
 
   r.get("/provisions/export", async (req, res) => {
     const qy = provisionQuery.parse(req.query);
-    const { sql, params } = provisionSql(req, qy, false);
-    const { rows } = await pool.query<ProvisionListRow>(sql, params);
-    if (rows.length > EXPORT_MAX) throw tooMany("기간을 줄이거나 검색으로 좁혀 주세요.");
-    res.json({ provisions: await provisionRows(pool, rows) });
+    const { sql, params } = provisionSql(req, qy, false, exportMax);
+    const provisions = await snapshot(pool, async (c) => {
+      const { rows } = await c.query<ProvisionListRow>(sql, params);
+      // 품목을 읽기 전에 엑셀 줄 수로 막는다(제공 한 건이 품목 줄과 소계 줄로 펼쳐진다).
+      if (rows.length > exportMax || provisionSheetLines(rows) > exportMax) throw tooMany(exportMax, "줄", "기간을 줄이거나 검색으로 좁혀 주세요.");
+      return provisionRows(c, rows);
+    });
+    res.json({ provisions });
   });
 
   r.get("/visits", async (req, res) => {
@@ -386,9 +416,9 @@ export function statsRouter(pool: Pool, deps: AccessDeps, now: () => Date, holid
 
   r.get("/visits/export", async (req, res) => {
     const qy = visitQuery.parse(req.query);
-    const { sql, params } = visitSql(req, qy, false);
+    const { sql, params } = visitSql(req, qy, false, exportMax);
     const { rows } = await pool.query<VisitRow>(sql, params);
-    if (rows.length > EXPORT_MAX) throw tooMany("검색으로 좁혀 주세요.");
+    if (rows.length > exportMax) throw tooMany(exportMax, "명", "검색으로 좁혀 주세요.");
     res.json({ visits: rows.map(visitView) });
   });
 
@@ -406,9 +436,9 @@ export function statsRouter(pool: Pool, deps: AccessDeps, now: () => Date, holid
 
   r.get("/lifelove/export", async (req, res) => {
     const qy = lifeQuery.parse(req.query);
-    const { sql, params } = lifeSql(req, qy, false);
+    const { sql, params } = lifeSql(req, qy, false, exportMax);
     const { rows } = await pool.query<LifeRow>(sql, params);
-    if (rows.length > EXPORT_MAX) throw tooMany("검색으로 좁혀 주세요.");
+    if (rows.length > exportMax) throw tooMany(exportMax, "건", "검색으로 좁혀 주세요.");
     res.json({ lifelove: rows.map((x) => lifeView(x, isManager(req))) });
   });
 
