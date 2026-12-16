@@ -161,10 +161,16 @@ export function CustomersPage() {
 
   async function doExport() {
     if (exporting) return;
+    // 검색칸에 적은 그대로 내보낸다. 아직 목록에 반영되기 전이면 목록도 같이 맞춘다.
+    const scope = q.trim();
+    if (scope !== params.q) {
+      lastUrlQ.current = scope;
+      latestUpdate.current({ q: scope });
+    }
     setExporting(true);
     try {
       const [rows, { downloadBytes, writeSheet }] = await Promise.all([
-        exportCustomers({ q: params.q, status: params.status }),
+        exportCustomers({ q: scope, status: params.status }),
         import("../../lib/xlsx"),
       ]);
       const header = manager

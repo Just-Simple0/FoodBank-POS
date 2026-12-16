@@ -53,6 +53,8 @@ export function CustomerEditor({
   const [errors, setErrors] = useState<FormErrors>({});
   const [problem, setProblem] = useState<Problem | null>(null);
   const [pending, setPending] = useState(false);
+  // 저장 중에는 입력을 받지 않는다. 늦게 온 답(중복 안내·저장 완료)이 화면과 다른 값에 대한 것이 되지 않게.
+  const saving = useRef(false);
   const [confirmDiscard, setConfirmDiscard] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
   const nameRef = useRef<HTMLInputElement>(null);
@@ -82,6 +84,7 @@ export function CustomerEditor({
 
   const dirty = base !== null && loadedFrom !== null && JSON.stringify(form) !== JSON.stringify(base.form);
   const set = <K extends keyof CustomerForm>(k: K, v: CustomerForm[K]) => {
+    if (saving.current) return;
     setForm((f) => ({ ...f, [k]: v }));
     if (errors[k]) setErrors((e) => ({ ...e, [k]: undefined }));
     // 중복 안내는 그때 값에 대한 것이라, 고치면 지운다(다시 저장하면 지금 값으로 다시 확인).
@@ -107,6 +110,7 @@ export function CustomerEditor({
       }
       fields = v.fields;
     }
+    saving.current = true;
     setPending(true);
     setProblem(null);
     try {
@@ -129,6 +133,7 @@ export function CustomerEditor({
         setProblem({ kind: "error", message: err instanceof ApiError ? err.message : "저장하지 못했어요. 잠시 뒤 다시 시도하세요." });
       }
     } finally {
+      saving.current = false;
       setPending(false);
     }
   }
@@ -194,6 +199,7 @@ export function CustomerEditor({
         ) : (
           <form
             noValidate
+            aria-busy={pending || undefined}
             onSubmit={(e) => {
               e.preventDefault();
               void save();

@@ -137,8 +137,17 @@ export function normalizeRow(raw: ImportRow, today: string, staff = false): Norm
 
   if (r.broken.length > 0) errors.push(`엑셀 오류 값(#N/A 등)이 든 칸이 있어요: ${r.broken.join(", ")}. 파일에서 고친 뒤 올리세요.`);
 
-  if (r.phone1.trim() || r.phone2.trim() || r.mobile.trim() || r.tel.trim()) {
-    const p = r.phone1.trim() || r.phone2.trim() ? orderedPhones([r.phone1, r.phone2], pickPhones(r.mobile, r.tel)) : pickPhones(r.mobile, r.tel);
+  if (r.phone1.trim() || r.phone2.trim()) {
+    // 대표·보조 칸이 나뉜 명단: 칸마다 따로 반영한다(빈 칸은 있던 값을 둔다). 다른 전화 칸은 쓰지 않는다.
+    const [p1, ...more1] = extractPhones(r.phone1);
+    const [p2, ...more2] = extractPhones(r.phone2);
+    if (p1) given.phonePrimary = p1;
+    if (p2 && p2 !== p1) given.phoneSecondary = p2;
+    if (!p1 && !p2) warnings.push("전화번호를 읽지 못해 비워 둬요.");
+    const dropped = more1.length + more2.length + extractPhones(`${r.mobile} ${r.tel}`).length;
+    if (dropped > 0) warnings.push(`전화번호는 대표·보조 칸의 하나씩만 넣어요(${dropped}개 뺌).`);
+  } else if (r.mobile.trim() || r.tel.trim()) {
+    const p = pickPhones(r.mobile, r.tel);
     if (p.primary) given.phonePrimary = p.primary;
     if (p.secondary) given.phoneSecondary = p.secondary;
     if (!p.primary) warnings.push("전화번호를 읽지 못해 비워 둬요.");
@@ -146,13 +155,6 @@ export function normalizeRow(raw: ImportRow, today: string, staff = false): Norm
   }
 
   return { row: r.row, key: name && given.birth ? `${normalizeName(name)}|${given.birth}` : "", given, errors, warnings };
-}
-
-/** 대표·보조 칸이 나뉜 명단: 적힌 순서대로 두 개까지. 다른 전화 칸이 더 있으면 그 뒤에 붙인다. */
-function orderedPhones(texts: string[], others: { primary: string | null; secondary: string | null; dropped: number }) {
-  const all: string[] = [];
-  for (const p of [...texts.flatMap((t) => extractPhones(t)), others.primary, others.secondary]) if (p && !all.includes(p)) all.push(p);
-  return { primary: all[0] ?? null, secondary: all[1] ?? null, dropped: Math.max(0, all.length - 2) + others.dropped };
 }
 
 export const LABEL: Record<FieldName, string> = {
@@ -183,7 +185,8 @@ export interface PlannedRow {
 }
 export interface ImportPlan {
   rows: PlannedRow[];
-  stop: { id: number; name: string; birth: string | null }[];
+  /** version은 확인값(digest)에만 쓰고 화면에는 보내지 않는다. */
+  stop: { id: number; name: string; birth: string | null; version: string }[];
   summary: ImportSummary;
 }
 
@@ -245,8 +248,9 @@ export async function planImport(
         status: forceSupport ? "지원" : (n.given.status ?? "지원"),
         region1: n.given.region1 ?? "",
         address: n.given.address ?? "",
-        phonePrimary: n.given.phonePrimary ?? null,
-        phoneSecondary: n.given.phoneSecondary ?? null,
+        // 보조만 적혔으면 대표로 올린다.
+        phonePrimary: n.given.phonePrimary ?? n.given.phoneSecondary ?? null,
+        phoneSecondary: n.given.phonePrimary ? (n.given.phoneSecondary ?? null) : null,
         userType: n.given.userType ?? "",
         category: n.given.category ?? "",
         note: n.given.note ?? "",
@@ -261,8 +265,15 @@ export async function planImport(
     delete want.name;
     delete want.birth;
     if (forceSupport) want.status = "지원";
-    // 대표만 적힌 파일이면 보조는 그대로 둔다. 다만 보조가 새 대표와 같으면 비운다.
-    if (want.phonePrimary && want.phoneSecondary === undefined && before.phoneSecondary === want.phonePrimary) want.phoneSecondary = null;
+    // 전화는 적힌 칸만 바꾸고 나머지는 둔다. 합친 결과에서 대표가 비면 보조를 올리고, 둘이 같으면 보조를 비운다.
+    if (want.phonePrimary !== undefined || want.phoneSecondary !== undefined) {
+      let primary = want.phonePrimary !== undefined ? want.phonePrimary : before.phonePrimary;
+      let secondary = want.phoneSecondary !== undefined ? want.phoneSecondary : before.phoneSecondary;
+      if (!primary && secondary) [primary, secondary] = [secondary, null];
+      if (secondary === primary) secondary = null;
+      want.phonePrimary = primary;
+      want.phoneSecondary = secondary;
+    }
     const values: Partial<CustomerFields> = {};
     for (const k of Object.keys(want) as FieldName[]) {
       if (want[k] !== before[k]) (values as Record<string, unknown>)[k] = want[k];
@@ -272,8 +283,8 @@ export async function planImport(
 
   let stop: ImportPlan["stop"] = [];
   if (mode === "all-support-stop-others") {
-    const { rows: others } = await db.query<{ id: number; name: string; birth: string | null }>(
-      `SELECT id, name, birth FROM customers WHERE status = '지원' AND NOT (id = ANY($1::bigint[])) ORDER BY name COLLATE "C", birth NULLS LAST, id`,
+    const { rows: others } = await db.query<{ id: number; name: string; birth: string | null; version: string }>(
+      `SELECT id, name, birth, updated_at::text AS version FROM customers WHERE status = '지원' AND NOT (id = ANY($1::bigint[])) ORDER BY name COLLATE "C", birth NULLS LAST, id`,
       [[...matched]],
     );
     stop = others;
@@ -281,7 +292,7 @@ export async function planImport(
 
   const count = (a: RowAction) => planned.filter((p) => p.action === a).length;
   const digest = createHash("sha256")
-    .update(JSON.stringify([planned.map((p) => [p.row, p.action, p.customerId ?? null, p.version ?? null, p.values]), stop.map((s) => s.id)]))
+    .update(JSON.stringify([planned.map((p) => [p.row, p.action, p.customerId ?? null, p.version ?? null, p.values]), stop.map((s) => [s.id, s.version])]))
     .digest("base64url");
   return {
     rows: planned,
@@ -300,7 +311,7 @@ export function planView(plan: ImportPlan, manager: boolean) {
       if (!manager) for (const k of MANAGER_ONLY_FIELDS) delete values[k];
       return { row: r.row, action: r.action, customerId: r.customerId, values, errors: r.errors, warnings: r.warnings };
     }),
-    stop: plan.stop,
+    stop: plan.stop.map(({ id, name, birth }) => ({ id, name, birth })),
   };
 }
 

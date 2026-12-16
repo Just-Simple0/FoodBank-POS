@@ -106,6 +106,26 @@ describe("고객 목록", () => {
   });
 });
 
+describe("내보내기", () => {
+  it("검색칸에 적자마자 내보내도 적은 검색어로 내보낸다", async () => {
+    const user = userEvent.setup();
+    URL.createObjectURL = vi.fn(() => "blob:test");
+    URL.revokeObjectURL = vi.fn();
+    const click = vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => {});
+    const { calls } = routes({
+      [`GET /api/customers/export?q=${encodeURIComponent("김하")}`]: () => ({ body: { customers: [cust()] } }),
+    });
+    const { router } = renderApp("/customers");
+    await screen.findByText("김하늘");
+    await user.type(screen.getByRole("searchbox", { name: "고객 찾기" }), "김하");
+    await user.click(screen.getByRole("button", { name: "내보내기" }));
+    await waitFor(() => expect(click).toHaveBeenCalled());
+    expect(calls.filter((c) => c.url.startsWith("/api/customers/export")).map((c) => decodeURIComponent(c.url))).toEqual(["/api/customers/export?q=김하"]);
+    // 목록도 같은 검색어로 맞춘다
+    expect(decodeURIComponent(router.state.location.search)).toBe("?q=김하");
+  });
+});
+
 describe("고객 추가·고치기", () => {
   it("생년월일을 확인하고, 관리직은 바로 추가한다", async () => {
     const user = userEvent.setup();
@@ -197,6 +217,34 @@ describe("고객 추가·고치기", () => {
       ["01000000004", false],
       ["01000000004", true],
     ]);
+  });
+
+  it("저장하는 동안은 입력을 받지 않아, 늦게 온 중복 안내가 보이는 값과 어긋나지 않는다", async () => {
+    const user = userEvent.setup();
+    let answer = (_: { status: number; body: unknown }) => {};
+    let n = 0;
+    const { calls } = routes({
+      "POST /api/customers": () =>
+        ++n === 1
+          ? new Promise((res) => (answer = res))
+          : { status: 201, body: { customer: { id: 9 } } },
+    });
+    renderApp("/customers");
+    await screen.findByText("김하늘");
+    await user.click(screen.getByRole("button", { name: "고객 추가" }));
+    const dialog = await screen.findByRole("dialog", { name: "고객 추가" });
+    await user.type(within(dialog).getByLabelText("이름"), "김하늘");
+    await user.type(within(dialog).getByLabelText(/생년월일/), "1948-03-12");
+    await user.click(within(dialog).getByRole("button", { name: "추가" }));
+    await waitFor(() => expect(n).toBe(1));
+    // 답을 기다리는 동안 고친 것은 들어가지 않는다
+    await user.type(within(dialog).getByLabelText("전화번호"), "010-0000-0004");
+    expect(within(dialog).getByLabelText("전화번호")).toHaveValue("");
+    answer({ status: 409, body: { error: "DUPLICATE", message: "같은 고객이 있어요.", details: { customerIds: [7] } } });
+    await user.click(await within(dialog).findByRole("button", { name: "다른 분이라 그대로 저장" }));
+    await toastShown("고객을 추가했어요.");
+    const posts = calls.filter((c) => c.init?.method === "POST").map((c) => JSON.parse(String(c.init!.body)));
+    expect(posts.map((p) => p.customer.phonePrimary)).toEqual([null, null]);
   });
 
   it("사무직의 고치기는 승인 요청이 되고, 그사이 바뀌었으면 새로 불러오게 한다", async () => {

@@ -114,8 +114,8 @@ export function birthGenderFromRrn(raw: string): { birth: string; gender: "남" 
   return { birth: `${y}-${mm}-${dd}`, gender: d % 2 === 1 ? "남" : "여" };
 }
 
-/** 주민번호 전체(앞 6자리 + 뒤 7자리) 모양. 어느 칸에 있든 서버로 보내지 않는다. */
-const RRN_ANYWHERE = /(?<!\d)\d{6}[ \t]*-?[ \t]*\d{7}(?!\d)/g;
+/** 주민번호 전체(앞 6자리 + 뒤 7자리) 모양과, 엑셀이 숫자로 바꿔 앞의 0을 잃은 12자리. 어느 칸에 있든 서버로 보내지 않는다. */
+const RRN_ANYWHERE = /(?<!\d)(?:\d{6}[ \t]*-?[ \t]*\d{7}|\d{12})(?!\d)/g;
 /** 칸 전체가 주민번호(뒤는 일부만 있어도 됨)인지. 엑셀이 숫자로 바꿔 앞의 0을 잃은 12자리도 본다. */
 const RRN_CELL = /^\s*(?:\d{6}\s*-\s*\d{1,7}|\d{12,13})\s*$/;
 

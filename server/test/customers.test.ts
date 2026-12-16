@@ -161,6 +161,9 @@ describe("정리 함수", () => {
     assert.ok(!hasRrn("010-0000-0001"));
     assert.ok(!hasRrn("20000000000001"));
     assert.equal(stripRrn("480312-2000000"), "");
+    // 엑셀이 숫자로 바꿔 앞의 0을 잃은 2000년대생 번호(12자리)
+    assert.equal(stripRrn("메모 103124000000"), "메모");
+    assert.ok(!hasRrn("01000000001"));
   });
 
   it("성별과 이름", () => {
@@ -477,6 +480,19 @@ describe("엑셀 올리기", () => {
     assert.equal(r.body.error, "PREVIEW_STALE");
   });
 
+  it("미리 본 뒤 중단할 고객의 정보만 바뀌어도 다시 미리 보게 한다", async () => {
+    const id = await customer({ name: "이바다", birth: "1951-01-01" });
+    const rows = [row()];
+    const p = await as(manager).post("/api/customers/import/preview", { rows, mode: "all-support-stop-others" });
+    assert.deepEqual(p.body.stop, [{ id, name: "이바다", birth: "1951-01-01" }]);
+    // 같은 고객, 같은 수지만 다른 자리에서 생년월일을 바로잡았다
+    await pool.query("UPDATE customers SET birth = '1951-01-02', updated_at = clock_timestamp() WHERE id = $1", [id]);
+    const r = await as(manager).post("/api/customers/import", { rows, mode: "all-support-stop-others", expected: p.body.summary });
+    assert.equal(r.status, 409);
+    assert.equal(r.body.error, "PREVIEW_STALE");
+    assert.equal(await count("SELECT count(*) AS n FROM customers WHERE status = '중단'"), 0);
+  });
+
   it("미리 본 뒤 고칠 고객의 기존 값만 바뀌어도 다시 미리 보게 한다", async () => {
     const id = await customer({ name: "박구름", birth: "1950-07-01", phone_primary: "01000000001" });
     const rows = [row({ mobile: "010-0000-0009" })];
@@ -509,6 +525,21 @@ describe("엑셀 올리기", () => {
     assert.equal(p.body.rows[0].values.phoneSecondary, "01000000004");
   });
 
+  it("대표·보조 칸이 나뉜 명단에서 보조만 적으면 대표는 그대로 둔다", async () => {
+    const id = await customer({ name: "박구름", birth: "1950-07-01", phone_primary: "01000000001", phone_secondary: "01000000002" });
+    const rows = [row({ mobile: "", phone1: "", phone2: "010-0000-0003" }), row({ row: 3, name: "새사람", birth: "1960-06-06", mobile: "", phone2: "010-0000-0004" })];
+    const p = await as(manager).post("/api/customers/import/preview", { rows, mode: "file" });
+    assert.equal(p.body.rows[0].values.phonePrimary, undefined);
+    assert.equal(p.body.rows[0].values.phoneSecondary, "01000000003");
+    // 새 고객은 보조만 있으면 대표로 올린다
+    assert.equal(p.body.rows[1].values.phonePrimary, "01000000004");
+    assert.equal(p.body.rows[1].values.phoneSecondary, null);
+    const r = await as(manager).post("/api/customers/import", { rows, mode: "file", expected: p.body.summary });
+    assert.equal(r.status, 200);
+    const { rows: now } = await pool.query("SELECT phone_primary, phone_secondary FROM customers WHERE id = $1", [id]);
+    assert.deepEqual(now[0], { phone_primary: "01000000001", phone_secondary: "01000000003" });
+  });
+
   it("한 명 고치기와 엑셀 반영이 같은 고객에서 겹쳐도 서로 기다리다 멈추지 않는다", async () => {
     const id = await customer({ name: "박구름", birth: "1950-07-01", phone_primary: "01000000001" });
     const rows = [row({ mobile: "010-0000-0009" })];
@@ -533,7 +564,10 @@ describe("엑셀 올리기", () => {
   });
 
   it("파일에 섞인 주민번호는 저장 전에 지운다(승인 요청에도 남지 않는다)", async () => {
-    const rows = [row({ row: 2, birth: "500701-2000000", note: "참고 5007012000000" }), row({ row: 3, name: "이바다", birth: "1951-01-01" })];
+    const rows = [
+      row({ row: 2, birth: "500701-2000000", note: "참고 5007012000000" }),
+      row({ row: 3, name: "이바다", birth: "1951-01-01", address: "가나로 1 103124000000", note: "번호 103124000000" }),
+    ];
     const p = await as(staff).post("/api/customers/import/preview", { rows, mode: "file" });
     assert.equal(p.body.summary.error, 1);
     const r = await as(staff).post("/api/customers/import", { rows, mode: "file", expected: p.body.summary });
@@ -541,6 +575,7 @@ describe("엑셀 올리기", () => {
     const { rows: saved } = await pool.query<{ payload: unknown }>("SELECT payload FROM approvals");
     const text = JSON.stringify(saved[0]!.payload);
     assert.ok(!text.includes("2000000"), text);
+    assert.ok(!text.includes("103124000000"), text);
   });
 
   it("같은 이름·생년월일이 여럿이면 그 줄은 오류", async () => {
