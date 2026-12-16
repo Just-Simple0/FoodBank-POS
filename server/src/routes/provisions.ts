@@ -1,0 +1,386 @@
+import { Router } from "express";
+import { z } from "zod";
+import { audit } from "../access.js";
+import type { Client, Pool } from "../db.js";
+import { withTx } from "../db.js";
+import { HttpError } from "../errors.js";
+import { requireAccess, type AccessDeps } from "../gate.js";
+import { dayKey, kstDate, periodKey, quarterKey } from "../kst.js";
+import { categoryViolations, fromTenths, POINT_LIMIT, toTenths, type Violation } from "../points.js";
+import { lifeloveInQuarter, monthVisit } from "./customers.js";
+import { loadPolicies } from "./products.js";
+
+/** 교환할 수 있는 기간(제공한 때부터) */
+export const EXCHANGE_DAYS = 50;
+const LIMIT_TENTHS = POINT_LIMIT * 10;
+
+const quantity = z.number().int().min(1).max(999);
+const confirmSchema = z
+  .object({ categoryLimits: z.boolean().default(false), lifeloveRepeat: z.boolean().default(false) })
+  .default({});
+
+const createBody = z.object({
+  requestId: z.string().uuid(),
+  customerId: z.number().int().positive(),
+  items: z.array(z.object({ productId: z.number().int().positive(), quantity })).min(1).max(200),
+  lifelove: z.boolean().default(false),
+  confirm: confirmSchema,
+});
+
+const exchangeBody = z.object({
+  version: z.number().int().min(0),
+  items: z
+    .array(
+      z.union([
+        z.object({ productId: z.number().int().positive(), quantity }).strict(),
+        // 상품이 지워져 상품 id가 없는 원래 품목을 그대로 두고 싶을 때
+        z.object({ originalItemId: z.number().int().positive(), quantity }).strict(),
+      ]),
+    )
+    .min(1)
+    .max(200),
+  confirm: confirmSchema,
+});
+
+const idParam = z.object({ id: z.coerce.number().int().positive() });
+
+interface Line {
+  productId: number | null;
+  name: string;
+  category: string;
+  priceTenths: number;
+  quantity: number;
+}
+
+function lineView(l: Line) {
+  return { productId: l.productId, name: l.name, category: l.category, price: fromTenths(l.priceTenths), quantity: l.quantity };
+}
+
+const sumTenths = (lines: readonly Line[]) => lines.reduce((s, l) => s + l.priceTenths * l.quantity, 0);
+
+/** 같은 상품 줄은 하나로 합친다(수량 더하기). */
+function mergeByProduct<T extends { productId: number; quantity: number }>(items: readonly T[]): Map<number, number> {
+  const m = new Map<number, number>();
+  for (const it of items) m.set(it.productId, (m.get(it.productId) ?? 0) + it.quantity);
+  return m;
+}
+
+async function productLines(c: Client, qty: Map<number, number>): Promise<Line[]> {
+  if (qty.size === 0) return [];
+  const ids = [...qty.keys()];
+  const { rows } = await c.query<{ id: number; name: string; category: string; price: string }>(
+    "SELECT id, name, category, price FROM products WHERE id = ANY($1::bigint[])",
+    [ids],
+  );
+  const found = new Map(rows.map((r) => [r.id, r]));
+  const gone = ids.filter((id) => !found.has(id));
+  if (gone.length) throw new HttpError(409, "PRODUCT_GONE", "지워진 상품이 있어요. 목록에서 빼고 다시 해 주세요.", { productIds: gone });
+  return ids.map((id) => {
+    const p = found.get(id)!;
+    return { productId: id, name: p.name, category: p.category, priceTenths: toTenths(p.price), quantity: qty.get(id)! };
+  });
+}
+
+function checkLimit(totalTenths: number) {
+  if (totalTenths > LIMIT_TENTHS) {
+    throw new HttpError(409, "POINTS_OVER", `합계가 ${POINT_LIMIT}점을 넘어요.`, { total: fromTenths(totalTenths), limit: POINT_LIMIT });
+  }
+}
+
+/** 확인이 필요한 경고. 하나라도 확인 안 받았으면 모두 함께 돌려준다(화면에서 한 번에 묻게). */
+function requireConfirm(
+  warnings: { violations: Violation[]; lifeloveRepeat: string | null },
+  confirm: { categoryLimits: boolean; lifeloveRepeat: boolean },
+) {
+  const needCat = warnings.violations.length > 0 && !confirm.categoryLimits;
+  const needLife = warnings.lifeloveRepeat !== null && !confirm.lifeloveRepeat;
+  if (needCat || needLife) {
+    throw new HttpError(409, "CONFIRM_REQUIRED", "확인이 필요한 내용이 있어요.", {
+      violations: warnings.violations,
+      lifeloveRepeat: warnings.lifeloveRepeat ? { quarter: warnings.lifeloveRepeat } : null,
+    });
+  }
+}
+
+interface ProvisionRow {
+  id: number;
+  customer_id: number | null;
+  customer_name: string;
+  total: string;
+  provided_at: Date;
+  handled_by: string | null;
+  lifelove: boolean;
+  quarter_key: string | null;
+  updated_at: Date | null;
+  updated_by: string | null;
+  version: number;
+}
+const PROVISION_COLS = "id, customer_id, customer_name, total, provided_at, handled_by, lifelove, quarter_key, updated_at, updated_by, version";
+
+interface ItemRow {
+  id: number;
+  provision_id: number;
+  product_id: number | null;
+  name: string;
+  category: string;
+  price: string;
+  quantity: number;
+}
+
+async function loadItems(db: Pick<Pool, "query">, provisionIds: number[]): Promise<Map<number, ItemRow[]>> {
+  const m = new Map<number, ItemRow[]>();
+  if (!provisionIds.length) return m;
+  const { rows } = await db.query<ItemRow>(
+    "SELECT id, provision_id, product_id, name, category, price, quantity FROM provision_items WHERE provision_id = ANY($1::bigint[]) ORDER BY id",
+    [provisionIds],
+  );
+  for (const r of rows) {
+    const list = m.get(r.provision_id) ?? [];
+    list.push(r);
+    m.set(r.provision_id, list);
+  }
+  return m;
+}
+
+function provisionView(p: ProvisionRow, items: ItemRow[], exchanges = 0) {
+  return {
+    id: p.id,
+    customerId: p.customer_id,
+    customerName: p.customer_name,
+    total: Number(p.total),
+    providedAt: p.provided_at.toISOString(),
+    handledBy: p.handled_by,
+    lifelove: p.lifelove,
+    quarter: p.quarter_key,
+    updatedAt: p.updated_at?.toISOString() ?? null,
+    version: p.version,
+    exchanges,
+    items: items.map((i) => ({
+      id: i.id,
+      productId: i.product_id,
+      name: i.name,
+      category: i.category,
+      price: Number(i.price),
+      quantity: i.quantity,
+    })),
+  };
+}
+
+async function insertItems(c: Client, provisionId: number, lines: readonly Line[]) {
+  await c.query(
+    `INSERT INTO provision_items(provision_id, product_id, name, category, price, quantity)
+     SELECT $1, * FROM unnest($2::bigint[], $3::text[], $4::text[], $5::numeric[], $6::int[])`,
+    [
+      provisionId,
+      lines.map((l) => l.productId),
+      lines.map((l) => l.name),
+      lines.map((l) => l.category),
+      lines.map((l) => fromTenths(l.priceTenths)),
+      lines.map((l) => l.quantity),
+    ],
+  );
+}
+
+export function provisionsRouter(pool: Pool, deps: AccessDeps, now: () => Date): Router {
+  const r = Router();
+  r.use(requireAccess(deps));
+
+  r.post("/", async (req, res) => {
+    const body = createBody.parse(req.body);
+    const me = req.access!;
+    const result = await withTx(pool, async (c) => {
+      // 같은 고객을 두 자리에서 동시에 제공하지 않게 고객 줄을 잠근다(월 1회 검사가 겹치지 않게).
+      const cust = await c.query<{ id: number; name: string; birth: string | null; status: string }>(
+        "SELECT id, name, birth, status FROM customers WHERE id = $1 FOR UPDATE",
+        [body.customerId],
+      );
+      const customer = cust.rows[0];
+      if (!customer) throw new HttpError(404, "CUSTOMER_NOT_FOUND", "고객을 찾지 못했어요.");
+
+      // 같은 요청이 다시 온 것(두 번 누름, 응답을 못 받아 다시 보냄)이면 처음 기록을 돌려준다.
+      const dup = await c.query<ProvisionRow>(`SELECT ${PROVISION_COLS} FROM provisions WHERE request_id = $1`, [body.requestId]);
+      if (dup.rows[0]) {
+        if (dup.rows[0].customer_id !== body.customerId) throw new HttpError(409, "REQUEST_REUSED", "요청 번호가 겹쳤어요. 다시 시도해 주세요.");
+        const items = await loadItems(c, [dup.rows[0].id]);
+        return { status: 200, provision: provisionView(dup.rows[0], items.get(dup.rows[0].id) ?? []) };
+      }
+
+      if (customer.status !== "지원") throw new HttpError(409, "CUSTOMER_NOT_SUPPORTED", `지원 중인 고객이 아니에요(${customer.status}).`);
+
+      const at = now();
+      const kd = kstDate(at);
+      const visited = await monthVisit(c, customer.id, at);
+      if (visited) throw new HttpError(409, "MONTHLY_LIMIT", "이번 달에 이미 받아 간 고객이에요.", { visitDate: visited });
+
+      const lines = await productLines(c, mergeByProduct(body.items));
+      const total = sumTenths(lines);
+      checkLimit(total);
+
+      const quarter = quarterKey(kd);
+      const violations = categoryViolations(lines, await loadPolicies(c));
+      const lifeloveRepeat = body.lifelove && (await lifeloveInQuarter(c, customer.id, quarter)) ? quarter : null;
+      requireConfirm({ violations, lifeloveRepeat }, body.confirm);
+
+      const ins = await c.query<ProvisionRow>(
+        `INSERT INTO provisions(customer_id, customer_name, customer_birth, total, provided_at, handled_by, handled_by_user_id, lifelove, quarter_key, request_id)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10) RETURNING ${PROVISION_COLS}`,
+        [customer.id, customer.name, customer.birth, fromTenths(total), at, me.user.tailscale_login, me.user.id, body.lifelove, quarter, body.requestId],
+      );
+      const p = ins.rows[0]!;
+      await insertItems(c, p.id, lines);
+      await c.query(
+        `INSERT INTO visits(customer_id, visit_date, period_key, created_at, created_by, source)
+         VALUES ($1, $2, $3, $4, $5, 'app')
+         ON CONFLICT (customer_id, visit_date) WHERE customer_id IS NOT NULL DO NOTHING`,
+        [customer.id, dayKey(kd), periodKey(kd), at, me.user.tailscale_login],
+      );
+      // 감사 기록에는 id와 점수만 남긴다(이름 등 개인정보 없음).
+      await audit(c, "provision_created", me.user.tailscale_login, {
+        provision_id: p.id,
+        customer_id: customer.id,
+        total: fromTenths(total),
+        lines: lines.length,
+        lifelove: body.lifelove,
+        confirmed: violations.length > 0 || lifeloveRepeat !== null ? { violations: violations.length, lifelove_repeat: lifeloveRepeat !== null } : undefined,
+      });
+      const items = await loadItems(c, [p.id]);
+      return { status: 201, provision: provisionView(p, items.get(p.id) ?? []) };
+    });
+    res.status(result.status).json({ provision: result.provision });
+  });
+
+  // 교환할 수 있는(최근 50일) 이 고객의 제공 목록. 최근 것부터.
+  r.get("/exchangeable", async (req, res) => {
+    const { customerId } = z.object({ customerId: z.coerce.number().int().positive() }).parse(req.query);
+    const { rows } = await pool.query<ProvisionRow & { exchanges: number }>(
+      `SELECT ${PROVISION_COLS},
+              (SELECT count(*) FROM provision_exchanges e WHERE e.provision_id = p.id) AS exchanges
+         FROM provisions p
+        WHERE customer_id = $1 AND provided_at >= $2::timestamptz - make_interval(days => $3)
+        ORDER BY provided_at DESC
+        LIMIT 20`,
+      [customerId, now(), EXCHANGE_DAYS],
+    );
+    const items = await loadItems(pool, rows.map((p) => p.id));
+    res.json({ provisions: rows.map((p) => provisionView(p, items.get(p.id) ?? [], p.exchanges)), days: EXCHANGE_DAYS });
+  });
+
+  r.post("/:id/exchange", async (req, res) => {
+    const { id } = idParam.parse(req.params);
+    const body = exchangeBody.parse(req.body);
+    const me = req.access!;
+    const out = await withTx(pool, async (c) => {
+      const { rows } = await c.query<ProvisionRow>(`SELECT ${PROVISION_COLS} FROM provisions WHERE id = $1 FOR UPDATE`, [id]);
+      const p = rows[0];
+      if (!p) throw new HttpError(404, "PROVISION_NOT_FOUND", "제공 기록을 찾지 못했어요.");
+      const at = now();
+      if (at.getTime() - p.provided_at.getTime() > EXCHANGE_DAYS * 24 * 60 * 60 * 1000) {
+        throw new HttpError(409, "EXCHANGE_WINDOW", `제공한 지 ${EXCHANGE_DAYS}일이 지나 교환할 수 없어요.`);
+      }
+      if (p.version !== body.version) {
+        throw new HttpError(409, "STALE", "그사이 다른 자리에서 이 제공을 바꿨어요. 목록을 새로 불러와 주세요.");
+      }
+      const original = (await loadItems(c, [id])).get(id) ?? [];
+      const fromLines: Line[] = original.map((i) => ({
+        productId: i.product_id,
+        name: i.name,
+        category: i.category,
+        priceTenths: toTenths(i.price),
+        quantity: i.quantity,
+      }));
+
+      // 원래 품목에 있던 상품은 그때의 이름·분류·단가를 그대로 쓰고, 새로 넣은 상품은 지금 정보를 쓴다.
+      const byOriginalProduct = new Map<number, ItemRow>();
+      for (const i of original) if (i.product_id !== null && !byOriginalProduct.has(i.product_id)) byOriginalProduct.set(i.product_id, i);
+      const byOriginalId = new Map(original.map((i) => [i.id, i]));
+
+      const keep = new Map<number, number>(); // originalItemId → 수량
+      const prodQty = new Map<number, number>(); // productId → 수량
+      for (const it of body.items) {
+        if ("originalItemId" in it) {
+          const o = byOriginalId.get(it.originalItemId);
+          if (!o) throw new HttpError(400, "BAD_ITEM", "이 제공에 없는 품목이에요.");
+          if (o.product_id !== null) prodQty.set(o.product_id, (prodQty.get(o.product_id) ?? 0) + it.quantity);
+          else keep.set(o.id, (keep.get(o.id) ?? 0) + it.quantity);
+        } else {
+          prodQty.set(it.productId, (prodQty.get(it.productId) ?? 0) + it.quantity);
+        }
+      }
+      const newProducts = new Map([...prodQty].filter(([pid]) => !byOriginalProduct.has(pid)));
+      const fresh = await productLines(c, newProducts);
+      const freshById = new Map(fresh.map((l) => [l.productId!, l]));
+      const toLines: Line[] = [];
+      for (const [pid, q] of prodQty) {
+        const o = byOriginalProduct.get(pid);
+        toLines.push(
+          o ? { productId: pid, name: o.name, category: o.category, priceTenths: toTenths(o.price), quantity: q } : freshById.get(pid)!,
+        );
+      }
+      for (const [oid, q] of keep) {
+        const o = byOriginalId.get(oid)!;
+        toLines.push({ productId: null, name: o.name, category: o.category, priceTenths: toTenths(o.price), quantity: q });
+      }
+
+      const fromTotal = toTenths(p.total);
+      const toTotal = sumTenths(toLines);
+      if (sameLines(fromLines, toLines)) throw new HttpError(409, "NO_CHANGE", "바뀐 품목이 없어요.");
+      if (toTotal < fromTotal) {
+        throw new HttpError(409, "BELOW_ORIGINAL", "교환 후 합계가 원래 합계보다 적을 수 없어요.", {
+          original: fromTenths(fromTotal),
+          total: fromTenths(toTotal),
+        });
+      }
+      checkLimit(toTotal);
+      requireConfirm({ violations: categoryViolations(toLines, await loadPolicies(c)), lifeloveRepeat: null }, body.confirm);
+
+      await c.query("DELETE FROM provision_items WHERE provision_id = $1", [id]);
+      await insertItems(c, id, toLines);
+      const upd = await c.query<ProvisionRow>(
+        `UPDATE provisions SET total = $2, updated_at = $3, updated_by = $4, version = version + 1 WHERE id = $1 RETURNING ${PROVISION_COLS}`,
+        [id, fromTenths(toTotal), at, me.user.tailscale_login],
+      );
+      await c.query(
+        `INSERT INTO provision_exchanges(provision_id, at, by, by_user_id, from_items, to_items, from_total, to_total)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`,
+        [
+          id,
+          at,
+          me.user.tailscale_login,
+          me.user.id,
+          JSON.stringify(fromLines.map(lineView)),
+          JSON.stringify(toLines.map(lineView)),
+          fromTenths(fromTotal),
+          fromTenths(toTotal),
+        ],
+      );
+      await audit(c, "provision_exchanged", me.user.tailscale_login, {
+        provision_id: id,
+        from_total: fromTenths(fromTotal),
+        to_total: fromTenths(toTotal),
+      });
+      const exch = await c.query<{ n: number }>("SELECT count(*) AS n FROM provision_exchanges WHERE provision_id = $1", [id]);
+      const items = await loadItems(c, [id]);
+      return provisionView(upd.rows[0]!, items.get(id) ?? [], exch.rows[0]!.n);
+    });
+    res.json({ provision: out });
+  });
+
+  return r;
+}
+
+function lineKey(l: Line) {
+  return `${l.productId ?? `x:${l.name}:${l.category}`}:${l.priceTenths}`;
+}
+
+function sameLines(a: readonly Line[], b: readonly Line[]): boolean {
+  const qty = (ls: readonly Line[]) => {
+    const m = new Map<string, number>();
+    for (const l of ls) m.set(lineKey(l), (m.get(lineKey(l)) ?? 0) + l.quantity);
+    return m;
+  };
+  const ma = qty(a);
+  const mb = qty(b);
+  if (ma.size !== mb.size) return false;
+  for (const [k, v] of ma) if (mb.get(k) !== v) return false;
+  return true;
+}

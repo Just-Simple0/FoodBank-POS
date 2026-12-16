@@ -10,7 +10,10 @@ import { identityMiddleware } from "./identity.js";
 import { isAllowedHost } from "./net.js";
 import type { AccessDeps } from "./gate.js";
 import { adminRouter } from "./routes/admin.js";
+import { customersRouter } from "./routes/customers.js";
 import { meRouter } from "./routes/me.js";
+import { categoryPoliciesRouter, productsRouter } from "./routes/products.js";
+import { provisionsRouter } from "./routes/provisions.js";
 import { WhoIsUnavailableError, type WhoIs } from "./tailscale/whois.js";
 
 export interface AppOptions {
@@ -26,6 +29,8 @@ export interface AppOptions {
   remoteAddressOf?: (req: Request) => string | undefined;
   /** 서버 오류를 남길 곳. 개인정보가 담길 수 있는 요청 본문은 남기지 않는다. */
   logError?: (err: unknown) => void;
+  /** 테스트용 현재 시각. 기본은 실제 시각. */
+  now?: () => Date;
 }
 
 export function createApp(opts: AppOptions) {
@@ -90,6 +95,11 @@ export function createApp(opts: AppOptions) {
 
   app.use("/api/me", meRouter(opts.pool, deps));
   app.use("/api/admin", adminRouter(opts.pool, deps));
+  const now = opts.now ?? (() => new Date());
+  app.use("/api/customers", customersRouter(opts.pool, deps, now));
+  app.use("/api/products", productsRouter(opts.pool, deps));
+  app.use("/api/category-policies", categoryPoliciesRouter(opts.pool, deps));
+  app.use("/api/provisions", provisionsRouter(opts.pool, deps, now));
 
   app.use("/api", (_req, _res, next) => next(new HttpError(404, "NOT_FOUND", "없는 주소예요.")));
 
@@ -126,7 +136,7 @@ export function createApp(opts: AppOptions) {
 
   const onError: ErrorRequestHandler = (err, _req, res, _next) => {
     if (err instanceof HttpError) {
-      res.status(err.status).json({ error: err.code, message: err.message });
+      res.status(err.status).json({ error: err.code, message: err.message, ...(err.details ? { details: err.details } : {}) });
       return;
     }
     if (err instanceof ZodError) {
