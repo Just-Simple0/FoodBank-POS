@@ -344,6 +344,20 @@ describe("분류 정책", () => {
     expect(screen.queryByText(/고친 분류/)).not.toBeInTheDocument();
   });
 
+  it("고치던 정책을 뺐다가 되돌리면 고치던 내용이 그대로 남는다", async () => {
+    const user = userEvent.setup();
+    routes({ "GET /api/category-policies/board": () => ({ body: board() }) });
+    renderApp("/products?tab=policies");
+    const table = await screen.findByRole("table", { name: "분류 정책" });
+    const limit = within(table).getByLabelText("옛분류 한 번에 줄 수 있는 개수");
+    await user.clear(limit);
+    await user.type(limit, "5");
+    await user.click(within(table).getByRole("button", { name: "옛분류 정책 빼기" }));
+    await user.click(within(table).getByRole("button", { name: "되돌리기" }));
+    expect(within(table).getByLabelText("옛분류 한 번에 줄 수 있는 개수")).toHaveValue("5");
+    expect(screen.getByText(/고친 분류/)).toHaveTextContent("고친 분류 1개");
+  });
+
   it("저장하지 않고 상품 탭으로 가려 하면 묻고, 그사이 바뀌었으면 새로 불러오게 한다", async () => {
     const user = userEvent.setup();
     routes({

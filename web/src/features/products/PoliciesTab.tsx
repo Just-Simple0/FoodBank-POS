@@ -96,12 +96,27 @@ export function PoliciesTab() {
     setProblem((p) => (p?.kind === "error" ? null : p));
   }
 
+  // 빼기 전에 고치던 내용. 되돌리면 이 내용으로 돌아간다.
+  const beforeRemove = useRef(new Map<string, Row>());
+
   function remove(category: string, removed: boolean) {
     if (pending) return;
     setEditVersion((v) => v ?? board.data?.version ?? null);
+    const cur = edits.get(category);
+    const c = categories.find((x) => x.category === category);
+    let back: Row | undefined;
+    if (removed) {
+      if (cur && cur !== "removed") beforeRemove.current.set(category, cur);
+      else beforeRemove.current.delete(category);
+    } else {
+      back = beforeRemove.current.get(category);
+      beforeRemove.current.delete(category);
+      if (back && c && sameRow(back, baseRow(c))) back = undefined;
+    }
     setEdits((m) => {
       const next = new Map(m);
       if (removed) next.set(category, "removed");
+      else if (back) next.set(category, back);
       else next.delete(category);
       return next;
     });

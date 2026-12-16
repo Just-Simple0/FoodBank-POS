@@ -28,6 +28,12 @@ describe("상품 엑셀 칸 맞추기", () => {
     ]);
   });
 
+  it("\"상품\"만 적힌 제목 줄은 머리줄로 고르지 않고 아래 머리줄을 쓴다", () => {
+    const { rows, columns } = rowsFromSheet(sheet(["상품명", "점수"], [["두부", "1.5"]], "상품"));
+    expect(columns.headerRow).toBe(3);
+    expect(rows).toEqual([{ row: 4, name: "두부", category: null, price: "1.5", barcode: "", broken: [] }]);
+  });
+
   it("분류 칸이 없으면 category는 null(있던 분류를 둔다)", () => {
     const { rows } = rowsFromSheet(sheet(["상품명", "점수"], [["라면", "1"]]));
     expect(rows[0]!.category).toBeNull();

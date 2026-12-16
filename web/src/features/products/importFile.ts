@@ -25,8 +25,12 @@ export interface ColumnMap {
   fields: Partial<Record<Field, number>>;
 }
 
-/** 위에서 20줄 안에서 상품 이름 칸이 있는 줄을 머리줄로 본다(위에 제목 줄이 있어도 된다). */
+/**
+ * 위에서 20줄 안에서 상품 이름 칸과 점수·바코드 칸이 함께 있는 줄을 머리줄로 본다(위에 제목 줄이 있어도 된다).
+ * "상품"만 적힌 제목 줄을 머리줄로 잘못 고르지 않게, 이름 칸만 있는 줄은 다른 줄이 없을 때만 쓴다.
+ */
 export function findColumns(rows: SheetRow[]): ColumnMap | null {
+  let nameOnly: ColumnMap | null = null;
   for (const r of rows.slice(0, 20)) {
     const heads = r.cells.map(normHeader);
     if (!heads.some((h) => ALIASES.name.includes(h))) continue;
@@ -42,9 +46,13 @@ export function findColumns(rows: SheetRow[]): ColumnMap | null {
         }
       }
     }
+    if (fields.price === undefined && fields.barcode === undefined) {
+      nameOnly ??= { headerRow: r.row, fields };
+      continue;
+    }
     return { headerRow: r.row, fields };
   }
-  return null;
+  return nameOnly;
 }
 
 export interface ParsedProducts {
