@@ -35,7 +35,7 @@ export function sealPrivateFile(file: string) {
   }
 }
 
-// 권한(DACL)만 읽고 쓴다. 소유자까지 다시 쓰면 관리자 계정에서 실패할 수 있어 Set-Acl은 쓰지 않는다.
+// 권한(DACL)만 읽고 쓴다. 소유자까지 다시 쓰면 관리자 계정에서 실패할 수 있고, 환경에 따라 모듈을 못 읽을 수 있어 Get-Acl·Set-Acl은 쓰지 않는다.
 const PS_COMMON = `
 $ErrorActionPreference = 'Stop'
 $p = $env:POS_TARGET
@@ -59,7 +59,7 @@ const OWNER_ONLY_DIR = `${PS_COMMON}
 $acl = Read-Acl
 $acl.SetAccessRuleProtection($true, $false)
 foreach ($r in @($acl.GetAccessRules($true, $false, [System.Security.Principal.SecurityIdentifier]))) { [void]$acl.RemoveAccessRuleSpecific($r) }
-$acl.AddAccessRule((New-Object System.Security.AccessControl.FileSystemAccessRule($me, 'FullControl', 'ContainerInherit,ObjectInherit', 'None', 'Allow')))
+$acl.AddAccessRule([System.Security.AccessControl.FileSystemAccessRule]::new($me, 'FullControl', 'ContainerInherit,ObjectInherit', 'None', 'Allow'))
 Write-Acl $acl
 ${PS_CHECK}`;
 
@@ -74,7 +74,8 @@ function powershell(script: string, target: string) {
     stdio: ["ignore", "ignore", "pipe"],
     encoding: "utf8",
     windowsHide: true,
-    env: { ...process.env, POS_TARGET: target },
+    // PowerShell 7 쪽 모듈 경로가 섞이면 Windows PowerShell이 모듈을 못 읽으므로 기본값으로 둔다(.NET만 쓰지만 만일을 위해).
+    env: { ...process.env, PSModulePath: undefined, POS_TARGET: target },
   });
 }
 

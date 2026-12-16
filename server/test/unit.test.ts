@@ -229,9 +229,10 @@ describe("백업을 푼 파일", () => {
             "-NoProfile",
             "-NonInteractive",
             "-Command",
-            "(Get-Acl -LiteralPath $env:F).Access | ForEach-Object { $_.IdentityReference.Translate([System.Security.Principal.SecurityIdentifier]).Value + '|' + $_.IsInherited }",
+            "$p = $env:F; $s = if ([System.IO.Directory]::Exists($p)) { [System.IO.Directory]::GetAccessControl($p) } else { [System.IO.File]::GetAccessControl($p) }; " +
+              "$s.GetAccessRules($true, $true, [System.Security.Principal.SecurityIdentifier]) | ForEach-Object { $_.IdentityReference.Value + '|' + $_.IsInherited }",
           ],
-          { encoding: "utf8", env: { ...process.env, F: f } },
+          { encoding: "utf8", env: { ...process.env, PSModulePath: undefined, F: f } },
         )
           .trim()
           .split(/\r?\n/);
