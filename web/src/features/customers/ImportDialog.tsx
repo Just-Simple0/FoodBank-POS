@@ -55,7 +55,11 @@ export function ImportDialog({ open, onOpenChange, manager }: { open: boolean; o
   const fileRef = useRef<HTMLInputElement>(null);
   const fileId = useId();
 
+  // 파일을 읽는 중에 창을 닫거나 다른 파일을 고르면, 늦게 끝난 앞의 읽기 결과는 버린다.
+  const readSeq = useRef(0);
+
   function reset() {
+    readSeq.current++;
     setStep({ kind: "pick" });
     setError(null);
     setBusy(null);
@@ -63,24 +67,35 @@ export function ImportDialog({ open, onOpenChange, manager }: { open: boolean; o
   }
 
   async function onFile(file: File) {
+    const seq = ++readSeq.current;
+    const current = () => seq === readSeq.current;
     setError(null);
     setBusy("read");
     try {
       const { parseCustomerFile } = await loadImportFile();
       const parsed = await parseCustomerFile(file);
+      if (!current()) return;
       if (parsed.rows.length === 0) {
         setError("이름이 적힌 줄이 없어요.");
         if (fileRef.current) fileRef.current.value = "";
         return;
       }
       const preview = await previewImport(parsed.rows, mode);
+      if (!current()) return;
       setStep({ kind: "preview", file: file.name, parsed, preview, mode });
     } catch (err) {
+      if (!current()) return;
       setError(isXlsxError(err) || err instanceof ApiError ? err.message : "파일을 읽지 못했어요. 엑셀에서 다시 저장해 보세요.");
       if (fileRef.current) fileRef.current.value = "";
     } finally {
-      setBusy(null);
+      if (current()) setBusy(null);
     }
+  }
+
+  function close() {
+    if (busy === "commit") return;
+    onOpenChange(false);
+    reset();
   }
 
   async function commit() {
@@ -121,15 +136,14 @@ export function ImportDialog({ open, onOpenChange, manager }: { open: boolean; o
     <Modal
       open={open}
       onOpenChange={(o) => {
-        if (busy === "commit") return;
-        onOpenChange(o);
-        if (!o) reset();
+        if (o) onOpenChange(true);
+        else close();
       }}
       title="엑셀로 고객 올리기"
       className="w-[min(96vw,60rem)]"
       footer={
         step.kind === "pick" ? (
-          <Button onClick={() => onOpenChange(false)}>닫기</Button>
+          <Button onClick={close}>닫기</Button>
         ) : (
           <>
             <Button onClick={reset} aria-disabled={busy === "commit" || undefined}>

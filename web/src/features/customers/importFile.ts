@@ -82,6 +82,21 @@ export function birthGenderFromRrn(raw: string): { birth: string; gender: "남" 
   return { birth: `${y}-${mm}-${dd}`, gender: d % 2 === 1 ? "남" : "여" };
 }
 
+/** 주민번호 전체(앞 6자리 + 뒤 7자리) 모양. 어느 칸에 있든 서버로 보내지 않는다. */
+const RRN_ANYWHERE = /(?<!\d)\d{6}[ \t]*-?[ \t]*\d{7}(?!\d)/g;
+/** 칸 전체가 주민번호(뒤는 일부만 있어도 됨)인지. 엑셀이 숫자로 바꿔 앞의 0을 잃은 12자리도 본다. */
+const RRN_CELL = /^\s*(?:\d{6}\s*-\s*\d{1,7}|\d{12,13})\s*$/;
+
+function withoutRrn(s: string): string {
+  return s.replace(RRN_ANYWHERE, "").trim();
+}
+
+/** 2000년대생의 주민번호가 숫자 칸에 들어가 앞의 0을 잃었으면(12자리) 되살린다. */
+function rrnCell(v: string): string {
+  const t = v.trim();
+  return /^\d{12}$/.test(t) ? `0${t}` : t;
+}
+
 /** 엑셀이 숫자로 바꿔 앞의 0을 잃은 전화번호(1000000001)를 되살린다. */
 function phoneCell(v: string): string {
   return /^[1-9]\d{8,9}$/.test(v) ? `0${v}` : v;
@@ -98,14 +113,21 @@ export function rowsFromSheet(sheet: SheetRow[]): ParsedFile {
   const columns = findColumns(sheet);
   if (!columns) throw new XlsxError("이름 칸(성명·이름)을 찾지 못했어요. 양식을 내려받아 칸 이름을 맞춰 주세요.");
   const { fields } = columns;
-  const at = (r: SheetRow, i: number | undefined) => (i === undefined ? "" : (r.cells[i] ?? ""));
+  // 주민번호는 어느 칸에 있든 지우고 보낸다(이름표가 '생년월일'이어도 주민번호를 적는 명단이 많다).
+  const raw = (r: SheetRow, i: number | undefined) => (i === undefined ? "" : (r.cells[i] ?? ""));
+  const at = (r: SheetRow, i: number | undefined) => withoutRrn(raw(r, i));
   let fromRrn = 0;
   const rows: ImportRow[] = [];
   for (const r of sheet) {
     if (r.row <= columns.headerRow) continue;
-    let birth = at(r, fields.birth);
+    let birth = raw(r, fields.birth);
     let gender = at(r, fields.gender);
-    const rrn = at(r, fields.rrn);
+    let rrn = rrnCell(raw(r, fields.rrn));
+    if (RRN_CELL.test(birth)) {
+      // 생년월일 칸에 주민번호가 있으면 그것으로 생년월일·성별을 채운다.
+      if (!rrn) rrn = rrnCell(birth);
+      birth = "";
+    } else birth = withoutRrn(birth);
     if ((!birth || !gender) && rrn) {
       const d = birthGenderFromRrn(rrn);
       if (d) {
@@ -122,8 +144,14 @@ export function rowsFromSheet(sheet: SheetRow[]): ParsedFile {
       status: at(r, fields.status),
       region1: at(r, fields.region1),
       address: at(r, fields.address),
-      mobile: columns.mobile.map((i) => phoneCell(at(r, i))).filter(Boolean).join(" "),
-      tel: columns.tel.map((i) => phoneCell(at(r, i))).filter(Boolean).join(" "),
+      mobile: columns.mobile
+        .map((i) => phoneCell(at(r, i)))
+        .filter(Boolean)
+        .join(" "),
+      tel: columns.tel
+        .map((i) => phoneCell(at(r, i)))
+        .filter(Boolean)
+        .join(" "),
       userType: at(r, fields.userType),
       category: at(r, fields.category),
       note: at(r, fields.note),

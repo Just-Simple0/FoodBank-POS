@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { z } from "zod";
 import {
   COLUMN,
@@ -6,6 +7,8 @@ import {
   MANAGER_ONLY_FIELDS,
   NAME_NORM_SQL,
   normalizeName,
+  stripRrn,
+  tidyName,
   parseBirth,
   parseGender,
   parseStatus,
@@ -33,6 +36,8 @@ const cell = z
   .string()
   .max(1000)
   .refine((s) => !s.includes("\0"), "쓸 수 없는 글자가 있어요.")
+  // 화면이 걸러 내지 못한 주민번호가 섞여 와도 저장(승인 요청 포함)하기 전에 지운다.
+  .transform(stripRrn)
   .default("");
 
 /** 화면이 엑셀에서 읽어 보내는 한 줄. 모두 글자 그대로(정리는 서버가 한다). 주민번호는 보내지 않는다. */
@@ -67,6 +72,8 @@ export const summarySchema = z.object({
   same: z.number().int(),
   error: z.number().int(),
   stop: z.number().int(),
+  /** 무엇을 누구에게 할지 전체를 줄인 값. 수가 같아도 대상이 바뀌면 다시 미리 보게 한다. */
+  digest: z.string().max(100),
 });
 export type ImportSummary = z.infer<typeof summarySchema>;
 
@@ -83,7 +90,7 @@ interface Normalized {
 
 /** 이름 앞의 목록 번호("7. 홍길동")를 뗀다. */
 export function cleanName(s: string): string {
-  return s.trim().replace(/^\d+\s*[.)\-]\s*/, "").trim();
+  return tidyName(tidyName(s).replace(/^\d+ ?[.)\-] ?/, ""));
 }
 
 export function normalizeRow(raw: ImportRow, today: string, staff = false): Normalized {
@@ -255,10 +262,13 @@ export async function planImport(
   }
 
   const count = (a: RowAction) => planned.filter((p) => p.action === a).length;
+  const digest = createHash("sha256")
+    .update(JSON.stringify([planned.map((p) => [p.row, p.action, p.customerId ?? null, p.values]), stop.map((s) => s.id)]))
+    .digest("base64url");
   return {
     rows: planned,
     stop,
-    summary: { total: planned.length, new: count("new"), update: count("update"), same: count("same"), error: count("error"), stop: stop.length },
+    summary: { total: planned.length, new: count("new"), update: count("update"), same: count("same"), error: count("error"), stop: stop.length, digest },
   };
 }
 

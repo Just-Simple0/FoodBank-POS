@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { after, before, beforeEach, describe, it } from "node:test";
 import request from "supertest";
 import { createApp } from "../src/app.js";
-import { extractPhones, parseBirth, parseGender, pickPhones } from "../src/customer-data.js";
+import { extractPhones, hasRrn, NAME_NORM_SQL, normalizeName, parseBirth, parseGender, pickPhones, stripRrn } from "../src/customer-data.js";
 import { cleanName, MAX_IMPORT_ROWS, type ImportRow } from "../src/customer-import.js";
 import type { Pool } from "../src/db.js";
 import { createTestDb } from "./helpers/db.js";
@@ -81,6 +81,13 @@ async function count(sql: string, params: unknown[] = []): Promise<number> {
   return Number(rows[0]!.n);
 }
 
+/** 요약에서 대상 전체를 줄인 값(digest)을 뺀 수만. */
+function counts(summary: Record<string, unknown>) {
+  const { digest, ...rest } = summary;
+  assert.equal(typeof digest, "string");
+  return rest;
+}
+
 const form = (over: Record<string, unknown> = {}) => ({
   name: "박구름",
   birth: "1950-07-01",
@@ -128,10 +135,29 @@ describe("정리 함수", () => {
 
   it("전화번호: 여러 개, 섞인 구분자, 주민번호 조각은 버린다", () => {
     assert.deepEqual(extractPhones("010-0000-0001 / (02)000-0003, 01000000004"), ["01000000001", "020000003", "01000000004"]);
-    assert.deepEqual(extractPhones("050312-3123456"), []);
+    assert.deepEqual(extractPhones("050312-3000000"), []);
     assert.deepEqual(extractPhones("없음"), []);
     const p = pickPhones("02-000-0003", "010-0000-0001 010-0000-0005 010-0000-0006");
     assert.deepEqual(p, { primary: "01000000001", secondary: "01000000005", dropped: 2 });
+  });
+
+  it("이름 비교: JS와 SQL이 같은 공백류(전각·줄바꿈 없는 공백)를 지운다", async () => {
+    const raw = "김\u00a0하\u3000늘-\t A";
+    const { rows } = await pool.query<{ n: string }>(`SELECT ${NAME_NORM_SQL.replace("(name)", "($1::text)")} AS n`, [raw]);
+    assert.equal(rows[0]!.n, normalizeName(raw));
+    assert.equal(normalizeName(raw), "김하늘a");
+    // 색인도 같은 식이어야 쓰인다
+    const idx = await pool.query<{ def: string }>("SELECT indexdef AS def FROM pg_indexes WHERE indexname = 'customers_name_norm_birth'");
+    assert.ok(idx.rows[0]!.def.includes("\\u3000\\ufeff-]"));
+  });
+
+  it("주민번호 모양을 알아보고 지운다", () => {
+    assert.ok(hasRrn("480312-2000000"));
+    assert.ok(hasRrn("메모 4803122000000 끝"));
+    assert.ok(hasRrn("480312 - 2000000"));
+    assert.ok(!hasRrn("010-0000-0001"));
+    assert.ok(!hasRrn("20000000000001"));
+    assert.equal(stripRrn("480312-2000000"), "");
   });
 
   it("성별과 이름", () => {
@@ -141,6 +167,7 @@ describe("정리 함수", () => {
     assert.equal(parseGender("?"), undefined);
     assert.equal(cleanName(" 7. 김하늘 "), "김하늘");
     assert.equal(cleanName("12-이바다"), "이바다");
+    assert.equal(cleanName("\u3000김\u00a0하늘 "), "김 하늘");
   });
 });
 
@@ -281,6 +308,28 @@ describe("고객 추가·수정·삭제", () => {
     assert.equal(await count("SELECT count(*) AS n FROM customers"), 2);
   });
 
+  it("사무직이 '그대로 요청'해도 승인 때는 지원이 아닌 고객과 다시 비교한다", async () => {
+    await customer({ name: "박구름", birth: "1950-07-01", status: "지원" });
+    await customer({ name: "박 구름", birth: "1950-07-01", status: "제외" });
+    const r = await as(staff).post("/api/customers", { customer: form(), allowDuplicate: true });
+    assert.equal(r.status, 202);
+    const dup = await as(manager).post(`/api/admin/approvals/${r.body.approval.id}/approve`);
+    assert.equal(dup.status, 409);
+    assert.equal(dup.body.error, "DUPLICATE");
+    assert.equal(dup.body.details.customerIds.length, 2);
+  });
+
+  it("이름의 이상한 공백은 보통 공백으로 저장하고, 주민번호는 받지 않는다", async () => {
+    const r = await as(manager).post("/api/customers", { customer: form({ name: "\u3000박\u00a0구름" }) });
+    assert.equal(r.status, 201);
+    const { rows } = await pool.query<{ name: string }>("SELECT name FROM customers WHERE id = $1", [r.body.customer.id]);
+    assert.equal(rows[0]!.name, "박 구름");
+    const dup = await as(manager).post("/api/customers", { customer: form({ name: "박구름" }) });
+    assert.equal(dup.body.error, "DUPLICATE");
+    const rrn = await as(manager).post("/api/customers", { customer: form({ name: "이바다", note: "500701-2000000" }) });
+    assert.equal(rrn.status, 400);
+  });
+
   it("고칠 때는 불러온 판(version)이 같아야 하고, 바뀐 칸만 기록한다", async () => {
     const id = await customer();
     const c = (await as(manager).get(`/api/customers/${id}`)).body.customer;
@@ -355,7 +404,7 @@ describe("엑셀 올리기", () => {
     ];
     const p = await as(manager).post("/api/customers/import/preview", { rows, mode: "file" });
     assert.equal(p.status, 200);
-    assert.deepEqual(p.body.summary, { total: 7, new: 1, update: 1, same: 1, error: 4, stop: 0 });
+    assert.deepEqual(counts(p.body.summary), { total: 7, new: 1, update: 1, same: 1, error: 4, stop: 0 });
     const byRow = Object.fromEntries(p.body.rows.map((r: { row: number }) => [r.row, r]));
     assert.equal(byRow[2].action, "new");
     assert.deepEqual(byRow[3].values, { region1: "새동", gender: "여" });
@@ -386,7 +435,7 @@ describe("엑셀 올리기", () => {
     await customer({ name: "최별", birth: "1952-01-01", status: "사망" });
     const rows = [row({ row: 2, name: "김하늘", birth: "1948-03-12" }), row({ row: 3 })];
     const p = await as(manager).post("/api/customers/import/preview", { rows, mode: "all-support-stop-others" });
-    assert.deepEqual(p.body.summary, { total: 2, new: 1, update: 1, same: 0, error: 0, stop: 1 });
+    assert.deepEqual(counts(p.body.summary), { total: 2, new: 1, update: 1, same: 0, error: 0, stop: 1 });
     assert.deepEqual(
       p.body.stop.map((s: { name: string }) => s.name),
       ["이바다"],
@@ -412,6 +461,30 @@ describe("엑셀 올리기", () => {
     assert.ok(!pb.body.stop.some((s: { name: string }) => s.name === "김하늘"));
   });
 
+  it("수가 같아도 중단할 고객이 바뀌면 다시 미리 보게 한다", async () => {
+    await customer({ name: "이바다", birth: "1951-01-01" });
+    const rows = [row()];
+    const p = await as(manager).post("/api/customers/import/preview", { rows, mode: "all-support-stop-others" });
+    assert.equal(p.body.summary.stop, 1);
+    // 그사이 이바다는 다른 자리에서 중단되고, 다른 지원 고객이 생겼다
+    await pool.query("UPDATE customers SET status = '중단'");
+    await customer({ name: "최별", birth: "1952-01-01" });
+    const r = await as(manager).post("/api/customers/import", { rows, mode: "all-support-stop-others", expected: p.body.summary });
+    assert.equal(r.status, 409);
+    assert.equal(r.body.error, "PREVIEW_STALE");
+  });
+
+  it("파일에 섞인 주민번호는 저장 전에 지운다(승인 요청에도 남지 않는다)", async () => {
+    const rows = [row({ row: 2, birth: "500701-2000000", note: "참고 5007012000000" }), row({ row: 3, name: "이바다", birth: "1951-01-01" })];
+    const p = await as(staff).post("/api/customers/import/preview", { rows, mode: "file" });
+    assert.equal(p.body.summary.error, 1);
+    const r = await as(staff).post("/api/customers/import", { rows, mode: "file", expected: p.body.summary });
+    assert.equal(r.status, 202);
+    const { rows: saved } = await pool.query<{ payload: unknown }>("SELECT payload FROM approvals");
+    const text = JSON.stringify(saved[0]!.payload);
+    assert.ok(!text.includes("2000000"), text);
+  });
+
   it("같은 이름·생년월일이 여럿이면 그 줄은 오류", async () => {
     await customer({ name: "박구름", birth: "1950-07-01" });
     await customer({ name: "박구름", birth: "1950-07-01", region1: "다른동" });
@@ -429,7 +502,7 @@ describe("엑셀 올리기", () => {
       row({ row: 4, name: "최별", birth: "1952-01-01" }),
     ];
     const p = await as(staff).post("/api/customers/import/preview", { rows, mode: "file" });
-    assert.deepEqual(p.body.summary, { total: 3, new: 1, update: 1, same: 0, error: 1, stop: 0 });
+    assert.deepEqual(counts(p.body.summary), { total: 3, new: 1, update: 1, same: 0, error: 1, stop: 0 });
     assert.deepEqual(p.body.rows[0].values, { region1: "새동" });
     assert.equal(p.body.rows[1].action, "new");
     assert.equal(p.body.rows[1].values.status, undefined);

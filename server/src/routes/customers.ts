@@ -6,6 +6,7 @@ import {
   diffFields,
   fieldsOf,
   NAME_NORM_SQL,
+  nameNormSql,
   normalizeName,
   STATUSES,
   visibleFields,
@@ -301,7 +302,7 @@ export function customersRouter(pool: Pool, deps: AccessDeps, now: () => Date): 
 }
 
 /** NAME_NORM_SQL과 같은 식(별칭 c를 붙인 것). */
-const C_NAME_NORM = "regexp_replace(lower(c.name), '[[:space:]-]', '', 'g')";
+const C_NAME_NORM = nameNormSql("c.name");
 
 /** 고객 한 명의 최근 방문일(방문표와 제공표 중 늦은 날, KST). 바깥 쿼리의 고객 별칭은 c. */
 const LAST_VISIT_SQL = `SELECT GREATEST(

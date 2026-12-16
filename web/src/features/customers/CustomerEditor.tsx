@@ -9,6 +9,7 @@ import {
   updateCustomer,
   useCustomer,
   type Applied,
+  type CustomerDetail,
   type CustomerFields,
 } from "../../api/customers";
 import { Button } from "../../components/Button";
@@ -46,6 +47,8 @@ export function CustomerEditor({
   const editId = target?.kind === "edit" ? target.id : null;
   const detail = useCustomer(editId);
   const [form, setForm] = useState<CustomerForm>(emptyForm);
+  /** 입력칸을 채운 때의 값과 판(version). 저장은 이 판으로 한다(그사이 다른 자리에서 고쳤으면 STALE). */
+  const [base, setBase] = useState<{ form: CustomerForm; version: string | null } | null>(null);
   const [loadedFrom, setLoadedFrom] = useState<string | null>(null);
   const [errors, setErrors] = useState<FormErrors>({});
   const [problem, setProblem] = useState<Problem | null>(null);
@@ -54,21 +57,30 @@ export function CustomerEditor({
   const [confirmDelete, setConfirmDelete] = useState(false);
   const nameRef = useRef<HTMLInputElement>(null);
 
-  // 창을 열 때, 고객을 바꿀 때 입력칸을 새로 채운다.
-  const sourceKey = target ? (target.kind === "new" ? "new" : detail.data ? `${target.id}:${detail.data.version}` : null) : null;
-  useEffect(() => {
-    if (!sourceKey || sourceKey === loadedFrom) return;
-    setForm(target?.kind === "edit" && detail.data ? formOf(detail.data) : emptyForm());
-    setLoadedFrom(sourceKey);
+  function seed(key: string, c: CustomerDetail | null) {
+    const f = c ? formOf(c) : emptyForm();
+    setForm(f);
+    setBase({ form: f, version: c?.version ?? null });
+    setLoadedFrom(key);
     setErrors({});
     setProblem(null);
-  }, [sourceKey, loadedFrom, target, detail.data]);
+  }
+
+  // 창을 열 때, 고객을 바꿀 때만 입력칸을 새로 채운다. 창을 연 동안 고객 정보를 다시 받아 와도 고친 내용을 덮지 않는다.
+  const sourceKey = target ? (target.kind === "new" ? "new" : detail.data ? `edit:${target.id}` : null) : null;
   useEffect(() => {
-    if (!target) setLoadedFrom(null);
+    if (!sourceKey || sourceKey === loadedFrom) return;
+    seed(sourceKey, target?.kind === "edit" ? (detail.data ?? null) : null);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [sourceKey, loadedFrom]);
+  useEffect(() => {
+    if (!target) {
+      setLoadedFrom(null);
+      setBase(null);
+    }
   }, [target]);
 
-  const original = target?.kind === "edit" && detail.data ? formOf(detail.data) : emptyForm();
-  const dirty = loadedFrom !== null && JSON.stringify(form) !== JSON.stringify(original);
+  const dirty = base !== null && loadedFrom !== null && JSON.stringify(form) !== JSON.stringify(base.form);
   const set = <K extends keyof CustomerForm>(k: K, v: CustomerForm[K]) => {
     setForm((f) => ({ ...f, [k]: v }));
     if (errors[k]) setErrors((e) => ({ ...e, [k]: undefined }));
@@ -99,8 +111,8 @@ export function CustomerEditor({
       if (target.kind === "new") {
         finish(await createCustomer(fields, allowDuplicate), "고객을 추가했어요.");
       } else {
-        if (!detail.data) return;
-        finish(await updateCustomer(target.id, detail.data.version, fields, allowDuplicate), "고객 정보를 저장했어요.");
+        if (!base?.version) return;
+        finish(await updateCustomer(target.id, base.version, fields, allowDuplicate), "고객 정보를 저장했어요.");
       }
     } catch (err) {
       if (err instanceof ApiError && err.code === "DUPLICATE") {
@@ -120,9 +132,11 @@ export function CustomerEditor({
   }
 
   async function reload() {
-    setLoadedFrom(null);
+    if (target?.kind !== "edit") return;
     setProblem(null);
-    await detail.refetch();
+    const r = await detail.refetch();
+    if (r.data) seed(`edit:${target.id}`, r.data);
+    else setProblem({ kind: "error", message: "고객 정보를 불러오지 못했어요. 잠시 뒤 다시 시도하세요." });
   }
 
   function requestClose() {
@@ -303,7 +317,7 @@ export function CustomerEditor({
           confirmLabel={manager ? "고객 지우기" : "삭제 요청"}
           destructive
           onConfirm={async () => {
-            const r = await deleteCustomer(target.id, detail.data!.version);
+            const r = await deleteCustomer(target.id, base?.version ?? detail.data!.version);
             finish(r, "고객을 지웠어요.");
           }}
         />

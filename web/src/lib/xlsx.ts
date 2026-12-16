@@ -16,6 +16,8 @@ export class XlsxError extends Error {
 export const MAX_XLSX_BYTES = 10 * 1024 * 1024;
 /** 압축을 푼 한 부분의 최대 크기(압축 폭탄 막기). */
 const MAX_PART_BYTES = 60 * 1024 * 1024;
+/** 풀어낸 부분을 모두 합친 크기 한도. */
+const MAX_TOTAL_BYTES = 100 * 1024 * 1024;
 
 export interface SheetRow {
   /** 엑셀의 행 번호(1부터). */
@@ -105,12 +107,21 @@ export function readFirstSheet(data: Uint8Array): SheetRow[] {
     );
   let files: Unzipped;
   let tooBig = false;
+  let total = 0;
   try {
     files = unzipSync(data, {
+      // 읽는 데 필요한 부분만 푼다. 한 부분과 모두 합친 크기에 한도를 둬 압축 폭탄을 막는다.
       filter: (f) => {
-        const wanted = (f.name.startsWith("xl/") && f.name.endsWith(".xml")) || f.name.endsWith(".rels");
-        if (wanted && f.originalSize > MAX_PART_BYTES) tooBig = true;
-        return wanted && !tooBig;
+        const wanted =
+          f.name === "xl/workbook.xml" ||
+          f.name === "xl/_rels/workbook.xml.rels" ||
+          f.name === "xl/sharedStrings.xml" ||
+          f.name === "xl/styles.xml" ||
+          /^xl\/worksheets\/[^/]+\.xml$/.test(f.name);
+        if (!wanted || tooBig) return false;
+        total += f.originalSize;
+        if (f.originalSize > MAX_PART_BYTES || total > MAX_TOTAL_BYTES) tooBig = true;
+        return !tooBig;
       },
     });
   } catch {

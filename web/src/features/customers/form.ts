@@ -34,7 +34,7 @@ export const emptyForm = (): CustomerForm => ({
 export function formOf(c: CustomerDetail): CustomerForm {
   return {
     name: c.name,
-    birth: c.birth,
+    birth: c.birth ?? "",
     gender: c.gender ?? "",
     status: c.status ?? "지원",
     region1: c.region1,
@@ -93,6 +93,10 @@ export function validate(f: CustomerForm, today: string): { fields?: CustomerFie
     ["note", 500, "비고"],
   ];
   for (const [k, max, label] of limits) if (f[k].trim().length > max) errors[k] = `${label}은(는) ${max}자까지 적을 수 있어요.`;
+  // 주민번호는 받지 않는다(서버도 막는다).
+  for (const k of ["name", "region1", "address", "userType", "category", "note"] as const) {
+    if (!errors[k] && /(?<!\d)\d{6}[ \t]*-?[ \t]*\d{7}(?!\d)/.test(f[k])) errors[k] = "주민등록번호는 적지 않아요.";
+  }
   if (Object.keys(errors).length) return { errors };
   return {
     errors,

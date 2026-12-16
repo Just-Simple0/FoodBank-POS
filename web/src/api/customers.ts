@@ -7,7 +7,8 @@ export type CustomerStatus = (typeof STATUSES)[number];
 
 export interface CustomerFields {
   name: string;
-  birth: string;
+  /** 'YYYY-MM-DD'. 옛 데이터에는 없을 수 있다. */
+  birth: string | null;
   gender: "남" | "여" | null;
   status: CustomerStatus;
   region1: string;
@@ -72,6 +73,8 @@ export interface ImportSummary {
   same: number;
   error: number;
   stop: number;
+  /** 대상 전체를 줄인 값. 반영할 때 그대로 돌려보낸다. */
+  digest: string;
 }
 
 export interface ImportPreview {

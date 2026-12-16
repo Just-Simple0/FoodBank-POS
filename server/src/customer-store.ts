@@ -31,6 +31,8 @@ export async function lockCustomer(c: Client, id: number): Promise<CustomerWithV
  */
 export async function findDuplicates(db: Queryable, name: string, birth: string | null, opts: { exceptId?: number; supportOnly?: boolean } = {}): Promise<number[]> {
   if (!birth) return [];
+  // 같은 사람을 두 자리에서 동시에 추가하면 둘 다 확인을 통과하지 않도록, 이 이름·생년월일을 트랜잭션 끝까지 잠근다.
+  await db.query("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))", [`customer:${normalizeName(name)}|${birth}`]);
   const { rows } = await db.query<{ id: number }>(
     `SELECT id FROM customers
       WHERE ${NAME_NORM_SQL} = $1 AND birth = $2 AND id <> $3 ${opts.supportOnly ? "AND status = '지원'" : ""}
@@ -119,8 +121,9 @@ export interface ApprovalRow {
 export async function applyApproval(c: Client, a: ApprovalRow, actor: string, today: string, allowDuplicate: boolean): Promise<Record<string, unknown>> {
   switch (a.type) {
     case "customer_add": {
-      const p = a.payload as { customer: CustomerFields; allowDuplicate: boolean };
-      if (!p.allowDuplicate && !allowDuplicate) {
+      // 사무직의 allowDuplicate는 사무직이 본 '지원' 고객에 대한 것이라, 승인할 때는 모든 고객과 다시 비교한다.
+      const p = a.payload as { customer: CustomerFields };
+      if (!allowDuplicate) {
         const dups = await findDuplicates(c, p.customer.name, p.customer.birth);
         if (dups.length) throw duplicateError(dups);
       }
@@ -129,12 +132,12 @@ export async function applyApproval(c: Client, a: ApprovalRow, actor: string, to
     }
     case "customer_update": {
       const id = Number(a.target_id);
-      const p = a.payload as { version: string; allowDuplicate: boolean };
+      const p = a.payload as { version: string };
       const cur = await lockCustomer(c, id);
       if (!cur) throw targetGone();
       if (cur.version !== p.version) throw stale();
       const changes = a.changes ?? {};
-      if ((changes.name || changes.birth) && !p.allowDuplicate && !allowDuplicate) {
+      if ((changes.name || changes.birth) && !allowDuplicate) {
         const name = (changes.name?.to as string | undefined) ?? cur.name;
         const birth = changes.birth ? (changes.birth.to as string | null) : cur.birth;
         const dups = await findDuplicates(c, name, birth, { exceptId: id });

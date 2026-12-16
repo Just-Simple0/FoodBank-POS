@@ -210,6 +210,42 @@ describe("고객 추가·고치기", () => {
     ]);
   });
 
+  it("창을 연 동안 고객 정보를 다시 받아 와도 고친 내용을 덮지 않고, 불러온 판으로 저장한다", async () => {
+    const user = userEvent.setup();
+    let version = "v1";
+    const { calls } = routes({
+      "GET /api/customers/7": () => ({ body: { customer: detail({ version, region1: version === "v1" ? "가나동" : "남의동" }) } }),
+      "PATCH /api/customers/7": () => ({ status: 409, body: { error: "STALE", message: "먼저 고쳤어요." } }),
+    });
+    const { qc } = renderApp("/customers");
+    await user.click(await screen.findByRole("button", { name: "김하늘" }));
+    const dialog = await screen.findByRole("dialog", { name: "고객 정보" });
+    const note = await within(dialog).findByLabelText("비고");
+    await user.type(note, " 추가");
+    version = "v2";
+    await qc.refetchQueries({ queryKey: ["customers"] });
+    await waitFor(() => expect(calls.filter((c) => c.url === "/api/customers/7").length).toBeGreaterThan(1));
+    expect(within(dialog).getByLabelText("비고")).toHaveValue("휠체어 추가");
+    expect(within(dialog).getByLabelText("행정구역")).toHaveValue("가나동");
+    await user.click(within(dialog).getByRole("button", { name: "저장" }));
+    expect(await within(dialog).findByText("다른 자리에서 이 고객을 먼저 고쳤어요.")).toBeInTheDocument();
+    const patch = JSON.parse(String(calls.find((c) => c.init?.method === "PATCH")!.init!.body));
+    expect(patch.version).toBe("v1");
+  });
+
+  it("생년월일이 없는 옛 고객도 열고, 주민번호는 적지 못하게 한다", async () => {
+    const user = userEvent.setup();
+    routes({ "GET /api/customers/7": () => ({ body: { customer: detail({ birth: null }) } }) });
+    renderApp("/customers");
+    await user.click(await screen.findByRole("button", { name: "김하늘" }));
+    const dialog = await screen.findByRole("dialog", { name: "고객 정보" });
+    await user.clear(await within(dialog).findByLabelText("비고"));
+    await user.type(within(dialog).getByLabelText("비고"), "480312-2000000");
+    await user.click(within(dialog).getByRole("button", { name: "저장" }));
+    expect(await within(dialog).findByText("생년월일을 적어 주세요.")).toBeInTheDocument();
+    expect(within(dialog).getByText("주민등록번호는 적지 않아요.")).toBeInTheDocument();
+  });
+
   it("고친 내용이 있으면 닫기 전에 묻는다", async () => {
     const user = userEvent.setup();
     routes({ "GET /api/customers/7": () => ({ body: { customer: detail() } }) });
@@ -244,7 +280,7 @@ describe("엑셀 올리기", () => {
   it("파일을 읽어 미리 보고, 확인한 결과로 반영한다", async () => {
     const user = userEvent.setup();
     const preview: ImportPreview = {
-      summary: { total: 2, new: 1, update: 0, same: 0, error: 1, stop: 0 },
+      summary: { total: 2, new: 1, update: 0, same: 0, error: 1, stop: 0, digest: "d1" },
       rows: [
         { row: 2, action: "new", values: { name: "박구름", birth: "1950-07-01", gender: "여", status: "지원", region1: "다라동" }, errors: [], warnings: [] },
         { row: 3, action: "error", values: {}, errors: ["생년월일을 읽지 못했어요(예: 1948-03-12)."], warnings: [] },

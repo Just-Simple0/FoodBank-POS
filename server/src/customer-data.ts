@@ -6,10 +6,38 @@ export const STATUSES = ["지원", "중단", "제외", "사망"] as const;
 export type CustomerStatus = (typeof STATUSES)[number];
 export const GENDERS = ["남", "여"] as const;
 
+/**
+ * 이름에서 지우는 글자: 공백류(전각·줄바꿈 없는 공백 포함)와 하이픈.
+ * DB 로캘에 따라 [[:space:]]가 달라지지 않도록 JS와 SQL이 같은 목록을 쓴다.
+ * 003_customers.sql의 색인 식도 이 목록과 같아야 한다.
+ */
+const SPACE_CHARS = " \\t\\n\\v\\f\\r\\u00a0\\u1680\\u2000-\\u200a\\u2028\\u2029\\u202f\\u205f\\u3000\\ufeff";
+const SPACE_RE = new RegExp(`[${SPACE_CHARS}]+`, "g");
+const NAME_STRIP_RE = new RegExp(`[${SPACE_CHARS}-]`, "g");
+
 /** 이름 비교용: 소문자, 공백·하이픈 없앰(예전 앱과 같음). */
-export const NAME_NORM_SQL = "regexp_replace(lower(name), '[[:space:]-]', '', 'g')";
+export const NAME_NORM_SQL = nameNormSql("name");
+export function nameNormSql(col: string): string {
+  return `regexp_replace(lower(${col}), '[${SPACE_CHARS}-]', '', 'g')`;
+}
 export function normalizeName(s: string): string {
-  return s.toLowerCase().replace(/[\s-]/g, "");
+  return s.toLowerCase().replace(NAME_STRIP_RE, "");
+}
+/** 저장할 이름: 공백류를 보통 공백 하나로, 앞뒤 공백 없앰. */
+export function tidyName(s: string): string {
+  return s.replace(SPACE_RE, " ").trim();
+}
+
+/**
+ * 주민등록번호 모양(앞 6자리, 뒤 7자리. 하이픈·공백 있어도 됨). 주민번호는 서버로 받지도 저장하지도 않는다(설계 4장).
+ * 화면이 먼저 생년월일·성별만 뽑아 보내고, 서버는 남은 것을 지우거나 막는다.
+ */
+const RRN_SOURCE = "(?<!\\d)\\d{6}[ \\t]*-?[ \\t]*\\d{7}(?!\\d)";
+export function hasRrn(s: string): boolean {
+  return new RegExp(RRN_SOURCE).test(s);
+}
+export function stripRrn(s: string): string {
+  return s.replace(new RegExp(RRN_SOURCE, "g"), "").trim();
 }
 
 /** 사무직에게 숨기는 칸(상태·이용자구분·이용자분류). */
@@ -167,7 +195,9 @@ export function parseStatus(raw: string): CustomerStatus | null | undefined {
   return (STATUSES as readonly string[]).includes(s) ? (s as CustomerStatus) : undefined;
 }
 
-const short = (max: number) => text().pipe(z.string().trim().max(max));
+const noRrn = (s: string) => !hasRrn(s);
+const NO_RRN = "주민등록번호는 적지 않아요.";
+const short = (max: number) => text().pipe(z.string().trim().max(max)).refine(noRrn, NO_RRN);
 const phone = z
   .string()
   .transform((s) => s.replace(/\D/g, ""))
@@ -180,7 +210,7 @@ const phone = z
 export function customerInput(today: () => string) {
   return z
     .object({
-      name: text().pipe(z.string().trim().min(1, "이름을 적으세요.").max(40)),
+      name: text().pipe(z.string().transform(tidyName).pipe(z.string().min(1, "이름을 적으세요.").max(40))).refine(noRrn, NO_RRN),
       birth: z.string().refine((s) => parseBirth(s, today()) !== null, "생년월일이 올바르지 않아요."),
       gender: z.enum(GENDERS).nullable().default(null),
       status: z.enum(STATUSES).default("지원"),

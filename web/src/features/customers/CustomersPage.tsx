@@ -51,6 +51,11 @@ export function CustomersPage() {
     if (next.page > 1) s.set("page", String(next.page));
     setSp(s, { replace: true });
   };
+  // 검색어 타이머가 그사이 바뀐 상태·정렬을 되돌리지 않도록, 늘 마지막 화면의 update를 부른다.
+  const latestUpdate = useRef(update);
+  useEffect(() => {
+    latestUpdate.current = update;
+  });
 
   // 검색어는 잠깐 멈췄을 때 주소에 반영한다.
   const [q, setQ] = useState(params.q);
@@ -66,7 +71,7 @@ export function CustomersPage() {
     if (q.trim() === params.q) return;
     const t = setTimeout(() => {
       lastUrlQ.current = q.trim();
-      update({ q: q.trim() });
+      latestUpdate.current({ q: q.trim() });
     }, 250);
     return () => clearTimeout(t);
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -166,7 +171,7 @@ export function CustomersPage() {
         ? ["이름", "생년월일", "성별", "상태", "행정구역", "주소", "전화번호", "보조 전화번호", "이용자구분", "이용자분류", "비고", "최근 방문"]
         : ["이름", "생년월일", "성별", "행정구역", "주소", "전화번호", "보조 전화번호", "비고", "최근 방문"];
       const body = rows.map((c) => {
-        const base = [c.name, c.birth, c.gender ?? ""];
+        const base = [c.name, c.birth ?? "", c.gender ?? ""];
         const tail = [c.region1, c.address, formatPhone(c.phonePrimary).replace(/^-$/, ""), formatPhone(c.phoneSecondary).replace(/^-$/, "")];
         return manager
           ? [...base, c.status ?? "", ...tail, c.userType ?? "", c.category ?? "", c.note, c.lastVisit ?? ""]
