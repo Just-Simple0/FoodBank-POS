@@ -69,6 +69,33 @@ describe("메뉴와 역할", () => {
     expect(document.title).toBe("내 정보 · FoodBank POS");
   });
 
+  it("쓰는 중에 기기의 Tailscale 로그인이 바뀌면 이전 사람 화면을 두지 않는다", async () => {
+    let changed = false;
+    mockFetch({
+      "GET /api/me": () =>
+        changed ? { status: 403, body: { error: "IDENTITY_MISMATCH", message: "로그인 계정과 기기 주인이 달라요." } } : { body: staff() },
+      "GET /api/me/devices": () => {
+        changed = true;
+        return { status: 403, body: { error: "IDENTITY_MISMATCH", message: "로그인 계정과 기기 주인이 달라요." } };
+      },
+    });
+    renderApp("/me");
+    expect(await screen.findByRole("heading", { name: "이 기기로는 접속할 수 없어요" })).toBeInTheDocument();
+    expect(screen.queryByText("이사무")).not.toBeInTheDocument();
+  });
+
+  it("다시 확인하다 서버에 잠깐 닿지 못하면 이전 화면을 그대로 둔다", async () => {
+    let down = false;
+    const { qc } = (mockFetch({
+      "GET /api/me": () => (down ? { status: 503, body: { error: "TAILSCALE_UNAVAILABLE", message: "x" } } : { body: staff() }),
+      "GET /api/me/devices": () => ({ body: { devices: [] } }),
+    }), renderApp("/me"));
+    expect(await screen.findByRole("heading", { name: "내 정보" })).toBeInTheDocument();
+    down = true;
+    await qc.refetchQueries({ queryKey: ["me"], exact: true }).catch(() => undefined);
+    expect(screen.getByRole("heading", { name: "내 정보" })).toBeInTheDocument();
+  });
+
   it("쓰는 중에 기기가 막히면 안내 화면으로 바뀐다", async () => {
     let blocked = false;
     mockFetch({
@@ -120,16 +147,36 @@ describe("내 정보: 기기 해제", () => {
     expect(post.init!.body).toBe("{}");
   });
 
-  it("해제에 실패하면 창을 열어 두고 서버 안내를 띄운다", async () => {
+  it("해제에 실패하면 창을 열어 두고 창 안에 서버 안내를 띄우며, 초점은 확인 버튼에 남는다", async () => {
     mockFetch({
       "GET /api/me": () => ({ body: staff() }),
       "GET /api/me/devices": () => ({ body: { devices: [device({ id: 1, current: true }), device({ id: 2, name: "old-pc", current: false })] } }),
+      "POST /api/me/devices/2/revoke": () => ({ status: 500, body: { error: "SERVER_ERROR", message: "서버 오류가 났어요." } }),
+    });
+    renderApp("/me");
+    await userEvent.click(await screen.findByRole("button", { name: "old-pc 해제" }));
+    const dialog = await screen.findByRole("alertdialog");
+    const confirm = within(dialog).getByRole("button", { name: "기기 해제" });
+    await userEvent.click(confirm);
+    expect(await within(dialog).findByRole("alert")).toHaveTextContent("서버 오류가 났어요.");
+    expect(confirm).toHaveFocus();
+  });
+
+  it("이미 다른 곳에서 해제된 기기면 창을 닫고 목록을 새로 받는다", async () => {
+    let gets = 0;
+    mockFetch({
+      "GET /api/me": () => ({ body: staff() }),
+      "GET /api/me/devices": () => {
+        gets++;
+        return { body: { devices: [device({ id: 1, current: true }), device({ id: 2, name: "old-pc", current: false, status: gets > 1 ? "revoked" : "active" })] } };
+      },
       "POST /api/me/devices/2/revoke": () => ({ status: 404, body: { error: "DEVICE_NOT_FOUND", message: "해제할 수 있는 내 기기가 아니에요." } }),
     });
     renderApp("/me");
     await userEvent.click(await screen.findByRole("button", { name: "old-pc 해제" }));
     await userEvent.click(within(await screen.findByRole("alertdialog")).getByRole("button", { name: "기기 해제" }));
-    expect(await screen.findByText("해제할 수 있는 내 기기가 아니에요.")).toBeInTheDocument();
-    expect(screen.getByRole("alertdialog")).toBeInTheDocument();
+    await waitFor(() => expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument());
+    expect(await screen.findByText("old-pc 기기는 이미 해제돼 있어요.")).toBeInTheDocument();
+    expect(await screen.findByText("해제됨")).toBeInTheDocument();
   });
 });

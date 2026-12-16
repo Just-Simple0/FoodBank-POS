@@ -82,6 +82,30 @@ describe("화면 파일", () => {
     assert.equal(r.status, 200);
   });
 
+  it("설치 경로에 점으로 시작하는 폴더가 있거나 상대 경로여도 열린다", async () => {
+    const dotted = path.join(dir, ".hidden", "dist");
+    fs.mkdirSync(dotted, { recursive: true });
+    fs.copyFileSync(path.join(dir, "index.html"), path.join(dotted, "index.html"));
+    const a = createApp({ pool: {} as Pool, whois: noWhois, identityMode: "serve", maxDevicesPerUser: 3, webDir: dotted });
+    const r = await request(a).get("/me").set("Accept", "text/html");
+    assert.equal(r.status, 200);
+    assert.match(r.text, /<title>POS/);
+
+    const rel = createApp({ pool: {} as Pool, whois: noWhois, identityMode: "serve", maxDevicesPerUser: 3, webDir: path.relative(process.cwd(), dir) });
+    const r2 = await request(rel).get("/me").set("Accept", "text/html");
+    assert.equal(r2.status, 200);
+  });
+
+  it("업데이트 중 index.html이 잠깐 없으면 503", async () => {
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "pos-web-"));
+    fs.writeFileSync(path.join(tmp, "index.html"), "x");
+    const a = createApp({ pool: {} as Pool, whois: noWhois, identityMode: "serve", maxDevicesPerUser: 3, webDir: tmp });
+    fs.rmSync(path.join(tmp, "index.html"));
+    const r = await request(a).get("/me").set("Accept", "text/html");
+    assert.equal(r.status, 503);
+    fs.rmSync(tmp, { recursive: true, force: true });
+  });
+
   it("web 폴더가 없으면 화면 없이 API만", async () => {
     const bare = createApp({ pool: {} as Pool, whois: noWhois, identityMode: "serve", maxDevicesPerUser: 3, webDir: path.join(dir, "none") });
     const r = await request(bare).get("/").set("Accept", "text/html");

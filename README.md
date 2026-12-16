@@ -10,18 +10,32 @@
 
 ## 진행 상황
 
-1단계(지금): DB 스키마, API 서버, Tailscale 신원·기기 확인. 화면(React)은 다음 단계부터입니다.
+- 1단계: DB 스키마, API 서버, Tailscale 신원·기기 확인
+- 2단계(지금): 화면 틀(왼쪽 메뉴, 역할별 메뉴), 승인 대기·차단 안내, 내 정보, 공통 표·모달·토스트. 업무 화면은 3단계부터입니다.
 
 ## 개발
 
-Node.js 20.12 이상과 PostgreSQL 16이 필요합니다.
+Node.js 22.22 이상과 PostgreSQL 16이 필요합니다.
 
 ```powershell
 npm install
 copy .env.example .env      # 값 채우기
+npm run build                # 화면(web/dist)과 서버를 빌드
 npm run pos -- migrate
 npm run pos -- create-manager --login 관리직계정@example.com --name 이름
-npm run pos -- start
+npm run pos -- start         # API와 화면을 같은 주소에서
+```
+
+화면만 고칠 때는 API를 켜 둔 채 `npm run dev:web`(127.0.0.1:5173, `/api`는 3000으로 넘김)을 씁니다.
+
+### 가짜 데이터로 화면 보기
+
+실제 데이터 없이 화면을 확인할 때는 데모 서버를 씁니다. 로컬 PostgreSQL에 임시 DB를 만들어 가짜 계정·기기를 넣고, 끝내면 지웁니다. 개발 PC에서만 켜세요(`DATABASE_URL`이 정해져 있으면 켜지지 않아요).
+
+```powershell
+npm run build -w web
+$env:TEST_DATABASE_URL = "postgres://postgres:암호@127.0.0.1:5432/postgres"
+npm run demo -w server       # http://127.0.0.1:3100/__demo 에서 누구로 접속할지 고르기
 ```
 
 테스트는 로컬 PostgreSQL에 임시 DB를 만들어 돌립니다.

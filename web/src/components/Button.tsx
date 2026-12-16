@@ -24,19 +24,28 @@ export interface ButtonProps extends ButtonHTMLAttributes<HTMLButtonElement> {
 }
 
 export const Button = forwardRef<HTMLButtonElement, ButtonProps>(function Button(
-  { variant = "secondary", size = "md", pending = false, disabled, className, children, type = "button", ...rest },
+  { variant = "secondary", size = "md", pending = false, disabled, className, children, type = "button", onClick, ...rest },
   ref,
 ) {
+  // 처리 중에는 disabled 대신 aria-disabled로 막는다. disabled로 바꾸면 초점이 버튼에서 빠져 키보드로 이어 쓰기 어렵다.
   return (
     <button
       ref={ref}
       type={type}
-      disabled={disabled || pending}
+      disabled={disabled}
+      aria-disabled={pending || undefined}
       aria-busy={pending || undefined}
+      onClick={(e) => {
+        if (pending) {
+          e.preventDefault();
+          return;
+        }
+        onClick?.(e);
+      }}
       className={cn(
         "inline-flex shrink-0 items-center justify-center gap-2 rounded-ctl font-semibold whitespace-nowrap select-none",
         "transition-[background-color,color,transform] duration-150 ease-out-quick active:scale-[0.97]",
-        "disabled:opacity-55 disabled:active:scale-100",
+        "disabled:opacity-55 disabled:active:scale-100 aria-disabled:opacity-70 aria-disabled:active:scale-100",
         variants[variant],
         sizes[size],
         className,

@@ -8,7 +8,7 @@ import { ConfirmDialog } from "../components/ConfirmDialog";
 import { DataTable } from "../components/DataTable";
 import { PageHeader, Section } from "../components/PageHeader";
 import { Tag } from "../components/Tag";
-import { toastError, toastSuccess } from "../components/toast";
+import { toastSuccess } from "../components/toast";
 import { formatDateTime } from "../lib/format";
 
 const col = createColumnHelper<Device>();
@@ -25,11 +25,18 @@ export function MePage() {
   const me = useActiveMe();
   const devices = useMyDevices();
   const revoke = useRevokeMyDevice();
+  // 닫히는 동안에도 제목이 비지 않게, 고른 기기는 창이 닫혀도 그대로 둔다.
   const [target, setTarget] = useState<Device | null>(null);
+  const [confirmOpen, setConfirmOpen] = useState(false);
 
   const columns = useMemo(
     () => [
-      col.accessor("name", { header: "기기 이름", cell: (c) => <span className="font-semibold">{c.getValue()}</span> }),
+      col.accessor("name", { header: "기기 이름", cell: (c) => (
+          <span translate="no" className="font-semibold break-all">
+            {c.getValue()}
+          </span>
+        ),
+      }),
       col.accessor("os", { header: "운영체제", cell: (c) => c.getValue() || "-" }),
       col.display({ id: "status", header: "상태", cell: (c) => <DeviceStatus d={c.row.original} /> }),
       col.accessor("lastSeen", {
@@ -50,7 +57,15 @@ export function MePage() {
           const d = c.row.original;
           if (d.current || d.status === "revoked") return null;
           return (
-            <Button size="sm" variant="ghost" onClick={() => setTarget(d)} aria-label={`${d.name} 해제`}>
+            <Button
+              size="sm"
+              variant="ghost"
+              onClick={() => {
+                setTarget(d);
+                setConfirmOpen(true);
+              }}
+              aria-label={`${d.name} 해제`}
+            >
               해제
             </Button>
           );
@@ -71,11 +86,15 @@ export function MePage() {
           <dt className="text-ink-soft">이름</dt>
           <dd className="font-semibold">{displayNameOf(me)}</dd>
           <dt className="text-ink-soft">Tailscale 계정</dt>
-          <dd className="break-all">{me.user.login}</dd>
+          <dd translate="no" className="break-all">
+            {me.user.login}
+          </dd>
           <dt className="text-ink-soft">역할</dt>
           <dd>{ROLE_LABEL[me.user.role]}</dd>
           <dt className="text-ink-soft">지금 기기</dt>
-          <dd>{me.device.name}</dd>
+          <dd translate="no" className="break-all">
+            {me.device.name}
+          </dd>
         </dl>
       </Section>
 
@@ -108,8 +127,8 @@ export function MePage() {
       </Section>
 
       <ConfirmDialog
-        open={target !== null}
-        onOpenChange={(o) => !o && setTarget(null)}
+        open={confirmOpen}
+        onOpenChange={setConfirmOpen}
         title={target ? `${target.name} 기기를 해제할까요?` : ""}
         description="해제한 기기로는 이 앱에 들어올 수 없어요. 그 기기로 다시 접속하면 자리가 있을 때 다시 등록돼요. 관리직에게 알림이 가요."
         confirmLabel="기기 해제"
@@ -120,7 +139,11 @@ export function MePage() {
             await revoke.mutateAsync(target.id);
             toastSuccess(`${target.name} 기기를 해제했어요.`);
           } catch (err) {
-            toastError(err);
+            // 다른 곳에서 이미 해제된 경우: 목록이 새로 바뀌니 창을 닫고 알려 준다.
+            if (err instanceof ApiError && err.code === "DEVICE_NOT_FOUND") {
+              toastSuccess(`${target.name} 기기는 이미 해제돼 있어요.`);
+              return;
+            }
             throw err;
           }
         }}

@@ -14,6 +14,12 @@ import { createApp } from "../src/app.js";
 import type { WhoIs, WhoIsResult } from "../src/tailscale/whois.js";
 import { createTestDb } from "../test/helpers/db.js";
 
+// 실제 서버 PC에서 잘못 켜는 일을 막는다(이 서버는 누구든 관리직으로 들여보낸다).
+if (process.env.NODE_ENV === "production" || process.env.DATABASE_URL) {
+  console.error("데모는 개발 PC에서만 켜세요(NODE_ENV=production이거나 DATABASE_URL이 정해져 있어요).");
+  process.exit(1);
+}
+
 const PORT = Number(process.env.DEMO_PORT ?? 3100);
 const webDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..", "web", "dist");
 
@@ -112,10 +118,16 @@ outer.get("/__demo/as/:who", (req, res) => {
   res.cookie("demo_as", who, { httpOnly: true, sameSite: "strict" }).redirect("/");
 });
 
-// tailscale serve가 붙여 주는 헤더를 흉내 낸다.
-outer.use((req, _res, next) => {
-  const who = /(?:^|;\s*)demo_as=([a-z]+)/.exec(req.headers.cookie ?? "")?.[1] ?? "manager";
-  const n = nodes[personas[who]?.node ?? "kimDesk"]!;
+// tailscale serve가 붙여 주는 헤더를 흉내 낸다. 아직 고르지 않았으면 고르는 쪽으로.
+outer.use((req, res, next) => {
+  const who = /(?:^|;\s*)demo_as=([a-z]+)/.exec(req.headers.cookie ?? "")?.[1];
+  const persona = who ? personas[who] : undefined;
+  if (!persona) {
+    if (req.path.startsWith("/api")) res.status(401).json({ error: "DEMO", message: "/__demo에서 접속할 사람을 고르세요." });
+    else res.redirect("/__demo");
+    return;
+  }
+  const n = nodes[persona.node]!;
   req.headers["x-forwarded-for"] = n.ip;
   req.headers["tailscale-user-login"] = n.login;
   next();
@@ -135,9 +147,12 @@ outer.use(
 const server = outer.listen(PORT, "127.0.0.1", () => {
   console.log(`데모: http://127.0.0.1:${PORT}/__demo (가짜 데이터, Ctrl+C로 끝내면 임시 DB 삭제)`);
 });
-const stop = () =>
+const stop = () => {
+  // 브라우저가 붙잡고 있는 연결도 끊어야 close가 끝나고 임시 DB가 지워진다.
   server.close(() => {
     void db.drop().then(() => process.exit(0));
   });
+  server.closeAllConnections();
+};
 process.once("SIGINT", stop);
 process.once("SIGTERM", stop);

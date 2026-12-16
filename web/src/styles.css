@@ -55,6 +55,11 @@
   button {
     cursor: pointer;
   }
+  a,
+  button {
+    touch-action: manipulation;
+    -webkit-tap-highlight-color: transparent;
+  }
   button:disabled {
     cursor: not-allowed;
   }
@@ -65,12 +70,16 @@
   font-variant-numeric: tabular-nums;
 }
 
+/* 움직임 줄이기: 움직임(이동·확대)은 빼고, 이해를 돕는 서서히 나타나기만 남긴다. */
 @media (prefers-reduced-motion: reduce) {
   *,
   *::before,
   *::after {
-    animation-duration: 0.01ms !important;
-    transition-duration: 0.01ms !important;
+    transition-property: color, background-color, border-color, opacity !important;
+  }
+  .animate-spin,
+  .animate-pulse {
+    animation: none !important;
   }
 }
 
@@ -107,6 +116,19 @@
 }
 .dialog[data-state="closed"] {
   animation: dialog-out 120ms var(--ease-out-quick);
+}
+@media (prefers-reduced-motion: reduce) {
+  .dialog[data-state="open"] {
+    animation: overlay-in 160ms ease;
+  }
+  .dialog[data-state="closed"] {
+    animation: overlay-in 100ms ease reverse;
+  }
+  .progress-bar {
+    animation: none !important;
+    width: 100% !important;
+    opacity: 0.6;
+  }
 }
 
 @keyframes progress {

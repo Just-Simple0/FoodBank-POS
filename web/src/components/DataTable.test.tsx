@@ -42,6 +42,20 @@ describe("DataTable", () => {
     expect(within(bodyRows()[0]!).getByText("120")).toBeInTheDocument();
   });
 
+  it("같은 목록을 다시 받아도 보던 쪽을 지키고, 줄면 마지막 쪽으로, 조건이 바뀌면 첫 쪽으로", async () => {
+    const { rerender } = render(<DataTable label="표" columns={columns} data={rows} pageResetKey="a" />);
+    await userEvent.click(screen.getByRole("button", { name: "3쪽" }));
+    rerender(<DataTable label="표" columns={columns} data={[...rows]} pageResetKey="a" />);
+    expect(screen.getByText(/3 \/ 3쪽/)).toBeInTheDocument();
+
+    rerender(<DataTable label="표" columns={columns} data={rows.slice(0, 60)} pageResetKey="a" />);
+    expect(await screen.findByText(/2 \/ 2쪽/)).toBeInTheDocument();
+    expect(bodyRows()).toHaveLength(10);
+
+    rerender(<DataTable label="표" columns={columns} data={rows.slice(0, 60)} pageResetKey="b" />);
+    expect(screen.getByText(/1 \/ 2쪽/)).toBeInTheDocument();
+  });
+
   it("빈 표와 불러오는 중", () => {
     const { rerender } = render(<DataTable label="표" columns={columns} data={[]} empty="고객이 없어요." />);
     expect(screen.getByText("고객이 없어요.")).toBeInTheDocument();

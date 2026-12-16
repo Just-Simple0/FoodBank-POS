@@ -15,7 +15,7 @@
     "demo": "tsx scripts/demo.ts"
   },
   "engines": {
-    "node": ">=20.12"
+    "node": ">=22.22"
   },
   "dependencies": {
     "express": "^5.3.0",

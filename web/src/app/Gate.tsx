@@ -1,4 +1,5 @@
 import { createContext, useContext, type ReactNode } from "react";
+import { ApiError } from "../api/client";
 import { useMe, type Me } from "../api/me";
 import { Spinner } from "../components/Button";
 import { ErrorScreen } from "./ErrorScreen";
@@ -16,13 +17,15 @@ export function Gate({ children }: { children: ReactNode }) {
     return (
       <div className="flex min-h-dvh items-center justify-center text-ink-soft" role="status">
         <Spinner className="mr-2" />
-        <span>접속한 기기를 확인하고 있어요</span>
+        <span>접속한 기기를 확인하고 있어요…</span>
       </div>
     );
   }
-  // 한 번 받은 뒤 다시 확인하다 잠깐 실패한 것은 화면을 바꾸지 않는다(이전 결과로 계속).
+  // 다시 확인하다 연결이 잠깐 끊기거나 서버 오류가 난 것은 화면을 바꾸지 않는다(이전 결과로 계속).
+  // 신원 오류(4xx)는 다른 사람이 같은 기기를 쓰게 됐을 수도 있으니 바로 안내 화면으로.
   const data = me.data;
-  if (!data) {
+  const identityError = me.error instanceof ApiError && me.error.status >= 400 && me.error.status < 500;
+  if (!data || identityError) {
     return <ErrorScreen error={me.error} onRetry={() => void me.refetch()} retrying={me.isFetching} />;
   }
   if (data.state !== "ok" || !data.device) {

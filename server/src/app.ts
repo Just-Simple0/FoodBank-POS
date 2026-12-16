@@ -94,9 +94,8 @@ export function createApp(opts: AppOptions) {
   app.use("/api", (_req, _res, next) => next(new HttpError(404, "NOT_FOUND", "없는 주소예요.")));
 
   // 화면. 신원 확인은 화면이 부르는 /api에서 하므로 파일 자체는 그대로 내보낸다(고객 정보가 들어 있지 않음).
-  const webDir = opts.webDir;
+  const webDir = opts.webDir ? path.resolve(opts.webDir) : undefined;
   if (webDir && fs.existsSync(path.join(webDir, "index.html"))) {
-    const indexHtml = path.join(webDir, "index.html");
     // 이름에 해시가 붙은 빌드 파일만 오래 캐시한다. index.html은 매번 새로 받아 새 버전이 바로 보이게.
     app.use(
       "/assets",
@@ -115,7 +114,13 @@ export function createApp(opts: AppOptions) {
         next();
         return;
       }
-      res.sendFile(indexHtml);
+      // root를 주어야 설치 경로에 점으로 시작하는 폴더가 있어도 막히지 않는다.
+      res.sendFile("index.html", { root: webDir }, (err) => {
+        if (err && !res.headersSent) {
+          // 업데이트 중 파일이 잠깐 없을 때 등.
+          res.status(503).type("text/plain").send("화면 파일을 찾지 못했어요. 잠시 뒤 새로 고치세요.");
+        }
+      });
     });
   }
 

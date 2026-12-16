@@ -6,7 +6,7 @@ import { useActiveMe } from "./Gate";
 import { NAV } from "./nav";
 
 const itemBase =
-  "relative flex h-10 shrink-0 items-center gap-2 rounded-ctl px-3 text-[15px] font-semibold transition-colors duration-150 " +
+  "relative flex h-10 shrink-0 items-center gap-2 rounded-ctl px-3 text-[15px] font-semibold transition-colors duration-150 ease-out " +
   "focus-visible:outline-grain md:h-11";
 
 function itemClass({ isActive }: { isActive: boolean }) {
@@ -34,8 +34,10 @@ export function AppShell() {
       </a>
       <aside className="bg-forest text-forest-ink md:sticky md:top-0 md:flex md:h-dvh md:flex-col">
         <div className="flex items-center justify-between px-5 pt-4 pb-3 md:block md:pt-6 md:pb-6">
-          <p className="text-[17px] font-bold tracking-tight text-white">FoodBank POS</p>
-          <NavLink to="/me" className="text-sm font-semibold text-forest-ink/80 hover:text-white md:hidden">
+          <p translate="no" className="text-[17px] font-bold tracking-tight text-white">
+            FoodBank POS
+          </p>
+          <NavLink to="/me" className="max-w-[50%] truncate text-sm font-semibold text-forest-ink/80 hover:text-white md:hidden">
             {displayNameOf(me)}
           </NavLink>
         </div>

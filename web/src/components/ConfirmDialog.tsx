@@ -1,5 +1,6 @@
 import { AlertDialog } from "radix-ui";
-import { useState, type ReactNode } from "react";
+import { useEffect, useState, type ReactNode } from "react";
+import { ApiError } from "../api/client";
 import { Button } from "./Button";
 
 export interface ConfirmDialogProps {
@@ -11,7 +12,7 @@ export interface ConfirmDialogProps {
   confirmLabel: string;
   cancelLabel?: string;
   destructive?: boolean;
-  /** 실패하면 창을 열어 둔다. 오류 안내는 부르는 쪽에서 토스트로. */
+  /** 던지면 창을 열어 둔 채 창 안에 오류 안내를 띄운다(서버가 준 문구). */
   onConfirm: () => Promise<unknown> | void;
 }
 
@@ -27,14 +28,22 @@ export function ConfirmDialog({
   onConfirm,
 }: ConfirmDialogProps) {
   const [pending, setPending] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (open) setError(null);
+  }, [open]);
 
   async function confirm() {
+    if (pending) return;
     setPending(true);
+    setError(null);
     try {
       await onConfirm();
       onOpenChange(false);
-    } catch {
-      // 창은 열어 둔다.
+    } catch (err) {
+      // 창이 열려 있는 동안 바깥은 화면 읽기 프로그램에서 가려지므로 안내는 창 안에.
+      setError(err instanceof ApiError ? err.message : "처리하지 못했어요. 잠시 뒤 다시 시도하세요.");
     } finally {
       setPending(false);
     }
@@ -47,9 +56,14 @@ export function ConfirmDialog({
         <AlertDialog.Content className="dialog fixed top-1/2 left-1/2 z-50 w-[min(92vw,26rem)] rounded-panel bg-paper p-6 shadow-[0_12px_40px_-12px_rgb(27_35_30/0.35)]">
           <AlertDialog.Title className="text-lg font-bold">{title}</AlertDialog.Title>
           <AlertDialog.Description className="mt-2 text-ink-soft">{description}</AlertDialog.Description>
+          <p role="alert" className="empty:hidden mt-4 rounded-ctl bg-danger-soft px-3 py-2 text-[15px] font-medium text-danger-strong">
+            {error}
+          </p>
           <div className="mt-6 flex justify-end gap-2">
             <AlertDialog.Cancel asChild>
-              <Button disabled={pending}>{cancelLabel}</Button>
+              <Button aria-disabled={pending || undefined} onClick={(e) => pending && e.preventDefault()}>
+                {cancelLabel}
+              </Button>
             </AlertDialog.Cancel>
             <Button variant={destructive ? "danger" : "primary"} pending={pending} onClick={confirm}>
               {confirmLabel}

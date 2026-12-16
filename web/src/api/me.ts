@@ -54,7 +54,8 @@ export function useRevokeMyDevice() {
   const qc = useQueryClient();
   return useMutation({
     mutationFn: (id: number) => api.post<{ device: Device }>(`/api/me/devices/${id}/revoke`),
-    onSuccess: () => qc.invalidateQueries({ queryKey: myDevicesKey }),
+    // 실패해도 목록을 새로 받는다(다른 곳에서 이미 해제됐을 수 있음).
+    onSettled: () => qc.invalidateQueries({ queryKey: myDevicesKey }),
   });
 }
 

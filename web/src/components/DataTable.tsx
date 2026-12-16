@@ -8,7 +8,7 @@ import {
   type RowData,
   type SortingState,
 } from "@tanstack/react-table";
-import { useState, type ReactNode } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import { cn } from "../lib/cn";
 import { formatCount } from "../lib/format";
 
@@ -39,6 +39,8 @@ export interface DataTableProps<T> {
   refreshing?: boolean;
   empty?: ReactNode;
   pageSize?: number;
+  /** 이 값이 바뀌면 첫 쪽으로(예: 새 검색어). 같은 조건으로 다시 받을 때는 보던 쪽을 지킨다. */
+  pageResetKey?: unknown;
 }
 
 const alignClass = { left: "text-left", right: "text-right", center: "text-center" } as const;
@@ -53,6 +55,7 @@ export function DataTable<T>({
   refreshing = false,
   empty = "표시할 내용이 없어요.",
   pageSize = PAGE_SIZE,
+  pageResetKey,
 }: DataTableProps<T>) {
   const [sorting, setSorting] = useState<SortingState>(initialSorting);
   const [pagination, setPagination] = useState({ pageIndex: 0, pageSize });
@@ -65,6 +68,8 @@ export function DataTable<T>({
     state: { sorting, pagination },
     // 숫자 열도 처음 누르면 오름차순(▲). 세 번째 누르면 정렬 해제.
     sortDescFirst: false,
+    // 창으로 돌아올 때 등 같은 목록을 다시 받아도 보던 쪽을 지킨다.
+    autoResetPageIndex: false,
     onSortingChange: (u) => {
       setSorting(u);
       // 정렬을 바꾸면 첫 쪽부터 본다.
@@ -79,6 +84,17 @@ export function DataTable<T>({
   const total = rows.length;
   const pageCount = Math.max(1, table.getPageCount());
   const pageIndex = Math.min(pagination.pageIndex, pageCount - 1);
+
+  // 목록이 줄어 보던 쪽이 없어지면 마지막 쪽으로.
+  useEffect(() => {
+    if (pagination.pageIndex > pageCount - 1) setPagination((p) => ({ ...p, pageIndex: pageCount - 1 }));
+  }, [pagination.pageIndex, pageCount]);
+
+  const [lastResetKey, setLastResetKey] = useState(pageResetKey);
+  if (!Object.is(lastResetKey, pageResetKey)) {
+    setLastResetKey(pageResetKey);
+    setPagination((p) => ({ ...p, pageIndex: 0 }));
+  }
   const colCount = table.getVisibleLeafColumns().length;
 
   return (
@@ -86,7 +102,7 @@ export function DataTable<T>({
       <div className="relative overflow-x-auto">
         {refreshing && !loading && (
           <div role="status" aria-label="새로 불러오는 중" className="absolute inset-x-0 top-0 z-10 h-0.5 overflow-hidden bg-leaf-soft">
-            <div className="h-full w-1/3 animate-[progress_1s_ease-in-out_infinite] bg-leaf" />
+            <div className="progress-bar h-full w-1/3 animate-[progress_1.1s_linear_infinite] bg-leaf" />
           </div>
         )}
         <table className="w-full border-collapse text-[15px]" aria-label={label} aria-busy={loading || refreshing || undefined}>

@@ -20,7 +20,9 @@ export function StateLayout({
   return (
     <main className="flex min-h-dvh items-center justify-center px-5 py-12">
       <section className="w-full max-w-[30rem]">
-        <p className="mb-8 text-sm font-bold tracking-tight text-leaf">FoodBank POS</p>
+        <p translate="no" className="mb-8 text-sm font-bold tracking-tight text-leaf">
+          FoodBank POS
+        </p>
         {tag && <div className="mb-3">{tag}</div>}
         <h1 className="text-[26px] leading-tight font-bold tracking-tight text-balance">{title}</h1>
         <div className="mt-4 space-y-3 text-[16px] text-ink-soft text-pretty">{children}</div>
@@ -35,7 +37,12 @@ function Who({ me }: { me: Me }) {
   return (
     <>
       접속한 계정: <span className="font-semibold text-ink">{name}</span>
-      {name !== me.user.login && <span className="text-ink-faint"> ({me.user.login})</span>}
+      {name !== me.user.login && (
+        <span translate="no" className="break-all text-ink-faint">
+          {" "}
+          ({me.user.login})
+        </span>
+      )}
     </>
   );
 }

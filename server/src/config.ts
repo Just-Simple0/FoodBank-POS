@@ -1,3 +1,4 @@
+import path from "node:path";
 import { parse as parseConnectionString } from "pg-connection-string";
 import { isLoopback, isTailnetIp } from "./net.js";
 
@@ -75,7 +76,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     identityMode,
     tailscaleBin: (env.TAILSCALE_BIN ?? "tailscale").trim() || "tailscale",
     maxDevicesPerUser,
-    webDir: env.WEB_DIR?.trim() || undefined,
+    webDir: env.WEB_DIR?.trim() ? path.resolve(env.WEB_DIR.trim()) : undefined,
     publicHosts: (env.PUBLIC_HOST ?? "")
       .split(",")
       .map((h) => h.trim())
