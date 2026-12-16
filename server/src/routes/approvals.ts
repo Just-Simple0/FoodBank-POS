@@ -7,7 +7,7 @@ import { withTx } from "../db.js";
 import { HttpError } from "../errors.js";
 import { requireAccess, requireManager, type AccessDeps } from "../gate.js";
 import { dayKey, kstDate } from "../kst.js";
-import { text } from "./products.js";
+import { text } from "../text.js";
 
 const idParam = z.object({ id: z.coerce.number().int().positive() });
 const listQuery = z.object({ status: z.enum(["pending", "approved", "rejected", "cancelled"]).default("pending") });

@@ -1,10 +1,23 @@
-import { Router } from "express";
+import { createHash } from "node:crypto";
+import express, { Router, type Request } from "express";
 import { z } from "zod";
 import { audit } from "../access.js";
-import type { Pool } from "../db.js";
+import { tidyName } from "../customer-data.js";
+import type { Pool, Queryable } from "../db.js";
 import { withTx } from "../db.js";
 import { HttpError } from "../errors.js";
-import { requireAccess, type AccessDeps } from "../gate.js";
+import { requireAccess, requireManager, type AccessDeps } from "../gate.js";
+import { CATEGORY_MAX, COLUMN, diffProduct, productInput, type ProductFields } from "../product-data.js";
+import { text } from "../text.js";
+import {
+  applyProductImport,
+  planProductImport,
+  productImportBody,
+  productImportChanges,
+  productPlanView,
+  productSummarySchema,
+  sameProductSummary,
+} from "../product-import.js";
 import { isEan13 } from "../points.js";
 
 export interface ProductRow {
@@ -26,31 +39,121 @@ export function escapeLike(s: string): string {
   return s.replace(/[\\%_]/g, (c) => `\\${c}`);
 }
 
-/** PostgreSQL 글자열에 넣을 수 없는 NUL 글자는 받지 않는다(500 대신 400). */
-export const text = () => z.string().refine((s) => !s.includes("\0"), "쓸 수 없는 글자가 있어요.");
+export const PRODUCT_PAGE_SIZE = 50;
+/** 내보내기 한 번에 넣는 최대 줄 수. */
+export const PRODUCT_EXPORT_LIMIT = 20000;
 
 const searchQuery = z.object({ q: text().pipe(z.string().trim().min(1).max(50)) });
 const barcodeParam = z.object({ code: z.string() });
-const createBody = z.object({
-  name: text().pipe(z.string().trim().min(1).max(60)),
-  category: text().pipe(z.string().trim().max(30)).default(""),
-  // 점수는 0.5점 단위
-  price: z
-    .number()
-    .min(0)
-    .max(999.5)
-    .refine((v) => Number.isInteger(v * 2), "0.5점 단위로 적으세요."),
-  barcode: z
-    .string()
-    .trim()
-    .refine(isEan13, "바코드는 13자리(EAN-13)여야 해요.")
-    .nullable()
-    .default(null),
+const idParam = z.object({ id: z.coerce.number().int().positive() });
+const version = z.string().min(1).max(64);
+// 고치기는 이름·분류를 그대로 두면 옛 데이터의 글자(겹친 띄어쓰기, 긴 이름)도 받는다. 바꾼 칸만 새 규칙으로 본다.
+const looseText = text().pipe(z.string().max(200));
+const updateBody = z.object({
+  version,
+  product: productInput.extend({ name: looseText, category: looseText.default("") }),
 });
+const deleteBody = z.object({ version });
+const flag = z.enum(["", "1"]).default("");
+const SORTS = {
+  name: 'p.name COLLATE "C"',
+  category: 'p.category COLLATE "C"',
+  price: "p.price",
+  barcode: "p.barcode",
+  created: "p.created_at",
+} as const;
+const filterQuery = z.object({
+  q: text().pipe(z.string().trim().max(60)).default(""),
+  /** 이 분류만. 빈 값은 모든 분류. */
+  category: text().pipe(z.string().max(200)).default(""),
+  /** 1이면 분류가 빈 상품만. */
+  uncategorized: flag,
+  /** 1이면 다른 상품과 바코드가 겹치는 상품만(옛 데이터 정리용). */
+  dup: flag,
+});
+const listQuery = filterQuery.extend({
+  sort: z.enum(["name", "category", "price", "barcode", "created"]).default("created"),
+  dir: z.enum(["asc", "desc"]).default("desc"),
+  page: z.coerce.number().int().min(1).max(100000).default(1),
+});
+/** 엑셀 올리기 본문은 다른 요청보다 크게 받는다. 신원·권한 확인을 지난 뒤에만 읽는다. */
+const importJson = express.json({ limit: "4mb" });
+const commitBody = productImportBody.extend({ expected: productSummarySchema });
+
+export const productNotFound = () => new HttpError(404, "PRODUCT_NOT_FOUND", "상품을 찾지 못했어요. 그사이 지워졌을 수 있어요.");
+const stale = () => new HttpError(409, "STALE", "다른 자리에서 먼저 고쳤어요. 새로 불러온 뒤 다시 하세요.");
+
+/** 다른 상품과 바코드가 겹치는지(바깥 별칭 p). */
+const DUP_SQL = "(p.barcode IS NOT NULL AND EXISTS (SELECT 1 FROM products o WHERE o.barcode = p.barcode AND o.id <> p.id))";
+
+interface ListRow extends ProductRow {
+  created_at: Date;
+  version: string;
+  dup: boolean;
+  total: number;
+}
+
+function listSql(where: string): string {
+  return `SELECT p.id, p.name, p.category, p.price, p.barcode, p.created_at, p.updated_at::text AS version, ${DUP_SQL} AS dup,
+                 count(*) OVER () AS total
+            FROM products p
+           WHERE ${where}`;
+}
+
+/** 검색 조건. 낱말마다 이름·분류에 들어 있거나, 숫자면 바코드에 들어 있어야 한다. */
+function listFilter(f: z.infer<typeof filterQuery>): { where: string; params: unknown[] } {
+  const params: unknown[] = [];
+  const conds: string[] = [];
+  if (f.uncategorized === "1") conds.push("p.category = ''");
+  else if (f.category) {
+    params.push(f.category);
+    conds.push(`p.category = $${params.length}`);
+  }
+  if (f.dup === "1") conds.push(DUP_SQL);
+  for (const t of f.q.split(/\s+/).filter(Boolean).slice(0, 5)) {
+    params.push(escapeLike(t.toLowerCase()));
+    const p = `$${params.length}`;
+    const ors = [`lower(p.name) LIKE '%' || ${p} || '%'`, `lower(p.category) LIKE '%' || ${p} || '%'`];
+    if (/^\d{2,}$/.test(t)) ors.push(`p.barcode LIKE '%' || ${p} || '%'`);
+    conds.push(`(${ors.join(" OR ")})`);
+  }
+  return { where: conds.length ? conds.join(" AND ") : "TRUE", params };
+}
+
+function listView(p: ListRow) {
+  return { ...productView(p), createdAt: p.created_at.toISOString(), version: p.version, duplicateBarcode: p.dup };
+}
+
+async function lockProduct(c: Queryable, id: number) {
+  const { rows } = await c.query<ProductRow & { version: string }>(
+    `SELECT ${PRODUCT_COLS}, updated_at::text AS version FROM products WHERE id = $1 FOR UPDATE`,
+    [id],
+  );
+  return rows[0];
+}
+
+/**
+ * 상품을 넣고·고치고·지우는 트랜잭션은 먼저 이 표 잠금을 잡는다. 엑셀 반영(SHARE ROW EXCLUSIVE)이 도는 동안에는 기다렸다가,
+ * 반영이 끝난 뒤의 상품으로 바코드를 확인한다. 줄 잠금보다 먼저 잡아서 엑셀 반영과 서로 기다리다 멈추지 않는다.
+ */
+async function lockForWrite(c: Queryable) {
+  await c.query("LOCK TABLE products IN ROW EXCLUSIVE MODE");
+}
+
+/** 같은 바코드를 동시에 등록·고치지 않게 바코드별로 줄을 세우고, 이미 쓰는 상품이 있으면 409. */
+async function claimBarcode(c: Queryable, barcode: string, exceptId?: number) {
+  await c.query("SELECT pg_advisory_xact_lock(hashtext('product-barcode:' || $1))", [barcode]);
+  const { rows } = await c.query<ProductRow>(
+    `SELECT ${PRODUCT_COLS} FROM products WHERE barcode = $1 AND id <> $2 ORDER BY id LIMIT 1`,
+    [barcode, exceptId ?? 0],
+  );
+  if (rows[0]) throw new HttpError(409, "BARCODE_EXISTS", "이미 등록된 바코드예요.", { product: productView(rows[0]) });
+}
 
 export function productsRouter(pool: Pool, deps: AccessDeps): Router {
   const r = Router();
   r.use(requireAccess(deps));
+  const actor = (req: Request) => req.access!.user.tailscale_login;
 
   // 이름(어디든 포함) 또는 바코드(앞부분)로 찾는다. 이름이 정확히 같은 것, 이름이 그걸로 시작하는 것 순.
   r.get("/search", async (req, res) => {
@@ -82,26 +185,87 @@ export function productsRouter(pool: Pool, deps: AccessDeps): Router {
     res.json({ categories: rows.map((r) => r.category) });
   });
 
-  // 상품 등록은 사무직도 승인 없이 할 수 있다(예전 앱과 같음). 제공 화면에서 처음 보는 바코드를 바로 등록할 때 쓴다.
-  r.post("/", async (req, res) => {
-    const body = createBody.parse(req.body);
-    const me = req.access!;
-    const product = await withTx(pool, async (c) => {
-      if (body.barcode) {
-        // 같은 바코드를 동시에 등록하지 않게 바코드별로 줄을 세운다.
-        await c.query("SELECT pg_advisory_xact_lock(hashtext('product-barcode:' || $1))", [body.barcode]);
-        const { rows } = await c.query<ProductRow>(`SELECT ${PRODUCT_COLS} FROM products WHERE barcode = $1 ORDER BY id LIMIT 1`, [body.barcode]);
-        if (rows[0]) {
-          throw new HttpError(409, "BARCODE_EXISTS", "이미 등록된 바코드예요.", { product: productView(rows[0]) });
-        }
+  // 상품 목록(50개씩). 겹치는 바코드가 있는 상품 수도 함께 준다(옛 데이터 정리용).
+  r.get("/", async (req, res) => {
+    const qy = listQuery.parse(req.query);
+    const { where, params } = listFilter(qy);
+    const order = `${SORTS[qy.sort]} ${qy.dir === "asc" ? "ASC" : "DESC"} NULLS LAST, p.name COLLATE "C", p.id`;
+    params.push(PRODUCT_PAGE_SIZE, (qy.page - 1) * PRODUCT_PAGE_SIZE);
+    const [{ rows }, dup] = await Promise.all([
+      pool.query<ListRow>(`${listSql(where)} ORDER BY ${order} LIMIT $${params.length - 1} OFFSET $${params.length}`, params),
+      pool.query<{ n: number }>(`SELECT count(*) AS n FROM products p WHERE ${DUP_SQL}`),
+    ]);
+    const total =
+      rows[0]?.total ??
+      (qy.page > 1 ? (await pool.query<{ n: number }>(`SELECT count(*) AS n FROM products p WHERE ${where}`, params.slice(0, -2))).rows[0]!.n : 0);
+    res.json({
+      products: rows.map(listView),
+      total,
+      page: qy.page,
+      pageSize: PRODUCT_PAGE_SIZE,
+      duplicateBarcodes: dup.rows[0]?.n ?? 0,
+    });
+  });
+
+  // 엑셀 내보내기용 전체 목록(화면이 파일을 만든다). 올리기 양식과 같은 칸이라 고쳐서 다시 올릴 수 있다.
+  r.get("/export", async (req, res) => {
+    const f = filterQuery.parse(req.query);
+    const { where, params } = listFilter(f);
+    params.push(PRODUCT_EXPORT_LIMIT + 1);
+    const { rows } = await pool.query<ProductRow>(
+      `SELECT p.id, p.name, p.category, p.price, p.barcode FROM products p WHERE ${where}
+        ORDER BY p.category COLLATE "C", p.name COLLATE "C", p.id LIMIT $${params.length}`,
+      params,
+    );
+    if (rows.length > PRODUCT_EXPORT_LIMIT) {
+      throw new HttpError(400, "EXPORT_TOO_LARGE", `한 번에 ${PRODUCT_EXPORT_LIMIT.toLocaleString("ko-KR")}개까지 내보낼 수 있어요. 검색으로 좁혀 주세요.`);
+    }
+    res.json({ products: rows.map(productView) });
+  });
+
+  // 엑셀 올리기 미리 보기: 새로 넣을 상품, 고칠 상품, 그대로인 상품, 오류 줄.
+  r.post("/import/preview", importJson, async (req, res) => {
+    const body = productImportBody.parse(req.body);
+    res.json(productPlanView(await planProductImport(pool, body.rows)));
+  });
+
+  // 엑셀 올리기 반영(사무직도 됨, 예전 앱과 같음). 미리 본 결과(expected)와 지금 결과가 다르면 다시 보게 한다.
+  r.post("/import", importJson, async (req, res) => {
+    const body = commitBody.parse(req.body);
+    const result = await withTx(pool, async (c) => {
+      // 미리 보기와 반영 사이에 다른 자리에서 상품을 바꾸지 못하게 표를 잠근다(읽기는 된다).
+      await c.query("LOCK TABLE products IN SHARE ROW EXCLUSIVE MODE");
+      const plan = await planProductImport(c, body.rows);
+      if (!sameProductSummary(plan.summary, body.expected)) {
+        throw new HttpError(409, "PREVIEW_STALE", "미리 본 뒤 상품 정보가 바뀌었어요. 다시 미리 보고 올리세요.", { summary: plan.summary });
       }
+      if (plan.summary.new + plan.summary.update === 0) throw new HttpError(400, "NOTHING_TO_IMPORT", "새로 넣거나 고칠 상품이 없어요.");
+      const { createdIds, ...out } = await applyProductImport(c, plan);
+      // 누가 어떤 상품의 점수·바코드를 바꿨는지 나중에 볼 수 있게 상품마다 전후 값을 남긴다.
+      await audit(c, "product_import", actor(req), {
+        ...out,
+        skipped: plan.summary.error,
+        created_ids: createdIds,
+        changes: productImportChanges(plan),
+      });
+      return out;
+    });
+    res.json({ result });
+  });
+
+  // 상품 등록은 사무직도 승인 없이 할 수 있다(예전 앱과 같음). 제공 화면에서 처음 보는 바코드를 바로 등록할 때도 쓴다.
+  r.post("/", async (req, res) => {
+    const body = productInput.parse(req.body);
+    const product = await withTx(pool, async (c) => {
+      await lockForWrite(c);
+      if (body.barcode) await claimBarcode(c, body.barcode);
       const { rows } = await c.query<ProductRow>(
         `INSERT INTO products(name, category, price, barcode) VALUES ($1, $2, $3, $4) RETURNING ${PRODUCT_COLS}`,
         [body.name, body.category, body.price, body.barcode],
       );
       const p = rows[0]!;
       // 0점이나 새 분류로 만든 상품도 나중에 찾아볼 수 있게 점수·분류를 함께 남긴다.
-      await audit(c, "product_created", me.user.tailscale_login, {
+      await audit(c, "product_created", actor(req), {
         product_id: p.id,
         price: Number(p.price),
         category: p.category,
@@ -112,7 +276,125 @@ export function productsRouter(pool: Pool, deps: AccessDeps): Router {
     res.status(201).json({ product: productView(product) });
   });
 
+  r.get("/:id", async (req, res) => {
+    const { id } = idParam.parse(req.params);
+    const { rows } = await pool.query<ListRow>(`${listSql("p.id = $1")}`, [id]);
+    if (!rows[0]) throw productNotFound();
+    res.json({ product: listView(rows[0]) });
+  });
+
+  // 고치기(사무직도 됨). 불러온 뒤 다른 자리에서 고쳤으면(version) 막는다.
+  // 바코드를 그대로 두면 옛 데이터의 겹친 바코드여도 고칠 수 있다. 다른 바코드로 바꿀 때만 겹침을 막는다.
+  r.patch("/:id", async (req, res) => {
+    const { id } = idParam.parse(req.params);
+    const body = updateBody.parse(req.body);
+    const product = await withTx(pool, async (c) => {
+      await lockForWrite(c);
+      const cur = await lockProduct(c, id);
+      if (!cur) throw productNotFound();
+      if (cur.version !== body.version) throw stale();
+      const before: ProductFields = { name: cur.name, category: cur.category, price: Number(cur.price), barcode: cur.barcode };
+      const raw = body.product;
+      const want: ProductFields = {
+        name: raw.name === cur.name ? cur.name : productInput.shape.name.parse(raw.name),
+        category: raw.category === cur.category ? cur.category : productInput.shape.category.parse(raw.category),
+        price: raw.price,
+        barcode: raw.barcode,
+      };
+      const changes = diffProduct(before, want);
+      if (Object.keys(changes).length === 0) throw new HttpError(400, "NO_CHANGES", "바뀐 내용이 없어요.");
+      if (changes.barcode) await claimBarcode(c, changes.barcode, id);
+      const keys = Object.keys(changes) as (keyof ProductFields)[];
+      const { rows } = await c.query<ProductRow>(
+        `UPDATE products SET ${keys.map((k, i) => `${COLUMN[k]} = $${i + 2}`).join(", ")}, updated_at = now()
+          WHERE id = $1 RETURNING ${PRODUCT_COLS}`,
+        [id, ...keys.map((k) => changes[k])],
+      );
+      await audit(c, "product_updated", actor(req), {
+        product_id: id,
+        fields: keys,
+        before: Object.fromEntries(keys.map((k) => [k, before[k]])),
+        after: changes,
+      });
+      return rows[0]!;
+    });
+    res.json({ product: productView(product) });
+  });
+
+  // 지우기는 관리직만. 지난 제공 기록은 상품 이름·분류·점수를 따로 갖고 있어 그대로 남는다.
+  r.post("/:id/delete", requireManager(), async (req, res) => {
+    const { id } = idParam.parse(req.params);
+    const body = deleteBody.parse(req.body);
+    await withTx(pool, async (c) => {
+      await lockForWrite(c);
+      const cur = await lockProduct(c, id);
+      if (!cur) throw productNotFound();
+      if (cur.version !== body.version) throw stale();
+      await c.query("DELETE FROM products WHERE id = $1", [id]);
+      // 행이 없어지므로 무엇을 지웠는지 감사 기록에 남긴다(상품 정보는 개인정보가 아니다).
+      await audit(c, "product_deleted", actor(req), {
+        product_id: id,
+        name: cur.name,
+        category: cur.category,
+        price: Number(cur.price),
+        barcode: cur.barcode,
+      });
+    });
+    res.json({ deleted: id });
+  });
+
   return r;
+}
+
+/** 새 분류 이름은 정리하고 30자까지. 이미 있는 분류(상품이나 정책에 있는 글자)는 그대로 받는다. */
+const newCategory = text().pipe(z.string().transform(tidyName).pipe(z.string().min(1, "분류가 비어 있어요.").max(CATEGORY_MAX)));
+const policyInput = z.object({
+  category: text().pipe(z.string().min(1).max(200)),
+  mode: z.enum(["category", "price"]),
+  limit: z.number().int().min(1).max(999),
+  active: z.boolean(),
+});
+const policiesBody = z.object({
+  version,
+  policies: z
+    .array(policyInput)
+    .max(500),
+});
+
+interface PolicyDbRow {
+  category: string;
+  mode: "category" | "price";
+  limit_qty: number;
+  active: boolean;
+  updated_at: string;
+}
+
+/** 정책 관리 화면용: 상품에 쓰인 분류와 정책이 있는 분류를 모두, 상품 수와 함께. version은 정책 전체의 판. */
+async function policyBoard(db: Queryable) {
+  const [{ rows: policies }, { rows: cats }] = await Promise.all([
+    db.query<PolicyDbRow>(
+      'SELECT category, mode, limit_qty, active, updated_at::text AS updated_at FROM category_policies ORDER BY category COLLATE "C"',
+    ),
+    db.query<{ category: string; n: number }>("SELECT category, count(*) AS n FROM products WHERE category <> '' GROUP BY category"),
+  ]);
+  const counts = new Map(cats.map((c) => [c.category, c.n]));
+  const byCat = new Map(policies.map((p) => [p.category, p]));
+  const all = [...new Set([...counts.keys(), ...byCat.keys()])].sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
+  const version = createHash("sha256")
+    .update(JSON.stringify(policies.map((p) => [p.category, p.mode, p.limit_qty, p.active, p.updated_at])))
+    .digest("base64url");
+  return {
+    version,
+    categories: all.map((category) => {
+      const p = byCat.get(category);
+      return {
+        category,
+        products: counts.get(category) ?? 0,
+        // 한도가 1보다 작게 들어 있으면 1로 본다(제공 화면과 같음).
+        policy: p ? { mode: p.mode, limit: Math.max(1, p.limit_qty), active: p.active } : null,
+      };
+    }),
+  };
 }
 
 export function categoryPoliciesRouter(pool: Pool, deps: AccessDeps): Router {
@@ -121,6 +403,50 @@ export function categoryPoliciesRouter(pool: Pool, deps: AccessDeps): Router {
   r.get("/", async (_req, res) => {
     res.json({ policies: await loadPolicies(pool) });
   });
+
+  r.get("/board", async (_req, res) => {
+    res.json(await policyBoard(pool));
+  });
+
+  // 정책 전체를 한 번에 저장한다(사무직도 됨, 예전 앱과 같음). 목록에서 뺀 분류의 정책은 지운다.
+  // 불러온 뒤 다른 자리에서 저장했으면(version) 막는다.
+  r.put("/", async (req, res) => {
+    const body = policiesBody.parse(req.body);
+    const actor = req.access!.user.tailscale_login;
+    const board = await withTx(pool, async (c) => {
+      await c.query("LOCK TABLE category_policies IN SHARE ROW EXCLUSIVE MODE");
+      const cur = await policyBoard(c);
+      if (cur.version !== body.version) throw stale();
+      const known = new Set(cur.categories.map((x) => x.category));
+      const policies = body.policies.map((p) => ({ ...p, category: known.has(p.category) ? p.category : newCategory.parse(p.category) }));
+      if (new Set(policies.map((p) => p.category)).size !== policies.length) {
+        throw new HttpError(400, "DUPLICATE_CATEGORY", "같은 분류가 두 번 들어 있어요.");
+      }
+      const before = new Map(cur.categories.filter((x) => x.policy).map((x) => [x.category, x.policy!]));
+      const wanted = new Set(policies.map((p) => p.category));
+      const removed = [...before.keys()].filter((k) => !wanted.has(k));
+      const changed = policies.filter((p) => {
+        const b = before.get(p.category);
+        return !b || b.mode !== p.mode || b.limit !== p.limit || b.active !== p.active;
+      });
+      if (removed.length === 0 && changed.length === 0) throw new HttpError(400, "NO_CHANGES", "바뀐 내용이 없어요.");
+      if (removed.length) await c.query("DELETE FROM category_policies WHERE category = ANY($1::text[])", [removed]);
+      for (const p of changed) {
+        await c.query(
+          `INSERT INTO category_policies(category, mode, limit_qty, active) VALUES ($1, $2, $3, $4)
+           ON CONFLICT (category) DO UPDATE SET mode = EXCLUDED.mode, limit_qty = EXCLUDED.limit_qty, active = EXCLUDED.active, updated_at = now()`,
+          [p.category, p.mode, p.limit, p.active],
+        );
+      }
+      await audit(c, "category_policies_updated", actor, {
+        changed: changed.map((p) => ({ category: p.category, mode: p.mode, limit: p.limit, active: p.active })),
+        removed,
+      });
+      return policyBoard(c);
+    });
+    res.json(board);
+  });
+
   return r;
 }
 

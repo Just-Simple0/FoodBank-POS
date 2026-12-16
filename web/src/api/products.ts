@@ -1,0 +1,169 @@
+import { keepPreviousData, useQuery } from "@tanstack/react-query";
+import type { CategoryPolicy } from "../lib/points";
+import { api } from "./client";
+import type { Product } from "./provision";
+
+export type { Product };
+
+/** 가짜 데이터로만 시험한다. */
+export interface ProductView extends Product {
+  createdAt: string;
+  version: string;
+  /** 다른 상품과 바코드가 겹친다(옛 데이터). */
+  duplicateBarcode: boolean;
+}
+
+export type ProductSort = "name" | "category" | "price" | "barcode" | "created";
+
+export interface ProductListParams {
+  q: string;
+  /** 빈 값은 모든 분류. */
+  category: string;
+  /** 분류가 빈 상품만. category보다 먼저. */
+  uncategorized: boolean;
+  /** 바코드가 겹치는 상품만. */
+  dup: boolean;
+  sort: ProductSort;
+  dir: "asc" | "desc";
+  page: number;
+}
+
+export const DEFAULT_PRODUCT_SORT: Pick<ProductListParams, "sort" | "dir"> = { sort: "created", dir: "desc" };
+
+export interface ProductPage {
+  products: ProductView[];
+  total: number;
+  page: number;
+  pageSize: number;
+  /** 바코드가 겹치는 상품 수(전체). */
+  duplicateBarcodes: number;
+}
+
+export interface ProductInput {
+  name: string;
+  category: string;
+  price: number;
+  barcode: string | null;
+}
+
+/** 엑셀 한 줄. 글자 그대로 보내고 서버가 정리한다. category가 null이면 파일에 분류 칸이 없는 것(있던 분류를 둔다). */
+export interface ProductImportRow {
+  row: number;
+  name: string;
+  category: string | null;
+  price: string;
+  barcode: string;
+  broken: string[];
+}
+
+export interface ProductImportSummary {
+  total: number;
+  new: number;
+  update: number;
+  same: number;
+  error: number;
+  digest: string;
+}
+
+export interface ProductImportPreview {
+  summary: ProductImportSummary;
+  rows: {
+    row: number;
+    action: "new" | "update" | "same" | "error";
+    productId?: number;
+    values: Partial<ProductInput>;
+    /** 있던 상품의 지금 이름과 바뀌는 칸의 지금 값. */
+    before?: Partial<ProductInput>;
+    errors: string[];
+  }[];
+}
+
+export interface PolicyBoard {
+  version: string;
+  categories: { category: string; products: number; policy: Omit<CategoryPolicy, "category"> | null }[];
+}
+
+function filterQuery(p: Partial<ProductListParams>, s = new URLSearchParams()) {
+  if (p.q) s.set("q", p.q);
+  if (p.uncategorized) s.set("uncategorized", "1");
+  else if (p.category) s.set("category", p.category);
+  if (p.dup) s.set("dup", "1");
+  return s;
+}
+
+function listQuery(p: ProductListParams) {
+  const s = filterQuery(p);
+  if (p.sort !== DEFAULT_PRODUCT_SORT.sort || p.dir !== DEFAULT_PRODUCT_SORT.dir) {
+    s.set("sort", p.sort);
+    s.set("dir", p.dir);
+  }
+  if (p.page > 1) s.set("page", String(p.page));
+  const qs = s.toString();
+  return qs ? `?${qs}` : "";
+}
+
+/** 상품이 바뀌면 이 아래를 모두 새로 받는다(제공 화면의 찾기·분류 목록 포함). */
+/** 엑셀 올리기 한 번에 받는 줄 수(서버 MAX_PRODUCT_IMPORT_ROWS와 같음). */
+export const MAX_PRODUCT_IMPORT_ROWS = 5000;
+
+export const productsKey = ["products"] as const;
+export const policiesKey = ["category-policies"] as const;
+export const productListKey = (p: ProductListParams) => ["products", "list", p] as const;
+export const productKey = (id: number) => ["products", "detail", id] as const;
+export const policyBoardKey = ["category-policies", "board"] as const;
+
+export function useProductList(p: ProductListParams) {
+  return useQuery({
+    queryKey: productListKey(p),
+    queryFn: () => api.get<ProductPage>(`/api/products${listQuery(p)}`),
+    placeholderData: keepPreviousData,
+  });
+}
+
+export function useProduct(id: number | null) {
+  return useQuery({
+    queryKey: productKey(id ?? 0),
+    queryFn: () => api.get<{ product: ProductView }>(`/api/products/${id}`).then((r) => r.product),
+    enabled: id !== null,
+    // 고치기 창을 열 때마다 새로 받는다. 다른 자리에서 고쳤을 수 있다.
+    staleTime: 0,
+  });
+}
+
+export function createProduct(product: ProductInput) {
+  return api.post<{ product: Product }>("/api/products", product).then((r) => r.product);
+}
+
+export function updateProduct(id: number, version: string, product: ProductInput) {
+  return api.patch<{ product: Product }>(`/api/products/${id}`, { version, product }).then((r) => r.product);
+}
+
+export function deleteProduct(id: number, version: string) {
+  return api.post<{ deleted: number }>(`/api/products/${id}/delete`, { version });
+}
+
+export function exportProducts(p: Pick<ProductListParams, "q" | "category" | "uncategorized" | "dup">) {
+  const qs = filterQuery(p).toString();
+  return api.get<{ products: Product[] }>(`/api/products/export${qs ? `?${qs}` : ""}`).then((r) => r.products);
+}
+
+export function previewProductImport(rows: ProductImportRow[]) {
+  return api.post<ProductImportPreview>("/api/products/import/preview", { rows });
+}
+
+export function commitProductImport(rows: ProductImportRow[], expected: ProductImportSummary) {
+  return api.post<{ result: { created: number; updated: number } }>("/api/products/import", { rows, expected }).then((r) => r.result);
+}
+
+export function usePolicyBoard() {
+  return useQuery({
+    queryKey: policyBoardKey,
+    queryFn: () => api.get<PolicyBoard>("/api/category-policies/board"),
+    // 저장하지 않은 편집 중에 창으로 돌아와도 판이 바뀌어 덮이지 않게, 저절로 다시 받지 않는다.
+    refetchOnWindowFocus: false,
+  });
+}
+
+export function savePolicies(version: string, policies: CategoryPolicy[]) {
+  return api.put<PolicyBoard>("/api/category-policies", { version, policies });
+}
