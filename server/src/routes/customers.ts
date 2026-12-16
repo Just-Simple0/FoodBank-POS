@@ -67,7 +67,7 @@ export function customersRouter(pool: Pool, deps: AccessDeps, now: () => Date): 
       `SELECT id, name, birth, gender, status, region1, phone_primary, note
          FROM customers
         WHERE status = '지원' AND ${NAME_NORM_SQL} LIKE $1 || '%'
-        ORDER BY ${NAME_NORM_SQL} = $2 DESC, name, birth NULLS LAST, id
+        ORDER BY ${NAME_NORM_SQL} = $2 DESC, name COLLATE "C", birth NULLS LAST, id
         LIMIT 20`,
       [escapeLike(norm), norm],
     );

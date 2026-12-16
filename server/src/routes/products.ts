@@ -59,7 +59,7 @@ export function productsRouter(pool: Pool, deps: AccessDeps): Router {
     const { rows } = await pool.query<ProductRow>(
       `SELECT ${PRODUCT_COLS} FROM products
         WHERE lower(name) LIKE '%' || $1 || '%' OR barcode LIKE $1 || '%'
-        ORDER BY lower(name) = $2 DESC, lower(name) LIKE $1 || '%' DESC, name, id
+        ORDER BY lower(name) = $2 DESC, lower(name) LIKE $1 || '%' DESC, name COLLATE "C", id
         LIMIT 10`,
       [like, q.toLowerCase()],
     );
@@ -77,7 +77,7 @@ export function productsRouter(pool: Pool, deps: AccessDeps): Router {
 
   r.get("/categories", async (_req, res) => {
     const { rows } = await pool.query<{ category: string }>(
-      "SELECT DISTINCT category FROM products WHERE category <> '' ORDER BY category",
+      "SELECT DISTINCT category COLLATE \"C\" AS category FROM products WHERE category <> '' ORDER BY 1",
     );
     res.json({ categories: rows.map((r) => r.category) });
   });
@@ -126,7 +126,7 @@ export function categoryPoliciesRouter(pool: Pool, deps: AccessDeps): Router {
 
 export async function loadPolicies(db: Pick<Pool, "query">) {
   const { rows } = await db.query<{ category: string; mode: "category" | "price"; limit_qty: number; active: boolean }>(
-    "SELECT category, mode, limit_qty, active FROM category_policies ORDER BY category",
+    "SELECT category, mode, limit_qty, active FROM category_policies ORDER BY category COLLATE \"C\"",
   );
   // 한도가 1보다 작게 들어 있으면 1로 본다(예전 앱과 같음).
   return rows.map((p) => ({ category: p.category, mode: p.mode, limit: Math.max(1, p.limit_qty), active: p.active }));
