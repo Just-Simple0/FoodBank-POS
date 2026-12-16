@@ -432,6 +432,37 @@ describe("물품 제공", () => {
     expect(within(screen.getByRole("table", { name: "담은 물건" })).getByText("컵라면")).toBeInTheDocument();
   });
 
+  it("다른 고객을 확인하는 사이 바코드 조회가 시작되면 고객을 바꾸지 않는다", async () => {
+    let releaseStatus!: () => void;
+    const statusGate = new Promise<void>((r) => (releaseStatus = r));
+    let releaseScan!: () => void;
+    const scanGate = new Promise<void>((r) => (releaseScan = r));
+    routes({
+      "GET /api/customers/search?q=%EA%B9%80%EB%B0%94": () => ({ body: { customers: [hit({ id: 8, name: "김바다" })] } }),
+      "GET /api/customers/8/provision-status": async () => {
+        await statusGate;
+        return { body: status({ customer: { ...hit({ id: 8, name: "김바다" }), status: "지원", note: "" } }) };
+      },
+      "GET /api/products/barcode/2000000000022": async () => {
+        await scanGate;
+        return { body: { product: { ...cupRamen, barcode: "2000000000022" } } };
+      },
+    });
+    const user = await addCustomer();
+    await user.type(entry(), "2000000000015{Enter}");
+    await screen.findByRole("table", { name: "담은 물건" });
+    // 김바다를 넣으려고 확인을 보낸 뒤, 답이 오기 전에 김하늘 칸에서 바코드를 찍는다.
+    await user.type(screen.getByRole("textbox", { name: "고객 이름" }), "김바{Enter}");
+    await user.type(entry(), "2000000000022{Enter}");
+    await waitFor(() => expect(screen.getByRole("button", { name: /제공 기록하기/ })).toBeDisabled());
+    releaseStatus();
+    expect(await screen.findByText("바코드를 찾거나 기록하는 중이에요. 끝난 뒤에 고객을 바꿀 수 있어요.")).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "김하늘" })).toBeInTheDocument();
+    releaseScan();
+    expect(await within(screen.getByRole("table", { name: "담은 물건" })).findByText("컵라면")).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "김하늘" })).toBeInTheDocument();
+  });
+
   it("상품 수량 칸에 바코드가 찍히면 친 수량은 두고 바코드만 넘긴다", async () => {
     routes();
     const user = await addCustomer();

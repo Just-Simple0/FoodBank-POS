@@ -1,5 +1,5 @@
 import { useQueryClient } from "@tanstack/react-query";
-import { useEffect, useMemo, useReducer, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from "react";
 import { ApiError } from "../../api/client";
 import {
   fetchProvisionStatus,
@@ -91,6 +91,12 @@ export function ProvideTab() {
   const qc = useQueryClient();
   // 담는 칸이 바코드를 찾거나 기록을 보내는 중이면 고객을 바꾸지 못하게 한다(바꾸면 그 일이 끊긴다).
   const [panelBusy, setPanelBusy] = useState(false);
+  // 고객 확인을 기다리는 사이에 바코드 조회가 시작될 수 있으니, 바꾸기 직전에는 이 값을 다시 본다.
+  const panelBusyRef = useRef(false);
+  const onPanelBusy = useCallback((busy: boolean) => {
+    panelBusyRef.current = busy;
+    setPanelBusy(busy);
+  }, []);
 
   useEffect(() => {
     saveDraft(key, {
@@ -106,7 +112,7 @@ export function ProvideTab() {
 
   /** 대기에 넣기. 이번 달에 이미 받아 간 고객은 넣지 않고 까닭을 돌려준다(찾기 칸에 뜬다). */
   async function addVisitor(c: CustomerHit, isCurrent: () => boolean): Promise<string | void> {
-    if (panelBusy) return BUSY;
+    if (panelBusyRef.current) return BUSY;
     if (!queue.visitors.some((v) => v.customerId === c.id)) {
       let s: ProvisionStatus;
       try {
@@ -119,6 +125,8 @@ export function ProvideTab() {
       }
       // 확인하는 사이 찾기 칸에 다른 이름을 적었으면 이 고객은 넣지 않는다.
       if (!isCurrent()) return;
+      // 기다리는 사이 지금 고객의 바코드 조회나 기록이 시작됐으면 바꾸지 않는다.
+      if (panelBusyRef.current) return BUSY;
     }
     dispatch({ type: "add", customerId: c.id });
     requestAnimationFrame(focusEntry);
@@ -175,7 +183,7 @@ export function ProvideTab() {
           visitor={active}
           entryRef={entryRef}
           focusEntry={focusEntry}
-          onBusyChange={setPanelBusy}
+          onBusyChange={onPanelBusy}
           dispatchCart={(action) => dispatch({ type: "cart", customerId: active.customerId, action })}
           setLifelove={(value) => dispatch({ type: "lifelove", customerId: active.customerId, value })}
           onDone={() => {
