@@ -26,8 +26,6 @@ npm run pos -- create-manager --login 관리직계정@example.com --name 이름
 npm run pos -- start         # API와 화면을 같은 주소에서
 ```
 
-화면만 고칠 때는 API를 켜 둔 채 `npm run dev:web`(127.0.0.1:5173, `/api`는 3000으로 넘김)을 씁니다.
-
 ### 가짜 데이터로 화면 보기
 
 실제 데이터 없이 화면을 확인할 때는 데모 서버를 씁니다. 로컬 PostgreSQL에 임시 DB를 만들어 가짜 계정·기기를 넣고, 끝내면 지웁니다. 개발 PC에서만 켜세요(`DATABASE_URL`이 정해져 있으면 켜지지 않아요).
@@ -37,6 +35,8 @@ npm run build -w web
 $env:TEST_DATABASE_URL = "postgres://postgres:암호@127.0.0.1:5432/postgres"
 npm run demo -w server       # http://127.0.0.1:3100/__demo 에서 누구로 접속할지 고르기
 ```
+
+화면을 고치면서 바로 보려면 데모 서버를 켜 둔 채 `npm run dev:web`을 씁니다. http://127.0.0.1:5173/__demo 에서 누구로 접속할지 고르면 `/api`는 데모 서버로 넘어갑니다. 실제 API(`pos start`)는 Tailscale serve를 거친 요청만 받으므로 개발 서버에서 바로 붙일 수 없어요.
 
 테스트는 로컬 PostgreSQL에 임시 DB를 만들어 돌립니다.
 

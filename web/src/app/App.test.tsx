@@ -1,3 +1,4 @@
+import { focusManager } from "@tanstack/react-query";
 import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -82,6 +83,60 @@ describe("메뉴와 역할", () => {
     renderApp("/me");
     expect(await screen.findByRole("heading", { name: "이 기기로는 접속할 수 없어요" })).toBeInTheDocument();
     expect(screen.queryByText("이사무")).not.toBeInTheDocument();
+  });
+
+  it("기기의 사람이 바뀌어 다시 들어오면 앞사람이 받아 둔 기기 목록을 보이지 않고 새로 받는다", async () => {
+    let who: "staff" | "error" | "manager" = "staff";
+    const { calls } = mockFetch({
+      "GET /api/me": () =>
+        who === "error"
+          ? { status: 403, body: { error: "IDENTITY_MISMATCH", message: "로그인 계정과 기기 주인이 달라요." } }
+          : { body: who === "staff" ? staff() : me({ device: device({ id: 7, name: "manager-laptop" }) }) },
+      "GET /api/me/devices": () => ({
+        body: { devices: who === "staff" ? [device({ id: 1, name: "staff-old-phone" })] : [device({ id: 7, name: "manager-laptop" })] },
+      }),
+      "GET /api/admin/notifications?open=1": () => ({ body: { notifications: [] } }),
+    });
+    const { qc } = renderApp("/me");
+    expect(await screen.findByText("staff-old-phone")).toBeInTheDocument();
+
+    who = "error";
+    await qc.refetchQueries({ queryKey: ["me"], exact: true }).catch(() => undefined);
+    expect(await screen.findByRole("heading", { name: "이 기기로는 접속할 수 없어요" })).toBeInTheDocument();
+
+    who = "manager";
+    const before = calls.filter((c) => c.url === "/api/me/devices").length;
+    await userEvent.click(screen.getByRole("button", { name: "다시 시도" }));
+    expect((await screen.findAllByText("manager-laptop")).length).toBeGreaterThan(0);
+    expect(screen.queryByText("staff-old-phone")).not.toBeInTheDocument();
+    expect(calls.filter((c) => c.url === "/api/me/devices").length).toBe(before + 1);
+  });
+
+  it("아무것도 누르지 않아도 창으로 돌아오면 접속 상태를 다시 확인한다", async () => {
+    let blocked = false;
+    mockFetch({
+      "GET /api/me": () => ({ body: blocked ? me({ state: "device_blocked", device: null }) : staff() }),
+      "GET /api/me/devices": () => ({ body: { devices: [] } }),
+    });
+    renderApp("/me");
+    expect(await screen.findByRole("heading", { name: "내 정보" })).toBeInTheDocument();
+    blocked = true;
+    focusManager.setFocused(false);
+    focusManager.setFocused(true);
+    expect(await screen.findByRole("heading", { name: "관리직이 해제한 기기예요" })).toBeInTheDocument();
+    focusManager.setFocused(undefined);
+  });
+
+  it("안내 화면으로 바뀌면 브라우저 탭 제목도 바뀐다", async () => {
+    let blocked = false;
+    const { qc } = (mockFetch({
+      "GET /api/me": () => ({ body: blocked ? me({ state: "device_blocked", device: null }) : staff() }),
+      "GET /api/me/devices": () => ({ body: { devices: [] } }),
+    }), renderApp("/me"));
+    await waitFor(() => expect(document.title).toBe("내 정보 · FoodBank POS"));
+    blocked = true;
+    await qc.refetchQueries({ queryKey: ["me"], exact: true });
+    await waitFor(() => expect(document.title).toBe("관리직이 해제한 기기예요 · FoodBank POS"));
   });
 
   it("다시 확인하다 서버에 잠깐 닿지 못하면 이전 화면을 그대로 둔다", async () => {

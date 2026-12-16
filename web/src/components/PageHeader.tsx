@@ -1,10 +1,9 @@
-import { useEffect, type ReactNode } from "react";
+import type { ReactNode } from "react";
+import { useDocumentTitle } from "../lib/useDocumentTitle";
 
 /** 화면 제목. 브라우저 탭 제목도 같이 바꾼다. */
 export function PageHeader({ title, description, actions }: { title: string; description?: ReactNode; actions?: ReactNode }) {
-  useEffect(() => {
-    document.title = `${title} · FoodBank POS`;
-  }, [title]);
+  useDocumentTitle(title);
   return (
     <header className="mb-7 flex flex-wrap items-end justify-between gap-4">
       <div>

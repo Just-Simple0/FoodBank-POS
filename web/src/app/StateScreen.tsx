@@ -4,6 +4,7 @@ import { displayNameOf } from "../api/me";
 import { Button } from "../components/Button";
 import { Tag } from "../components/Tag";
 import { formatCount } from "../lib/format";
+import { useDocumentTitle } from "../lib/useDocumentTitle";
 
 /** 앱을 쓸 수 없을 때 보이는 한 장짜리 안내. 무슨 일인지, 누가 무엇을 하면 되는지만 말한다. */
 export function StateLayout({
@@ -17,6 +18,7 @@ export function StateLayout({
   children: ReactNode;
   footer?: ReactNode;
 }) {
+  useDocumentTitle(title);
   return (
     <main className="flex min-h-dvh items-center justify-center px-5 py-12">
       <section className="w-full max-w-[30rem]">

@@ -37,7 +37,10 @@ export function useMe() {
     queryKey: meKey,
     queryFn: () => api.get<Me>("/api/me"),
     // 승인을 기다리는 동안은 30초마다 다시 확인해, 승인되면 화면이 저절로 바뀐다.
-    refetchInterval: (q) => (q.state.data && q.state.data.state !== "ok" ? 30_000 : false),
+    // 쓰는 중에도 1분마다, 그리고 창으로 돌아올 때마다 확인한다. 기기의 Tailscale 로그인이 바뀌거나
+    // 관리직이 기기를 해제했는데 아무것도 누르지 않으면 앞사람 정보가 화면에 남기 때문이다.
+    refetchInterval: (q) => (q.state.data && q.state.data.state !== "ok" ? 30_000 : 60_000),
+    refetchOnWindowFocus: "always",
   });
 }
 
