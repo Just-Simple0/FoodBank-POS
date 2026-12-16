@@ -1,0 +1,305 @@
+import { z } from "zod";
+import {
+  COLUMN,
+  CUSTOMER_COLS,
+  fieldsOf,
+  MANAGER_ONLY_FIELDS,
+  NAME_NORM_SQL,
+  normalizeName,
+  parseBirth,
+  parseGender,
+  parseStatus,
+  pickPhones,
+  type CustomerDbRow,
+  type CustomerFields,
+  type FieldName,
+} from "./customer-data.js";
+import type { Queryable } from "./db.js";
+import { HttpError } from "./errors.js";
+
+/** 한 번에 올릴 수 있는 줄 수. */
+export const MAX_IMPORT_ROWS = 5000;
+
+/**
+ * 상태 처리 방식.
+ * - file: 파일의 상태를 따른다. 빈 칸이면 새 고객은 지원, 있던 고객은 그대로.
+ * - all-support: 파일의 모든 고객을 지원으로.
+ * - all-support-stop-others: 파일의 모든 고객을 지원으로, 파일에 없는 지원 고객은 중단으로.
+ */
+export const IMPORT_MODES = ["file", "all-support", "all-support-stop-others"] as const;
+export type ImportMode = (typeof IMPORT_MODES)[number];
+
+const cell = z
+  .string()
+  .max(1000)
+  .refine((s) => !s.includes("\0"), "쓸 수 없는 글자가 있어요.")
+  .default("");
+
+/** 화면이 엑셀에서 읽어 보내는 한 줄. 모두 글자 그대로(정리는 서버가 한다). 주민번호는 보내지 않는다. */
+export const importRow = z.object({
+  /** 엑셀의 행 번호(안내용). */
+  row: z.number().int().min(1).max(1_000_000),
+  name: cell,
+  birth: cell,
+  gender: cell,
+  status: cell,
+  region1: cell,
+  address: cell,
+  /** 휴대전화 칸들을 이어 붙인 글 */
+  mobile: cell,
+  /** 일반 전화 칸들을 이어 붙인 글 */
+  tel: cell,
+  userType: cell,
+  category: cell,
+  note: cell,
+});
+export type ImportRow = z.infer<typeof importRow>;
+
+export const importBody = z.object({
+  rows: z.array(importRow).min(1, "올릴 줄이 없어요.").max(MAX_IMPORT_ROWS, `한 번에 ${MAX_IMPORT_ROWS}줄까지 올릴 수 있어요.`),
+  mode: z.enum(IMPORT_MODES),
+});
+
+export const summarySchema = z.object({
+  total: z.number().int(),
+  new: z.number().int(),
+  update: z.number().int(),
+  same: z.number().int(),
+  error: z.number().int(),
+  stop: z.number().int(),
+});
+export type ImportSummary = z.infer<typeof summarySchema>;
+
+const LIMITS: Partial<Record<FieldName, number>> = { name: 40, region1: 40, address: 200, userType: 40, category: 40, note: 500 };
+
+interface Normalized {
+  row: number;
+  key: string;
+  /** 파일에 값이 있는 칸만(빈 칸은 있던 값을 지우지 않는다). */
+  given: Partial<CustomerFields>;
+  errors: string[];
+  warnings: string[];
+}
+
+/** 이름 앞의 목록 번호("7. 홍길동")를 뗀다. */
+export function cleanName(s: string): string {
+  return s.trim().replace(/^\d+\s*[.)\-]\s*/, "").trim();
+}
+
+export function normalizeRow(r: ImportRow, today: string): Normalized {
+  const errors: string[] = [];
+  const warnings: string[] = [];
+  const given: Partial<CustomerFields> = {};
+
+  const name = cleanName(r.name);
+  if (!name) errors.push("이름이 없어요.");
+  else given.name = name;
+
+  if (!r.birth.trim()) errors.push("생년월일이 없어요.");
+  else {
+    const b = parseBirth(r.birth, today);
+    if (b) given.birth = b;
+    else errors.push("생년월일을 읽지 못했어요(예: 1948-03-12).");
+  }
+
+  const g = parseGender(r.gender);
+  if (g === undefined) errors.push("성별은 남·여로 적으세요.");
+  else if (g) given.gender = g;
+
+  const st = parseStatus(r.status);
+  if (st === undefined) errors.push("상태는 지원·중단·제외·사망 중 하나예요.");
+  else if (st) given.status = st;
+
+  for (const k of ["region1", "address", "userType", "category", "note"] as const) {
+    const v = r[k].trim();
+    if (v) given[k] = v;
+  }
+  for (const [k, max] of Object.entries(LIMITS) as [FieldName, number][]) {
+    const v = given[k];
+    if (typeof v === "string" && v.length > max) errors.push(`${LABEL[k]}이(가) ${max}자를 넘어요.`);
+  }
+
+  if (r.mobile.trim() || r.tel.trim()) {
+    const p = pickPhones(r.mobile, r.tel);
+    if (p.primary) given.phonePrimary = p.primary;
+    if (p.secondary) given.phoneSecondary = p.secondary;
+    if (!p.primary) warnings.push("전화번호를 읽지 못해 비워 둬요.");
+    if (p.dropped > 0) warnings.push(`전화번호는 두 개까지만 넣어요(${p.dropped}개 뺌).`);
+  }
+
+  return { row: r.row, key: name && given.birth ? `${normalizeName(name)}|${given.birth}` : "", given, errors, warnings };
+}
+
+export const LABEL: Record<FieldName, string> = {
+  name: "이름",
+  birth: "생년월일",
+  gender: "성별",
+  status: "상태",
+  region1: "행정구역",
+  address: "주소",
+  phonePrimary: "전화번호",
+  phoneSecondary: "보조 전화번호",
+  userType: "이용자구분",
+  category: "이용자분류",
+  note: "비고",
+};
+
+export type RowAction = "new" | "update" | "same" | "error";
+export interface PlannedRow {
+  row: number;
+  action: RowAction;
+  customerId?: number;
+  /** 새 고객이면 넣을 값 전체, 있던 고객이면 바뀌는 칸만. */
+  values: Partial<CustomerFields>;
+  errors: string[];
+  warnings: string[];
+}
+export interface ImportPlan {
+  rows: PlannedRow[];
+  stop: { id: number; name: string; birth: string | null }[];
+  summary: ImportSummary;
+}
+
+/**
+ * 파일 줄을 있던 고객과 맞춰 본다. 이름(공백·하이픈·대소문자 무시)과 생년월일이 같으면 같은 고객.
+ * 같은 이름·생년월일이 여럿이면 누구인지 알 수 없어 그 줄은 오류로 둔다.
+ */
+export async function planImport(db: Queryable, rows: readonly ImportRow[], mode: ImportMode, today: string): Promise<ImportPlan> {
+  const norm = rows.map((r) => normalizeRow(r, today));
+  const keys = [...new Set(norm.map((n) => n.key).filter(Boolean))];
+  const names = keys.map((k) => k.split("|")[0]!);
+  const births = keys.map((k) => k.split("|")[1]!);
+  const { rows: found } = await db.query<CustomerDbRow & { norm: string }>(
+    `SELECT ${CUSTOMER_COLS}, ${NAME_NORM_SQL} AS norm FROM customers
+      WHERE (${NAME_NORM_SQL}, birth) IN (SELECT * FROM unnest($1::text[], $2::date[]))
+      ORDER BY id`,
+    [names, births],
+  );
+  const byKey = new Map<string, CustomerDbRow[]>();
+  for (const c of found) {
+    const k = `${c.norm}|${c.birth}`;
+    byKey.set(k, [...(byKey.get(k) ?? []), c]);
+  }
+
+  const forceSupport = mode !== "file";
+  const firstRow = new Map<string, number>();
+  const matched = new Set<number>();
+  const planned: PlannedRow[] = norm.map((n) => {
+    const base = { row: n.row, errors: [...n.errors], warnings: n.warnings };
+    if (n.key) {
+      const prev = firstRow.get(n.key);
+      if (prev !== undefined) base.errors.push(`파일 안에 같은 고객이 또 있어요(${prev}행).`);
+      else firstRow.set(n.key, n.row);
+    }
+    const existing = n.key ? (byKey.get(n.key) ?? []) : [];
+    // 이름·생년월일이 맞는 고객은 오류가 있어도 '파일에 있는 고객'으로 친다(중단 처리에서 빠지게).
+    for (const c of existing) matched.add(c.id);
+    if (existing.length > 1) base.errors.push("같은 이름·생년월일 고객이 여럿이라 누구인지 알 수 없어요. 고객 화면에서 직접 고치세요.");
+    if (base.errors.length > 0) return { ...base, action: "error" as const, values: {} };
+
+    if (existing.length === 0) {
+      const values: CustomerFields = {
+        name: n.given.name!,
+        birth: n.given.birth!,
+        gender: n.given.gender ?? null,
+        status: forceSupport ? "지원" : (n.given.status ?? "지원"),
+        region1: n.given.region1 ?? "",
+        address: n.given.address ?? "",
+        phonePrimary: n.given.phonePrimary ?? null,
+        phoneSecondary: n.given.phoneSecondary ?? null,
+        userType: n.given.userType ?? "",
+        category: n.given.category ?? "",
+        note: n.given.note ?? "",
+      };
+      return { ...base, action: "new" as const, values };
+    }
+
+    const c = existing[0]!;
+    const before = fieldsOf(c);
+    const want: Partial<CustomerFields> = { ...n.given };
+    // 이름은 맞춰 본 열쇠라 바꾸지 않는다(띄어쓰기만 다를 수 있다).
+    delete want.name;
+    delete want.birth;
+    if (forceSupport) want.status = "지원";
+    // 대표만 적힌 파일이면 보조는 그대로 둔다. 다만 보조가 새 대표와 같으면 비운다.
+    if (want.phonePrimary && want.phoneSecondary === undefined && before.phoneSecondary === want.phonePrimary) want.phoneSecondary = null;
+    const values: Partial<CustomerFields> = {};
+    for (const k of Object.keys(want) as FieldName[]) {
+      if (want[k] !== before[k]) (values as Record<string, unknown>)[k] = want[k];
+    }
+    return { ...base, action: Object.keys(values).length ? ("update" as const) : ("same" as const), customerId: c.id, values };
+  });
+
+  let stop: ImportPlan["stop"] = [];
+  if (mode === "all-support-stop-others") {
+    const { rows: others } = await db.query<{ id: number; name: string; birth: string | null }>(
+      `SELECT id, name, birth FROM customers WHERE status = '지원' AND NOT (id = ANY($1::bigint[])) ORDER BY name COLLATE "C", birth NULLS LAST, id`,
+      [[...matched]],
+    );
+    stop = others;
+  }
+
+  const count = (a: RowAction) => planned.filter((p) => p.action === a).length;
+  return {
+    rows: planned,
+    stop,
+    summary: { total: planned.length, new: count("new"), update: count("update"), same: count("same"), error: count("error"), stop: stop.length },
+  };
+}
+
+/** 사무직에게 보여 줄 계획. 숨기는 칸의 값과 바뀜은 뺀다. */
+export function planView(plan: ImportPlan, manager: boolean) {
+  return {
+    summary: plan.summary,
+    rows: plan.rows.map((r) => {
+      const values = { ...r.values };
+      if (!manager) for (const k of MANAGER_ONLY_FIELDS) delete values[k];
+      // 바뀌는 것이 숨긴 칸뿐이면 사무직에게는 '그대로'로 보인다.
+      const action = !manager && r.action === "update" && Object.keys(values).length === 0 ? "same" : r.action;
+      return { row: r.row, action, customerId: r.customerId, values, errors: r.errors, warnings: r.warnings };
+    }),
+    stop: plan.stop,
+  };
+}
+
+export function sameSummary(a: ImportSummary, b: ImportSummary): boolean {
+  return (Object.keys(a) as (keyof ImportSummary)[]).every((k) => a[k] === b[k]);
+}
+
+/** 계획대로 넣고 고친다. 트랜잭션 안에서 부른다. */
+export async function applyImport(db: Queryable, plan: ImportPlan, mode: ImportMode, actor: string): Promise<{ created: number; updated: number; stopped: number }> {
+  if (mode === "all-support-stop-others" && plan.summary.error > 0) {
+    throw new HttpError(400, "IMPORT_HAS_ERRORS", "오류가 있는 줄이 있으면 '명단에 없는 고객 중단'을 할 수 없어요. 파일을 고친 뒤 다시 올리세요.");
+  }
+  let created = 0;
+  let updated = 0;
+  for (const r of plan.rows) {
+    if (r.action === "new") {
+      const v = r.values as CustomerFields;
+      await db.query(
+        `INSERT INTO customers(name, birth, gender, status, region1, address, phone_primary, phone_secondary, user_type, category, note, updated_by)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)`,
+        [v.name, v.birth, v.gender, v.status, v.region1, v.address, v.phonePrimary, v.phoneSecondary, v.userType, v.category, v.note, actor],
+      );
+      created++;
+    } else if (r.action === "update") {
+      const keys = Object.keys(r.values) as FieldName[];
+      const sets = keys.map((k, i) => `${COLUMN[k]} = $${i + 2}`);
+      await db.query(`UPDATE customers SET ${sets.join(", ")}, updated_at = now(), updated_by = $${keys.length + 2} WHERE id = $1`, [
+        r.customerId,
+        ...keys.map((k) => r.values[k]),
+        actor,
+      ]);
+      updated++;
+    }
+  }
+  let stopped = 0;
+  if (plan.stop.length > 0) {
+    const res = await db.query("UPDATE customers SET status = '중단', updated_at = now(), updated_by = $2 WHERE id = ANY($1::bigint[]) AND status = '지원'", [
+      plan.stop.map((s) => s.id),
+      actor,
+    ]);
+    stopped = res.rowCount ?? 0;
+  }
+  return { created, updated, stopped };
+}

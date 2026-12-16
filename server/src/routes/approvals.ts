@@ -1,0 +1,142 @@
+import { Router } from "express";
+import { z } from "zod";
+import { audit } from "../access.js";
+import { applyApproval, CUSTOMER_APPROVAL_TYPES, type ApprovalRow } from "../customer-store.js";
+import type { Client, Pool } from "../db.js";
+import { withTx } from "../db.js";
+import { HttpError } from "../errors.js";
+import { requireAccess, requireManager, type AccessDeps } from "../gate.js";
+import { dayKey, kstDate } from "../kst.js";
+import { text } from "./products.js";
+
+const idParam = z.object({ id: z.coerce.number().int().positive() });
+const listQuery = z.object({ status: z.enum(["pending", "approved", "rejected", "cancelled"]).default("pending") });
+const approveBody = z.object({ allowDuplicate: z.boolean().default(false) });
+const rejectBody = z.object({ note: text().pipe(z.string().trim().max(200)).default("") });
+
+const COLS = "id, type, target_id, payload, changes, status, requested_by, requested_at, decided_by, decided_at, decision_note, applied_result";
+
+function view(a: ApprovalRow) {
+  // 일괄 올리기 요청은 줄이 많아 목록에는 줄 수와 요약만 싣는다.
+  const payload =
+    a.type === "customer_bulk_upload" && a.payload && typeof a.payload === "object"
+      ? (({ rows, ...rest }: { rows?: unknown[] }) => ({ ...rest, rowCount: rows?.length ?? 0 }))(a.payload as { rows?: unknown[] })
+      : a.payload;
+  return {
+    id: a.id,
+    type: a.type,
+    targetId: a.target_id === null ? null : Number(a.target_id),
+    payload,
+    changes: a.changes,
+    status: a.status,
+    requestedBy: a.requested_by,
+    requestedAt: a.requested_at,
+    decidedBy: a.decided_by,
+    decidedAt: a.decided_at,
+    note: a.decision_note,
+    result: a.applied_result,
+  };
+}
+
+async function lockPending(c: Client, id: number, owner?: string): Promise<ApprovalRow> {
+  const { rows } = await c.query<ApprovalRow>(`SELECT ${COLS} FROM approvals WHERE id = $1 FOR UPDATE`, [id]);
+  const a = rows[0];
+  // 남의 요청은 없는 것처럼.
+  if (!a || (owner !== undefined && a.requested_by !== owner)) throw new HttpError(404, "APPROVAL_NOT_FOUND", "없는 요청이에요.");
+  if (a.status !== "pending") throw new HttpError(409, "APPROVAL_DECIDED", "이미 처리된 요청이에요.");
+  return a;
+}
+
+async function closeNotice(c: Client, id: number, userId: number) {
+  await c.query(
+    "UPDATE notifications SET resolved_by = $2, resolved_at = now() WHERE kind = 'pending_approval' AND resolved_at IS NULL AND detail->>'approvalId' = $1::text",
+    [id, userId],
+  );
+}
+
+/**
+ * 관리직의 승인 처리(4단계는 고객 요청만). 승인하면 요청 상태·실제 반영·감사 기록을 한 트랜잭션으로.
+ * 승인 큐 화면은 7단계.
+ */
+export function adminApprovalsRouter(pool: Pool, deps: AccessDeps, now: () => Date): Router {
+  const r = Router();
+  r.use(requireAccess(deps), requireManager());
+
+  r.get("/", async (req, res) => {
+    const { status } = listQuery.parse(req.query);
+    const { rows } = await pool.query<ApprovalRow>(`SELECT ${COLS} FROM approvals WHERE status = $1 ORDER BY requested_at DESC, id DESC LIMIT 200`, [status]);
+    res.json({ approvals: rows.map(view) });
+  });
+
+  r.post("/:id/approve", async (req, res) => {
+    const { id } = idParam.parse(req.params);
+    const { allowDuplicate } = approveBody.parse(req.body);
+    const me = req.access!.user;
+    const out = await withTx(pool, async (c) => {
+      const a = await lockPending(c, id);
+      if (!(CUSTOMER_APPROVAL_TYPES as readonly string[]).includes(a.type)) {
+        throw new HttpError(400, "UNSUPPORTED_APPROVAL", "이 화면에서 처리할 수 없는 요청이에요.");
+      }
+      const result = await applyApproval(c, a, me.tailscale_login, dayKey(kstDate(now())), allowDuplicate);
+      const { rows } = await c.query<ApprovalRow>(
+        `UPDATE approvals SET status = 'approved', decided_by = $2, decided_at = now(), applied_result = $3 WHERE id = $1 RETURNING ${COLS}`,
+        [id, me.tailscale_login, JSON.stringify(result)],
+      );
+      await closeNotice(c, id, me.id);
+      await audit(c, "approval_approved", me.tailscale_login, { approvalId: id, type: a.type, ...result });
+      return rows[0]!;
+    });
+    res.json({ approval: view(out) });
+  });
+
+  r.post("/:id/reject", async (req, res) => {
+    const { id } = idParam.parse(req.params);
+    const { note } = rejectBody.parse(req.body);
+    const me = req.access!.user;
+    const out = await withTx(pool, async (c) => {
+      const a = await lockPending(c, id);
+      const { rows } = await c.query<ApprovalRow>(
+        `UPDATE approvals SET status = 'rejected', decided_by = $2, decided_at = now(), decision_note = $3 WHERE id = $1 RETURNING ${COLS}`,
+        [id, me.tailscale_login, note || null],
+      );
+      await closeNotice(c, id, me.id);
+      await audit(c, "approval_rejected", me.tailscale_login, { approvalId: id, type: a.type });
+      return rows[0]!;
+    });
+    res.json({ approval: view(out) });
+  });
+
+  return r;
+}
+
+/** 내가 보낸 승인 요청 보기와 취소(처리 전만). */
+export function myApprovalsRouter(pool: Pool, deps: AccessDeps): Router {
+  const r = Router();
+  r.use(requireAccess(deps));
+
+  r.get("/", async (req, res) => {
+    const { rows } = await pool.query<ApprovalRow>(
+      `SELECT ${COLS} FROM approvals WHERE requested_by = $1 ORDER BY requested_at DESC, id DESC LIMIT 100`,
+      [req.access!.user.tailscale_login],
+    );
+    res.json({ approvals: rows.map(view) });
+  });
+
+  r.post("/:id/cancel", async (req, res) => {
+    const { id } = idParam.parse(req.params);
+    const me = req.access!.user;
+    const out = await withTx(pool, async (c) => {
+      const a = await lockPending(c, id, me.tailscale_login);
+      const { rows } = await c.query<ApprovalRow>(
+        `UPDATE approvals SET status = 'cancelled', decided_by = $2, decided_at = now() WHERE id = $1 RETURNING ${COLS}`,
+        [id, me.tailscale_login],
+      );
+      await closeNotice(c, id, me.id);
+      await audit(c, "approval_cancelled", me.tailscale_login, { approvalId: id, type: a.type });
+      return rows[0]!;
+    });
+    res.json({ approval: view(out) });
+  });
+
+  return r;
+}

@@ -10,6 +10,7 @@ import { identityMiddleware } from "./identity.js";
 import { isAllowedHost } from "./net.js";
 import type { AccessDeps } from "./gate.js";
 import { adminRouter } from "./routes/admin.js";
+import { adminApprovalsRouter, myApprovalsRouter } from "./routes/approvals.js";
 import { customersRouter } from "./routes/customers.js";
 import { meRouter } from "./routes/me.js";
 import { categoryPoliciesRouter, productsRouter } from "./routes/products.js";
@@ -76,7 +77,9 @@ export function createApp(opts: AppOptions) {
     next();
   });
 
-  app.use(express.json({ limit: "1mb" }));
+  // 엑셀 올리기는 본문이 커서 신원·권한을 확인한 뒤에 따로 읽는다(routes/customers.ts).
+  const json = express.json({ limit: "1mb" });
+  app.use((req, res, next) => (req.path.startsWith("/api/customers/import") ? next() : json(req, res, next)));
 
   // 서버 PC에서 상태 확인용. 신원 확인 없이 열리지만 아무 정보도 돌려주지 않는다.
   app.get("/api/health", (_req, res) => {
@@ -93,9 +96,11 @@ export function createApp(opts: AppOptions) {
     },
   };
 
-  app.use("/api/me", meRouter(opts.pool, deps));
-  app.use("/api/admin", adminRouter(opts.pool, deps));
   const now = opts.now ?? (() => new Date());
+  app.use("/api/me/approvals", myApprovalsRouter(opts.pool, deps));
+  app.use("/api/me", meRouter(opts.pool, deps));
+  app.use("/api/admin/approvals", adminApprovalsRouter(opts.pool, deps, now));
+  app.use("/api/admin", adminRouter(opts.pool, deps));
   app.use("/api/customers", customersRouter(opts.pool, deps, now));
   app.use("/api/products", productsRouter(opts.pool, deps));
   app.use("/api/category-policies", categoryPoliciesRouter(opts.pool, deps));

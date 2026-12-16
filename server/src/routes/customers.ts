@@ -1,16 +1,59 @@
-import { Router } from "express";
+import express, { Router, type Request } from "express";
 import { z } from "zod";
+import { audit } from "../access.js";
+import {
+  customerInput,
+  diffFields,
+  fieldsOf,
+  NAME_NORM_SQL,
+  normalizeName,
+  STATUSES,
+  visibleFields,
+  type CustomerFields,
+} from "../customer-data.js";
+import { applyImport, importBody, planImport, planView, sameSummary, summarySchema } from "../customer-import.js";
+import {
+  deleteCustomer,
+  duplicateError,
+  findDuplicates,
+  insertCustomer,
+  lockCustomer,
+  notFound,
+  requestApproval,
+  stale,
+  updateCustomer,
+  type CustomerWithVersion,
+} from "../customer-store.js";
 import type { Pool, Queryable } from "../db.js";
+import { withTx } from "../db.js";
 import { HttpError } from "../errors.js";
 import { requireAccess, type AccessDeps } from "../gate.js";
-import { kstDate, monthRange, quarterKey } from "../kst.js";
+import { dayKey, kstDate, monthRange, quarterKey } from "../kst.js";
 import { escapeLike, text } from "./products.js";
 
-/** 이름 비교용: 소문자, 공백·하이픈 없앰(예전 앱과 같음). */
-export const NAME_NORM_SQL = "regexp_replace(lower(name), '[[:space:]-]', '', 'g')";
-export function normalizeName(s: string): string {
-  return s.toLowerCase().replace(/[\s-]/g, "");
-}
+export { NAME_NORM_SQL, normalizeName };
+
+export const LIST_PAGE_SIZE = 50;
+/** 내보내기 한 번에 넣는 최대 줄 수. */
+export const EXPORT_LIMIT = 20000;
+const SORTS = { name: 'c.name COLLATE "C"', birth: "c.birth", region1: 'c.region1 COLLATE "C"', lastVisit: "lv.last_visit" } as const;
+
+const listQuery = z.object({
+  q: text().pipe(z.string().trim().max(60)).default(""),
+  /** 관리직만. 빈 값은 모든 상태. 사무직은 늘 '지원'. */
+  status: z.enum(["", ...STATUSES]).default(""),
+  sort: z.enum(["name", "birth", "region1", "lastVisit"]).default("name"),
+  dir: z.enum(["asc", "desc"]).default("asc"),
+  page: z.coerce.number().int().min(1).max(100000).default(1),
+});
+const createBody = (today: () => string) => z.object({ customer: customerInput(today), allowDuplicate: z.boolean().default(false) });
+const updateBody = (today: () => string) =>
+  z.object({ version: z.string().min(1).max(64), customer: customerInput(today), allowDuplicate: z.boolean().default(false) });
+const deleteBody = z.object({ version: z.string().min(1).max(64) });
+/** 엑셀 올리기 본문(5,000줄)은 다른 요청보다 크게 받는다. 신원·권한 확인을 지난 뒤에만 읽는다. */
+const importJson = express.json({ limit: "8mb" });
+const commitBody = importBody.extend({ expected: summarySchema });
+
 
 const searchQuery = z.object({ q: text().pipe(z.string().trim().min(1).max(30)) });
 const idParam = z.object({ id: z.coerce.number().int().positive() });
@@ -107,7 +150,227 @@ export function customersRouter(pool: Pool, deps: AccessDeps, now: () => Date): 
     });
   });
 
+  const today = () => dayKey(kstDate(now()));
+  const manager = (req: Request) => req.access!.user.role === "manager";
+  const actor = (req: Request) => req.access!.user.tailscale_login;
+
+  // 고객 목록. 검색어는 띄어쓰기로 나눠 모두 맞는 고객만(이름·행정구역·주소·비고, 숫자는 전화번호·생년월일).
+  r.get("/", async (req, res) => {
+    const qy = listQuery.parse(req.query);
+    const { where, params } = listFilter(qy.q, manager(req) ? qy.status : "지원", manager(req));
+    const order = `${SORTS[qy.sort]} ${qy.dir === "asc" ? "ASC" : "DESC"} NULLS LAST, c.name COLLATE "C", c.id`;
+    params.push(LIST_PAGE_SIZE, (qy.page - 1) * LIST_PAGE_SIZE);
+    const { rows } = await pool.query<ListRow>(
+      `${listSql(where)} ORDER BY ${order} LIMIT $${params.length - 1} OFFSET $${params.length}`,
+      params,
+    );
+    const total = rows[0]?.total ?? (qy.page > 1 ? await countList(pool, where, params.slice(0, -2)) : 0);
+    res.json({ customers: rows.map((c) => listView(c, manager(req))), total, page: qy.page, pageSize: LIST_PAGE_SIZE });
+  });
+
+  // 엑셀 내보내기용 전체 목록(화면이 파일을 만든다). 사무직은 숨기는 칸 없이. 감사 기록에는 건수만.
+  r.get("/export", async (req, res) => {
+    const qy = listQuery.parse(req.query);
+    const { where, params } = listFilter(qy.q, manager(req) ? qy.status : "지원", manager(req));
+    params.push(EXPORT_LIMIT + 1);
+    const { rows } = await pool.query<ListRow>(`${listSql(where)} ORDER BY c.name COLLATE "C", c.birth NULLS LAST, c.id LIMIT $${params.length}`, params);
+    if (rows.length > EXPORT_LIMIT) {
+      throw new HttpError(400, "EXPORT_TOO_LARGE", `한 번에 ${EXPORT_LIMIT.toLocaleString("ko-KR")}명까지 내보낼 수 있어요. 검색으로 좁혀 주세요.`);
+    }
+    await audit(pool, "customer_export", actor(req), { count: rows.length });
+    res.json({ customers: rows.map((c) => listView(c, manager(req))) });
+  });
+
+  // 엑셀 올리기 미리 보기: 새로 넣을 고객, 고칠 고객, 그대로인 고객, 오류 줄, 중단될 고객.
+  r.post("/import/preview", importJson, async (req, res) => {
+    const body = importBody.parse(req.body);
+    const plan = await planImport(pool, body.rows, body.mode, today());
+    res.json(planView(plan, manager(req)));
+  });
+
+  // 엑셀 올리기 반영. 미리 본 결과(expected)와 지금 결과가 다르면 다시 보게 한다. 사무직은 승인 요청으로.
+  r.post("/import", importJson, async (req, res) => {
+    const body = commitBody.parse(req.body);
+    const out = await withTx(pool, async (c) => {
+      // 미리 보기와 반영 사이에 다른 자리에서 고객을 바꾸지 못하게 표를 잠근다(읽기는 된다).
+      await c.query("LOCK TABLE customers IN SHARE ROW EXCLUSIVE MODE");
+      const plan = await planImport(c, body.rows, body.mode, today());
+      if (!sameSummary(plan.summary, body.expected)) {
+        throw new HttpError(409, "PREVIEW_STALE", "미리 본 뒤 고객 정보가 바뀌었어요. 다시 미리 보고 올리세요.", { summary: plan.summary });
+      }
+      if (plan.summary.new + plan.summary.update + plan.summary.stop === 0) {
+        throw new HttpError(400, "NOTHING_TO_IMPORT", "새로 넣거나 고칠 고객이 없어요.");
+      }
+      if (!manager(req)) {
+        if (body.mode === "all-support-stop-others" && plan.summary.error > 0) {
+          throw new HttpError(400, "IMPORT_HAS_ERRORS", "오류가 있는 줄이 있으면 '명단에 없는 고객 중단'을 할 수 없어요. 파일을 고친 뒤 다시 올리세요.");
+        }
+        const id = await requestApproval(c, { type: "customer_bulk_upload", payload: { rows: body.rows, mode: body.mode, summary: plan.summary } }, actor(req));
+        return { status: 202, body: { approval: { id } } };
+      }
+      const result = await applyImport(c, plan, body.mode, actor(req));
+      await audit(c, "customer_import", actor(req), { ...result, skipped: plan.summary.error, mode: body.mode });
+      return { status: 200, body: { result } };
+    });
+    res.status(out.status).json(out.body);
+  });
+
+  r.get("/:id", async (req, res) => {
+    const { id } = idParam.parse(req.params);
+    const { rows } = await pool.query<ListRow>(`${listSql("c.id = $1")}`, [id]);
+    const c = rows[0];
+    if (!c || (!manager(req) && c.status !== "지원")) throw notFound();
+    res.json({ customer: detailView(c, manager(req)) });
+  });
+
+  // 한 명 추가. 이름·생년월일이 같은 고객이 있으면 확인을 받는다. 사무직은 승인 요청으로.
+  r.post("/", async (req, res) => {
+    const body = createBody(today).parse(req.body);
+    const v: CustomerFields = manager(req) ? body.customer : { ...body.customer, status: "지원", userType: "", category: "" };
+    const out = await withTx(pool, async (c) => {
+      if (!body.allowDuplicate) {
+        const dups = await findDuplicates(c, v.name, v.birth, { supportOnly: !manager(req) });
+        if (dups.length) throw duplicateError(dups);
+      }
+      if (!manager(req)) {
+        const id = await requestApproval(c, { type: "customer_add", payload: { customer: v, allowDuplicate: body.allowDuplicate } }, actor(req));
+        return { status: 202, body: { approval: { id } } };
+      }
+      const id = await insertCustomer(c, v, actor(req));
+      await audit(c, "customer_create", actor(req), { customerId: id, duplicate: body.allowDuplicate });
+      return { status: 201, body: { customer: { id } } };
+    });
+    res.status(out.status).json(out.body);
+  });
+
+  // 고치기. 불러온 뒤 다른 자리에서 고쳤으면(version) 막는다. 사무직은 숨긴 칸을 바꿀 수 없고, 승인 요청으로.
+  r.patch("/:id", async (req, res) => {
+    const { id } = idParam.parse(req.params);
+    const body = updateBody(today).parse(req.body);
+    const out = await withTx(pool, async (c) => {
+      const cur = await lockCustomer(c, id);
+      if (!cur || (!manager(req) && cur.status !== "지원")) throw notFound();
+      if (cur.version !== body.version) throw stale();
+      const before = fieldsOf(cur);
+      // 사무직이 보낸 숨긴 칸 값은 쓰지 않는다.
+      const after: CustomerFields = manager(req)
+        ? body.customer
+        : { ...body.customer, status: before.status, userType: before.userType, category: before.category };
+      const changes = diffFields(before, after);
+      if (Object.keys(changes).length === 0) throw new HttpError(400, "NO_CHANGES", "바뀐 내용이 없어요.");
+      if ((changes.name || changes.birth) && !body.allowDuplicate) {
+        const dups = await findDuplicates(c, after.name, after.birth, { exceptId: id, supportOnly: !manager(req) });
+        if (dups.length) throw duplicateError(dups);
+      }
+      if (!manager(req)) {
+        const aid = await requestApproval(
+          c,
+          { type: "customer_update", targetId: id, payload: { version: cur.version, allowDuplicate: body.allowDuplicate }, changes },
+          actor(req),
+        );
+        return { status: 202, body: { approval: { id: aid } } };
+      }
+      await updateCustomer(c, id, changes, actor(req));
+      await audit(c, "customer_update", actor(req), { customerId: id, fields: Object.keys(changes) });
+      return { status: 200, body: { customer: { id } } };
+    });
+    res.status(out.status).json(out.body);
+  });
+
+  // 지우기. 관리직은 바로, 사무직은 승인 요청. 제공·방문 기록은 남는다.
+  r.post("/:id/delete", async (req, res) => {
+    const { id } = idParam.parse(req.params);
+    const body = deleteBody.parse(req.body);
+    const out = await withTx(pool, async (c) => {
+      const cur = await lockCustomer(c, id);
+      if (!cur || (!manager(req) && cur.status !== "지원")) throw notFound();
+      if (cur.version !== body.version) throw stale();
+      if (!manager(req)) {
+        const aid = await requestApproval(
+          c,
+          { type: "customer_delete", targetId: id, payload: { version: cur.version, name: cur.name, birth: cur.birth } },
+          actor(req),
+        );
+        return { status: 202, body: { approval: { id: aid } } };
+      }
+      await deleteCustomer(c, id);
+      await audit(c, "customer_delete", actor(req), { customerId: id });
+      return { status: 200, body: { deleted: id } };
+    });
+    res.status(out.status).json(out.body);
+  });
+
   return r;
+}
+
+/** NAME_NORM_SQL과 같은 식(별칭 c를 붙인 것). */
+const C_NAME_NORM = "regexp_replace(lower(c.name), '[[:space:]-]', '', 'g')";
+
+/** 고객 한 명의 최근 방문일(방문표와 제공표 중 늦은 날, KST). 바깥 쿼리의 고객 별칭은 c. */
+const LAST_VISIT_SQL = `SELECT GREATEST(
+    (SELECT max(v.visit_date) FROM visits v WHERE v.customer_id = c.id),
+    (SELECT max((p.provided_at AT TIME ZONE 'Asia/Seoul')::date) FROM provisions p WHERE p.customer_id = c.id)
+  ) AS last_visit`;
+
+interface ListRow extends CustomerWithVersion {
+  last_visit: string | null;
+  total: number;
+}
+
+function listSql(where: string): string {
+  return `SELECT c.id, c.name, c.birth, c.gender, c.status, c.region1, c.address, c.phone_primary, c.phone_secondary,
+                 c.user_type, c.category, c.note, c.updated_at::text AS version, lv.last_visit, count(*) OVER () AS total
+            FROM customers c, LATERAL (${LAST_VISIT_SQL}) lv
+           WHERE ${where}`;
+}
+
+async function countList(db: Queryable, where: string, params: unknown[]): Promise<number> {
+  const { rows } = await db.query<{ n: number }>(`SELECT count(*) AS n FROM customers c WHERE ${where}`, params);
+  return rows[0]?.n ?? 0;
+}
+
+/** 검색 조건. 낱말마다 이름·행정구역·주소·비고(관리직은 구분·분류도)에 들어 있거나, 숫자면 전화·생년월일에 들어 있어야 한다. */
+function listFilter(q: string, status: string, isManager: boolean): { where: string; params: unknown[] } {
+  const params: unknown[] = [];
+  const conds: string[] = [];
+  if (status) {
+    params.push(status);
+    conds.push(`c.status = $${params.length}`);
+  }
+  const terms = q.split(/\s+/).filter(Boolean).slice(0, 5);
+  for (const t of terms) {
+    const ors: string[] = [];
+    const nameNorm = normalizeName(t);
+    if (nameNorm) {
+      params.push(escapeLike(nameNorm));
+      ors.push(`${C_NAME_NORM} LIKE '%' || $${params.length} || '%'`);
+    }
+    params.push(escapeLike(t.toLowerCase()));
+    const p = `$${params.length}`;
+    const cols = ["c.region1", "c.address", "c.note", ...(isManager ? ["c.user_type", "c.category"] : [])];
+    for (const col of cols) ors.push(`lower(${col}) LIKE '%' || ${p} || '%'`);
+    const digits = t.replace(/\D/g, "");
+    if (digits.length >= 2) {
+      params.push(digits);
+      const d = `$${params.length}`;
+      ors.push(`c.phone_primary LIKE '%' || ${d} || '%'`, `c.phone_secondary LIKE '%' || ${d} || '%'`, `to_char(c.birth, 'YYYYMMDD') LIKE '%' || ${d} || '%'`);
+    }
+    conds.push(`(${ors.join(" OR ")})`);
+  }
+  return { where: conds.length ? conds.join(" AND ") : "TRUE", params };
+}
+
+function listView(c: ListRow, isManager: boolean) {
+  return detailView(c, isManager);
+}
+
+function detailView(c: CustomerWithVersion & { last_visit: string | null }, isManager: boolean) {
+  return {
+    id: c.id,
+    ...visibleFields(fieldsOf(c), isManager),
+    lastVisit: c.last_visit,
+    version: c.version,
+  };
 }
 
 function searchView(c: CustomerRow) {
