@@ -58,9 +58,14 @@ export interface ImportRow {
   address: string;
   mobile: string;
   tel: string;
+  /** 대표·보조 칸이 나뉜 명단(이 앱의 양식·내보낸 파일)의 대표·보조 전화. */
+  phone1: string;
+  phone2: string;
   userType: string;
   category: string;
   note: string;
+  /** 엑셀 오류 값이 들어 있던 칸 이름. 서버가 그 줄을 오류로 둔다. */
+  broken: string[];
 }
 
 export const IMPORT_MODES = ["file", "all-support", "all-support-stop-others"] as const;

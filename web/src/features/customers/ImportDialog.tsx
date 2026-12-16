@@ -100,10 +100,13 @@ export function ImportDialog({ open, onOpenChange, manager }: { open: boolean; o
 
   async function commit() {
     if (step.kind !== "preview" || busy) return;
+    const seq = readSeq.current;
+    const current = () => seq === readSeq.current;
     setBusy("commit");
     setError(null);
     try {
       const r = await commitImport(step.parsed.rows, step.mode, step.preview.summary);
+      if (!current()) return;
       void qc.invalidateQueries({ queryKey: customersKey });
       if (r.kind === "requested") toastSuccess("승인 요청을 보냈어요. 관리직이 승인하면 반영돼요.");
       else {
@@ -113,10 +116,12 @@ export function ImportDialog({ open, onOpenChange, manager }: { open: boolean; o
       onOpenChange(false);
       reset();
     } catch (err) {
+      if (!current()) return;
       if (err instanceof ApiError && err.code === "PREVIEW_STALE") {
         // 그사이 바뀐 결과로 다시 보여 준다.
         try {
           const preview = await previewImport(step.parsed.rows, step.mode);
+          if (!current()) return;
           setStep({ ...step, preview });
           setError("미리 본 뒤 고객 정보가 바뀌어 결과를 새로 불러왔어요. 다시 확인하고 올려 주세요.");
         } catch {
@@ -124,7 +129,7 @@ export function ImportDialog({ open, onOpenChange, manager }: { open: boolean; o
         }
       } else setError(err instanceof ApiError ? err.message : "올리지 못했어요. 잠시 뒤 다시 시도하세요.");
     } finally {
-      setBusy(null);
+      if (current()) setBusy(null);
     }
   }
 
@@ -146,7 +151,7 @@ export function ImportDialog({ open, onOpenChange, manager }: { open: boolean; o
           <Button onClick={close}>닫기</Button>
         ) : (
           <>
-            <Button onClick={reset} aria-disabled={busy === "commit" || undefined}>
+            <Button onClick={reset} disabled={busy === "commit"}>
               다른 파일 고르기
             </Button>
             <Button variant="primary" pending={busy === "commit"} disabled={changes === 0 || blocked} onClick={() => void commit()}>

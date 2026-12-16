@@ -21,6 +21,8 @@ export const notFound = () => new HttpError(404, "CUSTOMER_NOT_FOUND", "고객�
 export const stale = () => new HttpError(409, "STALE", "다른 자리에서 먼저 고쳤어요. 새로 불러온 뒤 다시 하세요.");
 
 export async function lockCustomer(c: Client, id: number): Promise<CustomerWithVersion | undefined> {
+  // 잠금 순서를 엑셀 반영과 같게(표 → 행) 맞춘다. 행을 먼저 잡으면 반영의 표 잠금과 서로 기다릴 수 있다.
+  await c.query("LOCK TABLE customers IN ROW EXCLUSIVE MODE");
   const { rows } = await c.query<CustomerWithVersion>(`SELECT ${CUSTOMER_SELECT} FROM customers WHERE id = $1 FOR UPDATE`, [id]);
   return rows[0];
 }

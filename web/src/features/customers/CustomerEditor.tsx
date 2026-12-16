@@ -84,6 +84,8 @@ export function CustomerEditor({
   const set = <K extends keyof CustomerForm>(k: K, v: CustomerForm[K]) => {
     setForm((f) => ({ ...f, [k]: v }));
     if (errors[k]) setErrors((e) => ({ ...e, [k]: undefined }));
+    // 중복 안내는 그때 값에 대한 것이라, 고치면 지운다(다시 저장하면 지금 값으로 다시 확인).
+    setProblem((p) => (p?.kind === "duplicate" ? null : p));
   };
 
   function finish(r: Applied<unknown>, doneMessage: string) {

@@ -24,6 +24,8 @@ export interface SheetRow {
   row: number;
   /** 열 순서대로의 칸 값. 빈 칸은 "". */
   cells: string[];
+  /** 엑셀 오류 값(#N/A, #REF! 등)이 든 칸의 열 번호. 값은 ""로 읽는다. */
+  errors?: number[];
 }
 
 const NS_ALL = "*";
@@ -151,6 +153,7 @@ export function readFirstSheet(data: Uint8Array): SheetRow[] {
     const rowNo = Number(r.getAttribute("r")) || lastRow + 1;
     lastRow = rowNo;
     const cells: string[] = [];
+    const errors: number[] = [];
     let lastCol = -1;
     for (const c of Array.from(r.children).filter((x) => x.localName === "c")) {
       const ref = c.getAttribute("r");
@@ -162,7 +165,10 @@ export function readFirstSheet(data: Uint8Array): SheetRow[] {
       let text: string;
       if (t === "s") text = shared[Number(v)] ?? "";
       else if (t === "inlineStr") text = textOf(firstChild(c, "is"));
-      else if (t === "str" || t === "e") text = t === "e" ? "" : v;
+      else if (t === "e") {
+        text = "";
+        errors.push(col);
+      } else if (t === "str") text = v;
       else if (t === "b") text = v === "1" ? "TRUE" : "FALSE";
       else if (t === "d") text = v.slice(0, 10);
       else if (v !== "" && dates.has(Number(c.getAttribute("s") ?? 0))) text = excelSerialToDay(Number(v), date1904) ?? numberText(v);
@@ -170,7 +176,8 @@ export function readFirstSheet(data: Uint8Array): SheetRow[] {
       while (cells.length < col) cells.push("");
       cells[col] = text.trim();
     }
-    if (cells.some((x) => x !== "")) out.push({ row: rowNo, cells });
+    if (errors.length > 0) out.push({ row: rowNo, cells, errors });
+    else if (cells.some((x) => x !== "")) out.push({ row: rowNo, cells });
   }
   return out;
 }

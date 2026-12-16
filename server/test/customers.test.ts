@@ -113,9 +113,12 @@ const row = (over: Partial<ImportRow> = {}): ImportRow => ({
   address: "",
   mobile: "010-0000-0002",
   tel: "",
+  phone1: "",
+  phone2: "",
   userType: "",
   category: "",
   note: "",
+  broken: [],
   ...over,
 });
 
@@ -472,6 +475,61 @@ describe("엑셀 올리기", () => {
     const r = await as(manager).post("/api/customers/import", { rows, mode: "all-support-stop-others", expected: p.body.summary });
     assert.equal(r.status, 409);
     assert.equal(r.body.error, "PREVIEW_STALE");
+  });
+
+  it("미리 본 뒤 고칠 고객의 기존 값만 바뀌어도 다시 미리 보게 한다", async () => {
+    const id = await customer({ name: "박구름", birth: "1950-07-01", phone_primary: "01000000001" });
+    const rows = [row({ mobile: "010-0000-0009" })];
+    const p = await as(manager).post("/api/customers/import/preview", { rows, mode: "file" });
+    assert.equal(p.body.summary.update, 1);
+    // 다른 자리에서 같은 고객의 전화번호를 고쳤다(고칠 내용과 수는 그대로)
+    await pool.query("UPDATE customers SET phone_primary = '01000000005', updated_at = clock_timestamp() WHERE id = $1", [id]);
+    const r = await as(manager).post("/api/customers/import", { rows, mode: "file", expected: p.body.summary });
+    assert.equal(r.status, 409);
+    assert.equal(r.body.error, "PREVIEW_STALE");
+    const { rows: now } = await pool.query<{ phone_primary: string }>("SELECT phone_primary FROM customers WHERE id = $1", [id]);
+    assert.equal(now[0]!.phone_primary, "01000000005");
+  });
+
+  it("엑셀 오류 값이 든 줄은 오류로 두고, 그러면 명단에 없는 고객 중단도 막는다", async () => {
+    await customer({ name: "이바다", birth: "1951-01-01" });
+    const rows = [row(), row({ row: 3, name: "", birth: "", region1: "가나동", broken: ["이름", "생년월일"] })];
+    const p = await as(manager).post("/api/customers/import/preview", { rows, mode: "all-support-stop-others" });
+    assert.equal(p.body.summary.error, 1);
+    assert.match(p.body.rows[1].errors.join(" "), /엑셀 오류 값/);
+    const r = await as(manager).post("/api/customers/import", { rows, mode: "all-support-stop-others", expected: p.body.summary });
+    assert.equal(r.body.error, "IMPORT_HAS_ERRORS");
+    assert.equal(await count("SELECT count(*) AS n FROM customers WHERE status = '중단'"), 0);
+  });
+
+  it("대표·보조 칸이 나뉜 명단은 적힌 순서대로 둔다", async () => {
+    const rows = [row({ mobile: "", phone1: "031-000-0001", phone2: "010-0000-0004" })];
+    const p = await as(manager).post("/api/customers/import/preview", { rows, mode: "file" });
+    assert.equal(p.body.rows[0].values.phonePrimary, "0310000001");
+    assert.equal(p.body.rows[0].values.phoneSecondary, "01000000004");
+  });
+
+  it("한 명 고치기와 엑셀 반영이 같은 고객에서 겹쳐도 서로 기다리다 멈추지 않는다", async () => {
+    const id = await customer({ name: "박구름", birth: "1950-07-01", phone_primary: "01000000001" });
+    const rows = [row({ mobile: "010-0000-0009" })];
+    const p = await as(manager).post("/api/customers/import/preview", { rows, mode: "file" });
+    // 한 명 고치기와 같은 순서로 다른 연결에서 고객을 잠근다
+    const c = await pool.connect();
+    try {
+      await c.query("BEGIN");
+      const { lockCustomer, updateCustomer } = await import("../src/customer-store.js");
+      await lockCustomer(c, id);
+      const importing = as(manager).post("/api/customers/import", { rows, mode: "file", expected: p.body.summary }).then((r) => r);
+      await new Promise((res) => setTimeout(res, 300));
+      await updateCustomer(c, id, { note: { from: "", to: "다른 자리" } }, "boss@example.com");
+      await c.query("COMMIT");
+      const r = await importing;
+      // 교착 오류(500) 없이, 그사이 고친 것을 알아보고 다시 미리 보게 한다
+      assert.equal(r.status, 409);
+      assert.equal(r.body.error, "PREVIEW_STALE");
+    } finally {
+      c.release();
+    }
   });
 
   it("파일에 섞인 주민번호는 저장 전에 지운다(승인 요청에도 남지 않는다)", async () => {

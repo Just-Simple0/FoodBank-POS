@@ -27,9 +27,28 @@ const normHeader = (s: string) => s.toLowerCase().replace(/[\s()[\]{}\-_:.·/]/g
 const isMobileHeader = (h: string) => /휴대|핸드폰|모바일|cell|handphone|^hp|mobile/.test(h) || /^연락처1$/.test(h);
 const isTelHeader = (h: string) => !isMobileHeader(h) && /전화|연락처|자택|tel|phone/.test(h);
 
+/** 대표·보조 전화가 나뉜 명단(이 앱의 양식·내보낸 파일). 보조 칸이 있을 때만 이렇게 읽는다. */
+const PHONE2_ALIASES = ["보조전화번호", "보조전화", "보조연락처"];
+const PHONE1_ALIASES = ["대표전화번호", "대표전화", "전화번호", "연락처"];
+
+const FIELD_LABEL: Record<Field | "phone1" | "phone2", string> = {
+  name: "이름",
+  rrn: "주민등록번호",
+  birth: "생년월일",
+  gender: "성별",
+  status: "상태",
+  region1: "행정구역",
+  address: "주소",
+  userType: "이용자구분",
+  category: "이용자분류",
+  note: "비고",
+  phone1: "전화번호",
+  phone2: "보조 전화번호",
+};
+
 export interface ColumnMap {
   headerRow: number;
-  fields: Partial<Record<Field, number>>;
+  fields: Partial<Record<Field | "phone1" | "phone2", number>>;
   mobile: number[];
   tel: number[];
   /** 알아본 칸 이름(안내용). */
@@ -48,6 +67,19 @@ export function findColumns(rows: SheetRow[]): ColumnMap | null {
         const i = heads.findIndex((h, idx) => h === alias && !used.has(idx));
         if (i >= 0) {
           fields[f] = i;
+          used.add(i);
+          break;
+        }
+      }
+    }
+    const p2 = heads.findIndex((h, idx) => PHONE2_ALIASES.includes(h) && !used.has(idx));
+    if (p2 >= 0) {
+      fields.phone2 = p2;
+      used.add(p2);
+      for (const alias of PHONE1_ALIASES) {
+        const i = heads.findIndex((h, idx) => h === alias && !used.has(idx));
+        if (i >= 0) {
+          fields.phone1 = i;
           used.add(i);
           break;
         }
@@ -152,12 +184,22 @@ export function rowsFromSheet(sheet: SheetRow[]): ParsedFile {
         .map((i) => phoneCell(at(r, i)))
         .filter(Boolean)
         .join(" "),
+      phone1: phoneCell(at(r, fields.phone1)),
+      phone2: phoneCell(at(r, fields.phone2)),
       userType: at(r, fields.userType),
       category: at(r, fields.category),
       note: at(r, fields.note),
+      broken: [],
     };
-    // 이름도 생년월일도 없는 줄(합계·빈 줄)은 건너뛴다.
-    if (!row.name && !row.birth) continue;
+    // 엑셀 오류 값(#N/A 등)이 든 칸. 빈 칸으로 읽히니 그 줄을 오류로 보낸다(조용히 빠지면 중단 대상이 될 수 있다).
+    const errCols = new Set(r.errors ?? []);
+    for (const [f, i] of Object.entries(fields) as [keyof typeof FIELD_LABEL, number][]) {
+      if (errCols.has(i)) row.broken.push(FIELD_LABEL[f]);
+    }
+    if ([...columns.mobile, ...columns.tel].some((i) => errCols.has(i)) && !row.broken.includes("전화번호")) row.broken.push("전화번호");
+    // 고객 칸이 모두 비어 있는 줄(빈 줄, 번호 칸에만 '합계'가 있는 줄)만 건너뛴다.
+    const mapped = [...Object.values(fields), ...columns.mobile, ...columns.tel];
+    if (row.broken.length === 0 && mapped.every((i) => raw(r, i).trim() === "")) continue;
     rows.push(row);
   }
   return { rows, columns, fromRrn };
@@ -168,8 +210,9 @@ export async function parseCustomerFile(file: File): Promise<ParsedFile> {
   return rowsFromSheet(readFirstSheet(buf));
 }
 
-const TEMPLATE_STAFF = ["이름", "생년월일", "성별", "행정구역", "주소", "휴대전화", "전화번호", "비고"];
-const TEMPLATE_MANAGER = ["이름", "생년월일", "성별", "상태", "행정구역", "주소", "휴대전화", "전화번호", "이용자구분", "이용자분류", "비고"];
+// 내보내기와 같은 칸 이름(대표·보조 전화). 내보낸 파일을 고쳐 다시 올려도 순서가 바뀌지 않는다.
+const TEMPLATE_STAFF = ["이름", "생년월일", "성별", "행정구역", "주소", "전화번호", "보조 전화번호", "비고"];
+const TEMPLATE_MANAGER = ["이름", "생년월일", "성별", "상태", "행정구역", "주소", "전화번호", "보조 전화번호", "이용자구분", "이용자분류", "비고"];
 
 /** 빈 양식. 예시 줄을 두면 지우지 않고 올리는 일이 생겨 머리줄만 둔다. */
 export function templateFile(manager: boolean): Uint8Array {

@@ -28,6 +28,7 @@ function excelLike(opts: { date1904?: boolean } = {}) {
         `<row r="3"><c r="A3" t="s"><v>2</v></c><c r="B3" s="1"><v>17604</v></c><c r="C3"><v>1000000001</v></c><c r="D3" t="inlineStr"><is><t>휠체어</t></is></c></row>` +
         `<row r="4"><c r="A4" t="str"><f>A3</f><v>이바다</v></c><c r="B4" s="2"><v>18629</v></c><c r="C4" s="3"><v>0.30000000000000004</v></c><c r="D4" t="b"><v>1</v></c></row>` +
         `<row r="5"><c r="A5"/></row>` +
+        `<row r="6"><c r="A6" t="e"><v>#REF!</v></c><c r="B6" t="e"><v>#N/A</v></c></row>` +
         `</sheetData></worksheet>`,
     ),
     "xl/worksheets/sheet1.xml": xml(`<worksheet ${NS}><sheetData><row r="1"><c r="A1" t="inlineStr"><is><t>다른 시트</t></is></c></row></sheetData></worksheet>`),
@@ -41,6 +42,8 @@ describe("엑셀 읽기", () => {
       { row: 1, cells: ["성명", "생년월일", "", "비고"] },
       { row: 3, cells: ["김하늘", "1948-03-12", "1000000001", "휠체어"] },
       { row: 4, cells: ["이바다", "1951-01-01", "0.3", "TRUE"] },
+      // 오류 값만 든 줄도 빼지 않고, 어느 칸이 오류인지 알려 준다
+      { row: 6, cells: ["", ""], errors: [0, 1] },
     ]);
   });
 

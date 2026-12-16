@@ -13,6 +13,7 @@ import {
   parseGender,
   parseStatus,
   pickPhones,
+  extractPhones,
   type CustomerDbRow,
   type CustomerFields,
   type FieldName,
@@ -54,9 +55,15 @@ export const importRow = z.object({
   mobile: cell,
   /** 일반 전화 칸들을 이어 붙인 글 */
   tel: cell,
+  /** 대표·보조가 나뉜 명단(이 앱이 내보낸 파일·양식)의 대표 전화. 있으면 순서를 그대로 따른다. */
+  phone1: cell,
+  /** 대표·보조가 나뉜 명단의 보조 전화 */
+  phone2: cell,
   userType: cell,
   category: cell,
   note: cell,
+  /** 엑셀 오류 값(#N/A 등)이 들어 있던 칸 이름. 이런 줄은 오류로 둔다. */
+  broken: z.array(z.string().max(20)).max(30).default([]),
 });
 export type ImportRow = z.infer<typeof importRow>;
 
@@ -128,8 +135,10 @@ export function normalizeRow(raw: ImportRow, today: string, staff = false): Norm
     if (typeof v === "string" && v.length > max) errors.push(`${LABEL[k]}이(가) ${max}자를 넘어요.`);
   }
 
-  if (r.mobile.trim() || r.tel.trim()) {
-    const p = pickPhones(r.mobile, r.tel);
+  if (r.broken.length > 0) errors.push(`엑셀 오류 값(#N/A 등)이 든 칸이 있어요: ${r.broken.join(", ")}. 파일에서 고친 뒤 올리세요.`);
+
+  if (r.phone1.trim() || r.phone2.trim() || r.mobile.trim() || r.tel.trim()) {
+    const p = r.phone1.trim() || r.phone2.trim() ? orderedPhones([r.phone1, r.phone2], pickPhones(r.mobile, r.tel)) : pickPhones(r.mobile, r.tel);
     if (p.primary) given.phonePrimary = p.primary;
     if (p.secondary) given.phoneSecondary = p.secondary;
     if (!p.primary) warnings.push("전화번호를 읽지 못해 비워 둬요.");
@@ -137,6 +146,13 @@ export function normalizeRow(raw: ImportRow, today: string, staff = false): Norm
   }
 
   return { row: r.row, key: name && given.birth ? `${normalizeName(name)}|${given.birth}` : "", given, errors, warnings };
+}
+
+/** 대표·보조 칸이 나뉜 명단: 적힌 순서대로 두 개까지. 다른 전화 칸이 더 있으면 그 뒤에 붙인다. */
+function orderedPhones(texts: string[], others: { primary: string | null; secondary: string | null; dropped: number }) {
+  const all: string[] = [];
+  for (const p of [...texts.flatMap((t) => extractPhones(t)), others.primary, others.secondary]) if (p && !all.includes(p)) all.push(p);
+  return { primary: all[0] ?? null, secondary: all[1] ?? null, dropped: Math.max(0, all.length - 2) + others.dropped };
 }
 
 export const LABEL: Record<FieldName, string> = {
@@ -160,6 +176,8 @@ export interface PlannedRow {
   customerId?: number;
   /** 새 고객이면 넣을 값 전체, 있던 고객이면 바뀌는 칸만. */
   values: Partial<CustomerFields>;
+  /** 있던 고객의 판(고친 시각). 미리 본 뒤 다른 자리에서 고쳤는지 비교에 쓴다. */
+  version?: string;
   errors: string[];
   warnings: string[];
 }
@@ -187,13 +205,13 @@ export async function planImport(
   const keys = [...new Set(norm.map((n) => n.key).filter(Boolean))];
   const names = keys.map((k) => k.split("|")[0]!);
   const births = keys.map((k) => k.split("|")[1]!);
-  const { rows: found } = await db.query<CustomerDbRow & { norm: string }>(
-    `SELECT ${CUSTOMER_COLS}, ${NAME_NORM_SQL} AS norm FROM customers
+  const { rows: found } = await db.query<CustomerDbRow & { norm: string; version: string }>(
+    `SELECT ${CUSTOMER_COLS}, updated_at::text AS version, ${NAME_NORM_SQL} AS norm FROM customers
       WHERE (${NAME_NORM_SQL}, birth) IN (SELECT * FROM unnest($1::text[], $2::date[]))
       ORDER BY id`,
     [names, births],
   );
-  const byKey = new Map<string, CustomerDbRow[]>();
+  const byKey = new Map<string, (CustomerDbRow & { version: string })[]>();
   for (const c of found) {
     const k = `${c.norm}|${c.birth}`;
     byKey.set(k, [...(byKey.get(k) ?? []), c]);
@@ -249,7 +267,7 @@ export async function planImport(
     for (const k of Object.keys(want) as FieldName[]) {
       if (want[k] !== before[k]) (values as Record<string, unknown>)[k] = want[k];
     }
-    return { ...base, action: Object.keys(values).length ? ("update" as const) : ("same" as const), customerId: c.id, values };
+    return { ...base, action: Object.keys(values).length ? ("update" as const) : ("same" as const), customerId: c.id, values, version: c.version };
   });
 
   let stop: ImportPlan["stop"] = [];
@@ -263,7 +281,7 @@ export async function planImport(
 
   const count = (a: RowAction) => planned.filter((p) => p.action === a).length;
   const digest = createHash("sha256")
-    .update(JSON.stringify([planned.map((p) => [p.row, p.action, p.customerId ?? null, p.values]), stop.map((s) => s.id)]))
+    .update(JSON.stringify([planned.map((p) => [p.row, p.action, p.customerId ?? null, p.version ?? null, p.values]), stop.map((s) => s.id)]))
     .digest("base64url");
   return {
     rows: planned,

@@ -169,6 +169,36 @@ describe("고객 추가·고치기", () => {
     expect(posts).toEqual([false, true]);
   });
 
+  it("중복 안내 뒤 값을 고치면 안내를 지우고, 다시 저장할 때 고친 값으로 확인한다", async () => {
+    const user = userEvent.setup();
+    let n = 0;
+    const { calls } = routes({
+      "POST /api/customers": () =>
+        ++n <= 2
+          ? { status: 409, body: { error: "DUPLICATE", message: "같은 고객이 있어요.", details: { customerIds: [7] } } }
+          : { status: 201, body: { customer: { id: 9 } } },
+    });
+    renderApp("/customers");
+    await screen.findByText("김하늘");
+    await user.click(screen.getByRole("button", { name: "고객 추가" }));
+    const dialog = await screen.findByRole("dialog", { name: "고객 추가" });
+    await user.type(within(dialog).getByLabelText("이름"), "김하늘");
+    await user.type(within(dialog).getByLabelText(/생년월일/), "1948-03-12");
+    await user.click(within(dialog).getByRole("button", { name: "추가" }));
+    expect(await within(dialog).findByText("이름과 생년월일이 같은 고객이 이미 있어요.")).toBeInTheDocument();
+    await user.type(within(dialog).getByLabelText("전화번호"), "010-0000-0004");
+    expect(within(dialog).queryByRole("button", { name: "다른 분이라 그대로 저장" })).not.toBeInTheDocument();
+    await user.click(within(dialog).getByRole("button", { name: "추가" }));
+    await user.click(await within(dialog).findByRole("button", { name: "다른 분이라 그대로 저장" }));
+    await toastShown("고객을 추가했어요.");
+    const posts = calls.filter((c) => c.init?.method === "POST").map((c) => JSON.parse(String(c.init!.body)));
+    expect(posts.map((p) => [p.customer.phonePrimary, p.allowDuplicate])).toEqual([
+      [null, false],
+      ["01000000004", false],
+      ["01000000004", true],
+    ]);
+  });
+
   it("사무직의 고치기는 승인 요청이 되고, 그사이 바뀌었으면 새로 불러오게 한다", async () => {
     const user = userEvent.setup();
     let version = "v1";
@@ -279,6 +309,8 @@ describe("고객 추가·고치기", () => {
 describe("엑셀 올리기", () => {
   it("파일을 읽어 미리 보고, 확인한 결과로 반영한다", async () => {
     const user = userEvent.setup();
+    let release = () => {};
+    const committed = new Promise<void>((res) => (release = res));
     const preview: ImportPreview = {
       summary: { total: 2, new: 1, update: 0, same: 0, error: 1, stop: 0, digest: "d1" },
       rows: [
@@ -289,7 +321,10 @@ describe("엑셀 올리기", () => {
     };
     const { calls } = routes({
       "POST /api/customers/import/preview": () => ({ body: preview }),
-      "POST /api/customers/import": () => ({ body: { result: { created: 1, updated: 0, stopped: 0 } } }),
+      "POST /api/customers/import": async () => {
+        await committed;
+        return { body: { result: { created: 1, updated: 0, stopped: 0 } } };
+      },
     });
     renderApp("/customers");
     await screen.findByText("김하늘");
@@ -316,6 +351,9 @@ describe("엑셀 올리기", () => {
     expect(JSON.stringify(sent)).not.toContain("500701");
 
     await user.click(within(dialog).getByRole("button", { name: "1명 반영하기" }));
+    // 반영 중에는 다른 파일을 고를 수 없다
+    expect(within(dialog).getByRole("button", { name: "다른 파일 고르기" })).toBeDisabled();
+    release();
     await toastShown("새 고객 1명, 고친 고객 0명을 반영했어요.");
     const commit = JSON.parse(String(calls.find((c) => c.url === "/api/customers/import")!.init!.body));
     expect(commit.expected).toEqual(preview.summary);

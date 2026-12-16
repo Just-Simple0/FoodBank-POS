@@ -45,11 +45,30 @@ describe("칸 맞추기", () => {
         address: "가나로 1",
         mobile: "010-0000-0001",
         tel: "010-0000-0003",
+        phone1: "",
+        phone2: "",
         userType: "",
         category: "독거",
         note: "휠체어",
+        broken: [],
       },
-      { row: 5, name: "이바다", birth: "", gender: "", status: "", region1: "다라동", address: "", mobile: "01000000002", tel: "", userType: "", category: "", note: "" },
+      {
+        row: 5,
+        name: "이바다",
+        birth: "",
+        gender: "",
+        status: "",
+        region1: "다라동",
+        address: "",
+        mobile: "01000000002",
+        tel: "",
+        phone1: "",
+        phone2: "",
+        userType: "",
+        category: "",
+        note: "",
+        broken: [],
+      },
     ]);
     expect(JSON.stringify(p.rows)).not.toContain("2000000");
   });
@@ -75,6 +94,33 @@ describe("칸 맞추기", () => {
     expect(JSON.stringify(p.rows)).not.toMatch(/2000000|3000000/);
   });
 
+  it("엑셀 오류 값이 든 줄은 빼지 않고 어느 칸인지 알려 보낸다", () => {
+    const p = rowsFromSheet([
+      { row: 1, cells: ["번호", "이름", "생년월일", "행정동", "휴대폰"] },
+      { row: 2, cells: ["1", "김하늘", "1948-03-12", "가나동", ""] },
+      { row: 3, cells: ["2", "", "", "가나동", ""], errors: [1, 2] },
+      { row: 4, cells: ["3", "이바다", "1951-01-01", "", ""], errors: [4] },
+      { row: 5, cells: ["합계", "", "", "", ""] },
+      { row: 6, cells: ["", "", "", "다라동", ""] },
+    ]);
+    expect(p.rows.map((r) => [r.row, r.broken])).toEqual([
+      [2, []],
+      [3, ["이름", "생년월일"]],
+      [4, ["전화번호"]],
+      // 고객 칸에 값이 남은 줄은 서버가 오류로 알려 주도록 보낸다
+      [6, []],
+    ]);
+  });
+
+  it("내보낸 파일처럼 대표·보조 전화가 나뉘면 순서를 그대로 보낸다", () => {
+    const s = sheet(
+      ["이름", "생년월일", "전화번호", "보조 전화번호"],
+      [["김하늘", "1948-03-12", "031-000-0001", "010-0000-0004"]],
+    );
+    const p = rowsFromSheet(s);
+    expect(p.rows[0]).toMatchObject({ phone1: "031-000-0001", phone2: "010-0000-0004", mobile: "", tel: "" });
+  });
+
   it("이름 칸이 없으면 알려 준다", () => {
     expect(() => rowsFromSheet(sheet(["가", "나"], [["1", "2"]]))).toThrow(/이름 칸/);
   });
@@ -82,6 +128,6 @@ describe("칸 맞추기", () => {
   it("양식을 그대로 읽을 수 있다", () => {
     const p = rowsFromSheet(readFirstSheet(templateFile(true)));
     expect(p.rows).toEqual([]);
-    expect(p.columns.recognized).toEqual(["이름", "생년월일", "성별", "상태", "행정구역", "주소", "휴대전화", "전화번호", "이용자구분", "이용자분류", "비고"]);
+    expect(p.columns.recognized).toEqual(["이름", "생년월일", "성별", "상태", "행정구역", "주소", "전화번호", "보조 전화번호", "이용자구분", "이용자분류", "비고"]);
   });
 });
