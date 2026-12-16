@@ -10,15 +10,14 @@ import path from "node:path";
  * 그 안에서 파일을 만든다. 그러면 파일은 처음부터 본인 권한만 물려받는다.
  */
 
-/** 부모 폴더 안에 본인만 쓰는 임시 폴더를 만든다. 그렇게 못 하면 폴더를 지우고 PrivateFileError. */
+/** 부모 폴더 안에 본인만 쓰는 임시 폴더를 만든다. 그렇게 못 하거나 확인할 수 없으면 폴더를 지우고 PrivateFileError. */
 export function createPrivateDir(parent: string): string {
   // mkdtemp는 POSIX에서 0700으로 만든다.
   const dir = fs.mkdtempSync(path.join(parent, ".pos-decrypt-"));
   if (process.platform !== "win32") return dir;
   try {
-    // 물려받은 권한을 끊고, 안에 생길 파일·폴더가 지금 사용자 권한만 물려받게 한다.
-    // (새로 만든 폴더에 남는 것은 물려받은 것을 끊은 뒤의 기본 권한, 곧 SYSTEM·Administrators·본인뿐이고 그것은 안으로 물려주지 않는다.)
-    icacls(dir, "/inheritance:r", "/grant:r", `*${currentUserSid()}:(OI)(CI)F`);
+    // 물려받은 권한을 모두 끊고, 지금 사용자 하나에게만 안으로 물려주는 권한을 준 뒤, 정말 그 하나만 남았는지 다시 읽어 확인한다.
+    powershell(OWNER_ONLY_DIR, dir);
     return dir;
   } catch {
     fs.rmSync(dir, { recursive: true, force: true });
@@ -30,22 +29,44 @@ export function createPrivateDir(parent: string): string {
 export function sealPrivateFile(file: string) {
   if (process.platform !== "win32") return;
   try {
-    icacls(file, "/inheritance:d");
+    powershell(SEAL_FILE, file);
   } catch {
     throw new PrivateFileError("푼 파일의 권한을 고정하지 못해 풀지 않았어요. 본인 폴더(예: 문서)를 골라 다시 하세요.");
   }
 }
 
-function icacls(...args: string[]) {
-  execFileSync("icacls", args, { stdio: "ignore", windowsHide: true });
-}
+/** 지금 사용자 SID와 그 사용자에게만 준 규칙인지 확인하는 부분(두 스크립트가 같이 쓴다). */
+const CHECK_ONLY_ME = `
+$me = [System.Security.Principal.WindowsIdentity]::GetCurrent().User
+$check = Get-Acl -LiteralPath $env:POS_TARGET
+$rules = @($check.Access)
+if (-not $check.AreAccessRulesProtected -or $rules.Count -ne 1 -or $rules[0].AccessControlType -ne 'Allow' -or
+    $rules[0].IdentityReference.Translate([System.Security.Principal.SecurityIdentifier]) -ne $me) { exit 3 }
+`;
 
-function currentUserSid(): string {
-  // "컴퓨터\사용자","S-1-5-21-..." 꼴.
-  const out = execFileSync("whoami", ["/user", "/fo", "csv", "/nh"], { encoding: "utf8", windowsHide: true });
-  const sid = /S-1-[0-9-]+/.exec(out)?.[0];
-  if (!sid) throw new Error("no sid");
-  return sid;
+const OWNER_ONLY_DIR = `
+$ErrorActionPreference = 'Stop'
+$me = [System.Security.Principal.WindowsIdentity]::GetCurrent().User
+$acl = Get-Acl -LiteralPath $env:POS_TARGET
+$acl.SetAccessRuleProtection($true, $false)
+foreach ($r in @($acl.Access)) { [void]$acl.RemoveAccessRuleSpecific($r) }
+$acl.AddAccessRule((New-Object System.Security.AccessControl.FileSystemAccessRule($me, 'FullControl', 'ContainerInherit,ObjectInherit', 'None', 'Allow')))
+Set-Acl -LiteralPath $env:POS_TARGET -AclObject $acl
+${CHECK_ONLY_ME}`;
+
+const SEAL_FILE = `
+$ErrorActionPreference = 'Stop'
+$acl = Get-Acl -LiteralPath $env:POS_TARGET
+$acl.SetAccessRuleProtection($true, $true)
+Set-Acl -LiteralPath $env:POS_TARGET -AclObject $acl
+${CHECK_ONLY_ME}`;
+
+function powershell(script: string, target: string) {
+  execFileSync("powershell.exe", ["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-Command", script], {
+    stdio: "ignore",
+    windowsHide: true,
+    env: { ...process.env, POS_TARGET: target },
+  });
 }
 
 /**

@@ -215,13 +215,27 @@ describe("백업을 푼 파일", () => {
     const file = path.join(priv, "a.part");
     fs.writeFileSync(file, "x", { flag: "wx", mode: 0o600 });
     if (process.platform === "win32") {
-      // 경로(C:\\Users\\...)는 빼고 권한 항목만 본다. 일반 사용자·모든 사용자 그룹이 없어야 한다.
-      const aclOf = (f: string) => execFileSync("icacls", [f], { encoding: "utf8" }).split(f).join("");
-      const before = aclOf(file);
-      assert.doesNotMatch(before, /BUILTIN\\Users|Everyone|Authenticated Users|Administrators|SYSTEM/i, before);
+      // 규칙마다 "SID|물려받음"을 본다. 지금 사용자 하나뿐이어야 한다.
+      const rulesOf = (f: string) =>
+        execFileSync(
+          "powershell.exe",
+          [
+            "-NoProfile",
+            "-NonInteractive",
+            "-Command",
+            "(Get-Acl -LiteralPath $env:F).Access | ForEach-Object { $_.IdentityReference.Translate([System.Security.Principal.SecurityIdentifier]).Value + '|' + $_.IsInherited }",
+          ],
+          { encoding: "utf8", env: { ...process.env, F: f } },
+        )
+          .trim()
+          .split(/\r?\n/);
+      const me = execFileSync("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", "[System.Security.Principal.WindowsIdentity]::GetCurrent().User.Value"], {
+        encoding: "utf8",
+      }).trim();
+      assert.deepEqual(rulesOf(priv), [`${me}|False`]);
+      assert.deepEqual(rulesOf(file), [`${me}|True`]);
       sealPrivateFile(file);
-      const after = aclOf(file);
-      assert.doesNotMatch(after, /\(I\)|BUILTIN\\Users|Everyone|Authenticated Users/i, after);
+      assert.deepEqual(rulesOf(file), [`${me}|False`]);
     } else {
       assert.equal(fs.statSync(priv).mode & 0o777, 0o700);
       sealPrivateFile(file);
