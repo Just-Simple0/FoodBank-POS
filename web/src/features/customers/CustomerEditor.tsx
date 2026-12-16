@@ -69,7 +69,9 @@ export function CustomerEditor({
   }
 
   // 창을 열 때, 고객을 바꿀 때만 입력칸을 새로 채운다. 창을 연 동안 고객 정보를 다시 받아 와도 고친 내용을 덮지 않는다.
-  const sourceKey = target ? (target.kind === "new" ? "new" : detail.data ? `edit:${target.id}` : null) : null;
+  // 캐시에 남은 옛 정보로 채우지 않게, 새로 받아 오는 중이면 끝날 때까지 기다린다.
+  const editKey = target?.kind === "edit" ? `edit:${target.id}` : null;
+  const sourceKey = target ? (target.kind === "new" ? "new" : detail.data && (loadedFrom === editKey || !detail.isFetching) ? editKey : null) : null;
   useEffect(() => {
     if (!sourceKey || sourceKey === loadedFrom) return;
     seed(sourceKey, target?.kind === "edit" ? (detail.data ?? null) : null);
@@ -154,7 +156,7 @@ export function CustomerEditor({
 
   const open = target !== null;
   const isNew = target?.kind === "new";
-  const loading = !isNew && !detail.data && !detail.isError;
+  const loading = !isNew && loadedFrom !== editKey && !detail.isError;
   const title = isNew ? "고객 추가" : "고객 정보";
   const saveLabel = manager ? (isNew ? "추가" : "저장") : "승인 요청";
 

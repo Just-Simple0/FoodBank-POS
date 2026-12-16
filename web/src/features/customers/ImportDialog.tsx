@@ -172,7 +172,8 @@ export function ImportDialog({ open, onOpenChange, manager }: { open: boolean; o
             {manager ? "" : " 올리면 관리직에게 승인 요청이 가요."}
           </p>
           {manager && (
-            <fieldset>
+            // 읽는 중에는 고르지 못하게 한다(미리 보기는 읽기 시작할 때 고른 방식으로 만든다).
+            <fieldset disabled={busy === "read"} className="disabled:opacity-60">
               <legend className="mb-2 text-sm font-semibold">상태 처리</legend>
               <div className="grid gap-2">
                 {(Object.keys(MODE_LABEL) as ImportMode[]).map((m) => (

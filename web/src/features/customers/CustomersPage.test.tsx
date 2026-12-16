@@ -311,6 +311,38 @@ describe("고객 추가·고치기", () => {
     expect(patch.version).toBe("v1");
   });
 
+  it("다시 열면 남아 있던 옛 정보가 아니라 새로 받은 정보로 채운다", async () => {
+    const user = userEvent.setup();
+    let version = "v1";
+    let release = () => {};
+    const { calls } = routes({
+      "GET /api/customers/7": async () => {
+        if (version === "v2") await new Promise<void>((res) => (release = res));
+        return { body: { customer: detail({ version, region1: version === "v1" ? "가나동" : "남의동" }) } };
+      },
+      "PATCH /api/customers/7": () => ({ body: { customer: detail({ version: "v3" }) } }),
+    });
+    renderApp("/customers");
+    await user.click(await screen.findByRole("button", { name: "김하늘" }));
+    let dialog = await screen.findByRole("dialog", { name: "고객 정보" });
+    await within(dialog).findByLabelText("행정구역");
+    await user.click(within(dialog).getByRole("button", { name: "취소" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+    // 그사이 다른 자리에서 고쳤고, 다시 받아 오는 데 시간이 걸린다
+    version = "v2";
+    await user.click(screen.getByRole("button", { name: "김하늘" }));
+    dialog = await screen.findByRole("dialog", { name: "고객 정보" });
+    expect(within(dialog).getByText("불러오는 중…")).toBeInTheDocument();
+    expect(within(dialog).queryByLabelText("행정구역")).not.toBeInTheDocument();
+    release();
+    expect(await within(dialog).findByLabelText("행정구역")).toHaveValue("남의동");
+    await user.type(within(dialog).getByLabelText("비고"), " 추가");
+    await user.click(within(dialog).getByRole("button", { name: "저장" }));
+    await toastShown("고객 정보를 저장했어요.");
+    const patch = JSON.parse(String(calls.find((c) => c.init?.method === "PATCH")!.init!.body));
+    expect(patch.version).toBe("v2");
+  });
+
   it("생년월일이 없는 옛 고객도 열고, 주민번호는 적지 못하게 한다", async () => {
     const user = userEvent.setup();
     routes({ "GET /api/customers/7": () => ({ body: { customer: detail({ birth: null }) } }) });

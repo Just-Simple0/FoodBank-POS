@@ -84,6 +84,14 @@ export function findColumns(rows: SheetRow[]): ColumnMap | null {
           break;
         }
       }
+      // 대표 칸 이름이 다르면(휴대폰·집전화 등) 앞에 있는 전화 칸을 대표로 본다. 서버는 나뉜 명단에서 다른 전화 칸을 쓰지 않는다.
+      if (fields.phone1 === undefined) {
+        const i = heads.findIndex((h, idx) => !!h && !used.has(idx) && (isMobileHeader(h) || isTelHeader(h)));
+        if (i >= 0) {
+          fields.phone1 = i;
+          used.add(i);
+        }
+      }
     }
     const mobile: number[] = [];
     const tel: number[] = [];
@@ -114,10 +122,10 @@ export function birthGenderFromRrn(raw: string): { birth: string; gender: "남" 
   return { birth: `${y}-${mm}-${dd}`, gender: d % 2 === 1 ? "남" : "여" };
 }
 
-/** 주민번호 전체(앞 6자리 + 뒤 7자리) 모양과, 엑셀이 숫자로 바꿔 앞의 0을 잃은 12자리. 어느 칸에 있든 서버로 보내지 않는다. */
-const RRN_ANYWHERE = /(?<!\d)(?:\d{6}[ \t]*-?[ \t]*\d{7}|\d{12})(?!\d)/g;
-/** 칸 전체가 주민번호(뒤는 일부만 있어도 됨)인지. 엑셀이 숫자로 바꿔 앞의 0을 잃은 12자리도 본다. */
-const RRN_CELL = /^\s*(?:\d{6}\s*-\s*\d{1,7}|\d{12,13})\s*$/;
+/** 주민번호 전체(앞 6자리 + 뒤 7자리) 모양, 뒤를 *로 가린 모양, 엑셀이 숫자로 바꿔 앞의 0을 잃은 12자리. 어느 칸에 있든 서버로 보내지 않는다. */
+const RRN_ANYWHERE = /(?<!\d)(?:\d{6}[ \t]*-?[ \t]*\d{7}|\d{6}[ \t]*-[ \t]*\d[*xX]{6}|\d{12})(?![\d*xX])/g;
+/** 칸 전체가 주민번호(뒤는 일부만 있거나 *로 가려도 됨)인지. 엑셀이 숫자로 바꿔 앞의 0을 잃은 12자리도 본다. */
+const RRN_CELL = /^\s*(?:\d{6}\s*-\s*\d(?:\d{0,6}|[*xX]{1,6})|\d{12,13})\s*$/;
 
 function withoutRrn(s: string): string {
   return s.replace(RRN_ANYWHERE, "").trim();
