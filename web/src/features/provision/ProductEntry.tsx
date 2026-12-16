@@ -60,7 +60,7 @@ export const ProductEntry = forwardRef<
   const [pending, setPending] = useState<string[]>([]);
   const chain = useRef<Promise<void>>(Promise.resolve());
   // 이름을 적고 결과가 오기 전에 Enter를 누른 것. 결과가 오면 이어서 처리한다.
-  const [waiting, setWaiting] = useState<{ term: string; quantity: number } | null>(null);
+  const [waiting, setWaiting] = useState<{ term: string; quantity: number; since: number } | null>(null);
   const onAddRef = useRef(onAdd);
   onAddRef.current = onAdd;
   // 등록 창이 열려 있는 동안 또 없는 바코드가 나오면 줄을 세워 두고, 창을 닫으면 다음 것을 연다.
@@ -90,10 +90,12 @@ export const ProductEntry = forwardRef<
   const search = useProductSearch(debounced);
   // 지금 적은 글자에 맞는 결과인지. 아니면(앞 글자의 결과) 흐리게 보여 주기만 하고 고를 수 없다.
   const fresh = isName && debounced === term && !search.isPlaceholderData && search.isSuccess;
+  // 지금 적은 글자로 찾다가 실패했는지(이때는 결과를 기다리지 않고 다시 Enter를 누르게 한다).
+  const failed = isName && debounced === term && search.isError && !search.isFetching;
   const shown = isName ? (search.data ?? []) : [];
   const results = fresh ? shown : [];
   const showList = open && shown.length > 0;
-  const searching = isName && (!fresh || search.isFetching);
+  const searching = isName && !failed && (!fresh || search.isFetching);
 
   useEffect(() => setActive(-1), [term]);
 
@@ -168,11 +170,16 @@ export const ProductEntry = forwardRef<
       setWaiting(null);
       return;
     }
+    // 기다리기 시작한 뒤에 난 실패만 본다(앞서 실패한 걸 다시 찾는 중이면 그 결과를 기다린다).
+    if (failed && search.errorUpdatedAt >= waiting.since) {
+      setWaiting(null);
+      return;
+    }
     if (!fresh) return;
     setWaiting(null);
     pickFrom(results, waiting.quantity, waiting.term);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [waiting, fresh, term, results]);
+  }, [waiting, fresh, failed, search.errorUpdatedAt, term, results]);
 
   function submit() {
     const q = readQty(qty);
@@ -202,7 +209,9 @@ export const ProductEntry = forwardRef<
       return;
     }
     if (!fresh) {
-      setWaiting({ term, quantity: q });
+      // 찾다가 실패했으면 Enter가 다시 찾기다.
+      if (failed) void search.refetch();
+      setWaiting({ term, quantity: q, since: Date.now() });
       return;
     }
     pickFrom(results, q, term);
@@ -357,6 +366,7 @@ export const ProductEntry = forwardRef<
       <div id={msgId} aria-live="polite">
         {busy && <p className="num mt-2 text-sm text-ink-soft">바코드 찾는 중… {pending.join(", ")}</p>}
         {waiting && <p className="mt-2 text-sm text-ink-soft">찾는 중이에요. 결과가 오면 이어서 담을게요…</p>}
+        {failed && <p className="mt-2 text-sm font-medium text-danger">상품을 찾지 못했어요. 연결을 확인하고 Enter를 다시 누르세요.</p>}
         {message && (
           <p
             className={cn(

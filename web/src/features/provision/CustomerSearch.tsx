@@ -4,6 +4,7 @@ import { searchCustomers, type CustomerHit } from "../../api/provision";
 import { Button } from "../../components/Button";
 import { Modal } from "../../components/Modal";
 import { formatDay, formatPhone } from "../../lib/format";
+import { cn } from "../../lib/cn";
 import { inputClass } from "./Field";
 
 export interface CustomerSearchHandle {
@@ -17,7 +18,8 @@ export interface CustomerSearchHandle {
 export const CustomerSearch = forwardRef<
   CustomerSearchHandle,
   {
-    onPick: (c: CustomerHit) => void;
+    /** 고른 고객을 받는다. 받을 수 없으면 그 까닭(글)을 돌려주고, 찾기 칸에 안내로 뜬다. */
+    onPick: (c: CustomerHit) => void | string | Promise<void | string>;
     label?: string;
     buttonLabel?: string;
     /** 고른 뒤 초점을 둘 곳. 없으면 찾기 칸. */
@@ -29,7 +31,7 @@ export const CustomerSearch = forwardRef<
   useImperativeHandle(ref, () => ({ focus: () => inputRef.current?.focus() }), []);
   const [q, setQ] = useState("");
   const [busy, setBusy] = useState(false);
-  const [message, setMessage] = useState<string | null>(null);
+  const [message, setMessage] = useState<{ text: string; error?: boolean } | null>(null);
   const [choices, setChoices] = useState<CustomerHit[] | null>(null);
   const [lastQuery, setLastQuery] = useState("");
   const picked = useRef(false);
@@ -42,27 +44,42 @@ export const CustomerSearch = forwardRef<
     setMessage(null);
     try {
       const hits = await searchCustomers(term);
+      // 찾는 사이 이름을 고쳤으면 옛 결과는 버린다(다른 고객이 대기에 들어가지 않게).
+      if (inputRef.current?.value.trim() !== term) return;
       if (hits.length === 0) {
-        setMessage(`‘${term}’(으)로 시작하는 지원 중인 고객이 없어요. 이름을 다시 확인하세요.`);
+        setMessage({ text: `‘${term}’(으)로 시작하는 지원 중인 고객이 없어요. 이름을 다시 확인하세요.` });
       } else if (hits.length === 1) {
-        pick(hits[0]!);
+        await pick(hits[0]!);
       } else {
         setLastQuery(term);
         picked.current = false;
         setChoices(hits);
       }
     } catch (err) {
-      setMessage(err instanceof ApiError ? err.message : "고객을 찾지 못했어요. 잠시 뒤 다시 시도하세요.");
+      if (inputRef.current?.value.trim() !== term) return;
+      setMessage({ text: err instanceof ApiError ? err.message : "고객을 찾지 못했어요. 잠시 뒤 다시 시도하세요.", error: true });
     } finally {
       setBusy(false);
     }
   }
 
-  function pick(c: CustomerHit) {
-    picked.current = true;
+  /** 받아들여지면 칸을 비우고, 막히면(이번 달에 이미 받음 등) 까닭을 보여 주고 찾기 칸에 남는다. */
+  async function pick(c: CustomerHit) {
+    setBusy(true);
+    let refused: string | void;
+    try {
+      refused = await onPick(c);
+    } finally {
+      setBusy(false);
+    }
+    picked.current = !refused;
     setChoices(null);
+    if (refused) {
+      setMessage({ text: refused, error: true });
+      inputRef.current?.select();
+      return;
+    }
     setQ("");
-    onPick(c);
   }
 
   return (
@@ -90,8 +107,12 @@ export const CustomerSearch = forwardRef<
           {buttonLabel}
         </Button>
       </form>
-      <p id={`${id}-msg`} aria-live="polite" className="text-sm font-medium text-ink-soft [&:not(:empty)]:mt-2">
-        {message}
+      <p
+        id={`${id}-msg`}
+        aria-live="polite"
+        className={cn("text-sm font-medium [&:not(:empty)]:mt-2", message?.error ? "text-danger" : "text-ink-soft")}
+      >
+        {message?.text}
       </p>
       <Modal
         open={choices !== null}
@@ -117,7 +138,8 @@ export const CustomerSearch = forwardRef<
             <li key={c.id}>
               <button
                 type="button"
-                onClick={() => pick(c)}
+                onClick={() => void pick(c)}
+                disabled={busy}
                 className="grid w-full grid-cols-[minmax(0,1fr)_auto] items-baseline gap-x-4 gap-y-0.5 rounded-ctl px-3 py-2.5 text-left transition-colors duration-150 ease-out hover:bg-leaf-soft focus-visible:bg-leaf-soft"
               >
                 <span className="truncate font-semibold">

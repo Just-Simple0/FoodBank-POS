@@ -1,12 +1,16 @@
+import { useQueryClient } from "@tanstack/react-query";
 import { useEffect, useMemo, useReducer, useRef, useState } from "react";
 import { ApiError } from "../../api/client";
 import {
+  fetchProvisionStatus,
+  provisionStatusKey,
   useCategoryPolicies,
   useCreateProvision,
   useProvisionStatus,
   type Confirm,
   type CustomerHit,
   type Product,
+  type ProvisionStatus,
 } from "../../api/provision";
 import { useActiveMe } from "../../app/Gate";
 import { Button } from "../../components/Button";
@@ -52,7 +56,7 @@ function queueReducer(q: Queue, a: QueueAction): Queue {
       const i = q.visitors.findIndex((v) => v.customerId === a.customerId);
       if (i < 0) return q;
       const visitors = q.visitors.filter((v) => v.customerId !== a.customerId);
-      // 지금 보던 손님을 빼면 그다음(없으면 앞) 손님으로.
+      // 지금 보던 고객을 빼면 그다음(없으면 앞) 고객으로.
       const next = q.active === a.customerId ? (visitors[i] ?? visitors[i - 1])?.customerId ?? null : q.active;
       return { visitors, active: next };
     }
@@ -80,6 +84,7 @@ export function ProvideTab() {
   const [queue, dispatch] = useReducer(queueReducer, key, initQueue);
   const searchRef = useRef<CustomerSearchHandle>(null);
   const entryRef = useRef<ProductEntryHandle>(null);
+  const qc = useQueryClient();
 
   useEffect(() => {
     saveDraft(key, {
@@ -93,12 +98,24 @@ export function ProvideTab() {
 
   const focusEntry = () => entryRef.current?.focus();
 
-  function addVisitor(c: CustomerHit) {
+  /** 대기에 넣기. 이번 달에 이미 받아 간 고객은 넣지 않고 까닭을 돌려준다(찾기 칸에 뜬다). */
+  async function addVisitor(c: CustomerHit): Promise<string | void> {
+    if (!queue.visitors.some((v) => v.customerId === c.id)) {
+      let s: ProvisionStatus;
+      try {
+        s = await qc.fetchQuery({ queryKey: provisionStatusKey(c.id), queryFn: () => fetchProvisionStatus(c.id), staleTime: 0 });
+      } catch (err) {
+        return err instanceof ApiError ? err.message : "고객 정보를 불러오지 못했어요. 다시 찾아 주세요.";
+      }
+      if (s.visitedThisMonth) {
+        return `${c.name} 고객은 이번 달 ${formatMonthDay(s.visitedThisMonth)}에 이미 받아 갔어요. 한 달에 한 번만 제공할 수 있어요.`;
+      }
+    }
     dispatch({ type: "add", customerId: c.id });
     requestAnimationFrame(focusEntry);
   }
 
-  /** 대기에서 뺀 뒤 초점: 그다음 손님, 없으면 손님 찾기 칸. */
+  /** 대기에서 뺀 뒤 초점: 그다음 고객, 없으면 고객 찾기 칸. */
   function removeVisitor(customerId: number) {
     const i = queue.visitors.findIndex((v) => v.customerId === customerId);
     const next = queue.visitors[i + 1] ?? queue.visitors[i - 1];
@@ -114,7 +131,7 @@ export function ProvideTab() {
     <div className="grid gap-6 xl:grid-cols-[17rem_minmax(0,1fr)] xl:items-start">
       <section aria-labelledby="queue-title" className="rounded-panel border border-line bg-paper p-4 xl:sticky xl:top-6">
         <h2 id="queue-title" className="text-[17px] font-bold">
-          대기 중인 손님
+          대기 중인 고객
           <span className="num ml-1.5 text-ink-soft">{queue.visitors.length}</span>
         </h2>
         <div className="mt-3">
@@ -136,7 +153,7 @@ export function ProvideTab() {
             ))}
           </ul>
         ) : (
-          <p className="mt-3 text-sm text-ink-soft">손님 이름을 찾아 넣으면 손님마다 따로 담을 수 있어요.</p>
+          <p className="mt-3 text-sm text-ink-soft">고객 이름을 찾아 넣으면 고객마다 따로 담을 수 있어요.</p>
         )}
       </section>
 
@@ -151,13 +168,13 @@ export function ProvideTab() {
           onDone={() => {
             const others = queue.visitors.length > 1;
             dispatch({ type: "remove", customerId: active.customerId });
-            // 기다리는 손님이 더 있으면 다음 손님을 바로 담게, 없으면 새 손님을 찾게.
+            // 기다리는 고객이 더 있으면 다음 고객을 바로 담게, 없으면 새 고객을 찾게.
             requestAnimationFrame(() => (others ? focusEntry() : searchRef.current?.focus()));
           }}
         />
       ) : (
         <div className="rounded-panel border border-dashed border-line bg-paper/60 px-6 py-16 text-center text-ink-soft">
-          손님 이름을 찾아 대기에 넣으세요.
+          고객 이름을 찾아 대기에 넣으세요.
         </div>
       )}
     </div>
@@ -210,7 +227,7 @@ function QueueItem({
         size="sm"
         variant="ghost"
         className="mr-1 w-8 px-0"
-        aria-label={`${status.data?.customer.name ?? "손님"} 대기에서 빼기`}
+        aria-label={`${status.data?.customer.name ?? "고객"} 대기에서 빼기`}
         onClick={() => {
           if (visitor.cart.lines.length) setConfirm(true);
           else requestAnimationFrame(onRemove());
@@ -224,7 +241,7 @@ function QueueItem({
         open={confirm}
         onOpenChange={setConfirm}
         title="대기에서 뺄까요?"
-        description={`${status.data?.customer.name ?? "이 손님"}님에게 담아 둔 ${count}개가 함께 지워져요.`}
+        description={`${status.data?.customer.name ?? "이 고객"}님에게 담아 둔 ${count}개가 함께 지워져요.`}
         confirmLabel="빼기"
         destructive
         onConfirm={() => {
@@ -298,7 +315,7 @@ function VisitorPanel({
     });
     request.current = null;
     setUnanswered(false);
-    toastSuccess(`${s?.customer.name ?? "손님"}님 제공을 기록했어요(${formatPoints(p.total)}점).`);
+    toastSuccess(`${s?.customer.name ?? "고객"}님 제공을 기록했어요(${formatPoints(p.total)}점).`);
     onDone();
   }
 

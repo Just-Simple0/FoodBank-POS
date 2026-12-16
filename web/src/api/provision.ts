@@ -66,10 +66,14 @@ export function searchCustomers(q: string) {
   return api.get<{ customers: CustomerHit[] }>(`/api/customers/search?q=${encodeURIComponent(q)}`).then((r) => r.customers);
 }
 
+export function fetchProvisionStatus(id: number) {
+  return api.get<ProvisionStatus>(`/api/customers/${id}/provision-status`);
+}
+
 export function useProvisionStatus(id: number | null) {
   return useQuery({
     queryKey: provisionStatusKey(id ?? 0),
-    queryFn: () => api.get<ProvisionStatus>(`/api/customers/${id}/provision-status`),
+    queryFn: () => fetchProvisionStatus(id!),
     enabled: id !== null,
     // 다른 자리에서 먼저 제공했을 수 있으니 자주 새로 본다.
     staleTime: 10_000,
