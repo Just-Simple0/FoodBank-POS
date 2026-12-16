@@ -463,6 +463,38 @@ describe("물품 제공", () => {
     expect(screen.getByRole("heading", { name: "김하늘" })).toBeInTheDocument();
   });
 
+  it("여러 고객 중 고른 뒤 답을 기다리는 사이 창을 닫으면 그 고객은 넣지 않는다", async () => {
+    let release!: () => void;
+    const gate = new Promise<void>((r) => (release = r));
+    let answered = false;
+    const cloud = hit({ id: 9, name: "김구름", birth: "1950-07-01", phone: "01000000009" });
+    routes({
+      "GET /api/customers/search?q=%EA%B9%80": () => ({ body: { customers: [hit(), cloud] } }),
+      "GET /api/customers/9/provision-status": async () => {
+        await gate;
+        answered = true;
+        return { body: status({ customer: { ...cloud, status: "지원", note: "" } }) };
+      },
+    });
+    const user = userEvent.setup();
+    renderApp("/provision");
+    const name = await screen.findByRole("textbox", { name: "고객 이름" });
+    await user.type(name, "김{Enter}");
+    const dialog = await screen.findByRole("dialog", { name: /고객 2명/ });
+    await user.click(within(dialog).getByRole("button", { name: /김구름/ }));
+    await user.keyboard("{Escape}");
+    await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+    await user.clear(name);
+    await user.type(name, "박");
+    release();
+    await waitFor(() => expect(answered).toBe(true));
+    // 늦은 답이 처리될 틈을 준다.
+    await new Promise((r) => setTimeout(r, 50));
+    expect(screen.queryByRole("heading", { name: "김구름" })).not.toBeInTheDocument();
+    expect(screen.getByText("고객 이름을 찾아 대기에 넣으세요.")).toBeInTheDocument();
+    expect(name).toHaveValue("박");
+  });
+
   it("상품 수량 칸에 바코드가 찍히면 친 수량은 두고 바코드만 넘긴다", async () => {
     routes();
     const user = await addCustomer();

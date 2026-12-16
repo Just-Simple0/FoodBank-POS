@@ -39,6 +39,8 @@ export const CustomerSearch = forwardRef<
   const [choices, setChoices] = useState<CustomerHit[] | null>(null);
   const [lastQuery, setLastQuery] = useState("");
   const picked = useRef(false);
+  // 고르기 요청 번호. 창을 닫거나 찾기 칸을 고치면 올려서, 늦게 온 옛 답이 고객을 넣지 못하게 한다.
+  const pickSeq = useRef(0);
 
   async function submit(e: FormEvent) {
     e.preventDefault();
@@ -69,8 +71,9 @@ export const CustomerSearch = forwardRef<
 
   /** 받아들여지면 칸을 비우고, 막히면(이번 달에 이미 받음 등) 까닭을 보여 주고 찾기 칸에 남는다. */
   async function pick(c: CustomerHit, term?: string) {
-    // 바로 찾은 한 명이면 찾기 칸이 그대로인지 본다(목록에서 고를 때는 창이 칸을 가린다).
-    const isCurrent = () => term === undefined || inputRef.current?.value.trim() === term;
+    // 바로 찾은 한 명이면 찾기 칸이 그대로인지도 본다(목록에서 고를 때는 창이 칸을 가린다).
+    const seq = ++pickSeq.current;
+    const isCurrent = () => seq === pickSeq.current && (term === undefined || inputRef.current?.value.trim() === term);
     setBusy(true);
     let refused: string | void;
     try {
@@ -108,6 +111,7 @@ export const CustomerSearch = forwardRef<
           onChange={(e) => {
             setQ(e.target.value);
             setMessage(null);
+            pickSeq.current++;
           }}
         />
         <Button type="submit" variant="secondary" pending={busy}>
@@ -123,7 +127,12 @@ export const CustomerSearch = forwardRef<
       </p>
       <Modal
         open={choices !== null}
-        onOpenChange={(o) => !o && setChoices(null)}
+        onOpenChange={(o) => {
+          if (o) return;
+          // 고르는 답을 기다리는 중에 닫으면 그 고르기는 없던 일로 한다.
+          pickSeq.current++;
+          setChoices(null);
+        }}
         title={`‘${lastQuery}’ 고객 ${choices?.length ?? 0}명`}
         description="생년월일과 전화번호로 맞는 분을 고르세요."
         className="w-[min(92vw,34rem)]"
