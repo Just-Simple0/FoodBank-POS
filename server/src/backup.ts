@@ -196,7 +196,11 @@ export function pgDumpEnv(databaseUrl: string, base: NodeJS.ProcessEnv = process
   set("PGPASSFILE", fromBase("PGPASSFILE"));
   // TLS: 앱(pg)이 실제로 쓰는 설정을 libpq 모드로 옮긴다. 같은 이름이라도 둘의 뜻이 달라(pg는 require도 서버 이름까지
   // 확인한다) 이름을 그대로 넘기지 않는다. 백업 쪽이 앱보다 약하게 접속하는 일은 없게 한다.
-  const tls = libpqTls(cs.ssl !== undefined ? cs.ssl : pgSslFromEnv(fromBase("PGSSLMODE")), str(cs.sslrootcert));
+  let ssl: unknown = cs.ssl !== undefined ? cs.ssl : pgSslFromEnv(fromBase("PGSSLMODE"));
+  // pg 8.23이 주소의 ssl 문자열을 정리하는 것과 같게(connection-parameters.js): "true"는 켜기, "no-verify"는 확인 없이.
+  if (ssl === "true") ssl = true;
+  if (ssl === "no-verify") ssl = { rejectUnauthorized: false };
+  const tls = libpqTls(ssl, str(cs.sslrootcert));
   set("PGSSLMODE", tls.mode);
   set("PGSSLROOTCERT", tls.rootcert);
   set("PGSSLCERT", str(cs.sslcert));

@@ -261,6 +261,8 @@ describe("pg_dump 접속 환경", () => {
       assert.deepEqual(tls(`?sslcert=${q(cert)}&sslkey=${q(key)}`), ["verify-full", "system"]);
       assert.deepEqual(tls("?sslnegotiation=direct"), ["verify-full", "system"]);
       assert.deepEqual(tls("?sslmode=no-verify"), ["require", undefined]);
+      assert.deepEqual(tls("?ssl=no-verify"), ["require", undefined]);
+      assert.deepEqual(tls(`?ssl=no-verify&sslrootcert=${q(ca)}`), ["verify-full", ca]); // 인증서를 주면 pg도 확인한다
       assert.deepEqual(tls("?sslmode=disable"), ["disable", undefined]);
       assert.deepEqual(tls("?ssl=0", { PGSSLMODE: "verify-full" }), ["disable", undefined]);
       // uselibpqcompat=true: libpq 뜻을 따르되, prefer는 평문으로 물러나지 않게 require.
