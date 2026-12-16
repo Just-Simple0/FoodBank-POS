@@ -1,23 +1,43 @@
 import { execFileSync } from "node:child_process";
 import fs from "node:fs";
+import path from "node:path";
 
 /**
- * 본인만 읽고 쓸 수 있는 새 파일을 만든다(이미 있으면 EEXIST). 열린 파일 번호를 돌려준다.
- * Windows는 mode를 보지 않고 부모 폴더의 접근 권한을 물려받으므로, 물려받기를 끊고 지금 사용자에게만 권한을 준다.
- * 그렇게 못 하면 파일을 지우고 PrivateFileError를 던진다(공유 폴더에 평문이 남지 않게).
+ * 백업을 풀 때 평문이 남과 나눠 쓰는 폴더에 노출되지 않게 하는 도구.
+ *
+ * Windows는 파일 mode를 보지 않고, 새 파일은 만들 때 부모 폴더의 권한을 물려받는다. 파일을 만든 뒤 권한을 바꾸면
+ * 그사이 남이 연 핸들은 회수되지 않으므로, 먼저 본인만 쓸 수 있는 빈 폴더를 만들고(만든 직후 물려받은 권한을 끊음)
+ * 그 안에서 파일을 만든다. 그러면 파일은 처음부터 본인 권한만 물려받는다.
  */
-export function createPrivateFile(file: string): number {
-  const fd = fs.openSync(file, "wx", 0o600);
-  if (process.platform !== "win32") return fd;
+
+/** 부모 폴더 안에 본인만 쓰는 임시 폴더를 만든다. 그렇게 못 하면 폴더를 지우고 PrivateFileError. */
+export function createPrivateDir(parent: string): string {
+  // mkdtemp는 POSIX에서 0700으로 만든다.
+  const dir = fs.mkdtempSync(path.join(parent, ".pos-decrypt-"));
+  if (process.platform !== "win32") return dir;
   try {
-    const sid = currentUserSid();
-    execFileSync("icacls", [file, "/inheritance:r", "/grant:r", `*${sid}:F`], { stdio: "ignore", windowsHide: true });
-    return fd;
+    // 물려받은 권한을 끊고, 안에 생길 파일·폴더가 지금 사용자 권한만 물려받게 한다.
+    // (새로 만든 폴더에 남는 것은 물려받은 것을 끊은 뒤의 기본 권한, 곧 SYSTEM·Administrators·본인뿐이고 그것은 안으로 물려주지 않는다.)
+    icacls(dir, "/inheritance:r", "/grant:r", `*${currentUserSid()}:(OI)(CI)F`);
+    return dir;
   } catch {
-    fs.closeSync(fd);
-    fs.rmSync(file, { force: true });
+    fs.rmSync(dir, { recursive: true, force: true });
     throw new PrivateFileError("이 폴더에서는 파일을 본인만 읽게 막을 수 없어 풀지 않았어요. 본인 폴더(예: 문서)를 골라 다시 하세요.");
   }
+}
+
+/** 개인 폴더 안의 다 쓴 파일이, 다른 폴더로 이름을 붙인 뒤에도 그 폴더 권한을 물려받지 않게 지금 권한을 고정한다. */
+export function sealPrivateFile(file: string) {
+  if (process.platform !== "win32") return;
+  try {
+    icacls(file, "/inheritance:d");
+  } catch {
+    throw new PrivateFileError("푼 파일의 권한을 고정하지 못해 풀지 않았어요. 본인 폴더(예: 문서)를 골라 다시 하세요.");
+  }
+}
+
+function icacls(...args: string[]) {
+  execFileSync("icacls", args, { stdio: "ignore", windowsHide: true });
 }
 
 function currentUserSid(): string {

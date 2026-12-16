@@ -11,7 +11,7 @@ import { ConfigError, isLocalDatabaseUrl, loadConfig } from "../src/config.js";
 import { cutoffDay } from "../src/retention.js";
 import { clientTailnetIp } from "../src/identity.js";
 import { isAllowedHost, isLoopback, isTailnetIp, lastForwardedFor, normalizeIp } from "../src/net.js";
-import { createPrivateFile, publishNoOverwrite } from "../src/private-file.js";
+import { createPrivateDir, publishNoOverwrite, sealPrivateFile } from "../src/private-file.js";
 import { isNoMatch, parseWhoIs } from "../src/tailscale/whois.js";
 
 describe("net", () => {
@@ -208,20 +208,25 @@ describe("보관 기준일", () => {
 describe("백업을 푼 파일", () => {
   const dir = () => fs.mkdtempSync(path.join(os.tmpdir(), "pos-private-"));
 
-  it("새 파일은 본인만 읽고 쓸 수 있다", () => {
+  it("본인만 쓰는 임시 폴더에서 만든 파일은 처음부터 남이 읽을 수 없다", () => {
     const d = dir();
-    const file = path.join(d, "a.part");
-    fs.closeSync(createPrivateFile(file));
+    const priv = createPrivateDir(d);
+    assert.equal(path.dirname(priv), d);
+    const file = path.join(priv, "a.part");
+    fs.writeFileSync(file, "x", { flag: "wx", mode: 0o600 });
     if (process.platform === "win32") {
-      // 물려받은 권한((I))도, 다른 사용자·그룹의 권한도 없어야 한다.
-      // 경로(C:\\Users\\...)는 빼고 권한 항목만 본다.
-      const acl = execFileSync("icacls", [file], { encoding: "utf8" }).split(file).join("");
-      assert.doesNotMatch(acl, /\(I\)/);
-      assert.doesNotMatch(acl, /Users|Everyone|Authenticated|Administrators|SYSTEM/i);
+      // 경로(C:\\Users\\...)는 빼고 권한 항목만 본다. 일반 사용자·모든 사용자 그룹이 없어야 한다.
+      const aclOf = (f: string) => execFileSync("icacls", [f], { encoding: "utf8" }).split(f).join("");
+      const before = aclOf(file);
+      assert.doesNotMatch(before, /BUILTIN\\Users|Everyone|Authenticated Users|Administrators|SYSTEM/i, before);
+      sealPrivateFile(file);
+      const after = aclOf(file);
+      assert.doesNotMatch(after, /\(I\)|BUILTIN\\Users|Everyone|Authenticated Users/i, after);
     } else {
+      assert.equal(fs.statSync(priv).mode & 0o777, 0o700);
+      sealPrivateFile(file);
       assert.equal(fs.statSync(file).mode & 0o777, 0o600);
     }
-    assert.throws(() => createPrivateFile(file), { code: "EEXIST" });
     fs.rmSync(d, { recursive: true, force: true });
   });
 

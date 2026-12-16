@@ -223,7 +223,7 @@ Serve가 접속 IP를 앱에 넘겨주는지는 공식 문서에 없다. 서버 
 - 관리직이 정한 암호(8자 이상)로 `pg_dump --format=custom` 전체를 암호화해 바로 흘려보낸다. 서버에 파일이나 암호를 남기지 않는다. 한 번에 하나만(`409 BACKUP_BUSY`).
 - 파일 이름 `foodbank-pos-backup-YYYYMMDD-HHmm.posbak`(한국 시간). 모양: `FBPOSBK1`(8바이트) · 판 1 · scrypt logN·r·p(각 1바이트) · salt 16 · iv 12 · 암호문 · 인증 태그 16. AES-256-GCM, 키는 scrypt(암호, salt), 머리 40바이트는 추가 인증 데이터.
 - `pg_dump`가 도중에 실패하면 인증 태그 없이 끊어, 잘린 파일은 풀리지 않는다. `pg_dump`를 못 찾으면 `503 BACKUP_UNAVAILABLE`. 경로는 `PG_DUMP_BIN`(없으면 PATH의 `pg_dump`).
-- 되살리기: 서버 PC에서 `pos decrypt-backup <백업 파일> [<풀어 낼 파일>]`(암호를 물어본다) → `pg_restore`. 앱 화면에 복원은 없다. 푼 파일은 본인만 읽을 수 있게 만들고(Windows는 폴더 권한을 물려받지 않게 끊음), 이미 있는 파일은 덮어쓰지 않는다. 그렇게 할 수 없는 폴더·디스크에서는 풀지 않는다.
+- 되살리기: 서버 PC에서 `pos decrypt-backup <백업 파일> [<풀어 낼 파일>]`(암호를 물어본다) → `pg_restore`. 앱 화면에 복원은 없다. 푼 파일은 본인만 쓰는 임시 폴더 안에서 만들어 처음부터 본인만 읽을 수 있게 하고(Windows는 그 폴더가 물려받은 권한을 끊고 본인 권한만 안으로 물려줌), 이미 있는 파일은 덮어쓰지 않는다. 그렇게 할 수 없는 폴더·디스크에서는 풀지 않는다.
 - 감사 기록(`backup_exported`, 크기·기기)과 관리직 알림.
 
 ### API (7단계)

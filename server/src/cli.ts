@@ -1,5 +1,4 @@
 #!/usr/bin/env node
-import { randomBytes } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { pipeline } from "node:stream/promises";
@@ -9,7 +8,7 @@ import { createApp } from "./app.js";
 import { BackupDecryptError, createDecryptor, pgDumpSource } from "./backup.js";
 import { ConfigError, loadConfig } from "./config.js";
 import { createPool, withTx } from "./db.js";
-import { createPrivateFile, PrivateFileError, publishNoOverwrite } from "./private-file.js";
+import { createPrivateDir, PrivateFileError, publishNoOverwrite, sealPrivateFile } from "./private-file.js";
 import { normalizeLogin } from "./identity.js";
 import { migrate, pendingMigrations } from "./migrate.js";
 import { runRetentionChecks } from "./retention.js";
@@ -89,23 +88,24 @@ async function decryptBackup(rest: string[]): Promise<number> {
   }
   // 암호는 설정 파일이 아니라 이 명령을 부를 때만 받는다(main이 설정 파일을 읽기 전에 부른다).
   const password = process.env.POS_BACKUP_PASSWORD ?? (await askHidden("백업 암호: "));
-  // 인증 태그를 확인하기 전 내용은 본인만 읽을 수 있는 임시 파일에 쓰고, 다 확인한 뒤에만 이름을 붙인다.
-  const tmp = `${out}.${randomBytes(4).toString("hex")}.part`;
-  let opened = false;
+  // 인증 태그를 확인하기 전 내용은 본인만 쓰는 임시 폴더 안에 풀고, 다 확인한 뒤에만 이름을 붙인다.
+  let dir: string | null = null;
   try {
-    const target = fs.createWriteStream(tmp, { fd: createPrivateFile(tmp) });
-    opened = true;
-    await pipeline(fs.createReadStream(input), createDecryptor(password), target);
+    dir = createPrivateDir(path.dirname(path.resolve(out)));
+    const tmp = path.join(dir, "restore.part");
+    await pipeline(fs.createReadStream(input), createDecryptor(password), fs.createWriteStream(tmp, { flags: "wx", mode: 0o600 }));
+    sealPrivateFile(tmp);
     publishNoOverwrite(tmp, out);
   } catch (err) {
-    // 확인되지 않은 내용이 남지 않게 지운다. 이 명령이 만든 임시 파일만.
-    if (opened) fs.rmSync(tmp, { force: true });
     const code = (err as NodeJS.ErrnoException).code;
     if (err instanceof BackupDecryptError || err instanceof PrivateFileError) console.error(err.message);
     else if (code === "EEXIST") console.error(`이미 있는 파일이라 덮어쓰지 않아요: ${out}`);
     else if (code === "ENOENT") console.error(`풀어 낼 폴더가 없어요: ${path.dirname(path.resolve(out))}`);
     else throw err;
     return 1;
+  } finally {
+    // 확인되지 않은 내용이 남지 않게, 이 명령이 만든 임시 폴더만 지운다.
+    if (dir) fs.rmSync(dir, { recursive: true, force: true });
   }
   console.log(`풀었어요: ${out}`);
   console.log("되살리기 전에 앱 서비스를 멈추고, 지금 DB도 따로 백업해 두세요. 예:");
