@@ -62,7 +62,8 @@ describe("물품 제공", () => {
   it("손님을 찾아 넣고, 바코드로 담고, 이름 후보는 골라야 담긴다", async () => {
     routes();
     const user = await addCustomer();
-    expect(entry()).toHaveFocus();
+    // 손님을 넣으면 다음 그림 때 상품 칸으로 초점이 간다.
+    await waitFor(() => expect(entry()).toHaveFocus());
     await user.type(entry(), "2000000000015{Enter}");
     const table = await screen.findByRole("table", { name: "담은 물건" });
     expect(within(table).getByText("쌀 4kg")).toBeInTheDocument();
