@@ -159,9 +159,12 @@ export async function applyEdit(
   };
 }
 
-/** 제공 기록을 지운다(품목·교환 기록도 함께). 그날 이 고객의 다른 제공이 없을 때만 방문 기록도 지운다. */
-export async function applyDelete(c: Client, target: ProvisionTarget): Promise<{ provisionId: number; customerId: number | null; total: number }> {
-  await c.query("DELETE FROM provisions WHERE id = $1", [target.id]);
+/** 제공 기록을 지운다(품목·교환 기록도 함께). 그날 이 고객의 다른 제공이 없을 때만 방문 기록도 지운다. 요청 번호는 남긴다. */
+export async function applyDelete(c: Client, target: ProvisionTarget, at: Date): Promise<{ provisionId: number; customerId: number | null; total: number }> {
+  const del = await c.query<{ request_id: string | null }>("DELETE FROM provisions WHERE id = $1 RETURNING request_id", [target.id]);
+  // 요청 번호를 남겨, 응답을 못 받은 첫 창이 다시 보내도 지운 제공을 되살리지 않게 한다.
+  const req = del.rows[0]?.request_id;
+  if (req) await c.query("INSERT INTO deleted_provision_requests(request_id, deleted_at) VALUES ($1, $2) ON CONFLICT DO NOTHING", [req, at]);
   if (target.customer_id !== null) await dropVisitIfLast(c, target.customer_id, target.provided_at, target.id);
   return { provisionId: target.id, customerId: target.customer_id, total: Number(target.total) };
 }
@@ -199,7 +202,7 @@ export async function applyProvisionApproval(
     case "provision_update":
       return applyEdit(c, target, customers, changes, actor, at);
     case "provision_delete":
-      return applyDelete(c, target);
+      return applyDelete(c, target, at);
     case "lifelove_delete":
       return applyLifeloveCancel(c, target, actor, at);
     default:

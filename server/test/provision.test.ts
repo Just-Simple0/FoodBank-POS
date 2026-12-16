@@ -405,6 +405,33 @@ describe("물품 제공", () => {
   });
 });
 
+describe("지운 제공의 요청 번호", () => {
+  it("지운 제공을 같은 요청 번호로 다시 보내도 되살리지 않는다(직접 지우기·승인 뒤 지우기)", async () => {
+    const mgr = await makeUser("boss@example.com", "manager");
+    const boss = as(mgr.ip, mgr.login);
+    const p = await product("쌀", 5);
+    for (const viaApproval of [false, true]) {
+      const c = await customer(viaApproval ? "승인" : "직접");
+      const body = { requestId: randomUUID(), customerId: c, items: [{ productId: p, quantity: 1 }] };
+      const first = await api().post("/api/provisions", body);
+      assert.equal(first.status, 201);
+      const { id, version } = first.body.provision as { id: number; version: number };
+      if (viaApproval) {
+        const req = await api().post(`/api/provisions/${id}/delete`, { version });
+        assert.equal(req.status, 202);
+        assert.equal((await boss.post(`/api/admin/approvals/${req.body.approval.id}/approve`)).status, 200);
+      } else {
+        assert.equal((await boss.post(`/api/provisions/${id}/delete`, { version })).status, 200);
+      }
+      const retry = await api().post("/api/provisions", body);
+      assert.equal(retry.status, 409, viaApproval ? "승인 뒤" : "직접");
+      assert.equal(retry.body.error, "REQUEST_DELETED");
+      assert.equal(await count("SELECT count(*)::int AS n FROM provisions WHERE customer_id = $1", [c]), 0);
+      assert.equal(await count("SELECT count(*)::int AS n FROM visits WHERE customer_id = $1", [c]), 0);
+    }
+  });
+});
+
 describe("교환", () => {
   async function setup() {
     const c = await customer("하");

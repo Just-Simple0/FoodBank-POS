@@ -234,7 +234,7 @@ interface VisitRow {
 
 function visitSql(req: Request, qy: z.infer<typeof visitQuery>, paged: boolean, max = EXPORT_MAX) {
   const params: unknown[] = [qy.fy];
-  // 지워진 고객의 방문은 이름 없이(예전 앱의 '-') 예전 고객 번호별로 묶는다. 사무직에게는 보이지 않는다.
+  // 지워진 고객의 방문은 이름 없이(예전 앱의 '-') 지우기 전 고객 번호(옮겨 온 기록은 예전 앱 고객 번호)별로 묶는다. 사무직에게는 보이지 않는다.
   const join = isManager(req) ? "LEFT JOIN customers c ON c.id = v.customer_id" : "JOIN customers c ON c.id = v.customer_id AND c.status = '지원'";
   const where = searchWhere(qy, { name: { expr: "g.name" }, birth: { expr: "g.birth_text", date: true }, dates: { expr: "g.date_texts", array: true, date: true } }, params);
   const order = {
@@ -249,7 +249,7 @@ function visitSql(req: Request, qy: z.infer<typeof visitQuery>, paged: boolean, 
   }
   const sql = `
     WITH g AS (
-      SELECT COALESCE('c' || v.customer_id, 'l' || v.legacy_customer_id, 'v' || v.id) AS key,
+      SELECT COALESCE('c' || v.customer_id, 'f' || v.former_customer_id, 'l' || v.legacy_customer_id, 'v' || v.id) AS key,
              v.customer_id, max(c.name) AS name, max(c.birth)::text AS birth, ${dot("max(c.birth)")} AS birth_text,
              array_agg(DISTINCT v.visit_date::text ORDER BY v.visit_date::text) AS dates,
              array_agg(DISTINCT ${dot("v.visit_date")}) AS date_texts,

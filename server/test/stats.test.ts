@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { after, before, beforeEach, describe, it } from "node:test";
 import request from "supertest";
 import { createApp } from "../src/app.js";
+import { deleteCustomer } from "../src/customer-store.js";
 import type { Pool } from "../src/db.js";
 import { businessDays, HolidayCalendar, nagerHolidays } from "../src/holidays.js";
 import { dayKey, kstDate, periodKey, quarterKey } from "../src/kst.js";
@@ -362,7 +363,7 @@ describe("방문 일자", () => {
     await prov(a, "2026-02-27T01:00:00Z"); // 25-26 회계연도
     await prov(s, "2026-04-01T01:00:00Z");
     await prov(gone, "2026-05-01T01:00:00Z");
-    await pool.query("DELETE FROM customers WHERE id = $1", [gone]);
+    await deleteCustomer(pool, gone);
     const st = await as(staff).get("/api/stats/visits", { fy: "26-27" });
     assert.equal(st.status, 200);
     assert.deepEqual(st.body.visits, [{ key: `c${a}`, customerId: a, name: "가나다", birth: "1950-01-02", dates: ["2026-03-03", "2026-12-01"] }]);
@@ -372,6 +373,25 @@ describe("방문 일자", () => {
     // 방문일 검색
     const d = await as(manager).get("/api/stats/visits", { fy: "26-27", field: "dates", fq: "2026.12.01", exact: "1" });
     assert.deepEqual(d.body.visits.map((v: { customerId: number }) => v.customerId), [a]);
+  });
+});
+
+describe("지워진 고객의 방문", () => {
+  it("같은 고객의 방문은 지운 뒤에도 한 줄, 서로 다른 고객은 섞이지 않는다", async () => {
+    const a = await customer("하나");
+    const b = await customer("둘");
+    await prov(a, "2026-04-01T01:00:00Z");
+    await prov(a, "2026-05-06T01:00:00Z");
+    await prov(b, "2026-04-02T01:00:00Z");
+    await deleteCustomer(pool, a);
+    await deleteCustomer(pool, b);
+    const mg = await as(manager).get("/api/stats/visits", { fy: "26-27", sort: "dates" });
+    assert.equal(mg.body.total, 2);
+    const dates = mg.body.visits.map((v: { dates: string[] }) => v.dates).sort((x: string[], y: string[]) => x.length - y.length);
+    assert.deepEqual(dates, [["2026-04-02"], ["2026-04-01", "2026-05-06"]]);
+    assert.ok(mg.body.visits.every((v: { name: string | null; customerId: number | null }) => v.name === null && v.customerId === null));
+    const ex = await as(manager).get("/api/stats/visits/export", { fy: "26-27" });
+    assert.equal(ex.body.visits.length, 2);
   });
 });
 

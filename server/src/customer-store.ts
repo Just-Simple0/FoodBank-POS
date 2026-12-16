@@ -68,8 +68,12 @@ export async function updateCustomer(db: Queryable, id: number, changes: Changes
   ]);
 }
 
-/** 고객을 지운다. 제공·방문 기록은 남고 고객 번호만 비워진다(ON DELETE SET NULL). */
+/**
+ * 고객을 지운다. 제공·방문 기록은 남고 고객 번호만 비워진다(ON DELETE SET NULL).
+ * 방문에는 지우기 전 고객 번호를 옮겨 두어, 통계에서 같은 고객의 방문이 한 줄로 묶이게 한다(이름 없이). 고객을 지울 때는 늘 이 함수를 쓴다.
+ */
 export async function deleteCustomer(db: Queryable, id: number): Promise<void> {
+  await db.query("UPDATE visits SET former_customer_id = $1 WHERE customer_id = $1", [id]);
   await db.query("DELETE FROM customers WHERE id = $1", [id]);
 }
 

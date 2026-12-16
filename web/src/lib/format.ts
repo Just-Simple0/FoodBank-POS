@@ -5,9 +5,10 @@ const dateTime = new Intl.DateTimeFormat("ko-KR", {
   hour: "2-digit",
   minute: "2-digit",
   hour12: false,
+  timeZone: "Asia/Seoul",
 });
 
-/** 서버의 ISO 시각을 이 PC 시간대로 "2026. 12. 16. 14:05"처럼. 없으면 "-". */
+/** 서버의 ISO 시각을 한국 시간으로 "2026. 12. 16. 14:05"처럼(기간 거르기·엑셀·검색과 같은 날짜가 되게). 없으면 "-". */
 export function formatDateTime(iso: string | null | undefined): string {
   if (!iso) return "-";
   const d = new Date(iso);

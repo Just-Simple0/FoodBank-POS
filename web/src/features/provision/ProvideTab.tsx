@@ -392,6 +392,11 @@ function VisitorPanel({
       }
       requestAnimationFrame(focusEntry);
       if (unknownOutcome(err)) setUnanswered(true);
+      if (err instanceof ApiError && err.code === "REQUEST_DELETED") {
+        // 처음 보낸 것은 기록됐다가 다른 자리에서 지워졌다. 이 요청 번호는 끝났으니, 다시 누르면 새로 기록한다.
+        request.current = null;
+        setUnanswered(false);
+      }
       if (err instanceof ApiError && err.code === "PRODUCT_GONE") {
         const ids = (err.details?.productIds as number[] | undefined) ?? [];
         const names = lines.filter((l) => l.productId !== null && ids.includes(l.productId)).map((l) => l.name);

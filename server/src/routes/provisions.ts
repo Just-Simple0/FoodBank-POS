@@ -277,6 +277,9 @@ export function provisionsRouter(pool: Pool, deps: AccessDeps, now: () => Date):
         const items = await loadItems(c, [dup.rows[0].id]);
         return { status: 200, provision: provisionView(dup.rows[0], items.get(dup.rows[0].id) ?? []) };
       }
+      // 이미 기록했다가 다른 자리에서 지운 요청이면 다시 기록하지 않는다.
+      const gone = await c.query("SELECT 1 FROM deleted_provision_requests WHERE request_id = $1", [body.requestId]);
+      if (gone.rowCount) throw new HttpError(409, "REQUEST_DELETED", "이 제공은 기록된 뒤 다른 자리에서 지워졌어요. 통계에서 제공 내역을 확인해 주세요.");
 
       if (customer.status !== "지원") {
         // 여기까지 오면 관리직이다. 관리직에게만 상태를 알린다.
@@ -509,7 +512,7 @@ export function provisionsRouter(pool: Pool, deps: AccessDeps, now: () => Date):
         );
         return { status: 202, body: { approval: { id: approvalId } } };
       }
-      const result = await applyDelete(c, target);
+      const result = await applyDelete(c, target, now());
       await audit(c, "provision_delete", me.user.tailscale_login, result);
       return { status: 200, body: { deleted: { id } } };
     });
