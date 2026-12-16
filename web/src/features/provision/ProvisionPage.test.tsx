@@ -24,7 +24,7 @@ const hit = (over: Partial<CustomerHit> = {}): CustomerHit => ({
   ...over,
 });
 const status = (over: Partial<ProvisionStatus> = {}): ProvisionStatus => ({
-  customer: { ...hit(), status: "지원", userType: "", category: "", note: "" },
+  customer: { ...hit(), status: "지원", note: "" },
   visitedThisMonth: null,
   lifeloveThisQuarter: false,
   quarter: "2026-Q4",

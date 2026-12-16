@@ -23,8 +23,6 @@ interface CustomerRow {
   status: string;
   region1: string;
   phone_primary: string | null;
-  user_type: string;
-  category: string;
   note: string;
 }
 
@@ -66,7 +64,7 @@ export function customersRouter(pool: Pool, deps: AccessDeps, now: () => Date): 
       return;
     }
     const { rows } = await pool.query<CustomerRow>(
-      `SELECT id, name, birth, gender, status, region1, phone_primary, user_type, category, note
+      `SELECT id, name, birth, gender, status, region1, phone_primary, note
          FROM customers
         WHERE status = '지원' AND ${NAME_NORM_SQL} LIKE $1 || '%'
         ORDER BY ${NAME_NORM_SQL} = $2 DESC, name, birth NULLS LAST, id
@@ -80,11 +78,14 @@ export function customersRouter(pool: Pool, deps: AccessDeps, now: () => Date): 
   r.get("/:id/provision-status", async (req, res) => {
     const { id } = idParam.parse(req.params);
     const { rows } = await pool.query<CustomerRow>(
-      "SELECT id, name, birth, gender, status, region1, phone_primary, user_type, category, note FROM customers WHERE id = $1",
+      "SELECT id, name, birth, gender, status, region1, phone_primary, note FROM customers WHERE id = $1",
       [id],
     );
     const c = rows[0];
-    if (!c) throw new HttpError(404, "CUSTOMER_NOT_FOUND", "고객을 찾지 못했어요.");
+    // 사무직은 지원 중인 고객만 본다(설계 3장).
+    if (!c || (c.status !== "지원" && req.access!.user.role !== "manager")) {
+      throw new HttpError(404, "CUSTOMER_NOT_FOUND", "고객을 찾지 못했어요.");
+    }
     const at = now();
     const quarter = quarterKey(kstDate(at));
     const [visitedOn, lifelove, last] = await Promise.all([
@@ -97,7 +98,8 @@ export function customersRouter(pool: Pool, deps: AccessDeps, now: () => Date): 
     ]);
     const lastRow = last.rows[0];
     res.json({
-      customer: { ...searchView(c), status: c.status, userType: c.user_type, category: c.category, note: c.note },
+      // 이용자구분·분류는 사무직에게 숨기는 열이라 여기서는 내보내지 않는다.
+      customer: { ...searchView(c), status: c.status, note: c.note },
       visitedThisMonth: visitedOn,
       lifeloveThisQuarter: lifelove,
       quarter,

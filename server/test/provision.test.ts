@@ -164,6 +164,14 @@ describe("고객 찾기", () => {
     assert.equal(s.body.lifeloveThisQuarter, true);
     assert.equal(s.body.lastProvision.total, 5);
     assert.equal((await api().get("/api/customers/9999/provision-status")).status, 404);
+    assert.equal("category" in s.body.customer, false);
+    // 사무직에게 지원 중이 아닌 고객은 없는 것과 같다. 관리직은 본다.
+    const stopped = await customer("박중단", "중단");
+    assert.equal((await api().get(`/api/customers/${stopped}/provision-status`)).status, 404);
+    const mgr = await makeUser("mgr@example.com", "manager");
+    const m = await as(mgr.ip, mgr.login).get(`/api/customers/${stopped}/provision-status`);
+    assert.equal(m.status, 200);
+    assert.equal(m.body.customer.status, "중단");
   });
 });
 

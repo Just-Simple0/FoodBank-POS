@@ -13,7 +13,7 @@ export interface CustomerHit {
 }
 
 export interface ProvisionStatus {
-  customer: CustomerHit & { status: string; userType: string; category: string; note: string };
+  customer: CustomerHit & { status: string; note: string };
   /** 이번 달 방문일('YYYY-MM-DD'). 없으면 null. */
   visitedThisMonth: string | null;
   lifeloveThisQuarter: boolean;
