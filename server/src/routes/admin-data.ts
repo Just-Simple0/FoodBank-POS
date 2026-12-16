@@ -54,7 +54,13 @@ const visitBackupQuery = z
   .object({ from: day, to: day })
   .refine((v) => v.from <= v.to, { message: "시작일이 끝일보다 늦어요.", path: ["to"] });
 const purgeBody = z.object({ cutoff: day, confirm: z.string() });
-const customerDeleteBody = z.object({ cutoff: day, ids: z.array(z.number().int().positive()).min(1).max(MAX_CUSTOMER_DELETE) });
+const customerDeleteBody = z.object({
+  cutoff: day,
+  customers: z
+    .array(z.object({ id: z.number().int().positive(), version: z.string().min(1).max(64) }))
+    .min(1)
+    .max(MAX_CUSTOMER_DELETE),
+});
 const backupBody = z.object({ password: z.string().min(MIN_PASSWORD, `암호는 ${MIN_PASSWORD}자 이상이어야 해요.`).max(200) });
 
 /** LIKE에서 %, _, \를 글자 그대로 찾게. */
@@ -209,7 +215,7 @@ export function adminDataRouter(pool: Pool, deps: AccessDeps, now: () => Date, o
   r.post("/cleanup/customers", async (req, res) => {
     const body = customerDeleteBody.parse(req.body);
     const me = req.access!.user;
-    res.json(await deleteOldCustomers(pool, body.ids, body.cutoff, now(), { id: me.id, login: me.tailscale_login }));
+    res.json(await deleteOldCustomers(pool, body.customers, body.cutoff, now(), { id: me.id, login: me.tailscale_login }));
   });
 
   // 백업 내보내기: 전체 DB를 정한 암호로 암호화한 한 파일. 한 번에 하나만.
@@ -222,10 +228,25 @@ export function adminDataRouter(pool: Pool, deps: AccessDeps, now: () => Date, o
     const me = req.access!;
     let run: DumpRun | undefined;
     const stallMs = opts.backupStallMs ?? 5 * 60_000;
-    const onStall = () => {
+    // 받는 쪽이 끊거나 오래 멈추면 pg_dump를 끊고 기다림을 끝낸다(첫 출력 전이라도).
+    let cancel: (err: Error) => void = () => undefined;
+    const cancelled = new Promise<never>((_, reject) => (cancel = reject));
+    cancelled.catch(() => undefined);
+    const stop = (why: string) => {
       run?.kill();
-      res.destroy(new Error("백업 내려받기가 멈춰 끊었어요."));
+      cancel(new Error(why));
     };
+    const onStall = () => {
+      stop("백업 내려받기가 멈춰 끊었어요.");
+      res.destroy();
+    };
+    const onClose = () => {
+      if (!res.writableFinished) stop("받는 쪽이 백업 내려받기를 끊었어요.");
+    };
+    // 내려받기를 멈추거나 PC가 잠들면 쓰기가 막혀 pg_dump의 긴 트랜잭션이 남는다. 일정 시간 오가는 게 없으면 끊는다.
+    req.socket.setTimeout(stallMs);
+    req.socket.on("timeout", onStall);
+    res.on("close", onClose);
     try {
       const at = now();
       let size = 0;
@@ -237,7 +258,7 @@ export function adminDataRouter(pool: Pool, deps: AccessDeps, now: () => Date, o
       dumpDone.catch(() => undefined);
       // pg_dump가 처음 무엇을 내놓거나 끝날 때까지 기다린다. 바로 실패하면(못 찾음·접속 실패) 오류 응답을 줄 수 있다.
       const stdout = run.stdout;
-      await new Promise<void>((resolve, reject) => {
+      const firstOutput = new Promise<void>((resolve, reject) => {
         const onReadable = () => {
           if (stdout.readableLength > 0) settle(null);
         };
@@ -249,7 +270,9 @@ export function adminDataRouter(pool: Pool, deps: AccessDeps, now: () => Date, o
         };
         stdout.on("readable", onReadable);
         run!.done.then(() => settle(null), settle);
-      }).catch((err) => {
+        cancelled.catch(settle);
+      });
+      await firstOutput.catch((err) => {
         opts.logError?.(err);
         throw err instanceof DumpUnavailableError
           ? new HttpError(503, "BACKUP_UNAVAILABLE", "서버 PC에서 pg_dump를 찾지 못했어요. 설치와 PG_DUMP_BIN 설정을 확인하세요.")
@@ -259,9 +282,6 @@ export function adminDataRouter(pool: Pool, deps: AccessDeps, now: () => Date, o
         "Content-Type": "application/octet-stream",
         "Content-Disposition": `attachment; filename="${backupFileName(at)}"`,
       });
-      // 내려받기를 멈추거나 PC가 잠들면 쓰기가 막혀 pg_dump의 긴 트랜잭션이 남는다. 일정 시간 오가는 게 없으면 끊는다.
-      req.socket.setTimeout(stallMs);
-      req.socket.on("timeout", onStall);
       const count = new Transform({
         transform(chunk: Buffer, _e, cb) {
           size += chunk.length;
@@ -269,7 +289,7 @@ export function adminDataRouter(pool: Pool, deps: AccessDeps, now: () => Date, o
         },
       });
       try {
-        await Promise.all([pipeline(stdout, enc, count, res), run.done]);
+        await Promise.race([Promise.all([pipeline(stdout, enc, count, res), run.done]), cancelled]);
       } catch (err) {
         // 응답을 보내기 시작했으니 끊는다(인증 태그가 없어 잘린 파일은 풀리지 않는다).
         run.kill();
@@ -289,6 +309,7 @@ export function adminDataRouter(pool: Pool, deps: AccessDeps, now: () => Date, o
       throw err;
     } finally {
       req.socket.off("timeout", onStall);
+      res.off("close", onClose);
       req.socket.setTimeout(0);
       busy = false;
     }

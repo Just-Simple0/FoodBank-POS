@@ -37,7 +37,7 @@ describe("승인 요청 대상·내용", () => {
     );
     const a = approval({ type: "customer_update", targetId: 3, payload: { version: "1" }, changes, target: { name: "김하늘", birth: null } });
     expect(approvalTarget(a)).toBe("김하늘");
-    expect(approvalSummary(a)).toBe("이름 → 새 name, 주소 → 새 address, 전화번호 → 새 phonePrimary, 비고 → (비움), 행정구역 → 새 region1 …");
+    expect(approvalSummary(a)).toBe("이름 → 새 name, 주소 → 새 address, 전화번호 → 새 phonePrimary, 비고 → (비움), 행정구역 → 새 region1 외 1개");
   });
 
   it("이미 지워진 고객은 그렇게 알린다", () => {

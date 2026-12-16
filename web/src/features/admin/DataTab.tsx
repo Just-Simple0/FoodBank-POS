@@ -1,6 +1,6 @@
 import { useQueryClient } from "@tanstack/react-query";
 import type { ColumnDef } from "@tanstack/react-table";
-import { useState, type FormEvent } from "react";
+import { useEffect, useState, type FormEvent } from "react";
 import {
   backupVisits,
   exportBackup,
@@ -177,6 +177,7 @@ function FullBackup() {
               autoComplete="new-password"
               className={inputClass(tried && short)}
               value={password}
+              readOnly={busy}
               aria-invalid={(tried && short) || undefined}
               aria-describedby={tried && short ? "backup-password-error" : undefined}
               onChange={(e) => setPassword(e.target.value)}
@@ -192,6 +193,7 @@ function FullBackup() {
               autoComplete="new-password"
               className={inputClass(tried && !short && mismatch)}
               value={again}
+              readOnly={busy}
               aria-invalid={(tried && !short && mismatch) || undefined}
               aria-describedby={tried && !short && mismatch ? "backup-password-again-error" : undefined}
               onChange={(e) => setAgain(e.target.value)}
@@ -207,7 +209,7 @@ function FullBackup() {
         <li>
           되살릴 때는 서버 PC에서 <code translate="no" className="rounded bg-husk px-1">pos decrypt-backup 파일이름</code>으로 풀고, 풀어 낸 파일을 pg_restore로 되살려요.
         </li>
-        <li>데이터가 많으면 만드는 데 몇 분 걸릴 수 있어요. 그동안 이 화면을 닫지 마세요.</li>
+        <li>데이터가 많으면 만드는 데 몇 분 걸릴 수 있어요. 그동안 이 화면을 닫지 마세요. 받는 동안에는 암호를 바꿀 수 없어요(처음 적은 암호로 잠가요).</li>
       </ul>
     </Panel>
   );
@@ -218,9 +220,14 @@ function OldRecords() {
   const q = useOldRecords();
   const [phrase, setPhrase] = useState("");
   const [open, setOpen] = useState(false);
+  /** 확인 창을 열 때의 기준일·건수. 창이 열린 동안 목록이 새로 와도 이것을 보낸다(날이 바뀌었으면 서버가 막는다). */
+  const [asked, setAsked] = useState<{ cutoff: string; total: number } | null>(null);
   const data = q.data;
   const total = data ? sumCounts(data.counts) : 0;
   const ok = !!data && phrase.trim() === data.phrase;
+  // 기준일이 바뀌면 적어 둔 확인 문구를 지워 새 건수를 보고 다시 적게 한다.
+  const cutoff = data?.cutoff;
+  useEffect(() => setPhrase(""), [cutoff]);
 
   return (
     <Panel
@@ -271,7 +278,14 @@ function OldRecords() {
                 />
               </Field>
             </div>
-            <Button variant="danger" disabled={!ok} onClick={() => setOpen(true)}>
+            <Button
+              variant="danger"
+              disabled={!ok}
+              onClick={() => {
+                setAsked({ cutoff: data.cutoff, total });
+                setOpen(true);
+              }}
+            >
               기록 정리
             </Button>
           </div>
@@ -279,13 +293,13 @@ function OldRecords() {
             open={open}
             onOpenChange={setOpen}
             title="3년 지난 기록 정리"
-            description={`${formatDay(data.cutoff)} 이전 기록 ${formatCount(total)}건을 영구히 지워요. 되돌릴 수 없어요.`}
+            description={asked ? `${formatDay(asked.cutoff)} 이전 기록 ${formatCount(asked.total)}건을 영구히 지워요. 되돌릴 수 없어요.` : ""}
             confirmLabel="영구 삭제"
             destructive
             // 실패하면(날짜가 바뀌어 기준일이 달라진 경우 등) 창 안에 이유가 뜨고, 새로 센 숫자가 뒤에 보인다.
             onConfirm={async () => {
               try {
-                const r = await purgeOldRecords(data.cutoff, phrase.trim());
+                const r = await purgeOldRecords(asked!.cutoff, phrase.trim());
                 setPhrase("");
                 toastSuccess(`정리했어요: 제공 ${formatCount(r.deleted.provisions)}건, 방문 ${formatCount(r.deleted.visits)}건 등 모두 ${formatCount(sumCounts(r.deleted))}건`);
               } finally {
@@ -321,6 +335,8 @@ function OldCustomers() {
   const q = useOldCustomers();
   const [selected, setSelected] = useState<Set<number>>(new Set());
   const [open, setOpen] = useState(false);
+  /** 확인 창을 열 때 고른 고객과 기준일. 창에 보인 그대로 보낸다. */
+  const [asked, setAsked] = useState<{ cutoff: string; customers: OldCustomer[] } | null>(null);
   const data = q.data;
   const rows = data?.customers ?? [];
   const picked = rows.filter((c) => selected.has(c.id));
@@ -359,13 +375,14 @@ function OldCustomers() {
         />
       ),
     },
-    { id: "name", header: "이름", accessorFn: (c) => c.name, cell: ({ row }) => <span className="font-semibold">{row.original.name}</span> },
-    { id: "birth", header: "생년월일", accessorFn: (c) => c.birth ?? "", cell: ({ row }) => <span className="num">{formatDay(row.original.birth)}</span> },
-    { id: "status", header: "상태", accessorFn: (c) => c.status },
+    // 정렬하지 않는다: '목록 앞 500명 고르기'가 보이는 순서(서버 순서, 오래된 것부터)와 같아야 한다.
+    { id: "name", header: "이름", enableSorting: false, cell: ({ row }) => <span className="font-semibold">{row.original.name}</span> },
+    { id: "birth", header: "생년월일", enableSorting: false, cell: ({ row }) => <span className="num">{formatDay(row.original.birth)}</span> },
+    { id: "status", header: "상태", enableSorting: false, cell: ({ row }) => row.original.status },
     {
       id: "lastVisit",
+      enableSorting: false,
       header: "마지막 방문·제공",
-      accessorFn: (c) => c.lastVisit ?? "",
       cell: ({ row }) => <span className="num">{row.original.lastVisit ? formatDay(row.original.lastVisit) : "기록 없음"}</span>,
     },
   ];
@@ -396,7 +413,14 @@ function OldCustomers() {
               {data.total > rows.length && <span className="text-ink-soft"> (먼저 {formatCount(rows.length)}명만 보여요)</span>}
             </p>
             {picked.length > 0 && (
-              <Button variant="danger" size="sm" onClick={() => setOpen(true)}>
+              <Button
+                variant="danger"
+                size="sm"
+                onClick={() => {
+                  setAsked({ cutoff: data.cutoff, customers: picked });
+                  setOpen(true);
+                }}
+              >
                 고른 {formatCount(picked.length)}명 삭제
               </Button>
             )}
@@ -406,16 +430,19 @@ function OldCustomers() {
             open={open}
             onOpenChange={setOpen}
             title="고객 삭제"
-            description={`${namesOf(picked)}을(를) 지워요. 되돌릴 수 없어요.`}
+            description={asked ? `${namesOf(asked.customers)}을(를) 지워요. 되돌릴 수 없어요.` : ""}
             confirmLabel="삭제"
             destructive
             onConfirm={async () => {
               try {
-                const r = await purgeOldCustomers(data.cutoff, picked.map((c) => c.id));
+                const r = await purgeOldCustomers(
+                  asked!.cutoff,
+                  asked!.customers.map((c) => ({ id: c.id, version: c.version })),
+                );
                 setSelected(new Set());
                 toastSuccess(
                   r.skipped > 0
-                    ? `${formatCount(r.deleted)}명을 지웠어요. ${formatCount(r.skipped)}명은 그사이 방문이나 상태가 바뀌어 남겼어요.`
+                    ? `${formatCount(r.deleted)}명을 지웠어요. ${formatCount(r.skipped)}명은 그사이 방문했거나 정보가 바뀌어 남겼어요.`
                     : `${formatCount(r.deleted)}명을 지웠어요.`,
                 );
               } finally {

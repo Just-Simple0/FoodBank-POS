@@ -14,7 +14,7 @@ import { inputClass } from "../provision/Field";
 import { AuditLogSection } from "./AuditLogSection";
 import { DevicesDialog } from "./DevicesDialog";
 import { USER_STATUS_LABEL } from "./labels";
-import { runEach, selectClass, smallSelectClass, type Ask } from "./ui";
+import { LoadError, runEach, selectClass, smallSelectClass, type Ask } from "./ui";
 
 const nameOf = (u: AdminUser) => u.displayName?.trim() || u.login;
 
@@ -148,6 +148,7 @@ export function UsersTab() {
     const self = next === "disabled" && targets.some((u) => u.id === me.user.id);
     const one = bulk ? null : targets[0]!;
     const count = `${formatCount(targets.length)}명`;
+    const done = new Set<AdminUser>();
     confirm({
       title: one ? `${nameOf(one)} ${verb}${self ? " (본인)" : ""}` : `${count} ${verb}${self ? " (본인 포함)" : ""}`,
       description: self
@@ -160,8 +161,8 @@ export function UsersTab() {
       restoreFocus: bulk ? focusSearch : undefined,
       run: () =>
         act(bulk ? "bulk:status" : `${one!.id}:status`, targets, async () => {
-          const done = await runEach(targets, (u) => updateUser(u.id, { status: next }), nameOf, "명");
-          toastSuccess(one ? `${nameOf(one)}을(를) ${verb}했어요.` : `${formatCount(done)}명을 ${verb}했어요.`);
+          const n = await runEach(targets, (u) => updateUser(u.id, { status: next }), nameOf, "명", done);
+          toastSuccess(one ? `${nameOf(one)}을(를) ${verb}했어요.` : `${formatCount(n)}명을 ${verb}했어요.`);
           if (bulk) setSelected(new Set());
         }),
     });
@@ -173,10 +174,11 @@ export function UsersTab() {
       toastInfo(`고른 계정은 모두 이미 ${ROLE_LABEL[bulkRole]}이에요.`);
       return;
     }
+    const done = new Set<AdminUser>();
     const run = () =>
       act("bulk:role", targets, async () => {
-        const done = await runEach(targets, (u) => updateUser(u.id, { role: bulkRole }), nameOf, "명");
-        toastSuccess(`${formatCount(done)}명의 역할을 ${ROLE_LABEL[bulkRole]}으로 바꿨어요.`);
+        const n = await runEach(targets, (u) => updateUser(u.id, { role: bulkRole }), nameOf, "명", done);
+        toastSuccess(`${formatCount(n)}명의 역할을 ${ROLE_LABEL[bulkRole]}으로 바꿨어요.`);
         setSelected(new Set());
       });
     // 예전 앱처럼 역할 일괄 변경은 바로 한다. 본인이 관리직에서 내려가는 경우만 묻는다.
@@ -398,6 +400,9 @@ export function UsersTab() {
         </div>
       )}
 
+      {users.isError && !users.data ? (
+        <LoadError what="계정 목록" onRetry={() => void users.refetch()} retrying={users.isFetching} />
+      ) : (
       <DataTable
         label="계정 목록"
         columns={columns}
@@ -408,6 +413,7 @@ export function UsersTab() {
         pageResetKey={`${q}|${role}|${status}`}
         empty={all && all.length > 0 ? "조건에 맞는 계정이 없어요." : "아직 계정이 없어요."}
       />
+      )}
 
       <AuditLogSection />
 

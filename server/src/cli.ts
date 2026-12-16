@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import { randomBytes } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { pipeline } from "node:stream/promises";
@@ -70,6 +71,21 @@ async function askHidden(prompt: string): Promise<string> {
   });
 }
 
+/** 임시 파일을 최종 이름으로. 이미 있는 파일은 덮어쓰지 않는다(링크를 못 거는 곳에서는 확인 뒤 이름 바꾸기). */
+function publish(tmp: string, out: string) {
+  try {
+    fs.linkSync(tmp, out);
+    fs.rmSync(tmp, { force: true });
+    return;
+  } catch (err) {
+    const code = (err as NodeJS.ErrnoException).code;
+    if (code === "EEXIST") throw err;
+    if (code !== "EPERM" && code !== "ENOTSUP" && code !== "EXDEV" && code !== "EINVAL") throw err;
+  }
+  if (fs.existsSync(out)) throw Object.assign(new Error("exists"), { code: "EEXIST" });
+  fs.renameSync(tmp, out);
+}
+
 async function decryptBackup(rest: string[]): Promise<number> {
   const [input, outArg] = rest;
   if (!input) {
@@ -87,14 +103,17 @@ async function decryptBackup(rest: string[]): Promise<number> {
   }
   // 암호는 설정 파일이 아니라 이 명령을 부를 때만 받는다(main이 설정 파일을 읽기 전에 부른다).
   const password = process.env.POS_BACKUP_PASSWORD ?? (await askHidden("백업 암호: "));
-  const target = fs.createWriteStream(out, { flags: "wx" });
+  // 인증 태그를 확인하기 전 내용은 본인만 읽을 수 있는 임시 파일에 쓰고, 다 확인한 뒤에만 이름을 붙인다.
+  const tmp = `${out}.${randomBytes(4).toString("hex")}.part`;
+  const target = fs.createWriteStream(tmp, { flags: "wx", mode: 0o600 });
   let opened = false;
   target.once("open", () => (opened = true));
   try {
     await pipeline(fs.createReadStream(input), createDecryptor(password), target);
+    publish(tmp, out);
   } catch (err) {
-    // 확인되지 않은 내용이 남지 않게 지운다. 이 명령이 만든 파일만.
-    if (opened) fs.rmSync(out, { force: true });
+    // 확인되지 않은 내용이 남지 않게 지운다. 이 명령이 만든 임시 파일만.
+    if (opened) fs.rmSync(tmp, { force: true });
     const code = (err as NodeJS.ErrnoException).code;
     if (err instanceof BackupDecryptError) console.error(err.message);
     else if (code === "EEXIST") console.error(`이미 있는 파일이라 덮어쓰지 않아요: ${out}`);

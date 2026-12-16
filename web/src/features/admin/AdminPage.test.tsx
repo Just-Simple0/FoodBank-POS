@@ -300,8 +300,61 @@ describe("승인 요청", () => {
     await u.click(screen.getByRole("button", { name: "고른 요청 거부" }));
     const ask = await screen.findByRole("alertdialog", { name: "일괄 거부" });
     await u.click(within(ask).getByRole("button", { name: "3건 거부" }));
-    expect(await screen.findByText(/1건 처리한 뒤 멈췄어요\. 고객 삭제\(김하늘 \(1950\. 1\. 2\.\)\): 이미 처리된 요청이에요\./)).toBeInTheDocument();
+    expect(await screen.findByText(/1건 처리한 뒤 멈췄어요\. 고객 삭제\(김하늘 \(1950\. 1\. 2\.\)\): 이미 처리된 요청이에요\. 다시 누르면 남은 것부터 이어 해요\./)).toBeInTheDocument();
     expect(calls.some((c) => c.url.pathname === "/api/admin/approvals/13/reject")).toBe(false);
+  });
+
+  it("멈춘 일괄 처리는 다시 누르면 처리한 요청은 건너뛰고 남은 것부터 한다", async () => {
+    const u = userEvent.setup();
+    let fail = true;
+    const calls = base({
+      "GET /api/admin/approvals": () => ({ body: { approvals: [approval({}), approval({ id: 12, payload: { customer: { name: "최바다", birth: null, status: "지원" } } })] } }),
+      "POST /api/admin/approvals/11/reject": () => ({ body: { approval: approval({ status: "rejected" }) } }),
+      "POST /api/admin/approvals/12/reject": () => (fail ? { status: 503, body: { error: "DB_UNAVAILABLE", message: "잠시 뒤 다시 해 주세요." } } : { body: { approval: approval({ id: 12, status: "rejected" }) } }),
+    });
+    renderApp("/admin?tab=approvals");
+    const table = await screen.findByRole("table", { name: "승인 요청" });
+    await within(table).findByText("최바다");
+    await u.click(within(table).getByRole("checkbox", { name: "요청 모두 고르기" }));
+    await u.click(screen.getByRole("button", { name: "고른 요청 거부" }));
+    const ask = await screen.findByRole("alertdialog", { name: "일괄 거부" });
+    await u.click(within(ask).getByRole("button", { name: "2건 거부" }));
+    expect(await within(ask).findByRole("alert")).toHaveTextContent("1건 처리한 뒤 멈췄어요.");
+    fail = false;
+    await u.click(within(ask).getByRole("button", { name: "2건 거부" }));
+    await waitFor(() => expect(sent(calls, "POST", "/api/admin/approvals/12/reject")).toHaveLength(2));
+    expect(sent(calls, "POST", "/api/admin/approvals/11/reject")).toHaveLength(1);
+  });
+
+  it("고객 수정 요청은 승인 창에 바뀌는 칸을 모두 보인다", async () => {
+    const u = userEvent.setup();
+    const changes = Object.fromEntries(
+      ["name", "address", "phonePrimary", "note", "region1", "category"].map((k) => [k, { from: `예전 ${k}`, to: `새 ${k}` }]),
+    );
+    base({
+      "GET /api/admin/approvals": () => ({
+        body: { approvals: [approval({ type: "customer_update", targetId: 3, payload: { version: "1" }, changes, target: { name: "김하늘", birth: null } })] },
+      }),
+    });
+    renderApp("/admin?tab=approvals");
+    const table = await screen.findByRole("table", { name: "승인 요청" });
+    await u.click(await within(table).findByRole("button", { name: "고객 수정(김하늘) 승인" }));
+    const ask = await screen.findByRole("alertdialog", { name: "승인 확인" });
+    expect(ask).toHaveTextContent("이름: 예전 name → 새 name");
+    expect(ask).toHaveTextContent("이용자분류: 예전 category → 새 category");
+  });
+
+  it("목록을 불러오지 못하면 알리고 다시 불러온다", async () => {
+    const u = userEvent.setup();
+    let ok = false;
+    base({
+      "GET /api/admin/approvals": () => (ok ? { body: { approvals: [approval({})] } } : { status: 500, body: { error: "INTERNAL", message: "서버 오류" } }),
+    });
+    renderApp("/admin?tab=approvals");
+    expect(await screen.findByText("승인 요청을(를) 불러오지 못했어요.")).toBeInTheDocument();
+    ok = true;
+    await u.click(screen.getByRole("button", { name: "다시 불러오기" }));
+    expect(await screen.findByText("박구름 (1948. 3. 12.)")).toBeInTheDocument();
   });
 
   it("처리한 요청은 상태를 바꿔 보고, 누가 언제 처리했는지 보인다", async () => {
@@ -418,9 +471,17 @@ describe("데이터 관리", () => {
 
   it("그사이 날짜가 바뀌어 기준일이 달라지면 창 안에 알리고 지우지 않는다", async () => {
     const u = userEvent.setup();
-    base({
-      "GET /api/admin/cleanup/records": () => ({ body: { cutoff: "2023-12-16", counts: { ...zeroCounts, visits: 2 }, phrase: "DELETE-DATA" } }),
-      "POST /api/admin/cleanup/records": () => ({ status: 409, body: { error: "CUTOFF_CHANGED", message: "날짜가 바뀌었어요. 새로 센 숫자를 보고 다시 하세요." } }),
+    let changed = false;
+    const calls = base({
+      "GET /api/admin/cleanup/records": () => ({
+        body: changed
+          ? { cutoff: "2023-12-17", counts: { ...zeroCounts, visits: 3 }, phrase: "DELETE-DATA" }
+          : { cutoff: "2023-12-16", counts: { ...zeroCounts, visits: 2 }, phrase: "DELETE-DATA" },
+      }),
+      "POST /api/admin/cleanup/records": () => {
+        changed = true;
+        return { status: 409, body: { error: "CUTOFF_CHANGED", message: "날짜가 바뀌었어요. 새로 센 숫자를 보고 다시 하세요." } };
+      },
     });
     renderApp("/admin?tab=data");
     await u.type(await screen.findByLabelText("확인 문구 DELETE-DATA 입력"), "DELETE-DATA");
@@ -428,6 +489,14 @@ describe("데이터 관리", () => {
     const ask = await screen.findByRole("alertdialog", { name: "3년 지난 기록 정리" });
     await u.click(within(ask).getByRole("button", { name: "영구 삭제" }));
     expect(await within(ask).findByRole("alert")).toHaveTextContent("날짜가 바뀌었어요. 새로 센 숫자를 보고 다시 하세요.");
+    // 뒤에서 새로 센 숫자가 와도 창은 처음 물은 기준일·건수를 그대로 보인다.
+    expect(await screen.findByText("2023. 12. 17.")).toBeInTheDocument();
+    expect(ask).toHaveTextContent("2023. 12. 16. 이전 기록 2건을 영구히 지워요.");
+    expect(sent(calls, "POST", "/api/admin/cleanup/records")).toEqual([{ cutoff: "2023-12-16", confirm: "DELETE-DATA" }]);
+    // 기준일이 바뀌었으니 적어 둔 확인 문구는 지워져, 새 건수를 보고 다시 적어야 한다.
+    await u.click(within(ask).getByRole("button", { name: "취소" }));
+    expect(screen.getByLabelText("확인 문구 DELETE-DATA 입력")).toHaveValue("");
+    expect(screen.getByRole("button", { name: "기록 정리" })).toBeDisabled();
   });
 
   it("오래된 비활성 고객을 골라 지운다", async () => {
@@ -438,8 +507,8 @@ describe("데이터 관리", () => {
           cutoff: "2023-12-16",
           total: 2,
           customers: [
-            { id: 31, name: "정바람", birth: "1940-05-05", status: "중단", lastVisit: "2022-01-03", createdAt: "2020-01-01T00:00:00.000Z" },
-            { id: 32, name: "한구슬", birth: null, status: "사망", lastVisit: null, createdAt: "2020-01-01T00:00:00.000Z" },
+            { id: 31, version: "v31", name: "정바람", birth: "1940-05-05", status: "중단", lastVisit: "2022-01-03", createdAt: "2020-01-01T00:00:00.000Z" },
+            { id: 32, version: "v32", name: "한구슬", birth: null, status: "사망", lastVisit: null, createdAt: "2020-01-01T00:00:00.000Z" },
           ],
         },
       }),
@@ -453,7 +522,7 @@ describe("데이터 관리", () => {
     const ask = await screen.findByRole("alertdialog", { name: "고객 삭제" });
     expect(ask).toHaveTextContent("한구슬을(를) 지워요.");
     await u.click(within(ask).getByRole("button", { name: "삭제" }));
-    await waitFor(() => expect(sent(calls, "POST", "/api/admin/cleanup/customers")).toEqual([{ cutoff: "2023-12-16", ids: [32] }]));
+    await waitFor(() => expect(sent(calls, "POST", "/api/admin/cleanup/customers")).toEqual([{ cutoff: "2023-12-16", customers: [{ id: 32, version: "v32" }] }]));
     expect(await screen.findByText("1명을 지웠어요.")).toBeInTheDocument();
   });
 

@@ -360,18 +360,29 @@ describe("오래된 비활성 고객", () => {
     );
   });
 
-  it("고른 고객을 지우고, 그사이 대상이 아니게 된 고객은 건너뛴다. 기록은 남는다", async () => {
+  const listed = async () =>
+    new Map<number, string>((await as(manager).get("/api/admin/cleanup/customers")).body.customers.map((c: { id: number; version: string }) => [c.id, c.version]));
+
+  it("고른 고객을 지우고, 그사이 대상이 아니게 됐거나 고쳐진 고객은 건너뛴다. 기록은 남는다", async () => {
     const a = await customer("가", "중단");
     await visit(a, "2022-05-01");
     const p = await prov(a, "2022-05-01T01:00:00Z");
     const b = await customer("나", "중단");
-    await pool.query("INSERT INTO notifications(kind) VALUES ('old_customers')");
-    // 그사이 나는 다시 지원으로
-    await pool.query("UPDATE customers SET status = '지원' WHERE id = $1", [b]);
-    const r = await as(manager).post("/api/admin/cleanup/customers", { cutoff: "2023-12-16", ids: [b, a, a] });
+    const d = await customer("라", "중단");
+    const e = await customer("마", "중단");
+    await pool.query(`INSERT INTO notifications(kind, detail) VALUES ('old_customers', '{"count": 9}')`);
+    const v = await listed();
+    // 그사이 나는 다시 지원으로, 라는 제외로(여전히 대상이지만 고른 뒤 바뀜)
+    await pool.query("UPDATE customers SET status = '지원', updated_at = clock_timestamp() WHERE id = $1", [b]);
+    await pool.query("UPDATE customers SET status = '제외', updated_at = clock_timestamp() WHERE id = $1", [d]);
+    const pick = (id: number) => ({ id, version: v.get(id)! });
+    const r = await as(manager).post("/api/admin/cleanup/customers", { cutoff: "2023-12-16", customers: [pick(b), pick(a), pick(a), pick(d)] });
     assert.equal(r.status, 200);
-    assert.deepEqual(r.body, { deleted: 1, skipped: 1 });
-    assert.deepEqual((await pool.query("SELECT id FROM customers ORDER BY id")).rows.map((x) => x.id), [b]);
+    assert.deepEqual(r.body, { deleted: 1, skipped: 2 });
+    assert.deepEqual((await pool.query("SELECT id FROM customers ORDER BY id")).rows.map((x) => x.id), [b, d, e]);
+    // 열린 알림의 건수는 남은 대상(라·마)에 맞춘다
+    assert.equal((await pool.query("SELECT detail FROM notifications WHERE kind = 'old_customers' AND resolved_at IS NULL")).rows[0].detail.count, 2);
+    await as(manager).post("/api/admin/cleanup/customers", { cutoff: "2023-12-16", customers: [pick(e), { id: d, version: (await listed()).get(d)! }] });
     // 방문은 지운 고객 번호로 묶여 남고, 제공은 고객 칸만 비워진다
     assert.deepEqual((await pool.query("SELECT customer_id, former_customer_id FROM visits")).rows, [{ customer_id: null, former_customer_id: a }]);
     assert.equal((await pool.query("SELECT customer_id FROM provisions WHERE id = $1", [p])).rows[0].customer_id, null);
@@ -379,14 +390,15 @@ describe("오래된 비활성 고객", () => {
     assert.deepEqual(log.data, { cutoff: "2023-12-16", count: 1 });
     assert.equal((await pool.query("SELECT 1 FROM notifications WHERE kind = 'old_customers' AND resolved_at IS NULL")).rowCount, 0);
     // 방문 기록 백업에는 지우기 전 고객 번호로 남는다
-    const v = await as(manager).get("/api/admin/backup/visits", { from: "2022-05-01", to: "2022-05-01" });
-    assert.deepEqual(v.body.visits, [{ day: "2022-05-01", customerId: null, customerRef: String(a), name: null }]);
+    const vb = await as(manager).get("/api/admin/backup/visits", { from: "2022-05-01", to: "2022-05-01" });
+    assert.deepEqual(vb.body.visits, [{ day: "2022-05-01", customerId: null, customerRef: String(a), name: null }]);
   });
 
   it("값이 틀리면 400, 기준일이 바뀌었으면 409, 사무직은 403", async () => {
-    assert.equal((await as(staff).post("/api/admin/cleanup/customers", { cutoff: "2023-12-16", ids: [1] })).status, 403);
-    assert.equal((await as(manager).post("/api/admin/cleanup/customers", { cutoff: "2023-12-16", ids: [] })).status, 400);
-    const r = await as(manager).post("/api/admin/cleanup/customers", { cutoff: "2023-12-15", ids: [1] });
+    assert.equal((await as(staff).post("/api/admin/cleanup/customers", { cutoff: "2023-12-16", customers: [{ id: 1, version: "x" }] })).status, 403);
+    assert.equal((await as(manager).post("/api/admin/cleanup/customers", { cutoff: "2023-12-16", customers: [] })).status, 400);
+    assert.equal((await as(manager).post("/api/admin/cleanup/customers", { cutoff: "2023-12-16", ids: [1] })).status, 400);
+    const r = await as(manager).post("/api/admin/cleanup/customers", { cutoff: "2023-12-15", customers: [{ id: 1, version: "x" }] });
     assert.equal(r.status, 409);
     assert.equal(r.body.error, "CUTOFF_CHANGED");
   });
@@ -406,10 +418,12 @@ describe("정리 알림 확인", () => {
     assert.deepEqual(open.map((n) => n.kind), ["old_records", "old_customers", "idle_device"]);
     assert.equal(open[1].detail.count, 1);
     assert.deepEqual(Object.keys(open[2].detail).sort(), ["deviceId", "nodeName", "userId"]);
-    // 기기를 다시 쓰면 그 알림은 닫힌다
+    // 기기를 다시 쓰면 그 알림은 닫힌다. 고객이 대상에서 빠지면 그 알림도 닫힌다(정리하지 않았으므로 확인한 사람은 없음).
     await pool.query("UPDATE devices SET last_seen = now()");
+    await pool.query("UPDATE customers SET status = '지원' WHERE id = $1", [c]);
     await runRetentionChecks(pool, clock);
     assert.equal((await pool.query("SELECT 1 FROM notifications WHERE kind = 'idle_device' AND resolved_at IS NULL")).rowCount, 0);
+    assert.deepEqual((await pool.query("SELECT resolved_by FROM notifications WHERE kind = 'old_customers'")).rows, [{ resolved_by: null }]);
   });
 
   it("지울 것이 없으면 알림이 없다", async () => {
@@ -575,6 +589,35 @@ describe("백업 내보내기", () => {
       server.close();
     }
     // 같은 앱에서 다음 백업이 막히지 않는다
+    dump = fakeDump([Buffer.from("PGDMP")]);
+    assert.equal((await as(manager).post("/api/admin/backup/export", { password: "long enough" }).buffer(true).parse(binary)).status, 200);
+  });
+
+  it("pg_dump가 아무것도 내놓기 전에 멈춰도 끊고 다음 백업을 받는다", async () => {
+    let killed = 0;
+    // 잠금을 기다리느라 첫 출력이 없는 pg_dump
+    dump = () => ({ stdout: new PassThrough(), done: new Promise<void>(() => undefined), kill: () => void killed++ });
+    makeApp({ backupStallMs: 150 });
+    const server = app.listen(0, "127.0.0.1");
+    await new Promise((res) => server.once("listening", res));
+    try {
+      const { port } = server.address() as { port: number };
+      await new Promise<void>((resolve) => {
+        const req = http.request(
+          { host: "127.0.0.1", port, method: "POST", path: "/api/admin/backup/export", headers: { "Content-Type": "application/json", "X-Forwarded-For": manager.ip, "Tailscale-User-Login": manager.login } },
+          (res) => {
+            res.resume();
+            res.on("close", () => resolve());
+          },
+        );
+        req.on("error", () => resolve());
+        req.end(JSON.stringify({ password: "long enough" }));
+      });
+      for (let i = 0; i < 50 && killed === 0; i++) await new Promise((res) => setTimeout(res, 10));
+      assert.ok(killed > 0, "pg_dump를 끊는다");
+    } finally {
+      server.close();
+    }
     dump = fakeDump([Buffer.from("PGDMP")]);
     assert.equal((await as(manager).post("/api/admin/backup/export", { password: "long enough" }).buffer(true).parse(binary)).status, 200);
   });

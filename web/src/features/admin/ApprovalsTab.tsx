@@ -9,15 +9,34 @@ import { DataTable } from "../../components/DataTable";
 import { Tag } from "../../components/Tag";
 import { toastSuccess } from "../../components/toast";
 import { formatCount, formatDateTime } from "../../lib/format";
-import { APPROVAL_STATUS_LABEL, approvalSummary, approvalTarget, approvalTone, approvalTypeLabel } from "./labels";
-import { runEach, selectClass, type Ask } from "./ui";
+import { APPROVAL_STATUS_LABEL, approvalChanges, approvalResultPerson, approvalSummary, approvalTarget, approvalTone, approvalTypeLabel } from "./labels";
+import { LoadError, runEach, selectClass, type Ask } from "./ui";
 
 const requester = (a: Approval) => a.requestedByName ?? a.requestedBy;
+/** 승인 확인 창 글. 고객 고치기는 바뀌는 칸을 모두 보인다. */
+function ApproveDescription({ a }: { a: Approval }) {
+  const changes = approvalChanges(a);
+  return (
+    <>
+      {label(a)} 요청을 승인할까요? 바로 반영돼요.
+      {changes.length > 0 && (
+        <span className="mt-2 block max-h-48 overflow-y-auto rounded-ctl bg-husk/60 px-3 py-2 text-sm">
+          {changes.map((c) => (
+            <span key={c} className="block break-words">
+              {c}
+            </span>
+          ))}
+        </span>
+      )}
+    </>
+  );
+}
+
 const label = (a: Approval) => `${approvalTypeLabel(a.type)}(${approvalTarget(a)})`;
 
-function Truncated({ text }: { text: string }) {
+function Truncated({ text, title }: { text: string; title?: string }) {
   return (
-    <span className="block max-w-64 truncate" title={text}>
+    <span className="block max-w-64 truncate" title={title ?? text}>
       {text}
     </span>
   );
@@ -73,7 +92,7 @@ export function ApprovalsTab() {
   function approve(a: Approval) {
     confirm({
       title: "승인 확인",
-      description: `${label(a)} 요청을 승인할까요? 바로 반영돼요.`,
+      description: <ApproveDescription a={a} />,
       confirmLabel: "승인",
       restoreFocus: focusStatus,
       run: () =>
@@ -110,6 +129,8 @@ export function ApprovalsTab() {
 
   function bulk(kind: "approve" | "reject") {
     const targets = picked;
+    // 같은 창에서 다시 누르면 처리한 요청은 건너뛰고 이어 한다.
+    const done = new Set<Approval>();
     const verb = kind === "approve" ? "승인" : "거부";
     confirm({
       title: `일괄 ${verb}`,
@@ -121,8 +142,8 @@ export function ApprovalsTab() {
       restoreFocus: focusStatus,
       run: () =>
         act(`bulk:${kind}`, async () => {
-          const done = await runEach(targets, (a) => (kind === "approve" ? approveRequest(a.id) : rejectRequest(a.id)), label);
-          toastSuccess(`${formatCount(done)}건을 ${verb}했어요.`);
+          const n = await runEach(targets, (a) => (kind === "approve" ? approveRequest(a.id) : rejectRequest(a.id)), label, "건", done);
+          toastSuccess(`${formatCount(n)}건을 ${verb}했어요.`);
           setSelected(new Set());
         }),
     });
@@ -179,7 +200,12 @@ export function ApprovalsTab() {
       cell: ({ row }) => <Tag tone={approvalTone(row.original.type)}>{approvalTypeLabel(row.original.type)}</Tag>,
     },
     { id: "target", header: "대상", enableSorting: false, cell: ({ row }) => <Truncated text={approvalTarget(row.original)} /> },
-    { id: "summary", header: "내용", enableSorting: false, cell: ({ row }) => <Truncated text={approvalSummary(row.original)} /> },
+    {
+      id: "summary",
+      header: "내용",
+      enableSorting: false,
+      cell: ({ row }) => <Truncated text={approvalSummary(row.original)} title={approvalChanges(row.original).join("\n") || undefined} />,
+    },
     pending
       ? {
           id: "actions",
@@ -269,6 +295,9 @@ export function ApprovalsTab() {
           </div>
         )}
       </div>
+      {list.isError && !list.data ? (
+        <LoadError what="승인 요청" onRetry={() => void list.refetch()} retrying={list.isFetching} />
+      ) : (
       <DataTable
         label="승인 요청"
         columns={columns}
@@ -279,6 +308,7 @@ export function ApprovalsTab() {
         pageResetKey={status}
         empty={pending ? "기다리는 승인 요청이 없어요." : `${APPROVAL_STATUS_LABEL[status]}된 요청이 없어요.`}
       />
+      )}
       {!pending && <p className="mt-2 text-sm text-ink-soft">최근 200건까지 보여요.</p>}
       {ask && (
         <ConfirmDialog
@@ -307,7 +337,7 @@ export function ApprovalsTab() {
           open={dupOpen}
           onOpenChange={setDupOpen}
           title="같은 고객이 이미 있어요"
-          description={`${label(dup)} 요청: 이름과 생년월일이 같은 고객이 이미 있어요. 다른 사람이 맞으면 그래도 승인하세요.`}
+          description={`${label(dup)} 요청: 승인하면 ${approvalResultPerson(dup)} 고객이 되는데, 이름과 생년월일이 같은 고객이 이미 있어요. 다른 사람이 맞으면 그래도 승인하세요.`}
           confirmLabel="그래도 승인"
           restoreFocus={focusStatus}
           onConfirm={() =>

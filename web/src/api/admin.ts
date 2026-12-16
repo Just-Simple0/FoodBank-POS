@@ -227,6 +227,8 @@ export const purgeOldRecords = (cutoff: string, confirm: string) =>
 
 export interface OldCustomer {
   id: number;
+  /** 명단을 볼 때의 판. 지울 때 그대로 보내, 그사이 고쳐진 고객은 서버가 건너뛴다. */
+  version: string;
   name: string;
   birth: string | null;
   status: string;
@@ -241,8 +243,8 @@ export function useOldCustomers() {
   });
 }
 
-export const purgeOldCustomers = (cutoff: string, ids: number[]) =>
-  api.post<{ deleted: number; skipped: number }>("/api/admin/cleanup/customers", { cutoff, ids });
+export const purgeOldCustomers = (cutoff: string, customers: { id: number; version: string }[]) =>
+  api.post<{ deleted: number; skipped: number }>("/api/admin/cleanup/customers", { cutoff, customers });
 
 /**
  * 전체 백업 파일을 받는다. 서버가 암호로 잠근 파일을 흘려보내므로 JSON이 아니라 파일로 받는다.

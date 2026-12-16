@@ -89,8 +89,9 @@ export async function purgeOldRecords(pool: Pool, day: string, now: Date, actor:
   return withTx(pool, async (c) => {
     // 알림 확인과 겹치면 지운 뒤 낡은 건수로 알림이 다시 생길 수 있어 같은 잠금을 먼저 잡는다.
     await c.query(RETENTION_LOCK);
-    // 제공 지우기·고객 바꾸기와 같은 잠금 순서(고객 표 → 제공 줄).
-    await c.query("LOCK TABLE customers IN ROW EXCLUSIVE MODE");
+    // 고객을 고치거나 지우는 일은 고객 표를 먼저 잡고 방문 → 제공 순으로 줄을 잡는다. 여기서는 제공 → 방문 순으로
+    // 지우므로, 고객 바꾸기를 정리가 끝날 때까지 막아 서로 기다리다 멈추는 일이 없게 한다(새 제공 기록은 막지 않음).
+    await c.query("LOCK TABLE customers IN SHARE ROW EXCLUSIVE MODE");
     const out = {} as RecordCounts;
     for (const t of RECORD_TABLES) {
       const byDay = t.where.includes(":day");
@@ -105,6 +106,8 @@ export async function purgeOldRecords(pool: Pool, day: string, now: Date, actor:
 
 export interface OldCustomer {
   id: number;
+  /** 명단을 볼 때의 판. 지울 때 다르면(그사이 고침) 건너뛴다. */
+  version: string;
   name: string;
   birth: string | null;
   status: string;
@@ -128,8 +131,8 @@ const OLD_CUSTOMER_FROM = `
    AND COALESCE(lv.last_visit, (c.created_at AT TIME ZONE 'Asia/Seoul')::date) < $1::date`;
 
 export async function listOldCustomers(db: Queryable, day: string): Promise<{ total: number; customers: OldCustomer[] }> {
-  const { rows } = await db.query<{ id: number; name: string; birth: string | null; status: string; last_visit: string | null; created: string; total: number }>(
-    `SELECT c.id, c.name, c.birth, c.status, lv.last_visit, to_char(c.created_at AT TIME ZONE 'Asia/Seoul', 'YYYY-MM-DD') AS created,
+  const { rows } = await db.query<{ id: number; version: string; name: string; birth: string | null; status: string; last_visit: string | null; created: string; total: number }>(
+    `SELECT c.id, c.updated_at::text AS version, c.name, c.birth, c.status, lv.last_visit, to_char(c.created_at AT TIME ZONE 'Asia/Seoul', 'YYYY-MM-DD') AS created,
             count(*) OVER () AS total
        ${OLD_CUSTOMER_FROM}
       ORDER BY COALESCE(lv.last_visit, (c.created_at AT TIME ZONE 'Asia/Seoul')::date), c.id
@@ -138,7 +141,7 @@ export async function listOldCustomers(db: Queryable, day: string): Promise<{ to
   );
   return {
     total: rows[0]?.total ?? 0,
-    customers: rows.map((r) => ({ id: r.id, name: r.name, birth: r.birth, status: r.status, lastVisit: r.last_visit, createdAt: r.created })),
+    customers: rows.map((r) => ({ id: r.id, version: r.version, name: r.name, birth: r.birth, status: r.status, lastVisit: r.last_visit, createdAt: r.created })),
   };
 }
 
@@ -148,36 +151,55 @@ export async function countOldCustomers(db: Queryable, day: string): Promise<num
 }
 
 /**
- * 고른 고객을 지운다. 그사이 방문했거나 상태가 바뀌어 더는 대상이 아닌 고객은 건너뛴다.
+ * 고른 고객을 지운다. 그사이 방문했거나 고쳐졌거나(판이 다름) 더는 대상이 아닌 고객은 건너뛴다.
  * 고객 지우기는 늘 deleteCustomer로(방문 묶음 번호를 옮긴 뒤 지움). 제공·방문 기록은 남고 고객 칸만 비워진다.
  */
-export async function deleteOldCustomers(pool: Pool, ids: number[], day: string, now: Date, actor: { id: number; login: string }) {
+export async function deleteOldCustomers(
+  pool: Pool,
+  picked: { id: number; version: string }[],
+  day: string,
+  now: Date,
+  actor: { id: number; login: string },
+) {
   if (day !== cutoffDay(now)) throw new HttpError(409, "CUTOFF_CHANGED", "그사이 날짜가 바뀌어 대상이 달라졌을 수 있어요. 명단을 다시 불러오세요.");
-  const sorted = [...new Set(ids)].sort((a, b) => a - b);
+  const versionOf = new Map(picked.map((p) => [p.id, p.version]));
+  const sorted = [...versionOf.keys()].sort((a, b) => a - b);
   return withTx(pool, async (c) => {
     await c.query(RETENTION_LOCK);
     // 고객 지우기와 같은 잠금 순서(표 → 줄, id 순).
     await c.query("LOCK TABLE customers IN ROW EXCLUSIVE MODE");
     await c.query("SELECT id FROM customers WHERE id = ANY($1::bigint[]) ORDER BY id FOR UPDATE", [sorted]);
-    const { rows } = await c.query<{ id: number }>(`SELECT c.id ${OLD_CUSTOMER_FROM} AND c.id = ANY($3::bigint[]) ORDER BY c.id`, [day, INACTIVE_STATUSES, sorted]);
-    for (const r of rows) await deleteCustomer(c, r.id);
-    const deleted = rows.length;
+    const { rows } = await c.query<{ id: number; version: string }>(
+      `SELECT c.id, c.updated_at::text AS version ${OLD_CUSTOMER_FROM} AND c.id = ANY($3::bigint[]) ORDER BY c.id`,
+      [day, INACTIVE_STATUSES, sorted],
+    );
+    const go = rows.filter((r) => versionOf.get(r.id) === r.version);
+    for (const r of go) await deleteCustomer(c, r.id);
+    const deleted = go.length;
     const skipped = sorted.length - deleted;
     if (deleted) await audit(c, "customers_purged", actor.login, { cutoff: day, count: deleted });
-    if ((await countOldCustomers(c, day)) === 0) {
-      await c.query("UPDATE notifications SET resolved_by = $1, resolved_at = now() WHERE kind = 'old_customers' AND resolved_at IS NULL", [actor.id]);
-    }
+    await syncCountNotice(c, "old_customers", await countOldCustomers(c, day), { cutoff: day }, actor.id);
     return { deleted, skipped };
   });
 }
 
-async function hasOpen(c: Client, kind: string): Promise<boolean> {
-  const { rows } = await c.query("SELECT 1 FROM notifications WHERE kind = $1 AND resolved_at IS NULL LIMIT 1", [kind]);
-  return rows.length > 0;
+/**
+ * 건수 알림(3년 지난 기록·오래된 고객)을 지금 건수에 맞춘다. 열린 알림이 있으면 내용을 고치고, 0이면 닫는다.
+ * 없고 1건 이상이면 새로 남긴다. 누가 정리해서 0이 됐으면 그 사람이 확인한 것으로.
+ */
+async function syncCountNotice(c: Client, kind: string, count: number, detail: Record<string, unknown>, resolvedBy: number | null = null) {
+  const full = kind === "old_customers" ? { ...detail, count } : detail;
+  if (count === 0) {
+    await c.query("UPDATE notifications SET resolved_by = $2, resolved_at = now() WHERE kind = $1 AND resolved_at IS NULL", [kind, resolvedBy]);
+    return;
+  }
+  const { rowCount } = await c.query("UPDATE notifications SET detail = $2 WHERE kind = $1 AND resolved_at IS NULL", [kind, JSON.stringify(full)]);
+  if (!rowCount) await notify(c, kind, full);
 }
 
 /**
- * 하루 몇 번 도는 확인. 지울 때가 된 기록·고객, 오래 안 쓴 기기가 있으면 관리직 알림을 남긴다(열린 알림이 있으면 새로 만들지 않음).
+ * 하루 몇 번 도는 확인. 지울 때가 된 기록·고객, 오래 안 쓴 기기가 있으면 관리직 알림을 남긴다
+ * (열린 알림이 있으면 새로 만들지 않고 건수만 맞춘다. 대상이 없어졌으면 닫는다).
  * 알림 내용에는 개인정보 없이 건수·기기 이름·id만. 무엇도 지우지 않는다.
  */
 export async function runRetentionChecks(pool: Pool, now: Date): Promise<{ oldRecords: number; oldCustomers: number; idleDevices: number }> {
@@ -187,10 +209,10 @@ export async function runRetentionChecks(pool: Pool, now: Date): Promise<{ oldRe
     await c.query(RETENTION_LOCK);
     const counts = await countOldRecords(c, day);
     const oldRecords = totalOf(counts);
-    if (oldRecords > 0 && !(await hasOpen(c, "old_records"))) await notify(c, "old_records", { cutoff: day, ...counts });
+    await syncCountNotice(c, "old_records", oldRecords, { cutoff: day, ...counts });
 
     const oldCustomers = await countOldCustomers(c, day);
-    if (oldCustomers > 0 && !(await hasOpen(c, "old_customers"))) await notify(c, "old_customers", { cutoff: day, count: oldCustomers });
+    await syncCountNotice(c, "old_customers", oldCustomers, { cutoff: day });
 
     const idleBefore = new Date(now.getTime() - IDLE_DEVICE_DAYS * 86_400_000);
     // 다시 쓰기 시작했거나 해제된 기기의 알림은 저절로 닫는다(누가 확인한 것은 아니므로 resolved_by 없음).

@@ -133,7 +133,7 @@ export function approvalSummary(a: Approval): string {
     case "customer_update": {
       const keys = Object.keys(a.changes ?? {});
       const parts = keys.slice(0, 5).map((k) => `${fieldLabel(k)} → ${shown(a.changes![k]!.to)}`);
-      return parts.length ? parts.join(", ") + (keys.length > 5 ? " …" : "") : "-";
+      return parts.length ? parts.join(", ") + (keys.length > 5 ? ` 외 ${keys.length - 5}개` : "") : "-";
     }
     case "customer_delete":
       return "고객 삭제";
@@ -158,6 +158,30 @@ export function approvalSummary(a: Approval): string {
     default:
       return "-";
   }
+}
+
+/** 고객 고치기 요청의 바뀌는 칸 모두(전 → 후). 승인 확인 창과 칸 풍선 도움말에 쓴다. */
+export function approvalChanges(a: Approval): string[] {
+  if (a.type !== "customer_update") return [];
+  return Object.entries(a.changes ?? {}).map(([k, c]) => {
+    const isBirth = k === "birth";
+    const v = (x: unknown) => (isBirth && str(x) ? formatDay(str(x)) : shown(x));
+    return `${fieldLabel(k)}: ${v(c.from)} → ${v(c.to)}`;
+  });
+}
+
+/** 승인하면 생길(바뀔) 고객의 이름·생년월일. 같은 고객 재확인에 쓴다. */
+export function approvalResultPerson(a: Approval): string {
+  const p = obj(a.payload);
+  if (a.type === "customer_add") {
+    const c = obj(p.customer);
+    return nameBirth(c.name, c.birth);
+  }
+  if (a.type === "customer_update") {
+    const ch = a.changes ?? {};
+    return nameBirth("name" in ch ? ch.name!.to : a.target?.name, "birth" in ch ? ch.birth!.to : a.target?.birth);
+  }
+  return approvalTarget(a);
 }
 
 export const APPROVAL_STATUS_LABEL = { pending: "대기", approved: "승인", rejected: "거부", cancelled: "취소" } as const;
