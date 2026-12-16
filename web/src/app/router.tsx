@@ -3,6 +3,7 @@ import { MePage } from "../pages/MePage";
 import { NotFound } from "../pages/NotFound";
 import { ProvisionPage } from "../features/provision/ProvisionPage";
 import { Placeholder } from "../pages/Placeholder";
+import { CustomersPage } from "../features/customers/CustomersPage";
 import { AppShell } from "./AppShell";
 import { Gate } from "./Gate";
 import { RequireManager } from "./RequireManager";
@@ -20,7 +21,7 @@ export const routes = [
     children: [
       { index: true, element: <Placeholder title="대시보드" /> },
       { path: "provision", element: <ProvisionPage /> },
-      { path: "customers", element: <Placeholder title="고객" /> },
+      { path: "customers", element: <CustomersPage /> },
       { path: "products", element: <Placeholder title="상품" /> },
       { path: "statistics", element: <Placeholder title="통계" /> },
       { path: "me", element: <MePage /> },
