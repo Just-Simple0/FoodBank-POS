@@ -9,6 +9,8 @@ export interface CartLine {
   category: string;
   price: number;
   quantity: number;
+  /** 이 줄에 담을 수 있는 가장 큰 수량. 교환에서 지워진 상품은 원래 수량까지만. */
+  max?: number;
 }
 
 export interface Cart {
@@ -40,7 +42,8 @@ function commit(cart: Cart, lines: CartLine[]): Cart {
   return { lines, past: [...cart.past, cart.lines].slice(-HISTORY), future: [] };
 }
 
-const clampQty = (q: number) => Math.min(MAX_QTY, Math.max(1, Math.floor(q)));
+export const maxQty = (l: { max?: number }) => Math.min(MAX_QTY, l.max ?? MAX_QTY);
+const clampQty = (q: number, l: { max?: number }) => Math.min(maxQty(l), Math.max(1, Math.floor(q)));
 
 export function cartReducer(cart: Cart, a: CartAction): Cart {
   switch (a.type) {
@@ -50,15 +53,15 @@ export function cartReducer(cart: Cart, a: CartAction): Cart {
       // 이미 있으면 수량만 늘린다(예전 앱과 같음).
       if (i >= 0) {
         const lines = cart.lines.slice();
-        lines[i] = { ...lines[i]!, quantity: clampQty(lines[i]!.quantity + a.quantity) };
+        lines[i] = { ...lines[i]!, quantity: clampQty(lines[i]!.quantity + a.quantity, lines[i]!) };
         return commit(cart, lines);
       }
-      return commit(cart, [...cart.lines, { ...a.line, key, quantity: clampQty(a.quantity) }]);
+      return commit(cart, [...cart.lines, { ...a.line, key, quantity: clampQty(a.quantity, a.line) }]);
     }
     case "setQty": {
       const i = cart.lines.findIndex((l) => l.key === a.key);
       if (i < 0 || !Number.isFinite(a.quantity)) return cart;
-      const q = clampQty(a.quantity);
+      const q = clampQty(a.quantity, cart.lines[i]!);
       if (cart.lines[i]!.quantity === q) return cart;
       const lines = cart.lines.slice();
       lines[i] = { ...lines[i]!, quantity: q };

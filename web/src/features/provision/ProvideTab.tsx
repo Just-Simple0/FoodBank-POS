@@ -91,20 +91,34 @@ export function ProvideTab() {
 
   const active = queue.visitors.find((v) => v.customerId === queue.active) ?? null;
 
+  const focusEntry = () => entryRef.current?.focus();
+
   function addVisitor(c: CustomerHit) {
     dispatch({ type: "add", customerId: c.id });
-    requestAnimationFrame(() => entryRef.current?.focus());
+    requestAnimationFrame(focusEntry);
+  }
+
+  /** 대기에서 뺀 뒤 초점: 그다음 손님, 없으면 손님 찾기 칸. */
+  function removeVisitor(customerId: number) {
+    const i = queue.visitors.findIndex((v) => v.customerId === customerId);
+    const next = queue.visitors[i + 1] ?? queue.visitors[i - 1];
+    dispatch({ type: "remove", customerId });
+    return () => {
+      const el = next && document.querySelector<HTMLElement>(`[data-visitor="${next.customerId}"]`);
+      if (el) el.focus();
+      else searchRef.current?.focus();
+    };
   }
 
   return (
-    <div className="grid gap-6 lg:grid-cols-[17rem_minmax(0,1fr)] lg:items-start">
-      <section aria-labelledby="queue-title" className="rounded-panel border border-line bg-paper p-4 lg:sticky lg:top-6">
+    <div className="grid gap-6 xl:grid-cols-[17rem_minmax(0,1fr)] xl:items-start">
+      <section aria-labelledby="queue-title" className="rounded-panel border border-line bg-paper p-4 xl:sticky xl:top-6">
         <h2 id="queue-title" className="text-[17px] font-bold">
           대기 중인 손님
           <span className="num ml-1.5 text-ink-soft">{queue.visitors.length}</span>
         </h2>
         <div className="mt-3">
-          <CustomerSearch ref={searchRef} onPick={addVisitor} buttonLabel="추가" />
+          <CustomerSearch ref={searchRef} onPick={addVisitor} buttonLabel="추가" focusAfterPick={focusEntry} />
         </div>
         {queue.visitors.length > 0 ? (
           <ul className="mt-3 grid gap-1">
@@ -113,8 +127,11 @@ export function ProvideTab() {
                 key={v.customerId}
                 visitor={v}
                 selected={v.customerId === queue.active}
-                onSelect={() => dispatch({ type: "select", customerId: v.customerId })}
-                onRemove={() => dispatch({ type: "remove", customerId: v.customerId })}
+                onSelect={() => {
+                  dispatch({ type: "select", customerId: v.customerId });
+                  requestAnimationFrame(focusEntry);
+                }}
+                onRemove={() => removeVisitor(v.customerId)}
               />
             ))}
           </ul>
@@ -128,16 +145,19 @@ export function ProvideTab() {
           key={active.customerId}
           visitor={active}
           entryRef={entryRef}
+          focusEntry={focusEntry}
           dispatchCart={(action) => dispatch({ type: "cart", customerId: active.customerId, action })}
           setLifelove={(value) => dispatch({ type: "lifelove", customerId: active.customerId, value })}
           onDone={() => {
+            const others = queue.visitors.length > 1;
             dispatch({ type: "remove", customerId: active.customerId });
-            requestAnimationFrame(() => searchRef.current?.focus());
+            // 기다리는 손님이 더 있으면 다음 손님을 바로 담게, 없으면 새 손님을 찾게.
+            requestAnimationFrame(() => (others ? focusEntry() : searchRef.current?.focus()));
           }}
         />
       ) : (
         <div className="rounded-panel border border-dashed border-line bg-paper/60 px-6 py-16 text-center text-ink-soft">
-          왼쪽에서 손님을 찾아 넣으세요.
+          손님 이름을 찾아 대기에 넣으세요.
         </div>
       )}
     </div>
@@ -153,10 +173,12 @@ function QueueItem({
   visitor: Visitor;
   selected: boolean;
   onSelect: () => void;
-  onRemove: () => void;
+  /** 뺀 뒤 초점을 옮기는 함수를 돌려준다. */
+  onRemove: () => () => void;
 }) {
   const status = useProvisionStatus(visitor.customerId);
   const [confirm, setConfirm] = useState(false);
+  const afterRemove = useRef<(() => void) | null>(null);
   const name = status.data?.customer.name ?? (status.isError ? "찾을 수 없는 고객" : "불러오는 중…");
   const count = cartCount(visitor.cart.lines);
   return (
@@ -169,6 +191,7 @@ function QueueItem({
       <button
         type="button"
         aria-current={selected || undefined}
+        data-visitor={visitor.customerId}
         onClick={onSelect}
         className="flex min-w-0 flex-1 flex-col items-start px-3 py-2 text-left"
       >
@@ -188,7 +211,10 @@ function QueueItem({
         variant="ghost"
         className="mr-1 w-8 px-0"
         aria-label={`${status.data?.customer.name ?? "손님"} 대기에서 빼기`}
-        onClick={() => (visitor.cart.lines.length ? setConfirm(true) : onRemove())}
+        onClick={() => {
+          if (visitor.cart.lines.length) setConfirm(true);
+          else requestAnimationFrame(onRemove());
+        }}
       >
         <span aria-hidden className="text-lg leading-none">
           ×
@@ -201,7 +227,10 @@ function QueueItem({
         description={`${status.data?.customer.name ?? "이 손님"}님에게 담아 둔 ${count}개가 함께 지워져요.`}
         confirmLabel="빼기"
         destructive
-        onConfirm={onRemove}
+        onConfirm={() => {
+          afterRemove.current = onRemove();
+        }}
+        restoreFocus={() => afterRemove.current?.()}
       />
     </li>
   );
@@ -210,12 +239,14 @@ function QueueItem({
 function VisitorPanel({
   visitor,
   entryRef,
+  focusEntry,
   dispatchCart,
   setLifelove,
   onDone,
 }: {
   visitor: Visitor;
   entryRef: React.RefObject<ProductEntryHandle | null>;
+  focusEntry: () => void;
   dispatchCart: (a: CartAction) => void;
   setLifelove: (v: boolean) => void;
   onDone: () => void;
@@ -225,6 +256,10 @@ function VisitorPanel({
   const create = useCreateProvision();
   const [warn, setWarn] = useState<ServerWarnings | null>(null);
   const request = useRef<{ id: string; sig: string } | null>(null);
+  // 보냈는데 답을 못 받았다(연결 끊김). 서버에는 기록됐을 수 있으니 같은 요청 번호로 다시 보내 확인하게 한다.
+  const [unanswered, setUnanswered] = useState(false);
+  // 바코드를 찾는 중에 기록하면 그 물건이 빠진다.
+  const [scanning, setScanning] = useState(false);
 
   const lines = visitor.cart.lines;
   const total = cartTotal(lines);
@@ -237,15 +272,17 @@ function VisitorPanel({
       : "고객 정보를 불러오는 중이에요."
     : s.customer.status !== "지원"
       ? `지원 중인 고객이 아니에요(${s.customer.status}).`
-      : s.visitedThisMonth
+      : s.visitedThisMonth && !unanswered
         ? "이번 달에 이미 받아 간 고객이에요."
-        : lines.length === 0
-          ? "담은 물건이 없어요."
-          : total > POINT_LIMIT
-            ? `합계가 ${POINT_LIMIT}점을 넘어요. 물건을 빼세요.`
-            : lines.some((l) => l.productId === null)
-              ? "지워진 상품이 있어요. 빼고 다시 담으세요."
-              : null;
+        : scanning
+          ? "바코드를 찾는 중이에요. 다 담기면 기록할 수 있어요."
+          : lines.length === 0
+            ? "담은 물건이 없어요."
+            : total > POINT_LIMIT
+              ? `합계가 ${POINT_LIMIT}점을 넘어요. 물건을 빼세요.`
+              : lines.some((l) => l.productId === null)
+                ? "지워진 상품이 있어요. 빼고 다시 담으세요."
+                : null;
 
   async function send(confirm: Confirm) {
     const items = lines.map((l) => ({ productId: l.productId!, quantity: l.quantity }));
@@ -260,9 +297,13 @@ function VisitorPanel({
       confirm,
     });
     request.current = null;
+    setUnanswered(false);
     toastSuccess(`${s?.customer.name ?? "손님"}님 제공을 기록했어요(${formatPoints(p.total)}점).`);
     onDone();
   }
+
+  /** 서버가 받았는지 모르는 실패(연결 끊김, 서버 오류)인지. */
+  const unknownOutcome = (err: unknown) => !(err instanceof ApiError) || err.status === 0 || err.status >= 500;
 
   async function submit() {
     if (blocked || create.isPending) return;
@@ -273,6 +314,13 @@ function VisitorPanel({
         setWarn(err.details as unknown as ServerWarnings);
         return;
       }
+      if (unknownOutcome(err)) setUnanswered(true);
+      if (err instanceof ApiError && err.code === "PRODUCT_GONE") {
+        const ids = (err.details?.productIds as number[] | undefined) ?? [];
+        const names = lines.filter((l) => l.productId !== null && ids.includes(l.productId)).map((l) => l.name);
+        toastError(null, names.length ? `지워진 상품이 있어요: ${names.join(", ")}. 빼고 다시 담으세요.` : err.message);
+        return;
+      }
       toastError(err);
     }
   }
@@ -281,17 +329,20 @@ function VisitorPanel({
     undo: () => dispatchCart({ type: "undo" }),
     redo: () => dispatchCart({ type: "redo" }),
     submit: () => void submit(),
+    focusEntry,
   });
 
   function add(p: Product, quantity: number) {
     dispatchCart({ type: "add", line: { productId: p.id, name: p.name, category: p.category, price: p.price }, quantity });
+    // 담은 줄이 아래 막대에 가려져 있으면 보이게.
+    requestAnimationFrame(() => document.querySelector(`[data-row="p${p.id}"]`)?.scrollIntoView?.({ block: "nearest" }));
   }
 
   return (
     <section aria-label="담기" className="min-w-0">
       <div className="flex flex-wrap items-start justify-between gap-x-6 gap-y-2">
         <div className="min-w-0">
-          <h2 className="truncate text-[22px] leading-tight font-bold">{s?.customer.name ?? "…"}</h2>
+          <h2 className="truncate text-[22px] leading-tight font-bold">{s?.customer.name ?? (status.isError ? "고객 정보 없음" : "불러오는 중…")}</h2>
           {s && (
             <p className="num mt-1 text-ink-soft">
               {formatDay(s.customer.birth)}
@@ -306,15 +357,34 @@ function VisitorPanel({
           </p>
         )}
       </div>
-      {s?.customer.note && <p className="mt-3 rounded-ctl bg-husk px-3 py-2 text-sm whitespace-pre-line">{s.customer.note}</p>}
-      {s?.visitedThisMonth && (
+      {status.isError && !s && (
+        <div role="alert" className="mt-3 flex flex-wrap items-center gap-x-3 gap-y-2 rounded-ctl bg-danger-soft px-3 py-2 font-medium text-danger-strong">
+          고객 정보를 불러오지 못했어요.
+          <Button size="sm" onClick={() => void status.refetch()} pending={status.isFetching}>
+            다시 불러오기
+          </Button>
+        </div>
+      )}
+      {s && s.customer.status !== "지원" && (
         <p role="alert" className="mt-3 rounded-ctl bg-danger-soft px-3 py-2 font-medium text-danger-strong">
-          이번 달 {formatMonthDay(s.visitedThisMonth)}에 이미 받아 갔어요. 한 달에 한 번만 제공할 수 있어요.
+          지금 {s.customer.status} 상태인 고객이에요. 지원 중인 고객에게만 제공할 수 있어요.
         </p>
+      )}
+      {s?.customer.note && <p className="mt-3 rounded-ctl bg-husk px-3 py-2 text-sm whitespace-pre-line">{s.customer.note}</p>}
+      {unanswered ? (
+        <p role="alert" className="mt-3 rounded-ctl bg-grain px-3 py-2 font-medium text-grain-ink">
+          방금 보낸 기록의 답을 받지 못했어요. 제공 기록하기를 다시 누르면 같은 기록인지 확인해요(두 번 기록되지 않아요).
+        </p>
+      ) : (
+        s?.visitedThisMonth && (
+          <p role="alert" className="mt-3 rounded-ctl bg-danger-soft px-3 py-2 font-medium text-danger-strong">
+            이번 달 {formatMonthDay(s.visitedThisMonth)}에 이미 받아 갔어요. 한 달에 한 번만 제공할 수 있어요.
+          </p>
+        )
       )}
 
       <div className="mt-5">
-        <ProductEntry ref={entryRef} onAdd={add} />
+        <ProductEntry ref={entryRef} onAdd={add} onBusyChange={setScanning} />
       </div>
 
       <div className="mt-4 flex items-center justify-between gap-2">
@@ -334,11 +404,11 @@ function VisitorPanel({
         </div>
       </div>
       <div className="mt-2">
-        <CartTable lines={lines} dispatch={dispatchCart} />
+        <CartTable lines={lines} dispatch={dispatchCart} onBarcode={(code) => entryRef.current?.scan(code)} onEmpty={focusEntry} />
       </div>
 
-      <div className="sticky bottom-0 z-10 -mx-5 mt-6 border-t border-line bg-rice/95 px-5 pt-4 pb-5 backdrop-blur md:-mx-10 md:px-10">
-        <div className="grid gap-4 md:grid-cols-[minmax(0,1fr)_auto] md:items-end">
+      <div className="sticky bottom-0 z-10 -mx-5 mt-6 border-t border-line bg-rice px-5 pt-3 pb-4 md:-mx-10 md:px-10 xl:mx-0 xl:px-0">
+        <div className="grid gap-3 md:grid-cols-[minmax(0,1fr)_auto] md:items-end md:gap-6">
           <div className="min-w-0">
             <PointsMeter total={total} />
             {violations.length > 0 && (
@@ -352,23 +422,25 @@ function VisitorPanel({
             )}
           </div>
           <div className="flex flex-col items-stretch gap-2 md:items-end">
-            <label className="flex cursor-pointer items-center gap-2 font-semibold select-none">
-              <input
-                type="checkbox"
-                name="lifelove"
-                className="size-4.5 accent-leaf"
-                checked={visitor.lifelove}
-                onChange={(e) => setLifelove(e.target.checked)}
-              />
-              생명사랑
-              {s?.lifeloveThisQuarter && (
-                <span className="text-sm font-medium text-grain-ink">이번 분기에 이미 받음</span>
-              )}
-            </label>
-            <Button variant="primary" className="h-12 px-6 text-base" onClick={() => void submit()} pending={create.isPending} disabled={!!blocked}>
-              제공 기록하기
-              <kbd className="hidden rounded border border-white/30 px-1 text-xs font-medium md:inline">Ctrl+Enter</kbd>
-            </Button>
+            <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 md:justify-end">
+              <label className="flex cursor-pointer items-center gap-2 font-semibold select-none">
+                <input
+                  type="checkbox"
+                  name="lifelove"
+                  className="size-4.5 accent-leaf"
+                  checked={visitor.lifelove}
+                  onChange={(e) => setLifelove(e.target.checked)}
+                />
+                생명사랑
+                {s?.lifeloveThisQuarter && (
+                  <span className="text-sm font-medium text-grain-ink">이번 분기에 이미 받음</span>
+                )}
+              </label>
+              <Button variant="primary" className="h-12 px-6 text-base" onClick={() => void submit()} pending={create.isPending} disabled={!!blocked}>
+                제공 기록하기
+                <kbd className="hidden rounded border border-white/30 px-1 text-xs font-medium pointer-fine:inline">Ctrl+Enter</kbd>
+              </Button>
+            </div>
             {blocked && lines.length > 0 && <p className="text-sm font-medium text-ink-soft md:text-right">{blocked}</p>}
           </div>
         </div>
@@ -380,7 +452,13 @@ function VisitorPanel({
         title="이대로 기록할까요?"
         description={warn ? <Warnings w={warn} /> : ""}
         confirmLabel="확인하고 기록"
-        onConfirm={() => send({ categoryLimits: true, lifeloveRepeat: true })}
+        onConfirm={() =>
+          send({ categoryLimits: true, lifeloveRepeat: true }).catch((err: unknown) => {
+            if (unknownOutcome(err)) setUnanswered(true);
+            throw err;
+          })
+        }
+        restoreFocus={focusEntry}
       />
     </section>
   );

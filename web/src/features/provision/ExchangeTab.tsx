@@ -1,4 +1,5 @@
-import { useMemo, useReducer, useRef, useState } from "react";
+import { useEffect, useMemo, useReducer, useRef, useState } from "react";
+import { useBlocker } from "react-router";
 import { ApiError } from "../../api/client";
 import {
   useCategoryPolicies,
@@ -32,6 +33,8 @@ export function linesOf(p: Provision): CartLine[] {
     if (have) have.quantity += i.quantity;
     else out.push({ ...base, key, name: i.name, category: i.category, price: i.price, quantity: i.quantity });
   }
+  // 지워진 상품 줄은 다시 담을 수 없으니 원래 수량보다 늘릴 수도 없다(서버도 막는다).
+  for (const l of out) if (l.productId === null) l.max = l.quantity;
   return out;
 }
 
@@ -44,7 +47,39 @@ function sameLines(a: readonly CartLine[], b: readonly CartLine[]) {
 export function ExchangeTab() {
   const [customer, setCustomer] = useState<CustomerHit | null>(null);
   const [selected, setSelected] = useState<Provision | null>(null);
+  const [dirty, setDirty] = useState(false);
+  /** 바꾼 내용을 버릴지 물을 때 그 뒤에 할 일. */
+  const [discard, setDiscard] = useState<(() => void) | null>(null);
   const list = useExchangeable(customer?.id ?? null);
+  const listHeading = useRef<HTMLHeadingElement>(null);
+  const lastId = useRef<number | null>(null);
+  const confirmedDiscard = useRef(false);
+
+  // 탭을 바꾸거나 다른 화면으로 가려 할 때도 묻는다.
+  const blocker = useBlocker(
+    ({ currentLocation: a, nextLocation: b }) => dirty && (a.pathname !== b.pathname || a.search !== b.search),
+  );
+  useEffect(() => {
+    if (!dirty) return;
+    const warn = (e: BeforeUnloadEvent) => e.preventDefault();
+    window.addEventListener("beforeunload", warn);
+    return () => window.removeEventListener("beforeunload", warn);
+  }, [dirty]);
+
+  function guard(then: () => void) {
+    if (dirty) setDiscard(() => then);
+    else then();
+  }
+
+  /** 편집을 닫고 그 제공의 '교환하기' 버튼으로(사라졌으면 목록 제목으로) 초점을 돌린다. */
+  function closeEditor() {
+    setDirty(false);
+    setSelected(null);
+    requestAnimationFrame(() => {
+      const b = document.querySelector<HTMLElement>(`[data-provision="${lastId.current}"]`);
+      (b ?? listHeading.current)?.focus();
+    });
+  }
 
   return (
     <div className="grid gap-6">
@@ -53,16 +88,20 @@ export function ExchangeTab() {
           교환할 고객
         </h2>
         <CustomerSearch
-          onPick={(c) => {
-            setCustomer(c);
-            setSelected(null);
-          }}
+          onPick={(c) =>
+            guard(() => {
+              setDirty(false);
+              setCustomer(c);
+              setSelected(null);
+            })
+          }
+          focusAfterPick={() => listHeading.current?.focus()}
         />
       </section>
 
       {customer && !selected && (
         <section aria-labelledby="ex-list">
-          <h2 id="ex-list" className="text-[17px] font-bold">
+          <h2 id="ex-list" ref={listHeading} tabIndex={-1} className="text-[17px] font-bold outline-none focus-visible:ring-2 focus-visible:ring-leaf/40 rounded-sm">
             {customer.name}
             <span className="num ml-2 text-[15px] font-medium text-ink-soft">{formatDay(customer.birth)}</span>
           </h2>
@@ -71,31 +110,46 @@ export function ExchangeTab() {
             {list.isPending ? (
               <p className="text-ink-soft">불러오는 중…</p>
             ) : list.isError ? (
-              <p className="text-danger">목록을 불러오지 못했어요. 잠시 뒤 다시 시도하세요.</p>
+              <div role="alert" className="flex flex-wrap items-center gap-3 rounded-ctl bg-danger-soft px-3 py-2 text-[15px] font-medium text-danger-strong">
+                목록을 불러오지 못했어요.
+                <Button size="sm" onClick={() => void list.refetch()} pending={list.isFetching}>
+                  다시 불러오기
+                </Button>
+              </div>
             ) : list.data.provisions.length === 0 ? (
               <div className="rounded-panel border border-dashed border-line bg-paper/60 px-6 py-10 text-center text-ink-soft">
-                교환할 수 있는 제공 기록이 없어요.
+                최근 {list.data.days}일 안에 받은 기록이 없어 교환할 수 없어요.
               </div>
             ) : (
               <ul className="grid gap-2">
-                {list.data.provisions.map((p) => (
-                  <li key={p.id} className="flex flex-wrap items-center gap-x-6 gap-y-2 rounded-panel border border-line bg-paper px-4 py-3">
-                    <div className="min-w-0 flex-1">
-                      <p className="num font-semibold">
-                        {formatDateTime(p.providedAt)}
-                        <span className="ml-2 text-ink-soft">{formatPoints(p.total)}점</span>
-                        {p.lifelove && <span className="ml-2 text-sm font-medium text-leaf-strong">생명사랑</span>}
-                        {p.exchanges > 0 && <span className="ml-2 text-sm font-medium text-grain-ink">교환 {p.exchanges}번</span>}
-                      </p>
-                      <p className="mt-0.5 truncate text-sm text-ink-soft">
-                        {p.items.map((i) => `${i.name} ${i.quantity}`).join(", ")}
-                      </p>
-                    </div>
-                    <Button onClick={() => setSelected(p)} aria-label={`${formatDateTime(p.providedAt)} 제공 교환하기`}>
-                      교환하기
-                    </Button>
-                  </li>
-                ))}
+                {list.data.provisions.map((p) => {
+                  const summary = p.items.map((i) => `${i.name} ${i.quantity}`).join(", ");
+                  return (
+                    <li key={p.id} className="flex flex-wrap items-center gap-x-6 gap-y-2 rounded-panel border border-line bg-paper px-4 py-3">
+                      <div className="min-w-0 flex-1">
+                        <p className="num font-semibold">
+                          {formatDateTime(p.providedAt)}
+                          <span className="ml-2 text-ink-soft">{formatPoints(p.total)}점</span>
+                          {p.lifelove && <span className="ml-2 text-sm font-medium text-leaf-strong">생명사랑</span>}
+                          {p.exchanges > 0 && <span className="ml-2 text-sm font-medium text-grain-ink">교환 {p.exchanges}번</span>}
+                        </p>
+                        <p className="mt-0.5 truncate text-sm text-ink-soft" title={summary}>
+                          {summary}
+                        </p>
+                      </div>
+                      <Button
+                        data-provision={p.id}
+                        onClick={() => {
+                          lastId.current = p.id;
+                          setSelected(p);
+                        }}
+                        aria-label={`${formatDateTime(p.providedAt)} 제공 교환하기`}
+                      >
+                        교환하기
+                      </Button>
+                    </li>
+                  );
+                })}
               </ul>
             )}
           </div>
@@ -107,14 +161,52 @@ export function ExchangeTab() {
           key={`${selected.id}:${selected.version}`}
           customerId={customer.id}
           provision={selected}
-          onClose={() => setSelected(null)}
+          onDirtyChange={setDirty}
+          onBack={() => guard(closeEditor)}
+          onDone={closeEditor}
         />
       )}
+
+      <ConfirmDialog
+        open={discard !== null || blocker.state === "blocked"}
+        onOpenChange={(o) => {
+          if (o) return;
+          setDiscard(null);
+          // 버리기를 눌러 닫힌 것이면 이미 진행했다.
+          if (!confirmedDiscard.current && blocker.state === "blocked") blocker.reset();
+          confirmedDiscard.current = false;
+        }}
+        title="바꾼 내용을 버릴까요?"
+        description="아직 기록하지 않은 교환 내용이 사라져요."
+        confirmLabel="버리기"
+        cancelLabel="계속 고치기"
+        destructive
+        onConfirm={() => {
+          confirmedDiscard.current = true;
+          setDirty(false);
+          const then = discard;
+          setDiscard(null);
+          if (blocker.state === "blocked") blocker.proceed();
+          else then?.();
+        }}
+      />
     </div>
   );
 }
 
-function ExchangeEditor({ customerId, provision, onClose }: { customerId: number; provision: Provision; onClose: () => void }) {
+function ExchangeEditor({
+  customerId,
+  provision,
+  onDirtyChange,
+  onBack,
+  onDone,
+}: {
+  customerId: number;
+  provision: Provision;
+  onDirtyChange: (dirty: boolean) => void;
+  onBack: () => void;
+  onDone: () => void;
+}) {
   const original = useMemo(() => linesOf(provision), [provision]);
   const originalMap = useMemo(() => new Map(original.map((l) => [l.key, { quantity: l.quantity, name: l.name }])), [original]);
   const [cart, dispatch] = useReducer(cartReducer, original, emptyCart);
@@ -123,6 +215,13 @@ function ExchangeEditor({ customerId, provision, onClose }: { customerId: number
   const exchange = useExchange();
   const [confirmOpen, setConfirmOpen] = useState(false);
   const [warn, setWarn] = useState<ServerWarnings | null>(null);
+  // 바코드를 찾는 중에 기록하면 그 물건이 빠진다.
+  const [scanning, setScanning] = useState(false);
+  const focusEntry = () => entryRef.current?.focus();
+
+  useEffect(() => {
+    focusEntry();
+  }, []);
 
   const lines = cart.lines;
   const total = cartTotal(lines);
@@ -130,15 +229,21 @@ function ExchangeEditor({ customerId, provision, onClose }: { customerId: number
   const diff = fromTenths(toTenths(total) - toTenths(from));
   const violations = useMemo(() => categoryViolations(lines, policies.data ?? []), [lines, policies.data]);
   const unchanged = sameLines(original, lines);
-  const blocked =
-    lines.length === 0
-      ? "담은 물건이 없어요."
+
+  useEffect(() => {
+    onDirtyChange(!unchanged);
+  }, [unchanged, onDirtyChange]);
+
+  const blocked = scanning
+    ? "바코드를 찾는 중이에요. 다 담기면 기록할 수 있어요."
+    : lines.length === 0
+      ? "담은 물건이 없어요. 바꿀 물건을 담으세요."
       : unchanged
         ? "바뀐 품목이 없어요."
         : total < from
-          ? `원래 합계(${formatPoints(from)}점)보다 적을 수 없어요.`
+          ? `원래 합계(${formatPoints(from)}점)보다 적을 수 없어요. 물건을 더 담으세요.`
           : total > POINT_LIMIT
-            ? `합계가 ${POINT_LIMIT}점을 넘어요.`
+            ? `합계가 ${POINT_LIMIT}점을 넘어요. 물건을 빼세요.`
             : null;
 
   async function send(confirm: Confirm) {
@@ -148,15 +253,21 @@ function ExchangeEditor({ customerId, provision, onClose }: { customerId: number
     try {
       const p = await exchange.mutateAsync({ id: provision.id, customerId, version: provision.version, items, confirm });
       toastSuccess(`교환을 기록했어요(${formatPoints(from)}점 → ${formatPoints(p.total)}점).`);
-      onClose();
+      onDone();
     } catch (err) {
       if (err instanceof ApiError && err.code === "CONFIRM_REQUIRED") {
         setWarn(err.details as unknown as ServerWarnings);
         return;
       }
+      if (err instanceof ApiError && err.code === "PRODUCT_GONE") {
+        const ids = (err.details?.productIds as number[] | undefined) ?? [];
+        const names = lines.filter((l) => l.productId !== null && ids.includes(l.productId)).map((l) => l.name);
+        toastError(null, names.length ? `지워진 상품이 있어요: ${names.join(", ")}. 빼고 다시 기록하세요.` : err.message);
+        return;
+      }
       if (err instanceof ApiError && (err.code === "STALE" || err.code === "EXCHANGE_WINDOW")) {
         toastError(err);
-        onClose();
+        onDone();
         return;
       }
       throw err;
@@ -167,10 +278,17 @@ function ExchangeEditor({ customerId, provision, onClose }: { customerId: number
     undo: () => dispatch({ type: "undo" }),
     redo: () => dispatch({ type: "redo" }),
     submit: () => !blocked && !exchange.isPending && setConfirmOpen(true),
+    focusEntry,
   });
 
+  /** 원래 받은 상품을 다시 담으면 원래 값(그때 점수·이름)으로 센다. 서버도 그렇게 계산한다. */
   function add(p: Product, quantity: number) {
-    dispatch({ type: "add", line: { productId: p.id, name: p.name, category: p.category, price: p.price }, quantity });
+    const was = original.find((l) => l.productId === p.id);
+    const line = was
+      ? { productId: p.id, name: was.name, category: was.category, price: was.price }
+      : { productId: p.id, name: p.name, category: p.category, price: p.price };
+    dispatch({ type: "add", line, quantity });
+    requestAnimationFrame(() => document.querySelector(`[data-row="p${p.id}"]`)?.scrollIntoView?.({ block: "nearest" }));
   }
 
   return (
@@ -180,12 +298,12 @@ function ExchangeEditor({ customerId, provision, onClose }: { customerId: number
           <span className="num">{formatDateTime(provision.providedAt)}</span> 제공 교환
           <span className="num ml-2 font-semibold text-ink-soft">원래 {formatPoints(from)}점</span>
         </h2>
-        <Button size="sm" variant="ghost" onClick={onClose}>
+        <Button size="sm" variant="ghost" onClick={onBack}>
           목록으로
         </Button>
       </div>
       <div className="mt-4">
-        <ProductEntry ref={entryRef} onAdd={add} />
+        <ProductEntry ref={entryRef} onAdd={add} onBusyChange={setScanning} />
       </div>
       <div className="mt-4 flex items-center justify-end gap-1">
         <Button size="sm" variant="ghost" onClick={() => dispatch({ type: "undo" })} disabled={!cart.past.length}>
@@ -199,11 +317,18 @@ function ExchangeEditor({ customerId, provision, onClose }: { customerId: number
         </Button>
       </div>
       <div className="mt-2">
-        <CartTable lines={lines} dispatch={dispatch} original={originalMap} emptyText="모두 뺐어요. 바꿀 물건을 담으세요." />
+        <CartTable
+          lines={lines}
+          dispatch={dispatch}
+          original={originalMap}
+          emptyText="모두 뺐어요. 바꿀 물건을 담으세요."
+          onBarcode={(code) => entryRef.current?.scan(code)}
+          onEmpty={focusEntry}
+        />
       </div>
 
-      <div className="sticky bottom-0 z-10 -mx-5 mt-6 border-t border-line bg-rice/95 px-5 pt-4 pb-5 backdrop-blur md:-mx-10 md:px-10">
-        <div className="grid gap-4 md:grid-cols-[minmax(0,1fr)_auto] md:items-end">
+      <div className="sticky bottom-0 z-10 -mx-5 mt-6 border-t border-line bg-rice px-5 pt-3 pb-4 md:-mx-10 md:px-10">
+        <div className="grid gap-3 md:grid-cols-[minmax(0,1fr)_auto] md:items-end md:gap-6">
           <div className="min-w-0">
             <PointsMeter total={total} floor={from} label="교환 후 합계 점수" />
             <p className="num mt-2 text-sm font-semibold text-ink-soft">
@@ -229,9 +354,9 @@ function ExchangeEditor({ customerId, provision, onClose }: { customerId: number
               onClick={() => setConfirmOpen(true)}
             >
               교환 기록하기
-              <kbd className="hidden rounded border border-white/30 px-1 text-xs font-medium md:inline">Ctrl+Enter</kbd>
+              <kbd className="hidden rounded border border-white/30 px-1 text-xs font-medium pointer-fine:inline">Ctrl+Enter</kbd>
             </Button>
-            {blocked && !unchanged && <p className="text-sm font-medium text-ink-soft md:text-right">{blocked}</p>}
+            {blocked && (scanning || !unchanged) && <p className="text-sm font-medium text-ink-soft md:text-right">{blocked}</p>}
           </div>
         </div>
       </div>
@@ -248,6 +373,7 @@ function ExchangeEditor({ customerId, provision, onClose }: { customerId: number
         }
         confirmLabel="교환 기록"
         onConfirm={() => send({})}
+        restoreFocus={focusEntry}
       />
       <ConfirmDialog
         open={warn !== null}
@@ -256,6 +382,7 @@ function ExchangeEditor({ customerId, provision, onClose }: { customerId: number
         description={warn ? <Warnings w={warn} /> : ""}
         confirmLabel="확인하고 교환"
         onConfirm={() => send({ categoryLimits: true })}
+        restoreFocus={focusEntry}
       />
     </section>
   );

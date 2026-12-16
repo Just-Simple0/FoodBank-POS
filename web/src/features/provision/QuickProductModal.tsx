@@ -15,11 +15,13 @@ export function QuickProductModal({
   onOpenChange,
   initial,
   onCreated,
+  restoreFocus,
 }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   initial: { name?: string; barcode?: string };
   onCreated: (p: Product) => void;
+  restoreFocus?: () => void;
 }) {
   const create = useCreateProduct();
   const categories = useCategories();
@@ -47,7 +49,7 @@ export function QuickProductModal({
     const p = Number(price);
     if (!name.trim()) errs.name = "상품 이름을 적으세요.";
     if (price.trim() === "" || !Number.isFinite(p) || p < 0 || !Number.isInteger(p * 2) || p > 999.5) {
-      errs.price = "점수는 0.5점 단위로 적으세요(예: 1, 1.5).";
+      errs.price = "점수는 0부터 999.5까지 0.5점 단위로 적으세요(예: 1, 1.5).";
     }
     const code = barcode.trim();
     if (code && !isEan13(code)) errs.barcode = "바코드는 13자리 숫자예요. 비워 둘 수도 있어요.";
@@ -79,6 +81,9 @@ export function QuickProductModal({
       onOpenChange={(o) => !create.isPending && onOpenChange(o)}
       title="새 상품 등록"
       description="등록하면 바로 장바구니에 담겨요."
+      restoreFocus={restoreFocus}
+      // 이름을 이미 적어 왔으면 비어 있는 점수 칸부터.
+      initialFocus={() => document.getElementById(initial.name ? "qp-price" : "qp-name")}
     >
       <form onSubmit={submit} noValidate className="grid gap-4">
         <Field id="qp-name" label="상품 이름" error={errors.name}>
@@ -115,13 +120,10 @@ export function QuickProductModal({
           <Field id="qp-price" label="점수" error={errors.price}>
             <input
               id="qp-price"
-            aria-invalid={!!errors.price || undefined}
-            aria-describedby={errors.price ? "qp-price-error" : undefined}
+              aria-invalid={!!errors.price || undefined}
+              aria-describedby={errors.price ? "qp-price-error" : undefined}
               name="product-price"
-              type="number"
               inputMode="decimal"
-              min={0}
-              step={0.5}
               autoComplete="off"
               className={inputClass(!!errors.price, "num")}
               value={price}

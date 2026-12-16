@@ -153,6 +153,8 @@ export function useExchange() {
         .then((r) => r.provision),
     onSettled: (_d, _e, v) => {
       void qc.invalidateQueries({ queryKey: exchangeableKey(v.customerId) });
+      // 교환으로 합계·분류가 바뀌면 제공 탭의 이번 달 현황도 바뀐다.
+      void qc.invalidateQueries({ queryKey: provisionStatusKey(v.customerId) });
     },
   });
 }

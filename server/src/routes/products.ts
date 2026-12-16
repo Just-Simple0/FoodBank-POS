@@ -26,11 +26,14 @@ export function escapeLike(s: string): string {
   return s.replace(/[\\%_]/g, (c) => `\\${c}`);
 }
 
-const searchQuery = z.object({ q: z.string().trim().min(1).max(50) });
+/** PostgreSQL 글자열에 넣을 수 없는 NUL 글자는 받지 않는다(500 대신 400). */
+export const text = () => z.string().refine((s) => !s.includes("\0"), "쓸 수 없는 글자가 있어요.");
+
+const searchQuery = z.object({ q: text().pipe(z.string().trim().min(1).max(50)) });
 const barcodeParam = z.object({ code: z.string() });
 const createBody = z.object({
-  name: z.string().trim().min(1).max(60),
-  category: z.string().trim().max(30).default(""),
+  name: text().pipe(z.string().trim().min(1).max(60)),
+  category: text().pipe(z.string().trim().max(30)).default(""),
   // 점수는 0.5점 단위
   price: z
     .number()
@@ -97,7 +100,13 @@ export function productsRouter(pool: Pool, deps: AccessDeps): Router {
         [body.name, body.category, body.price, body.barcode],
       );
       const p = rows[0]!;
-      await audit(c, "product_created", me.user.tailscale_login, { product_id: p.id });
+      // 0점이나 새 분류로 만든 상품도 나중에 찾아볼 수 있게 점수·분류를 함께 남긴다.
+      await audit(c, "product_created", me.user.tailscale_login, {
+        product_id: p.id,
+        price: Number(p.price),
+        category: p.category,
+        barcode: p.barcode !== null,
+      });
       return p;
     });
     res.status(201).json({ product: productView(product) });

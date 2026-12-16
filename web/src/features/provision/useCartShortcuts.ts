@@ -1,28 +1,55 @@
 import { useEffect, useRef } from "react";
 
+const NOT_TEXT = new Set(["checkbox", "radio", "button", "submit", "reset", "range", "color", "file", "image"]);
+
+/** 글자를 치는 칸인지. 체크 상자 같은 것은 아니다(생명사랑을 누른 뒤 찍은 바코드도 상품 칸으로 가야 한다). */
 function isTyping(t: EventTarget | null) {
   if (!(t instanceof HTMLElement)) return false;
-  return t.isContentEditable || t.tagName === "INPUT" || t.tagName === "TEXTAREA" || t.tagName === "SELECT";
+  if (t instanceof HTMLInputElement) return !NOT_TEXT.has(t.type);
+  return t.isContentEditable || t.tagName === "TEXTAREA" || t.tagName === "SELECT";
 }
 
+/** 비어 있는 상품 칸에서는 Ctrl+Z가 글자 되돌리기가 아니라 장바구니 되돌리기다(초점이 거의 늘 거기 있다). */
+function isEmptyEntry(t: EventTarget | null) {
+  return t instanceof HTMLInputElement && t.dataset.productEntry !== undefined && t.value === "";
+}
+
+const dialogOpen = () => !!document.querySelector('[role="dialog"], [role="alertdialog"]');
+
 /**
- * Ctrl+Z 되돌리기, Ctrl+Y·Ctrl+Shift+Z 다시 하기(글자 칸 밖에서만), Ctrl+Enter 저장(어디서나).
+ * Ctrl+Z 되돌리기, Ctrl+Y·Ctrl+Shift+Z 다시 하기(글자 칸 밖이나 빈 상품 칸에서), Ctrl+Enter 저장(어디서나).
+ * 글자 칸 밖에서 숫자가 들어오면(바코드 스캐너) 상품 칸으로 초점을 옮겨 그 칸에 찍히게 한다.
  * 창(모달)이 열려 있으면 듣지 않는다.
  */
-export function useCartShortcuts(h: { undo: () => void; redo: () => void; submit: () => void }) {
+export function useCartShortcuts(h: { undo: () => void; redo: () => void; submit: () => void; focusEntry?: () => void }) {
   const ref = useRef(h);
   ref.current = h;
   useEffect(() => {
     function onKey(e: KeyboardEvent) {
-      if (!(e.ctrlKey || e.metaKey) || e.altKey || e.isComposing) return;
-      if (document.querySelector('[role="dialog"], [role="alertdialog"]')) return;
+      if (e.isComposing || dialogOpen()) return;
+      if (!(e.ctrlKey || e.metaKey || e.altKey)) {
+        // 초점이 버튼이나 빈 곳에 있을 때 찍힌 바코드를 놓치지 않게. 키를 누르는 순간 초점을 옮기면 글자는 새 칸에 들어간다.
+        if (/^[0-9]$/.test(e.key) && !isTyping(e.target)) ref.current.focusEntry?.();
+        return;
+      }
+      if (e.altKey) return;
       const k = e.key.toLowerCase();
       if (k === "enter") {
         e.preventDefault();
+        // 수량 칸처럼 칸을 떠날 때 반영되는 칸에서 눌렀으면 먼저 반영하고, 화면이 바뀐 뒤 저장한다.
+        const t = e.target;
+        if (t instanceof HTMLInputElement && isTyping(t) && t.dataset.productEntry === undefined) {
+          t.blur();
+          setTimeout(() => {
+            ref.current.focusEntry?.();
+            ref.current.submit();
+          }, 0);
+          return;
+        }
         ref.current.submit();
         return;
       }
-      if (isTyping(e.target)) return;
+      if (isTyping(e.target) && !isEmptyEntry(e.target)) return;
       if (k === "z" && !e.shiftKey) {
         e.preventDefault();
         ref.current.undo();
@@ -31,7 +58,8 @@ export function useCartShortcuts(h: { undo: () => void; redo: () => void; submit
         ref.current.redo();
       }
     }
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
+    // 바깥(capture)에서 먼저 받아야 숫자가 버튼 등에 닿기 전에 초점을 옮길 수 있다.
+    window.addEventListener("keydown", onKey, true);
+    return () => window.removeEventListener("keydown", onKey, true);
   }, []);
 }

@@ -16,8 +16,14 @@ export interface CustomerSearchHandle {
  */
 export const CustomerSearch = forwardRef<
   CustomerSearchHandle,
-  { onPick: (c: CustomerHit) => void; label?: string; buttonLabel?: string }
->(function CustomerSearch({ onPick, label = "고객 이름", buttonLabel = "찾기" }, ref) {
+  {
+    onPick: (c: CustomerHit) => void;
+    label?: string;
+    buttonLabel?: string;
+    /** 고른 뒤 초점을 둘 곳. 없으면 찾기 칸. */
+    focusAfterPick?: () => void;
+  }
+>(function CustomerSearch({ onPick, label = "고객 이름", buttonLabel = "찾기", focusAfterPick }, ref) {
   const id = useId();
   const inputRef = useRef<HTMLInputElement>(null);
   useImperativeHandle(ref, () => ({ focus: () => inputRef.current?.focus() }), []);
@@ -26,6 +32,7 @@ export const CustomerSearch = forwardRef<
   const [message, setMessage] = useState<string | null>(null);
   const [choices, setChoices] = useState<CustomerHit[] | null>(null);
   const [lastQuery, setLastQuery] = useState("");
+  const picked = useRef(false);
 
   async function submit(e: FormEvent) {
     e.preventDefault();
@@ -41,6 +48,7 @@ export const CustomerSearch = forwardRef<
         pick(hits[0]!);
       } else {
         setLastQuery(term);
+        picked.current = false;
         setChoices(hits);
       }
     } catch (err) {
@@ -51,6 +59,7 @@ export const CustomerSearch = forwardRef<
   }
 
   function pick(c: CustomerHit) {
+    picked.current = true;
     setChoices(null);
     setQ("");
     onPick(c);
@@ -81,7 +90,7 @@ export const CustomerSearch = forwardRef<
           {buttonLabel}
         </Button>
       </form>
-      <p id={`${id}-msg`} aria-live="polite" className="empty:hidden mt-2 text-sm font-medium text-ink-soft">
+      <p id={`${id}-msg`} aria-live="polite" className="text-sm font-medium text-ink-soft [&:not(:empty)]:mt-2">
         {message}
       </p>
       <Modal
@@ -90,8 +99,20 @@ export const CustomerSearch = forwardRef<
         title={`‘${lastQuery}’ 고객 ${choices?.length ?? 0}명`}
         description="생년월일과 전화번호로 맞는 분을 고르세요."
         className="w-[min(92vw,34rem)]"
+        restoreFocus={() => (picked.current && focusAfterPick ? focusAfterPick() : inputRef.current?.focus())}
       >
-        <ul className="-mx-2 grid gap-1">
+        <ul
+          className="-mx-2 grid gap-1"
+          onKeyDown={(e) => {
+            // ↑↓로 고를 분을 옮긴다(예전 앱과 같음). Enter·Space는 버튼이 받는다.
+            if (e.key !== "ArrowDown" && e.key !== "ArrowUp") return;
+            const buttons = [...e.currentTarget.querySelectorAll<HTMLButtonElement>("button")];
+            const i = buttons.indexOf(document.activeElement as HTMLButtonElement);
+            const next = e.key === "ArrowDown" ? (i + 1) % buttons.length : (i <= 0 ? buttons.length : i) - 1;
+            e.preventDefault();
+            buttons[next]?.focus();
+          }}
+        >
           {choices?.map((c) => (
             <li key={c.id}>
               <button

@@ -34,7 +34,7 @@ export function formatMonthDay(day: string): string {
   return m ? `${Number(m[1])}월 ${Number(m[2])}일` : day;
 }
 
-/** 숫자만 있는 전화번호를 010-1234-5678처럼. 모르는 모양은 그대로. */
+/** 숫자만 있는 전화번호를 010-0000-0001처럼. 모르는 모양은 그대로. */
 export function formatPhone(p: string | null | undefined): string {
   if (!p) return "-";
   const d = p.replace(/\D/g, "");

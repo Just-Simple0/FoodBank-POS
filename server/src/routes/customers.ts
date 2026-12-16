@@ -4,7 +4,7 @@ import type { Pool, Queryable } from "../db.js";
 import { HttpError } from "../errors.js";
 import { requireAccess, type AccessDeps } from "../gate.js";
 import { kstDate, monthRange, quarterKey } from "../kst.js";
-import { escapeLike } from "./products.js";
+import { escapeLike, text } from "./products.js";
 
 /** 이름 비교용: 소문자, 공백·하이픈 없앰(예전 앱과 같음). */
 export const NAME_NORM_SQL = "regexp_replace(lower(name), '[[:space:]-]', '', 'g')";
@@ -12,7 +12,7 @@ export function normalizeName(s: string): string {
   return s.toLowerCase().replace(/[\s-]/g, "");
 }
 
-const searchQuery = z.object({ q: z.string().trim().min(1).max(30) });
+const searchQuery = z.object({ q: text().pipe(z.string().trim().min(1).max(30)) });
 const idParam = z.object({ id: z.coerce.number().int().positive() });
 
 interface CustomerRow {

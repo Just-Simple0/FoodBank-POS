@@ -1,6 +1,6 @@
 import { Router } from "express";
 import { z } from "zod";
-import { audit } from "../access.js";
+import { audit, type UserRow } from "../access.js";
 import type { Client, Pool } from "../db.js";
 import { withTx } from "../db.js";
 import { HttpError } from "../errors.js";
@@ -181,6 +181,20 @@ async function insertItems(c: Client, provisionId: number, lines: readonly Line[
   );
 }
 
+type Access = { user: UserRow };
+const isManager = (a: Access) => a.user.role === "manager";
+/** 사무직은 지원 중인 고객만 본다(설계 3장). 고객이 지워졌으면(없음) 관리직만. */
+const visibleTo = (a: Access, status: string | undefined) => isManager(a) || status === "지원";
+const notFound = () => new HttpError(404, "CUSTOMER_NOT_FOUND", "고객을 찾지 못했어요.");
+
+/** 상품이 그사이 지워져 품목을 넣지 못하면(외래 키) PRODUCT_GONE으로 알린다. */
+function productGone(err: unknown): never {
+  if ((err as { code?: string }).code === "23503") {
+    throw new HttpError(409, "PRODUCT_GONE", "지워진 상품이 있어요. 목록에서 빼고 다시 해 주세요.");
+  }
+  throw err;
+}
+
 export function provisionsRouter(pool: Pool, deps: AccessDeps, now: () => Date): Router {
   const r = Router();
   r.use(requireAccess(deps));
@@ -189,13 +203,15 @@ export function provisionsRouter(pool: Pool, deps: AccessDeps, now: () => Date):
     const body = createBody.parse(req.body);
     const me = req.access!;
     const result = await withTx(pool, async (c) => {
+      // 같은 요청 번호가 다른 고객으로 동시에 들어와도 차례로 보게 요청 번호별로 줄을 세운다.
+      await c.query("SELECT pg_advisory_xact_lock(hashtext('provision-request:' || $1))", [body.requestId]);
       // 같은 고객을 두 자리에서 동시에 제공하지 않게 고객 줄을 잠근다(월 1회 검사가 겹치지 않게).
       const cust = await c.query<{ id: number; name: string; birth: string | null; status: string }>(
         "SELECT id, name, birth, status FROM customers WHERE id = $1 FOR UPDATE",
         [body.customerId],
       );
       const customer = cust.rows[0];
-      if (!customer) throw new HttpError(404, "CUSTOMER_NOT_FOUND", "고객을 찾지 못했어요.");
+      if (!customer) throw notFound();
 
       // 같은 요청이 다시 온 것(두 번 누름, 응답을 못 받아 다시 보냄)이면 처음 기록을 돌려준다.
       const dup = await c.query<ProvisionRow>(`SELECT ${PROVISION_COLS} FROM provisions WHERE request_id = $1`, [body.requestId]);
@@ -205,7 +221,11 @@ export function provisionsRouter(pool: Pool, deps: AccessDeps, now: () => Date):
         return { status: 200, provision: provisionView(dup.rows[0], items.get(dup.rows[0].id) ?? []) };
       }
 
-      if (customer.status !== "지원") throw new HttpError(409, "CUSTOMER_NOT_SUPPORTED", `지원 중인 고객이 아니에요(${customer.status}).`);
+      if (customer.status !== "지원") {
+        // 사무직은 지원 중이 아닌 고객이 있는지도 모르게 한다(설계 3장). 관리직에게만 상태를 알린다.
+        if (!isManager(me)) throw notFound();
+        throw new HttpError(409, "CUSTOMER_NOT_SUPPORTED", `지원 중인 고객이 아니에요(${customer.status}).`);
+      }
 
       const at = now();
       const kd = kstDate(at);
@@ -227,7 +247,7 @@ export function provisionsRouter(pool: Pool, deps: AccessDeps, now: () => Date):
         [customer.id, customer.name, customer.birth, fromTenths(total), at, me.user.tailscale_login, me.user.id, body.lifelove, quarter, body.requestId],
       );
       const p = ins.rows[0]!;
-      await insertItems(c, p.id, lines);
+      await insertItems(c, p.id, lines).catch(productGone);
       await c.query(
         `INSERT INTO visits(customer_id, visit_date, period_key, created_at, created_by, source)
          VALUES ($1, $2, $3, $4, $5, 'app')
@@ -252,6 +272,8 @@ export function provisionsRouter(pool: Pool, deps: AccessDeps, now: () => Date):
   // 교환할 수 있는(최근 50일) 이 고객의 제공 목록. 최근 것부터.
   r.get("/exchangeable", async (req, res) => {
     const { customerId } = z.object({ customerId: z.coerce.number().int().positive() }).parse(req.query);
+    const cust = await pool.query<{ status: string }>("SELECT status FROM customers WHERE id = $1", [customerId]);
+    if (!visibleTo(req.access!, cust.rows[0]?.status)) throw notFound();
     const { rows } = await pool.query<ProvisionRow & { exchanges: number }>(
       `SELECT ${PROVISION_COLS},
               (SELECT count(*) FROM provision_exchanges e WHERE e.provision_id = p.id) AS exchanges
@@ -273,6 +295,10 @@ export function provisionsRouter(pool: Pool, deps: AccessDeps, now: () => Date):
       const { rows } = await c.query<ProvisionRow>(`SELECT ${PROVISION_COLS} FROM provisions WHERE id = $1 FOR UPDATE`, [id]);
       const p = rows[0];
       if (!p) throw new HttpError(404, "PROVISION_NOT_FOUND", "제공 기록을 찾지 못했어요.");
+      if (!isManager(me)) {
+        const cust = p.customer_id === null ? undefined : (await c.query<{ status: string }>("SELECT status FROM customers WHERE id = $1", [p.customer_id])).rows[0];
+        if (!visibleTo(me, cust?.status)) throw new HttpError(404, "PROVISION_NOT_FOUND", "제공 기록을 찾지 못했어요.");
+      }
       const at = now();
       if (at.getTime() - p.provided_at.getTime() > EXCHANGE_DAYS * 24 * 60 * 60 * 1000) {
         throw new HttpError(409, "EXCHANGE_WINDOW", `제공한 지 ${EXCHANGE_DAYS}일이 지나 교환할 수 없어요.`);
@@ -318,6 +344,8 @@ export function provisionsRouter(pool: Pool, deps: AccessDeps, now: () => Date):
       }
       for (const [oid, q] of keep) {
         const o = byOriginalId.get(oid)!;
+        // 지워진 상품은 더 내줄 수 없으니 원래 수량까지만 남길 수 있다.
+        if (q > o.quantity) throw new HttpError(400, "KEPT_OVER", `${o.name}은(는) 지워진 상품이라 원래 수량(${o.quantity}개)보다 늘릴 수 없어요.`);
         toLines.push({ productId: null, name: o.name, category: o.category, priceTenths: toTenths(o.price), quantity: q });
       }
 
@@ -334,7 +362,7 @@ export function provisionsRouter(pool: Pool, deps: AccessDeps, now: () => Date):
       requireConfirm({ violations: categoryViolations(toLines, await loadPolicies(c)), lifeloveRepeat: null }, body.confirm);
 
       await c.query("DELETE FROM provision_items WHERE provision_id = $1", [id]);
-      await insertItems(c, id, toLines);
+      await insertItems(c, id, toLines).catch(productGone);
       const upd = await c.query<ProvisionRow>(
         `UPDATE provisions SET total = $2, updated_at = $3, updated_by = $4, version = version + 1 WHERE id = $1 RETURNING ${PROVISION_COLS}`,
         [id, fromTenths(toTotal), at, me.user.tailscale_login],

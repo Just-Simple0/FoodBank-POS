@@ -58,7 +58,7 @@ describe("점수 계산(서버와 같음)", () => {
         ],
       ),
     ).toEqual([{ category: "라면", mode: "category", limit: 2, quantity: 3 }]);
-    expect(isEan13("4006381333931")).toBe(true);
-    expect(isEan13("4006381333932")).toBe(false);
+    expect(isEan13("2000000099026")).toBe(true);
+    expect(isEan13("2000000099027")).toBe(false);
   });
 });

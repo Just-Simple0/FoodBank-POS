@@ -7,6 +7,7 @@
  * http://127.0.0.1:3100/__demo 에서 누구로 접속할지 고른다. 끝내면(Ctrl+C) 임시 DB를 지운다.
  * 배포 빌드(dist)에는 들어가지 않는다.
  */
+import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import express from "express";
@@ -16,8 +17,14 @@ import type { WhoIs, WhoIsResult } from "../src/tailscale/whois.js";
 import { createTestDb } from "../test/helpers/db.js";
 
 // 실제 서버 PC에서 잘못 켜는 일을 막는다(이 서버는 누구든 관리직으로 들여보낸다).
-if (process.env.NODE_ENV === "production" || process.env.DATABASE_URL) {
-  console.error("데모는 개발 PC에서만 켜세요(NODE_ENV=production이거나 DATABASE_URL이 정해져 있어요).");
+// 서버 PC는 보통 설정 파일(POS_ENV_FILE이나 .env)로 DB를 정하므로 그것도 본다.
+if (
+  process.env.NODE_ENV === "production" ||
+  process.env.DATABASE_URL ||
+  process.env.POS_ENV_FILE ||
+  fs.existsSync(path.resolve(".env"))
+) {
+  console.error("데모는 개발 PC에서만 켜세요(운영 설정이나 .env 파일이 있어요).");
   process.exit(1);
 }
 

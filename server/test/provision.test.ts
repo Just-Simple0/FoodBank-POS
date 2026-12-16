@@ -116,8 +116,8 @@ describe("날짜·점수 계산", () => {
   });
 
   it("EAN-13 검사", () => {
-    assert.equal(isEan13("4006381333931"), true);
-    assert.equal(isEan13("4006381333932"), false);
+    assert.equal(isEan13("2000000099026"), true);
+    assert.equal(isEan13("2000000099027"), false);
     assert.equal(isEan13("400638133393"), false);
     assert.equal(isEan13("400638133393a"), false);
   });
@@ -177,28 +177,28 @@ describe("고객 찾기", () => {
 
 describe("상품", () => {
   it("이름·바코드로 찾고 바코드로 하나를 고른다", async () => {
-    await product("신라면", 1, "라면", "8801043014809");
+    await product("매운 라면", 1, "라면", "2000000099019");
     await product("라면사리", 0.5, "라면");
     await product("두유", 1.5, "음료");
     const r = await api().get("/api/products/search").query({ q: "라면" });
-    assert.deepEqual(r.body.products.map((p: { name: string }) => p.name), ["라면사리", "신라면"]);
-    const b = await api().get("/api/products/search").query({ q: "88010" });
-    assert.deepEqual(b.body.products.map((p: { name: string }) => p.name), ["신라면"]);
-    const one = await api().get("/api/products/barcode/8801043014809");
+    assert.deepEqual(r.body.products.map((p: { name: string }) => p.name), ["라면사리", "매운 라면"]);
+    const b = await api().get("/api/products/search").query({ q: "2000000099" });
+    assert.deepEqual(b.body.products.map((p: { name: string }) => p.name), ["매운 라면"]);
+    const one = await api().get("/api/products/barcode/2000000099019");
     assert.equal(one.body.product.price, 1);
-    assert.equal((await api().get("/api/products/barcode/8801043014800")).status, 400);
-    assert.equal((await api().get("/api/products/barcode/4006381333931")).status, 404);
+    assert.equal((await api().get("/api/products/barcode/2000000099010")).status, 400);
+    assert.equal((await api().get("/api/products/barcode/2000000099026")).status, 404);
     const cats = await api().get("/api/products/categories");
     assert.deepEqual(cats.body.categories, ["라면", "음료"]);
   });
 
   it("사무직도 상품을 바로 등록한다. 단가는 0.5점 단위, 바코드는 EAN-13, 중복 바코드는 409", async () => {
-    const ok = await api().post("/api/products", { name: "참치캔", category: "통조림", price: 2.5, barcode: "4006381333931" });
+    const ok = await api().post("/api/products", { name: "참치캔", category: "통조림", price: 2.5, barcode: "2000000099026" });
     assert.equal(ok.status, 201);
     assert.equal(ok.body.product.price, 2.5);
     assert.equal((await api().post("/api/products", { name: "x", price: 1.2 })).status, 400);
-    assert.equal((await api().post("/api/products", { name: "x", price: 1, barcode: "4006381333932" })).status, 400);
-    const dup = await api().post("/api/products", { name: "참치캔2", price: 1, barcode: "4006381333931" });
+    assert.equal((await api().post("/api/products", { name: "x", price: 1, barcode: "2000000099027" })).status, 400);
+    const dup = await api().post("/api/products", { name: "참치캔2", price: 1, barcode: "2000000099026" });
     assert.equal(dup.status, 409);
     assert.equal(dup.body.error, "BARCODE_EXISTS");
     assert.equal(dup.body.details.product.name, "참치캔");
@@ -274,8 +274,14 @@ describe("물품 제공", () => {
   it("지원 중이 아닌 고객, 없는 상품은 막는다", async () => {
     const stopped = await customer("마", "중단");
     const p = await product("쌀", 5);
-    const r = await provide(stopped, [{ productId: p, quantity: 1 }]);
-    assert.equal(r.body.error, "CUSTOMER_NOT_SUPPORTED");
+    // 사무직에게는 지원 중이 아닌 고객이 있는지도, 상태도 알리지 않는다.
+    const r = await provide(stopped, [{ productId: 9999, quantity: 1 }]);
+    assert.equal(r.status, 404);
+    assert.equal(r.body.error, "CUSTOMER_NOT_FOUND");
+    assert.doesNotMatch(r.body.message, /중단/);
+    const mgr = await makeUser("boss@example.com", "manager");
+    const m = await as(mgr.ip, mgr.login).post("/api/provisions", { requestId: randomUUID(), customerId: stopped, items: [{ productId: p, quantity: 1 }] });
+    assert.equal(m.body.error, "CUSTOMER_NOT_SUPPORTED");
     const c = await customer("바");
     const gone = await provide(c, [{ productId: 9999, quantity: 1 }]);
     assert.equal(gone.body.error, "PRODUCT_GONE");
@@ -346,6 +352,21 @@ describe("물품 제공", () => {
     assert.equal((await provide(c, [{ productId: p, quantity: 0 }])).status, 400);
     assert.equal((await provide(c, [{ productId: p, quantity: 1.5 }])).status, 400);
     assert.equal((await api().post("/api/provisions", { requestId: "x", customerId: c, items: [{ productId: p, quantity: 1 }] })).status, 400);
+    // NUL 글자는 DB 오류(500) 대신 400
+    assert.equal((await api().get("/api/customers/search").query({ q: "가\u0000" })).status, 400);
+    assert.equal((await api().get("/api/products/search").query({ q: "쌀\u0000" })).status, 400);
+    assert.equal((await api().post("/api/products", { name: "쌀\u0000", price: 1 })).status, 400);
+  });
+
+  it("같은 요청 번호가 다른 고객으로 동시에 오면 하나는 409(500이 아님)", async () => {
+    const a = await customer("차");
+    const b = await customer("카");
+    const p = await product("쌀", 5);
+    const requestId = randomUUID();
+    const send = (customerId: number) => api().post("/api/provisions", { requestId, customerId, items: [{ productId: p, quantity: 1 }] });
+    const rs = await Promise.all([send(a), send(b)]);
+    assert.deepEqual(rs.map((r) => r.status).sort(), [201, 409]);
+    assert.equal(rs.find((r) => r.status === 409)!.body.error, "REQUEST_REUSED");
   });
 });
 
@@ -420,18 +441,67 @@ describe("교환", () => {
     await pool.query("UPDATE products SET price = 9 WHERE id = $1", [rice]);
     await pool.query("DELETE FROM products WHERE id = $1", [milk]);
     const milkItem = prov.items.find((i) => i.productId === milk)!;
-    const r = await api().post(`/api/provisions/${prov.id}/exchange`, {
+    const over = await api().post(`/api/provisions/${prov.id}/exchange`, {
       version: prov.version,
       items: [
         { productId: rice, quantity: 2 },
         { originalItemId: milkItem.id, quantity: 3 },
       ],
     });
+    // 지워진 상품은 원래 수량보다 늘릴 수 없다.
+    assert.equal(over.body.error, "KEPT_OVER");
+    const r = await api().post(`/api/provisions/${prov.id}/exchange`, {
+      version: prov.version,
+      items: [
+        { productId: rice, quantity: 3 },
+        { originalItemId: milkItem.id, quantity: 2 },
+      ],
+    });
     assert.equal(r.status, 200);
-    assert.equal(r.body.provision.total, 14.5);
+    // 쌀은 지금 9점이 아니라 그때 5점으로 계산한다.
+    assert.equal(r.body.provision.total, 18);
     const kept = r.body.provision.items.find((i: { name: string }) => i.name === "두유");
     assert.equal(kept.productId, null);
     assert.equal(kept.price, 1.5);
+  });
+
+  it("50일째까지는 교환된다", async () => {
+    const { rice, prov } = await setup();
+    clock = new Date(clock.getTime() + 50 * 24 * 3600 * 1000);
+    const r = await api().post(`/api/provisions/${prov.id}/exchange`, { version: prov.version, items: [{ productId: rice, quantity: 3 }] });
+    assert.equal(r.status, 200);
+  });
+
+  it("두 자리에서 같은 버전으로 동시에 교환하면 하나만 된다", async () => {
+    const { rice, milk, prov } = await setup();
+    const send = (q: number) =>
+      api().post(`/api/provisions/${prov.id}/exchange`, {
+        version: prov.version,
+        items: [
+          { productId: rice, quantity: 2 },
+          { productId: milk, quantity: q },
+        ],
+      });
+    const rs = await Promise.all([send(3), send(4)]);
+    assert.deepEqual(rs.map((r) => r.status).sort(), [200, 409]);
+    assert.equal(rs.find((r) => r.status === 409)!.body.error, "STALE");
+    assert.equal(await count("SELECT count(*) AS n FROM provision_exchanges"), 1);
+  });
+
+  it("사무직은 지원 중이 아닌 고객의 제공을 보거나 교환할 수 없다(관리직은 된다)", async () => {
+    const { c, rice, prov } = await setup();
+    await pool.query("UPDATE customers SET status = '중단' WHERE id = $1", [c]);
+    const list = await api().get("/api/provisions/exchangeable").query({ customerId: c });
+    assert.equal(list.status, 404);
+    const ex = await api().post(`/api/provisions/${prov.id}/exchange`, { version: prov.version, items: [{ productId: rice, quantity: 3 }] });
+    assert.equal(ex.status, 404);
+    // 고객 기록이 지워진 제공도 사무직은 못 건드린다.
+    await pool.query("UPDATE provisions SET customer_id = NULL WHERE id = $1", [prov.id]);
+    const orphan = await api().post(`/api/provisions/${prov.id}/exchange`, { version: prov.version, items: [{ productId: rice, quantity: 3 }] });
+    assert.equal(orphan.status, 404);
+    const mgr = await makeUser("boss@example.com", "manager");
+    const m = await as(mgr.ip, mgr.login).post(`/api/provisions/${prov.id}/exchange`, { version: prov.version, items: [{ productId: rice, quantity: 3 }] });
+    assert.equal(m.status, 200);
   });
 
   it("분류 한도 초과는 확인을 받는다", async () => {
