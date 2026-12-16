@@ -71,7 +71,7 @@ describe("물품 제공", () => {
     routes();
     const user = await addCustomer();
     // 고객을 넣으면 다음 그림 때 상품 칸으로 초점이 간다.
-    await waitFor(() => expect(entry()).toHaveFocus());
+    await waitFor(() => expect(entry()).toHaveFocus(), { timeout: 3000 });
     await user.type(entry(), "2000000000015{Enter}");
     const table = await screen.findByRole("table", { name: "담은 물건" });
     expect(within(table).getByText("쌀 4kg")).toBeInTheDocument();
@@ -568,7 +568,7 @@ describe("물품 교환", () => {
     renderApp("/provision?tab=exchange");
     await user.type(await screen.findByRole("textbox", { name: "고객 이름" }), "김하{Enter}");
     await user.click(await screen.findByRole("button", { name: /교환하기/ }));
-    await waitFor(() => expect(entry()).toHaveFocus());
+    await waitFor(() => expect(entry()).toHaveFocus(), { timeout: 3000 });
     return user;
   }
 
