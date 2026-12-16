@@ -14,7 +14,8 @@ import { loadPolicies } from "./products.js";
 export const EXCHANGE_DAYS = 50;
 const LIMIT_TENTHS = POINT_LIMIT * 10;
 
-const quantity = z.number().int().min(1).max(999);
+const MAX_QTY = 999;
+const quantity = z.number().int().min(1).max(MAX_QTY);
 const confirmSchema = z
   .object({ categoryLimits: z.boolean().default(false), lifeloveRepeat: z.boolean().default(false) })
   .default({});
@@ -58,10 +59,17 @@ function lineView(l: Line) {
 
 const sumTenths = (lines: readonly Line[]) => lines.reduce((s, l) => s + l.priceTenths * l.quantity, 0);
 
+/** 같은 상품의 수량을 더한다. 줄을 나눠 보내도 한 상품은 999개를 넘을 수 없다. */
+function addQty(m: Map<number, number>, id: number, q: number) {
+  const total = (m.get(id) ?? 0) + q;
+  if (total > MAX_QTY) throw new HttpError(400, "QTY_OVER", `한 상품은 ${MAX_QTY}개까지만 담을 수 있어요.`, { max: MAX_QTY });
+  m.set(id, total);
+}
+
 /** 같은 상품 줄은 하나로 합친다(수량 더하기). */
 function mergeByProduct<T extends { productId: number; quantity: number }>(items: readonly T[]): Map<number, number> {
   const m = new Map<number, number>();
-  for (const it of items) m.set(it.productId, (m.get(it.productId) ?? 0) + it.quantity);
+  for (const it of items) addQty(m, it.productId, it.quantity);
   return m;
 }
 
@@ -326,10 +334,10 @@ export function provisionsRouter(pool: Pool, deps: AccessDeps, now: () => Date):
         if ("originalItemId" in it) {
           const o = byOriginalId.get(it.originalItemId);
           if (!o) throw new HttpError(400, "BAD_ITEM", "이 제공에 없는 품목이에요.");
-          if (o.product_id !== null) prodQty.set(o.product_id, (prodQty.get(o.product_id) ?? 0) + it.quantity);
-          else keep.set(o.id, (keep.get(o.id) ?? 0) + it.quantity);
+          if (o.product_id !== null) addQty(prodQty, o.product_id, it.quantity);
+          else addQty(keep, o.id, it.quantity);
         } else {
-          prodQty.set(it.productId, (prodQty.get(it.productId) ?? 0) + it.quantity);
+          addQty(prodQty, it.productId, it.quantity);
         }
       }
       const newProducts = new Map([...prodQty].filter(([pid]) => !byOriginalProduct.has(pid)));

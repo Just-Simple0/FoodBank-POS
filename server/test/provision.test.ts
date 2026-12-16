@@ -351,6 +351,14 @@ describe("물품 제공", () => {
     assert.equal((await provide(c, [])).status, 400);
     assert.equal((await provide(c, [{ productId: p, quantity: 0 }])).status, 400);
     assert.equal((await provide(c, [{ productId: p, quantity: 1.5 }])).status, 400);
+    // 줄을 나눠도 한 상품은 999개까지(0점 상품을 무한히 담지 못하게).
+    const free = await product("전단지", 0);
+    const split = await provide(c, [
+      { productId: free, quantity: 999 },
+      { productId: free, quantity: 1 },
+    ]);
+    assert.equal(split.status, 400);
+    assert.equal(split.body.error, "QTY_OVER");
     assert.equal((await api().post("/api/provisions", { requestId: "x", customerId: c, items: [{ productId: p, quantity: 1 }] })).status, 400);
     // NUL 글자는 DB 오류(500) 대신 400
     assert.equal((await api().get("/api/customers/search").query({ q: "가\u0000" })).status, 400);
@@ -422,6 +430,15 @@ describe("교환", () => {
     const ex = (items: object[]) => api().post(`/api/provisions/${prov.id}/exchange`, { version: prov.version, items });
     assert.equal((await ex([{ productId: rice, quantity: 2 }])).body.error, "BELOW_ORIGINAL");
     assert.equal((await ex([{ productId: rice, quantity: 7 }])).body.error, "POINTS_OVER");
+    const free = await product("전단지", 0);
+    const split = await ex([
+      { productId: rice, quantity: 2 },
+      { productId: milk, quantity: 2 },
+      { productId: free, quantity: 999 },
+      { productId: free, quantity: 1 },
+    ]);
+    assert.equal(split.status, 400);
+    assert.equal(split.body.error, "QTY_OVER");
     assert.equal(
       (
         await ex([
