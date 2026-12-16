@@ -4,6 +4,8 @@ export class ApiError extends Error {
     readonly status: number,
     readonly code: string,
     message: string,
+    /** 서버가 덧붙인 자세한 내용(예: 확인이 필요한 분류 한도 목록). */
+    readonly details?: Record<string, unknown>,
   ) {
     super(message);
     this.name = "ApiError";
@@ -42,11 +44,12 @@ async function request<T>(method: string, path: string, body?: unknown): Promise
   }
 
   if (!res.ok) {
-    const e = (data ?? {}) as { error?: unknown; message?: unknown };
+    const e = (data ?? {}) as { error?: unknown; message?: unknown; details?: unknown };
     throw new ApiError(
       res.status,
       typeof e.error === "string" ? e.error : `HTTP_${res.status}`,
       typeof e.message === "string" ? e.message : "요청을 처리하지 못했어요. 잠시 뒤 다시 시도하세요.",
+      e.details && typeof e.details === "object" ? (e.details as Record<string, unknown>) : undefined,
     );
   }
   return data as T;

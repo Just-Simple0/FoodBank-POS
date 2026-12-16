@@ -7,16 +7,24 @@
  * http://127.0.0.1:3100/__demo 에서 누구로 접속할지 고른다. 끝내면(Ctrl+C) 임시 DB를 지운다.
  * 배포 빌드(dist)에는 들어가지 않는다.
  */
+import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import express from "express";
 import { createApp } from "../src/app.js";
+import { dayKey, kstDate, periodKey, quarterKey } from "../src/kst.js";
 import type { WhoIs, WhoIsResult } from "../src/tailscale/whois.js";
 import { createTestDb } from "../test/helpers/db.js";
 
 // 실제 서버 PC에서 잘못 켜는 일을 막는다(이 서버는 누구든 관리직으로 들여보낸다).
-if (process.env.NODE_ENV === "production" || process.env.DATABASE_URL) {
-  console.error("데모는 개발 PC에서만 켜세요(NODE_ENV=production이거나 DATABASE_URL이 정해져 있어요).");
+// 서버 PC는 보통 설정 파일(POS_ENV_FILE이나 .env)로 DB를 정하므로 그것도 본다.
+if (
+  process.env.NODE_ENV === "production" ||
+  process.env.DATABASE_URL ||
+  process.env.POS_ENV_FILE ||
+  fs.existsSync(path.resolve(".env"))
+) {
+  console.error("데모는 개발 PC에서만 켜세요(운영 설정이나 .env 파일이 있어요).");
   process.exit(1);
 }
 
@@ -98,6 +106,105 @@ await device(han, "han1");
 await device(han, "han2", { daysAgo: 2 });
 await device(han, "han3", { daysAgo: 9 });
 await q(`INSERT INTO notifications(kind, detail) VALUES ('device_self_revoked', $1)`, [JSON.stringify({ user_id: lee })]);
+
+// 물품 제공 화면용 가짜 상품·고객. 바코드는 매장 내부용 앞자리(200)로 만든 가짜 EAN-13.
+function fakeEan(n: number): string {
+  const body = `200${String(n).padStart(9, "0")}`;
+  let sum = 0;
+  for (let i = 0; i < 12; i++) sum += Number(body[i]) * (i % 2 === 0 ? 1 : 3);
+  return body + String((10 - (sum % 10)) % 10);
+}
+const demoProducts: [string, string, number][] = [
+  ["쌀 4kg", "곡류", 7],
+  ["잡곡 1kg", "곡류", 3],
+  ["봉지라면 5개입", "라면", 2],
+  ["컵라면", "라면", 1],
+  ["두유 1L", "음료", 1.5],
+  ["보리차 2L", "음료", 1],
+  ["참치캔", "통조림", 2],
+  ["햄 통조림", "통조림", 2.5],
+  ["즉석밥", "즉석식품", 1],
+  ["즉석국", "즉석식품", 1],
+  ["식용유 900mL", "양념", 3],
+  ["간장 500mL", "양념", 2],
+  ["휴지 12롤", "생활용품", 4],
+  ["세탁세제", "생활용품", 3.5],
+  ["비스킷", "과자", 0.5],
+  ["초코바", "과자", 0.5],
+];
+const productIds: number[] = [];
+for (const [i, [name, category, price]] of demoProducts.entries()) {
+  const { rows } = await q("INSERT INTO products(name, category, price, barcode) VALUES ($1, $2, $3, $4) RETURNING id", [
+    name,
+    category,
+    price,
+    fakeEan(i + 1),
+  ]);
+  productIds.push(rows[0].id);
+}
+await q(`INSERT INTO category_policies(category, mode, limit_qty, active) VALUES
+  ('라면', 'category', 2, true), ('과자', 'price', 3, true), ('생활용품', 'category', 1, true), ('음료', 'category', 1, false)`);
+
+const demoCustomers: [string, string, string][] = [
+  ["김하늘", "1948-03-12", "01000000001"],
+  ["김하늘", "1961-11-30", "01000000002"],
+  ["이바다", "1955-07-08", "01000000003"],
+  ["박들판", "1972-01-19", "01000000004"],
+  ["최노을", "1944-09-02", "01000000005"],
+  ["정새벽", "1983-05-25", "01000000006"],
+];
+const customerIds: number[] = [];
+for (const [name, birth, phone] of demoCustomers) {
+  const { rows } = await q("INSERT INTO customers(name, birth, gender, status, region1, phone_primary) VALUES ($1, $2, '여', '지원', '가나동', $3) RETURNING id", [
+    name,
+    birth,
+    phone,
+  ]);
+  customerIds.push(rows[0].id);
+}
+await q("INSERT INTO customers(name, birth, status, region1) VALUES ('한구름', '1950-02-02', '중단', '가나동')");
+// 박들판: 이번 달에 이미 받음. 최노을: 이번 분기에 생명사랑을 받음(지난달, 교환 가능).
+async function pastProvision(customerIdx: number, daysAgo: number, lifelove: boolean, lines: [number, number][]) {
+  const at = new Date(Date.now() - daysAgo * 24 * 3600 * 1000);
+  const kd = kstDate(at);
+  const cid = customerIds[customerIdx]!;
+  const [name, birth] = demoCustomers[customerIdx]!;
+  const total = lines.reduce((s, [pi, qty]) => s + demoProducts[pi]![2] * qty, 0);
+  const { rows } = await q(
+    `INSERT INTO provisions(customer_id, customer_name, customer_birth, total, provided_at, handled_by, lifelove, quarter_key)
+     VALUES ($1, $2, $3, $4, $5, 'lee.staff@example.com', $6, $7) RETURNING id`,
+    [cid, name, birth, total, at, lifelove, quarterKey(kd)],
+  );
+  for (const [pi, qty] of lines) {
+    const [pname, cat, price] = demoProducts[pi]!;
+    await q("INSERT INTO provision_items(provision_id, product_id, name, category, price, quantity) VALUES ($1, $2, $3, $4, $5, $6)", [
+      rows[0].id,
+      productIds[pi],
+      pname,
+      cat,
+      price,
+      qty,
+    ]);
+  }
+  await q("INSERT INTO visits(customer_id, visit_date, period_key, created_at, source) VALUES ($1, $2, $3, $4, 'app')", [
+    cid,
+    dayKey(kd),
+    periodKey(kd),
+    at,
+  ]);
+}
+await pastProvision(3, 0, false, [
+  [0, 1],
+  [4, 2],
+]);
+const today = kstDate(new Date());
+const lastMonthSameQuarter = today.month % 3 !== 1;
+// 분기의 첫 달이면 지난달이 다른 분기라 오늘 받은 것으로 둔다(그때는 월 제한도 함께 보인다).
+await pastProvision(4, lastMonthSameQuarter ? today.day : 0, true, [
+  [0, 1],
+  [6, 2],
+  [14, 3],
+]);
 
 const outer = express();
 outer.disable("x-powered-by");

@@ -12,6 +12,7 @@
   --color-paper: #ffffff; /* 표·카드 면 */
   --color-husk: #e9ede6; /* 머리줄, 눌린 면 */
   --color-line: #d9dfd5; /* 선 */
+  --color-track: #c9d2c3; /* 점수 막대의 빈 칸 */
   --color-ink: #1b231e; /* 본문 */
   --color-ink-soft: #4f5b53; /* 보조 글 */
   --color-ink-faint: #6b766e; /* 흐린 글(4.5:1 이상) */

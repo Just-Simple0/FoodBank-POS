@@ -1,6 +1,7 @@
 import { createBrowserRouter } from "react-router";
 import { MePage } from "../pages/MePage";
 import { NotFound } from "../pages/NotFound";
+import { ProvisionPage } from "../features/provision/ProvisionPage";
 import { Placeholder } from "../pages/Placeholder";
 import { AppShell } from "./AppShell";
 import { Gate } from "./Gate";
@@ -18,7 +19,7 @@ export const routes = [
     errorElement: <RouteError />,
     children: [
       { index: true, element: <Placeholder title="대시보드" /> },
-      { path: "provision", element: <Placeholder title="물품 제공" /> },
+      { path: "provision", element: <ProvisionPage /> },
       { path: "customers", element: <Placeholder title="고객" /> },
       { path: "products", element: <Placeholder title="상품" /> },
       { path: "statistics", element: <Placeholder title="통계" /> },

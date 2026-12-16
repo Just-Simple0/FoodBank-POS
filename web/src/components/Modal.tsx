@@ -11,10 +11,14 @@ export interface ModalProps {
   /** 아래쪽 버튼 줄. */
   footer?: ReactNode;
   className?: string;
+  /** 닫힌 뒤 초점을 둘 곳. 없으면 연 버튼으로 돌아간다(닫히는 움직임이 끝난 뒤라 여기서 정해야 한다). */
+  restoreFocus?: () => void;
+  /** 열릴 때 처음 초점을 둘 곳. 없으면 창 안 첫 칸. */
+  initialFocus?: () => HTMLElement | null;
 }
 
 /** 일반 모달. Esc·바깥 누르기로 닫히고, 닫히면 연 버튼으로 초점이 돌아간다. */
-export function Modal({ open, onOpenChange, title, description, children, footer, className }: ModalProps) {
+export function Modal({ open, onOpenChange, title, description, children, footer, className, restoreFocus, initialFocus }: ModalProps) {
   return (
     <Dialog.Root open={open} onOpenChange={onOpenChange}>
       <Dialog.Portal>
@@ -26,6 +30,19 @@ export function Modal({ open, onOpenChange, title, description, children, footer
             className,
           )}
           {...(description ? {} : { "aria-describedby": undefined })}
+          onOpenAutoFocus={(e) => {
+            const el = initialFocus?.();
+            if (el) {
+              e.preventDefault();
+              el.focus();
+            }
+          }}
+          onCloseAutoFocus={(e) => {
+            if (restoreFocus) {
+              e.preventDefault();
+              restoreFocus();
+            }
+          }}
         >
           <Dialog.Title className="text-lg font-bold">{title}</Dialog.Title>
           {description && <Dialog.Description className="mt-2 text-ink-soft">{description}</Dialog.Description>}
