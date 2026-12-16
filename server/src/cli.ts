@@ -9,6 +9,10 @@ import { createPool, withTx } from "./db.js";
 import { normalizeLogin } from "./identity.js";
 import { migrate, pendingMigrations } from "./migrate.js";
 import { cliWhoIs, WhoIsUnavailableError } from "./tailscale/whois.js";
+import { fileURLToPath } from "node:url";
+
+/** server/dist(또는 src)에서 본 web/dist. */
+const defaultWebDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..", "web", "dist");
 
 const HELP = `pos <명령>
 
@@ -98,6 +102,7 @@ async function main(argv: string[]): Promise<number> {
         identityMode: config.identityMode,
         maxDevicesPerUser: config.maxDevicesPerUser,
         publicHosts: config.publicHosts,
+        webDir: config.webDir ?? defaultWebDir,
       });
       // 포트가 이미 쓰이는 등 시작에 실패하면 성공 메시지 없이 오류로 끝낸다(서비스 관리자가 알아채도록).
       const server = await new Promise<ReturnType<typeof app.listen>>((resolve, reject) => {

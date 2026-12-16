@@ -3,16 +3,18 @@
   "private": true,
   "description": "푸드마켓용 로컬 POS (Windows 서버 PC + Tailscale)",
   "workspaces": [
-    "server"
+    "server",
+    "web"
   ],
   "scripts": {
-    "build": "npm run build -w server",
-    "test": "npm test -w server",
-    "typecheck": "npm run typecheck -w server",
+    "build": "npm run build -w web && npm run build -w server",
+    "test": "npm test -w server && npm test -w web",
+    "typecheck": "npm run typecheck -w server && npm run typecheck -w web",
     "pos": "npm run pos -w server --",
-    "test:unit": "npm run test:unit -w server"
+    "test:unit": "npm run test:unit -w server && npm test -w web",
+    "dev:web": "npm run dev -w web"
   },
   "engines": {
-    "node": ">=20.12"
+    "node": ">=22.22"
   }
 }

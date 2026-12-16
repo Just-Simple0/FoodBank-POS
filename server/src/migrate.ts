@@ -15,11 +15,18 @@ export interface MigrationFile {
 }
 
 export function listMigrations(dir = defaultMigrationsDir): MigrationFile[] {
-  return fs
+  const list = fs
     .readdirSync(dir)
     .filter((f) => /^\d{3}_[a-z0-9_]+\.sql$/.test(f))
     .sort()
     .map((f) => ({ version: f.slice(0, 3), file: path.join(dir, f) }));
+  // 같은 번호가 둘이면 하나만 적용되고 다른 하나는 조용히 건너뛰게 되므로 시작부터 막는다.
+  const seen = new Set<string>();
+  for (const m of list) {
+    if (seen.has(m.version)) throw new Error(`마이그레이션 번호 ${m.version}이 두 파일에 있어요. 번호를 하나씩만 쓰세요.`);
+    seen.add(m.version);
+  }
+  return list;
 }
 
 async function ensureTable(pool: Queryable): Promise<void> {

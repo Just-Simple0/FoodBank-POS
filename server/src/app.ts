@@ -1,3 +1,5 @@
+import fs from "node:fs";
+import path from "node:path";
 import express, { type ErrorRequestHandler, type Request } from "express";
 import { ZodError } from "zod";
 import { resolveAccess, type AccessState } from "./access.js";
@@ -16,6 +18,8 @@ export interface AppOptions {
   whois: WhoIs;
   identityMode: IdentityMode;
   maxDevicesPerUser: number;
+  /** 화면 빌드 결과(web/dist) 폴더. 있으면 같은 주소에서 화면을 내보낸다. */
+  webDir?: string;
   /** Host 검사에서 추가로 허용할 이름(PUBLIC_HOST). */
   publicHosts?: readonly string[];
   /** 테스트용. 기본은 소켓의 상대 주소. */
@@ -34,6 +38,9 @@ export function createApp(opts: AppOptions) {
       "Referrer-Policy": "no-referrer",
       "X-Frame-Options": "DENY",
       "Cache-Control": "no-store",
+      // 화면은 이 서버의 파일만 쓴다(외부 CDN·인라인 스크립트 없음). 인라인 style은 UI 라이브러리가 위치 계산에 쓴다.
+      "Content-Security-Policy":
+        "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'; connect-src 'self'; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'",
     });
     next();
   });
@@ -50,7 +57,8 @@ export function createApp(opts: AppOptions) {
   // 다른 사이트가 브라우저를 시켜 보내는 요청(CSRF) 막기. 신원이 쿠키가 아니라 기기에서 오므로 SameSite가 통하지 않는다.
   // - 읽기 외의 요청은 JSON 본문만 받는다(폼 전송은 JSON을 보낼 수 없고, JSON fetch는 CORS 사전 요청에서 막힌다).
   // - 브라우저가 출처를 알려 주면 같은 출처만 받는다.
-  app.use((req, _res, next) => {
+  // 화면 파일(GET)은 다른 사이트의 링크로 열어도 되므로 API에만 건다.
+  app.use("/api", (req, _res, next) => {
     const site = req.get("sec-fetch-site");
     if (site && site !== "same-origin" && site !== "none") {
       next(new HttpError(403, "CROSS_SITE", "다른 사이트에서 보낸 요청은 받지 않아요."));
@@ -84,6 +92,32 @@ export function createApp(opts: AppOptions) {
   app.use("/api/admin", adminRouter(opts.pool, deps));
 
   app.use("/api", (_req, _res, next) => next(new HttpError(404, "NOT_FOUND", "없는 주소예요.")));
+
+  // 화면. 신원 확인은 화면이 부르는 /api에서 하므로 파일 자체는 그대로 내보낸다(고객 정보가 들어 있지 않음).
+  const webDir = opts.webDir;
+  if (webDir && fs.existsSync(path.join(webDir, "index.html"))) {
+    const indexHtml = path.join(webDir, "index.html");
+    // 이름에 해시가 붙은 빌드 파일만 오래 캐시한다. index.html은 매번 새로 받아 새 버전이 바로 보이게.
+    app.use(
+      "/assets",
+      express.static(path.join(webDir, "assets"), {
+        index: false,
+        setHeaders: (res) => res.set("Cache-Control", "public, max-age=31536000, immutable"),
+      }),
+      (_req, res) => {
+        res.status(404).type("text/plain").send("Not found");
+      },
+    );
+    app.use(express.static(webDir, { index: false }));
+    // 주소창에 화면 경로를 직접 넣어도 앱이 열리게(React Router가 경로를 처리).
+    app.get(/^\/(?!api(?:\/|$)).*/, (req, res, next) => {
+      if (!req.accepts("html")) {
+        next();
+        return;
+      }
+      res.sendFile(indexHtml);
+    });
+  }
 
   const onError: ErrorRequestHandler = (err, _req, res, _next) => {
     if (err instanceof HttpError) {

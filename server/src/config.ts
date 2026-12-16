@@ -14,6 +14,8 @@ export interface Config {
   maxDevicesPerUser: number;
   /** Host 검사에서 추가로 허용할 이름. 예: 서버 PC의 MagicDNS 전체 이름. */
   publicHosts: string[];
+  /** 화면 빌드 폴더. 비우면 설치 폴더의 web/dist. */
+  webDir?: string;
 }
 
 export class ConfigError extends Error {}
@@ -73,6 +75,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     identityMode,
     tailscaleBin: (env.TAILSCALE_BIN ?? "tailscale").trim() || "tailscale",
     maxDevicesPerUser,
+    webDir: env.WEB_DIR?.trim() || undefined,
     publicHosts: (env.PUBLIC_HOST ?? "")
       .split(",")
       .map((h) => h.trim())
