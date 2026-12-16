@@ -7,6 +7,19 @@ import { HttpError } from "../errors.js";
 import { requireAccess, type AccessDeps } from "../gate.js";
 import { dayKey, kstDate, periodKey, quarterKey } from "../kst.js";
 import { categoryViolations, fromTenths, POINT_LIMIT, toTenths, type Violation } from "../points.js";
+import { requestApproval, type ProvisionSummary } from "../customer-store.js";
+import {
+  applyDelete,
+  applyEdit,
+  applyLifeloveCancel,
+  checkNewCustomer,
+  checkVisible,
+  loadTarget,
+  planChanges,
+  provisionStale,
+  type ProvisionTarget,
+} from "../provision-store.js";
+import { text } from "../text.js";
 import { lifeloveInQuarter, monthVisit } from "./customers.js";
 import { loadPolicies } from "./products.js";
 
@@ -58,6 +71,13 @@ const exchangeBody = z.object({
 });
 
 const idParam = z.object({ id: z.coerce.number().int().positive() });
+
+const editBody = z.object({
+  version: z.number().int().min(0),
+  customerId: z.number().int().positive().optional(),
+  handledBy: text().pipe(z.string().trim().max(100)).optional(),
+});
+const versionBody = z.object({ version: z.number().int().min(0) });
 
 interface Line {
   productId: number | null;
@@ -433,6 +453,93 @@ export function provisionsRouter(pool: Pool, deps: AccessDeps, now: () => Date):
       return provisionView(upd.rows[0]!, items.get(id) ?? [], exch.rows[0]!.n);
     });
     res.json({ provision: out });
+  });
+
+  // ── 통계 화면의 고치기·지우기(6단계). 관리직은 바로, 사무직은 승인 요청(예전 앱과 같음). ──
+
+  /** 승인 화면에 보일 요약(이름·제공일시). 감사 기록에는 남기지 않는다. */
+  const summaryOf = (t: ProvisionTarget, newName?: string): ProvisionSummary => ({
+    customerName: t.customer_name,
+    providedAt: t.provided_at.toISOString(),
+    ...(newName !== undefined ? { newCustomerName: newName } : {}),
+  });
+
+  // 고객·처리자 고치기. 처리자는 비우면 그대로.
+  r.patch("/:id", async (req, res) => {
+    const { id } = idParam.parse(req.params);
+    const body = editBody.parse(req.body);
+    const me = req.access!;
+    const manager = isManager(me);
+    const out = await withTx(pool, async (c) => {
+      // 사무직은 요청만 남기므로 잠그지 않는다(실제 반영은 승인할 때 다시 확인).
+      const { target, customers } = await loadTarget(c, id, { newCustomerId: body.customerId, lock: manager });
+      checkVisible(manager, target, customers);
+      if (target.version !== body.version) throw provisionStale();
+      const changes = planChanges(target, body);
+      const next = changes.customerId ? checkNewCustomer(manager, changes.customerId.to, customers) : undefined;
+      if (!manager) {
+        const approvalId = await requestApproval(
+          c,
+          { type: "provision_update", targetId: id, payload: { version: target.version, summary: summaryOf(target, next?.name) }, changes },
+          me.user.tailscale_login,
+        );
+        return { status: 202, body: { approval: { id: approvalId } } };
+      }
+      const result = await applyEdit(c, target, customers, changes, me.user.tailscale_login, now());
+      await audit(c, "provision_update", me.user.tailscale_login, result);
+      return { status: 200, body: { provision: { id, version: result.version } } };
+    });
+    res.status(out.status).json(out.body);
+  });
+
+  r.post("/:id/delete", async (req, res) => {
+    const { id } = idParam.parse(req.params);
+    const { version } = versionBody.parse(req.body);
+    const me = req.access!;
+    const manager = isManager(me);
+    const out = await withTx(pool, async (c) => {
+      const { target, customers } = await loadTarget(c, id, { lock: manager });
+      checkVisible(manager, target, customers);
+      if (target.version !== version) throw provisionStale();
+      if (!manager) {
+        const approvalId = await requestApproval(
+          c,
+          { type: "provision_delete", targetId: id, payload: { version, summary: summaryOf(target) } },
+          me.user.tailscale_login,
+        );
+        return { status: 202, body: { approval: { id: approvalId } } };
+      }
+      const result = await applyDelete(c, target);
+      await audit(c, "provision_delete", me.user.tailscale_login, result);
+      return { status: 200, body: { deleted: { id } } };
+    });
+    res.status(out.status).json(out.body);
+  });
+
+  // 생명사랑 표시 떼기(예전 앱의 '생명사랑 내역 삭제'). 제공 기록은 남는다.
+  r.post("/:id/lifelove-cancel", async (req, res) => {
+    const { id } = idParam.parse(req.params);
+    const { version } = versionBody.parse(req.body);
+    const me = req.access!;
+    const manager = isManager(me);
+    const out = await withTx(pool, async (c) => {
+      const { target, customers } = await loadTarget(c, id, { lock: manager });
+      checkVisible(manager, target, customers);
+      if (target.version !== version) throw provisionStale();
+      if (!target.lifelove) throw new HttpError(409, "NOT_LIFELOVE", "생명사랑으로 제공한 기록이 아니에요.");
+      if (!manager) {
+        const approvalId = await requestApproval(
+          c,
+          { type: "lifelove_delete", targetId: id, payload: { version, summary: summaryOf(target) } },
+          me.user.tailscale_login,
+        );
+        return { status: 202, body: { approval: { id: approvalId } } };
+      }
+      const result = await applyLifeloveCancel(c, target, me.user.tailscale_login, now());
+      await audit(c, "lifelove_cancel", me.user.tailscale_login, { ...result, customerId: target.customer_id });
+      return { status: 200, body: { provision: { id, version: result.version } } };
+    });
+    res.status(out.status).json(out.body);
   });
 
   return r;

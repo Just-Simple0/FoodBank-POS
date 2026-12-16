@@ -1,0 +1,444 @@
+import assert from "node:assert/strict";
+import { after, before, beforeEach, describe, it } from "node:test";
+import request from "supertest";
+import { createApp } from "../src/app.js";
+import type { Pool } from "../src/db.js";
+import { businessDays, HolidayCalendar, nagerHolidays } from "../src/holidays.js";
+import { dayKey, kstDate, periodKey, quarterKey } from "../src/kst.js";
+import { createTestDb } from "./helpers/db.js";
+import { FakeTailnet } from "./helpers/fake.js";
+
+// 고객·계정은 모두 가짜다(지어낸 이름, example.com, 100.64.0.0/10).
+let db: Awaited<ReturnType<typeof createTestDb>>;
+let pool: Pool;
+let net: FakeTailnet;
+let app: ReturnType<typeof createApp>;
+let clock: Date;
+let holidays: Record<number, string[] | null>;
+let staff: { ip: string; login: string };
+let manager: { ip: string; login: string };
+
+before(async () => {
+  db = await createTestDb();
+  pool = db.pool;
+});
+after(async () => {
+  await db.drop();
+});
+
+beforeEach(async () => {
+  await pool.query(
+    `TRUNCATE notifications, audit_logs, approvals, devices, login_events, users, provision_exchanges, provision_items, provisions, visits,
+              customers, products, category_policies RESTART IDENTITY CASCADE`,
+  );
+  net = new FakeTailnet();
+  // 2026-12-16(수) 10:00 KST
+  clock = new Date("2026-12-16T01:00:00Z");
+  holidays = { 2026: ["2026-12-15"] };
+  app = createApp({
+    pool,
+    whois: net,
+    identityMode: "serve",
+    maxDevicesPerUser: 3,
+    logError: () => undefined,
+    now: () => clock,
+    holidays: async (y) => (y in holidays ? holidays[y]! : []),
+  });
+  staff = await makeUser("staff@example.com", "staff");
+  manager = await makeUser("manager@example.com", "manager");
+});
+
+function as(u: { ip: string; login: string }) {
+  const agent = request(app);
+  const wrap = (r: request.Test) => r.set("X-Forwarded-For", u.ip).set("Tailscale-User-Login", u.login);
+  return {
+    get: (p: string, q: object = {}) => wrap(agent.get(p)).query(q),
+    post: (p: string, body?: object) => wrap(agent.post(p)).send(body ?? {}),
+    patch: (p: string, body?: object) => wrap(agent.patch(p)).send(body ?? {}),
+  };
+}
+
+async function makeUser(login: string, role: "staff" | "manager") {
+  await pool.query("INSERT INTO users(tailscale_login, display_name, role, status, approved_at) VALUES ($1, 'Test', $2, 'active', now())", [login, role]);
+  const ip = net.addDevice(login);
+  const me = await as({ ip, login }).get("/api/me");
+  assert.equal(me.body.state, "ok");
+  return { ip, login };
+}
+
+async function customer(name: string, opts: { status?: string; birth?: string | null; gender?: string; userType?: string; category?: string } = {}) {
+  const { rows } = await pool.query<{ id: number }>(
+    "INSERT INTO customers(name, status, birth, gender, user_type, category) VALUES ($1, $2, $3, $4, $5, $6) RETURNING id",
+    [name, opts.status ?? "지원", opts.birth === undefined ? "1950-01-02" : opts.birth, opts.gender ?? null, opts.userType ?? "", opts.category ?? ""],
+  );
+  return rows[0]!.id;
+}
+
+/** 제공 기록을 바로 넣는다(등록 규칙은 provision.test.ts에서 본다). 방문 기록도 함께. */
+async function prov(
+  customerId: number,
+  at: string,
+  items: [string, number, number][] = [["쌀", 1, 1]],
+  opts: { lifelove?: boolean; handledBy?: string; visit?: boolean } = {},
+) {
+  const c = (await pool.query<{ name: string; birth: string | null }>("SELECT name, birth FROM customers WHERE id = $1", [customerId])).rows[0]!;
+  const d = new Date(at);
+  const kd = kstDate(d);
+  const total = items.reduce((s, [, p, q]) => s + p * q, 0);
+  const { rows } = await pool.query<{ id: number }>(
+    `INSERT INTO provisions(customer_id, customer_name, customer_birth, total, provided_at, handled_by, lifelove, quarter_key)
+     VALUES ($1, $2, $3, $4, $5, $6, $7, $8) RETURNING id`,
+    [customerId, c.name, c.birth, total, d, opts.handledBy ?? "staff@example.com", opts.lifelove ?? false, quarterKey(kd)],
+  );
+  const id = rows[0]!.id;
+  for (const [name, price, quantity] of items) {
+    await pool.query("INSERT INTO provision_items(provision_id, name, category, price, quantity) VALUES ($1, $2, '', $3, $4)", [id, name, price, quantity]);
+  }
+  if (opts.visit !== false) {
+    await pool.query(
+      `INSERT INTO visits(customer_id, visit_date, period_key, created_at, source) VALUES ($1, $2, $3, $4, 'app')
+       ON CONFLICT (customer_id, visit_date) WHERE customer_id IS NOT NULL DO NOTHING`,
+      [customerId, dayKey(kd), periodKey(kd), d],
+    );
+  }
+  return id;
+}
+
+const version = async (id: number) => (await pool.query<{ version: number }>("SELECT version FROM provisions WHERE id = $1", [id])).rows[0]!.version;
+const visitDays = async (customerId: number) =>
+  (await pool.query<{ d: string }>("SELECT visit_date::text AS d FROM visits WHERE customer_id = $1 ORDER BY 1", [customerId])).rows.map((r) => r.d);
+
+describe("영업일", () => {
+  it("주말·근로자의 날·공휴일을 건너뛴다", async () => {
+    const cal = new HolidayCalendar(async () => ["2026-12-25"], () => clock);
+    assert.deepEqual(await businessDays(cal, "2026-12-16"), { refDay: "2026-12-16", prevDay: "2026-12-15", fallback: false });
+    // 토요일 → 금요일, 그 앞은 목요일
+    assert.deepEqual(await businessDays(cal, "2026-12-19"), { refDay: "2026-12-18", prevDay: "2026-12-17", fallback: false });
+    // 월요일의 앞 영업일은 지난 금요일
+    assert.equal((await businessDays(cal, "2026-12-21")).prevDay, "2026-12-18");
+    // 성탄절(금) → 목요일
+    assert.equal((await businessDays(cal, "2026-12-25")).refDay, "2026-12-24");
+    // 5월 1일은 받은 목록에 없어도 쉰다
+    assert.equal((await businessDays(cal, "2026-05-01")).refDay, "2026-04-30");
+  });
+
+  it("공휴일을 받지 못하면 전에 받은 것을, 그것도 없으면 근로자의 날만 빼고 알린다", async () => {
+    let list: string[] | null = null;
+    let calls = 0;
+    let t = new Date("2026-01-01T00:00:00Z");
+    const cal = new HolidayCalendar(async () => (calls++, list), () => t);
+    assert.deepEqual(await businessDays(cal, "2026-03-02"), { refDay: "2026-03-02", prevDay: "2026-02-27", fallback: true });
+    list = ["2026-03-02"];
+    assert.equal((await businessDays(cal, "2026-03-02")).refDay, "2026-02-27");
+    const before = calls;
+    await cal.year(2026);
+    assert.equal(calls, before, "30일 안에는 다시 받지 않는다");
+    t = new Date("2026-02-15T00:00:00Z");
+    list = null;
+    const y = await cal.year(2026);
+    assert.equal(y.origin, "cache");
+    assert.ok(y.days.has("2026-03-02"), "받지 못하면 전에 받은 목록을 쓴다");
+  });
+
+  it("공개 API 응답에서 그해 날짜만 받고, 오류면 null", async () => {
+    const ok = nagerHolidays((async (url: string) => {
+      assert.equal(url, "https://date.nager.at/api/v3/PublicHolidays/2026/KR");
+      return new Response(JSON.stringify([{ date: "2026-01-01" }, { date: "2025-12-31" }, { date: "bad" }, {}]), { status: 200 });
+    }) as typeof fetch);
+    assert.deepEqual(await ok(2026), ["2026-01-01"]);
+    assert.equal(await nagerHolidays((async () => new Response("x", { status: 500 })) as typeof fetch)(2026), null);
+    assert.equal(await nagerHolidays((async () => { throw new Error("offline"); }) as typeof fetch)(2026), null);
+  });
+});
+
+describe("통계 숫자", () => {
+  it("기준일·앞 영업일의 방문 인원과 제공 수량, 그 달 방문 인원과 지원 고객 수", async () => {
+    const a = await customer("가나다");
+    const b = await customer("라마바");
+    await customer("사아자", { status: "중단" });
+    // 기준일 12-16: 두 명, 수량 3+2(한 명은 같은 날 두 번)
+    await prov(a, "2026-12-16T00:30:00Z", [["쌀", 1, 3]]);
+    await prov(a, "2026-12-16T02:00:00Z", [["라면", 1, 1]]);
+    await prov(b, "2026-12-15T23:30:00Z", [["김", 1, 1]]); // KST 12-16 08:30
+    // 12-15는 공휴일이라 앞 영업일은 12-14
+    await prov(b, "2026-12-14T03:00:00Z", [["쌀", 1, 4]]);
+    // 지난달
+    await prov(a, "2026-11-30T03:00:00Z");
+    const r = await as(staff).get("/api/stats/overview");
+    assert.equal(r.status, 200);
+    assert.deepEqual(r.body, {
+      refDay: "2026-12-16",
+      prevDay: "2026-12-14",
+      holidaysUnknown: false,
+      daily: { visitors: 2, prevVisitors: 1, items: 5, prevItems: 4 },
+      month: { month: "2026-12", visitors: 3 },
+      supportCustomers: 2,
+    });
+  });
+
+  it("월별 일일 방문은 그 달 모든 날짜와 합계", async () => {
+    const a = await customer("가나다");
+    const b = await customer("라마바");
+    await prov(a, "2026-11-03T01:00:00Z");
+    await prov(b, "2026-11-03T02:00:00Z");
+    await prov(b, "2026-11-30T14:59:00Z"); // KST 11-30 23:59
+    await prov(a, "2026-11-30T15:00:00Z"); // KST 12-01
+    const r = await as(staff).get("/api/stats/month", { month: "2026-11" });
+    assert.equal(r.body.days.length, 30);
+    assert.deepEqual(r.body.days[2], { day: "2026-11-03", visitors: 2 });
+    assert.deepEqual(r.body.days[29], { day: "2026-11-30", visitors: 1 });
+    assert.equal(r.body.total, 3);
+    assert.equal((await as(staff).get("/api/stats/month", { month: "2026-13" })).status, 400);
+  });
+});
+
+describe("제공 내역", () => {
+  it("KST 기간으로 고르고, 사무직은 지원 중인 고객 것만 본다", async () => {
+    const a = await customer("가나다");
+    const s = await customer("사아자", { status: "중단" });
+    await prov(a, "2026-12-14T15:00:00Z", [["쌀", 1.5, 2], ["김", 0.5, 1]]); // KST 12-15 00:00
+    await prov(s, "2026-12-15T03:00:00Z");
+    await prov(a, "2026-12-15T15:00:00Z"); // KST 12-16 00:00, 기간 밖
+    const q = { from: "2026-12-15", to: "2026-12-15" };
+    const st = await as(staff).get("/api/stats/provisions", q);
+    assert.equal(st.status, 200);
+    assert.equal(st.body.total, 1);
+    assert.equal(st.body.provisions[0].customerName, "가나다");
+    assert.deepEqual(st.body.provisions[0].items, [
+      { name: "쌀", category: "", price: 1.5, quantity: 2 },
+      { name: "김", category: "", price: 0.5, quantity: 1 },
+    ]);
+    assert.equal(st.body.provisions[0].total, 3.5);
+    const mg = await as(manager).get("/api/stats/provisions", q);
+    assert.equal(mg.body.total, 2);
+    assert.equal((await as(staff).get("/api/stats/provisions", { from: "2026-12-16", to: "2026-12-15" })).status, 400);
+    assert.equal((await as(staff).get("/api/stats/provisions", { from: "2026-02-30", to: "2026-03-01" })).status, 400);
+  });
+
+  it("통합 검색, 칸별 검색(정확히 일치), 품목 이름 검색, 정렬, 쪽 나누기", async () => {
+    const a = await customer("김 가나", { birth: "1950-03-04" });
+    const b = await customer("이다라", { birth: "1960-05-06" });
+    await prov(a, "2026-12-10T01:00:00Z", [["햇반", 1, 1]], { handledBy: "kim@example.com" });
+    await prov(b, "2026-12-11T01:00:00Z", [["라면 큰컵", 1, 1]], { handledBy: "lee@example.com" });
+    await prov(b, "2026-12-12T01:00:00Z", [["쌀", 1, 1]], { handledBy: "kim@example.com" });
+    const base = { from: "2026-12-01", to: "2026-12-31" };
+    const names = (r: request.Response) => r.body.provisions.map((p: { customerName: string }) => p.customerName);
+    // 통합 검색은 공백·하이픈 무시
+    assert.deepEqual(names(await as(staff).get("/api/stats/provisions", { ...base, q: "김가" })), ["김 가나"]);
+    // 품목 이름(예전 앱에서는 맞지 않던 칸)
+    assert.deepEqual(names(await as(staff).get("/api/stats/provisions", { ...base, field: "items", fq: "라면큰" })), ["이다라"]);
+    assert.deepEqual(names(await as(staff).get("/api/stats/provisions", { ...base, field: "items", fq: "라면", exact: "1" })), []);
+    assert.deepEqual(names(await as(staff).get("/api/stats/provisions", { ...base, field: "items", fq: "라면 큰컵", exact: "1" })), ["이다라"]);
+    // 생년월일은 하이픈·점 어느 쪽으로도
+    assert.deepEqual(names(await as(staff).get("/api/stats/provisions", { ...base, field: "birth", fq: "1960-05-06", exact: "1" })), ["이다라", "이다라"]);
+    assert.deepEqual(names(await as(staff).get("/api/stats/provisions", { ...base, q: "1950.03" })), ["김 가나"]);
+    // 처리자 정렬(같으면 날짜순), 내림차순
+    const h = await as(staff).get("/api/stats/provisions", { ...base, sort: "handler", dir: "desc" });
+    assert.deepEqual(names(h), ["이다라", "김 가나", "이다라"]);
+    // 쪽 나누기: 끝보다 뒤 쪽이어도 전체 건수는 알려 준다
+    const p2 = await as(staff).get("/api/stats/provisions", { ...base, pageSize: 10, page: 2 });
+    assert.deepEqual(p2.body.provisions, []);
+    assert.equal(p2.body.total, 3);
+    assert.equal((await as(staff).get("/api/stats/provisions", { ...base, pageSize: 30 })).status, 400);
+  });
+
+  it("내려받기는 쪽을 나누지 않고 같은 조건·정렬로", async () => {
+    const a = await customer("가나다");
+    for (let i = 0; i < 25; i++) await prov(a, `2026-12-${String(i + 1).padStart(2, "0")}T01:00:00Z`, [["쌀", 1, 1]], { visit: false });
+    const r = await as(staff).get("/api/stats/provisions/export", { from: "2026-12-01", to: "2026-12-31", dir: "desc", q: "가나" });
+    assert.equal(r.body.provisions.length, 25);
+    assert.equal(r.body.provisions[0].providedAt, "2026-12-25T01:00:00.000Z");
+  });
+});
+
+describe("방문 일자", () => {
+  it("회계연도의 고객별 방문 일자, 지워진 고객은 이름 없이(관리직만)", async () => {
+    const a = await customer("가나다");
+    const s = await customer("사아자", { status: "중단" });
+    const gone = await customer("지울고객");
+    await prov(a, "2026-03-03T01:00:00Z");
+    await prov(a, "2026-12-01T01:00:00Z");
+    await prov(a, "2026-02-27T01:00:00Z"); // 25-26 회계연도
+    await prov(s, "2026-04-01T01:00:00Z");
+    await prov(gone, "2026-05-01T01:00:00Z");
+    await pool.query("DELETE FROM customers WHERE id = $1", [gone]);
+    const st = await as(staff).get("/api/stats/visits", { fy: "26-27" });
+    assert.equal(st.status, 200);
+    assert.deepEqual(st.body.visits, [{ key: `c${a}`, customerId: a, name: "가나다", birth: "1950-01-02", dates: ["2026-03-03", "2026-12-01"] }]);
+    const mg = await as(manager).get("/api/stats/visits", { fy: "26-27" });
+    assert.equal(mg.body.total, 3);
+    assert.equal(mg.body.visits.at(-1).name, null, "지워진 고객은 맨 뒤");
+    // 방문일 검색
+    const d = await as(manager).get("/api/stats/visits", { fy: "26-27", field: "dates", fq: "2026.12.01", exact: "1" });
+    assert.deepEqual(d.body.visits.map((v: { customerId: number }) => v.customerId), [a]);
+  });
+});
+
+describe("생명사랑", () => {
+  it("분기의 생명사랑 제공. 이용자구분·분류는 관리직만", async () => {
+    const a = await customer("가나다", { gender: "여", userType: "기초", category: "독거" });
+    const b = await customer("라마바");
+    const p1 = await prov(a, "2026-10-05T01:00:00Z", [["쌀", 1, 1]], { lifelove: true });
+    await prov(b, "2026-11-05T01:00:00Z", [["쌀", 1, 1]], { lifelove: false });
+    await prov(b, "2026-09-30T01:00:00Z", [["쌀", 1, 1]], { lifelove: true }); // 3분기
+    const st = await as(staff).get("/api/stats/lifelove", { quarter: "2026-Q4" });
+    assert.deepEqual(st.body.lifelove, [{ id: p1, customerId: a, providedAt: "2026-10-05T01:00:00.000Z", name: "가나다", birth: "1950-01-02", gender: "여", version: 0 }]);
+    const mg = await as(manager).get("/api/stats/lifelove", { quarter: "2026-Q4" });
+    assert.equal(mg.body.lifelove[0].userType, "기초");
+    assert.equal(mg.body.lifelove[0].category, "독거");
+    // 사무직은 숨긴 칸으로 찾을 수 없다
+    assert.equal((await as(staff).get("/api/stats/lifelove", { quarter: "2026-Q4", field: "category", fq: "독거" })).body.total, 1);
+    assert.equal((await as(staff).get("/api/stats/lifelove", { quarter: "2026-Q4", q: "독거" })).body.total, 0);
+    assert.equal((await as(manager).get("/api/stats/lifelove", { quarter: "2026-Q4", q: "독거" })).body.total, 1);
+  });
+});
+
+describe("제공 고치기", () => {
+  it("관리직이 고객을 바꾸면 당시 이름·생년월일과 방문 기록이 옮겨 간다", async () => {
+    const a = await customer("가나다");
+    const b = await customer("라마바", { birth: "1970-07-07" });
+    const id = await prov(a, "2026-12-10T01:00:00Z");
+    const r = await as(manager).patch(`/api/provisions/${id}`, { version: 0, customerId: b, handledBy: "  " });
+    assert.equal(r.status, 200);
+    assert.deepEqual(r.body, { provision: { id, version: 1 } });
+    const p = (await pool.query("SELECT customer_id, customer_name, customer_birth::text AS birth, handled_by, updated_by FROM provisions WHERE id = $1", [id])).rows[0];
+    assert.deepEqual(p, { customer_id: b, customer_name: "라마바", birth: "1970-07-07", handled_by: "staff@example.com", updated_by: "manager@example.com" });
+    assert.deepEqual(await visitDays(a), []);
+    assert.deepEqual(await visitDays(b), ["2026-12-10"]);
+    const log = (await pool.query("SELECT data FROM audit_logs WHERE type = 'provision_update'")).rows[0].data;
+    assert.deepEqual(log, { provisionId: id, version: 1, fromCustomerId: a, toCustomerId: b });
+    // 같은 버전으로 다시 하면 막는다
+    assert.equal((await as(manager).patch(`/api/provisions/${id}`, { version: 0, handledBy: "x" })).body.error, "STALE");
+    assert.equal((await as(manager).patch(`/api/provisions/${id}`, { version: 1 })).body.error, "NO_CHANGES");
+    assert.equal((await as(manager).patch(`/api/provisions/${id}`, { version: 1, customerId: b, handledBy: "staff@example.com" })).body.error, "NO_CHANGES");
+  });
+
+  it("그날 같은 고객의 다른 제공이 있으면 방문 기록을 남긴다(예전 앱의 버그)", async () => {
+    const a = await customer("가나다");
+    const b = await customer("라마바");
+    const id = await prov(a, "2026-12-10T01:00:00Z");
+    await prov(a, "2026-12-10T05:00:00Z");
+    assert.equal((await as(manager).patch(`/api/provisions/${id}`, { version: 0, customerId: b })).status, 200);
+    assert.deepEqual(await visitDays(a), ["2026-12-10"]);
+    assert.deepEqual(await visitDays(b), ["2026-12-10"]);
+  });
+
+  it("지원 중이 아닌 고객으로는 바꿀 수 없다. 사무직에게는 없는 고객처럼", async () => {
+    const a = await customer("가나다");
+    const s = await customer("사아자", { status: "중단" });
+    const id = await prov(a, "2026-12-10T01:00:00Z");
+    assert.equal((await as(manager).patch(`/api/provisions/${id}`, { version: 0, customerId: s })).body.error, "CUSTOMER_NOT_SUPPORTED");
+    assert.equal((await as(staff).patch(`/api/provisions/${id}`, { version: 0, customerId: s })).body.error, "CUSTOMER_NOT_FOUND");
+    assert.equal((await as(manager).patch(`/api/provisions/${id}`, { version: 0, customerId: 9999 })).status, 404);
+    // 지원 중이 아닌 고객의 기록은 사무직에게 없는 것처럼
+    const sid = await prov(s, "2026-12-10T01:00:00Z");
+    assert.equal((await as(staff).patch(`/api/provisions/${sid}`, { version: 0, handledBy: "x" })).body.error, "PROVISION_NOT_FOUND");
+    assert.equal((await as(staff).post(`/api/provisions/${sid}/delete`, { version: 0 })).body.error, "PROVISION_NOT_FOUND");
+  });
+
+  it("사무직은 승인 요청을 남기고, 관리직이 승인하면 반영된다", async () => {
+    const a = await customer("가나다");
+    const b = await customer("라마바");
+    const id = await prov(a, "2026-12-10T01:00:00Z");
+    const r = await as(staff).patch(`/api/provisions/${id}`, { version: 0, customerId: b, handledBy: "새처리자" });
+    assert.equal(r.status, 202);
+    assert.equal(await version(id), 0, "요청만으로는 바뀌지 않는다");
+    const mine = (await as(staff).get("/api/me/approvals")).body.approvals[0];
+    assert.equal(mine.type, "provision_update");
+    assert.equal(mine.targetId, id);
+    assert.deepEqual(mine.changes, { customerId: { from: a, to: b }, handledBy: { from: "staff@example.com", to: "새처리자" } });
+    assert.equal(mine.payload.summary.customerName, "가나다");
+    assert.equal(mine.payload.summary.newCustomerName, "라마바");
+    const req = (await pool.query("SELECT data FROM audit_logs WHERE type = 'approval_requested'")).rows[0].data;
+    assert.equal(req.provisionId, id);
+    const ok = await as(manager).post(`/api/admin/approvals/${r.body.approval.id}/approve`);
+    assert.equal(ok.status, 200);
+    const p = (await pool.query("SELECT customer_id, handled_by, updated_by, version FROM provisions WHERE id = $1", [id])).rows[0];
+    assert.deepEqual(p, { customer_id: b, handled_by: "새처리자", updated_by: "manager@example.com", version: 1 });
+    assert.deepEqual(await visitDays(b), ["2026-12-10"]);
+  });
+
+  it("요청 뒤 제공이 바뀌었거나 새 고객이 지원 중이 아니게 되면 승인해도 반영하지 않는다", async () => {
+    const a = await customer("가나다");
+    const b = await customer("라마바");
+    const id = await prov(a, "2026-12-10T01:00:00Z");
+    const r1 = await as(staff).patch(`/api/provisions/${id}`, { version: 0, customerId: b });
+    await pool.query("UPDATE customers SET status = '중단' WHERE id = $1", [b]);
+    assert.equal((await as(manager).post(`/api/admin/approvals/${r1.body.approval.id}/approve`)).body.error, "CUSTOMER_NOT_SUPPORTED");
+    await pool.query("UPDATE customers SET status = '지원' WHERE id = $1", [b]);
+    const r2 = await as(staff).post(`/api/provisions/${id}/delete`, { version: 0 });
+    assert.equal((await as(manager).patch(`/api/provisions/${id}`, { version: 0, handledBy: "x" })).status, 200);
+    assert.equal((await as(manager).post(`/api/admin/approvals/${r2.body.approval.id}/approve`)).body.error, "STALE");
+    assert.equal(await version(id), 1);
+    await pool.query("DELETE FROM provisions WHERE id = $1", [id]);
+    assert.equal((await as(manager).post(`/api/admin/approvals/${r1.body.approval.id}/approve`)).body.error, "TARGET_GONE");
+  });
+});
+
+describe("제공 지우기·생명사랑 취소", () => {
+  it("관리직이 지우면 품목도 지우고, 그날 마지막 제공이었을 때만 방문을 지운다", async () => {
+    const a = await customer("가나다");
+    const p1 = await prov(a, "2026-12-10T01:00:00Z", [["쌀", 1, 2]]);
+    const p2 = await prov(a, "2026-12-10T03:00:00Z");
+    assert.equal((await as(manager).post(`/api/provisions/${p1}/delete`, { version: 0 })).status, 200);
+    assert.equal((await pool.query("SELECT count(*)::int AS n FROM provision_items WHERE provision_id = $1", [p1])).rows[0].n, 0);
+    assert.deepEqual(await visitDays(a), ["2026-12-10"]);
+    assert.equal((await as(manager).post(`/api/provisions/${p2}/delete`, { version: 0 })).status, 200);
+    assert.deepEqual(await visitDays(a), []);
+    assert.equal((await as(manager).post(`/api/provisions/${p2}/delete`, { version: 0 })).status, 404);
+    const log = (await pool.query("SELECT data FROM audit_logs WHERE type = 'provision_delete' ORDER BY id LIMIT 1")).rows[0].data;
+    assert.deepEqual(log, { provisionId: p1, customerId: a, total: 2 });
+  });
+
+  it("사무직의 지우기는 승인 요청", async () => {
+    const a = await customer("가나다");
+    const id = await prov(a, "2026-12-10T01:00:00Z");
+    const r = await as(staff).post(`/api/provisions/${id}/delete`, { version: 0 });
+    assert.equal(r.status, 202);
+    assert.equal((await as(manager).post(`/api/admin/approvals/${r.body.approval.id}/approve`)).status, 200);
+    assert.equal((await pool.query("SELECT count(*)::int AS n FROM provisions")).rows[0].n, 0);
+    assert.deepEqual(await visitDays(a), []);
+  });
+
+  it("생명사랑 표시만 떼고 기록은 남긴다. 사무직은 승인 요청", async () => {
+    const a = await customer("가나다");
+    const id = await prov(a, "2026-12-10T01:00:00Z", [["쌀", 1, 1]], { lifelove: true });
+    const plain = await prov(a, "2026-12-11T01:00:00Z");
+    assert.equal((await as(manager).post(`/api/provisions/${plain}/lifelove-cancel`, { version: 0 })).body.error, "NOT_LIFELOVE");
+    const r = await as(staff).post(`/api/provisions/${id}/lifelove-cancel`, { version: 0 });
+    assert.equal(r.status, 202);
+    assert.equal((await as(manager).post(`/api/admin/approvals/${r.body.approval.id}/approve`)).status, 200);
+    const p = (await pool.query("SELECT lifelove, version FROM provisions WHERE id = $1", [id])).rows[0];
+    assert.deepEqual(p, { lifelove: false, version: 1 });
+    assert.equal((await as(manager).get("/api/stats/lifelove", { quarter: "2026-Q4" })).body.total, 0);
+  });
+
+  it("같은 제공을 두 자리에서 동시에 고치면 하나만 된다", async () => {
+    const a = await customer("가나다");
+    const b = await customer("라마바");
+    const c = await customer("사아자");
+    const id = await prov(a, "2026-12-10T01:00:00Z");
+    const [r1, r2, r3] = await Promise.all([
+      as(manager).patch(`/api/provisions/${id}`, { version: 0, customerId: b }),
+      as(manager).patch(`/api/provisions/${id}`, { version: 0, customerId: c }),
+      as(manager).post(`/api/provisions/${id}/delete`, { version: 0 }),
+    ]);
+    const ok = [r1, r2, r3].filter((r) => r.status === 200);
+    assert.equal(ok.length, 1);
+    for (const r of [r1, r2, r3]) if (r.status !== 200) assert.ok(["STALE", "PROVISION_NOT_FOUND"].includes(r.body.error), r.body.error);
+    const visits = (await pool.query<{ n: number }>("SELECT count(*)::int AS n FROM visits")).rows[0]!.n;
+    assert.equal(visits, r3.status === 200 ? 0 : 1);
+  });
+
+  it("고객을 지우는 동안 그 고객의 제공을 고쳐도 멈추지 않는다", async () => {
+    const a = await customer("가나다");
+    const b = await customer("라마바");
+    const id = await prov(a, "2026-12-10T01:00:00Z");
+    const [del, edit] = await Promise.all([
+      as(manager).post(`/api/customers/${a}/delete`, { version: (await pool.query("SELECT updated_at::text AS v FROM customers WHERE id = $1", [a])).rows[0].v }),
+      as(manager).patch(`/api/provisions/${id}`, { version: 0, customerId: b }),
+    ]);
+    assert.ok([200, 204].includes(del.status) || del.status === 409, `${del.status} ${JSON.stringify(del.body)}`);
+    assert.ok([200, 409].includes(edit.status), `${edit.status} ${JSON.stringify(edit.body)}`);
+  });
+});

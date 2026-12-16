@@ -12,6 +12,7 @@ import {
 import { applyImport, planImport, sameSummary, type ImportMode, type ImportRow, type ImportSummary } from "./customer-import.js";
 import type { Client, Queryable } from "./db.js";
 import { HttpError } from "./errors.js";
+import type { ProvisionChanges } from "./provision-store.js";
 
 /** 고객 행과 고칠 때 맞춰 볼 판(version). */
 export type CustomerWithVersion = CustomerDbRow & { version: string };
@@ -78,7 +79,18 @@ export type ApprovalPayload =
   | { type: "customer_add"; payload: { customer: CustomerFields; allowDuplicate: boolean } }
   | { type: "customer_update"; targetId: number; payload: { version: string; allowDuplicate: boolean }; changes: Changes }
   | { type: "customer_delete"; targetId: number; payload: { version: string; name: string; birth: string | null } }
-  | { type: "customer_bulk_upload"; payload: { rows: ImportRow[]; mode: ImportMode; summary: ImportSummary } };
+  | { type: "customer_bulk_upload"; payload: { rows: ImportRow[]; mode: ImportMode; summary: ImportSummary } }
+  // 통계 화면의 제공 기록 고치기·지우기·생명사랑 취소(6단계). summary는 승인 화면에 보일 이름·제공일시.
+  | { type: "provision_update"; targetId: number; payload: { version: number; summary: ProvisionSummary }; changes: ProvisionChanges }
+  | { type: "provision_delete"; targetId: number; payload: { version: number; summary: ProvisionSummary } }
+  | { type: "lifelove_delete"; targetId: number; payload: { version: number; summary: ProvisionSummary } };
+
+export interface ProvisionSummary {
+  customerName: string;
+  providedAt: string;
+  /** 고객을 바꾸는 요청이면 새 고객 이름. */
+  newCustomerName?: string;
+}
 
 export const CUSTOMER_APPROVAL_TYPES = ["customer_add", "customer_update", "customer_delete", "customer_bulk_upload"] as const;
 
@@ -97,7 +109,7 @@ export async function requestApproval(c: Client, req: ApprovalPayload, requested
   const id = rows[0]!.id;
   // 알림에는 개인정보 없이 번호와 종류만.
   await notify(c, "pending_approval", { approvalId: id, type: req.type });
-  await audit(c, "approval_requested", requestedBy, { approvalId: id, type: req.type, ...("targetId" in req ? { customerId: req.targetId } : {}) });
+  await audit(c, "approval_requested", requestedBy, { approvalId: id, type: req.type, ...("targetId" in req ? { [req.type.startsWith("customer_") ? "customerId" : "provisionId"]: req.targetId } : {}) });
   return id;
 }
 
@@ -106,7 +118,7 @@ export interface ApprovalRow {
   type: string;
   target_id: string | null;
   payload: unknown;
-  changes: Changes | null;
+  changes: Changes | ProvisionChanges | null;
   status: "pending" | "approved" | "rejected" | "cancelled";
   requested_by: string;
   requested_at: Date;
@@ -138,7 +150,7 @@ export async function applyApproval(c: Client, a: ApprovalRow, actor: string, to
       const cur = await lockCustomer(c, id);
       if (!cur) throw targetGone();
       if (cur.version !== p.version) throw stale();
-      const changes = a.changes ?? {};
+      const changes = (a.changes ?? {}) as Changes;
       if ((changes.name || changes.birth) && !allowDuplicate) {
         const name = (changes.name?.to as string | undefined) ?? cur.name;
         const birth = changes.birth ? (changes.birth.to as string | null) : cur.birth;
