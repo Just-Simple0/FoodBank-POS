@@ -129,7 +129,7 @@ jobs:
           if ($LASTEXITCODE -ne 0) { Get-ChildItem "$env:ProgramData\FoodBankPOS\logs" | ForEach-Object { Get-Content $_.FullName -Tail 50 }; throw "서비스 상태 확인 실패" }
           $h = Invoke-RestMethod http://127.0.0.1:3000/api/health
           $h | ConvertTo-Json -Compress
-      - name: 시험용 합성 데이터를 설치 DB에 넣고 맞춰 본다
+      - name: 시험용 합성 데이터는 실제 설치에 넣지 않고, 시험 설치에만 넣는다
         timeout-minutes: 10
         shell: pwsh
         run: |
@@ -138,13 +138,27 @@ jobs:
           $demo = Join-Path $env:RUNNER_TEMP 'demo'
           & $pos legacy-fake $demo --demo
           if ($LASTEXITCODE -ne 0) { throw "합성 데이터 만들기 실패" }
-          # DB 이름을 다르게 입력하면 넣지 않는다.
-          "아님" | & $pos import-legacy $demo --demo --report (Join-Path $env:RUNNER_TEMP 'demo-wrong.json')
-          if ($LASTEXITCODE -ne 1) { throw "DB 이름이 달라도 멈추지 않았어요($LASTEXITCODE)" }
-          "foodbank_pos" | & $pos import-legacy $demo --demo --report (Join-Path $env:RUNNER_TEMP 'demo-report.json')
-          if ($LASTEXITCODE -ne 0) { throw "합성 데이터 넣기 실패" }
-          & $pos verify-legacy $demo
-          if ($LASTEXITCODE -ne 0) { throw "맞춰 보기 실패" }
+          # 위 설치는 --test-install 없이 한 실제 설치와 같다. 맞는 DB 이름을 넣어도 보고서도 만들기 전에 멈춘다.
+          $prodReport = Join-Path $env:RUNNER_TEMP 'demo-prod.json'
+          "foodbank_pos" | & $pos import-legacy $demo --demo --report $prodReport
+          if ($LASTEXITCODE -ne 1) { throw "실제 설치에 합성 데이터를 넣으려 했어요($LASTEXITCODE)" }
+          if (Test-Path $prodReport) { throw "실제 설치에서 보고서를 만들었어요" }
+          # 시험 설치(pos setup --test-install)는 한 PC에 한 번이라, CI에서만 같은 DB를 가리키는 설정에 표시를 붙여 흉내 낸다.
+          $testEnv = Join-Path $env:RUNNER_TEMP 'pos-test.env'
+          (Get-Content -Raw "$env:ProgramData\FoodBankPOS\pos.env") + "POS_TEST_INSTALL=1`r`n" | Set-Content -NoNewline -Encoding utf8NoBOM $testEnv
+          $env:POS_ENV_FILE = $testEnv
+          try {
+            # DB 이름을 다르게 입력하면 넣지 않는다.
+            "아님" | & $pos import-legacy $demo --demo --report (Join-Path $env:RUNNER_TEMP 'demo-wrong.json')
+            if ($LASTEXITCODE -ne 1) { throw "DB 이름이 달라도 멈추지 않았어요($LASTEXITCODE)" }
+            "foodbank_pos" | & $pos import-legacy $demo --demo --report (Join-Path $env:RUNNER_TEMP 'demo-report.json')
+            if ($LASTEXITCODE -ne 0) { throw "합성 데이터 넣기 실패" }
+            & $pos verify-legacy $demo
+            if ($LASTEXITCODE -ne 0) { throw "맞춰 보기 실패" }
+          } finally {
+            Remove-Item Env:POS_ENV_FILE
+            Remove-Item -Force $testEnv
+          }
           $h = Invoke-RestMethod http://127.0.0.1:3000/api/health
           $h | ConvertTo-Json -Compress
       - name: 설치돼 있으면 업데이트 표시 없이 다시 깔지 않는다

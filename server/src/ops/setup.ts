@@ -34,6 +34,8 @@ import {
 
 export const APP_ROLE = "pos";
 export const APP_DB = "foodbank_pos";
+/** 시험 설치 표시. pos setup --test-install이 pos.env에 1로 쓰고, import-legacy --demo가 본다. */
+export const TEST_INSTALL_KEY = "POS_TEST_INSTALL";
 
 export interface SetupOptions {
   manager?: string;
@@ -41,6 +43,8 @@ export interface SetupOptions {
   backupDir?: string;
   pgPort?: number;
   appPort?: number;
+  /** 개발자가 직접 확인해 보는 시험 설치. pos.env에 POS_TEST_INSTALL=1을 남겨 시험용 합성 데이터(import-legacy --demo)를 넣을 수 있게 한다. */
+  testInstall?: boolean;
 }
 
 export interface SetupDeps {
@@ -183,6 +187,13 @@ export async function runSetup(o: SetupOptions, d: SetupDeps): Promise<number> {
       { key: "BACKUP_DIR", value: backupDir },
       { key: "BACKUP_PASSWORD", value: backupPassword },
       { key: "BACKUP_AT", value: "02:00" },
+      ...(o.testInstall
+        ? [
+            { comment: "" },
+            { comment: "시험 설치(pos setup --test-install). 시험용 합성 데이터를 넣을 수 있어요. 실제 서버 PC에는 쓰지 마세요." },
+            { key: TEST_INSTALL_KEY, value: "1" },
+          ]
+        : []),
     ]);
   try {
     envText(`postgres://${APP_ROLE}:x@127.0.0.1:${pgPort}/${APP_DB}`, "placeholder");
@@ -297,6 +308,7 @@ export async function runSetup(o: SetupOptions, d: SetupDeps): Promise<number> {
   log(`  데이터 폴더: ${L.pgdata}`);
   log(`  백업 폴더: ${backupDir}${backupDir === L.backups ? " (서버 PC 안이에요. 외장 디스크로 옮기는 것을 권해요)" : ""}`);
   log(`  첫 관리직: ${login}`);
+  if (o.testInstall) log("  시험 설치예요. 시험용 합성 데이터를 넣을 수 있어요(docs/try-on-windows.md).");
   log("");
   log("──────────────────────────────────────────────");
   log(`자동 백업 암호: ${backupPassword}`);

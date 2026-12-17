@@ -1,6 +1,6 @@
 import fs from "node:fs";
 import { parseEnv } from "node:util";
-import { APP_DB } from "../ops/setup.js";
+import { APP_DB, TEST_INSTALL_KEY } from "../ops/setup.js";
 
 /**
  * 가짜 내보내기 연습(pos import-legacy --practice)을 넣을 DB가 버려도 되는 연습용 DB인지 확인한다.
@@ -53,5 +53,30 @@ export function demoConfirmProblem(o: { dbName: string; typed: string | null }):
   if (o.typed === null) return "\n입력이 없어 넣지 않았어요. 관리자 권한 PowerShell 창에서 직접 실행하고 DB 이름을 입력하세요.";
   const typed = o.typed.trim().replace(/^["']|["']$/g, "");
   if (typed !== o.dbName) return `입력한 이름이 DB 이름(${o.dbName})과 달라 넣지 않았어요.`;
+  return null;
+}
+
+/** 설정 파일에 시험 설치 표시(pos setup --test-install, .exe는 /TESTINSTALL=1)가 있는지. 파일이 없거나 표시가 없으면 false, 읽을 수 없으면 "unreadable". */
+export function testInstallMarked(envFile: string): boolean | "unreadable" {
+  if (!fs.existsSync(envFile)) return false;
+  try {
+    return parseEnv(fs.readFileSync(envFile, "utf8"))[TEST_INSTALL_KEY] === "1";
+  } catch {
+    return "unreadable";
+  }
+}
+
+/**
+ * 시험용 합성 데이터를 넣어도 되는 설치인지(pos import-legacy --demo). 되면 null, 아니면 거부 이유.
+ * 시험 설치와 실제 설치는 DB 이름(foodbank_pos)이 같고, 실제 서버도 이전 전에는 비어 있어 DB만 보고는 구분할 수 없다.
+ * 그래서 설치할 때 일부러 켠 시험 설치 표시가 그 DB를 가리키는 설정 파일에 있을 때만 넣는다.
+ * - fromShell: DATABASE_URL을 설정 파일이 아니라 창에서 직접 정했는지(그러면 설정 파일의 표시가 그 DB에 대한 것이 아니다).
+ * - marked: 이 명령이 읽은 설정 파일의 표시(testInstallMarked). 창의 환경 변수는 보지 않는다.
+ */
+export function demoInstallProblem(o: { fromShell: boolean; marked: boolean | "unreadable" }): string | null {
+  if (o.fromShell) return "--demo는 설치 설정(pos.env)의 DB에만 넣어요. 이 창에서 정한 DATABASE_URL을 지우고(Remove-Item Env:DATABASE_URL) 다시 하세요.";
+  if (o.marked === "unreadable") return "설치 설정(pos.env)을 읽지 못해 시험 설치인지 확인할 수 없어요. 관리자 권한 PowerShell에서 다시 하세요.";
+  if (!o.marked)
+    return "시험 설치가 아니라 넣지 않았어요(설치할 때 시험 설치로 만들지 않았어요). 실제 서버 PC라면 그대로 두세요. 시험 PC라면 docs/try-on-windows.md대로 시험 설치(/TESTINSTALL=1)로 다시 까세요.";
   return null;
 }

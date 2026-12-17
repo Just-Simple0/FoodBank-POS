@@ -24,11 +24,18 @@ gh run list -R Just-Simple0/FoodBank-POS --workflow CI --branch main --status su
 gh run download <실행 번호> -R Just-Simple0/FoodBank-POS --pattern "FoodBankPOS-Setup-*"
 ```
 
-## 2. 설치와 처음 설정
+## 2. 시험 설치와 처음 설정
 
-1. 설치 파일을 실행합니다. "Windows의 PC 보호" 창이 뜨면 **추가 정보 → 실행**을 누릅니다(코드 서명이 없어서).
+시험용 합성 데이터는 **시험 설치**에만 들어갑니다. 실제 서버 PC도 데이터를 옮기기 전에는 DB가 비어 있고 이름(`foodbank_pos`)도 같아서, 설치할 때 일부러 시험 설치로 표시해 둔 PC에만 넣게 했습니다.
+
+1. 설치 파일이 있는 폴더에서 PowerShell을 열고 `/TESTINSTALL=1`을 붙여 실행합니다. 마법사 제목에 "(시험 설치)"가 보이면 맞습니다. "Windows의 PC 보호" 창이 뜨면 **추가 정보 → 실행**을 누릅니다(코드 서명이 없어서).
+
+```powershell
+.\FoodBankPOS-Setup-<버전>.exe /TESTINSTALL=1
+```
+
 2. 마법사에 Tailscale 로그인 계정과 이름, 1번에서 만든 백업 폴더를 적습니다.
-3. 검은 창이 열려 처음 설정을 합니다. 끝에 나오는 **백업 암호**를 적어 두고 Enter를 누릅니다.
+3. 검은 창이 열려 처음 설정을 합니다. 끝에 "시험 설치예요"와 **백업 암호**가 나오면 암호를 적어 두고 Enter를 누릅니다.
 4. 새로 연 **관리자 권한 PowerShell**에서:
 
 ```powershell
@@ -38,7 +45,7 @@ tailscale serve --bg 3000
 
 `tailscale serve`가 보여 주는 `https://…ts.net` 주소를 이 PC나 같은 Tailscale에 로그인한 휴대폰의 브라우저에서 엽니다. 처음 접속하면 기기가 자동으로 등록됩니다.
 
-처음 설정이 "포트를 이미 쓰고 있어요"로 멈췄다면 아무것도 만들지 않은 채 멈춘 것입니다. 관리자 권한 PowerShell에서 `pos setup --service --pg-port 5433`처럼 다른 포트로 다시 합니다(앱 포트는 `--port 3001`, 그때는 `tailscale serve --bg 3001`).
+처음 설정이 "포트를 이미 쓰고 있어요"로 멈췄다면 아무것도 만들지 않은 채 멈춘 것입니다. 관리자 권한 PowerShell에서 `pos setup --service --test-install --pg-port 5433`처럼 다른 포트로 다시 합니다(앱 포트는 `--port 3001`, 그때는 `tailscale serve --bg 3001`). `--test-install`을 빼면 실제 설치로 만들어져 합성 데이터를 넣을 수 없습니다.
 
 ## 3. 합성 데이터 넣기
 
@@ -51,8 +58,9 @@ pos verify-legacy C:\temp\fbpos-demo
 ```
 
 - `import-legacy`가 DB 이름을 물으면 `foodbank_pos`를 입력합니다. 다르게 입력하면 넣지 않습니다.
+- "시험 설치가 아니라 넣지 않았어요"가 나오면 `/TESTINSTALL=1` 없이 설치한 것입니다. 5번처럼 데이터까지 지우고 2번부터 다시 합니다.
 - `verify-legacy`가 "모두 맞아요"로 끝나면 됩니다. 브라우저를 새로 고칩니다.
-- 실제 서버 PC에서는 하지 마세요. 넣은 뒤에는 그 DB로 실제 이전을 할 수 없고, 지우려면 4번처럼 지우고 다시 설치해야 합니다.
+- 실제 서버 PC는 시험 설치로 만들지 않으니 넣기가 거부됩니다. 시험 PC에서도 넣은 뒤에는 그 DB로 실제 이전을 할 수 없고, 지우려면 5번처럼 지우고 다시 설치해야 합니다.
 
 들어가는 것(모두 지어낸 값입니다. 전화는 쓰이지 않는 `010-0000-xxxx`, 주소는 `가상로`, 메일은 `example.com`, 바코드는 매장 내부용 `200` 대역):
 

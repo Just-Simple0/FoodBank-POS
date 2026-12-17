@@ -27,7 +27,7 @@ import { readStatus, writeStatus } from "./update-status.js";
 import { checkExportDir, issueLine, LegacyImportError } from "./legacy/data.js";
 import { writeDemoExport } from "./legacy/demo.js";
 import { isDemoExport, isFakeExport, writeFakeExport } from "./legacy/fake.js";
-import { demoConfirmProblem, installedDatabaseUrl, practiceProblem } from "./legacy/practice.js";
+import { demoConfirmProblem, demoInstallProblem, installedDatabaseUrl, practiceProblem, testInstallMarked } from "./legacy/practice.js";
 import { importLegacy } from "./legacy/import.js";
 import { verifyLegacy } from "./legacy/verify.js";
 import { createPrivateDir, PrivateFileError, publishNoOverwrite, sealPrivateFile } from "./private-file.js";
@@ -54,9 +54,9 @@ function appVersion(): string {
 const HELP = `pos <명령>
 
 서버 PC 설치·운영(관리자 권한 PowerShell, 자세한 순서는 docs/install.md)
-  setup [--manager <계정>] [--name <이름>] [--backup-dir <폴더>] [--pg-port <번호>] [--port <번호>] [--service]
+  setup [--manager <계정>] [--name <이름>] [--backup-dir <폴더>] [--pg-port <번호>] [--port <번호>] [--service] [--test-install]
                                 처음 한 번: 데이터 폴더·DB·설정 파일(pos.env)·첫 관리직 계정
-                                (--service: 끝나면 이어서 서비스 등록)
+                                (--service: 끝나면 이어서 서비스 등록, --test-install: 개발자 확인용 시험 설치로 표시)
   service install|status|uninstall
                                 PostgreSQL과 앱을 Windows 서비스로 등록·상태 보기·등록 지우기
   update [--check] [--yes]      새 버전 확인 → 백업 → 새 버전 설치(scoop update pos 또는 설치 파일) → 구조 변경 → 다시 시작
@@ -76,7 +76,7 @@ const HELP = `pos <명령>
   import-legacy <내보낸 폴더> [--report <파일>] [--practice | --demo]
                                 예전 앱 내보내기를 새로 만든 DB에 넣기(한 트랜잭션, 이미 데이터가 있으면 멈춤)
                                 가짜 내보내기는 --practice를 붙여야 넣음(연습용 DB에만)
-                                시험용 합성 데이터는 --demo로 이 PC의 설치 DB에도 넣음(DB 이름을 입력해 확인)
+                                시험용 합성 데이터는 --demo로 시험 설치(--test-install)의 DB에만 넣음(DB 이름을 입력해 확인)
   verify-legacy <내보낸 폴더> [--sample <수>]
                                 넣은 뒤 건수·합계·표본을 내보낸 파일과 맞춰 보기
   legacy-fake <폴더> [--demo]    연습용 가짜 내보내기 폴더 만들기(실제 데이터 아님)
@@ -282,6 +282,7 @@ async function legacyCommand(
   rest: string[],
   pool: ReturnType<typeof createPool>,
   dbUrlFromShell: boolean,
+  envFile: string,
 ): Promise<number> {
   const usage = cmd === "import-legacy" ? "사용법: pos import-legacy <내보낸 폴더> [--report <파일>] [--practice | --demo]" : "사용법: pos verify-legacy <내보낸 폴더> [--sample <수>]";
   let parsed;
@@ -349,6 +350,12 @@ async function legacyCommand(
       return 2;
     }
     if (values.demo) {
+      // 시험 설치와 실제 설치는 DB 이름이 같아(빈 실제 서버도 조건이 같다) 설치할 때 켠 시험 설치 표시부터 본다. 보고서 파일을 만들기 전에.
+      const notTest = demoInstallProblem({ fromShell: dbUrlFromShell, marked: testInstallMarked(envFile) });
+      if (notTest) {
+        console.error(notTest);
+        return 1;
+      }
       // 설치 DB에 넣으면 되돌릴 수 없다(프로그램과 데이터 폴더를 지우고 다시 설치하거나 백업 되살리기). 시험 PC인지 DB 이름을 직접 입력해 확인받는다.
       const { rows } = await pool.query<{ db: string }>("SELECT current_database() AS db");
       const dbName = rows[0]!.db;
@@ -504,6 +511,8 @@ async function main(argv: string[]): Promise<number> {
         service: { type: "boolean" },
         // .exe 설치 마법사가 띄운 창: 끝나면 Enter를 누를 때까지 창을 닫지 않는다(백업 암호를 적어 둘 수 있게).
         pause: { type: "boolean" },
+        // 개발자가 직접 확인해 보는 PC: pos.env에 시험 설치 표시를 남긴다(이 설치에만 시험용 합성 데이터를 넣을 수 있다).
+        "test-install": { type: "boolean" },
       },
     });
     let code = await runSetup(
@@ -513,6 +522,7 @@ async function main(argv: string[]): Promise<number> {
         backupDir: values["backup-dir"],
         pgPort: values["pg-port"] ? Number(values["pg-port"]) : undefined,
         appPort: values.port ? Number(values.port) : undefined,
+        testInstall: values["test-install"],
       },
       {
         install: install(),
@@ -734,7 +744,7 @@ async function main(argv: string[]): Promise<number> {
     }
 
     if (cmd === "import-legacy" || cmd === "verify-legacy") {
-      return await legacyCommand(cmd, rest, pool, dbUrlFromShell);
+      return await legacyCommand(cmd, rest, pool, dbUrlFromShell, envFile);
     }
 
     if (cmd === "create-manager") {

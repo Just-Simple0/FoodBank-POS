@@ -11,7 +11,7 @@ import { ISSUE_TEXT, issueLine, LegacyImportError, legacyDay, readCollection, wh
 import { demoBarcode, demoExport, writeDemoExport } from "../src/legacy/demo.js";
 import { isDemoExport, isFakeExport, writeFakeExport } from "../src/legacy/fake.js";
 import { importLegacy, type LegacyImportResult } from "../src/legacy/import.js";
-import { demoConfirmProblem, practiceProblem } from "../src/legacy/practice.js";
+import { demoConfirmProblem, demoInstallProblem, practiceProblem, testInstallMarked } from "../src/legacy/practice.js";
 import { isEan13 } from "../src/points.js";
 import { verifyLegacy } from "../src/legacy/verify.js";
 import { createTestDb } from "./helpers/db.js";
@@ -434,6 +434,24 @@ describe("시험용 합성 데이터", () => {
     assert.match(demoConfirmProblem({ dbName: "foodbank_pos", typed: "" })!, /달라 넣지 않았어요/);
     assert.match(demoConfirmProblem({ dbName: "foodbank_pos", typed: null })!, /입력이 없어/);
   });
+
+  it("시험 설치 표시가 있는 설정 파일의 DB에만 넣는다", () => {
+    const d = tmp();
+    const file = (name: string, text: string) => {
+      const f = path.join(d, name);
+      fs.writeFileSync(f, text);
+      return f;
+    };
+    assert.equal(testInstallMarked(path.join(d, "없음.env")), false);
+    assert.equal(testInstallMarked(file("prod.env", "DATABASE_URL=postgres://pos:x@127.0.0.1:5432/foodbank_pos\n")), false);
+    assert.equal(testInstallMarked(file("zero.env", "POS_TEST_INSTALL=0\n")), false);
+    assert.equal(testInstallMarked(file("test.env", "DATABASE_URL=postgres://pos:x@127.0.0.1:5432/foodbank_pos\r\nPOS_TEST_INSTALL=1\r\n")), true);
+    assert.equal(testInstallMarked(d), "unreadable"); // 폴더라 읽지 못함
+    assert.equal(demoInstallProblem({ fromShell: false, marked: true }), null);
+    assert.match(demoInstallProblem({ fromShell: false, marked: false })!, /시험 설치가 아니라/);
+    assert.match(demoInstallProblem({ fromShell: false, marked: "unreadable" })!, /읽지 못해/);
+    assert.match(demoInstallProblem({ fromShell: true, marked: true })!, /DATABASE_URL을 지우고/);
+  });
 });
 
 describe("pos 명령", () => {
@@ -539,8 +557,9 @@ describe("pos 명령", () => {
     }
   });
 
-  it("시험용 합성 데이터는 --demo로 DB 이름을 입력해야 설치 DB에 넣는다", async () => {
-    // 시험 PC에 막 설치한 DB처럼, 설치 설정(pos.env)이 가리키는 빈 DB.
+  it("시험용 합성 데이터는 시험 설치에서만, DB 이름을 입력해야 넣는다", async () => {
+    // 막 설치한 빈 DB. 실제 서버도 이전 전에는 이렇게 비어 있고 DB 이름(foodbank_pos)도 같다.
+    // 같은 DB를 가리키는 실제 설치 설정과 시험 설치 설정을 따로 두고, 시험 설치 표시만 다르게 한다.
     const inst = await createTestDb();
     try {
       const work = tmp();
@@ -548,33 +567,55 @@ describe("pos 명령", () => {
       const made = pos("legacy-fake", dir, "--demo");
       assert.equal(made.code, 0, made.err);
       assert.equal(isDemoExport(dir), true);
-      const dataDir = tmp();
-      fs.writeFileSync(path.join(dataDir, "pos.env"), `DATABASE_URL=${inst.url}\n`);
-      const env = { ...baseEnv(), POS_DATA_DIR: dataDir, POS_ENV_FILE: path.join(dataDir, "pos.env") };
+      const install = (marker: string) => {
+        const dataDir = tmp();
+        fs.writeFileSync(path.join(dataDir, "pos.env"), `DATABASE_URL=${inst.url}\n${marker}`);
+        return { ...baseEnv(), POS_DATA_DIR: dataDir, POS_ENV_FILE: path.join(dataDir, "pos.env") };
+      };
+      const prod = install("");
+      const test = install("POS_TEST_INSTALL=1\n");
       const dbName = new URL(inst.url).pathname.slice(1);
       const report = path.join(work, "r.json");
-      const count = async () => (await inst.pool.query("SELECT count(*)::int AS n FROM customers")).rows[0].n as number;
+      const count = async (table: string) => (await inst.pool.query(`SELECT count(*)::int AS n FROM ${table}`)).rows[0].n as number;
+      const untouched = async () => {
+        assert.equal(fs.existsSync(report), false);
+        assert.equal(await count("customers"), 0);
+        assert.equal(await count("products"), 0);
+      };
 
-      const noFlag = run(env, ["import-legacy", dir, "--report", report]);
+      // 실제 설치: 맞는 DB 이름을 입력해도, 창에 시험 설치 표시를 정해도 쓰기 전에(보고서도 만들기 전에) 멈춘다.
+      const prodRefused = run(prod, ["import-legacy", dir, "--demo", "--report", report], `${dbName}\n`);
+      assert.equal(prodRefused.code, 1);
+      assert.match(prodRefused.err, /시험 설치가 아니라/);
+      assert.doesNotMatch(prodRefused.err, /입력하세요/);
+      const shellMarker = run({ ...prod, POS_TEST_INSTALL: "1" }, ["import-legacy", dir, "--demo", "--report", report], `${dbName}\n`);
+      assert.equal(shellMarker.code, 1);
+      assert.match(shellMarker.err, /시험 설치가 아니라/);
+      // 시험 설치 설정이 있어도 창에서 DB를 따로 정하면 그 DB에는 표시가 없는 것으로 본다.
+      const fromShell = run({ ...test, DATABASE_URL: inst.url }, ["import-legacy", dir, "--demo", "--report", report], `${dbName}\n`);
+      assert.equal(fromShell.code, 1);
+      assert.match(fromShell.err, /DATABASE_URL을 지우고/);
+      await untouched();
+
+      // 시험 설치: 플래그 조합, 확인 입력.
+      const noFlag = run(test, ["import-legacy", dir, "--report", report]);
       assert.equal(noFlag.code, 1);
       assert.match(noFlag.err, /--demo/);
-      assert.equal(run(env, ["import-legacy", dir, "--demo", "--practice", "--report", report]).code, 2);
-      assert.equal(run(env, ["import-legacy", fakeDir(), "--demo", "--report", report]).code, 2);
-
-      const wrong = run(env, ["import-legacy", dir, "--demo", "--report", report], "yes\n");
+      assert.equal(run(test, ["import-legacy", dir, "--demo", "--practice", "--report", report]).code, 2);
+      assert.equal(run(test, ["import-legacy", fakeDir(), "--demo", "--report", report]).code, 2);
+      const wrong = run(test, ["import-legacy", dir, "--demo", "--report", report], "yes\n");
       assert.equal(wrong.code, 1);
       assert.match(wrong.err, /달라 넣지 않았어요/);
-      const none = run(env, ["import-legacy", dir, "--demo", "--report", report]);
+      const none = run(test, ["import-legacy", dir, "--demo", "--report", report]);
       assert.equal(none.code, 1);
       assert.match(none.err, /입력이 없어/);
-      assert.equal(fs.existsSync(report), false);
-      assert.equal(await count(), 0);
+      await untouched();
 
-      const ok = run(env, ["import-legacy", dir, "--demo", "--report", report], `${dbName}\n`);
+      const ok = run(test, ["import-legacy", dir, "--demo", "--report", report], `${dbName}\n`);
       assert.equal(ok.code, 0, ok.err);
-      assert.equal(await count(), 150);
+      assert.equal(await count("customers"), 150);
       assert.doesNotMatch(ok.out, /확인할 것/);
-      const verify = run(env, ["verify-legacy", dir]);
+      const verify = run(test, ["verify-legacy", dir]);
       assert.equal(verify.code, 0, verify.out);
       assert.equal(pos("legacy-fake", dir, "--demo").code, 1); // 비어 있지 않은 폴더
       assert.equal(pos("legacy-fake").code, 2);

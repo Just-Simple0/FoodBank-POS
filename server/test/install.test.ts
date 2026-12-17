@@ -261,6 +261,14 @@ describe("pos setup", () => {
     return { deps, calls: fake.calls, provisioned, prepared, out, errs };
   }
 
+  it("--test-install이면 설정 파일에 시험 설치 표시를 남긴다", async () => {
+    const t = setupDeps();
+    assert.equal(await runSetup({ manager: "m@example.com", backupDir: path.join(tmp, "b"), testInstall: true }, t.deps), 0, t.errs.join("\n"));
+    const env = parseEnv(fs.readFileSync(dataLayout(t.deps.env).envFile, "utf8"));
+    assert.equal(env.POS_TEST_INSTALL, "1");
+    assert.ok(t.out.some((l) => l.includes("시험 설치")));
+  });
+
   it("폴더 권한 → initdb → 임시 시작 → DB·설정 파일 → 마이그레이션·관리직 → 멈춤 → PostgreSQL 업데이트 막기", async () => {
     const backupDir = path.join(tmp, "ext-backup");
     const t = setupDeps();
@@ -290,6 +298,8 @@ describe("pos setup", () => {
     assert.equal(env.BACKUP_DIR, backupDir);
     assert.match(env.BACKUP_PASSWORD ?? "", /^[A-Za-z0-9]{24}$/);
     assert.equal(env.IDENTITY_MODE, "serve");
+    // 시험 설치 표시는 --test-install로만 남는다.
+    assert.equal(env.POS_TEST_INSTALL, undefined);
     assert.ok(loadConfig({ ...env }).backup);
     assert.ok(fs.existsSync(backupDir));
     // 관리자 암호 파일은 남지 않는다.
