@@ -10,6 +10,7 @@ import type { Pool } from "../src/db.js";
 import { ISSUE_TEXT, issueLine, LegacyImportError, legacyDay, readCollection, when } from "../src/legacy/data.js";
 import { isFakeExport, writeFakeExport } from "../src/legacy/fake.js";
 import { importLegacy, type LegacyImportResult } from "../src/legacy/import.js";
+import { practiceProblem } from "../src/legacy/practice.js";
 import { verifyLegacy } from "../src/legacy/verify.js";
 import { createTestDb } from "./helpers/db.js";
 import { FakeTailnet } from "./helpers/fake.js";
@@ -67,6 +68,17 @@ describe("예전 값 읽기", () => {
     fs.writeFileSync(path.join(d, "products.jsonl"), '{"name":"라면"}\n');
     assert.throws(() => readCollection(d, "products"), /1번째 줄에 문서 이름/);
     assert.throws(() => readCollection(d, "없는파일"), /없는파일.jsonl이 없어요/);
+  });
+
+  it("연습할 수 있는 DB를 가린다", () => {
+    const ok = { fromShell: true, dbName: "pos_legacy_practice", installedUrl: null };
+    assert.equal(practiceProblem(ok), null);
+    assert.match(practiceProblem({ ...ok, fromShell: false }) ?? "", /설정 파일/);
+    assert.match(practiceProblem({ ...ok, dbName: "foodbank_pos" }) ?? "", /실제 서버 DB/);
+    assert.match(practiceProblem({ ...ok, dbName: "pos_legacy" }) ?? "", /_practice로 끝나야/);
+    assert.match(practiceProblem({ ...ok, installedUrl: "unreadable" }) ?? "", /읽지 못해/);
+    assert.match(practiceProblem({ ...ok, installedUrl: "postgres://pos:x@127.0.0.1:5432/pos_legacy_practice" }) ?? "", /같아요/);
+    assert.equal(practiceProblem({ ...ok, installedUrl: "postgres://pos:x@127.0.0.1:5432/foodbank_pos" }), null);
   });
 
   it("보고서의 확인할 것 이름마다 설명이 있다", () => {
@@ -328,16 +340,19 @@ describe("옮기다 멈추면 아무것도 남기지 않는다", () => {
 describe("pos 명령", () => {
   let db: Awaited<ReturnType<typeof createTestDb>>;
   const serverDir = path.resolve(import.meta.dirname, "..");
-  const pos = (...args: string[]) => {
-    const r = spawnSync(process.execPath, ["--import", "tsx", "src/cli.ts", ...args], {
-      cwd: serverDir,
-      encoding: "utf8",
-      env: { ...process.env, POS_ENV_FILE: path.join(tmp(), "없는.env"), DATABASE_URL: db.url },
-    });
+  // 연습용 DB(이름이 _practice로 끝남)를 창에서 정한 것처럼 DATABASE_URL로 넘긴다. 설치 폴더는 빈 임시 폴더.
+  const run = (env: NodeJS.ProcessEnv, args: string[]) => {
+    const r = spawnSync(process.execPath, ["--import", "tsx", "src/cli.ts", ...args], { cwd: serverDir, encoding: "utf8", env });
     return { code: r.status, out: r.stdout, err: r.stderr };
   };
+  const baseEnv = (): NodeJS.ProcessEnv => {
+    const env: NodeJS.ProcessEnv = { ...process.env, POS_ENV_FILE: path.join(tmp(), "없는.env"), POS_DATA_DIR: tmp() };
+    delete env.DATABASE_URL;
+    return env;
+  };
+  const pos = (...args: string[]) => run({ ...baseEnv(), DATABASE_URL: db.url }, args);
   before(async () => {
-    db = await createTestDb();
+    db = await createTestDb("_practice");
   });
   after(async () => {
     await db.drop();
@@ -386,6 +401,43 @@ describe("pos 명령", () => {
     const missing = pos("import-legacy", path.join(tmp(), "없음"), "--practice");
     assert.equal(missing.code, 1);
     assert.match(missing.err, /폴더가 없어요/);
+  });
+
+  it("--practice는 따로 정한 연습용 DB에만 넣고, 실제 서버 DB면 쓰기 전에 거부한다", async () => {
+    // 새로 설치해 아직 비어 있는 실제 서버 DB처럼, 이름이 _practice로 끝나지 않는 빈 DB.
+    const real = await createTestDb();
+    try {
+      const dir = fakeDir();
+      const report = path.join(tmp(), "r.json");
+      const empty = async (pool: Pool) => {
+        for (const t of ["users", "customers", "products", "provisions"]) {
+          assert.equal((await pool.query(`SELECT count(*)::int AS n FROM ${t}`)).rows[0].n, 0, t);
+        }
+      };
+
+      const notPractice = run({ ...baseEnv(), DATABASE_URL: real.url }, ["import-legacy", dir, "--practice", "--report", report]);
+      assert.equal(notPractice.code, 1);
+      assert.match(notPractice.err, /_practice로 끝나야 해요/);
+      assert.equal(fs.existsSync(report), false);
+      await empty(real.pool);
+
+      // 설정 파일(pos.env, .env)의 DATABASE_URL은 연습 이름이어도 받지 않는다.
+      const envFile = path.join(tmp(), "pos.env");
+      fs.writeFileSync(envFile, `DATABASE_URL=${db.url}\n`);
+      const fromFile = run({ ...baseEnv(), POS_ENV_FILE: envFile }, ["import-legacy", dir, "--practice", "--report", report]);
+      assert.equal(fromFile.code, 1);
+      assert.match(fromFile.err, /설정 파일의 DB를 쓰지 않아요/);
+
+      // 이 PC의 설치 설정(pos.env)이 같은 DB를 쓰면 받지 않는다.
+      const dataDir = tmp();
+      fs.writeFileSync(path.join(dataDir, "pos.env"), `DATABASE_URL=${db.url}\n`);
+      const installed = run({ ...baseEnv(), POS_DATA_DIR: dataDir, DATABASE_URL: db.url }, ["import-legacy", dir, "--practice", "--report", report]);
+      assert.equal(installed.code, 1);
+      assert.match(installed.err, /설치 설정\(pos.env\)이 쓰는 DB와 같아요/);
+      assert.equal(fs.existsSync(report), false);
+    } finally {
+      await real.drop();
+    }
   });
 
   it("빈 보고서 파일이 남아 있으면 그렇다고 알린다", () => {

@@ -20,6 +20,7 @@ import { appHosts, dataLayout, listeningOnAny, portInUse, spawnRunner, waitForHe
 import { DEFAULT_RELEASES_URL, fetchLatestVersion, runUpdate } from "./ops/update.js";
 import { checkExportDir, issueLine, LegacyImportError } from "./legacy/data.js";
 import { isFakeExport, writeFakeExport } from "./legacy/fake.js";
+import { installedDatabaseUrl, practiceProblem } from "./legacy/practice.js";
 import { importLegacy } from "./legacy/import.js";
 import { verifyLegacy } from "./legacy/verify.js";
 import { createPrivateDir, PrivateFileError, publishNoOverwrite, sealPrivateFile } from "./private-file.js";
@@ -238,7 +239,12 @@ async function decryptBackup(rest: string[]): Promise<number> {
 }
 
 /** import-legacy, verify-legacy. 결과에는 개수·새 DB 번호만 있고 개인정보는 없다. */
-async function legacyCommand(cmd: "import-legacy" | "verify-legacy", rest: string[], pool: ReturnType<typeof createPool>): Promise<number> {
+async function legacyCommand(
+  cmd: "import-legacy" | "verify-legacy",
+  rest: string[],
+  pool: ReturnType<typeof createPool>,
+  dbUrlFromShell: boolean,
+): Promise<number> {
   const usage = cmd === "import-legacy" ? "사용법: pos import-legacy <내보낸 폴더> [--report <파일>] [--practice]" : "사용법: pos verify-legacy <내보낸 폴더> [--sample <수>]";
   let parsed;
   try {
@@ -290,6 +296,19 @@ async function legacyCommand(cmd: "import-legacy" | "verify-legacy", rest: strin
     if (!fake && values.practice) {
       console.error("--practice는 pos legacy-fake로 만든 가짜 내보내기에만 써요.");
       return 2;
+    }
+    if (values.practice) {
+      // 쓰기 전에(보고서 파일도 만들기 전에) 대상 DB가 버려도 되는 연습용 DB인지 확인한다.
+      const { rows } = await pool.query<{ db: string }>("SELECT current_database() AS db");
+      const problem = practiceProblem({
+        fromShell: dbUrlFromShell,
+        dbName: rows[0]!.db,
+        installedUrl: installedDatabaseUrl(dataLayout().envFile),
+      });
+      if (problem) {
+        console.error(problem);
+        return 1;
+      }
     }
     // 보고서 파일을 먼저 만들어 둔다. 옮긴 뒤에 파일을 만들 수 없으면 다시 옮길 수도 없어 보고서를 잃는다.
     const reportFile = path.resolve(values.report ?? "legacy-import-report.json");
@@ -442,7 +461,7 @@ async function main(argv: string[]): Promise<number> {
       throw e;
     }
     console.log(`가짜 내보내기를 만들었어요: ${path.resolve(dir)}`);
-    console.log("연습용 DB에만 넣으세요. 실제 서버 DB에 넣으면 그 DB에는 더 넣을 수 없어요.");
+    console.log("넣을 때는 --practice를 붙이고, 이름이 _practice로 끝나는 연습용 DB를 창에서 $env:DATABASE_URL로 정하세요(설치 설정의 DB에는 넣지 않아요).");
     return 0;
   }
 
@@ -450,6 +469,8 @@ async function main(argv: string[]): Promise<number> {
   if (cmd === "decrypt-backup") return decryptBackup(rest);
 
   // 설정 파일: POS_ENV_FILE, 없으면 현재 폴더의 .env. 이미 정해진 환경 변수가 우선한다.
+  // 연습(--practice)은 설정 파일이 아니라 창에서 직접 정한 DATABASE_URL만 받는다(실제 서버 DB에 가짜 데이터를 넣지 않게).
+  const dbUrlFromShell = Boolean(process.env.DATABASE_URL?.trim());
   const envFile = envFilePath();
   if (!loadEnv(envFile)) return 1;
 
@@ -526,7 +547,7 @@ async function main(argv: string[]): Promise<number> {
     }
 
     if (cmd === "import-legacy" || cmd === "verify-legacy") {
-      return await legacyCommand(cmd, rest, pool);
+      return await legacyCommand(cmd, rest, pool, dbUrlFromShell);
     }
 
     if (cmd === "create-manager") {

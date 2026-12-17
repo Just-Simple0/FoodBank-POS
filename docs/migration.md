@@ -29,7 +29,7 @@ npm run pos -- verify-legacy C:\temp\fake-export
 dropdb -h 127.0.0.1 -U postgres pos_legacy_practice
 ```
 
-가짜 내보내기는 `--practice`를 붙여야 넣습니다(실제 DB에 잘못 넣지 않게). `verify-legacy`가 "모두 맞아요"로 끝나면 됩니다. 같은 일을 자동 테스트(`server/test/legacy.test.ts`)도 매번 합니다.
+가짜 내보내기는 `--practice`를 붙여야 넣습니다. `--practice`는 이름이 `_practice`로 끝나는 DB에만 넣고, `DATABASE_URL`을 설정 파일(`pos.env`, `.env`)이 아니라 이 창에서 직접 정했을 때만, 그리고 이 PC의 설치 설정(`pos.env`)과 다른 DB일 때만 넣습니다(새로 설치해 아직 비어 있는 실제 서버 DB에 가짜 데이터가 들어가지 않게). 아니면 아무것도 쓰기 전에 멈춥니다. `verify-legacy`가 "모두 맞아요"로 끝나면 됩니다. 같은 일을 자동 테스트(`server/test/legacy.test.ts`)도 매번 합니다.
 
 ## 4. 읽기 전용 서비스 계정 만들기
 

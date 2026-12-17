@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import type { Approval, AuditLog, Notification } from "../../api/admin";
 import type { ProvisionRow } from "../../api/stats";
 import { defaultBackupRange, lastYearRange, provisionBackupSheet, visitBackupSheet } from "./backupSheets";
-import { approvalSummary, approvalTarget, approvalTypeLabel, auditDetail, auditTypeLabel, formatBytes, notificationLabel, notificationText } from "./labels";
+import { approvalChanges, approvalSummary, approvalTarget, approvalTypeLabel, auditDetail, auditTypeLabel, formatBytes, notificationLabel, notificationText } from "./labels";
 
 // 모두 지어낸 가짜 데이터.
 
@@ -99,6 +99,29 @@ describe("감사 로그 내용", () => {
     expect(auditTypeLabel("legacy_setRole")).toBe("예전 앱: setRole");
     expect(auditTypeLabel("legacy___proto__")).toBe("예전 앱: __proto__");
     expect(auditDetail(log({ type: "legacy_customer_update", data: { fields: ["name"] } }))).toBe("");
+  });
+
+  it("예전 앱 요청은 예전 내용으로 대상·내용을 보인다", () => {
+    const upd = approval({
+      type: "legacy_customer_update",
+      status: "cancelled",
+      payload: { payload: {}, legacyTargetId: "테스트1_19500101", legacyTargetCustomerId: 3 },
+      changes: { note: { from: "", to: "확인 필요" }, birth: { from: "1950-01-01", to: "1950-01-02" } },
+    });
+    expect(approvalTarget(upd)).toBe("-");
+    expect(approvalSummary(upd)).toBe("비고 → 확인 필요, 생년월일 → 1950-01-02");
+    expect(approvalChanges(upd)).toEqual(["비고: (비움) → 확인 필요", "생년월일: 1950. 1. 1. → 1950. 1. 2."]);
+    const add = approval({ type: "legacy_customer_add", status: "cancelled", payload: { payload: { name: "테스트99", birth: "1999.09.09" } } });
+    expect(approvalTarget(add)).toBe("테스트99 1999.09.09");
+    expect(approvalSummary(add)).toBe("-");
+    const prov = approval({ type: "legacy_provision_delete", status: "cancelled", payload: { payload: { displayTarget: "테스트2 · 6/2", displaySummary: "라면 2개" } } });
+    expect(approvalTarget(prov)).toBe("테스트2 · 6/2");
+    expect(approvalSummary(prov)).toBe("라면 2개");
+    const bulk = approval({ type: "legacy_customer_bulk_upload", status: "cancelled", payload: { payload: { rows: [{}, {}] } } });
+    expect(approvalTarget(bulk)).toBe("2줄");
+    // 모양이 다른 예전 값이어도 멈추지 않는다.
+    expect(approvalTarget(approval({ type: "legacy_x", payload: { payload: "문자" }, changes: { a: 1 } as never }))).toBe("-");
+    expect(approvalSummary(approval({ type: "legacy_x", payload: null }))).toBe("-");
   });
 
   it("물려받은 속성 이름과 같은 종류·값도 글자 그대로", () => {
