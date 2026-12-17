@@ -319,9 +319,14 @@ begin
   end;
   WizardForm.StatusLabel.Caption := '처음 설정 중… 새로 열린 창의 안내를 따르세요.';
   if not Exec(Node, Params, DataDir + '\..', SW_SHOWNORMAL, ewWaitUntilTerminated, Code) or (Code <> 0) then
+  begin
+    { 설정 파일까지 썼다면 서비스 등록만 남은 것이다(pos setup은 설정 파일이 있으면 거절한다). }
+    if FileExists(DataDir + '\pos.env') then
+      Again := 'pos service install';
     MsgBox('프로그램은 깔았지만 처음 설정을 마치지 못했어요.' + #13#10#13#10 +
       '창에 나온 문제를 고친 뒤 관리자 권한 PowerShell에서 다시 하세요:' + #13#10 +
       Again, mbError, MB_OK);
+  end;
 end;
 
 procedure RunServiceReinstall;
