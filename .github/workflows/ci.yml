@@ -129,6 +129,24 @@ jobs:
           if ($LASTEXITCODE -ne 0) { Get-ChildItem "$env:ProgramData\FoodBankPOS\logs" | ForEach-Object { Get-Content $_.FullName -Tail 50 }; throw "서비스 상태 확인 실패" }
           $h = Invoke-RestMethod http://127.0.0.1:3000/api/health
           $h | ConvertTo-Json -Compress
+      - name: pos.cmd는 0만 성공으로 돌려준다
+        timeout-minutes: 5
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          # 깐 pos.cmd를 같은 모양의 임시 폴더로 옮기고, 받은 값으로 끝나는 가짜 cli.js로 종료 코드만 본다.
+          $root = "$env:ProgramFiles\FoodBankPOS"
+          $t = Join-Path $env:RUNNER_TEMP 'poscmd'
+          New-Item -ItemType Directory -Force "$t\app\server\dist", "$t\node" | Out-Null
+          Copy-Item "$root\app\pos.cmd" "$t\app\pos.cmd"
+          Copy-Item "$root\node\node.exe" "$t\node\node.exe"
+          Set-Content -Encoding ascii "$t\app\server\dist\cli.js" 'process.exit(Number(process.argv[2]))'
+          # -1073741819 = 0xC0000005(접근 위반으로 죽은 경우의 상태 값)
+          foreach ($c in @(@(0, 0), @(1, 1), @(2, 2), @(3, 2), @(-1, 2), @(-1073741819, 2))) {
+            & "$t\app\pos.cmd" $c[0]
+            if ($LASTEXITCODE -ne $c[1]) { throw "종료 코드 $($c[0])이(가) $LASTEXITCODE(으)로 나왔어요(기대 $($c[1]))" }
+          }
+          Remove-Item -Recurse -Force $t
       - name: 시험용 합성 데이터는 실제 설치에 넣지 않고, 시험 설치에만 넣는다
         timeout-minutes: 10
         shell: pwsh
@@ -136,9 +154,6 @@ jobs:
           $ErrorActionPreference = "Stop"
           $pos = "$env:ProgramFiles\FoodBankPOS\app\pos.cmd"
           $demo = Join-Path $env:RUNNER_TEMP 'demo'
-          # pos.cmd가 실패 코드를 그대로 돌려주는지(아래 거절 확인이 이것에 기댄다).
-          & $pos legacy-fake
-          if ($LASTEXITCODE -ne 2) { throw "pos.cmd가 종료 코드를 그대로 돌려주지 않아요($LASTEXITCODE)" }
           & $pos legacy-fake $demo --demo
           if ($LASTEXITCODE -ne 0) { throw "합성 데이터 만들기 실패" }
           # 위 설치는 --test-install 없이 한 실제 설치와 같다. 맞는 DB 이름을 넣어도 보고서도 만들기 전에 멈춘다.
