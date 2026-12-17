@@ -27,6 +27,14 @@ function fakeDir(): string {
   writeFakeExport(d);
   return d;
 }
+/** 파일을 일부러 고친 뒤 manifest 건수를 파일에 맞춘다(건수 확인 말고 다른 검사를 보려고). */
+function syncManifest(dir: string, fake = true): void {
+  const counts: Record<string, number> = {};
+  for (const f of fs.readdirSync(dir).filter((f) => f.endsWith(".jsonl"))) {
+    counts[f.slice(0, -6)] = fs.readFileSync(path.join(dir, f), "utf8").split("\n").filter((l) => l.trim()).length;
+  }
+  fs.writeFileSync(path.join(dir, "manifest.json"), JSON.stringify(fake ? { fake: true, counts } : { counts }));
+}
 after(() => {
   for (const d of tmpDirs) fs.rmSync(d, { recursive: true, force: true });
 });
@@ -58,7 +66,7 @@ describe("예전 값 읽기", () => {
     assert.throws(() => readCollection(d, "customers"), (e: Error) => e instanceof LegacyImportError && e.message === "customers.jsonl 3번째 줄을 읽을 수 없어요.");
     fs.writeFileSync(path.join(d, "products.jsonl"), '{"name":"라면"}\n');
     assert.throws(() => readCollection(d, "products"), /1번째 줄에 문서 이름/);
-    assert.deepEqual(readCollection(d, "없는파일"), []);
+    assert.throws(() => readCollection(d, "없는파일"), /없는파일.jsonl이 없어요/);
   });
 
   it("보고서의 확인할 것 이름마다 설명이 있다", () => {
@@ -253,6 +261,7 @@ describe("옮기다 멈추면 아무것도 남기지 않는다", () => {
   it("읽을 수 없는 줄이 있으면 넣지 않는다", async () => {
     const dir = fakeDir();
     fs.appendFileSync(path.join(dir, "approvals.jsonl"), "깨진 줄\n");
+    syncManifest(dir);
     await assert.rejects(importLegacy(db.pool, dir, NOW), /approvals.jsonl 3번째 줄/);
     for (const t of ["users", "customers", "products", "provisions", "visits", "audit_logs"]) {
       assert.equal((await db.pool.query(`SELECT count(*)::int AS n FROM ${t}`)).rows[0].n, 0, t);
@@ -264,6 +273,7 @@ describe("옮기다 멈추면 아무것도 남기지 않는다", () => {
     // 같은 예전 고객 문서가 두 번 있으면 legacy_id UNIQUE에 걸린다(고객을 넣은 뒤라 사용자·상품은 이미 들어간 상태).
     const line = fs.readFileSync(path.join(dir, "customers.jsonl"), "utf8").split("\n")[0]!;
     fs.appendFileSync(path.join(dir, "customers.jsonl"), line + "\n");
+    syncManifest(dir);
     await assert.rejects(importLegacy(db.pool, dir, NOW));
     for (const t of ["users", "login_events", "customers", "products", "category_policies"]) {
       assert.equal((await db.pool.query(`SELECT count(*)::int AS n FROM ${t}`)).rows[0].n, 0, t);
@@ -276,6 +286,42 @@ describe("옮기다 멈추면 아무것도 남기지 않는다", () => {
   it("내보내기 폴더가 아니면 멈춘다", async () => {
     await assert.rejects(importLegacy(db.pool, tmp(), NOW), /manifest.json/);
     await assert.rejects(importLegacy(db.pool, path.join(tmp(), "없음"), NOW), /폴더가 없어요/);
+  });
+
+  it("파일이 빠지거나 잘린 내보내기는 넣지도 맞춰 보지도 않는다", async () => {
+    const db = await createTestDb(); // 앞 테스트가 채운 DB 말고 빈 DB
+    after(() => db.drop());
+    const empty = async () => {
+      for (const t of ["users", "customers", "products", "provisions"]) {
+        assert.equal((await db.pool.query(`SELECT count(*)::int AS n FROM ${t}`)).rows[0].n, 0, t);
+      }
+    };
+    // 상품 파일이 빠짐: 빈 컬렉션으로 받아들이지 않는다.
+    const missing = fakeDir();
+    fs.rmSync(path.join(missing, "products.jsonl"));
+    await assert.rejects(importLegacy(db.pool, missing, NOW), /products.jsonl이 없어요\(manifest에는 8건\)/);
+    await assert.rejects(verifyLegacy(db.pool, missing, { sample: 3, now: NOW }), /products.jsonl이 없어요/);
+    // 마지막 완전한 줄에서 잘림: 줄 수가 manifest와 다르다.
+    const cut = fakeDir();
+    const lines = fs.readFileSync(path.join(cut, "customers.jsonl"), "utf8").split("\n").filter(Boolean);
+    fs.writeFileSync(path.join(cut, "customers.jsonl"), lines.slice(0, -1).join("\n") + "\n");
+    await assert.rejects(importLegacy(db.pool, cut, NOW), /customers.jsonl의 문서가 30줄인데 manifest에는 31건/);
+    await assert.rejects(verifyLegacy(db.pool, cut, { sample: 3, now: NOW }), /30줄인데/);
+    // 줄 가운데서 잘림: 줄 수가 같아도 줄바꿈으로 끝나지 않는다.
+    const mid = fakeDir();
+    const text = fs.readFileSync(path.join(mid, "provisions.jsonl"), "utf8");
+    fs.writeFileSync(path.join(mid, "provisions.jsonl"), text.slice(0, -10));
+    await assert.rejects(importLegacy(db.pool, mid, NOW), /provisions.jsonl의 문서가 20줄인데 manifest에는 20건/);
+    // manifest에 건수가 없거나 가져오기가 읽는 파일이 빠짐.
+    const noCounts = fakeDir();
+    fs.writeFileSync(path.join(noCounts, "manifest.json"), JSON.stringify({ fake: true }));
+    await assert.rejects(importLegacy(db.pool, noCounts, NOW), /건수\(counts\)가 없어요/);
+    const noName = fakeDir();
+    const m = JSON.parse(fs.readFileSync(path.join(noName, "manifest.json"), "utf8"));
+    delete m.counts.visits;
+    fs.writeFileSync(path.join(noName, "manifest.json"), JSON.stringify(m));
+    await assert.rejects(importLegacy(db.pool, noName, NOW), /manifest.json에 visits 건수가 없어요/);
+    await empty();
   });
 });
 
@@ -332,8 +378,8 @@ describe("pos 명령", () => {
   });
 
   it("--practice는 실제 내보내기에 쓰지 않고, 명령에 맞지 않는 옵션은 받지 않는다", () => {
-    const dir = tmp();
-    fs.writeFileSync(path.join(dir, "manifest.json"), JSON.stringify({ counts: {} }));
+    const dir = fakeDir();
+    syncManifest(dir, false); // 가짜 표시가 없는 내보내기
     assert.equal(pos("import-legacy", dir, "--practice", "--report", path.join(tmp(), "r.json")).code, 2);
     assert.equal(pos("import-legacy", dir, "--sample", "3").code, 2);
     assert.equal(pos("verify-legacy", dir, "--practice").code, 2);
@@ -348,5 +394,7 @@ describe("pos 명령", () => {
     const r = pos("import-legacy", fakeDir(), "--practice", "--report", report);
     assert.equal(r.code, 1);
     assert.match(r.err, /빈 파일이에요/);
+    assert.match(r.err, /pos verify-legacy/);
+    assert.doesNotMatch(r.err, /비어 있어요\)/);
   });
 });

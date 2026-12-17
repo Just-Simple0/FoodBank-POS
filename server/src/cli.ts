@@ -301,7 +301,13 @@ async function legacyCommand(cmd: "import-legacy" | "verify-legacy", rest: strin
       if (code === "EEXIST") {
         const empty = fs.statSync(reportFile).size === 0;
         console.error(`보고서 파일이 이미 있어 덮어쓰지 않아요: ${reportFile}`);
-        if (empty) console.error("빈 파일이에요. 도중에 멈춘 옮기기가 남긴 것이면(DB는 그대로 비어 있어요) 지우고 다시 하세요.");
+        if (empty) {
+          console.error(
+            "빈 파일이에요. 옮기기가 도중에 멈춘 것이라 DB에 들어갔는지는 이 파일로 알 수 없어요. " +
+              `먼저 pos verify-legacy "${exportDir}" 로 DB를 확인하세요. ` +
+              "아무것도 들어가지 않았으면 이 파일을 지우고 다시 하세요(이미 들어간 DB에는 넣기가 거부돼요).",
+          );
+        }
       } else {
         console.error(`보고서 파일을 만들 수 없어요(${code ?? "오류"}): ${reportFile}`);
       }

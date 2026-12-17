@@ -31,18 +31,62 @@ export const IMPORTED_FILES = [
 /** 읽지만 옮기지 않는 파일(계산용 캐시, 처리 화면이 없던 요청). 개수만 보고서에 남긴다. */
 export const SKIPPED_FILES = ["stats_daily", "meta", "adminCounters", "deletionRequests", "sales"] as const;
 
-/** 폴더가 내보내기 폴더인지 확인한다(manifest.json이 있어야 한다). */
+/** manifest.json의 파일별 건수. 내보내기 도구는 모든 파일을 다 쓴 뒤 마지막에 manifest를 쓴다. */
+function manifestCounts(dir: string): Record<string, number> {
+  let m: unknown;
+  try {
+    m = JSON.parse(fs.readFileSync(path.join(dir, "manifest.json"), "utf8"));
+  } catch {
+    throw new LegacyImportError(`${dir}의 manifest.json을 읽을 수 없어요.`);
+  }
+  const counts = (m as { counts?: unknown } | null)?.counts;
+  if (!counts || typeof counts !== "object" || Array.isArray(counts)) {
+    throw new LegacyImportError("manifest.json에 파일별 건수(counts)가 없어요. 예전 앱 내보내기 도구로 만든 폴더를 주세요.");
+  }
+  for (const [name, n] of Object.entries(counts)) {
+    if (!/^[A-Za-z0-9_]+$/.test(name) || !Number.isInteger(n) || (n as number) < 0) {
+      throw new LegacyImportError(`manifest.json의 건수를 읽을 수 없어요: ${name}`);
+    }
+  }
+  return counts as Record<string, number>;
+}
+
+/**
+ * 폴더가 끝까지 쓰인 내보내기 폴더인지 확인한다. 넣기와 확인 모두 이것을 먼저 통과해야 한다.
+ * - manifest.json이 있고, 가져오기가 읽는 파일이 모두 manifest에 있다.
+ * - manifest에 적힌 파일이 모두 있고, 문서 줄 수가 건수와 같고, 마지막 줄이 줄바꿈으로 끝난다.
+ * 복사 도중 파일이 빠지거나 잘리면 빈 컬렉션이나 일부만 넣지 않고 멈춘다.
+ */
 export function checkExportDir(dir: string): void {
   if (!fs.existsSync(dir) || !fs.statSync(dir).isDirectory()) throw new LegacyImportError(`폴더가 없어요: ${dir}`);
   if (!fs.existsSync(path.join(dir, "manifest.json"))) {
-    throw new LegacyImportError(`${dir}에 manifest.json이 없어요. 예전 앱 내보내기 폴더를 주세요.`);
+    throw new LegacyImportError(`${dir}에 manifest.json이 없어요. 예전 앱 내보내기 폴더를 주세요(내보내기가 끝나야 생겨요).`);
+  }
+  const counts = manifestCounts(dir);
+  for (const name of [...IMPORTED_FILES, ...SKIPPED_FILES]) {
+    if (!(name in counts)) {
+      throw new LegacyImportError(`manifest.json에 ${name} 건수가 없어요. 이 앱의 내보내기 도구로 다시 내보내세요.`);
+    }
+  }
+  for (const [name, n] of Object.entries(counts)) {
+    const file = path.join(dir, `${name}.jsonl`);
+    if (!fs.existsSync(file)) {
+      throw new LegacyImportError(`${name}.jsonl이 없어요(manifest에는 ${n}건). 내보내기 폴더를 처음부터 다시 복사하세요.`);
+    }
+    const text = fs.readFileSync(file, "utf8");
+    const lines = text.split(/\r?\n/).filter((l) => l.trim()).length;
+    if (lines !== n || (n > 0 && !text.endsWith("\n"))) {
+      throw new LegacyImportError(
+        `${name}.jsonl의 문서가 ${lines}줄인데 manifest에는 ${n}건이에요. 복사가 덜 됐거나 잘린 파일일 수 있어요. 내보내기 폴더를 처음부터 다시 복사하세요.`,
+      );
+    }
   }
 }
 
-/** 컬렉션 파일 하나를 읽는다. 없으면 빈 목록. 읽을 수 없는 줄이 있으면 멈춘다(그 줄 번호만 알린다). */
+/** 컬렉션 파일 하나를 읽는다. 없으면 멈춘다(checkExportDir가 먼저 건수까지 확인한다). 읽을 수 없는 줄이 있으면 멈춘다(그 줄 번호만 알린다). */
 export function readCollection(dir: string, name: string): LegacyDoc[] {
   const file = path.join(dir, `${name}.jsonl`);
-  if (!fs.existsSync(file)) return [];
+  if (!fs.existsSync(file)) throw new LegacyImportError(`${name}.jsonl이 없어요.`);
   const out: LegacyDoc[] = [];
   const lines = fs.readFileSync(file, "utf8").split(/\r?\n/);
   lines.forEach((line, i) => {

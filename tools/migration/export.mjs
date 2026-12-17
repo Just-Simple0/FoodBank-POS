@@ -6,7 +6,7 @@
 //   cd tools/migration && npm install
 //   $env:GOOGLE_APPLICATION_CREDENTIALS="C:\안전한\폴더\key.json"   (PowerShell)
 //   node export.mjs --count            문서 수만 센다(읽기 횟수 가늠)
-//   node export.mjs --out <폴더>       내보내기(폴더가 비어 있어야 함)
+//   node export.mjs --out <폴더>       내보내기(아직 없는 폴더: 도구가 만들고 이 계정만 열게 막음)
 
 import fs from "node:fs";
 import path from "node:path";
@@ -14,6 +14,7 @@ import { parseArgs } from "node:util";
 import { applicationDefault, initializeApp } from "firebase-admin/app";
 import { getFirestore } from "firebase-admin/firestore";
 import { COLLECTIONS, encode, SUBCOLLECTIONS, unknownCollections } from "./encode.mjs";
+import { prepareOutDir } from "./protect.mjs";
 
 const PAGE = 500;
 const { values } = parseArgs({ options: { count: { type: "boolean" }, out: { type: "string" } } });
@@ -75,11 +76,13 @@ async function main() {
   }
 
   const outDir = path.resolve(values.out);
-  if (fs.existsSync(outDir) && fs.readdirSync(outDir).length) {
-    console.error(`비어 있지 않은 폴더예요: ${outDir}`);
+  try {
+    prepareOutDir(outDir);
+  } catch (e) {
+    console.error(e.message);
     process.exit(1);
   }
-  fs.mkdirSync(outDir, { recursive: true, mode: 0o700 });
+  // manifest.json은 모든 파일을 다 쓴 뒤 마지막에 쓴다. pos import-legacy는 파일마다 줄 수를 이 건수와 맞춰 본다.
   const manifest = { exportedAt: new Date().toISOString(), counts: {}, unknownCollections: unknown };
   for (const c of COLLECTIONS) manifest.counts[c] = await dump(db.collection(c), path.join(outDir, `${c}.jsonl`));
   for (const s of SUBCOLLECTIONS) {
