@@ -56,8 +56,19 @@ const AUDIT_TYPE_LABEL: Record<string, string> = {
   backup_exported: "백업 파일 내보내기",
 };
 
-/** 모르는 종류(옮겨 온 옛 기록 등)는 이름을 그대로 보인다. */
-export const auditTypeLabel = (type: string) => ownLabel(AUDIT_TYPE_LABEL, type) ?? type;
+/**
+ * 예전 앱에서 옮겨 온 요청·기록은 종류 이름 앞에 legacy_가 붙어 있다. '예전 앱: '을 붙이고 나머지 이름으로 찾는다.
+ * 그 밖에 모르는 종류는 이름을 그대로 보인다.
+ */
+function typeLabel(map: Readonly<Record<string, string>>, type: string): string {
+  if (type.startsWith("legacy_")) {
+    const rest = type.slice("legacy_".length);
+    return `예전 앱: ${ownLabel(map, rest) ?? rest}`;
+  }
+  return ownLabel(map, type) ?? type;
+}
+
+export const auditTypeLabel = (type: string) => typeLabel(AUDIT_TYPE_LABEL, type);
 
 export const APPROVAL_TYPE_LABEL: Record<string, string> = {
   customer_add: "고객 등록",
@@ -68,7 +79,7 @@ export const APPROVAL_TYPE_LABEL: Record<string, string> = {
   provision_delete: "제공 내역 삭제",
   lifelove_delete: "생명사랑 취소",
 };
-export const approvalTypeLabel = (type: string) => ownLabel(APPROVAL_TYPE_LABEL, type) ?? type;
+export const approvalTypeLabel = (type: string) => typeLabel(APPROVAL_TYPE_LABEL, type);
 
 /** 유형 표의 색: 등록은 초록, 지우기는 빨강, 나머지는 기본(예전 앱과 같은 구분). */
 export function approvalTone(type: string): "leaf" | "danger" | "neutral" {
@@ -103,8 +114,44 @@ const nameBirth = (name: unknown, birth: unknown) => {
   return b ? `${str(name)} (${formatDay(b)})` : str(name);
 };
 
+/**
+ * 예전 앱에서 옮겨 온 요청(종류 legacy_…, 모두 취소됨). 내용은 예전 앱 모양 그대로라 새 요청 칸으로 읽지 않는다.
+ * payload.payload가 예전 요청의 내용이다: 제공 요청은 displayTarget·displaySummary, 고객 등록은 name·birth, 엑셀 올리기는 rows.
+ */
+const isLegacy = (a: Approval) => a.type.startsWith("legacy_");
+const legacyPayload = (a: Approval) => obj(obj(a.payload).payload);
+
+function legacyTarget(a: Approval): string {
+  const old = legacyPayload(a);
+  const shownTarget = str(old.displayTarget).trim();
+  if (shownTarget) return shownTarget;
+  const name = str(old.name).trim();
+  if (name) return [name, str(old.birth).trim()].filter(Boolean).join(" ");
+  if (Array.isArray(old.rows)) return `${formatCount(old.rows.length)}줄`;
+  return "-";
+}
+
+function changeLines(a: Approval): string[] {
+  return Object.entries(obj(a.changes)).map(([k, c]) => {
+    const v = (x: unknown) => (k === "birth" && str(x) ? formatDay(str(x)) : shown(x));
+    return `${fieldLabel(k)}: ${v(obj(c).from)} → ${v(obj(c).to)}`;
+  });
+}
+
+function legacySummary(a: Approval): string {
+  const shownSummary = str(legacyPayload(a).displaySummary).trim();
+  if (shownSummary) return shownSummary;
+  const keys = Object.keys(obj(a.changes));
+  if (keys.length) {
+    const parts = keys.slice(0, 5).map((k) => `${fieldLabel(k)} → ${shown(obj(obj(a.changes)[k]).to)}`);
+    return parts.join(", ") + (keys.length > 5 ? ` 외 ${keys.length - 5}개` : "");
+  }
+  return "-";
+}
+
 /** 승인 요청의 '대상' 칸. */
 export function approvalTarget(a: Approval): string {
+  if (isLegacy(a)) return legacyTarget(a);
   const p = obj(a.payload);
   switch (a.type) {
     case "customer_add": {
@@ -132,6 +179,7 @@ export function approvalTarget(a: Approval): string {
 
 /** 승인 요청의 '내용' 칸. */
 export function approvalSummary(a: Approval): string {
+  if (isLegacy(a)) return legacySummary(a);
   const p = obj(a.payload);
   switch (a.type) {
     case "customer_add": {
@@ -168,14 +216,10 @@ export function approvalSummary(a: Approval): string {
   }
 }
 
-/** 고객 고치기 요청의 바뀌는 칸 모두(전 → 후). 승인 확인 창과 칸 풍선 도움말에 쓴다. */
+/** 고객 고치기 요청(과 예전 앱 요청)의 바뀌는 칸 모두(전 → 후). 승인 확인 창과 칸 풍선 도움말에 쓴다. */
 export function approvalChanges(a: Approval): string[] {
-  if (a.type !== "customer_update") return [];
-  return Object.entries(a.changes ?? {}).map(([k, c]) => {
-    const isBirth = k === "birth";
-    const v = (x: unknown) => (isBirth && str(x) ? formatDay(str(x)) : shown(x));
-    return `${fieldLabel(k)}: ${v(c.from)} → ${v(c.to)}`;
-  });
+  if (a.type !== "customer_update" && !isLegacy(a)) return [];
+  return changeLines(a);
 }
 
 /** 승인하면 생길(바뀔) 고객의 이름·생년월일. 같은 고객 재확인에 쓴다. */

@@ -36,6 +36,8 @@ jobs:
       - run: npm run typecheck
       - run: npm run build
       - run: npm test
+      - name: 예전 앱 내보내기 도구의 값 변환 시험(가짜 값, firebase-admin 없이)
+        run: node --test tools/migration/encode.test.mjs tools/migration/protect.test.mjs
       # 태그 릴리스는 Ubuntu에서 묶으므로 여기서도 같은 확인을 한다.
       - name: 릴리스 묶음을 풀어 돌려 보기
         run: node tools/release/package.mjs --check

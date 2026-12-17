@@ -1,0 +1,46 @@
+import fs from "node:fs";
+import { parseEnv } from "node:util";
+import { APP_DB } from "../ops/setup.js";
+
+/**
+ * 가짜 내보내기 연습(pos import-legacy --practice)을 넣을 DB가 버려도 되는 연습용 DB인지 확인한다.
+ * 가짜 데이터가 새로 설치한 실제 서버 DB(아직 비어 있는)에 들어가면 지울 수 없고(백업 되살리기뿐) 실제 이전도 막힌다.
+ * 그래서 연습은 설치 설정을 다시 쓰지 않고, 따로 지정한 이름이 _practice로 끝나는 DB에서만 한다.
+ */
+export const PRACTICE_SUFFIX = "_practice";
+
+/** postgres URL의 DB 이름. 읽을 수 없으면 null. */
+export function dbNameOf(url: string): string | null {
+  try {
+    const name = decodeURIComponent(new URL(url).pathname.replace(/^\//, ""));
+    return name || null;
+  } catch {
+    return null;
+  }
+}
+
+/** 설치 설정 파일(pos.env)의 DATABASE_URL. 파일이 없으면 null, 읽을 수 없으면 "unreadable". */
+export function installedDatabaseUrl(envFile: string): string | null | "unreadable" {
+  if (!fs.existsSync(envFile)) return null;
+  try {
+    return parseEnv(fs.readFileSync(envFile, "utf8")).DATABASE_URL ?? null;
+  } catch {
+    return "unreadable";
+  }
+}
+
+/**
+ * 연습해도 되는 DB면 null, 아니면 거부 이유.
+ * - fromShell: DATABASE_URL을 설정 파일(pos.env, .env)이 아니라 이 명령을 띄운 창에서 직접 정했는지.
+ * - dbName: 실제로 접속한 DB 이름(SELECT current_database()).
+ * - installedUrl: 설치 설정 파일의 DATABASE_URL(없으면 null, 못 읽으면 "unreadable").
+ */
+export function practiceProblem(o: { fromShell: boolean; dbName: string; installedUrl: string | null | "unreadable" }): string | null {
+  const how = `연습용 DB를 새로 만들고(이름은 ${PRACTICE_SUFFIX}로 끝나게, 예: pos_legacy${PRACTICE_SUFFIX}) 이 창에서 $env:DATABASE_URL로 정한 뒤 하세요. docs/migration.md 3번을 보세요.`;
+  if (!o.fromShell) return `--practice는 설정 파일의 DB를 쓰지 않아요. ${how}`;
+  if (o.dbName === APP_DB) return `${APP_DB}는 pos setup이 만든 실제 서버 DB예요. ${how}`;
+  if (!o.dbName.endsWith(PRACTICE_SUFFIX)) return `연습용 DB 이름은 ${PRACTICE_SUFFIX}로 끝나야 해요(지금: ${o.dbName}). ${how}`;
+  if (o.installedUrl === "unreadable") return "이 PC의 설치 설정(pos.env)을 읽지 못해 같은 DB인지 확인할 수 없어요. 관리자 권한 PowerShell에서 다시 하세요.";
+  if (o.installedUrl !== null && dbNameOf(o.installedUrl) === o.dbName) return `이 PC의 설치 설정(pos.env)이 쓰는 DB와 같아요(${o.dbName}). ${how}`;
+  return null;
+}

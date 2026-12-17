@@ -8,12 +8,12 @@ import { migrate } from "../../src/migrate.js";
  * 테스트마다 임시 DB를 만든다. TEST_DATABASE_URL은 DB를 만들 수 있는 로컬 계정이어야 한다.
  * 예: postgres://postgres@127.0.0.1:5432/postgres
  */
-export async function createTestDb(): Promise<{ pool: Pool; url: string; drop: () => Promise<void> }> {
+export async function createTestDb(suffix = ""): Promise<{ pool: Pool; url: string; drop: () => Promise<void> }> {
   const admin = process.env.TEST_DATABASE_URL;
   if (!admin) throw new Error("TEST_DATABASE_URL을 정하세요(로컬 PostgreSQL 관리자 접속 주소).");
   if (!isLocalDatabaseUrl(admin)) throw new Error("TEST_DATABASE_URL은 이 PC의 PostgreSQL만 쓸 수 있어요.");
 
-  const name = `pos_test_${randomBytes(6).toString("hex")}`;
+  const name = `pos_test_${randomBytes(6).toString("hex")}${suffix}`;
   const adminQuery = async (sql: string) => {
     const c = new pg.Client({ connectionString: admin });
     try {
