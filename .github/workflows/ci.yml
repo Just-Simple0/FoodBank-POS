@@ -136,6 +136,9 @@ jobs:
           $ErrorActionPreference = "Stop"
           $pos = "$env:ProgramFiles\FoodBankPOS\app\pos.cmd"
           $demo = Join-Path $env:RUNNER_TEMP 'demo'
+          # pos.cmd가 실패 코드를 그대로 돌려주는지(아래 거절 확인이 이것에 기댄다).
+          & $pos legacy-fake
+          if ($LASTEXITCODE -ne 2) { throw "pos.cmd가 종료 코드를 그대로 돌려주지 않아요($LASTEXITCODE)" }
           & $pos legacy-fake $demo --demo
           if ($LASTEXITCODE -ne 0) { throw "합성 데이터 만들기 실패" }
           # 위 설치는 --test-install 없이 한 실제 설치와 같다. 맞는 DB 이름을 넣어도 보고서도 만들기 전에 멈춘다.
