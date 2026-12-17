@@ -33,8 +33,18 @@ export interface UpdateControl {
   /** 최신 공개 버전(초안·시험판 제외). */
   latest: () => Promise<string>;
   readStatus: () => UpdateStatus | null;
-  /** 업데이트 작업을 띄운다(관리직 화면에서 누름). 띄우기 전에 queued를 남긴다. 실패하면 예외. */
+  /** 화면·터미널 공통 업데이트 잠금을 누가 잡고 있는지(터미널의 pos update 포함). */
+  busy: () => boolean;
+  /** 업데이트 작업을 띄운다(관리직 화면에서 누름). 잠금을 잡고 queued를 남긴 뒤 띄운다. 잠금을 못 잡으면 UpdateBusyError, 그 밖의 실패도 예외. */
   launch: (to: string) => Promise<void>;
+}
+
+/** 다른 업데이트가 잠금을 잡고 있어 띄우지 않았다(아무것도 쓰지 않음). */
+export class UpdateBusyError extends Error {
+  constructor() {
+    super("업데이트가 이미 진행 중이에요.");
+    this.name = "UpdateBusyError";
+  }
 }
 
 export const UPDATE_FIRST_MS = 60_000;

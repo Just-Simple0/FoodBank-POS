@@ -21,7 +21,8 @@ import { appHosts, dataLayout, installPaths, listeningOnAny, portInUse, spawnRun
 import { DEFAULT_RELEASES_URL, fetchLatestVersion, runUpdate, type UpdateStatus } from "./ops/update.js";
 import { copyRunnerNode, launchUpdateTask, samePath, updateLogName } from "./ops/update-launch.js";
 import { notify } from "./access.js";
-import { UpdateChecker, type UpdateControl } from "./update-check.js";
+import { UpdateBusyError, UpdateChecker, type UpdateControl } from "./update-check.js";
+import { acquireUpdateLock, updateLocked } from "./update-lock.js";
 import { readStatus, writeStatus } from "./update-status.js";
 import { checkExportDir, issueLine, LegacyImportError } from "./legacy/data.js";
 import { isFakeExport, writeFakeExport } from "./legacy/fake.js";
@@ -192,6 +193,19 @@ function serviceDeps(): ServiceDeps {
 }
 
 /** pg_restore에 넘길 접속 인자(암호 없이). */
+/** DB에 접속되는지 잠깐 기다리며 확인한다(PostgreSQL을 다시 켠 직후). */
+async function waitForDb(pool: ReturnType<typeof createPool>, tries = 15): Promise<boolean> {
+  for (let i = 0; i < tries; i++) {
+    try {
+      await pool.query("SELECT 1");
+      return true;
+    } catch {
+      await new Promise((r) => setTimeout(r, 2000));
+    }
+  }
+  return false;
+}
+
 function restoreArgs(databaseUrl: string): string {
   const cs = parseConnectionString(databaseUrl);
   return [`-h ${cs.host ?? "127.0.0.1"}`, `-p ${cs.port ?? "5432"}`, cs.user ? `-U ${cs.user}` : "", `-d ${cs.database ?? ""}`].filter(Boolean).join(" ");
@@ -397,9 +411,16 @@ function updateControl(): UpdateControl {
     mode: process.platform === "win32" && g.kind === "exe" ? "screen" : "terminal",
     latest: () => fetchLatestVersion(fetch, process.env.POS_RELEASES_URL?.trim() || DEFAULT_RELEASES_URL),
     readStatus: () => readStatus(L.updates),
+    busy: () => updateLocked(L.updates),
     launch: async (to) => {
+      // 화면·터미널 공통 잠금을 먼저 잡는다. 띄운 작업(pos update --from-screen)이 넘겨받는다.
+      const lock = acquireUpdateLock(L.updates, "screen");
+      if (!lock.ok) throw new UpdateBusyError();
       const startedAt = new Date().toISOString();
-      if (!writeStatus(L.updates, { state: "queued", from: current, to, startedAt })) throw new Error("업데이트 상태 파일을 쓰지 못했어요.");
+      if (!writeStatus(L.updates, { state: "queued", from: current, to, startedAt })) {
+        lock.release();
+        throw new Error("업데이트 상태 파일을 쓰지 못했어요.");
+      }
       try {
         // 설치 파일이 node\node.exe를 바꿀 수 있게 업데이트는 사본으로 돈다.
         const runner = copyRunnerNode(g.node, g.updates);
@@ -407,6 +428,7 @@ function updateControl(): UpdateControl {
       } catch (e) {
         const message = (e instanceof Error ? e.message : String(e)).slice(0, 300);
         writeStatus(L.updates, { state: "done", from: current, to, startedAt, finishedAt: new Date().toISOString(), ok: false, message });
+        lock.release();
         throw e;
       }
     },
@@ -625,6 +647,8 @@ async function main(argv: string[]): Promise<number> {
             appListening: (port) => listeningOnAny(port, appHosts(config.host)),
             install: g,
             runningInstallNode: samePath(process.execPath, g.node),
+            acquireLock: () => acquireUpdateLock(L.updates, "cli", { adopt: !!values["from-screen"] }),
+            dbReady: () => waitForDb(pool),
             fetchInstaller: (v) => downloadInstaller(v, { dir: g.updates, base: process.env.POS_DOWNLOAD_BASE?.trim() || undefined }),
             onStatus: (st) => {
               last = st;

@@ -100,7 +100,7 @@ tailscale serve --bg 3000
 
 순서는 아래 `pos update`와 같고, 새 버전 받기만 다릅니다: 지금 버전과 새 버전의 설치 파일을 먼저 받아(`.sha256`으로 확인) → 앱 멈춤 → 업데이트 전 백업 → PostgreSQL 멈춤 → 새 설치 파일을 조용히 실행 → PostgreSQL 시작 → DB 구조 변경 적용 → 앱 시작·응답 확인. 도중에 실패하면 받아 둔 지금 버전의 설치 파일로 되돌리고 관리직 알림 **업데이트 실패**를 남깁니다. 기록은 `C:\ProgramData\FoodBankPOS\logs\update-<시각>.log`에 있습니다.
 
-- 서버 PC에서 바로 해도 됩니다: 관리자 권한 PowerShell에서 `pos update`.
+- 서버 PC에서 바로 해도 됩니다: 관리자 권한 PowerShell에서 `pos update`. 화면에서 띄운 업데이트가 진행 중이면 아무것도 바꾸지 않고 끝나니, 끝난 뒤 다시 하세요(반대로 `pos update`가 도는 동안에는 화면에서 누를 수 없습니다).
 - 확인을 끄려면 `pos.env`에 `UPDATE_CHECK=off`를 넣고 `Restart-Service FoodBankPOS`.
 - PostgreSQL은 큰 버전(16)이 바뀌지 않습니다. 설치 파일에는 16의 작은 버전만 들어갑니다.
 

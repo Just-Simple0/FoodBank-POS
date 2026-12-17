@@ -1,6 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import type { BackupResult } from "../auto-backup.js";
+import type { LockInfo, LockResult } from "../update-lock.js";
 import { APP_SERVICE, PG_SERVICE } from "./service.js";
 import {
   childEnv,
@@ -113,6 +114,10 @@ export interface UpdateDeps {
   onStatus?: (s: UpdateStatus) => void;
   /** .exe 설치: 이 프로세스가 설치 폴더의 node.exe로 돌고 있는지. 그러면 설치 파일이 그 파일을 바꿀 수 없다. */
   runningInstallNode?: boolean;
+  /** 화면·터미널 공통 업데이트 잠금을 잡는다(받기·서비스 변경 전에). 누가 잡고 있으면 아무것도 바꾸지 않고 그만둔다. */
+  acquireLock?: () => LockResult;
+  /** DB에 접속되는지(잠깐 기다리며 확인). 되돌린 뒤 DB와 앱을 따로 확인한다. */
+  dbReady?: () => Promise<boolean>;
   now?: () => Date;
 }
 
@@ -127,6 +132,16 @@ interface Track {
   midway: (now: string | null) => string;
   notYet: (installed: string | null) => string;
   manualRevert: string;
+  /**
+   * 새 버전 설치를 실제로 시작했는지(.exe 설치만). 설치 파일은 시작하면 이전 파일을 먼저 지우므로,
+   * 실패했으면 package.json 버전이 그대로여도 이전 설치 파일로 되돌린다. 없으면 버전으로만 판단한다(Scoop).
+   */
+  installStarted?: () => boolean;
+}
+
+/** 설치가 실패했거나 버전이 맞지 않을 때 이전 버전으로 되돌려야 하는지. */
+function needsRevert(track: Track, now: string | null, current: string): boolean {
+  return now !== current || (track.installStarted?.() ?? false);
 }
 
 function scoopTrack(d: UpdateDeps): Track {
@@ -155,13 +170,15 @@ function scoopTrack(d: UpdateDeps): Track {
  */
 function exeTrack(d: UpdateDeps, newSetup: string, oldSetup: string): Track {
   const { run, err } = d;
-  const runSetup = async (file: string) => {
+  let started = false;
+  const runSetup = async (file: string, isNew: boolean) => {
     const pg = await serviceState(run, PG_SERVICE);
     const pgWasRunning = pg !== "Missing" && pg !== "Stopped";
     if (pgWasRunning && !(await stopService(run, PG_SERVICE))) {
       err(`${PG_SERVICE} 서비스를 멈추지 못해 설치 파일을 실행하지 않았어요.`);
       return false;
     }
+    if (isNew) started = true;
     const r = await run(file, INSTALLER_ARGS, { inherit: true });
     if (pgWasRunning && !(await startService(run, PG_SERVICE))) {
       err(`${PG_SERVICE} 서비스를 다시 시작하지 못했어요.`);
@@ -171,9 +188,10 @@ function exeTrack(d: UpdateDeps, newSetup: string, oldSetup: string): Track {
   };
   return {
     installing: `새 버전 설치 중(${path.basename(newSetup)})…`,
-    install: () => runSetup(newSetup),
-    revert: () => runSetup(oldSetup),
-    failed: "새 버전 설치 파일이 실패했어요. 앱은 이전 버전 그대로예요.",
+    install: () => runSetup(newSetup, true),
+    revert: () => runSetup(oldSetup, false),
+    installStarted: () => started,
+    failed: "새 버전 설치 파일을 실행하지 못했어요. 앱은 이전 버전 그대로예요.",
     midway: (now) => `설치 파일이 도중에 실패했어요(지금 ${now ?? "설치 폴더를 읽을 수 없음"}).`,
     notYet: (installed) => `설치 파일을 실행했는데 버전이 바뀌지 않았어요(지금 ${installed ?? "알 수 없음"}).`,
     manualRevert: `Stop-Service ${PG_SERVICE}; & "${oldSetup}" ${INSTALLER_ARGS.join(" ")}; Start-Service ${PG_SERVICE}`,
@@ -181,6 +199,31 @@ function exeTrack(d: UpdateDeps, newSetup: string, oldSetup: string): Track {
 }
 
 export async function runUpdate(o: UpdateOptions, d: UpdateDeps): Promise<number> {
+  if (o.check || !d.acquireLock || d.platform !== "win32") return runUpdateUnlocked(o, d);
+  // 화면·터미널 공통 잠금: 받기·백업·서비스 변경보다 먼저 잡는다. 못 잡으면 진행 상황도 쓰지 않는다(진행 중인 쪽 기록을 덮지 않게).
+  const lock = d.acquireLock();
+  if (!lock.ok) {
+    d.err(busyMessage(lock.holder));
+    return 1;
+  }
+  try {
+    return await runUpdateUnlocked(o, d);
+  } finally {
+    lock.release();
+  }
+}
+
+export function busyMessage(holder: LockInfo | null): string {
+  const what =
+    holder?.owner === "screen"
+      ? "관리직 화면에서 띄운 업데이트가 이미 진행 중이에요."
+      : holder?.owner === "cli"
+        ? `다른 pos update가 이미 진행 중이에요(프로세스 ${holder.pid}).`
+        : "다른 업데이트가 진행 중인 것 같아요(잠금 파일을 읽지 못했어요).";
+  return `${what} 끝난 뒤 다시 하세요. 아무것도 받거나 바꾸지 않았어요.`;
+}
+
+async function runUpdateUnlocked(o: UpdateOptions, d: UpdateDeps): Promise<number> {
   if (o.check || !d.onStatus) return updateInner(o, d, () => undefined);
   // 진행 상황: 실제로 바꾸기 시작한 뒤(started)에만 남긴다. 마지막 오류 한 줄을 결과에 붙인다.
   let lastError = "";
@@ -313,7 +356,7 @@ async function updateInner(o: UpdateOptions, d: UpdateDeps, markStarted: (from: 
     err(`업데이트 중 오류가 났어요: ${e instanceof Error ? e.message : String(e)}`);
     try {
       // 새 버전을 받기 시작한 뒤에는 이전 버전이 확인될 때만 그대로 다시 켠다(current가 없거나 깨졌으면 되돌린다).
-      if (s.installTried && readVersion(g.appDir) !== d.currentVersion) await rollback(ctx, s.backupFile!);
+      if (s.installTried && needsRevert(track, readVersion(g.appDir), d.currentVersion)) await rollback(ctx, s.backupFile!);
       else await restart();
     } catch (e2) {
       err(`되돌리는 중에도 오류가 났어요: ${e2 instanceof Error ? e2.message : String(e2)}. Start-Service ${APP_SERVICE}로 앱 상태를 확인하세요.`);
@@ -364,8 +407,8 @@ async function afterStop(c: Ctx): Promise<number> {
   s.installTried = true;
   if (!(await track.install())) {
     const now = readVersion(g.appDir);
-    if (now !== d.currentVersion) {
-      // 도중에 실패해 버전이 바뀌었거나 설치 폴더가 깨졌다: 그대로 다시 켜지 않고 이전 버전으로 되돌린다.
+    if (needsRevert(track, now, d.currentVersion)) {
+      // 도중에 실패해 버전이 바뀌었거나 설치 폴더가 깨졌다(.exe는 시작만 해도 이전 파일을 지운다): 그대로 다시 켜지 않고 이전 버전으로 되돌린다.
       err(track.midway(now));
       await rollback(c, b.file);
       return 1;
@@ -377,7 +420,7 @@ async function afterStop(c: Ctx): Promise<number> {
   const installed = readVersion(g.appDir);
   if (installed !== latest) {
     err(track.notYet(installed));
-    if (installed !== d.currentVersion) await rollback(c, b.file);
+    if (needsRevert(track, installed, d.currentVersion)) await rollback(c, b.file);
     else await restart();
     return 1;
   }
@@ -429,9 +472,18 @@ async function rollback(c: Ctx, backupFile: string) {
   }
   const back = (await track.revert()) && readVersion(g.appDir) === d.currentVersion;
   if (!back) err(`되돌리지 못했어요. ${track.manualRevert}을(를) 직접 실행하세요.`);
-  else if (wasRunning) {
-    const ok = (await startService(run, APP_SERVICE)) && (await d.waitForHealth(d.port, d.host));
-    log(ok ? `이전 버전 ${d.currentVersion}으로 다시 돌고 있어요.` : `이전 버전도 시작되지 않았어요.`);
+  else {
+    log(`이전 버전 ${d.currentVersion} 파일로 되돌렸어요.`);
+    // DB와 앱을 따로 확인한다(설치 파일은 PostgreSQL 프로그램도 바꾼다).
+    if (d.dbReady) {
+      if (await d.dbReady()) log("DB: 접속돼요.");
+      else err(`DB에 접속하지 못했어요. Get-Service ${PG_SERVICE}로 PostgreSQL 서비스를 확인하고 Start-Service ${PG_SERVICE}로 시작하세요.`);
+    }
+    if (wasRunning) {
+      const ok = (await startService(run, APP_SERVICE)) && (await d.waitForHealth(d.port, d.host));
+      if (ok) log(`앱: 이전 버전 ${d.currentVersion}으로 다시 돌고 있어요.`);
+      else err(`이전 버전도 시작되지 않았어요. Start-Service ${APP_SERVICE} 뒤 pos service status로 확인하세요.`);
+    }
   }
   err("");
   err("DB에 새 버전의 구조 변경이 일부 들어갔을 수 있어요. 앱이 이상하면 업데이트 전 백업으로 되살리세요:");

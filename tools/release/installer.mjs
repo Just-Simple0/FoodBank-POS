@@ -176,6 +176,7 @@ function onlyChild(dir) {
 }
 
 function copyFiltered(src, dest, rel, keep) {
+  fs.mkdirSync(dest, { recursive: true });
   for (const name of fs.readdirSync(src)) {
     const r = rel ? `${rel}/${name}` : name;
     if (!keep(r)) continue;
@@ -184,7 +185,6 @@ function copyFiltered(src, dest, rel, keep) {
     const st = fs.lstatSync(from);
     if (st.isSymbolicLink()) fail(`링크는 넣지 않아요: ${r}`);
     if (st.isDirectory()) {
-      fs.mkdirSync(to, { recursive: true });
       copyFiltered(from, to, r, keep);
     } else fs.copyFileSync(from, to);
   }
@@ -239,7 +239,6 @@ async function main() {
   tarExtract(pgZip, path.join(work, "pg"));
   const pgsql = path.join(work, "pg", "pgsql");
   if (!fs.existsSync(pgsql)) fail("PostgreSQL 묶음에 pgsql 폴더가 없어요.");
-  fs.mkdirSync(path.join(stage, "pgsql"));
   copyFiltered(pgsql, path.join(stage, "pgsql"), "", keepPgPath);
   for (const need of ["pg_ctl.exe", "postgres.exe", "initdb.exe", "psql.exe", "pg_dump.exe", "pg_restore.exe"]) {
     if (!fs.existsSync(path.join(stage, "pgsql", "bin", need))) fail(`PostgreSQL 묶음에 bin\\${need}가 없어요.`);

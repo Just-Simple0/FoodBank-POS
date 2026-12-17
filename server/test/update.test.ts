@@ -4,7 +4,7 @@ import request from "supertest";
 import { createApp } from "../src/app.js";
 import type { Pool } from "../src/db.js";
 import type { UpdateStatus } from "../src/ops/update.js";
-import { syncUpdateNotice, UpdateChecker, type UpdateControl, type UpdateMode } from "../src/update-check.js";
+import { syncUpdateNotice, UpdateBusyError, UpdateChecker, type UpdateControl, type UpdateMode } from "../src/update-check.js";
 import { createTestDb } from "./helpers/db.js";
 import { FakeTailnet } from "./helpers/fake.js";
 
@@ -27,6 +27,10 @@ class FakeControl implements UpdateControl {
   status: UpdateStatus | null = null;
   launched: string[] = [];
   launchFails = false;
+  /** 화면·터미널 공통 잠금을 누가 잡고 있음(터미널의 pos update 등). */
+  locked = false;
+  /** 확인하는 사이 다른 쪽이 잠금을 먼저 잡음. */
+  lockedOnLaunch = false;
   checks = 0;
   constructor(private readonly clock: () => Date) {}
   latest = async () => {
@@ -35,7 +39,9 @@ class FakeControl implements UpdateControl {
     return this.latestVersion;
   };
   readStatus = () => this.status;
+  busy = () => this.locked;
   launch = async (to: string) => {
+    if (this.lockedOnLaunch) throw new UpdateBusyError();
     if (this.launchFails) throw new Error("Access is denied.(예시)");
     this.launched.push(to);
     this.status = { state: "queued", from: this.current, to, startedAt: this.clock().toISOString() };
@@ -206,6 +212,30 @@ describe("관리직 화면 업데이트 API", () => {
     assert.equal(r.status, 502);
     assert.equal(r.body.error, "UPDATE_CHECK_FAILED");
     assert.deepEqual(control.launched, []);
+  });
+
+  it("터미널의 pos update가 잠금을 잡고 있으면 확인·띄우기·기록 없이 거절하고, 화면에는 진행 중으로 보인다", async () => {
+    control.locked = true;
+    const r = await as(manager).post("/api/admin/update");
+    assert.equal(r.status, 409);
+    assert.equal(r.body.error, "UPDATE_RUNNING");
+    assert.equal(control.checks, 0);
+    assert.deepEqual(control.launched, []);
+    assert.equal(control.status, null);
+    const { rows } = await pool.query("SELECT 1 FROM audit_logs WHERE type = 'update_started'");
+    assert.equal(rows.length, 0);
+    const v = await as(manager).get("/api/admin/update");
+    assert.equal(v.body.running, true);
+  });
+
+  it("확인하는 사이 다른 쪽이 먼저 잠금을 잡으면 쓰지 않고 거절한다", async () => {
+    control.lockedOnLaunch = true;
+    const r = await as(manager).post("/api/admin/update");
+    assert.equal(r.status, 409);
+    assert.equal(r.body.error, "UPDATE_RUNNING");
+    assert.equal(control.status, null);
+    const { rows } = await pool.query("SELECT 1 FROM audit_logs WHERE type = 'update_started'");
+    assert.equal(rows.length, 0);
   });
 
   it("작업을 띄우지 못하면 터미널 방법을 알려 주고 기록을 남기지 않는다", async () => {

@@ -11,6 +11,7 @@ import { runSetup, type SetupDeps } from "../src/ops/setup.js";
 import { dataLayout, exeInstall, installPaths, LAYOUT_MARKER, PS_UTF8, scoopInstall, type InstallPaths, type RunOptions, type Runner } from "../src/ops/system.js";
 import { copyRunnerNode, launchUpdateTask, RUNNER_NODE, samePath, UPDATE_TASK, updateLogName } from "../src/ops/update-launch.js";
 import { INSTALLER_ARGS, installerName, runUpdate, type UpdateDeps, type UpdateStatus } from "../src/ops/update.js";
+import { acquireUpdateLock, lockPath, updateLocked, type LockEnv } from "../src/update-lock.js";
 import { inProgress, readStatus, STALE_MS, statusPath, writeStatus } from "../src/update-status.js";
 
 /**
@@ -200,7 +201,9 @@ describe(".exe 설치에서 pos setup·service", () => {
 });
 
 describe(".exe 설치에서 pos update", () => {
-  function exeUpdate(opts: { migrateCode?: number; installFails?: boolean; fetchFails?: boolean; pgState?: string; runningInstallNode?: boolean; latest?: string } = {}) {
+  function exeUpdate(
+    opts: { migrateCode?: number; installFails?: boolean; installFailsKeepingVersion?: boolean; fetchFails?: boolean; pgState?: string; runningInstallNode?: boolean; latest?: string; dbOk?: boolean } = {},
+  ) {
     const g = fakeExeInstall(path.join(tmp, "FoodBankPOS"));
     const setups = path.join(tmp, "dl");
     fs.mkdirSync(setups, { recursive: true });
@@ -222,6 +225,8 @@ describe(".exe 설치에서 pos update", () => {
         assert.equal(states[PG_SERVICE] === "Running", false, "설치 파일은 PostgreSQL을 멈춘 뒤에");
         assert.deepEqual(c.args, INSTALLER_ARGS);
         const v = /FoodBankPOS-Setup-(\d+\.\d+\.\d+)/.exec(c.cmd)![1]!;
+        // 설치 파일이 이전 파일을 지운 뒤 실패: package.json은 이전 버전이 남아 있을 수 있다.
+        if (opts.installFailsKeepingVersion && v === "0.2.0") return { code: 1 };
         writeAppVersion(g, v);
         if (opts.installFails && v === "0.2.0") return { code: 1 };
       }
@@ -232,6 +237,7 @@ describe(".exe 설치에서 pos update", () => {
       }
     });
     let t = 0;
+    let dbChecks = 0;
     const deps: UpdateDeps = {
       run: fake.run,
       log: (m) => out.push(m),
@@ -256,9 +262,13 @@ describe(".exe 설치에서 pos update", () => {
         return path.join(setups, installerName(v));
       },
       onStatus: (s) => statuses.push(s),
+      dbReady: async () => {
+        dbChecks++;
+        return opts.dbOk ?? true;
+      },
       now: () => new Date(Date.UTC(2026, 11, 17, 1, 0, t++)),
     };
-    return { g, deps, calls: fake.calls, out, errs, states, statuses, fetched };
+    return { g, deps, calls: fake.calls, out, errs, states, statuses, fetched, dbChecks: () => dbChecks };
   }
 
   it("설치 파일 받기 → 앱 멈춤 → 백업 → PostgreSQL 멈춤 → 조용히 설치 → PostgreSQL 시작 → 새 버전 migrate → 앱 시작", async () => {
@@ -301,6 +311,69 @@ describe(".exe 설치에서 pos update", () => {
     assert.equal(await runUpdate({ yes: true }, t.deps), 1);
     assert.ok(t.calls.map(label).includes(`FoodBankPOS-Setup-0.1.0 ${INSTALLER_ARGS.join(" ")}`));
     assert.equal(t.states[APP_SERVICE], "Running");
+  });
+
+  it("설치 파일이 시작한 뒤 실패하면 버전이 그대로여도 이전 설치 파일로 되돌리고 DB·앱을 따로 확인한다", async () => {
+    const t = exeUpdate({ installFailsKeepingVersion: true });
+    assert.equal(await runUpdate({ yes: true }, t.deps), 1);
+    const seq = t.calls.map(label).filter((s) => !s.startsWith("ps:state"));
+    const i = seq.indexOf(`FoodBankPOS-Setup-0.2.0 ${INSTALLER_ARGS.join(" ")}`);
+    const j = seq.indexOf(`FoodBankPOS-Setup-0.1.0 ${INSTALLER_ARGS.join(" ")}`);
+    assert.ok(i >= 0 && j > i, seq.join("\n"));
+    // 그냥 다시 켜지 않고, 되돌린 뒤에야 앱을 켠다.
+    assert.ok(seq.lastIndexOf(`ps:start ${APP_SERVICE}`) > j, seq.join("\n"));
+    assert.equal(t.dbChecks(), 1);
+    assert.equal(t.states[APP_SERVICE], "Running");
+    assert.equal(t.states[PG_SERVICE], "Running");
+    assert.match(t.errs.join("\n"), /도중에 실패/);
+    assert.match(t.out.join("\n"), /DB: 접속돼요/);
+  });
+
+  it("되돌린 뒤 DB에 접속되지 않으면 PostgreSQL 서비스를 확인하라고 알린다", async () => {
+    const t = exeUpdate({ installFailsKeepingVersion: true, dbOk: false });
+    assert.equal(await runUpdate({ yes: true }, t.deps), 1);
+    assert.match(t.errs.join("\n"), new RegExp(`Get-Service ${PG_SERVICE}`));
+  });
+
+  it("PostgreSQL을 멈추지 못해 설치 파일을 실행하지 않았으면 되돌리지 않고 앱만 다시 켠다", async () => {
+    const t = exeUpdate();
+    const run = t.deps.run;
+    t.deps.run = async (cmd, args, o) => (isPs({ cmd, args, opts: o }, "Stop-Service") && o?.env?.POS_SERVICE === PG_SERVICE ? { code: 1, stdout: "", stderr: "" } : run(cmd, args, o));
+    assert.equal(await runUpdate({ yes: true }, t.deps), 1);
+    assert.ok(!t.calls.some((c) => base(c.cmd).startsWith("FoodBankPOS-Setup-")));
+    assert.equal(t.states[APP_SERVICE], "Running");
+    assert.equal(t.dbChecks(), 0);
+  });
+
+  it("다른 업데이트가 잠금을 잡고 있으면 받기·서비스 변경·진행 기록 없이 그만둔다", async () => {
+    const dir = path.join(tmp, "updates");
+    const other = acquireUpdateLock(dir, "screen");
+    assert.ok(other.ok);
+    const t = exeUpdate();
+    t.deps.acquireLock = () => acquireUpdateLock(dir, "cli", {}, { now: () => new Date(), pid: 4242, alive: () => true });
+    assert.equal(await runUpdate({ yes: true }, t.deps), 1);
+    assert.deepEqual(t.fetched, []);
+    assert.deepEqual(t.calls, []);
+    assert.deepEqual(t.statuses, []);
+    assert.match(t.errs.join("\n"), /관리직 화면에서 띄운 업데이트가 이미 진행 중/);
+    // 남의 잠금은 그대로.
+    assert.ok(updateLocked(dir));
+  });
+
+  it("화면에서 띄운 작업은 화면 잠금을 넘겨받고, 끝나면 놓는다", async () => {
+    const dir = path.join(tmp, "updates");
+    assert.ok(acquireUpdateLock(dir, "screen").ok);
+    const t = exeUpdate();
+    t.deps.acquireLock = () => acquireUpdateLock(dir, "cli", { adopt: true });
+    let heldDuring = false;
+    const backup = t.deps.backup!;
+    t.deps.backup = async () => {
+      heldDuring = JSON.parse(fs.readFileSync(lockPath(dir), "utf8")).owner === "cli";
+      return backup();
+    };
+    assert.equal(await runUpdate({ yes: true, queuedTo: "0.2.0" }, t.deps), 0, t.errs.join("\n"));
+    assert.ok(heldDuring);
+    assert.equal(fs.existsSync(lockPath(dir)), false);
   });
 
   it("설치 파일을 받지 못하면 앱을 멈추지 않는다", async () => {
@@ -437,6 +510,56 @@ describe("업데이트 진행 상황 파일", () => {
     assert.equal(inProgress({ state: "queued", from: "0.1.0", to: "0.2.0", startedAt: at(60_000) }, now), true);
     assert.equal(inProgress({ state: "running", from: "0.1.0", to: "0.2.0", startedAt: at(STALE_MS + 1) }, now), false);
     assert.equal(inProgress({ state: "done", from: "0.1.0", to: "0.2.0", startedAt: at(1) }, now), false);
+  });
+});
+
+describe("업데이트 잠금", () => {
+  const env = (over: Partial<LockEnv> = {}): LockEnv => ({ now: () => new Date("2026-12-17T01:00:00Z"), pid: 100, alive: () => true, ...over });
+
+  it("한 번에 하나만 잡히고, 놓으면 다시 잡힌다", () => {
+    const dir = path.join(tmp, "updates");
+    const a = acquireUpdateLock(dir, "cli", {}, env({ pid: 100 }));
+    assert.ok(a.ok);
+    const b = acquireUpdateLock(dir, "cli", {}, env({ pid: 200 }));
+    assert.equal(b.ok, false);
+    assert.deepEqual(!b.ok && b.holder, { owner: "cli", pid: 100, startedAt: "2026-12-17T01:00:00.000Z" });
+    // 터미널 잠금은 화면 작업도 넘겨받지 못한다.
+    assert.equal(acquireUpdateLock(dir, "cli", { adopt: true }, env({ pid: 300 })).ok, false);
+    assert.equal(acquireUpdateLock(dir, "screen", {}, env({ pid: 400 })).ok, false);
+    if (a.ok) a.release();
+    assert.ok(acquireUpdateLock(dir, "cli", {}, env({ pid: 200 })).ok);
+  });
+
+  it("끝난 프로세스나 오래된 잠금은 버려진 것으로 보고 가져간다(화면 잠금은 시각만 본다)", () => {
+    const dir = path.join(tmp, "updates");
+    assert.ok(acquireUpdateLock(dir, "cli", {}, env({ pid: 100 })).ok);
+    assert.equal(updateLocked(dir, env({ alive: () => false })), false);
+    assert.ok(acquireUpdateLock(dir, "cli", {}, env({ pid: 200, alive: () => false })).ok);
+
+    const dir2 = path.join(tmp, "updates2");
+    assert.ok(acquireUpdateLock(dir2, "screen", {}, env({ pid: 100 })).ok);
+    // 앱이 업데이트로 멈춰도(프로세스 없음) 화면 잠금은 그대로 진행 중.
+    assert.equal(updateLocked(dir2, env({ alive: () => false })), true);
+    const later = env({ now: () => new Date(Date.parse("2026-12-17T01:00:00Z") + STALE_MS), pid: 200 });
+    assert.equal(updateLocked(dir2, later), false);
+    assert.ok(acquireUpdateLock(dir2, "cli", {}, later).ok);
+  });
+
+  it("놓을 때 남이 가져간 잠금은 지우지 않는다", () => {
+    const dir = path.join(tmp, "updates");
+    const a = acquireUpdateLock(dir, "cli", {}, env({ pid: 100 }));
+    const b = acquireUpdateLock(dir, "cli", {}, env({ pid: 200, alive: () => false }));
+    assert.ok(a.ok && b.ok);
+    a.release();
+    assert.equal(JSON.parse(fs.readFileSync(lockPath(dir), "utf8")).pid, 200);
+  });
+
+  it("읽을 수 없는 잠금 파일은 잠깐 기다린 뒤에만 버린다", () => {
+    const dir = path.join(tmp, "updates");
+    fs.mkdirSync(dir, { recursive: true });
+    fs.writeFileSync(lockPath(dir), "{");
+    assert.equal(acquireUpdateLock(dir, "cli", {}, env({ now: () => new Date() })).ok, false);
+    assert.ok(acquireUpdateLock(dir, "cli", {}, env({ now: () => new Date(Date.now() + 120_000) })).ok);
   });
 });
 

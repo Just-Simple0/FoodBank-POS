@@ -338,7 +338,7 @@ Serve가 접속 IP를 앱에 넘겨주는지는 공식 문서에 없다. 서버 
 5. 새 버전의 `cli.js migrate`(같은 `pos.env`).
 6. 앱 서비스 시작, `/api/health` 확인.
 - 5·6이 실패하면 앱 서비스를 멈춘 뒤(멈추지 못하면 버전을 바꾸지 않고 직접 할 일을 알린다) `scoop reset pos@이전버전`으로 되돌리고 서비스를 다시 켠 뒤, 2번 백업으로 되살리는 방법을 보여 준다: 앱 멈춤 → 서버 PC 내 문서에 `pos decrypt-backup` → `DROP SCHEMA public CASCADE` → `pg_restore --single-transaction --exit-on-error` → 시작 → 풀어 낸 파일 지우기. 자동으로 DB를 덮어쓰지 않는다.
-- `.exe` 설치(11단계)는 4번만 다르다: 앱을 멈추기 전에 새 버전과 지금 버전의 설치 파일을 받아 둔다(같은 릴리스의 `.sha256`과 맞춤, 설치 폴더의 `updates`) → PostgreSQL 서비스도 멈춤 → 새 설치 파일을 조용히 실행(`/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /UPDATER=1`) → PostgreSQL 다시 시작. 되돌리기는 받아 둔 지금 버전의 설치 파일을 같은 방법으로 실행한다. 설치 파일을 받지 못하면 아무것도 멈추지 않고 끝낸다. 성공하면 두 버전 말고 받아 둔 설치 파일은 지운다.
+- `.exe` 설치(11단계)는 4번만 다르다: 앱을 멈추기 전에 새 버전과 지금 버전의 설치 파일을 받아 둔다(같은 릴리스의 `.sha256`과 맞춤, 설치 폴더의 `updates`) → PostgreSQL 서비스도 멈춤 → 새 설치 파일을 조용히 실행(`/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /UPDATER=1`) → PostgreSQL 다시 시작. 되돌리기는 받아 둔 지금 버전의 설치 파일을 같은 방법으로 실행한다. 설치 파일은 시작하면 이전 프로그램 파일을 먼저 지우므로, 새 설치 파일을 실행한 뒤 실패하면 `package.json` 버전이 그대로여도 되돌린다(PostgreSQL을 멈추지 못해 실행하지 않았으면 앱만 다시 켠다). 되돌린 뒤 DB 접속과 앱 응답을 따로 확인해 알린다. 설치 파일을 받지 못하면 아무것도 멈추지 않고 끝낸다. 성공하면 두 버전 말고 받아 둔 설치 파일은 지운다.
 
 ### 2트랙: `.exe` 설치 파일 (11단계)
 - 직원들이 익숙한 "다운로드 → 실행". 태그 릴리스 때 GitHub Actions(Windows)가 Inno Setup으로 `FoodBankPOS-Setup-<버전>.exe`와 `.sha256`을 만들어 zip과 함께 초안 릴리스에 붙인다(`tools/release/installer.mjs`, `packaging/windows/pos.iss`).
@@ -358,6 +358,7 @@ Serve가 접속 IP를 앱에 넘겨주는지는 공식 문서에 없다. 서버 
 - 누르면: 진행 상황 파일(`%ProgramData%\FoodBankPOS\updates\status.json`)에 `queued` → Node 사본(`<설치 폴더>\updates\node-runner.exe`) → SYSTEM 예약 작업 `FoodBankPOS-Update`(가장 높은 권한, 2시간 제한, 겹치면 무시)를 등록해 바로 실행: `node-runner.exe <설치 폴더>\app\server\dist\cli.js update --yes --from-screen`. 앱 서비스 밖에서 돌아야 앱을 멈추고 바꿀 수 있다.
 - Node 사본을 쓰는 까닭: 설치 파일이 `node\node.exe`를 바꿔야 하는데 그 파일로 돌면 잠긴다. 그래서 .exe 설치의 `pos update`는 `pos.cmd`가 사본을 만들어 그것으로 돌리고, `cli.js`는 설치 폴더의 `node.exe`로 돌고 있으면 거절한다. 사본과 받은 설치 파일은 관리자만 고칠 수 있는 설치 폴더 안에 둔다(`%ProgramData%`처럼 다른 사람이 미리 만들어 둘 수 있는 곳을 쓰지 않음).
 - `--from-screen`은 출력을 `%ProgramData%\FoodBankPOS\logs\update-<시각>.log`에 남기고, `running` → `done`(성공 여부, 실패면 마지막 오류 한 줄)을 진행 상황 파일에 쓴다. 실패하면 관리직 알림 `update_failed`(이전·새 버전, 시각). 화면은 진행 중이면 10초마다 다시 묻고(앱이 멈춘 동안은 마지막 값을 보여 줌), 앱이 다시 켜지면 결과를 보여 준다. 2시간이 지난 진행 기록은 끝난 것으로 본다.
+- 업데이트 잠금(`%ProgramData%\FoodBankPOS\updates\update.lock`, 프로세스 번호·시각만): 화면과 터미널의 `pos update`가 같이 쓴다. 화면에서 누르면 앱이 잠금을 잡은 뒤 `queued`를 쓰고 작업을 띄우며, 작업이 그 잠금을 넘겨받는다. 터미널의 `pos update`는 시작하자마자(받기·백업·서비스 변경 전) 잠금을 잡고, 누가 잡고 있으면 아무것도 받거나 바꾸지 않고 진행 기록도 쓰지 않은 채 끝낸다. 화면은 잠금이 잡혀 있으면 진행 중으로 보이고 409 `UPDATE_RUNNING`. 끝난 프로세스의 잠금과 2시간이 지난 잠금은 버려진 것으로 본다(화면 잠금은 앱이 업데이트로 멈추므로 시각만 본다).
 - 받는 설치 파일은 같은 GitHub 릴리스의 `.sha256`과 맞춘다. 즉 저장소(릴리스 권한)를 믿는다. 서명이 생기면 서명 확인을 더한다.
 
 ## 7. 진행 순서
