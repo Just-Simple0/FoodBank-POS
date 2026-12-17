@@ -18,6 +18,7 @@ import {
   nextDay,
   periodOfDay,
   productPrice,
+  provisionTooBig,
   provisionTotal,
   readCollection,
   Report,
@@ -26,7 +27,6 @@ import {
   str,
   strOrNull,
   tenth,
-  TOTAL_MAX,
   unknownFiles,
   utcDay,
   when,
@@ -85,8 +85,6 @@ interface LegacyLine {
   category: string;
   price: number;
   quantity: number;
-  /** 이름·분류에서 주민번호처럼 보이는 글자를 지웠는지. */
-  rrn: boolean;
 }
 
 function lineOf(raw: unknown, productMap: Map<string, number>, R: Report, where: string): LegacyLine {
@@ -97,24 +95,18 @@ function lineOf(raw: unknown, productMap: Map<string, number>, R: Report, where:
   const { price, bad: badPrice } = itemPrice(it.price);
   if (badPrice) R.issue("items.bad_price_set_to_0", where);
   else if (!isPrice(price)) R.issue("items.price_not_half_point", where);
-  const name = cleanText(it.name);
-  const category = cleanText(it.category);
   return {
     productId: legacyProductId ? productMap.get(legacyProductId) ?? null : null,
     legacyProductId,
-    name: tidyName(name.v),
-    category: tidyName(category.v),
+    name: tidyName(str(it.name)),
+    category: tidyName(str(it.category)),
     price: tenth(price),
     quantity,
-    rrn: name.rrn || category.rrn,
   };
 }
 
 const sumLines = (lines: LegacyLine[]) => tenth(lines.reduce((s, l) => s + l.price * l.quantity, 0));
-/** 품목 합이 DB 합계 칸에 들어가지 않으면 그 줄을 알리고 멈춘다(실제 데이터에서는 생기지 않을 값). */
-function checkSum(sum: number, where: string): void {
-  if (sum > TOTAL_MAX) throw new LegacyImportError(`${where.replace(":", ".jsonl ")}번째 줄의 품목 합계가 너무 커요(${sum}). 그 문서를 확인하세요.`);
-}
+
 /** 교환 기록의 품목 모양(새 앱의 교환 기록과 같게). */
 const lineView = (l: LegacyLine) => ({ productId: l.productId, name: l.name, category: l.category, price: l.price, quantity: l.quantity });
 
@@ -132,12 +124,16 @@ export async function importLegacy(pool: Pool, dir: string, now: Date): Promise<
 
     // ---------- 예전 계정 ----------
     const userByUid = new Map<string, number>();
+    const userByDoc = new Map<string, number>(); // 계정 문서 이름 → 계정(로그인 기록의 _parentId)
     const userByEmail = new Map<string, number>();
     const emailByUid = new Map<string, string>();
     for (const [i, u] of data.users.entries()) {
       const uid = legacyUid(u);
-      if (userByUid.has(uid)) {
+      const kept = userByUid.get(uid);
+      if (kept !== undefined) {
         R.issue("users.same_uid_skipped", `users:${i + 1}`);
+        // 같은 uid의 다른 문서 아래 로그인 기록도 남긴 계정으로 잇는다.
+        if (!userByDoc.has(u._id)) userByDoc.set(u._id, kept);
         continue;
       }
       const mail = email(u.email);
@@ -150,7 +146,7 @@ export async function importLegacy(pool: Pool, dir: string, now: Date): Promise<
       );
       userByUid.set(uid, id);
       // 로그인 기록은 계정 문서 이름(_parentId)으로 잇는다. 문서 이름이 uid와 다를 수 있다.
-      if (!userByUid.has(u._id)) userByUid.set(u._id, id);
+      userByDoc.set(u._id, id);
       if (mail) {
         if (userByEmail.has(mail)) R.issue("users.same_email", id);
         else userByEmail.set(mail, id);
@@ -170,7 +166,7 @@ export async function importLegacy(pool: Pool, dir: string, now: Date): Promise<
         continue;
       }
       const providers = Array.isArray(l.provider) ? l.provider.map(str).filter(Boolean) : strOrNull(l.provider) ? [str(l.provider)] : null;
-      const owner = userByUid.get(str(l._parentId)) ?? null;
+      const owner = userByDoc.get(str(l._parentId)) ?? null;
       if (owner === null) R.issue("login_events.no_user", `users__logins:${i + 1}`);
       await q("INSERT INTO login_events(user_id, at, ip, providers, legacy_id) VALUES ($1, $2, $3, $4, $5)", [
         owner,
@@ -235,7 +231,12 @@ export async function importLegacy(pool: Pool, dir: string, now: Date): Promise<
     }
 
     // ---------- 제공 기록 미리 읽기(고객 등록일 추정, 방문 날짜 맞추기에 쓴다) ----------
-    const provisions = data.provisions.map((p, i) => ({ p, line: i + 1, at: when(p.timestamp) ?? when(p.createdAt) ?? when(p.updatedAt) }));
+    const provisions = data.provisions.map((p, i) => ({
+      p,
+      line: i + 1,
+      at: when(p.timestamp) ?? when(p.createdAt) ?? when(p.updatedAt),
+      tooBig: provisionTooBig(p),
+    }));
     const firstSeen = new Map<string, Date>(); // 예전 고객 번호 → 가장 이른 방문·제공
     const seenAt = (legacyId: string, at: Date) => {
       const cur = firstSeen.get(legacyId);
@@ -245,9 +246,9 @@ export async function importLegacy(pool: Pool, dir: string, now: Date): Promise<
     const provDays = new Set<string>(); // `예전 고객 번호|KST 날짜`
     // 예전 앱 일부는 고객 문서의 방문 날짜를 UTC로 적었다(KST 0~9시 제공은 하루 앞 날짜로).
     const utcShifted = new Set<string>(); // `예전 고객 번호|UTC 날짜`(KST 날짜와 다를 때만)
-    for (const { p, at } of provisions) {
+    for (const { p, at, tooBig } of provisions) {
       const cid = strOrNull(p.customerId);
-      if (!at || !cid) continue;
+      if (!at || !cid || tooBig) continue;
       seenAt(cid, at);
       provDays.add(`${cid}|${kstDay(at)}`);
       if (utcDay(at) !== kstDay(at)) utcShifted.add(`${cid}|${utcDay(at)}`);
@@ -401,9 +402,13 @@ export async function importLegacy(pool: Pool, dir: string, now: Date): Promise<
 
     // ---------- 제공 기록 ----------
     const provLifelove = new Set<string>();
-    for (const { p, line, at } of provisions) {
+    for (const { p, line, at, tooBig } of provisions) {
       if (!at) {
         R.issue("provisions.no_time_skipped", `provisions:${line}`);
+        continue;
+      }
+      if (tooBig) {
+        R.issue("provisions.item_sum_too_big_skipped", `provisions:${line}`);
         continue;
       }
       const legacyCustomer = strOrNull(p.customerId);
@@ -411,7 +416,6 @@ export async function importLegacy(pool: Pool, dir: string, now: Date): Promise<
       const where = `provisions:${line}`;
       const items = (Array.isArray(p.items) ? p.items : []).map((it) => lineOf(it, productMap, R, where));
       const sum = sumLines(items);
-      checkSum(sum, where);
       const totalRaw = provisionTotal(p.total);
       const total = totalRaw === null ? sum : tenth(totalRaw);
       const customerName = cleanText(p.customerName);
@@ -457,14 +461,10 @@ export async function importLegacy(pool: Pool, dir: string, now: Date): Promise<
         );
         R.add("provision_items");
       }
-      let exchangeRrn = false;
       for (const raw of exchanges) {
         const ex = raw && typeof raw === "object" ? (raw as Record<string, unknown>) : {};
         const from = (Array.isArray(ex.from) ? ex.from : []).map((it) => lineOf(it, productMap, R, where));
         const to = (Array.isArray(ex.to) ? ex.to : []).map((it) => lineOf(it, productMap, R, where));
-        checkSum(sumLines(from), where);
-        checkSum(sumLines(to), where);
-        if ([...from, ...to].some((l) => l.rrn)) exchangeRrn = true;
         const by = strOrNull(ex.by);
         await q(
           `INSERT INTO provision_exchanges(provision_id, at, by, by_user_id, from_items, to_items, from_total, to_total)
@@ -473,7 +473,7 @@ export async function importLegacy(pool: Pool, dir: string, now: Date): Promise<
         );
         R.add("provision_exchanges");
       }
-      if (customerName.rrn || exchangeRrn || items.some((l) => l.rrn)) R.issue("provisions.rrn_like_text_removed", id);
+      if (customerName.rrn) R.issue("provisions.rrn_like_text_removed", id);
       if (p.lifelove === true && cid) provLifelove.add(`${cid}|${qk}`);
       // 예전 앱은 제공할 때마다 방문을 남겼다. 예전 지우기 오류로 빠진 방문은 제공 기록에서 되살린다.
       const day = kstDay(at);

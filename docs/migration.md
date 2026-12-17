@@ -133,6 +133,7 @@ Start-Service FoodBankPOS
 | `visits.customer_map_utc_day_merged` | 예전 앱의 하루 밀린 방문 날짜를 제공 날짜에 맞춤 |
 | `visits.restored_from_provision` | 제공은 있는데 방문이 없어 제공 날짜로 방문을 채움 |
 | `provisions.no_time_skipped` | 시각이 없는 제공(넣지 않음, 파일 줄 번호) |
+| `provisions.item_sum_too_big_skipped` | 품목 합이 DB 합계 칸(999999.9)을 넘는 제공(넣지 않음, 파일 줄 번호) |
 | `provisions.no_customer` | 고객이 적히지 않은 제공 |
 | `provisions.customer_gone` | 고객이 지워진 제공(고객 없이 넣음) |
 | `provisions.no_total_used_item_sum` | 합계가 없거나 읽을 수 없어 품목 합으로 |
@@ -142,7 +143,7 @@ Start-Service FoodBankPOS
 | `provisions.quarter_key_fixed_to_kst` | 분기 표시를 한국 시각에 맞게 고침 |
 | `provisions.item_product_gone` | 지워진 상품이 들어 있는 제공 |
 | `provisions.handler_not_a_legacy_account` | 처리한 사람이 예전 계정 목록에 없음(이메일은 그대로 표시) |
-| `provisions.rrn_like_text_removed` | 고객 이름·품목·교환 기록에서 주민번호처럼 보이는 글자를 지움 |
+| `provisions.rrn_like_text_removed` | 제공 기록의 고객 이름에서 주민번호처럼 보이는 글자를 지움 |
 | `items.bad_quantity_set_to_1` | 품목 수량이 1~999 밖이라 1로 |
 | `items.bad_price_set_to_0` | 품목 가격을 읽을 수 없거나 0~999.5 밖이라 0으로 |
 | `items.price_not_half_point` | 품목 가격이 0.5 단위가 아님(소수 첫째 자리까지 넣음) |

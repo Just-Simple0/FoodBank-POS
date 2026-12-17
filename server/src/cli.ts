@@ -18,7 +18,7 @@ import { serviceInstall, serviceStatus, serviceUninstall, type ServiceDeps } fro
 import { provisionDatabase, runSetup } from "./ops/setup.js";
 import { appHosts, dataLayout, listeningOnAny, portInUse, spawnRunner, waitForHealth } from "./ops/system.js";
 import { DEFAULT_RELEASES_URL, fetchLatestVersion, runUpdate } from "./ops/update.js";
-import { issueLine, LegacyImportError } from "./legacy/data.js";
+import { checkExportDir, issueLine, LegacyImportError } from "./legacy/data.js";
 import { isFakeExport, writeFakeExport } from "./legacy/fake.js";
 import { importLegacy } from "./legacy/import.js";
 import { verifyLegacy } from "./legacy/verify.js";
@@ -239,14 +239,27 @@ async function decryptBackup(rest: string[]): Promise<number> {
 
 /** import-legacy, verify-legacy. 결과에는 개수·새 DB 번호만 있고 개인정보는 없다. */
 async function legacyCommand(cmd: "import-legacy" | "verify-legacy", rest: string[], pool: ReturnType<typeof createPool>): Promise<number> {
-  const { values, positionals } = parseArgs({
-    args: rest,
-    allowPositionals: true,
-    options: { report: { type: "string" }, sample: { type: "string" }, practice: { type: "boolean" } },
-  });
+  const usage = cmd === "import-legacy" ? "사용법: pos import-legacy <내보낸 폴더> [--report <파일>] [--practice]" : "사용법: pos verify-legacy <내보낸 폴더> [--sample <수>]";
+  let parsed;
+  try {
+    parsed = parseArgs({
+      args: rest,
+      allowPositionals: true,
+      options:
+        cmd === "import-legacy"
+          ? { report: { type: "string" }, practice: { type: "boolean" } }
+          : { sample: { type: "string" } },
+    });
+  } catch (e) {
+    console.error((e as Error).message);
+    console.error(usage);
+    return 2;
+  }
+  const values = parsed.values as { report?: string; practice?: boolean; sample?: string };
+  const { positionals } = parsed;
   const dir = positionals[0];
   if (!dir || positionals.length > 1) {
-    console.error(cmd === "import-legacy" ? "사용법: pos import-legacy <내보낸 폴더> [--report <파일>] [--practice]" : "사용법: pos verify-legacy <내보낸 폴더> [--sample <수>]");
+    console.error(usage);
     return 2;
   }
   if ((await pendingMigrations(pool)).length) {
@@ -268,6 +281,7 @@ async function legacyCommand(cmd: "import-legacy" | "verify-legacy", rest: strin
       return bad ? 1 : 0;
     }
     // 가짜 내보내기를 실제 DB에 넣으면 되돌릴 수 없고(백업 되살리기뿐) 실제 이전도 막힌다. 연습할 때만 --practice로.
+    checkExportDir(exportDir);
     const fake = isFakeExport(exportDir);
     if (fake && !values.practice) {
       console.error("가짜(연습용) 내보내기예요. 버려도 되는 연습용 DB에 넣을 때만 --practice를 붙이세요.");
@@ -284,7 +298,13 @@ async function legacyCommand(cmd: "import-legacy" | "verify-legacy", rest: strin
       fd = fs.openSync(reportFile, "wx", 0o600);
     } catch (e) {
       const code = (e as NodeJS.ErrnoException).code;
-      console.error(code === "EEXIST" ? `보고서 파일이 이미 있어 덮어쓰지 않아요: ${reportFile}` : `보고서 파일을 만들 수 없어요(${code ?? "오류"}): ${reportFile}`);
+      if (code === "EEXIST") {
+        const empty = fs.statSync(reportFile).size === 0;
+        console.error(`보고서 파일이 이미 있어 덮어쓰지 않아요: ${reportFile}`);
+        if (empty) console.error("빈 파일이에요. 도중에 멈춘 옮기기가 남긴 것이면(DB는 그대로 비어 있어요) 지우고 다시 하세요.");
+      } else {
+        console.error(`보고서 파일을 만들 수 없어요(${code ?? "오류"}): ${reportFile}`);
+      }
       return 1;
     }
     let result: Awaited<ReturnType<typeof importLegacy>>;

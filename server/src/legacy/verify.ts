@@ -1,6 +1,6 @@
 import { pickPhones, parseBirth, tidyName } from "../customer-data.js";
 import type { Pool } from "../db.js";
-import { checkExportDir, cleanText, itemPrice, itemQty, kstDay, legacyUid, num, productPrice, provisionTotal, readCollection, str, tenth, when, type LegacyDoc } from "./data.js";
+import { checkExportDir, cleanText, itemQty, itemsSum, kstDay, legacyUid, num, productPrice, provisionTooBig, provisionTotal, readCollection, str, tenth, when, type LegacyDoc } from "./data.js";
 
 /**
  * 옮긴 뒤 내보내기 폴더와 DB를 맞춰 본다. 결과에는 개수·합계·새 DB 번호·맞음/다름만 있고 개인정보는 없다.
@@ -35,7 +35,7 @@ export async function verifyLegacy(pool: Pool, dir: string, opts: { sample: numb
   };
   const provAt = (p: LegacyDoc) => when(p.timestamp) ?? when(p.createdAt) ?? when(p.updatedAt);
   const validProducts = ex.products.filter((p) => productPrice(p.price) !== null);
-  const validProvisions = ex.provisions.filter((p) => provAt(p));
+  const validProvisions = ex.provisions.filter((p) => provAt(p) && !provisionTooBig(p));
 
   // 1) 건수와 문서마다 옮겨졌는지
   const same = async (label: string, table: string, docs: LegacyDoc[], skipped: number) => {
@@ -60,7 +60,7 @@ export async function verifyLegacy(pool: Pool, dir: string, opts: { sample: numb
   {
     const itemsOf = (p: LegacyDoc) => (Array.isArray(p.items) ? (p.items as Record<string, unknown>[]) : []);
     const qtyOf = (it: Record<string, unknown>) => itemQty(it && typeof it === "object" ? it : {}).quantity;
-    const sumOf = (p: LegacyDoc) => tenth(itemsOf(p).reduce((s, it) => s + tenth(itemPrice(it?.price).price) * qtyOf(it), 0));
+    const sumOf = (p: LegacyDoc) => itemsSum(p.items);
     let exTotal = 0;
     let exQty = 0;
     for (const p of validProvisions) {

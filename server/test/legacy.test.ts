@@ -102,7 +102,8 @@ describe("가짜 내보내기로 옮기고 맞춰 보기", () => {
     const c = result.counts;
     assert.equal(c.customers, 31);
     assert.equal(c.products, 5);
-    assert.equal(c.provisions, 17);
+    assert.equal(c.provisions, 18);
+    assert.deepEqual(result.issues["provisions.item_sum_too_big_skipped"]?.samples, ["provisions:18"]);
     assert.equal(c.users, 4);
     assert.equal(c.login_events, 4);
     assert.equal(c.approvals, 2);
@@ -153,8 +154,15 @@ describe("가짜 내보내기로 옮기고 맞춰 보기", () => {
       ).rows[0],
     );
     for (const s of ["900101-1000000", "900101 - 1000000", "9001011000000"]) assert.ok(!dump.includes(s), s);
-    // 바코드 칸은 13자리여도 그대로 둔다.
-    assert.ok(dump.includes("8801234567890"));
+    // 지운 자리의 겹친 띄어쓰기는 하나로.
+    assert.deepEqual((await pool.query("SELECT changes FROM approvals WHERE legacy_id = 'a1'")).rows[0].changes, { note: { from: "", to: "확인 필요" } });
+    // 바코드 칸(그 아래 값까지)과 상품 이름은 13자리여도 그대로 둔다.
+    assert.deepEqual((await pool.query("SELECT data FROM audit_logs WHERE legacy_id = 'c2'")).rows[0].data.changes.barcode, { from: "8801234567890", to: "8801234567891" });
+    assert.equal(
+      (await pool.query("SELECT i.name FROM provision_items i JOIN provisions p ON p.id = i.provision_id WHERE p.legacy_id = 'pvBarcodeName'")).rows[0].name,
+      "8801234567890",
+    );
+    assert.equal(result.issues["provisions.rrn_like_text_removed"], undefined);
     assert.equal((await pool.query("SELECT category FROM customers WHERE name = '테스트25'")).rows[0].category, "독거어르신");
     assert.equal(result.issues["customers.rrn_like_text_removed"]?.count, 2);
     assert.equal(result.issues["approvals.rrn_like_text_removed"]?.count, 1);
@@ -177,7 +185,7 @@ describe("가짜 내보내기로 옮기고 맞춰 보기", () => {
   it("제공은 있는데 방문이 빠졌으면 제공 날짜로 방문을 채운다", async () => {
     const c19 = (await pool.query<{ legacy_id: string }>("SELECT legacy_id FROM customers WHERE name = '테스트19'")).rows[0]!.legacy_id;
     assert.deepEqual(await visitsOf(c19), [{ day: "2025-06-05", source: "legacy_provision" }]);
-    assert.equal(result.issues["visits.restored_from_provision"]?.count, 4);
+    assert.equal(result.issues["visits.restored_from_provision"]?.count, 5);
     // 제공이 있는 날에는 모두 방문이 있다.
     const { rows } = await pool.query(
       `SELECT p.id FROM provisions p
@@ -323,10 +331,22 @@ describe("pos 명령", () => {
     assert.equal(fs.existsSync(again), false);
   });
 
-  it("--practice는 실제 내보내기에 쓰지 않는다", () => {
+  it("--practice는 실제 내보내기에 쓰지 않고, 명령에 맞지 않는 옵션은 받지 않는다", () => {
     const dir = tmp();
     fs.writeFileSync(path.join(dir, "manifest.json"), JSON.stringify({ counts: {} }));
-    const r = pos("import-legacy", dir, "--practice", "--report", path.join(tmp(), "r.json"));
-    assert.equal(r.code, 2);
+    assert.equal(pos("import-legacy", dir, "--practice", "--report", path.join(tmp(), "r.json")).code, 2);
+    assert.equal(pos("import-legacy", dir, "--sample", "3").code, 2);
+    assert.equal(pos("verify-legacy", dir, "--practice").code, 2);
+    const missing = pos("import-legacy", path.join(tmp(), "없음"), "--practice");
+    assert.equal(missing.code, 1);
+    assert.match(missing.err, /폴더가 없어요/);
+  });
+
+  it("빈 보고서 파일이 남아 있으면 그렇다고 알린다", () => {
+    const report = path.join(tmp(), "r.json");
+    fs.writeFileSync(report, "");
+    const r = pos("import-legacy", fakeDir(), "--practice", "--report", report);
+    assert.equal(r.code, 1);
+    assert.match(r.err, /빈 파일이에요/);
   });
 });

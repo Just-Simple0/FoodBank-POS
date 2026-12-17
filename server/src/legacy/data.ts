@@ -174,32 +174,60 @@ export function itemQty(it: Record<string, unknown>): { quantity: number; bad: b
   const q = Math.round(n);
   return q < 1 || q > QTY_MAX ? { quantity: 1, bad: true } : { quantity: q, bad: false };
 }
+/** 품목 합(가져오기와 같은 규칙으로). */
+export function itemsSum(items: unknown): number {
+  const list = Array.isArray(items) ? items : [];
+  return tenth(
+    list.reduce<number>((s, raw) => {
+      const it = raw && typeof raw === "object" ? (raw as Record<string, unknown>) : {};
+      return s + tenth(itemPrice(it.price).price) * itemQty(it).quantity;
+    }, 0),
+  );
+}
+/** 품목 합이나 교환 기록의 합이 DB 합계 칸을 넘는 제공(넣지 않고 알린다. 실제 데이터에서는 생기지 않을 값). */
+export function provisionTooBig(p: LegacyDoc): boolean {
+  if (itemsSum(p.items) > TOTAL_MAX) return true;
+  const exchanges = Array.isArray(p.exchangeLog) ? p.exchangeLog : [];
+  return exchanges.some((raw) => {
+    const ex = raw && typeof raw === "object" ? (raw as Record<string, unknown>) : {};
+    return itemsSum(ex.from) > TOTAL_MAX || itemsSum(ex.to) > TOTAL_MAX;
+  });
+}
 /** 제공 합계. 읽을 수 없거나 0~999999.9 밖이면 null(품목 합을 쓴다). */
 export function provisionTotal(v: unknown): number | null {
   const n = num(v);
   return n === null || n < 0 || n > TOTAL_MAX ? null : n;
 }
 
-/** 글에서 주민번호처럼 보이는 글자를 지운다. */
-export function cleanText(v: unknown): { v: string; rrn: boolean } {
-  const s = str(v).trim();
-  return hasRrn(s) ? { v: stripRrn(s), rrn: true } : { v: s, rrn: false };
-}
+/** 주민번호처럼 보이는 글자를 지우고, 지운 자리에 남은 겹친 띄어쓰기를 하나로. */
+const strip = (s: string) => stripRrn(s).replace(/[ \t]{2,}/g, " ");
 
 /**
- * 예전 승인 요청·기록의 값에서 주민번호처럼 보이는 글자를 지운다(안쪽 값까지). 바코드 칸은 13자리라 건드리지 않는다.
- * hit: 지운 것이 있었는지.
+ * 고객에 관한 글에서 주민번호처럼 보이는 글자를 지운다. 상품 이름·분류는 사람 정보가 아니고
+ * 13자리 바코드가 주민번호 모양과 같아 건드리지 않는다(상품표와 제공 품목 스냅샷 모두).
+ */
+export function cleanText(v: unknown): { v: string; rrn: boolean } {
+  const s = str(v).trim();
+  return hasRrn(s) ? { v: strip(s), rrn: true } : { v: s, rrn: false };
+}
+
+/** 바코드가 들어 있는 칸 이름(그 아래 값은 모두 두고 지우지 않는다). */
+const BARCODE_KEY = /barcode|바코드|^ean$/i;
+
+/**
+ * 예전 승인 요청·기록의 값에서 주민번호처럼 보이는 글자를 지운다(안쪽 값까지).
+ * 바코드 칸과 그 아래(예: changes.barcode.from)는 13자리라 건드리지 않는다. hit: 지운 것이 있었는지.
  */
 export function scrubRrn(v: unknown): { v: unknown; hit: boolean } {
   let hit = false;
-  const walk = (x: unknown, key?: string): unknown => {
+  const walk = (x: unknown): unknown => {
     if (typeof x === "string") {
-      if (key === "barcode" || !hasRrn(x)) return x;
+      if (!hasRrn(x)) return x;
       hit = true;
-      return stripRrn(x);
+      return strip(x);
     }
-    if (Array.isArray(x)) return x.map((e) => walk(e));
-    if (x && typeof x === "object") return Object.fromEntries(Object.entries(x).map(([k, e]) => [k, walk(e, k)]));
+    if (Array.isArray(x)) return x.map(walk);
+    if (x && typeof x === "object") return Object.fromEntries(Object.entries(x).map(([k, e]) => [k, BARCODE_KEY.test(k) ? e : walk(e)]));
     return x;
   };
   const out = walk(v);
@@ -257,6 +285,7 @@ export const ISSUE_TEXT: Record<string, string> = {
   "visits.customer_map_utc_day_merged": "예전 앱의 하루 밀린 방문 날짜를 제공 날짜에 맞춤",
   "visits.restored_from_provision": "제공은 있는데 방문이 없어 제공 날짜로 방문을 채움",
   "provisions.no_time_skipped": "시각이 없는 제공(넣지 않음, 파일 줄 번호)",
+  "provisions.item_sum_too_big_skipped": "품목 합이 DB 합계 칸(999999.9)을 넘는 제공(넣지 않음, 파일 줄 번호)",
   "provisions.no_customer": "고객이 적히지 않은 제공",
   "provisions.customer_gone": "고객이 지워진 제공(고객 없이 넣음)",
   "provisions.no_total_used_item_sum": "합계가 없거나 읽을 수 없어 품목 합으로",
@@ -266,7 +295,7 @@ export const ISSUE_TEXT: Record<string, string> = {
   "provisions.quarter_key_fixed_to_kst": "분기 표시를 한국 시각에 맞게 고침",
   "provisions.item_product_gone": "지워진 상품이 들어 있는 제공",
   "provisions.handler_not_a_legacy_account": "처리한 사람이 예전 계정 목록에 없음(이메일은 그대로 표시)",
-  "provisions.rrn_like_text_removed": "고객 이름·품목·교환 기록에서 주민번호처럼 보이는 글자를 지움",
+  "provisions.rrn_like_text_removed": "제공 기록의 고객 이름에서 주민번호처럼 보이는 글자를 지움",
   "items.bad_quantity_set_to_1": "품목 수량이 1~999 밖이라 1로",
   "items.bad_price_set_to_0": "품목 가격을 읽을 수 없거나 0~999.5 밖이라 0으로",
   "items.price_not_half_point": "품목 가격이 0.5 단위가 아님(소수 첫째 자리까지 넣음)",
