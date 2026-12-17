@@ -1,0 +1,91 @@
+# 시험 PC에 깔아 보기 (개발자용)
+
+실제 서버 PC가 아닌 개발자 PC(Windows 10/11 64비트)에 .exe로 설치하고, 지어낸 합성 데이터를 넣어 화면을 두루 확인하는 순서입니다. 실제 고객 데이터는 쓰지 않습니다.
+
+## 준비
+
+- 관리자 권한이 있는 Windows 계정.
+- [Tailscale](https://tailscale.com/download/windows)을 설치하고 로그인합니다. 이 Tailscale 로그인 계정이 앱의 첫 관리직 계정이 됩니다.
+- 이 PC에서 이미 PostgreSQL(5432 포트)이나 다른 프로그램(3000 포트)이 돌고 있으면 처음 설정이 멈춥니다. 그때는 아래 2번의 안내대로 포트를 바꿔 다시 합니다.
+- 백업을 둘 빈 폴더를 하나 만들어 둡니다(예: `C:\FoodBankPOS-test-backup`).
+
+## 1. 설치 파일 받기
+
+아직 정식 릴리스가 없으니 CI가 만든 설치 파일을 받습니다. 저장소에 접근할 수 있는 GitHub 계정이 필요합니다.
+
+1. 저장소의 **Actions → CI**에서 `main` 브랜치의 가장 최근 성공한 실행을 엽니다(PR의 설치 파일을 시험하려면 그 PR의 실행).
+2. 아래 **Artifacts**의 `FoodBankPOS-Setup-<커밋>`을 받아 압축을 풉니다. 14일이 지나면 지워지니, 그때는 그 실행을 다시 돌립니다(Re-run jobs).
+3. 받은 파일이 온전한지 보려면 PowerShell에서 `Get-FileHash .\FoodBankPOS-Setup-<버전>.exe`를 실행해 같은 이름의 `.sha256` 파일 내용과 견줍니다.
+
+`gh`를 쓴다면:
+
+```powershell
+gh run list -R Just-Simple0/FoodBank-POS --workflow CI --branch main --status success --limit 1
+gh run download <실행 번호> -R Just-Simple0/FoodBank-POS --pattern "FoodBankPOS-Setup-*"
+```
+
+## 2. 설치와 처음 설정
+
+1. 설치 파일을 실행합니다. "Windows의 PC 보호" 창이 뜨면 **추가 정보 → 실행**을 누릅니다(코드 서명이 없어서).
+2. 마법사에 Tailscale 로그인 계정과 이름, 1번에서 만든 백업 폴더를 적습니다.
+3. 검은 창이 열려 처음 설정을 합니다. 끝에 나오는 **백업 암호**를 적어 두고 Enter를 누릅니다.
+4. 새로 연 **관리자 권한 PowerShell**에서:
+
+```powershell
+pos service status
+tailscale serve --bg 3000
+```
+
+`tailscale serve`가 보여 주는 `https://…ts.net` 주소를 이 PC나 같은 Tailscale에 로그인한 휴대폰의 브라우저에서 엽니다. 처음 접속하면 기기가 자동으로 등록됩니다.
+
+처음 설정이 "포트를 이미 쓰고 있어요"로 멈췄다면 아무것도 만들지 않은 채 멈춘 것입니다. 관리자 권한 PowerShell에서 `pos setup --service --pg-port 5433`처럼 다른 포트로 다시 합니다(앱 포트는 `--port 3001`, 그때는 `tailscale serve --bg 3001`).
+
+## 3. 합성 데이터 넣기
+
+화면에서 고객이나 상품을 만들기 **전에** 합니다. 이미 고객·상품·제공 기록이 하나라도 있으면 넣지 않습니다. 관리자 권한 PowerShell에서:
+
+```powershell
+pos legacy-fake C:\temp\fbpos-demo --demo
+pos import-legacy C:\temp\fbpos-demo --demo --report C:\temp\fbpos-demo-report.json
+pos verify-legacy C:\temp\fbpos-demo
+```
+
+- `import-legacy`가 DB 이름을 물으면 `foodbank_pos`를 입력합니다. 다르게 입력하면 넣지 않습니다.
+- `verify-legacy`가 "모두 맞아요"로 끝나면 됩니다. 브라우저를 새로 고칩니다.
+- 실제 서버 PC에서는 하지 마세요. 넣은 뒤에는 그 DB로 실제 이전을 할 수 없고, 지우려면 4번처럼 지우고 다시 설치해야 합니다.
+
+들어가는 것(모두 지어낸 값입니다. 전화는 쓰이지 않는 `010-0000-xxxx`, 주소는 `가상로`, 메일은 `example.com`, 바코드는 매장 내부용 `200` 대역):
+
+| 항목 | 내용 |
+|---|---|
+| 고객 | 150명(지원 138명, 중단 12명). 생년월일·성별·지역(가동~마동)·이용자 구분·분류·연락처, 일부는 보조 번호와 메모 |
+| 상품 | 9개 분류 43개(쌀·곡류, 면류, 통조림, 조미료·소스, 즉석식품, 생활용품, 위생용품, 간식, 음료) |
+| 분류 정책 | 7개. 쌀·곡류 1개, 면류 3개, 간식은 같은 점수끼리 2개 등. 음료는 꺼 둠 |
+| 제공 기록 | 넣는 날 기준 지난 다섯 달과 이번 달(오늘까지), 약 490건. 한 번에 30점 이하, 고객마다 한 달에 한 번, 일부는 생명사랑 |
+| 예전 계정 | 시험 관리직 1명과 시험 직원 3명. 기록을 잇는 데만 쓰여 접속할 수 없고 계정 목록에도 보이지 않습니다 |
+| 승인 요청 | 1건(옮기면서 '취소됨'으로 닫힘) |
+
+## 4. 확인할 것
+
+- **로그인**: 주소를 열면 내 Tailscale 계정으로 바로 들어가고, 관리직 메뉴가 보입니다.
+- **대시보드**: 이번 달 숫자와 방문 추이 그래프에 여러 달 치가 보입니다.
+- **고객**: 이름·생년월일로 찾기, 상세의 방문·제공 내역, 추가·수정, 엑셀로 올리기. 이번 달 이미 받은 고객은 제공 대기에 추가되지 않습니다.
+- **제공**: 고객을 대기에 넣고 상품을 담아 제공하기. 분류 정책 한도와 30점 한도에서 막히는지, 교환이 되는지.
+- **상품**: 찾기·추가·수정, 분류 정책 바꾸기.
+- **통계**: 기간별 숫자가 대시보드와 맞는지.
+- **관리**: 사용자 관리, 승인 요청(취소됨 1건), 알림, 데이터 관리의 감사 기록('예전 앱: …'). 알림의 **프로그램 버전**은 정식 릴리스가 없어 "확인하지 못했어요"로 나오는 게 맞습니다.
+- **운영**: `pos backup`으로 백업이 1번 폴더에 생기는지, `Restart-Service FoodBankPOS`나 PC를 다시 켠 뒤 앱이 저절로 다시 뜨는지(`pos service status`).
+- **사무직 화면**은 다른 Tailscale 계정의 기기로 접속해 관리 → 사용자 관리에서 승인한 뒤 봅니다. 계정이 하나뿐이면 넘어갑니다.
+
+## 5. 지우기
+
+1. Windows **설정 → 앱**에서 FoodBank POS를 제거합니다. 서비스와 프로그램 파일이 지워지고, 데이터는 남습니다.
+2. 데이터까지 지우려면 관리자 권한 PowerShell에서:
+
+```powershell
+tailscale serve reset
+Remove-Item -Recurse -Force C:\ProgramData\FoodBankPOS
+Remove-Item -Recurse -Force C:\temp\fbpos-demo, C:\temp\fbpos-demo-report.json, C:\FoodBankPOS-test-backup
+```
+
+`C:\ProgramData\FoodBankPOS`를 지운 뒤에는 다시 설치하면 처음부터 시작합니다.

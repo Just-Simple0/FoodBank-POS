@@ -25,8 +25,9 @@ import { UpdateBusyError, UpdateChecker, type UpdateControl } from "./update-che
 import { acquireUpdateLock, updateLocked } from "./update-lock.js";
 import { readStatus, writeStatus } from "./update-status.js";
 import { checkExportDir, issueLine, LegacyImportError } from "./legacy/data.js";
-import { isFakeExport, writeFakeExport } from "./legacy/fake.js";
-import { installedDatabaseUrl, practiceProblem } from "./legacy/practice.js";
+import { writeDemoExport } from "./legacy/demo.js";
+import { isDemoExport, isFakeExport, writeFakeExport } from "./legacy/fake.js";
+import { demoConfirmProblem, installedDatabaseUrl, practiceProblem } from "./legacy/practice.js";
 import { importLegacy } from "./legacy/import.js";
 import { verifyLegacy } from "./legacy/verify.js";
 import { createPrivateDir, PrivateFileError, publishNoOverwrite, sealPrivateFile } from "./private-file.js";
@@ -72,12 +73,14 @@ const HELP = `pos <명령>
                                 (암호는 물어봄. POS_BACKUP_PASSWORD로도 줄 수 있음)
 
 예전 앱 데이터 옮기기(서버 PC에서, 자세한 순서는 docs/migration.md)
-  import-legacy <내보낸 폴더> [--report <파일>] [--practice]
+  import-legacy <내보낸 폴더> [--report <파일>] [--practice | --demo]
                                 예전 앱 내보내기를 새로 만든 DB에 넣기(한 트랜잭션, 이미 데이터가 있으면 멈춤)
                                 가짜 내보내기는 --practice를 붙여야 넣음(연습용 DB에만)
+                                시험용 합성 데이터는 --demo로 이 PC의 설치 DB에도 넣음(DB 이름을 입력해 확인)
   verify-legacy <내보낸 폴더> [--sample <수>]
                                 넣은 뒤 건수·합계·표본을 내보낸 파일과 맞춰 보기
-  legacy-fake <폴더>            연습용 가짜 내보내기 폴더 만들기(실제 데이터 아님)
+  legacy-fake <폴더> [--demo]    연습용 가짜 내보내기 폴더 만들기(실제 데이터 아님)
+                                --demo: 화면을 두루 볼 시험용 합성 데이터(고객 150명, 여섯 달 치 제공 기록)
 
   version                       버전
   help                          이 안내
@@ -134,6 +137,17 @@ function lineAsker(): ((q: string) => Promise<string>) | null {
       rl.close();
     }
   };
+}
+
+/** 표준 입력에서 한 줄을 읽는다(창에서 입력하거나 파이프로 넘긴 값). 입력이 끝났으면 null. */
+async function readLine(): Promise<string | null> {
+  const rl = createInterface({ input: process.stdin, terminal: false });
+  try {
+    for await (const line of rl) return line;
+    return null;
+  } finally {
+    rl.close();
+  }
 }
 
 /**
@@ -269,7 +283,7 @@ async function legacyCommand(
   pool: ReturnType<typeof createPool>,
   dbUrlFromShell: boolean,
 ): Promise<number> {
-  const usage = cmd === "import-legacy" ? "사용법: pos import-legacy <내보낸 폴더> [--report <파일>] [--practice]" : "사용법: pos verify-legacy <내보낸 폴더> [--sample <수>]";
+  const usage = cmd === "import-legacy" ? "사용법: pos import-legacy <내보낸 폴더> [--report <파일>] [--practice | --demo]" : "사용법: pos verify-legacy <내보낸 폴더> [--sample <수>]";
   let parsed;
   try {
     parsed = parseArgs({
@@ -277,7 +291,7 @@ async function legacyCommand(
       allowPositionals: true,
       options:
         cmd === "import-legacy"
-          ? { report: { type: "string" }, practice: { type: "boolean" } }
+          ? { report: { type: "string" }, practice: { type: "boolean" }, demo: { type: "boolean" } }
           : { sample: { type: "string" } },
     });
   } catch (e) {
@@ -285,7 +299,7 @@ async function legacyCommand(
     console.error(usage);
     return 2;
   }
-  const values = parsed.values as { report?: string; practice?: boolean; sample?: string };
+  const values = parsed.values as { report?: string; practice?: boolean; demo?: boolean; sample?: string };
   const { positionals } = parsed;
   const dir = positionals[0];
   if (!dir || positionals.length > 1) {
@@ -313,13 +327,39 @@ async function legacyCommand(
     // 가짜 내보내기를 실제 DB에 넣으면 되돌릴 수 없고(백업 되살리기뿐) 실제 이전도 막힌다. 연습할 때만 --practice로.
     checkExportDir(exportDir);
     const fake = isFakeExport(exportDir);
-    if (fake && !values.practice) {
-      console.error("가짜(연습용) 내보내기예요. 버려도 되는 연습용 DB에 넣을 때만 --practice를 붙이세요.");
+    const demo = isDemoExport(exportDir);
+    if (values.practice && values.demo) {
+      console.error("--practice와 --demo는 함께 쓰지 않아요.");
+      return 2;
+    }
+    if (values.demo && !demo) {
+      console.error("--demo는 pos legacy-fake --demo로 만든 시험용 합성 데이터에만 써요.");
+      return 2;
+    }
+    if (fake && !values.practice && !values.demo) {
+      console.error(
+        demo
+          ? "시험용 합성 데이터예요. 시험 PC의 설치 DB에 넣으려면 --demo를, 연습용 DB에 넣으려면 --practice를 붙이세요."
+          : "가짜(연습용) 내보내기예요. 버려도 되는 연습용 DB에 넣을 때만 --practice를 붙이세요.",
+      );
       return 1;
     }
     if (!fake && values.practice) {
       console.error("--practice는 pos legacy-fake로 만든 가짜 내보내기에만 써요.");
       return 2;
+    }
+    if (values.demo) {
+      // 설치 DB에 넣으면 되돌릴 수 없다(프로그램과 데이터 폴더를 지우고 다시 설치하거나 백업 되살리기). 시험 PC인지 DB 이름을 직접 입력해 확인받는다.
+      const { rows } = await pool.query<{ db: string }>("SELECT current_database() AS db");
+      const dbName = rows[0]!.db;
+      console.error(`DB ${dbName}에 시험용 합성 데이터(가짜 고객·상품·제공 기록)를 넣어요.`);
+      console.error("실제 서버 PC라면 여기서 멈추세요. 넣은 뒤에는 이 DB로 실제 이전을 할 수 없고, 지우려면 다시 설치해야 해요(docs/try-on-windows.md).");
+      process.stderr.write(`계속하려면 DB 이름(${dbName})을 입력하세요: `);
+      const problem = demoConfirmProblem({ dbName, typed: await readLine() });
+      if (problem) {
+        console.error(problem);
+        return 1;
+      }
     }
     if (values.practice) {
       // 쓰기 전에(보고서 파일도 만들기 전에) 대상 DB가 버려도 되는 연습용 DB인지 확인한다.
@@ -521,19 +561,32 @@ async function main(argv: string[]): Promise<number> {
 
   // 가짜 내보내기는 DB 없이 파일만 만든다.
   if (cmd === "legacy-fake") {
-    const dir = rest[0];
-    if (!dir) {
-      console.error("사용법: pos legacy-fake <폴더>");
+    let parsed;
+    try {
+      parsed = parseArgs({ args: rest, allowPositionals: true, options: { demo: { type: "boolean" } } });
+    } catch {
+      parsed = null;
+    }
+    const dir = parsed?.positionals[0];
+    if (!parsed || !dir || parsed.positionals.length > 1) {
+      console.error("사용법: pos legacy-fake <폴더> [--demo]");
       return 2;
     }
+    const demo = parsed.values.demo === true;
     try {
-      writeFakeExport(path.resolve(dir));
+      if (demo) writeDemoExport(path.resolve(dir), new Date());
+      else writeFakeExport(path.resolve(dir));
     } catch (e) {
       if (e instanceof LegacyImportError) {
         console.error(e.message);
         return 1;
       }
       throw e;
+    }
+    if (demo) {
+      console.log(`시험용 합성 데이터를 만들었어요(실제 고객과 무관): ${path.resolve(dir)}`);
+      console.log("시험 PC의 설치 DB에 넣으려면: pos import-legacy <폴더> --demo (docs/try-on-windows.md)");
+      return 0;
     }
     console.log(`가짜 내보내기를 만들었어요: ${path.resolve(dir)}`);
     console.log("넣을 때는 --practice를 붙이고, 이름이 _practice로 끝나는 연습용 DB를 창에서 $env:DATABASE_URL로 정하세요(설치 설정의 DB에는 넣지 않아요).");

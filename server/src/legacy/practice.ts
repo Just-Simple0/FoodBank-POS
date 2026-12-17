@@ -44,3 +44,14 @@ export function practiceProblem(o: { fromShell: boolean; dbName: string; install
   if (o.installedUrl !== null && dbNameOf(o.installedUrl) === o.dbName) return `이 PC의 설치 설정(pos.env)이 쓰는 DB와 같아요(${o.dbName}). ${how}`;
   return null;
 }
+
+/**
+ * 시험용 합성 데이터를 설치 DB에 넣기 전(pos import-legacy --demo) 확인. 입력한 값이 DB 이름과 같으면 null, 아니면 거부 이유.
+ * 앞뒤 공백과 따옴표는 무시한다(PowerShell에서 "foodbank_pos" | pos ...로 넘길 때).
+ */
+export function demoConfirmProblem(o: { dbName: string; typed: string | null }): string | null {
+  if (o.typed === null) return "\n입력이 없어 넣지 않았어요. 관리자 권한 PowerShell 창에서 직접 실행하고 DB 이름을 입력하세요.";
+  const typed = o.typed.trim().replace(/^["']|["']$/g, "");
+  if (typed !== o.dbName) return `입력한 이름이 DB 이름(${o.dbName})과 달라 넣지 않았어요.`;
+  return null;
+}

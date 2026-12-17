@@ -19,7 +19,10 @@
 - 7단계: 관리 화면(승인 요청, 사용자·기기, 감사 기록, 알림, 오래된 기록·고객 정리, 백업 내보내기)
 - 8단계: 대시보드, 내 정보
 - 9단계: 서버 PC 설치·운영(Scoop, `pos setup`, `pos service`, 매일 밤 백업, `pos update`). 설치 방법은 [`docs/install.md`](docs/install.md)
-- 10단계(지금): 예전 앱 데이터 옮기기 도구(`pos import-legacy`, `pos verify-legacy`, 연습용 `pos legacy-fake`). 순서는 [`docs/migration.md`](docs/migration.md)
+- 10단계: 예전 앱 데이터 옮기기 도구(`pos import-legacy`, `pos verify-legacy`, 연습용 `pos legacy-fake`). 순서는 [`docs/migration.md`](docs/migration.md)
+- 11단계: `.exe` 설치 파일(GitHub Releases)과 관리직 화면의 업데이트 안내
+
+개발자가 시험 PC에 깔아 합성 데이터로 화면을 보는 순서는 [`docs/try-on-windows.md`](docs/try-on-windows.md)에 있습니다.
 
 ## 개발
 
@@ -77,7 +80,7 @@ tailscale serve 3999                # 창 2, 나온 https 주소를 다른 기�
 | `pos decrypt-backup <백업 파일>` | 백업을 암호로 풀어 `pg_restore`용 파일로 |
 | `pos import-legacy <내보낸 폴더>` | 예전 앱에서 내보낸 데이터를 빈 DB에 옮기기([`docs/migration.md`](docs/migration.md)) |
 | `pos verify-legacy <내보낸 폴더>` | 옮긴 데이터를 내보낸 파일과 맞춰 보기 |
-| `pos legacy-fake <폴더>` | 연습용 가짜 내보내기 폴더 만들기 |
+| `pos legacy-fake <폴더> [--demo]` | 연습용 가짜 내보내기 폴더 만들기(`--demo`: 화면을 두루 볼 시험용 합성 데이터, [`docs/try-on-windows.md`](docs/try-on-windows.md)) |
 
 서버 PC 설치·백업 되살리기·업데이트는 [`docs/install.md`](docs/install.md)에 있습니다. GitHub Releases의 `.exe` 설치 파일로 깔거나 Scoop으로 깔 수 있습니다.
 
