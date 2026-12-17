@@ -1,0 +1,12 @@
+{
+  "name": "foodbank-pos-legacy-export",
+  "private": true,
+  "description": "예전 앱(Firestore) 데이터를 내보내는 일회용 도구. 앱과 따로 설치한다(docs/migration.md).",
+  "type": "module",
+  "engines": {
+    "node": ">=22.22"
+  },
+  "dependencies": {
+    "firebase-admin": "14.7.0"
+  }
+}

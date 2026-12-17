@@ -1,0 +1,223 @@
+import fs from "node:fs";
+import path from "node:path";
+import { isRealDate } from "../customer-data.js";
+import { kstDate, periodKey } from "../kst.js";
+
+/**
+ * 예전 앱(Firestore)에서 내보낸 폴더를 읽고, 예전 값의 여러 모양을 새 앱의 값으로 바꾸는 도우미.
+ * 내보내기는 tools/migration/export.mjs가 만든다: 컬렉션마다 `이름.jsonl`(한 줄에 문서 하나)과 manifest.json.
+ * 이 파일의 함수는 DB를 쓰지 않는다.
+ */
+
+export class LegacyImportError extends Error {}
+
+/** 문서 하나. _id(문서 이름)와 예전 필드. */
+export type LegacyDoc = Record<string, unknown> & { _id: string };
+
+/** 가져오기가 읽는 컬렉션 파일. */
+export const IMPORTED_FILES = [
+  "users",
+  "users__logins",
+  "products",
+  "stats",
+  "customers",
+  "visits",
+  "provisions",
+  "approvals",
+  "customerLogs",
+  "adminActions",
+] as const;
+/** 읽지만 옮기지 않는 파일(계산용 캐시, 처리 화면이 없던 요청). 개수만 보고서에 남긴다. */
+export const SKIPPED_FILES = ["stats_daily", "meta", "adminCounters", "deletionRequests", "sales"] as const;
+
+/** 폴더가 내보내기 폴더인지 확인한다(manifest.json이 있어야 한다). */
+export function checkExportDir(dir: string): void {
+  if (!fs.existsSync(dir) || !fs.statSync(dir).isDirectory()) throw new LegacyImportError(`폴더가 없어요: ${dir}`);
+  if (!fs.existsSync(path.join(dir, "manifest.json"))) {
+    throw new LegacyImportError(`${dir}에 manifest.json이 없어요. 예전 앱 내보내기 폴더를 주세요.`);
+  }
+}
+
+/** 컬렉션 파일 하나를 읽는다. 없으면 빈 목록. 읽을 수 없는 줄이 있으면 멈춘다(그 줄 번호만 알린다). */
+export function readCollection(dir: string, name: string): LegacyDoc[] {
+  const file = path.join(dir, `${name}.jsonl`);
+  if (!fs.existsSync(file)) return [];
+  const out: LegacyDoc[] = [];
+  const lines = fs.readFileSync(file, "utf8").split(/\r?\n/);
+  lines.forEach((line, i) => {
+    if (!line.trim()) return;
+    let v: unknown;
+    try {
+      v = JSON.parse(line);
+    } catch {
+      throw new LegacyImportError(`${name}.jsonl ${i + 1}번째 줄을 읽을 수 없어요.`);
+    }
+    if (!v || typeof v !== "object" || Array.isArray(v) || typeof (v as { _id?: unknown })._id !== "string") {
+      throw new LegacyImportError(`${name}.jsonl ${i + 1}번째 줄에 문서 이름(_id)이 없어요.`);
+    }
+    out.push(v as LegacyDoc);
+  });
+  return out;
+}
+
+/** 폴더에 있는 .jsonl 중 가져오기가 모르는 이름(새로 생긴 컬렉션일 수 있다). */
+export function unknownFiles(dir: string): string[] {
+  const known = new Set<string>([...IMPORTED_FILES, ...SKIPPED_FILES]);
+  return fs
+    .readdirSync(dir)
+    .filter((f) => f.endsWith(".jsonl"))
+    .map((f) => f.slice(0, -".jsonl".length))
+    .filter((n) => !known.has(n))
+    .sort();
+}
+
+/**
+ * 예전 시각 값 → Date. 내보내기가 Firestore Timestamp를 {__ts: ISO}로 바꿔 둔다.
+ * adminActions 등에는 ISO 문자열, 밀리초·초 숫자, {_seconds}/{seconds} 모양도 있다.
+ */
+export function when(v: unknown): Date | null {
+  let d: Date | null = null;
+  if (typeof v === "string") {
+    if (/^\d{4}-\d{2}-\d{2}T/.test(v)) d = new Date(v);
+  } else if (typeof v === "number" && Number.isFinite(v) && v > 0) {
+    d = new Date(v > 1e11 ? v : v * 1000);
+  } else if (v && typeof v === "object") {
+    const o = v as Record<string, unknown>;
+    if (typeof o.__ts === "string") d = new Date(o.__ts);
+    else {
+      const s = typeof o._seconds === "number" ? o._seconds : typeof o.seconds === "number" ? o.seconds : null;
+      if (s !== null) {
+        const ns = typeof o._nanoseconds === "number" ? o._nanoseconds : typeof o.nanoseconds === "number" ? o.nanoseconds : 0;
+        d = new Date(s * 1000 + Math.floor(ns / 1e6));
+      }
+    }
+  }
+  return d && !Number.isNaN(d.getTime()) ? d : null;
+}
+
+const pad = (n: number) => String(n).padStart(2, "0");
+
+/** 예전 날짜 키('YYYY-MM-DD', 'YYYY.MM.DD', 'YYYYMMDD', 숫자 YYYYMMDD) → 'YYYY-MM-DD'. 못 읽으면 null. */
+export function legacyDay(v: unknown): string | null {
+  if (typeof v !== "string" && typeof v !== "number") return null;
+  const s = String(v).trim();
+  const m = /^(\d{4})[.\-/](\d{1,2})[.\-/](\d{1,2})\.?$/.exec(s) ?? /^(\d{4})(\d{2})(\d{2})$/.exec(s);
+  if (!m) return null;
+  const [y, mo, d] = [Number(m[1]), Number(m[2]), Number(m[3])];
+  if (y < 2000 || y > 2100 || !isRealDate(y, mo, d)) return null;
+  return `${y}-${pad(mo)}-${pad(d)}`;
+}
+
+/** 'YYYY-MM-DD'의 회계연도 키(3월 시작). */
+export function periodOfDay(day: string): string {
+  const [y, m] = day.split("-").map(Number) as [number, number];
+  return periodKey({ year: y, month: m, day: 1 });
+}
+
+/** 시각의 KST 날짜 'YYYY-MM-DD'. */
+export function kstDay(at: Date): string {
+  const k = kstDate(at);
+  return `${k.year}-${pad(k.month)}-${pad(k.day)}`;
+}
+
+/** 시각의 UTC 날짜 'YYYY-MM-DD'(예전 앱 일부가 이것을 방문 날짜로 썼다). */
+export function utcDay(at: Date): string {
+  return at.toISOString().slice(0, 10);
+}
+
+/** 'YYYY-MM-DD'의 다음 날. */
+export function nextDay(day: string): string {
+  return new Date(Date.parse(`${day}T00:00:00Z`) + 86_400_000).toISOString().slice(0, 10);
+}
+
+/** 숫자로 읽기(쉼표 허용). 못 읽으면 null. */
+export function num(v: unknown): number | null {
+  if (typeof v === "number") return Number.isFinite(v) ? v : null;
+  if (typeof v !== "string" || !v.trim()) return null;
+  const n = Number(v.replace(/,/g, ""));
+  return Number.isFinite(n) ? n : null;
+}
+
+/** 소수 첫째 자리로(DB numeric(…,1)과 같게). */
+export const tenth = (n: number) => Math.round(n * 10) / 10;
+
+export const str = (v: unknown): string => (typeof v === "string" ? v : typeof v === "number" ? String(v) : "");
+/** 비었으면 null인 글. */
+export const strOrNull = (v: unknown): string | null => {
+  const s = str(v).trim();
+  return s ? s : null;
+};
+export const email = (v: unknown): string | null => strOrNull(v)?.toLowerCase() ?? null;
+
+/** 보고서. 개수와 새 DB 번호(또는 파일 줄 번호)만 남기고 이름·전화 같은 개인정보는 넣지 않는다. */
+export class Report {
+  counts: Record<string, number> = {};
+  issues: Record<string, { count: number; samples: (number | string)[] }> = {};
+  add(key: string, n = 1): void {
+    this.counts[key] = (this.counts[key] ?? 0) + n;
+  }
+  /** ref: 새 DB 번호, 또는 들어가지 않은 줄이면 '파일:줄'. 20개까지만 남긴다. */
+  issue(key: string, ref?: number | string): void {
+    const e = (this.issues[key] ??= { count: 0, samples: [] });
+    e.count++;
+    if (ref !== undefined && e.samples.length < 20) e.samples.push(ref);
+  }
+}
+
+/**
+ * 보고서의 '확인할 것' 이름마다 한국어 설명. 화면(pos import-legacy)과 docs/migration.md가 같은 말을 쓴다.
+ * 보고서 파일에는 이름(영어)만 남는다.
+ */
+export const ISSUE_TEXT: Record<string, string> = {
+  "users.same_email": "같은 이메일을 쓰는 예전 계정이 둘 이상(모두 넣고, 이메일로 찾을 때는 처음 계정)",
+  "login_events.no_time_skipped": "시각이 없는 로그인 기록(넣지 않음)",
+  "products.bad_price_skipped": "가격을 읽을 수 없거나 음수인 상품(넣지 않음, 파일 줄 번호)",
+  "products.no_name": "이름이 빈 상품",
+  "products.price_not_half_point": "가격이 0.5 단위가 아닌 상품(소수 첫째 자리까지 넣음)",
+  "products.same_barcode": "바코드가 같은 상품이 둘 이상(모두 넣음)",
+  "category_policies.empty_or_same_category_skipped": "분류 이름이 비었거나 겹치는 정책(넣지 않음)",
+  "category_policies.unknown_mode_as_category": "모르는 정책 방식(예전 앱처럼 분류 기준으로)",
+  "customers.no_name": "이름이 빈 고객",
+  "customers.no_birth": "생년월일이 빈 고객",
+  "customers.birth_yymmdd_set_empty": "생년월일이 6자리라 세기를 알 수 없어 비움",
+  "customers.birth_excel_number_set_empty": "생년월일이 엑셀 날짜 번호라 비움",
+  "customers.birth_not_a_date_set_empty": "생년월일 8자리가 없는 날짜라 비움",
+  "customers.birth_unreadable_set_empty": "생년월일을 읽을 수 없어 비움",
+  "customers.unknown_gender_set_empty": "성별을 알 수 없어 비움",
+  "customers.unknown_status_set_to_중단": "상태를 알 수 없어 '중단'으로(값별 개수는 보고서 counts)",
+  "customers.extra_phones_dropped": "전화번호가 셋 이상이라 둘만 남김",
+  "customers.rrn_like_text_removed": "주민번호처럼 보이는 글자를 지움(지역·주소·메모)",
+  "customers.same_name_birth": "이름과 생년월일이 같은 고객 묶음(합치지 않음)",
+  "customers.no_updated_at": "수정 시각이 없는 고객",
+  "customers.created_at_set_to_import_time": "만든 시각을 알 수 없어 옮긴 시각으로",
+  "visits.bad_date_skipped": "날짜를 읽을 수 없는 방문(넣지 않음)",
+  "visits.same_day_twice_skipped": "같은 고객 같은 날 방문이 둘 이상(하나만)",
+  "visits.period_key_fixed": "방문 기간 표시를 날짜에 맞게 고침",
+  "visits.customer_map_bad_date_skipped": "고객 문서의 방문 날짜를 읽을 수 없음(넣지 않음)",
+  "visits.customer_map_period_key_mismatch": "고객 문서의 방문 날짜가 기간 표시와 다름",
+  "visits.customer_map_utc_day_merged": "예전 앱의 하루 밀린 방문 날짜를 제공 날짜에 맞춤",
+  "visits.restored_from_provision": "제공은 있는데 방문이 없어 제공 날짜로 방문을 채움",
+  "provisions.no_time_skipped": "시각이 없는 제공(넣지 않음, 파일 줄 번호)",
+  "provisions.no_customer": "고객이 적히지 않은 제공",
+  "provisions.customer_gone": "고객이 지워진 제공(고객 없이 넣음)",
+  "provisions.no_total_used_item_sum": "합계가 없어 품목 합으로",
+  "provisions.total_differs_from_items": "합계가 품목 합과 다름(예전 합계 유지)",
+  "provisions.zero_total_with_items": "품목은 있는데 합계가 0",
+  "provisions.total_over_limit": "합계가 30점을 넘음",
+  "provisions.quarter_key_fixed_to_kst": "분기 표시를 한국 시각에 맞게 고침",
+  "provisions.item_product_gone": "지워진 상품이 들어 있는 제공",
+  "provisions.handler_not_a_legacy_account": "처리한 사람이 예전 계정 목록에 없음(이메일은 그대로 표시)",
+  "items.bad_quantity_set_to_1": "수량을 읽을 수 없거나 1보다 작아 1로",
+  "items.bad_price_set_to_0": "품목 가격을 읽을 수 없어 0으로",
+  "items.price_not_half_point": "품목 가격이 0.5 단위가 아님(소수 첫째 자리까지 넣음)",
+  "lifelove.provision_without_customer_flag": "생명사랑 제공인데 고객 표시가 없음",
+  "lifelove.customer_flag_without_provision": "고객은 생명사랑 표시인데 생명사랑 제공이 없음",
+  "approvals.marked_approved_in_old_app": "예전 앱에 '승인됨'으로 남은 요청(취소됨으로 닫음)",
+  "audit_logs.no_time_set_to_import_time": "시각이 없는 기록(옮긴 시각으로)",
+};
+
+/** 화면에 보일 한 줄: 설명이 있으면 설명과 이름을 같이. */
+export function issueLine(key: string, count: number): string {
+  const text = ISSUE_TEXT[key];
+  return text ? `${text} (${key}): ${count}` : `${key}: ${count}`;
+}

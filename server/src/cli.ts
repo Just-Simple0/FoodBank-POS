@@ -18,6 +18,10 @@ import { serviceInstall, serviceStatus, serviceUninstall, type ServiceDeps } fro
 import { provisionDatabase, runSetup } from "./ops/setup.js";
 import { appHosts, dataLayout, listeningOnAny, portInUse, spawnRunner, waitForHealth } from "./ops/system.js";
 import { DEFAULT_RELEASES_URL, fetchLatestVersion, runUpdate } from "./ops/update.js";
+import { issueLine, LegacyImportError } from "./legacy/data.js";
+import { isFakeExport, writeFakeExport } from "./legacy/fake.js";
+import { importLegacy } from "./legacy/import.js";
+import { verifyLegacy } from "./legacy/verify.js";
 import { createPrivateDir, PrivateFileError, publishNoOverwrite, sealPrivateFile } from "./private-file.js";
 import { runRetentionChecks } from "./retention.js";
 import { cliWhoIs, WhoIsUnavailableError } from "./tailscale/whois.js";
@@ -55,6 +59,14 @@ const HELP = `pos <명령>
   decrypt-backup <백업 파일> [<풀어 낼 파일>]
                                 백업(.posbak)을 암호로 풀어 pg_restore용 파일로 만들기
                                 (암호는 물어봄. POS_BACKUP_PASSWORD로도 줄 수 있음)
+
+예전 앱 데이터 옮기기(서버 PC에서, 자세한 순서는 docs/migration.md)
+  import-legacy <내보낸 폴더> [--report <파일>]
+                                예전 앱 내보내기를 새로 만든 DB에 넣기(한 트랜잭션, 이미 데이터가 있으면 멈춤)
+  verify-legacy <내보낸 폴더> [--sample <수>]
+                                넣은 뒤 건수·합계·표본을 내보낸 파일과 맞춰 보기
+  legacy-fake <폴더>            연습용 가짜 내보내기 폴더 만들기(실제 데이터 아님)
+
   version                       버전
   help                          이 안내
 
@@ -224,6 +236,67 @@ async function decryptBackup(rest: string[]): Promise<number> {
   return 0;
 }
 
+/** import-legacy, verify-legacy. 결과에는 개수·새 DB 번호만 있고 개인정보는 없다. */
+async function legacyCommand(cmd: "import-legacy" | "verify-legacy", rest: string[], pool: ReturnType<typeof createPool>): Promise<number> {
+  const { values, positionals } = parseArgs({
+    args: rest,
+    allowPositionals: true,
+    options: { report: { type: "string" }, sample: { type: "string" } },
+  });
+  const dir = positionals[0];
+  if (!dir || positionals.length > 1) {
+    console.error(cmd === "import-legacy" ? "사용법: pos import-legacy <내보낸 폴더> [--report <파일>]" : "사용법: pos verify-legacy <내보낸 폴더> [--sample <수>]");
+    return 2;
+  }
+  if ((await pendingMigrations(pool)).length) {
+    console.error("먼저 pos migrate를 실행하세요.");
+    return 1;
+  }
+  const exportDir = path.resolve(dir);
+  try {
+    if (cmd === "verify-legacy") {
+      const sample = values.sample === undefined ? 30 : Number(values.sample);
+      if (!Number.isInteger(sample) || sample < 0) {
+        console.error("--sample은 0 이상의 정수예요.");
+        return 2;
+      }
+      const checks = await verifyLegacy(pool, exportDir, { sample, now: new Date() });
+      for (const c of checks) console.log(`${c.ok ? "맞음" : c.info ? "참고" : "다름"}  ${c.name}  ${c.detail}`);
+      const bad = checks.filter((c) => !c.ok && !c.info).length;
+      console.log(bad ? `\n다른 항목 ${bad}개. docs/migration.md의 '맞춰 보기'를 보세요.` : "\n모두 맞아요.");
+      return bad ? 1 : 0;
+    }
+    const reportFile = path.resolve(values.report ?? "legacy-import-report.json");
+    if (fs.existsSync(reportFile)) {
+      console.error(`보고서 파일이 이미 있어 덮어쓰지 않아요: ${reportFile}`);
+      return 1;
+    }
+    if (isFakeExport(exportDir)) console.log("가짜(연습용) 내보내기예요. 연습용 DB인지 다시 확인하세요.");
+    const result = await importLegacy(pool, exportDir, new Date());
+    fs.writeFileSync(reportFile, JSON.stringify(result, null, 2) + "\n", { flag: "wx" });
+    const n = (k: string) => result.counts[k] ?? 0;
+    console.log(
+      `넣었어요: 고객 ${n("customers")}, 상품 ${n("products")}, 제공 ${n("provisions")}, 방문 ${n("visits.from_visits") + n("visits.from_customer_map") + n("visits.from_provisions")}, ` +
+        `예전 계정 ${n("users")}, 승인 요청 ${n("approvals")}(모두 취소됨으로), 기록 ${n("audit_logs.from_customerLogs") + n("audit_logs.from_adminActions")}`,
+    );
+    const issues = Object.entries(result.issues);
+    if (issues.length) {
+      console.log("확인할 것(새 DB 번호나 파일 줄 번호는 보고서에):");
+      for (const [k, v] of issues) console.log(`  ${issueLine(k, v.count)}`);
+    }
+    if (result.unknownFiles.length) console.log(`옮기지 않은 모르는 컬렉션: ${result.unknownFiles.join(", ")}`);
+    console.log(`보고서: ${reportFile} (개수와 번호만 있고 이름·전화 같은 개인정보는 없어요)`);
+    console.log("다음: pos verify-legacy로 맞춰 보세요.");
+    return 0;
+  } catch (e) {
+    if (e instanceof LegacyImportError) {
+      console.error(e.message);
+      return 1;
+    }
+    throw e;
+  }
+}
+
 async function main(argv: string[]): Promise<number> {
   const [cmd = "help", ...rest] = argv;
   const major = Number(process.versions.node.split(".")[0]);
@@ -292,6 +365,27 @@ async function main(argv: string[]): Promise<number> {
     if (sub === "uninstall") return serviceUninstall(serviceDeps());
     console.error("사용법: pos service install|status|uninstall");
     return 2;
+  }
+
+  // 가짜 내보내기는 DB 없이 파일만 만든다.
+  if (cmd === "legacy-fake") {
+    const dir = rest[0];
+    if (!dir) {
+      console.error("사용법: pos legacy-fake <폴더>");
+      return 2;
+    }
+    try {
+      writeFakeExport(path.resolve(dir));
+    } catch (e) {
+      if (e instanceof LegacyImportError) {
+        console.error(e.message);
+        return 1;
+      }
+      throw e;
+    }
+    console.log(`가짜 내보내기를 만들었어요: ${path.resolve(dir)}`);
+    console.log("연습용 DB에만 넣으세요. 실제 서버 DB에 넣으면 그 DB에는 더 넣을 수 없어요.");
+    return 0;
   }
 
   // 백업 풀기는 DB도 설정 파일도 없이 한다(서버 PC가 망가져 새로 설치한 뒤에도 쓰도록, 암호가 설정 파일에서 오지 않도록).
@@ -371,6 +465,10 @@ async function main(argv: string[]): Promise<number> {
           appListening: (port) => listeningOnAny(port, appHosts(config.host)),
         },
       );
+    }
+
+    if (cmd === "import-legacy" || cmd === "verify-legacy") {
+      return await legacyCommand(cmd, rest, pool);
     }
 
     if (cmd === "create-manager") {

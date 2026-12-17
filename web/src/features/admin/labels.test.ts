@@ -90,8 +90,15 @@ describe("감사 로그 내용", () => {
   });
 
   it("모르는 종류는 이름 그대로", () => {
-    expect(auditTypeLabel("legacy_thing")).toBe("legacy_thing");
-    expect(auditDetail(log({ type: "legacy_thing", data: { x: 1 } }))).toBe("");
+    expect(auditTypeLabel("mystery_thing")).toBe("mystery_thing");
+    expect(auditDetail(log({ type: "mystery_thing", data: { x: 1 } }))).toBe("");
+  });
+
+  it("예전 앱에서 옮겨 온 종류는 '예전 앱: '을 붙인다", () => {
+    expect(approvalTypeLabel("legacy_customer_update")).toBe("예전 앱: 고객 수정");
+    expect(auditTypeLabel("legacy_setRole")).toBe("예전 앱: setRole");
+    expect(auditTypeLabel("legacy___proto__")).toBe("예전 앱: __proto__");
+    expect(auditDetail(log({ type: "legacy_customer_update", data: { fields: ["name"] } }))).toBe("");
   });
 
   it("물려받은 속성 이름과 같은 종류·값도 글자 그대로", () => {

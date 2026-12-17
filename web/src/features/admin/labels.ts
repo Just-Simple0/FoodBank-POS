@@ -56,8 +56,19 @@ const AUDIT_TYPE_LABEL: Record<string, string> = {
   backup_exported: "백업 파일 내보내기",
 };
 
-/** 모르는 종류(옮겨 온 옛 기록 등)는 이름을 그대로 보인다. */
-export const auditTypeLabel = (type: string) => ownLabel(AUDIT_TYPE_LABEL, type) ?? type;
+/**
+ * 예전 앱에서 옮겨 온 요청·기록은 종류 이름 앞에 legacy_가 붙어 있다. '예전 앱: '을 붙이고 나머지 이름으로 찾는다.
+ * 그 밖에 모르는 종류는 이름을 그대로 보인다.
+ */
+function typeLabel(map: Readonly<Record<string, string>>, type: string): string {
+  if (type.startsWith("legacy_")) {
+    const rest = type.slice("legacy_".length);
+    return `예전 앱: ${ownLabel(map, rest) ?? rest}`;
+  }
+  return ownLabel(map, type) ?? type;
+}
+
+export const auditTypeLabel = (type: string) => typeLabel(AUDIT_TYPE_LABEL, type);
 
 export const APPROVAL_TYPE_LABEL: Record<string, string> = {
   customer_add: "고객 등록",
@@ -68,7 +79,7 @@ export const APPROVAL_TYPE_LABEL: Record<string, string> = {
   provision_delete: "제공 내역 삭제",
   lifelove_delete: "생명사랑 취소",
 };
-export const approvalTypeLabel = (type: string) => ownLabel(APPROVAL_TYPE_LABEL, type) ?? type;
+export const approvalTypeLabel = (type: string) => typeLabel(APPROVAL_TYPE_LABEL, type);
 
 /** 유형 표의 색: 등록은 초록, 지우기는 빨강, 나머지는 기본(예전 앱과 같은 구분). */
 export function approvalTone(type: string): "leaf" | "danger" | "neutral" {

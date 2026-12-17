@@ -31,7 +31,8 @@ function userView(u: UserRow & { approved_at?: Date | null; created_at?: Date; l
 }
 
 async function lockUser(c: Client, id: number): Promise<UserRow> {
-  const { rows } = await c.query<UserRow>(`SELECT ${USER_COLS} FROM users WHERE id = $1 FOR UPDATE`, [id]);
+  // 옮겨 온 예전 계정(Tailscale 계정 없음)은 접속할 수 없어 바꿀 것도 없다. 없는 계정처럼 다룬다.
+  const { rows } = await c.query<UserRow>(`SELECT ${USER_COLS} FROM users WHERE id = $1 AND tailscale_login IS NOT NULL FOR UPDATE`, [id]);
   if (!rows[0]) throw new HttpError(404, "USER_NOT_FOUND", "없는 계정이에요.");
   return rows[0];
 }
@@ -51,13 +52,14 @@ export function adminRouter(pool: Pool, deps: AccessDeps): Router {
   const r = Router();
   r.use(requireAccess(deps), requireManager());
 
+  // 옮겨 온 예전 계정은 Tailscale 계정이 없어 접속할 수 없으므로 목록에 넣지 않는다(기록을 잇는 데만 쓴다).
   r.get("/users", async (req, res) => {
     const { status } = usersQuery.parse(req.query);
     const { rows } = await pool.query(
       `SELECT u.id, u.tailscale_login, u.display_name, u.role, u.status, u.approved_at, u.created_at, u.last_seen_at,
               (SELECT count(*) FROM devices d WHERE d.user_id = u.id AND d.status = 'active') AS active_devices
          FROM users u
-        WHERE ($1::text IS NULL OR u.status = $1)
+        WHERE u.tailscale_login IS NOT NULL AND ($1::text IS NULL OR u.status = $1)
         ORDER BY u.status = 'pending' DESC, u.created_at`,
       [status ?? null],
     );
