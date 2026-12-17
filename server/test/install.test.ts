@@ -442,7 +442,7 @@ describe("pos service", () => {
 });
 
 describe("pos update", () => {
-  function updateDeps(opts: { installedAfter?: string; migrateCode?: number; healthy?: boolean; backupOk?: boolean; updateFails?: boolean; admin?: boolean } = {}) {
+  function updateDeps(opts: { installedAfter?: string; migrateCode?: number; healthy?: boolean; backupOk?: boolean; backupThrows?: boolean; appState?: string; updateFails?: boolean; admin?: boolean } = {}) {
     const g = fakeGlobalScoop(path.join(tmp, "scoop-global"), ["pos", "nodejs-lts"]);
     const prefix = path.join(g.root, "apps", "pos", "current");
     const writeVersion = (v: string) => {
@@ -450,7 +450,7 @@ describe("pos update", () => {
       fs.writeFileSync(path.join(prefix, "server", "package.json"), JSON.stringify({ version: v }));
     };
     writeVersion("0.1.0");
-    const states: Record<string, string> = { [APP_SERVICE]: "Running" };
+    const states: Record<string, string> = opts.appState === "Missing" ? {} : { [APP_SERVICE]: opts.appState ?? "Running" };
     const out: string[] = [];
     const errs: string[] = [];
     let backups = 0;
@@ -488,6 +488,7 @@ describe("pos update", () => {
       backup: async () => {
         backups++;
         appAtBackup = states[APP_SERVICE] ?? "";
+        if (opts.backupThrows) throw new Error("DB에 연결하지 못했어요(예시)");
         return opts.backupOk === false
           ? { ok: false, reason: "folder_missing", message: "백업 폴더를 찾지 못했어요(예시)" }
           : { ok: true, file: "E:\\backup\\foodbank-pos-update-20261217-1000.posbak", size: 10 };
@@ -540,6 +541,25 @@ describe("pos update", () => {
     assert.equal(await runUpdate({ yes: true }, t.deps), 1);
     assert.ok(!t.calls.some((c) => isPs(c, "scoop update")));
     assert.equal(t.states[APP_SERVICE], "Running");
+  });
+
+  it("백업이 예외로 끝나도 받지 않고 원래 돌던 앱을 다시 켠다", async () => {
+    const t = updateDeps({ backupThrows: true });
+    assert.equal(await runUpdate({ yes: true }, t.deps), 1);
+    assert.ok(!t.calls.some((c) => isPs(c, "scoop update")));
+    assert.equal(t.states[APP_SERVICE], "Running");
+    assert.match(t.errs.join("\n"), /DB에 연결하지 못했어요/);
+  });
+
+  it("멈춰 있던 앱은 멈추지도 켜지도 않는다(백업 실패·성공 모두)", async () => {
+    const failed = updateDeps({ appState: "Stopped", backupThrows: true });
+    assert.equal(await runUpdate({ yes: true }, failed.deps), 1);
+    assert.equal(failed.states[APP_SERVICE], "Stopped");
+    assert.ok(!failed.calls.some((c) => isPs(c, "Start-Service") || isPs(c, "Stop-Service")));
+    const ok = updateDeps({ appState: "Stopped" });
+    assert.equal(await runUpdate({ yes: true }, ok.deps), 0);
+    assert.equal(ok.states[APP_SERVICE], "Stopped");
+    assert.ok(!ok.calls.some((c) => isPs(c, "Start-Service")));
   });
 
   it("마이그레이션이 실패하면 이전 버전으로 되돌리고 백업으로 되살리는 방법을 알려 준다(DB는 건드리지 않음)", async () => {

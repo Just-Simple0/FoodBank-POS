@@ -137,27 +137,60 @@ export async function runUpdate(o: UpdateOptions, d: UpdateDeps): Promise<number
   }
 
   // 2. 앱 멈춤: 백업 뒤에 들어온 방문·제공이 복구용 백업에서 빠지지 않게, 앱 쓰기를 먼저 막는다(PostgreSQL은 켜 둔다).
-  const hadService = (await serviceState(run, APP_SERVICE)) !== "Missing";
-  if (hadService && !(await stopService(run, APP_SERVICE))) {
+  // 원래 돌고 있던 경우에만 멈추고, 끝나거나 실패하면 그때만 다시 켠다(관리자가 일부러 멈춰 둔 앱은 켜지 않는다).
+  const before = await serviceState(run, APP_SERVICE);
+  const wasRunning = before !== "Missing" && before !== "Stopped";
+  if (wasRunning && !(await stopService(run, APP_SERVICE))) {
     err(`${APP_SERVICE} 서비스를 멈추지 못해 업데이트하지 않았어요.`);
     return 1;
   }
   const restart = async () => {
-    if (hadService && !(await startService(run, APP_SERVICE))) err(`${APP_SERVICE} 서비스를 다시 시작하지 못했어요. Start-Service ${APP_SERVICE}로 시작하세요.`);
+    if (wasRunning && !(await startService(run, APP_SERVICE))) err(`${APP_SERVICE} 서비스를 다시 시작하지 못했어요. Start-Service ${APP_SERVICE}로 시작하세요.`);
   };
+  const s: UpdateState = { backupFile: null };
+  try {
+    return await afterStop(d, prefix, latest, wasRunning, restart, s);
+  } catch (e) {
+    // 예상하지 못한 오류(DB 연결, PowerShell 실행 등): 버전이 바뀌었으면 되돌리고, 아니면 원래 앱을 다시 켠다.
+    err(`업데이트 중 오류가 났어요: ${e instanceof Error ? e.message : String(e)}`);
+    try {
+      const now = readVersion(prefix);
+      if (now && now !== d.currentVersion && s.backupFile) await rollback(d, prefix, s.backupFile, wasRunning);
+      else if (now && now !== d.currentVersion) err(`버전이 ${now}로 바뀌었어요. scoop reset pos@${d.currentVersion}을 직접 실행하세요.`);
+      else await restart();
+    } catch (e2) {
+      err(`되돌리는 중에도 오류가 났어요: ${e2 instanceof Error ? e2.message : String(e2)}. Start-Service ${APP_SERVICE}로 앱 상태를 확인하세요.`);
+    }
+    return 1;
+  }
+}
 
-  // 3. 백업
+interface UpdateState {
+  backupFile: string | null;
+}
+
+/** 앱을 멈춘 뒤의 3~6단계. 실패하면 스스로 되돌리고 1을 돌려준다. 예외는 runUpdate가 받아 앱을 되살린다. */
+async function afterStop(d: UpdateDeps, prefix: string, latest: string, wasRunning: boolean, restart: () => Promise<void>, s: UpdateState): Promise<number> {
+  const { run, log, err } = d;
+  const backup = d.backup!;
+  // 3. 백업(실패 결과든 예외든 같은 길: 받지 않고 원래 앱을 다시 켠다)
   log("업데이트 전 백업 중…");
-  const b = await d.backup();
+  let b: BackupResult;
+  try {
+    b = await backup();
+  } catch (e) {
+    b = { ok: false, reason: "dump_failed", message: e instanceof Error ? e.message : String(e) };
+  }
   if (!b.ok) {
     err(`업데이트 전 백업에 실패해 업데이트하지 않았어요: ${b.message}`);
     await restart();
     return 1;
   }
+  s.backupFile = b.file;
   log(`백업: ${b.file}`);
 
   // 4. 새 버전
-  log("새 버전 받는 중(scoop update pos)…");
+  log("새 버전 받는 중(scoop update pos --global)…");
   const upBuckets = await scoop(run, ["update"], { inherit: true });
   const up = upBuckets.code === 0 ? await scoop(run, ["update", "pos", "--global"], { inherit: true }) : upBuckets;
   if (up.code !== 0) {
@@ -165,7 +198,7 @@ export async function runUpdate(o: UpdateOptions, d: UpdateDeps): Promise<number
     if (now && now !== d.currentVersion) {
       // 버전은 바뀌었는데 Scoop이 도중에 실패했다: 새 버전으로 띄우지 않고 되돌린다.
       err(`scoop update가 도중에 실패했어요(지금 ${now}).`);
-      await rollback(d, prefix, b.file);
+      await rollback(d, prefix, b.file, wasRunning);
       return 1;
     }
     err("scoop update에 실패했어요. 앱은 이전 버전 그대로예요.");
@@ -175,7 +208,7 @@ export async function runUpdate(o: UpdateOptions, d: UpdateDeps): Promise<number
   const installed = readVersion(prefix);
   if (installed !== latest) {
     err(`Scoop이 아직 ${latest}를 받지 않았어요(지금 ${installed ?? "알 수 없음"}). 매니페스트가 새 버전을 가리키는지 확인하세요.`);
-    if (installed && installed !== d.currentVersion) await rollback(d, prefix, b.file);
+    if (installed && installed !== d.currentVersion) await rollback(d, prefix, b.file, wasRunning);
     else await restart();
     return 1;
   }
@@ -185,19 +218,19 @@ export async function runUpdate(o: UpdateOptions, d: UpdateDeps): Promise<number
   const mig = await run(globalPaths(d.env).node, [newCli, "migrate"], { inherit: true, env: childEnv(process.env, { POS_ENV_FILE: d.envFile }) });
   if (mig.code !== 0) {
     err("새 버전의 DB 구조 변경(pos migrate)에 실패했어요.");
-    await rollback(d, prefix, b.file);
+    await rollback(d, prefix, b.file, wasRunning);
     return 1;
   }
 
-  // 6. 시작·확인
-  if (hadService) {
+  // 6. 시작·확인(원래 돌던 앱만)
+  if (wasRunning) {
     if (!(await startService(run, APP_SERVICE)) || !(await d.waitForHealth(d.port))) {
       err("새 버전이 시작되지 않았어요.");
-      await rollback(d, prefix, b.file);
+      await rollback(d, prefix, b.file, wasRunning);
       return 1;
     }
   } else {
-    log("앱 서비스가 등록돼 있지 않아 시작하지 않았어요(pos service install).");
+    log("앱 서비스가 등록돼 있지 않거나 멈춰 있던 상태라 시작하지 않았어요(Start-Service FoodBankPOS 또는 pos service install).");
   }
   log(`업데이트 완료: ${d.currentVersion} → ${latest}`);
   return 0;
@@ -213,14 +246,14 @@ function readVersion(prefix: string): string | null {
 }
 
 /** 이전 버전으로 되돌리고 서비스를 다시 띄운 뒤, 백업으로 되살리는 방법을 알려 준다. DB는 건드리지 않는다. */
-async function rollback(d: UpdateDeps, prefix: string, backupFile: string) {
+async function rollback(d: UpdateDeps, prefix: string, backupFile: string, wasRunning: boolean) {
   const { run, log, err } = d;
   log(`이전 버전 ${d.currentVersion}으로 되돌리는 중…`);
   await stopService(run, APP_SERVICE);
   const reset = await scoop(run, ["reset", `pos@${d.currentVersion}`], { inherit: true });
   const back = reset.code === 0 && readVersion(prefix) === d.currentVersion;
   if (!back) err(`되돌리지 못했어요. scoop reset pos@${d.currentVersion}을 직접 실행하세요.`);
-  else if ((await serviceState(run, APP_SERVICE)) !== "Missing") {
+  else if (wasRunning) {
     const ok = (await startService(run, APP_SERVICE)) && (await d.waitForHealth(d.port));
     log(ok ? `이전 버전 ${d.currentVersion}으로 다시 돌고 있어요.` : `이전 버전도 시작되지 않았어요.`);
   }
