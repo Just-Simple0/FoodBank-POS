@@ -223,6 +223,16 @@ async function fetchDep(key, dep, cache, requirePinned) {
   return file;
 }
 
+/**
+ * Windows PowerShell 5.1에 넘길 환경. PowerShell 7(pwsh)에서 실행하면 PSModulePath가 pwsh의 모듈 폴더를 가리켜
+ * 5.1이 Get-AuthenticodeSignature가 든 모듈을 읽지 못한다. 그래서 빼고 5.1의 기본값을 쓰게 한다.
+ */
+export function windowsPowerShellEnv(extra, base = process.env) {
+  const env = { ...base, ...extra };
+  for (const k of Object.keys(env)) if (k.toLowerCase() === "psmodulepath") delete env[k];
+  return env;
+}
+
 /** Visual C++ 런타임 설치 파일: 매번 새로 받고 Microsoft 서명을 확인한다(같은 주소가 새 버전으로 바뀐다). */
 async function fetchSigned(key, dep, cache) {
   const file = path.join(cache, fileNameOf(dep.url));
@@ -237,7 +247,7 @@ async function fetchSigned(key, dep, cache) {
       "-Command",
       '$s = Get-AuthenticodeSignature -LiteralPath $env:FBPOS_SIGNED_FILE; "$($s.Status)|$($s.SignerCertificate.Subject)"; (Get-Item -LiteralPath $env:FBPOS_SIGNED_FILE).VersionInfo.FileVersion',
     ],
-    { encoding: "utf8", env: { ...process.env, FBPOS_SIGNED_FILE: file } },
+    { encoding: "utf8", env: windowsPowerShellEnv({ FBPOS_SIGNED_FILE: file }) },
   );
   const [sig = "", version = ""] = out.split(/\r?\n/);
   const r = checkSigner(sig, dep.signer);

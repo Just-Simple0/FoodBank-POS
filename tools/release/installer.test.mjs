@@ -5,7 +5,7 @@ import os from "node:os";
 import path from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
-import { checkSha256, checkSigner, fileNameOf, isccCandidates, keepPgPath, parseDeps, peLinkerVersion, requiredVcMinor, vcMinorOf, sha256File, sha256Line, thirdPartyText } from "./installer.mjs";
+import { checkSha256, checkSigner, fileNameOf, isccCandidates, keepPgPath, parseDeps, peLinkerVersion, requiredVcMinor, vcMinorOf, windowsPowerShellEnv, sha256File, sha256Line, thirdPartyText } from "./installer.mjs";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..");
 const depsText = fs.readFileSync(path.join(root, "packaging", "windows", "deps.json"), "utf8");
@@ -122,4 +122,9 @@ test("PostgreSQL 파일의 링커 버전으로 필요한 Visual C++ 런타임 �
   assert.equal(vcMinorOf("14.44.35211.0\r\n"), 44);
   assert.equal(vcMinorOf("12.0.40664.0"), null);
   assert.equal(vcMinorOf(""), null);
+});
+
+test("Windows PowerShell 5.1에는 pwsh의 모듈 경로를 넘기지 않는다", () => {
+  const env = windowsPowerShellEnv({ FBPOS_SIGNED_FILE: "C:\\x.exe" }, { PATH: "p", PSModulePath: "C:\\pwsh\\Modules", psmodulepath: "y" });
+  assert.deepEqual(env, { PATH: "p", FBPOS_SIGNED_FILE: "C:\\x.exe" });
 });
