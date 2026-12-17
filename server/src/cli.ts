@@ -15,7 +15,7 @@ import { normalizeLogin } from "./identity.js";
 import { createManager } from "./manager.js";
 import { migrate, pendingMigrations } from "./migrate.js";
 import { serviceInstall, serviceStatus, serviceUninstall, type ServiceDeps } from "./ops/service.js";
-import { provisionDatabase, runSetup } from "./ops/setup.js";
+import { provisionDatabase, runSetup, setupThenService } from "./ops/setup.js";
 import { downloadInstaller, pruneInstallers } from "./ops/installer-download.js";
 import { appHosts, dataLayout, installPaths, listeningOnAny, portInUse, spawnRunner, waitForHealth, type InstallPaths } from "./ops/system.js";
 import { DEFAULT_RELEASES_URL, fetchLatestVersion, runUpdate, type UpdateStatus } from "./ops/update.js";
@@ -550,8 +550,7 @@ async function main(argv: string[]): Promise<number> {
     if (code === 0 && values.service) {
       log("");
       log("이어서 서비스 등록…");
-      code = await serviceInstall(serviceDeps());
-      if (code !== 0) errLog("서비스 등록이 끝나지 않았어요. 문제를 고친 뒤 관리자 권한 PowerShell에서 pos service install로 다시 하세요.");
+      code = await setupThenService(code, () => serviceInstall(serviceDeps()), errLog);
     }
     if (values.pause && process.stdin.isTTY) {
       await lineAsker()!(code === 0 ? "\n다 됐어요. Enter를 누르면 창이 닫혀요. " : "\nEnter를 누르면 창이 닫혀요. ");

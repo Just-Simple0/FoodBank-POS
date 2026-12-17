@@ -318,15 +318,18 @@ begin
     Again := Again + ' --test-install';
   end;
   WizardForm.StatusLabel.Caption := '처음 설정 중… 새로 열린 창의 안내를 따르세요.';
-  if not Exec(Node, Params, DataDir + '\..', SW_SHOWNORMAL, ewWaitUntilTerminated, Code) or (Code <> 0) then
-  begin
-    { 설정 파일까지 썼다면 서비스 등록만 남은 것이다(pos setup은 설정 파일이 있으면 거절한다). }
-    if FileExists(DataDir + '\pos.env') then
-      Again := 'pos service install';
+  if not Exec(Node, Params, DataDir + '\..', SW_SHOWNORMAL, ewWaitUntilTerminated, Code) then
+    Code := -1;
+  { 3(EXIT_SERVICE_PENDING): 설정은 끝났고 서비스 등록만 남았다(pos setup은 설정 파일이 있으면 거절한다).
+    그 밖의 실패는 설정 파일을 쓴 뒤 DB 준비에서 멈췄을 수도 있으니 창에 나온 안내를 먼저 따르게 한다. }
+  if Code = 3 then
+    MsgBox('프로그램을 깔고 처음 설정도 마쳤지만 서비스 등록을 마치지 못했어요.' + #13#10#13#10 +
+      '창에 나온 문제를 고친 뒤 관리자 권한 PowerShell에서 서비스 등록만 다시 하세요:' + #13#10 +
+      'pos service install', mbError, MB_OK)
+  else if Code <> 0 then
     MsgBox('프로그램은 깔았지만 처음 설정을 마치지 못했어요.' + #13#10#13#10 +
-      '창에 나온 문제를 고친 뒤 관리자 권한 PowerShell에서 다시 하세요:' + #13#10 +
+      '창에 나온 안내대로 고친 뒤(폴더를 치우라고 했다면 먼저 치운 뒤) 관리자 권한 PowerShell에서 다시 하세요:' + #13#10 +
       Again, mbError, MB_OK);
-  end;
 end;
 
 procedure RunServiceReinstall;

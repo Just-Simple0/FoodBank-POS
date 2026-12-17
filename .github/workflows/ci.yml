@@ -142,7 +142,7 @@ jobs:
           Copy-Item "$root\node\node.exe" "$t\node\node.exe"
           Set-Content -Encoding ascii "$t\app\server\dist\cli.js" 'process.exit(Number(process.argv[2]))'
           # -1073741819 = 0xC0000005(접근 위반으로 죽은 경우의 상태 값)
-          foreach ($c in @(@(0, 0), @(1, 1), @(2, 2), @(3, 2), @(-1, 2), @(-1073741819, 2))) {
+          foreach ($c in @(@(0, 0), @(1, 1), @(2, 2), @(3, 3), @(4, 2), @(-1, 2), @(-1073741819, 2))) {
             & "$t\app\pos.cmd" $c[0]
             if ($LASTEXITCODE -ne $c[1]) { throw "종료 코드 $($c[0])이(가) $LASTEXITCODE(으)로 나왔어요(기대 $($c[1]))" }
             "종료 코드 $($c[0]) → $LASTEXITCODE"

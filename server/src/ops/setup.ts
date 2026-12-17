@@ -34,6 +34,21 @@ import {
 
 export const APP_ROLE = "pos";
 export const APP_DB = "foodbank_pos";
+/**
+ * pos setup --service에서 설정(설정 파일·DB·첫 관리직)은 끝났고 서비스 등록만 실패했을 때의 종료 코드.
+ * 이때는 pos setup을 다시 할 수 없고(설정 파일이 있으면 거절) pos service install만 하면 된다.
+ * .exe 설치 마법사가 이 값으로 다시 할 명령을 고른다.
+ */
+export const EXIT_SERVICE_PENDING = 3;
+
+/** 설정이 끝났으면(0) 이어서 서비스를 등록한다. 등록만 실패하면 EXIT_SERVICE_PENDING을 돌려준다. */
+export async function setupThenService(setupCode: number, install: () => Promise<number>, err: (m: string) => void): Promise<number> {
+  if (setupCode !== 0) return setupCode;
+  if ((await install()) === 0) return 0;
+  err("서비스 등록이 끝나지 않았어요. 설정은 끝났으니 문제를 고친 뒤 관리자 권한 PowerShell에서 pos service install만 다시 하세요.");
+  return EXIT_SERVICE_PENDING;
+}
+
 /** 시험 설치 표시. pos setup --test-install이 pos.env에 1로 쓰고, import-legacy --demo가 본다. */
 export const TEST_INSTALL_KEY = "POS_TEST_INSTALL";
 
@@ -318,7 +333,8 @@ export async function runSetup(o: SetupOptions, d: SetupDeps): Promise<number> {
   if (!relocked) {
     err(`${L.dir} 폴더에서 설치한 계정의 권한을 빼지 못했어요(설정 파일의 암호가 이 계정에 열려 있어요).`);
     err("폴더 속성 → 보안에서 SYSTEM·Administrators만 남기거나, pos service install로 다시 막아 보세요. 막지 못하면 서비스를 등록하지 않아요.");
-    return 1;
+    // 설정은 끝났으므로 다시 할 일은 pos service install뿐이다(pos setup은 설정 파일이 있으면 거절).
+    return EXIT_SERVICE_PENDING;
   }
   log("다음 순서:");
   log("  1. pos service install        (이 관리자 PowerShell에서)");

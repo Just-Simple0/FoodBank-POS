@@ -7,7 +7,7 @@ import { afterEach, beforeEach, describe, it } from "node:test";
 import { autoBackupFileName, countOldBackupFiles, lastSlot } from "../src/auto-backup.js";
 import { ConfigError, loadConfig, parseBackupAt } from "../src/config.js";
 import { APP_SERVICE, PG_SERVICE, serviceInstall, serviceUninstall, winswXml, type ServiceDeps } from "../src/ops/service.js";
-import { APP_DB, APP_ROLE, runSetup, type SetupDeps } from "../src/ops/setup.js";
+import { APP_DB, APP_ROLE, EXIT_SERVICE_PENDING, runSetup, setupThenService, type SetupDeps } from "../src/ops/setup.js";
 import net from "node:net";
 import { appHosts, dataLayout, generateSecret, globalPaths, listeningOnAny, portInUse, PS_UTF8, renderEnvFile, waitForHealth, type RunOptions, type Runner } from "../src/ops/system.js";
 import { fetchLatestVersion, isNewer, parseVersion, restoreSteps, runUpdate, type UpdateDeps } from "../src/ops/update.js";
@@ -370,7 +370,8 @@ describe("pos setup", () => {
     const t = setupDeps({}, (c) => {
       if (isPs(c, "SetAccessRuleProtection") && !isPs(c, "/setowner") && ++protects === 2) return { code: 1 };
     });
-    assert.equal(await runSetup({ manager: "m@example.com", backupDir: path.join(tmp, "b") }, t.deps), 1);
+    // 설정은 끝났으니 다시 할 일은 pos service install뿐이라는 코드로 끝낸다(.exe 마법사가 이 값으로 안내를 고른다).
+    assert.equal(await runSetup({ manager: "m@example.com", backupDir: path.join(tmp, "b") }, t.deps), EXIT_SERVICE_PENDING);
     assert.match(t.out.join("\n"), /자동 백업 암호: /);
     assert.match(t.errs.join("\n"), /권한을 빼지 못했어요/);
     assert.doesNotMatch(t.out.join("\n"), /다음 순서/);
@@ -407,8 +408,23 @@ describe("pos setup", () => {
         throw new Error("마이그레이션 실패(예시)");
       },
     });
+    // 설정 파일은 이미 썼지만 DB 준비가 안 됐으니 서비스 등록만 남은 경우(EXIT_SERVICE_PENDING)가 아니다.
     assert.equal(await runSetup({ manager: "m@example.com", backupDir: path.join(tmp, "b"), testInstall: true }, t.deps), 1);
+    assert.ok(fs.existsSync(dataLayout(t.deps.env).envFile));
     assert.match(t.errs.join("\n"), /치운 뒤 pos setup --test-install을 다시/);
+  });
+
+  it("설정이 끝난 뒤 서비스 등록만 실패하면 서비스 등록만 다시 하라는 코드로 끝낸다", async () => {
+    const errs: string[] = [];
+    const e = (m: string) => errs.push(m);
+    assert.equal(await setupThenService(0, async () => 0, e), 0);
+    assert.equal(await setupThenService(0, async () => 1, e), EXIT_SERVICE_PENDING);
+    assert.match(errs.join("\n"), /pos service install만 다시/);
+    let called = false;
+    const install = async () => ((called = true), 0);
+    assert.equal(await setupThenService(1, install, e), 1);
+    assert.equal(await setupThenService(EXIT_SERVICE_PENDING, install, e), EXIT_SERVICE_PENDING);
+    assert.equal(called, false);
   });
 
   it("initdb가 실패하거나 중간에 예외가 나도 임시 권한을 빼고, 그것마저 실패하면 알린다", async () => {

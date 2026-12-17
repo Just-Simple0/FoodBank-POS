@@ -193,9 +193,9 @@ for (const need of ["server/dist/cli.js", "web/dist/index.html"]) {
 // 업데이트가 이 파일(pos.cmd)을 바꿔도 cmd가 남은 줄을 다시 읽지 않도록, 실행과 끝내기를 한 줄에 둔다.
 // 끝내기는 종료 코드를 숫자로 적는다. 값 없는 exit /b는 PowerShell에서 실패(1·2)도 0으로 돌려줬다(CI에서 확인).
 // 같은 줄의 %errorlevel%은 node가 돌기 전에 펼쳐지므로, 실행 때 값을 보는 if errorlevel(그 값 이상)로 나눈다.
-// pos가 쓰는 코드는 0·1·2뿐이라 3 이상은 2로, 음수(처리하지 않은 예외의 상태 값 등, if errorlevel 0도 거짓)도 2로 돌려준다.
-// 0만 성공이다.
-const POS_EXIT = "if errorlevel 2 (exit /b 2) else if errorlevel 1 (exit /b 1) else if errorlevel 0 (exit /b 0) else exit /b 2";
+// pos가 쓰는 코드는 0·1·2와 3(pos setup --service에서 서비스 등록만 남음)뿐이라 4 이상은 2로,
+// 음수(처리하지 않은 예외의 상태 값 등, if errorlevel 0도 거짓)도 2로 돌려준다. 0만 성공이다.
+const POS_EXIT = "if errorlevel 4 (exit /b 2) else if errorlevel 3 (exit /b 3) else if errorlevel 2 (exit /b 2) else if errorlevel 1 (exit /b 1) else if errorlevel 0 (exit /b 0) else exit /b 2";
 const POS_CMD = [
   "@echo off",
   "setlocal",
