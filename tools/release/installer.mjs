@@ -86,6 +86,32 @@ export function checkSigner(output, signer) {
   return "ok";
 }
 
+/**
+ * PE 파일(.exe·.dll) 머리의 링커 버전. MSVC로 만든 파일은 14.xx(빌드 도구 버전)이고, 그 파일을 돌리려면
+ * 같거나 새 Visual C++ 런타임(14.xx 이상)이 필요하다. PE가 아니면 null.
+ */
+export function peLinkerVersion(buf) {
+  if (buf.length < 0x40 || buf.readUInt16LE(0) !== 0x5a4d) return null; // "MZ"
+  const pe = buf.readUInt32LE(0x3c);
+  if (pe + 28 > buf.length || buf.readUInt32LE(pe) !== 0x00004550) return null; // "PE\0\0"
+  const opt = pe + 24;
+  const magic = buf.readUInt16LE(opt);
+  if (magic !== 0x10b && magic !== 0x20b) return null;
+  return { major: buf[opt + 2], minor: buf[opt + 3] };
+}
+
+/** MSVC(링커 14.xx)로 만든 파일들이 요구하는 런타임의 가장 높은 부 버전. MSVC 파일이 없으면 null. */
+export function requiredVcMinor(versions) {
+  const minors = versions.filter((v) => v && v.major === 14).map((v) => v.minor);
+  return minors.length ? Math.max(...minors) : null;
+}
+
+/** 런타임 설치 파일의 파일 버전(14.44.35211.0)에서 부 버전. 14.x가 아니면 null. */
+export function vcMinorOf(fileVersion) {
+  const m = /^14\.(\d+)\./.exec(String(fileVersion).trim());
+  return m ? Number(m[1]) : null;
+}
+
 export function sha256File(file) {
   const h = createHash("sha256");
   const fd = fs.openSync(file, "r");
@@ -205,16 +231,44 @@ async function fetchSigned(key, dep, cache) {
   const ps = path.win32.join(process.env.SystemRoot || "C:\\Windows", "System32", "WindowsPowerShell", "v1.0", "powershell.exe");
   const out = execFileSync(
     ps,
-    ["-NoProfile", "-NonInteractive", "-Command", '$s = Get-AuthenticodeSignature -LiteralPath $env:FBPOS_SIGNED_FILE; "$($s.Status)|$($s.SignerCertificate.Subject)"'],
+    [
+      "-NoProfile",
+      "-NonInteractive",
+      "-Command",
+      '$s = Get-AuthenticodeSignature -LiteralPath $env:FBPOS_SIGNED_FILE; "$($s.Status)|$($s.SignerCertificate.Subject)"; (Get-Item -LiteralPath $env:FBPOS_SIGNED_FILE).VersionInfo.FileVersion',
+    ],
     { encoding: "utf8", env: { ...process.env, FBPOS_SIGNED_FILE: file } },
   );
-  const r = checkSigner(out, dep.signer);
+  const [sig = "", version = ""] = out.split(/\r?\n/);
+  const r = checkSigner(sig, dep.signer);
   if (r !== "ok") {
     fs.rmSync(file, { force: true });
     fail(`${key}: ${r}`);
   }
-  console.log(`${key}: ${dep.signer} 서명 확인, sha256 ${sha256File(file)}`);
-  return file;
+  console.log(`${key}: ${dep.signer} 서명 확인, 버전 ${version.trim()}, sha256 ${sha256File(file)}`);
+  return { file, version: version.trim() };
+}
+
+/** 폴더 아래 .exe·.dll 전부. */
+function peFiles(dir) {
+  const out = [];
+  for (const e of fs.readdirSync(dir, { withFileTypes: true })) {
+    const p = path.join(dir, e.name);
+    if (e.isDirectory()) out.push(...peFiles(p));
+    else if (/\.(exe|dll)$/i.test(e.name)) out.push(p);
+  }
+  return out;
+}
+
+function readPeLinker(file) {
+  const fd = fs.openSync(file, "r");
+  try {
+    const buf = Buffer.alloc(4096);
+    const n = fs.readSync(fd, buf, 0, buf.length, 0);
+    return peLinkerVersion(buf.subarray(0, n));
+  } finally {
+    fs.closeSync(fd);
+  }
 }
 
 function tarExtract(archive, dest) {
@@ -298,10 +352,16 @@ async function main() {
   for (const need of ["pg_ctl.exe", "postgres.exe", "initdb.exe", "psql.exe", "pg_dump.exe", "pg_restore.exe"]) {
     if (!fs.existsSync(path.join(stage, "pgsql", "bin", need))) fail(`PostgreSQL 묶음에 bin\\${need}가 없어요.`);
   }
-  // PostgreSQL 묶음에는 Visual C++ 런타임이 없다. 설치 파일이 런타임이 없는 PC에만 따로 깐다.
+  // PostgreSQL 묶음에는 Visual C++ 런타임이 없다. 필요한 버전(MSVC로 만든 파일의 링커 버전 중 가장 높은 것)을
+  // 설치 파일에 넘기고, 설치 파일은 그보다 오래됐거나 없는 PC에만 함께 넣은 런타임을 깐다.
+  const vcMinor = requiredVcMinor(peFiles(path.join(stage, "pgsql")).map(readPeLinker));
+  if (vcMinor === null) fail("PostgreSQL 실행 파일의 빌드 도구 버전을 읽지 못했어요.");
+  console.log(`PostgreSQL에 필요한 Visual C++ 런타임: 14.${vcMinor} 이상`);
   const vcredist = await fetchSigned("vcredist", deps.vcredist, cache);
+  const bundled = vcMinorOf(vcredist.version);
+  if (bundled === null || bundled < vcMinor) fail(`함께 넣을 Visual C++ 런타임(${vcredist.version})이 PostgreSQL이 요구하는 14.${vcMinor}보다 오래됐어요.`);
   fs.mkdirSync(path.join(stage, "vcredist"));
-  fs.copyFileSync(vcredist, path.join(stage, "vcredist", "vc_redist.x64.exe"));
+  fs.copyFileSync(vcredist.file, path.join(stage, "vcredist", "vc_redist.x64.exe"));
 
   // WinSW
   const winsw = await fetchDep("winsw", deps.winsw, cache, requirePinned);
@@ -314,7 +374,7 @@ async function main() {
   fs.mkdirSync(outDir, { recursive: true });
   const name = `FoodBankPOS-Setup-${version}.exe`;
   fs.rmSync(path.join(outDir, name), { force: true });
-  execFileSync(iscc, ["/Qp", `/DAppVersion=${version}`, `/DStageDir=${stage}`, `/O${outDir}`, path.join(root, "packaging", "windows", "pos.iss")], {
+  execFileSync(iscc, ["/Qp", `/DAppVersion=${version}`, `/DStageDir=${stage}`, `/DVCMinMinor=${vcMinor}`, `/O${outDir}`, path.join(root, "packaging", "windows", "pos.iss")], {
     cwd: root,
     stdio: "inherit",
   });

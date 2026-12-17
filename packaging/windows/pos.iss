@@ -6,13 +6,19 @@
 ; 다시 설치: 지운 뒤(데이터는 남음) 다시 깔면 파일을 깔고 서비스만 다시 등록한다.
 ; 지우기:    서비스 등록을 지우고 프로그램 파일만 지운다. 데이터·설정·백업(%ProgramData%\FoodBankPOS)은 남긴다.
 ; 조용히 실행(/VERYSILENT)하면 파일만 깐다(처음 설정은 관리자 권한 PowerShell에서 pos setup). 마법사 입력 확인도 건너뛴다.
-; Visual C++ 런타임: PostgreSQL 실행 파일에 필요하다. 이 PC에 없을 때만 함께 넣은 vc_redist.x64.exe를 조용히 깐다(업데이트 때도).
+; Visual C++ 런타임: PostgreSQL 실행 파일에 필요하다(14.<VCMinMinor> 이상, installer.mjs가 PostgreSQL 파일의 빌드 도구 버전으로 정함).
+;   파일을 바꾸기 전(PrepareToInstall) 없거나 오래됐으면 함께 넣은 vc_redist.x64.exe를 조용히 깐다(업데이트 때도).
+;   깔지 못하면 파일을 바꾸지 않고 멈춘다(종료 코드 7, 다시 시작이 필요하면 8). 조용히 실행해도 같다.
+;   /VCTEST=old|fail|restart 는 CI 시험용: old는 런타임이 오래된 것처럼, fail·restart는 설치가 실패·다시 시작 필요로 끝난 것처럼 다룬다.
 
 #ifndef AppVersion
   #error AppVersion이 없어요. tools/release/installer.mjs로 만드세요.
 #endif
 #ifndef StageDir
   #error StageDir이 없어요. tools/release/installer.mjs로 만드세요.
+#endif
+#ifndef VCMinMinor
+  #error VCMinMinor가 없어요. tools/release/installer.mjs로 만드세요.
 #endif
 #define KoreanIsl AddBackslash(CompilerPath) + "Languages\Korean.isl"
 
@@ -78,6 +84,8 @@ Type: filesandordirs; Name: "{app}\updates"
 [Code]
 const
   EnvKey = 'SYSTEM\CurrentControlSet\Control\Session Manager\Environment';
+  VCKey = 'SOFTWARE\Microsoft\VisualStudio\14.0\VC\Runtimes\x64';
+  VCMinMinor = {#VCMinMinor};
 
 type
   TMode = (modeFresh, modeReinstall, modeUpdate);
@@ -227,39 +235,62 @@ begin
   RegWriteExpandStringValue(HKLM, EnvKey, 'Path', Copy(Padded, 2, Length(Padded) - 2));
 end;
 
-{ Visual C++ 2015-2022 x64 런타임이 깔려 있는지. Microsoft가 안내하는 레지스트리 값(두 보기 모두 본다). }
-function VCRuntimeInstalled: Boolean;
+{ Visual C++ 2015-2022 x64 런타임이 깔려 있고 14.VCMinMinor 이상인지. Microsoft가 안내하는 레지스트리 값(두 보기 모두 본다). }
+function VCRuntimeIn(RootKey: Integer): Boolean;
 var
-  Installed: Cardinal;
+  Installed, Major, Minor: Cardinal;
 begin
-  Result :=
-    (RegQueryDWordValue(HKLM64, 'SOFTWARE\Microsoft\VisualStudio\14.0\VC\Runtimes\x64', 'Installed', Installed) and (Installed = 1)) or
-    (RegQueryDWordValue(HKLM32, 'SOFTWARE\Microsoft\VisualStudio\14.0\VC\Runtimes\x64', 'Installed', Installed) and (Installed = 1));
+  Result := False;
+  if not RegQueryDWordValue(RootKey, VCKey, 'Installed', Installed) or (Installed <> 1) then
+    exit;
+  if not RegQueryDWordValue(RootKey, VCKey, 'Major', Major) or not RegQueryDWordValue(RootKey, VCKey, 'Minor', Minor) then
+    exit;
+  Result := (Major > 14) or ((Major = 14) and (Minor >= VCMinMinor));
 end;
 
-{ 런타임이 없을 때만 함께 넣은 설치 파일을 조용히 실행한다.
-  0 성공, 1638 같거나 새 버전이 이미 있음, 3010·1641 성공(다시 시작하면 마무리)은 괜찮다. }
-procedure EnsureVCRuntime;
+function VCRuntimeOk: Boolean;
+begin
+  Result := VCRuntimeIn(HKLM64) or VCRuntimeIn(HKLM32);
+end;
+
+{ 파일을 바꾸기 전에 런타임을 확보한다. 못 하면 문구를 돌려주어 설치를 멈춘다(조용히 실행하면 종료 코드 7, 다시 시작 필요는 8).
+  vc_redist 종료 코드: 0 성공, 1638 같거나 새 버전이 이미 있음, 3010·1641 다시 시작하면 마무리. }
+function PrepareToInstall(var NeedsRestart: Boolean): String;
 var
   Code: Integer;
+  Test: String;
 begin
-  if VCRuntimeInstalled then
+  Result := '';
+  Test := Lowercase(ExpandConstant('{param:VCTEST|}'));
+  if (Test = '') and VCRuntimeOk then
   begin
-    Log('Visual C++ 런타임: 이미 있어요.');
+    Log('Visual C++ 런타임: 14.' + IntToStr(VCMinMinor) + ' 이상이 있어요.');
     exit;
   end;
+  Log('Visual C++ 런타임: 없거나 14.' + IntToStr(VCMinMinor) + '보다 오래돼 함께 넣은 것을 깝니다.');
   if not WizardSilent then
-    WizardForm.StatusLabel.Caption := 'Visual C++ 런타임을 까는 중…';
+    WizardForm.PreparingLabel.Caption := 'Visual C++ 런타임을 까는 중…';
   ExtractTemporaryFile('vc_redist.x64.exe');
-  if Exec(ExpandConstant('{tmp}\vc_redist.x64.exe'), '/install /quiet /norestart', '', SW_HIDE, ewWaitUntilTerminated, Code) and
-    ((Code = 0) or (Code = 1638) or (Code = 3010) or (Code = 1641)) then
-    Log(Format('Visual C++ 런타임: 깔았어요(%d).', [Code]))
-  else
+  if Test = 'fail' then
+    Code := 1603
+  else if Test = 'restart' then
+    Code := 3010
+  else if not Exec(ExpandConstant('{tmp}\vc_redist.x64.exe'), '/install /quiet /norestart', '', SW_HIDE, ewWaitUntilTerminated, Code) then
+    Log('Visual C++ 런타임: 설치 파일을 실행하지 못했어요.');
+  Log(Format('Visual C++ 런타임 설치 종료 코드(vc_redist exit): %d', [Code]));
+  if (Code = 3010) or (Code = 1641) then
   begin
-    Log(Format('Visual C++ 런타임: 깔지 못했어요(%d).', [Code]));
-    SuppressibleMsgBox('Visual C++ 런타임을 깔지 못했어요. 이것이 없으면 DB(PostgreSQL)가 켜지지 않아요.' + #13#10#13#10 +
-      'https://aka.ms/vs/17/release/vc_redist.x64.exe 를 받아 깐 뒤 계속하세요.', mbError, MB_OK, IDOK);
+    NeedsRestart := True;
+    Result := 'Visual C++ 런타임을 깔았지만 Windows를 다시 시작해야 마무리돼요. 다시 시작한 뒤 이 설치 파일을 다시 실행하세요. 프로그램 파일은 바꾸지 않았어요.';
+    exit;
   end;
+  if ((Code = 0) or (Code = 1638)) and VCRuntimeOk then
+  begin
+    Log('Visual C++ 런타임: 준비됐어요.');
+    exit;
+  end;
+  Result := Format('Visual C++ 런타임(14.%d 이상)을 깔지 못했어요(코드 %d). 이것이 없으면 DB(PostgreSQL)가 켜지지 않아요. ' +
+    'https://aka.ms/vs/17/release/vc_redist.x64.exe 를 받아 깐 뒤 이 설치 파일을 다시 실행하세요. 프로그램 파일은 바꾸지 않았어요.', [VCMinMinor, Code]);
 end;
 
 procedure RunFirstSetup;
@@ -298,7 +329,6 @@ procedure CurStepChanged(CurStep: TSetupStep);
 begin
   if CurStep <> ssPostInstall then
     exit;
-  EnsureVCRuntime;
   AddToPath(ExpandConstant('{app}\app'));
   if WizardSilent then
     exit;

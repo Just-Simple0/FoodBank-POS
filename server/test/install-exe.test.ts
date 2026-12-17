@@ -13,7 +13,7 @@ import { runSetup, type SetupDeps } from "../src/ops/setup.js";
 import { dataLayout, exeInstall, installPaths, LAYOUT_MARKER, PS_UTF8, scoopInstall, type InstallPaths, type RunOptions, type Runner } from "../src/ops/system.js";
 import { copyRunnerNode, launchUpdateTask, RUNNER_NODE, samePath, UPDATE_TASK, updateLogName } from "../src/ops/update-launch.js";
 import { INSTALLER_ARGS, installerName, runUpdate, type UpdateDeps, type UpdateStatus } from "../src/ops/update.js";
-import { acquireUpdateLock, GUARD_FILE, lockPath, updateLocked, type LockEnv } from "../src/update-lock.js";
+import { acquireUpdateLock, GUARD_FILE, lockPath, tasklistIsPos, updateLocked, type LockEnv } from "../src/update-lock.js";
 import { inProgress, readStatus, STALE_MS, statusPath, writeStatus } from "../src/update-status.js";
 
 /**
@@ -204,7 +204,7 @@ describe(".exe 설치에서 pos setup·service", () => {
 
 describe(".exe 설치에서 pos update", () => {
   function exeUpdate(
-    opts: { migrateCode?: number; installFails?: boolean; installFailsKeepingVersion?: boolean; fetchFails?: boolean; pgState?: string; runningInstallNode?: boolean; latest?: string; dbOk?: boolean; pgStartFailsOnce?: boolean } = {},
+    opts: { migrateCode?: number; installFails?: boolean; installFailsKeepingVersion?: boolean; installerCode?: number; fetchFails?: boolean; pgState?: string; runningInstallNode?: boolean; latest?: string; dbOk?: boolean; pgStartFailsOnce?: boolean } = {},
   ) {
     const g = fakeExeInstall(path.join(tmp, "FoodBankPOS"));
     const setups = path.join(tmp, "dl");
@@ -237,6 +237,8 @@ describe(".exe 설치에서 pos update", () => {
         const v = /FoodBankPOS-Setup-(\d+\.\d+\.\d+)/.exec(c.cmd)![1]!;
         // 설치 파일이 이전 파일을 지운 뒤 실패: package.json은 이전 버전이 남아 있을 수 있다.
         if (opts.installFailsKeepingVersion && v === "0.2.0") return { code: 1 };
+        // 준비 단계(Visual C++ 런타임)에서 멈춤: 파일을 바꾸기 전에 끝난다.
+        if (opts.installerCode !== undefined && v === "0.2.0") return { code: opts.installerCode };
         writeAppVersion(g, v);
         if (opts.installFails && v === "0.2.0") return { code: 1 };
       }
@@ -349,6 +351,22 @@ describe(".exe 설치에서 pos update", () => {
     assert.equal(t.states[PG_SERVICE], "Running");
     assert.equal(t.states[APP_SERVICE], "Running");
     assert.equal(t.dbChecks(), 1);
+  });
+
+  it("설치 파일이 준비 단계에서 멈추면 그 이유(다시 시작 필요·런타임)를 알리고 이전 설치 파일로 되돌린다", async () => {
+    for (const [code, msg] of [
+      [8, /Windows를 다시 시작한 뒤 다시 업데이트/],
+      [7, /준비 단계에서 멈췄어요.*Visual C\+\+ 런타임/],
+      [5, /오류 코드 5/],
+    ] as const) {
+      const t = exeUpdate({ installerCode: code });
+      assert.equal(await runUpdate({ yes: true }, t.deps), 1);
+      assert.match(t.errs.join("\n"), msg);
+      assert.ok(t.calls.some((c) => base(c.cmd).startsWith("FoodBankPOS-Setup-0.1.0")), `code ${code}`);
+      assert.equal(t.states[APP_SERVICE], "Running");
+      fs.rmSync(tmp, { recursive: true, force: true });
+      fs.mkdirSync(tmp, { recursive: true });
+    }
   });
 
   it("되돌린 뒤 DB에 접속되지 않으면 PostgreSQL 서비스를 확인하라고 알린다", async () => {
@@ -552,7 +570,7 @@ describe("업데이트 잠금", () => {
     assert.ok(acquireUpdateLock(dir, "cli", {}, env({ pid: 200 })).ok);
   });
 
-  it("끝난 프로세스나 오래된 잠금은 버려진 것으로 보고 가져간다(화면 잠금은 시각만 본다)", () => {
+  it("끝난 프로세스의 잠금은 버려진 것으로 보고 가져간다(화면 잠금은 시각만 본다)", () => {
     const dir = path.join(tmp, "updates");
     assert.ok(acquireUpdateLock(dir, "cli", {}, env({ pid: 100 })).ok);
     assert.equal(updateLocked(dir, env({ alive: () => false })), false);
@@ -567,6 +585,40 @@ describe("업데이트 잠금", () => {
     assert.ok(acquireUpdateLock(dir2, "cli", {}, later).ok);
   });
 
+  it("터미널 잠금은 2시간이 지나도 잡은 프로세스가 살아 있으면 빼앗지 않고, PC를 다시 시작한 뒤면 가져간다", () => {
+    const dir = path.join(tmp, "updates");
+    const boot = Date.parse("2026-12-17T00:00:00Z");
+    assert.ok(acquireUpdateLock(dir, "cli", {}, env({ pid: 100, boot: () => boot })).ok);
+    assert.equal(JSON.parse(fs.readFileSync(lockPath(dir), "utf8")).boot, boot);
+    const muchLater = (over: Partial<LockEnv> = {}) => env({ now: () => new Date(Date.parse("2026-12-17T01:00:00Z") + 5 * STALE_MS), pid: 200, boot: () => boot, ...over });
+    assert.equal(updateLocked(dir, muchLater()), true);
+    const r = acquireUpdateLock(dir, "cli", {}, muchLater());
+    assert.equal(r.ok, false);
+    assert.equal(acquireUpdateLock(dir, "cli", { adopt: true }, muchLater()).ok, false);
+    assert.equal(JSON.parse(fs.readFileSync(lockPath(dir), "utf8")).pid, 100);
+    // 시작 시각을 잴 때의 작은 오차는 같은 부팅으로 본다.
+    assert.equal(updateLocked(dir, muchLater({ boot: () => boot + 1500 })), true);
+    // 다시 시작한 뒤에는 같은 번호의 프로세스가 살아 있어도 다른 프로세스다.
+    const rebooted = muchLater({ boot: () => boot + 3 * 3600_000 });
+    assert.equal(updateLocked(dir, rebooted), false);
+    assert.ok(acquireUpdateLock(dir, "cli", {}, rebooted).ok);
+    assert.equal(JSON.parse(fs.readFileSync(lockPath(dir), "utf8")).pid, 200);
+
+    // 다시 시작 전에 잡은 화면 잠금도 버려진 것.
+    const dir2 = path.join(tmp, "updates2");
+    assert.ok(acquireUpdateLock(dir2, "screen", {}, env({ pid: 100, boot: () => boot })).ok);
+    assert.equal(updateLocked(dir2, env({ boot: () => boot })), true);
+    assert.equal(updateLocked(dir2, env({ boot: () => boot + 3 * 3600_000 })), false);
+  });
+
+  it("Windows: 그 번호의 프로세스가 pos의 node인지 tasklist로 본다", () => {
+    assert.equal(tasklistIsPos('"node.exe","4242","Services","0","45,120 K"\r\n'), true);
+    assert.equal(tasklistIsPos('"Node-Runner.EXE","4242","Services","0","45,120 K"'), true);
+    assert.equal(tasklistIsPos('"svchost.exe","4242","Services","0","12,000 K"'), false);
+    assert.equal(tasklistIsPos("INFO: No tasks are running which match the specified criteria.\r\n"), false);
+    assert.equal(tasklistIsPos(""), null);
+  });
+
   it("놓을 때 남이 가져간 잠금은 지우지 않는다", () => {
     const dir = path.join(tmp, "updates");
     const a = acquireUpdateLock(dir, "cli", {}, env({ pid: 100 }));
@@ -576,20 +628,35 @@ describe("업데이트 잠금", () => {
     assert.equal(JSON.parse(fs.readFileSync(lockPath(dir), "utf8")).pid, 200);
   });
 
-  it("다른 프로세스가 회수 중(보호 표시)이면 버려진 잠금도 지우지 않고, 도중에 끝난 프로세스의 보호 표시는 치운다", () => {
+  it("다른 프로세스가 회수 중(보호 표시)이면 버려진 잠금도 지우지 않고, 끝난 프로세스의 보호 표시만 치운다", () => {
     const dir = path.join(tmp, "updates");
     assert.ok(acquireUpdateLock(dir, "cli", {}, env({ pid: 100 })).ok);
     const guard = path.join(dir, GUARD_FILE);
-    fs.writeFileSync(guard, "999 예시");
-    const dead = env({ pid: 200, alive: () => false });
-    assert.equal(acquireUpdateLock(dir, "cli", {}, dead).ok, false);
-    assert.equal(JSON.parse(fs.readFileSync(lockPath(dir), "utf8")).pid, 100);
-    // 10초보다 오래된 보호 표시는 잡은 쪽이 끝난 것.
+    fs.writeFileSync(guard, JSON.stringify({ pid: 999, token: "예시" }));
     const old = new Date(Date.now() - 60_000);
     fs.utimesSync(guard, old, old);
+    // 보호 표시를 잡은 999가 살아 있으면 오래돼도 치우지 않는다.
+    const guardAlive = env({ pid: 200, alive: (p) => p === 999 });
+    assert.equal(acquireUpdateLock(dir, "cli", {}, guardAlive).ok, false);
+    assert.equal(JSON.parse(fs.readFileSync(lockPath(dir), "utf8")).pid, 100);
+    assert.ok(fs.existsSync(guard));
+    // 999가 끝났으면 치우고 버려진 잠금을 가져간다.
+    const dead = env({ pid: 200, alive: () => false });
     assert.ok(acquireUpdateLock(dir, "cli", {}, dead).ok);
     assert.equal(JSON.parse(fs.readFileSync(lockPath(dir), "utf8")).pid, 200);
     assert.equal(fs.existsSync(guard), false);
+  });
+
+  it("읽을 수 없는 보호 표시는 잠깐 지난 뒤에만 치운다", () => {
+    const dir = path.join(tmp, "updates");
+    assert.ok(acquireUpdateLock(dir, "cli", {}, env({ pid: 100 })).ok);
+    const guard = path.join(dir, GUARD_FILE);
+    fs.writeFileSync(guard, "{");
+    const dead = env({ pid: 200, alive: () => false });
+    assert.equal(acquireUpdateLock(dir, "cli", {}, dead).ok, false);
+    const old = new Date(Date.now() - 60_000);
+    fs.utimesSync(guard, old, old);
+    assert.ok(acquireUpdateLock(dir, "cli", {}, dead).ok);
   });
 
   it("같은 버려진 잠금을 여러 프로세스가 동시에 회수해도 하나만 잡는다", async () => {

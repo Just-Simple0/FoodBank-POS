@@ -184,6 +184,7 @@ function exeTrack(d: UpdateDeps, newSetup: string, oldSetup: string): Track {
     }
     if (isNew) started = true;
     const r = await run(file, INSTALLER_ARGS, { inherit: true });
+    if (r.code !== 0) err(installerExitMessage(r.code));
     if (pgWasRunning && !(await startService(run, PG_SERVICE))) {
       err(`${PG_SERVICE} 서비스를 다시 시작하지 못했어요.`);
       return false;
@@ -200,6 +201,15 @@ function exeTrack(d: UpdateDeps, newSetup: string, oldSetup: string): Track {
     notYet: (installed) => `설치 파일을 실행했는데 버전이 바뀌지 않았어요(지금 ${installed ?? "알 수 없음"}).`,
     manualRevert: `Stop-Service ${PG_SERVICE}; & "${oldSetup}" ${INSTALLER_ARGS.join(" ")}; Start-Service ${PG_SERVICE}`,
   };
+}
+
+/**
+ * 설치 파일의 종료 코드 설명(Inno Setup). 7·8은 파일을 바꾸기 전 준비 단계(Visual C++ 런타임 확인·설치)에서 멈춘 것.
+ */
+export function installerExitMessage(code: number | null): string {
+  if (code === 8) return "설치 파일이 준비 단계에서 멈췄어요: Visual C++ 런타임을 깔았지만 Windows를 다시 시작해야 마무리돼요. Windows를 다시 시작한 뒤 다시 업데이트하세요.";
+  if (code === 7) return "설치 파일이 준비 단계에서 멈췄어요(Visual C++ 런타임을 확인하거나 깔지 못함). 설치 기록(%TEMP%\\Setup Log*.txt)을 확인하세요.";
+  return `설치 파일이 오류 코드 ${code ?? "없음"}로 끝났어요.`;
 }
 
 export async function runUpdate(o: UpdateOptions, d: UpdateDeps): Promise<number> {
@@ -224,7 +234,7 @@ export function busyMessage(holder: LockInfo | null): string {
       : holder?.owner === "cli"
         ? `다른 pos update가 이미 진행 중이에요(프로세스 ${holder.pid}).`
         : "다른 업데이트가 진행 중인 것 같아요(잠금 파일을 읽지 못했어요).";
-  return `${what} 끝난 뒤 다시 하세요. 아무것도 받거나 바꾸지 않았어요.`;
+  return `${what} 끝난 뒤 다시 하세요. 아무것도 받거나 바꾸지 않았어요. 진행 중인 업데이트가 없는데도 이 안내가 계속 나오면 Windows를 다시 시작한 뒤 다시 하세요.`;
 }
 
 async function runUpdateUnlocked(o: UpdateOptions, d: UpdateDeps): Promise<number> {

@@ -84,14 +84,27 @@ jobs:
           if (-not $found) { choco install innosetup -y --no-progress }
       - name: 설치 파일 만들기
         run: node tools/release/installer.mjs
+      - name: Visual C++ 런타임을 확보하지 못하면 파일을 깔지 않고 실패로 끝난다
+        timeout-minutes: 15
+        shell: pwsh
+        run: |
+          $v = node -p "require('./server/package.json').version"
+          # fail: 런타임 설치 실패(종료 코드 7), restart: 다시 시작 필요(8). CI 머신에는 런타임이 있어 시험용 인수로 흉내 낸다.
+          foreach ($case in @(@{ t = 'fail'; code = 7 }, @{ t = 'restart'; code = 8 })) {
+            $p = Start-Process "release\FoodBankPOS-Setup-$v.exe" -ArgumentList '/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART',"/VCTEST=$($case.t)" -Wait -PassThru
+            if ($p.ExitCode -ne $case.code) { throw "VCTEST=$($case.t): 종료 코드 $($p.ExitCode), 기대 $($case.code)" }
+            if (Test-Path "$env:ProgramFiles\FoodBankPOS\install-layout.json") { throw "VCTEST=$($case.t): 런타임 없이 프로그램 파일을 깔았어요" }
+          }
       - name: 조용히 설치하고 처음 설정(가짜 관리직)
         timeout-minutes: 15
         shell: pwsh
         run: |
           $ErrorActionPreference = "Stop"
           $v = node -p "require('./server/package.json').version"
-          $p = Start-Process "release\FoodBankPOS-Setup-$v.exe" -ArgumentList '/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART','/LOG=install.log' -Wait -PassThru
+          $p = Start-Process "release\FoodBankPOS-Setup-$v.exe" -ArgumentList '/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART','/VCTEST=old','/LOG=install.log' -Wait -PassThru
           if ($p.ExitCode -ne 0) { Get-Content install.log; throw "설치 실패($($p.ExitCode))" }
+          # old: 런타임이 오래된 것처럼 다뤄 함께 넣은 vc_redist.x64.exe를 실제로 실행한다.
+          if (-not (Select-String -Path install.log -Pattern 'vc_redist exit' -SimpleMatch -Quiet)) { Get-Content install.log; throw "런타임 설치 경로를 거치지 않았어요" }
           $root = "$env:ProgramFiles\FoodBankPOS"
           foreach ($f in 'install-layout.json','node\node.exe','pgsql\bin\pg_ctl.exe','winsw\WinSW.exe','app\pos.cmd','app\server\dist\cli.js') {
             if (-not (Test-Path "$root\$f")) { throw "$f 이(가) 없어요" }

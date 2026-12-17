@@ -5,7 +5,7 @@ import os from "node:os";
 import path from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
-import { checkSha256, checkSigner, fileNameOf, isccCandidates, keepPgPath, parseDeps, sha256File, sha256Line, thirdPartyText } from "./installer.mjs";
+import { checkSha256, checkSigner, fileNameOf, isccCandidates, keepPgPath, parseDeps, peLinkerVersion, requiredVcMinor, vcMinorOf, sha256File, sha256Line, thirdPartyText } from "./installer.mjs";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..");
 const depsText = fs.readFileSync(path.join(root, "packaging", "windows", "deps.json"), "utf8");
@@ -95,4 +95,31 @@ test("Inno Setup 6·7과 PATH를 찾는다", () => {
 test("함께 넣은 프로그램 안내에 이름·버전·라이선스·받은 곳이 있다", () => {
   const t = thirdPartyText(parseDeps(depsText), "0.1.0");
   for (const s of ["Node.js 22.24.0 (MIT)", "PostgreSQL 16.16 (PostgreSQL License)", "WinSW 2.12.0 (MIT)", "받은 곳: https://nodejs.org/dist/", "Microsoft Visual C++ 14 재배포 가능 패키지", "Microsoft Corporation 서명을 확인함"]) assert.ok(t.includes(s), s);
+});
+
+/** 링커 버전만 채운 최소 PE 머리. */
+function fakePe(major, minor, magic = 0x20b) {
+  const buf = Buffer.alloc(512);
+  buf.write("MZ", 0, "latin1");
+  buf.writeUInt32LE(0x80, 0x3c);
+  buf.write("PE\0\0", 0x80, "latin1");
+  buf.writeUInt16LE(magic, 0x80 + 24);
+  buf[0x80 + 26] = major;
+  buf[0x80 + 27] = minor;
+  return buf;
+}
+
+test("PostgreSQL 파일의 링커 버전으로 필요한 Visual C++ 런타임 버전을 정한다", () => {
+  assert.deepEqual(peLinkerVersion(fakePe(14, 38)), { major: 14, minor: 38 });
+  assert.deepEqual(peLinkerVersion(fakePe(14, 29, 0x10b)), { major: 14, minor: 29 });
+  assert.equal(peLinkerVersion(Buffer.from("not a pe file")), null);
+  const noPe = fakePe(14, 38);
+  noPe.write("XX", 0x80, "latin1");
+  assert.equal(peLinkerVersion(noPe), null);
+  // MSVC가 아닌 파일(예: MinGW 링커 2.x)은 빼고 가장 높은 14.xx.
+  assert.equal(requiredVcMinor([{ major: 14, minor: 36 }, { major: 2, minor: 40 }, null, { major: 14, minor: 38 }]), 38);
+  assert.equal(requiredVcMinor([{ major: 2, minor: 40 }, null]), null);
+  assert.equal(vcMinorOf("14.44.35211.0\r\n"), 44);
+  assert.equal(vcMinorOf("12.0.40664.0"), null);
+  assert.equal(vcMinorOf(""), null);
 });
