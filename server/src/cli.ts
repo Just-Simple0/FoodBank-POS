@@ -61,8 +61,9 @@ const HELP = `pos <명령>
                                 (암호는 물어봄. POS_BACKUP_PASSWORD로도 줄 수 있음)
 
 예전 앱 데이터 옮기기(서버 PC에서, 자세한 순서는 docs/migration.md)
-  import-legacy <내보낸 폴더> [--report <파일>]
+  import-legacy <내보낸 폴더> [--report <파일>] [--practice]
                                 예전 앱 내보내기를 새로 만든 DB에 넣기(한 트랜잭션, 이미 데이터가 있으면 멈춤)
+                                가짜 내보내기는 --practice를 붙여야 넣음(연습용 DB에만)
   verify-legacy <내보낸 폴더> [--sample <수>]
                                 넣은 뒤 건수·합계·표본을 내보낸 파일과 맞춰 보기
   legacy-fake <폴더>            연습용 가짜 내보내기 폴더 만들기(실제 데이터 아님)
@@ -241,11 +242,11 @@ async function legacyCommand(cmd: "import-legacy" | "verify-legacy", rest: strin
   const { values, positionals } = parseArgs({
     args: rest,
     allowPositionals: true,
-    options: { report: { type: "string" }, sample: { type: "string" } },
+    options: { report: { type: "string" }, sample: { type: "string" }, practice: { type: "boolean" } },
   });
   const dir = positionals[0];
   if (!dir || positionals.length > 1) {
-    console.error(cmd === "import-legacy" ? "사용법: pos import-legacy <내보낸 폴더> [--report <파일>]" : "사용법: pos verify-legacy <내보낸 폴더> [--sample <수>]");
+    console.error(cmd === "import-legacy" ? "사용법: pos import-legacy <내보낸 폴더> [--report <파일>] [--practice]" : "사용법: pos verify-legacy <내보낸 폴더> [--sample <수>]");
     return 2;
   }
   if ((await pendingMigrations(pool)).length) {
@@ -266,14 +267,45 @@ async function legacyCommand(cmd: "import-legacy" | "verify-legacy", rest: strin
       console.log(bad ? `\n다른 항목 ${bad}개. docs/migration.md의 '맞춰 보기'를 보세요.` : "\n모두 맞아요.");
       return bad ? 1 : 0;
     }
-    const reportFile = path.resolve(values.report ?? "legacy-import-report.json");
-    if (fs.existsSync(reportFile)) {
-      console.error(`보고서 파일이 이미 있어 덮어쓰지 않아요: ${reportFile}`);
+    // 가짜 내보내기를 실제 DB에 넣으면 되돌릴 수 없고(백업 되살리기뿐) 실제 이전도 막힌다. 연습할 때만 --practice로.
+    const fake = isFakeExport(exportDir);
+    if (fake && !values.practice) {
+      console.error("가짜(연습용) 내보내기예요. 버려도 되는 연습용 DB에 넣을 때만 --practice를 붙이세요.");
       return 1;
     }
-    if (isFakeExport(exportDir)) console.log("가짜(연습용) 내보내기예요. 연습용 DB인지 다시 확인하세요.");
-    const result = await importLegacy(pool, exportDir, new Date());
-    fs.writeFileSync(reportFile, JSON.stringify(result, null, 2) + "\n", { flag: "wx" });
+    if (!fake && values.practice) {
+      console.error("--practice는 pos legacy-fake로 만든 가짜 내보내기에만 써요.");
+      return 2;
+    }
+    // 보고서 파일을 먼저 만들어 둔다. 옮긴 뒤에 파일을 만들 수 없으면 다시 옮길 수도 없어 보고서를 잃는다.
+    const reportFile = path.resolve(values.report ?? "legacy-import-report.json");
+    let fd: number;
+    try {
+      fd = fs.openSync(reportFile, "wx", 0o600);
+    } catch (e) {
+      const code = (e as NodeJS.ErrnoException).code;
+      console.error(code === "EEXIST" ? `보고서 파일이 이미 있어 덮어쓰지 않아요: ${reportFile}` : `보고서 파일을 만들 수 없어요(${code ?? "오류"}): ${reportFile}`);
+      return 1;
+    }
+    let result: Awaited<ReturnType<typeof importLegacy>>;
+    try {
+      result = await importLegacy(pool, exportDir, new Date());
+    } catch (e) {
+      fs.closeSync(fd);
+      fs.rmSync(reportFile, { force: true });
+      throw e;
+    }
+    const reportText = JSON.stringify(result, null, 2) + "\n";
+    let reportSaved = true;
+    try {
+      fs.writeSync(fd, reportText);
+    } catch (e) {
+      reportSaved = false;
+      console.error(`옮기기는 끝났지만 보고서를 쓰지 못했어요(${(e as NodeJS.ErrnoException).code ?? "오류"}). 아래에 보고서를 그대로 보여 줘요(개인정보 없음).`);
+      console.log(reportText);
+    } finally {
+      fs.closeSync(fd);
+    }
     const n = (k: string) => result.counts[k] ?? 0;
     console.log(
       `넣었어요: 고객 ${n("customers")}, 상품 ${n("products")}, 제공 ${n("provisions")}, 방문 ${n("visits.from_visits") + n("visits.from_customer_map") + n("visits.from_provisions")}, ` +
@@ -285,7 +317,7 @@ async function legacyCommand(cmd: "import-legacy" | "verify-legacy", rest: strin
       for (const [k, v] of issues) console.log(`  ${issueLine(k, v.count)}`);
     }
     if (result.unknownFiles.length) console.log(`옮기지 않은 모르는 컬렉션: ${result.unknownFiles.join(", ")}`);
-    console.log(`보고서: ${reportFile} (개수와 번호만 있고 이름·전화 같은 개인정보는 없어요)`);
+    if (reportSaved) console.log(`보고서: ${reportFile} (개수와 번호만 있고 이름·전화 같은 개인정보는 없어요)`);
     console.log("다음: pos verify-legacy로 맞춰 보세요.");
     return 0;
   } catch (e) {

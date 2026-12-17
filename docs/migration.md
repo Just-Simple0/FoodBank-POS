@@ -24,12 +24,12 @@ $env:POS_ENV_FILE = "C:\없는\파일.env"
 $env:DATABASE_URL = "postgres://postgres:암호@127.0.0.1:5432/pos_legacy_practice"
 npm run pos -- migrate
 npm run pos -- legacy-fake C:\temp\fake-export
-npm run pos -- import-legacy C:\temp\fake-export --report C:\temp\fake-report.json
+npm run pos -- import-legacy C:\temp\fake-export --practice --report C:\temp\fake-report.json
 npm run pos -- verify-legacy C:\temp\fake-export
 dropdb -h 127.0.0.1 -U postgres pos_legacy_practice
 ```
 
-`verify-legacy`가 "모두 맞아요"로 끝나면 됩니다. 같은 일을 자동 테스트(`server/test/legacy.test.ts`)도 매번 합니다.
+가짜 내보내기는 `--practice`를 붙여야 넣습니다(실제 DB에 잘못 넣지 않게). `verify-legacy`가 "모두 맞아요"로 끝나면 됩니다. 같은 일을 자동 테스트(`server/test/legacy.test.ts`)도 매번 합니다.
 
 ## 4. 읽기 전용 서비스 계정 만들기
 
@@ -74,7 +74,7 @@ cd C:\관리자만
 pos import-legacy C:\관리자만\legacy-export
 ```
 
-- 넣은 개수와 '확인할 것'(아래 9번)을 보여 주고, 같은 내용을 `legacy-import-report.json`에 남깁니다. 보고서에는 개수와 새 DB 번호(또는 파일 줄 번호)만 있고 이름·전화 같은 개인정보는 없습니다. 이미 있는 보고서 파일은 덮어쓰지 않으니, 다시 할 때는 지우거나 `--report`로 다른 이름을 줍니다.
+- 넣은 개수와 '확인할 것'(아래 9번)을 보여 주고, 같은 내용을 `legacy-import-report.json`에 남깁니다(보고서 파일을 먼저 만들 수 있어야 시작합니다). 보고서에는 개수와 새 DB 번호(또는 파일 줄 번호)만 있고 이름·전화 같은 개인정보는 없습니다. 이미 있는 보고서 파일은 덮어쓰지 않으니, 다시 할 때는 지우거나 `--report`로 다른 이름을 줍니다.
 - 예전 계정은 기록을 잇는 데만 옮깁니다. Tailscale 계정이 없어 접속할 수 없고(사용 중지 상태), 계정 목록에도 보이지 않습니다. 직원 계정은 새 앱에 처음 접속할 때 관리직이 승인합니다.
 - 예전 기록(고객 기록·관리자 작업)은 감사 기록의 '전체'에 '예전 앱: …'으로 보입니다.
 
@@ -102,23 +102,26 @@ Start-Service FoodBankPOS
 
 | 이름 | 뜻 |
 |---|---|
+| `users.same_uid_skipped` | 같은 uid의 예전 계정 문서가 둘 이상(처음 것만 넣음, 파일 줄 번호) |
 | `users.same_email` | 같은 이메일을 쓰는 예전 계정이 둘 이상(모두 넣고, 이메일로 찾을 때는 처음 계정) |
 | `login_events.no_time_skipped` | 시각이 없는 로그인 기록(넣지 않음) |
-| `products.bad_price_skipped` | 가격을 읽을 수 없거나 음수인 상품(넣지 않음) |
+| `login_events.no_user` | 주인 계정을 찾을 수 없는 로그인 기록(계정 없이 넣음, 파일 줄 번호) |
+| `products.bad_price_skipped` | 가격을 읽을 수 없거나 0~999.5 밖인 상품(넣지 않음, 파일 줄 번호) |
 | `products.no_name` | 이름이 빈 상품 |
 | `products.price_not_half_point` | 가격이 0.5 단위가 아닌 상품(소수 첫째 자리까지 넣음) |
 | `products.same_barcode` | 바코드가 같은 상품이 둘 이상(모두 넣음, 상품 화면의 "바코드 겹침"으로 정리) |
 | `category_policies.empty_or_same_category_skipped` | 분류 이름이 비었거나 겹치는 정책(넣지 않음) |
 | `category_policies.unknown_mode_as_category` | 모르는 정책 방식(예전 앱처럼 분류 기준으로) |
-| `customers.no_name` / `customers.no_birth` | 이름 / 생년월일이 빈 고객 |
+| `customers.no_name` | 이름이 빈 고객 |
+| `customers.no_birth` | 생년월일이 빈 고객 |
 | `customers.birth_yymmdd_set_empty` | 생년월일이 6자리라 세기를 알 수 없어 비움 |
 | `customers.birth_excel_number_set_empty` | 생년월일이 엑셀 날짜 번호라 비움 |
 | `customers.birth_not_a_date_set_empty` | 생년월일 8자리가 없는 날짜라 비움 |
 | `customers.birth_unreadable_set_empty` | 생년월일을 읽을 수 없어 비움 |
 | `customers.unknown_gender_set_empty` | 성별을 알 수 없어 비움 |
-| `customers.unknown_status_set_to_중단` | 상태를 알 수 없어 '중단'으로(원래 값별 개수는 보고서의 `counts`) |
+| `customers.unknown_status_set_to_중단` | 상태를 알 수 없어 '중단'으로(값별 개수는 보고서 counts) |
 | `customers.extra_phones_dropped` | 전화번호가 셋 이상이라 둘만 남김 |
-| `customers.rrn_like_text_removed` | 주민번호처럼 보이는 글자를 지움(지역·주소·메모) |
+| `customers.rrn_like_text_removed` | 주민번호처럼 보이는 글자를 지움(이름·지역·주소·메모·이용자구분·분류) |
 | `customers.same_name_birth` | 이름과 생년월일이 같은 고객 묶음(합치지 않음) |
 | `customers.no_updated_at` | 수정 시각이 없는 고객 |
 | `customers.created_at_set_to_import_time` | 만든 시각을 알 수 없어 옮긴 시각으로 |
@@ -129,23 +132,26 @@ Start-Service FoodBankPOS
 | `visits.customer_map_period_key_mismatch` | 고객 문서의 방문 날짜가 기간 표시와 다름 |
 | `visits.customer_map_utc_day_merged` | 예전 앱의 하루 밀린 방문 날짜를 제공 날짜에 맞춤 |
 | `visits.restored_from_provision` | 제공은 있는데 방문이 없어 제공 날짜로 방문을 채움 |
-| `provisions.no_time_skipped` | 시각이 없는 제공(넣지 않음) |
+| `provisions.no_time_skipped` | 시각이 없는 제공(넣지 않음, 파일 줄 번호) |
 | `provisions.no_customer` | 고객이 적히지 않은 제공 |
 | `provisions.customer_gone` | 고객이 지워진 제공(고객 없이 넣음) |
-| `provisions.no_total_used_item_sum` | 합계가 없어 품목 합으로 |
+| `provisions.no_total_used_item_sum` | 합계가 없거나 읽을 수 없어 품목 합으로 |
 | `provisions.total_differs_from_items` | 합계가 품목 합과 다름(예전 합계 유지) |
 | `provisions.zero_total_with_items` | 품목은 있는데 합계가 0 |
 | `provisions.total_over_limit` | 합계가 30점을 넘음 |
 | `provisions.quarter_key_fixed_to_kst` | 분기 표시를 한국 시각에 맞게 고침 |
 | `provisions.item_product_gone` | 지워진 상품이 들어 있는 제공 |
 | `provisions.handler_not_a_legacy_account` | 처리한 사람이 예전 계정 목록에 없음(이메일은 그대로 표시) |
-| `items.bad_quantity_set_to_1` | 수량을 읽을 수 없거나 1보다 작아 1로 |
-| `items.bad_price_set_to_0` | 품목 가격을 읽을 수 없어 0으로 |
+| `provisions.rrn_like_text_removed` | 고객 이름·품목·교환 기록에서 주민번호처럼 보이는 글자를 지움 |
+| `items.bad_quantity_set_to_1` | 품목 수량이 1~999 밖이라 1로 |
+| `items.bad_price_set_to_0` | 품목 가격을 읽을 수 없거나 0~999.5 밖이라 0으로 |
 | `items.price_not_half_point` | 품목 가격이 0.5 단위가 아님(소수 첫째 자리까지 넣음) |
 | `lifelove.provision_without_customer_flag` | 생명사랑 제공인데 고객 표시가 없음 |
 | `lifelove.customer_flag_without_provision` | 고객은 생명사랑 표시인데 생명사랑 제공이 없음 |
 | `approvals.marked_approved_in_old_app` | 예전 앱에 '승인됨'으로 남은 요청(취소됨으로 닫음) |
+| `approvals.rrn_like_text_removed` | 승인 요청 내용에서 주민번호처럼 보이는 글자를 지움 |
 | `audit_logs.no_time_set_to_import_time` | 시각이 없는 기록(옮긴 시각으로) |
+| `audit_logs.rrn_like_text_removed` | 예전 기록 내용에서 주민번호처럼 보이는 글자를 지움 |
 
 옮기지 않는 컬렉션: `stats_daily`·`meta`·`adminCounters`(예전 앱의 계산용 캐시), `deletionRequests`(처리 화면이 없던 계정 삭제 요청), `sales`. 개수만 보고서에 남습니다.
 

@@ -1,6 +1,6 @@
 import { pickPhones, parseBirth, tidyName } from "../customer-data.js";
 import type { Pool } from "../db.js";
-import { checkExportDir, kstDay, num, readCollection, str, tenth, when, type LegacyDoc } from "./data.js";
+import { checkExportDir, cleanText, itemPrice, itemQty, kstDay, legacyUid, num, productPrice, provisionTotal, readCollection, str, tenth, when, type LegacyDoc } from "./data.js";
 
 /**
  * 옮긴 뒤 내보내기 폴더와 DB를 맞춰 본다. 결과에는 개수·합계·새 DB 번호·맞음/다름만 있고 개인정보는 없다.
@@ -34,10 +34,7 @@ export async function verifyLegacy(pool: Pool, dir: string, opts: { sample: numb
     statsDaily: readCollection(dir, "stats_daily"),
   };
   const provAt = (p: LegacyDoc) => when(p.timestamp) ?? when(p.createdAt) ?? when(p.updatedAt);
-  const validProducts = ex.products.filter((p) => {
-    const n = num(p.price);
-    return n !== null && n >= 0;
-  });
+  const validProducts = ex.products.filter((p) => productPrice(p.price) !== null);
   const validProvisions = ex.provisions.filter((p) => provAt(p));
 
   // 1) 건수와 문서마다 옮겨졌는지
@@ -52,7 +49,8 @@ export async function verifyLegacy(pool: Pool, dir: string, opts: { sample: numb
   await same("승인 요청", "approvals", ex.approvals, 0);
   {
     const { n } = await one<{ n: number }>("SELECT count(*)::int AS n FROM users WHERE legacy_uid IS NOT NULL");
-    check("예전 계정 건수", n === ex.users.length, `내보낸 ${ex.users.length} / DB ${n}`);
+    const uids = new Set(ex.users.map(legacyUid)).size;
+    check("예전 계정 건수", n === uids, `내보낸 ${uids}${uids < ex.users.length ? `(같은 uid ${ex.users.length - uids}건 제외)` : ""} / DB ${n}`);
     const { n: logs } = await one<{ n: number }>("SELECT count(*)::int AS n FROM audit_logs WHERE source LIKE 'legacy%'");
     const exLogs = ex.customerLogs.length + ex.adminActions.length;
     check("예전 기록 건수", logs === exLogs, `내보낸 ${exLogs} / DB ${logs}`);
@@ -61,17 +59,19 @@ export async function verifyLegacy(pool: Pool, dir: string, opts: { sample: numb
   // 2) 점수 합계, 품목 수량 합계(예전 문서마다 소수 첫째 자리로)
   {
     const itemsOf = (p: LegacyDoc) => (Array.isArray(p.items) ? (p.items as Record<string, unknown>[]) : []);
-    const qtyOf = (it: Record<string, unknown>) => Math.max(1, Math.round(num(it?.quantity ?? it?.qty ?? 1) ?? 1));
-    const sumOf = (p: LegacyDoc) => tenth(itemsOf(p).reduce((s, it) => s + tenth(Math.max(0, num(it?.price) ?? 0)) * qtyOf(it), 0));
+    const qtyOf = (it: Record<string, unknown>) => itemQty(it && typeof it === "object" ? it : {}).quantity;
+    const sumOf = (p: LegacyDoc) => tenth(itemsOf(p).reduce((s, it) => s + tenth(itemPrice(it?.price).price) * qtyOf(it), 0));
     let exTotal = 0;
     let exQty = 0;
     for (const p of validProvisions) {
-      const t = num(p.total);
-      exTotal += t === null || t < 0 ? sumOf(p) : tenth(t);
+      const t = provisionTotal(p.total);
+      exTotal += t === null ? sumOf(p) : tenth(t);
       exQty += itemsOf(p).reduce((s, it) => s + qtyOf(it), 0);
     }
     const r = await one<{ t: string; q: number }>(
-      "SELECT COALESCE(sum(total), 0)::text AS t, (SELECT COALESCE(sum(quantity), 0)::int FROM provision_items) AS q FROM provisions WHERE legacy_id IS NOT NULL",
+      `SELECT COALESCE(sum(total), 0)::text AS t,
+              (SELECT COALESCE(sum(i.quantity), 0)::int FROM provision_items i JOIN provisions p ON p.id = i.provision_id WHERE p.legacy_id IS NOT NULL) AS q
+         FROM provisions WHERE legacy_id IS NOT NULL`,
     );
     check("제공 점수 합계", Math.abs(Number(r.t) - exTotal) < 0.05, `내보낸 ${tenth(exTotal)} / DB ${Number(r.t)}`);
     check("제공 품목 수량 합계", r.q === exQty, `내보낸 ${exQty} / DB ${r.q}`);
@@ -142,11 +142,11 @@ export async function verifyLegacy(pool: Pool, dir: string, opts: { sample: numb
       }
       const birthRaw = str(c.birth).trim();
       const ok =
-        r.name === tidyName(str(c.name)) &&
+        r.name === tidyName(cleanText(c.name).v) &&
         r.birth === (birthRaw ? parseBirth(birthRaw, today) : null) &&
         r.phone_primary === pickPhones(str(c.phonePrimary), [str(c.phoneSecondary), str(c.phone)].join(" ")).primary &&
-        r.user_type === str(c.type ?? c.userType).trim() &&
-        r.category === str(c.category).trim();
+        r.user_type === cleanText(c.type ?? c.userType).v &&
+        r.category === cleanText(c.category).v;
       if (!ok) wrongIds.push(Number(r.id));
     }
     check(

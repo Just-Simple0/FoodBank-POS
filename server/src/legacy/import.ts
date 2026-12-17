@@ -1,4 +1,4 @@
-import { hasRrn, normalizeName, parseBirth, parseGender, parseStatus, pickPhones, stripRrn, tidyName } from "../customer-data.js";
+import { normalizeName, parseBirth, parseGender, parseStatus, pickPhones, tidyName } from "../customer-data.js";
 import type { Client, Pool } from "../db.js";
 import { withTx } from "../db.js";
 import { quarterKey, kstDate } from "../kst.js";
@@ -6,20 +6,27 @@ import { POINT_LIMIT } from "../points.js";
 import { isPrice, tidyBarcode } from "../product-data.js";
 import {
   checkExportDir,
+  cleanText,
   email,
   IMPORTED_FILES,
+  itemPrice,
+  itemQty,
   kstDay,
   LegacyImportError,
   legacyDay,
+  legacyUid,
   nextDay,
-  num,
   periodOfDay,
+  productPrice,
+  provisionTotal,
   readCollection,
   Report,
+  scrubRrn,
   SKIPPED_FILES,
   str,
   strOrNull,
   tenth,
+  TOTAL_MAX,
   unknownFiles,
   utcDay,
   when,
@@ -78,32 +85,36 @@ interface LegacyLine {
   category: string;
   price: number;
   quantity: number;
+  /** 이름·분류에서 주민번호처럼 보이는 글자를 지웠는지. */
+  rrn: boolean;
 }
 
 function lineOf(raw: unknown, productMap: Map<string, number>, R: Report, where: string): LegacyLine {
   const it = raw && typeof raw === "object" ? (raw as Record<string, unknown>) : {};
   const legacyProductId = strOrNull(it.id ?? it.productId);
-  const qRaw = num(it.quantity ?? it.qty ?? 1);
-  let quantity = qRaw === null ? 1 : Math.round(qRaw);
-  if (quantity < 1) {
-    R.issue("items.bad_quantity_set_to_1", where);
-    quantity = 1;
-  }
-  const p = num(it.price);
-  if (p === null || p < 0) R.issue("items.bad_price_set_to_0", where);
-  const price = p === null || p < 0 ? 0 : p;
-  if (!isPrice(price)) R.issue("items.price_not_half_point", where);
+  const { quantity, bad: badQty } = itemQty(it);
+  if (badQty) R.issue("items.bad_quantity_set_to_1", where);
+  const { price, bad: badPrice } = itemPrice(it.price);
+  if (badPrice) R.issue("items.bad_price_set_to_0", where);
+  else if (!isPrice(price)) R.issue("items.price_not_half_point", where);
+  const name = cleanText(it.name);
+  const category = cleanText(it.category);
   return {
     productId: legacyProductId ? productMap.get(legacyProductId) ?? null : null,
     legacyProductId,
-    name: tidyName(str(it.name)),
-    category: tidyName(str(it.category)),
+    name: tidyName(name.v),
+    category: tidyName(category.v),
     price: tenth(price),
     quantity,
+    rrn: name.rrn || category.rrn,
   };
 }
 
 const sumLines = (lines: LegacyLine[]) => tenth(lines.reduce((s, l) => s + l.price * l.quantity, 0));
+/** 품목 합이 DB 합계 칸에 들어가지 않으면 그 줄을 알리고 멈춘다(실제 데이터에서는 생기지 않을 값). */
+function checkSum(sum: number, where: string): void {
+  if (sum > TOTAL_MAX) throw new LegacyImportError(`${where.replace(":", ".jsonl ")}번째 줄의 품목 합계가 너무 커요(${sum}). 그 문서를 확인하세요.`);
+}
 /** 교환 기록의 품목 모양(새 앱의 교환 기록과 같게). */
 const lineView = (l: LegacyLine) => ({ productId: l.productId, name: l.name, category: l.category, price: l.price, quantity: l.quantity });
 
@@ -123,17 +134,23 @@ export async function importLegacy(pool: Pool, dir: string, now: Date): Promise<
     const userByUid = new Map<string, number>();
     const userByEmail = new Map<string, number>();
     const emailByUid = new Map<string, string>();
-    for (const u of data.users) {
-      const uid = strOrNull(u.uid) ?? u._id;
+    for (const [i, u] of data.users.entries()) {
+      const uid = legacyUid(u);
+      if (userByUid.has(uid)) {
+        R.issue("users.same_uid_skipped", `users:${i + 1}`);
+        continue;
+      }
       const mail = email(u.email);
       const oldRole = str(u.role) || "(없음)";
       const role = oldRole === "admin" || oldRole === "manager" ? "manager" : "staff";
       const id = await insertId(
         `INSERT INTO users(tailscale_login, email, display_name, role, status, created_at, last_seen_at, legacy_uid)
          VALUES (NULL, $1, $2, $3, 'disabled', $4, $5, $6) RETURNING id`,
-        [mail, tidyName(str(u.name ?? u.displayName)), role, when(u.createdAt) ?? now, when(u.lastLoginAt), uid],
+        [mail, tidyName(strOrNull(u.name) ?? str(u.displayName)), role, when(u.createdAt) ?? now, when(u.lastLoginAt), uid],
       );
       userByUid.set(uid, id);
+      // 로그인 기록은 계정 문서 이름(_parentId)으로 잇는다. 문서 이름이 uid와 다를 수 있다.
+      if (!userByUid.has(u._id)) userByUid.set(u._id, id);
       if (mail) {
         if (userByEmail.has(mail)) R.issue("users.same_email", id);
         else userByEmail.set(mail, id);
@@ -146,15 +163,17 @@ export async function importLegacy(pool: Pool, dir: string, now: Date): Promise<
       const m = email(v);
       return m ? userByEmail.get(m) ?? null : null;
     };
-    for (const l of data.users__logins) {
+    for (const [i, l] of data.users__logins.entries()) {
       const at = when(l.at);
       if (!at) {
         R.issue("login_events.no_time_skipped");
         continue;
       }
       const providers = Array.isArray(l.provider) ? l.provider.map(str).filter(Boolean) : strOrNull(l.provider) ? [str(l.provider)] : null;
+      const owner = userByUid.get(str(l._parentId)) ?? null;
+      if (owner === null) R.issue("login_events.no_user", `users__logins:${i + 1}`);
       await q("INSERT INTO login_events(user_id, at, ip, providers, legacy_id) VALUES ($1, $2, $3, $4, $5)", [
-        userByUid.get(str(l._parentId)) ?? null,
+        owner,
         at,
         strOrNull(l.ip),
         providers,
@@ -167,8 +186,8 @@ export async function importLegacy(pool: Pool, dir: string, now: Date): Promise<
     const productMap = new Map<string, number>();
     const barcodes = new Set<string>();
     for (const [i, p] of data.products.entries()) {
-      const price = num(p.price);
-      if (price === null || price < 0) {
+      const price = productPrice(p.price);
+      if (price === null) {
         R.issue("products.bad_price_skipped", `products:${i + 1}`);
         continue;
       }
@@ -253,19 +272,18 @@ export async function importLegacy(pool: Pool, dir: string, now: Date): Promise<
         const d = legacyDay(raw);
         if (d) seenAt(c._id, dayStart(d));
       }
-      const name = tidyName(str(c.name));
+      const nameText = cleanText(c.name);
+      const name = tidyName(nameText.v);
       const birthRaw = str(c.birth).trim();
       const birth = birthRaw ? parseBirth(birthRaw, today) : null;
       const gender = parseGender(str(c.gender));
       const status = parseStatus(str(c.status));
       const phones = pickPhones(str(c.phonePrimary), [str(c.phoneSecondary), str(c.phone)].join(" "));
-      const clean = (v: unknown) => {
-        const s = str(v).trim();
-        return hasRrn(s) ? { v: stripRrn(s), rrn: true } : { v: s, rrn: false };
-      };
-      const region1 = clean(c.region1);
-      const address = clean(c.address);
-      const note = clean(c.note);
+      const region1 = cleanText(c.region1);
+      const address = cleanText(c.address);
+      const note = cleanText(c.note);
+      const userType = cleanText(c.type ?? c.userType);
+      const category = cleanText(c.category);
       const updatedAt = when(c.updatedAt);
       const first = firstSeen.get(c._id);
       const createdAt = [first, updatedAt].filter((d): d is Date => !!d).sort((a, b) => a.getTime() - b.getTime())[0] ?? now;
@@ -282,8 +300,8 @@ export async function importLegacy(pool: Pool, dir: string, now: Date): Promise<
           address.v,
           phones.primary,
           phones.secondary,
-          str(c.type ?? c.userType).trim(),
-          str(c.category).trim(),
+          userType.v,
+          category.v,
           note.v,
           createdAt,
           updatedAt ?? createdAt,
@@ -308,7 +326,7 @@ export async function importLegacy(pool: Pool, dir: string, now: Date): Promise<
         R.add(`customers.unknown_status_value.${str(c.status).trim().slice(0, 20) || "(빈 칸)"}`);
       }
       if (phones.dropped > 0) R.issue("customers.extra_phones_dropped", id);
-      if (region1.rrn || address.rrn || note.rrn) R.issue("customers.rrn_like_text_removed", id);
+      if ([nameText, region1, address, note, userType, category].some((t) => t.rrn)) R.issue("customers.rrn_like_text_removed", id);
       if (!updatedAt) R.issue("customers.no_updated_at", id);
       if (!first && !updatedAt) R.issue("customers.created_at_set_to_import_time", id);
       const key = `${normalizeName(name)}|${birth ?? ""}`;
@@ -393,8 +411,10 @@ export async function importLegacy(pool: Pool, dir: string, now: Date): Promise<
       const where = `provisions:${line}`;
       const items = (Array.isArray(p.items) ? p.items : []).map((it) => lineOf(it, productMap, R, where));
       const sum = sumLines(items);
-      const totalRaw = num(p.total);
-      const total = totalRaw === null || totalRaw < 0 ? sum : tenth(totalRaw);
+      checkSum(sum, where);
+      const totalRaw = provisionTotal(p.total);
+      const total = totalRaw === null ? sum : tenth(totalRaw);
+      const customerName = cleanText(p.customerName);
       const qk = quarterKey(kstDate(at));
       const exchanges = Array.isArray(p.exchangeLog) ? p.exchangeLog : [];
       const lastBy = exchanges.length ? strOrNull((exchanges[exchanges.length - 1] as Record<string, unknown> | null)?.by) : null;
@@ -407,7 +427,7 @@ export async function importLegacy(pool: Pool, dir: string, now: Date): Promise<
         [
           cid,
           legacyCustomer,
-          tidyName(str(p.customerName)),
+          tidyName(customerName.v),
           birthRaw ? parseBirth(birthRaw, today) : null,
           total,
           at,
@@ -422,7 +442,7 @@ export async function importLegacy(pool: Pool, dir: string, now: Date): Promise<
       );
       R.add("provisions");
       if (!cid) R.issue(legacyCustomer ? "provisions.customer_gone" : "provisions.no_customer", id);
-      if (totalRaw === null || totalRaw < 0) R.issue("provisions.no_total_used_item_sum", id);
+      if (totalRaw === null) R.issue("provisions.no_total_used_item_sum", id);
       else if (Math.abs(sum - total) > 0.01) R.issue("provisions.total_differs_from_items", id);
       if (total === 0 && items.length) R.issue("provisions.zero_total_with_items", id);
       if (total > POINT_LIMIT) R.issue("provisions.total_over_limit", id);
@@ -437,10 +457,14 @@ export async function importLegacy(pool: Pool, dir: string, now: Date): Promise<
         );
         R.add("provision_items");
       }
+      let exchangeRrn = false;
       for (const raw of exchanges) {
         const ex = raw && typeof raw === "object" ? (raw as Record<string, unknown>) : {};
         const from = (Array.isArray(ex.from) ? ex.from : []).map((it) => lineOf(it, productMap, R, where));
         const to = (Array.isArray(ex.to) ? ex.to : []).map((it) => lineOf(it, productMap, R, where));
+        checkSum(sumLines(from), where);
+        checkSum(sumLines(to), where);
+        if ([...from, ...to].some((l) => l.rrn)) exchangeRrn = true;
         const by = strOrNull(ex.by);
         await q(
           `INSERT INTO provision_exchanges(provision_id, at, by, by_user_id, from_items, to_items, from_total, to_total)
@@ -449,6 +473,7 @@ export async function importLegacy(pool: Pool, dir: string, now: Date): Promise<
         );
         R.add("provision_exchanges");
       }
+      if (customerName.rrn || exchangeRrn || items.some((l) => l.rrn)) R.issue("provisions.rrn_like_text_removed", id);
       if (p.lifelove === true && cid) provLifelove.add(`${cid}|${qk}`);
       // 예전 앱은 제공할 때마다 방문을 남겼다. 예전 지우기 오류로 빠진 방문은 제공 기록에서 되살린다.
       const day = kstDay(at);
@@ -465,13 +490,15 @@ export async function importLegacy(pool: Pool, dir: string, now: Date): Promise<
     for (const a of data.approvals) {
       const { _id, _path, type, requestedBy, requestedAt, approved, targetId, changes, ...rest } = a;
       void _path;
+      const payload = scrubRrn({ ...rest, legacyTargetId: targetId ?? null, legacyTargetCustomerId: customerMap.get(str(targetId)) ?? null });
+      const changed = changes === undefined ? null : scrubRrn(changes);
       const id = await insertId(
         `INSERT INTO approvals(type, target_id, payload, changes, status, requested_by, requested_at, decided_at, decision_note, legacy_id)
          VALUES ($1, NULL, $2, $3, 'cancelled', $4, $5, $6, $7, $8) RETURNING id`,
         [
           `legacy_${str(type) || "unknown"}`,
-          JSON.stringify({ ...rest, legacyTargetId: targetId ?? null, legacyTargetCustomerId: customerMap.get(str(targetId)) ?? null }),
-          changes === undefined ? null : JSON.stringify(changes),
+          JSON.stringify(payload.v),
+          changed === null ? null : JSON.stringify(changed.v),
           strOrNull(requestedBy) ?? "unknown",
           when(requestedAt) ?? now,
           now,
@@ -481,6 +508,7 @@ export async function importLegacy(pool: Pool, dir: string, now: Date): Promise<
       );
       R.add("approvals");
       if (approved === true) R.issue("approvals.marked_approved_in_old_app", id);
+      if (payload.hit || changed?.hit) R.issue("approvals.rrn_like_text_removed", id);
     }
 
     // ---------- 기록: customerLogs, adminActions ----------
@@ -489,13 +517,12 @@ export async function importLegacy(pool: Pool, dir: string, now: Date): Promise<
       void _path;
       const at = when(createdAt);
       if (!at) R.issue("audit_logs.no_time_set_to_import_time");
-      await q("INSERT INTO audit_logs(type, actor, created_at, data, source, legacy_id) VALUES ($1, $2, $3, $4, 'legacy_customerLogs', $5)", [
-        `legacy_${str(type) || "unknown"}`,
-        strOrNull(actor),
-        at ?? now,
-        JSON.stringify(rest),
-        _id,
-      ]);
+      const data = scrubRrn(rest);
+      const id = await insertId(
+        "INSERT INTO audit_logs(type, actor, created_at, data, source, legacy_id) VALUES ($1, $2, $3, $4, 'legacy_customerLogs', $5) RETURNING id",
+        [`legacy_${str(type) || "unknown"}`, strOrNull(actor), at ?? now, JSON.stringify(data.v), _id],
+      );
+      if (data.hit) R.issue("audit_logs.rrn_like_text_removed", id);
       R.add("audit_logs.from_customerLogs");
     }
     for (const l of data.adminActions) {
@@ -504,13 +531,12 @@ export async function importLegacy(pool: Pool, dir: string, now: Date): Promise<
       const at = when(createdAt);
       if (!at) R.issue("audit_logs.no_time_set_to_import_time");
       const uid = str(rest.actorUid);
-      await q("INSERT INTO audit_logs(type, actor, created_at, data, source, legacy_id) VALUES ($1, $2, $3, $4, 'legacy_adminActions', $5)", [
-        `legacy_${str(action) || "admin_action"}`,
-        strOrNull(actorEmail) ?? emailByUid.get(uid) ?? strOrNull(uid),
-        at ?? now,
-        JSON.stringify(rest),
-        _id,
-      ]);
+      const data = scrubRrn(rest);
+      const id = await insertId(
+        "INSERT INTO audit_logs(type, actor, created_at, data, source, legacy_id) VALUES ($1, $2, $3, $4, 'legacy_adminActions', $5) RETURNING id",
+        [`legacy_${str(action) || "admin_action"}`, strOrNull(actorEmail) ?? emailByUid.get(uid) ?? strOrNull(uid), at ?? now, JSON.stringify(data.v), _id],
+      );
+      if (data.hit) R.issue("audit_logs.rrn_like_text_removed", id);
       R.add("audit_logs.from_adminActions");
     }
 

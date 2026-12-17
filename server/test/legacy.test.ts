@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -103,10 +104,61 @@ describe("가짜 내보내기로 옮기고 맞춰 보기", () => {
     assert.equal(c.products, 5);
     assert.equal(c.provisions, 17);
     assert.equal(c.users, 4);
+    assert.equal(c.login_events, 4);
     assert.equal(c.approvals, 2);
     assert.deepEqual(result.unknownFiles, ["newCollection"]);
     assert.equal(result.issues["provisions.no_time_skipped"]?.count, 1);
-    assert.deepEqual(result.issues["products.bad_price_skipped"]?.samples, ["products:4", "products:6"]);
+    assert.deepEqual(result.issues["products.bad_price_skipped"]?.samples, ["products:4", "products:6", "products:8"]);
+    // 보고서의 확인할 것은 모두 설명이 있고, 안내서 표에도 있다.
+    const guide = fs.readFileSync(new URL("../../docs/migration.md", import.meta.url), "utf8");
+    for (const k of Object.keys(result.issues)) assert.ok(ISSUE_TEXT[k], `설명 없음: ${k}`);
+    for (const k of Object.keys(ISSUE_TEXT)) assert.ok(guide.includes(`| \`${k}\` |`), `안내서에 없음: ${k}`);
+  });
+
+  it("같은 uid 계정은 하나만, 로그인 기록은 계정 문서 이름으로 잇는다", async () => {
+    assert.deepEqual(result.issues["users.same_uid_skipped"]?.samples, ["users:5"]);
+    const { rows } = await pool.query<{ legacy_uid: string; display_name: string; logins: number }>(
+      `SELECT u.legacy_uid, u.display_name, (SELECT count(*)::int FROM login_events l WHERE l.user_id = u.id) AS logins
+         FROM users u WHERE legacy_uid IS NOT NULL ORDER BY legacy_uid`,
+    );
+    assert.deepEqual(rows, [
+      { legacy_uid: "uidBoss", display_name: "관리 나", logins: 1 },
+      { legacy_uid: "uidMgr", display_name: "관리 라", logins: 1 },
+      { legacy_uid: "uidNew", display_name: "신규 다", logins: 0 },
+      { legacy_uid: "uidStaff", display_name: "직원 가", logins: 1 },
+    ]);
+    assert.deepEqual(result.issues["login_events.no_user"]?.samples, ["users__logins:5"]);
+  });
+
+  it("DB 칸을 넘는 수량·점수는 고치고 알린다", async () => {
+    const { rows } = await pool.query<{ name: string; price: string; quantity: number }>(
+      `SELECT i.name, i.price::text AS price, i.quantity FROM provision_items i JOIN provisions p ON p.id = i.provision_id
+        WHERE p.legacy_id = 'pvDiff' ORDER BY i.id`,
+    );
+    assert.deepEqual(rows.slice(2), [
+      { name: "라면", price: "2.0", quantity: 1 },
+      { name: "휴지", price: "0.0", quantity: 1 },
+    ]);
+    assert.equal(result.issues["items.bad_quantity_set_to_1"]?.count, 2);
+    assert.equal(result.issues["items.bad_price_set_to_0"]?.count, 2);
+  });
+
+  it("주민번호처럼 보이는 글자는 고객·승인 요청·기록 어디에도 남기지 않는다", async () => {
+    const dump = JSON.stringify(
+      (
+        await pool.query(
+          `SELECT (SELECT json_agg(c) FROM customers c) AS c, (SELECT json_agg(a) FROM approvals a) AS a, (SELECT json_agg(l) FROM audit_logs l) AS l,
+                  (SELECT json_agg(p) FROM provisions p) AS p, (SELECT json_agg(i) FROM provision_items i) AS i`,
+        )
+      ).rows[0],
+    );
+    for (const s of ["900101-1000000", "900101 - 1000000", "9001011000000"]) assert.ok(!dump.includes(s), s);
+    // 바코드 칸은 13자리여도 그대로 둔다.
+    assert.ok(dump.includes("8801234567890"));
+    assert.equal((await pool.query("SELECT category FROM customers WHERE name = '테스트25'")).rows[0].category, "독거어르신");
+    assert.equal(result.issues["customers.rrn_like_text_removed"]?.count, 2);
+    assert.equal(result.issues["approvals.rrn_like_text_removed"]?.count, 1);
+    assert.equal(result.issues["audit_logs.rrn_like_text_removed"]?.count, 1);
   });
 
   it("확인 도구가 모두 맞다고 한다", async () => {
@@ -216,5 +268,65 @@ describe("옮기다 멈추면 아무것도 남기지 않는다", () => {
   it("내보내기 폴더가 아니면 멈춘다", async () => {
     await assert.rejects(importLegacy(db.pool, tmp(), NOW), /manifest.json/);
     await assert.rejects(importLegacy(db.pool, path.join(tmp(), "없음"), NOW), /폴더가 없어요/);
+  });
+});
+
+describe("pos 명령", () => {
+  let db: Awaited<ReturnType<typeof createTestDb>>;
+  const serverDir = path.resolve(import.meta.dirname, "..");
+  const pos = (...args: string[]) => {
+    const r = spawnSync(process.execPath, ["--import", "tsx", "src/cli.ts", ...args], {
+      cwd: serverDir,
+      encoding: "utf8",
+      env: { ...process.env, POS_ENV_FILE: path.join(tmp(), "없는.env"), DATABASE_URL: db.url },
+    });
+    return { code: r.status, out: r.stdout, err: r.stderr };
+  };
+  before(async () => {
+    db = await createTestDb();
+  });
+  after(async () => {
+    await db.drop();
+  });
+
+  it("가짜 내보내기는 --practice를 붙여야 넣고, 보고서를 먼저 만들 수 있어야 한다", async () => {
+    const work = tmp();
+    const dir = path.join(work, "fake");
+    assert.equal(pos("legacy-fake", dir).code, 0);
+    const report = path.join(work, "report.json");
+
+    const refused = pos("import-legacy", dir, "--report", report);
+    assert.equal(refused.code, 1);
+    assert.match(refused.err, /--practice/);
+    assert.equal(fs.existsSync(report), false);
+
+    // 보고서 폴더가 없으면 옮기기 전에 멈춘다.
+    const noFolder = pos("import-legacy", dir, "--practice", "--report", path.join(work, "없는폴더", "r.json"));
+    assert.equal(noFolder.code, 1);
+    assert.match(noFolder.err, /보고서 파일을 만들 수 없어요/);
+    assert.equal((await db.pool.query("SELECT count(*)::int AS n FROM customers")).rows[0].n, 0);
+
+    const ok = pos("import-legacy", dir, "--practice", "--report", report);
+    assert.equal(ok.code, 0, ok.err);
+    assert.match(ok.out, /합계가 30점을 넘음 \(provisions.total_over_limit\): 1/);
+    assert.equal(JSON.parse(fs.readFileSync(report, "utf8")).counts.customers, 31);
+
+    const verify = pos("verify-legacy", dir);
+    assert.equal(verify.code, 0, verify.out);
+    assert.match(verify.out, /모두 맞아요/);
+
+    // 이미 옮긴 DB: 보고서를 만들어 둔 뒤 멈추면 그 빈 보고서는 지운다.
+    const again = path.join(work, "again.json");
+    const second = pos("import-legacy", dir, "--practice", "--report", again);
+    assert.equal(second.code, 1);
+    assert.match(second.err, /이미/);
+    assert.equal(fs.existsSync(again), false);
+  });
+
+  it("--practice는 실제 내보내기에 쓰지 않는다", () => {
+    const dir = tmp();
+    fs.writeFileSync(path.join(dir, "manifest.json"), JSON.stringify({ counts: {} }));
+    const r = pos("import-legacy", dir, "--practice", "--report", path.join(tmp(), "r.json"));
+    assert.equal(r.code, 2);
   });
 });

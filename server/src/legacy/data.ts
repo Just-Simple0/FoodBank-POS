@@ -1,6 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
-import { isRealDate } from "../customer-data.js";
+import { hasRrn, isRealDate, stripRrn } from "../customer-data.js";
+import { PRICE_MAX } from "../product-data.js";
 import { kstDate, periodKey } from "../kst.js";
 
 /**
@@ -149,6 +150,62 @@ export const strOrNull = (v: unknown): string | null => {
 };
 export const email = (v: unknown): string | null => strOrNull(v)?.toLowerCase() ?? null;
 
+/** 예전 계정의 uid(없으면 문서 이름). */
+export const legacyUid = (u: LegacyDoc): string => strOrNull(u.uid) ?? u._id;
+
+/** 품목 수량의 끝(그보다 크면 잘못 적힌 값으로 본다). DB의 합계 칸 numeric(7,1)의 끝. */
+export const QTY_MAX = 999;
+export const TOTAL_MAX = 999999.9;
+
+/** 상품 점수. 읽을 수 없거나 0~999.5 밖이면 null(그 상품은 넣지 않는다). */
+export function productPrice(v: unknown): number | null {
+  const n = num(v);
+  return n === null || n < 0 || n > PRICE_MAX ? null : n;
+}
+/** 제공 품목 점수. 읽을 수 없거나 0~999.5 밖이면 0(bad). */
+export function itemPrice(v: unknown): { price: number; bad: boolean } {
+  const n = num(v);
+  return n === null || n < 0 || n > PRICE_MAX ? { price: 0, bad: true } : { price: n, bad: false };
+}
+/** 제공 품목 수량(qty로 적힌 것도). 읽을 수 없거나 1~999 밖이면 1(bad). 읽을 수 없는 값은 예전 앱처럼 1로 본다. */
+export function itemQty(it: Record<string, unknown>): { quantity: number; bad: boolean } {
+  const n = num(it.quantity ?? it.qty ?? 1);
+  if (n === null) return { quantity: 1, bad: false };
+  const q = Math.round(n);
+  return q < 1 || q > QTY_MAX ? { quantity: 1, bad: true } : { quantity: q, bad: false };
+}
+/** 제공 합계. 읽을 수 없거나 0~999999.9 밖이면 null(품목 합을 쓴다). */
+export function provisionTotal(v: unknown): number | null {
+  const n = num(v);
+  return n === null || n < 0 || n > TOTAL_MAX ? null : n;
+}
+
+/** 글에서 주민번호처럼 보이는 글자를 지운다. */
+export function cleanText(v: unknown): { v: string; rrn: boolean } {
+  const s = str(v).trim();
+  return hasRrn(s) ? { v: stripRrn(s), rrn: true } : { v: s, rrn: false };
+}
+
+/**
+ * 예전 승인 요청·기록의 값에서 주민번호처럼 보이는 글자를 지운다(안쪽 값까지). 바코드 칸은 13자리라 건드리지 않는다.
+ * hit: 지운 것이 있었는지.
+ */
+export function scrubRrn(v: unknown): { v: unknown; hit: boolean } {
+  let hit = false;
+  const walk = (x: unknown, key?: string): unknown => {
+    if (typeof x === "string") {
+      if (key === "barcode" || !hasRrn(x)) return x;
+      hit = true;
+      return stripRrn(x);
+    }
+    if (Array.isArray(x)) return x.map((e) => walk(e));
+    if (x && typeof x === "object") return Object.fromEntries(Object.entries(x).map(([k, e]) => [k, walk(e, k)]));
+    return x;
+  };
+  const out = walk(v);
+  return { v: out, hit };
+}
+
 /** 보고서. 개수와 새 DB 번호(또는 파일 줄 번호)만 남기고 이름·전화 같은 개인정보는 넣지 않는다. */
 export class Report {
   counts: Record<string, number> = {};
@@ -169,9 +226,11 @@ export class Report {
  * 보고서 파일에는 이름(영어)만 남는다.
  */
 export const ISSUE_TEXT: Record<string, string> = {
+  "users.same_uid_skipped": "같은 uid의 예전 계정 문서가 둘 이상(처음 것만 넣음, 파일 줄 번호)",
   "users.same_email": "같은 이메일을 쓰는 예전 계정이 둘 이상(모두 넣고, 이메일로 찾을 때는 처음 계정)",
   "login_events.no_time_skipped": "시각이 없는 로그인 기록(넣지 않음)",
-  "products.bad_price_skipped": "가격을 읽을 수 없거나 음수인 상품(넣지 않음, 파일 줄 번호)",
+  "login_events.no_user": "주인 계정을 찾을 수 없는 로그인 기록(계정 없이 넣음, 파일 줄 번호)",
+  "products.bad_price_skipped": "가격을 읽을 수 없거나 0~999.5 밖인 상품(넣지 않음, 파일 줄 번호)",
   "products.no_name": "이름이 빈 상품",
   "products.price_not_half_point": "가격이 0.5 단위가 아닌 상품(소수 첫째 자리까지 넣음)",
   "products.same_barcode": "바코드가 같은 상품이 둘 이상(모두 넣음)",
@@ -186,7 +245,7 @@ export const ISSUE_TEXT: Record<string, string> = {
   "customers.unknown_gender_set_empty": "성별을 알 수 없어 비움",
   "customers.unknown_status_set_to_중단": "상태를 알 수 없어 '중단'으로(값별 개수는 보고서 counts)",
   "customers.extra_phones_dropped": "전화번호가 셋 이상이라 둘만 남김",
-  "customers.rrn_like_text_removed": "주민번호처럼 보이는 글자를 지움(지역·주소·메모)",
+  "customers.rrn_like_text_removed": "주민번호처럼 보이는 글자를 지움(이름·지역·주소·메모·이용자구분·분류)",
   "customers.same_name_birth": "이름과 생년월일이 같은 고객 묶음(합치지 않음)",
   "customers.no_updated_at": "수정 시각이 없는 고객",
   "customers.created_at_set_to_import_time": "만든 시각을 알 수 없어 옮긴 시각으로",
@@ -200,20 +259,23 @@ export const ISSUE_TEXT: Record<string, string> = {
   "provisions.no_time_skipped": "시각이 없는 제공(넣지 않음, 파일 줄 번호)",
   "provisions.no_customer": "고객이 적히지 않은 제공",
   "provisions.customer_gone": "고객이 지워진 제공(고객 없이 넣음)",
-  "provisions.no_total_used_item_sum": "합계가 없어 품목 합으로",
+  "provisions.no_total_used_item_sum": "합계가 없거나 읽을 수 없어 품목 합으로",
   "provisions.total_differs_from_items": "합계가 품목 합과 다름(예전 합계 유지)",
   "provisions.zero_total_with_items": "품목은 있는데 합계가 0",
   "provisions.total_over_limit": "합계가 30점을 넘음",
   "provisions.quarter_key_fixed_to_kst": "분기 표시를 한국 시각에 맞게 고침",
   "provisions.item_product_gone": "지워진 상품이 들어 있는 제공",
   "provisions.handler_not_a_legacy_account": "처리한 사람이 예전 계정 목록에 없음(이메일은 그대로 표시)",
-  "items.bad_quantity_set_to_1": "수량을 읽을 수 없거나 1보다 작아 1로",
-  "items.bad_price_set_to_0": "품목 가격을 읽을 수 없어 0으로",
+  "provisions.rrn_like_text_removed": "고객 이름·품목·교환 기록에서 주민번호처럼 보이는 글자를 지움",
+  "items.bad_quantity_set_to_1": "품목 수량이 1~999 밖이라 1로",
+  "items.bad_price_set_to_0": "품목 가격을 읽을 수 없거나 0~999.5 밖이라 0으로",
   "items.price_not_half_point": "품목 가격이 0.5 단위가 아님(소수 첫째 자리까지 넣음)",
   "lifelove.provision_without_customer_flag": "생명사랑 제공인데 고객 표시가 없음",
   "lifelove.customer_flag_without_provision": "고객은 생명사랑 표시인데 생명사랑 제공이 없음",
   "approvals.marked_approved_in_old_app": "예전 앱에 '승인됨'으로 남은 요청(취소됨으로 닫음)",
+  "approvals.rrn_like_text_removed": "승인 요청 내용에서 주민번호처럼 보이는 글자를 지움",
   "audit_logs.no_time_set_to_import_time": "시각이 없는 기록(옮긴 시각으로)",
+  "audit_logs.rrn_like_text_removed": "예전 기록 내용에서 주민번호처럼 보이는 글자를 지움",
 };
 
 /** 화면에 보일 한 줄: 설명이 있으면 설명과 이름을 같이. */

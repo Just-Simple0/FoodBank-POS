@@ -22,12 +22,17 @@ export function fakeExport(): FakeExport {
     { _id: "uidStaff", uid: "uidStaff", email: "Staff@example.com", name: "직원 가", role: "user", createdAt: T("2024-03-01T00:00:00Z"), lastLoginAt: T("2025-06-02T00:00:00Z") },
     { _id: "uidBoss", uid: "uidBoss", email: "boss@example.com", name: "관리 나", role: "admin", createdAt: T("2024-03-01T00:00:00Z") },
     { _id: "uidNew", email: "new@example.com", name: "신규 다", role: "pending" },
-    { _id: "uidMgr", uid: "uidMgr", email: "mgr@example.com", displayName: "관리 라", role: "manager" },
+    // 문서 이름과 uid가 다른 계정(로그인 기록은 문서 이름으로 이어진다), 이름이 빈 칸이라 displayName을 쓰는 계정
+    { _id: "docMgr", uid: "uidMgr", email: "mgr@example.com", name: "", displayName: "관리 라", role: "manager" },
+    // 같은 uid의 문서가 또 있음(처음 것만 넣는다)
+    { _id: "dupBoss", uid: "uidBoss", email: "boss@example.com", name: "관리 나", role: "admin" },
   ];
   const logins: Doc[] = [
-    { _id: "l1", _parentId: "uidStaff", at: T("2025-06-02T00:00:00Z"), ip: "203.0.113.5", provider: ["password"] },
-    { _id: "l2", _parentId: "uidBoss", at: T("2025-06-01T00:00:00Z"), ip: "203.0.113.6", provider: "google.com" },
+    { _id: "l1", _parentId: "uidStaff", at: T("2025-06-02T00:00:00Z"), ip: "192.0.2.5", provider: ["password"] },
+    { _id: "l2", _parentId: "uidBoss", at: T("2025-06-01T00:00:00Z"), ip: "192.0.2.6", provider: "google.com" },
     { _id: "l3", _parentId: "uidBoss" },
+    { _id: "l4", _parentId: "docMgr", at: T("2025-06-03T00:00:00Z"), ip: "192.0.2.7" },
+    { _id: "l5", _parentId: "없는계정", at: T("2025-06-03T00:00:00Z") },
   ];
   const products: Doc[] = [
     { _id: "p1", name: "라면", category: "면", price: 2, barcode: "8801234567890", createdAt: T("2024-03-01T00:00:00Z") },
@@ -37,6 +42,8 @@ export function fakeExport(): FakeExport {
     { _id: "p5", name: "사탕", category: "과자", price: 0.25 },
     { _id: "p6", name: "", category: "기타", price: -1 },
     { _id: "p7", name: "이름 없는 상품", category: "기타", price: 1, updatedAt: T("2025-01-01T00:00:00Z") },
+    // 가격 칸에 바코드가 잘못 들어감(DB 칸을 넘는 값)
+    { _id: "p8", name: "잘못 적은 가격", category: "기타", price: 8801234567890 },
   ];
   const stats: Doc[] = [
     {
@@ -73,7 +80,7 @@ export function fakeExport(): FakeExport {
           ? { phonePrimary: "010-0000-1004", phoneSecondary: "02-000-0004", phone: "010-0000-3004" }
           : { phonePrimary: `0100000${1000 + i}` }),
       type: "기초생활보장수급자",
-      category: "독거어르신",
+      category: i === 25 ? "독거어르신 9001011000000" : "독거어르신",
       note: i === 14 ? "확인 필요 900101-1000000" : "",
       ...(i === 15 ? {} : { updatedAt: T("2025-05-01T01:00:00Z"), updatedBy: "boss@example.com" }),
       visits: {
@@ -150,7 +157,7 @@ export function fakeExport(): FakeExport {
   // 합계 0인데 품목 있음, 30점 넘음, 합계와 품목이 다름
   provisions.push({ _id: "pvZero", customerId: cid(21), customerName: "테스트21", items: items2, total: 0, timestamp: T("2025-06-06T02:00:00Z"), handledBy: "staff@example.com" });
   provisions.push({ _id: "pvOver", customerId: cid(22), customerName: "테스트22", items: [{ id: "p2", name: "쌀", category: "곡류", price: 5.5, quantity: 6 }], total: 33, timestamp: T("2025-06-07T02:00:00Z"), handledBy: "staff@example.com" });
-  provisions.push({ _id: "pvDiff", customerId: cid(23), customerName: "테스트23", items: items2, total: "10", timestamp: T("2025-06-08T02:00:00Z"), handledBy: "staff@example.com" });
+  provisions.push({ _id: "pvDiff", customerId: cid(23), customerName: "테스트23", items: [...items2, { id: "p1", name: "라면", category: "면", price: 2, quantity: 5000 }, { id: "p3", name: "휴지", category: "생활", price: 1000000, quantity: 1 }], total: "10", timestamp: T("2025-06-08T02:00:00Z"), handledBy: "staff@example.com" });
   // 시각이 아예 없음 → 들어가지 않고 보고됨
   provisions.push({ _id: "pvNoTime", customerId: cid(24), customerName: "테스트24", items: [], total: 0 });
   // 같은 날 같은 고객 방문이 두 번(ID만 다름), 날짜를 못 읽는 방문
@@ -159,12 +166,12 @@ export function fakeExport(): FakeExport {
   visits.push({ _id: "broken", customerId: cid(20) });
 
   const approvals: Doc[] = [
-    { _id: "a1", type: "customer_update", targetId: cid(1), changes: { note: { from: "", to: "메모" } }, payload: {}, requestedBy: "staff@example.com", requestedAt: T("2025-06-03T00:00:00Z"), approved: false },
+    { _id: "a1", type: "customer_update", targetId: cid(1), changes: { note: { from: "", to: "확인 필요 900101-1000000" } }, payload: {}, requestedBy: "staff@example.com", requestedAt: T("2025-06-03T00:00:00Z"), approved: false },
     { _id: "a2", type: "customer_add", payload: { name: "테스트99", birth: "1999.09.09" }, requestedBy: "staff@example.com", requestedAt: T("2025-06-04T00:00:00Z"), approved: true },
   ];
   const customerLogs: Doc[] = [
     { _id: "c1", type: "customer_add", actor: "boss@example.com", createdAt: T("2025-06-01T00:00:00Z"), targetId: cid(1) },
-    { _id: "c2", type: "customer_update", actor: "unknown" },
+    { _id: "c2", type: "customer_update", actor: "unknown", changes: { note: { from: "900101 - 1000000", to: "" } }, barcode: "8801234567890" },
   ];
   const adminActions: Doc[] = [
     { _id: "aa1", action: "setRole", actorEmail: "boss@example.com", actorUid: "uidBoss", createdAt: "2025-06-01T00:00:00.000Z", targetUid: "uidStaff" },
