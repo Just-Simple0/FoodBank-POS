@@ -79,7 +79,7 @@ tailscale serve 3999                # 창 2, 나온 https 주소를 다른 기�
 | `pos verify-legacy <내보낸 폴더>` | 옮긴 데이터를 내보낸 파일과 맞춰 보기 |
 | `pos legacy-fake <폴더>` | 연습용 가짜 내보내기 폴더 만들기 |
 
-서버 PC 설치·백업 되살리기·업데이트는 [`docs/install.md`](docs/install.md)에 있습니다. `.exe` 설치 파일은 11단계에서 붙습니다.
+서버 PC 설치·백업 되살리기·업데이트는 [`docs/install.md`](docs/install.md)에 있습니다. GitHub Releases의 `.exe` 설치 파일로 깔거나 Scoop으로 깔 수 있습니다.
 
 ## 데이터 원칙
 

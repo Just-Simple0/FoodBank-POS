@@ -11,7 +11,7 @@
     "typecheck": "tsc --noEmit",
     "pos": "tsx src/cli.ts",
     "test": "node --import tsx --test --test-concurrency=1 \"test/**/*.test.ts\"",
-    "test:unit": "node --import tsx --test \"test/unit.test.ts\" \"test/install.test.ts\"",
+    "test:unit": "node --import tsx --test \"test/unit.test.ts\" \"test/install.test.ts\" \"test/install-exe.test.ts\"",
     "demo": "tsx scripts/demo.ts"
   },
   "engines": {

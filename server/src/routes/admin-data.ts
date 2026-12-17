@@ -35,7 +35,7 @@ export const AUDIT_GROUPS: Record<string, readonly string[]> = {
   customers: ["customer_create", "customer_update", "customer_delete", "customer_import", "customer_export"],
   products: ["product_created", "product_updated", "product_deleted", "product_import", "category_policies_updated"],
   provisions: ["provision_created", "provision_exchanged", "provision_update", "provision_delete", "lifelove_cancel"],
-  data: ["records_purged", "customers_purged", "backup_exported"],
+  data: ["records_purged", "customers_purged", "backup_exported", "update_started"],
 };
 
 const AUDIT_PAGE = 50;

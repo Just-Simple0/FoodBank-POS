@@ -1,7 +1,7 @@
 import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import type { AdminUser, Approval, AuditLog } from "../../api/admin";
+import type { AdminUser, Approval, AuditLog, UpdateInfo } from "../../api/admin";
 import type { ProvisionRow } from "../../api/stats";
 import { me } from "../../test/fixtures";
 import { renderApp } from "../../test/render";
@@ -412,6 +412,67 @@ describe("알림", () => {
     await waitFor(() => expect(calls.some((c) => c.url.pathname === "/api/admin/notifications/21/resolve")).toBe(true));
     await u.click(screen.getByRole("button", { name: "사용자 관리로" }));
     await waitFor(() => expect(router.state.location.search).toBe(""));
+  });
+});
+
+describe("프로그램 버전", () => {
+  const info = (over: Partial<UpdateInfo> = {}): UpdateInfo => ({
+    current: "0.1.0",
+    latest: "0.2.0",
+    newer: true,
+    checkedAt: "2026-12-16T01:00:00.000Z",
+    checkError: null,
+    mode: "screen",
+    run: null,
+    running: false,
+    ...over,
+  });
+
+  it("새 버전이 있으면 한 번 더 물은 뒤 업데이트를 시작한다", async () => {
+    const u = userEvent.setup();
+    const calls = base({
+      "GET /api/admin/update": () => ({ body: info() }),
+      "POST /api/admin/update": () => ({
+        status: 202,
+        body: info({ running: true, run: { state: "queued", from: "0.1.0", to: "0.2.0", startedAt: "2026-12-16T02:00:00.000Z" } }),
+      }),
+    });
+    renderApp("/admin?tab=notifications");
+    expect(await screen.findByText("새 버전 있음")).toBeInTheDocument();
+    await u.click(screen.getByRole("button", { name: "0.2.0으로 업데이트" }));
+    const dialog = await screen.findByRole("alertdialog");
+    expect(calls.some((c) => c.init?.method === "POST" && c.url.pathname === "/api/admin/update")).toBe(false);
+    await u.click(within(dialog).getByRole("button", { name: "업데이트 시작" }));
+    expect(await screen.findByText(/0\.2\.0으로 업데이트하는 중이에요/)).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "0.2.0으로 업데이트" })).toBeDisabled();
+  });
+
+  it("Scoop으로 설치한 서버는 pos update를 안내하고 버튼을 두지 않는다", async () => {
+    base({ "GET /api/admin/update": () => ({ body: info({ mode: "terminal" }) }) });
+    renderApp("/admin?tab=notifications");
+    expect(await screen.findByText(/Scoop으로 설치해서/)).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "0.2.0으로 업데이트" })).not.toBeInTheDocument();
+  });
+
+  it("지금 확인을 누르면 서버에 다시 묻고, 실패한 업데이트 결과를 보여 준다", async () => {
+    const u = userEvent.setup();
+    const failed = { state: "done" as const, from: "0.1.0", to: "0.2.0", startedAt: "2026-12-16T01:00:00.000Z", ok: false, message: "새 버전이 켜지지 않아 되돌렸어요." };
+    const calls = base({
+      "GET /api/admin/update": () => ({ body: info({ latest: "0.1.0", newer: false, run: failed }) }),
+      "POST /api/admin/update/check": () => ({ body: info({ latest: "0.1.0", newer: false, run: failed }) }),
+    });
+    renderApp("/admin?tab=notifications");
+    expect(await screen.findByRole("alert")).toHaveTextContent("업데이트를 하지 못했어요: 새 버전이 켜지지 않아 되돌렸어요.");
+    expect(screen.getByText("최신이에요")).toBeInTheDocument();
+    await u.click(screen.getByRole("button", { name: "지금 확인" }));
+    await waitFor(() => expect(calls.some((c) => c.url.pathname === "/api/admin/update/check")).toBe(true));
+  });
+
+  it("업데이트를 모르는 서버(404)면 숨긴다", async () => {
+    base();
+    renderApp("/admin?tab=notifications");
+    expect(await screen.findByText("확인할 알림이 없어요.")).toBeInTheDocument();
+    expect(screen.queryByText("프로그램 버전")).not.toBeInTheDocument();
   });
 });
 

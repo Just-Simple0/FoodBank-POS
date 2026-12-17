@@ -6,15 +6,16 @@ import {
   dataLayout,
   exe,
   generateSecret,
-  globalPaths,
   isElevated,
-  lockGlobalScoop,
-  missingGlobalApps,
-  missingGlobalMessage,
+  lockInstall,
+  missingApps,
+  missingMessage,
   powershell,
   PROTECT_DIR,
   renderEnvFile,
   scoop,
+  scoopInstall,
+  type InstallPaths,
   type Layout,
   type Runner,
 } from "./system.js";
@@ -22,7 +23,7 @@ import {
 /**
  * `pos setup`(설계 6장): 서버 PC에 처음 한 번.
  *
- * 0. Scoop 전체 설치 폴더를 관리자만 고칠 수 있게 막는다(서비스가 SYSTEM으로 그 프로그램을 돌린다).
+ * 0. 설치 폴더(Scoop 전체 설치 또는 .exe 설치 폴더)를 관리자만 고칠 수 있게 막는다(서비스가 SYSTEM으로 그 프로그램을 돌린다).
  * 1. %ProgramData%\FoodBankPOS를 만들고 관리자·SYSTEM·설치한 사람만 쓰게 막는다(설치한 사람은 끝나면 뺀다).
  * 2. 그 안 pgdata에 PostgreSQL 데이터 폴더를 새로 만든다(127.0.0.1만, 암호 접속). Scoop 폴더 밖이라 다시 깔아도 남는다.
  * 3. 앱 전용 계정 pos와 DB foodbank_pos를 만들고, 설정 파일 pos.env를 쓴다.
@@ -56,6 +57,8 @@ export interface SetupDeps {
   /** 마이그레이션과 첫 관리직 계정. */
   prepareApp: (appUrl: string, manager: { login: string; name: string }) => Promise<void>;
   now: () => Date;
+  /** 프로그램 위치. 없으면 Scoop 전체 설치. */
+  install?: InstallPaths;
 }
 
 export interface ProvisionSpec {
@@ -134,13 +137,13 @@ export async function runSetup(o: SetupOptions, d: SetupDeps): Promise<number> {
     return 1;
   }
 
-  // 서비스(SYSTEM)가 쓸 프로그램은 Scoop 전체 설치에서만.
-  const missing = missingGlobalApps(d.env, ["postgresql", "nodejs-lts", "pos"]);
+  // 서비스(SYSTEM)가 쓸 프로그램은 관리자만 고칠 수 있는 설치 폴더에서만.
+  const g = d.install ?? scoopInstall(d.env);
+  const missing = missingApps(g, ["postgresql", "nodejs-lts", "pos"]);
   if (missing.length) {
-    err(missingGlobalMessage(d.env, missing));
+    err(missingMessage(g, missing));
     return 1;
   }
-  const g = globalPaths(d.env);
   const bin = g.pgBin;
 
   // 첫 관리직 계정
@@ -151,7 +154,8 @@ export async function runSetup(o: SetupOptions, d: SetupDeps): Promise<number> {
     return 2;
   }
   let name = o.name?.trim() ?? "";
-  if (!o.name && d.ask) name = (await d.ask("그 사람의 이름(비워도 돼요): ")).trim();
+  // --name ""(이름 없이)을 준 경우에는 묻지 않는다(설치 파일이 그렇게 넘긴다).
+  if (o.name === undefined && d.ask) name = (await d.ask("그 사람의 이름(비워도 돼요): ")).trim();
 
   // 백업 폴더
   let backupDir = o.backupDir?.trim() ?? "";
@@ -188,7 +192,7 @@ export async function runSetup(o: SetupOptions, d: SetupDeps): Promise<number> {
   }
 
   // 1. 폴더와 권한
-  if (!(await lockGlobalScoop(run, d.env))) {
+  if (!(await lockInstall(run, g))) {
     err(`${g.root} 폴더를 관리자만 고칠 수 있게 막지 못했어요. 다시 실행해 보고, 계속 안 되면 폴더 속성 → 보안을 확인하세요.`);
     return 1;
   }
@@ -281,8 +285,11 @@ export async function runSetup(o: SetupOptions, d: SetupDeps): Promise<number> {
   const relocked = relock.code === 0;
 
   // 큰 버전이 바뀌면 데이터 폴더를 그대로 못 쓰므로 PostgreSQL은 scoop update에서 빼 둔다.
-  const held = await scoop(run, ["hold", "postgresql", "--global"]);
-  if (held.code !== 0) err("주의: scoop hold postgresql --global에 실패했어요. scoop update로 PostgreSQL 큰 버전이 바뀌지 않게 직접 해 두세요.");
+  // (.exe 설치는 설치 파일이 PostgreSQL 16을 고정해 넣는다.)
+  if (g.kind === "scoop") {
+    const held = await scoop(run, ["hold", "postgresql", "--global"]);
+    if (held.code !== 0) err("주의: scoop hold postgresql --global에 실패했어요. scoop update로 PostgreSQL 큰 버전이 바뀌지 않게 직접 해 두세요.");
+  }
 
   log("");
   log("설치 준비가 끝났어요.");

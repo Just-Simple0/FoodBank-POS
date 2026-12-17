@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import type { Approval, AuditLog, Notification } from "../../api/admin";
 import type { ProvisionRow } from "../../api/stats";
 import { defaultBackupRange, lastYearRange, provisionBackupSheet, visitBackupSheet } from "./backupSheets";
-import { approvalChanges, approvalSummary, approvalTarget, approvalTypeLabel, auditDetail, auditTypeLabel, formatBytes, notificationLabel, notificationText } from "./labels";
+import { approvalChanges, approvalSummary, approvalTarget, approvalTypeLabel, auditDetail, auditTypeLabel, formatBytes, notificationLabel, notificationText, updateRunText } from "./labels";
 
 // 모두 지어낸 가짜 데이터.
 
@@ -160,6 +160,27 @@ describe("알림 내용", () => {
     expect(again).toContain("확인하지 않은 실패가 3번이에요.");
     // 모르는 이유나 프로토타입 이름이어도 안내가 비지 않는다.
     expect(notificationText(n("backup_failed", { reason: "toString" }), name).text).toBe("자동 백업에 실패했어요. 서버 PC에서 pos backup으로 다시 해 보세요.");
+  });
+
+  it("새 버전과 업데이트 실패는 할 일을 함께", () => {
+    expect(notificationLabel("update_available")).toBe("새 버전");
+    expect(notificationText(n("update_available", { version: "0.2.0", current: "0.1.0" }), name)).toEqual({
+      text: "새 버전 0.2.0이 나왔어요(지금 0.1.0). 이 화면 위의 프로그램 버전에서 업데이트할 수 있어요.",
+      tab: null,
+    });
+    expect(notificationText(n("update_failed", { from: "0.1.0", to: "0.2.0", at: "2026-12-16T17:00:00.000Z" }), name).text).toBe(
+      "2026. 12. 17. 02:00 0.1.0 → 0.2.0 업데이트가 끝나지 않았어요. 서버 PC의 FoodBankPOS\\logs 폴더에서 업데이트 기록을 확인하세요.",
+    );
+  });
+
+  it("마지막 업데이트 결과", () => {
+    const run = { state: "done" as const, from: "0.1.0", to: "0.2.0", startedAt: "2026-12-16T16:55:00.000Z", finishedAt: "2026-12-16T17:00:00.000Z" };
+    expect(updateRunText({ ...run, ok: true }, "0.2.0")).toBe("2026. 12. 17. 02:00 0.1.0 → 0.2.0 업데이트를 마쳤어요.");
+    expect(updateRunText({ ...run, ok: true, to: "0.1.0" }, "0.1.0")).toBe("2026. 12. 17. 02:00 확인해 보니 업데이트할 새 버전이 없었어요.");
+    expect(updateRunText({ ...run, ok: false, message: "새 버전이 켜지지 않아 되돌렸어요." }, "0.1.0")).toBe(
+      "2026. 12. 17. 02:00 0.1.0 → 0.2.0 업데이트를 하지 못했어요: 새 버전이 켜지지 않아 되돌렸어요. 지금 버전은 0.1.0이에요.",
+    );
+    expect(updateRunText({ ...run, ok: false, finishedAt: undefined }, "0.1.0")).toBe("0.1.0 → 0.2.0 업데이트를 하지 못했어요. 지금 버전은 0.1.0이에요.");
   });
 
   it("3년 지난 백업 파일은 개수만", () => {

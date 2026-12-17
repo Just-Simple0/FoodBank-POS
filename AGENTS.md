@@ -27,7 +27,7 @@
 ## Windows 우선
 - 서버 PC와 직원 PC는 모두 Windows다. 스크립트는 Node나 PowerShell로 쓰고, bash 전용 스크립트를 만들지 않는다.
 - 경로는 `path` 모듈로 다루고, 파일 위치는 환경 변수나 설정으로 받는다.
-- 설치는 두 단계로 간다. 지금은 Scoop(`scoop install`, `scoop update`), 앱이 완성된 뒤에는 GitHub Releases의 `.exe` 설치 파일도 둔다. 업데이트는 `pos update`(DB 백업 → 새 버전 → 마이그레이션 → 재시작), 완성 뒤에는 관리직 화면의 업데이트 안내도(`docs/design.md` 6장).
+- 설치는 두 가지다: Scoop(`scoop install`, `scoop update`)과 GitHub Releases의 `.exe` 설치 파일(Inno Setup, `packaging/windows`). 업데이트는 `pos update`(DB 백업 → 새 버전 → 마이그레이션 → 재시작), .exe 설치는 관리직 화면의 업데이트 안내에서도 시작한다. 자동 업데이트는 없다(`docs/design.md` 6장).
 
 ## 서버 개발
 - `server/`: Node + TypeScript + Express + PostgreSQL(`pg`). 입력 검증은 Zod.

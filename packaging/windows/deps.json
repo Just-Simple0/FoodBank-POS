@@ -1,0 +1,33 @@
+{
+  "$comment": ".exe 설치 파일에 함께 넣는 프로그램. 바꿀 때는 sha256도 함께 바꾼다(비어 있으면 빌드가 받은 파일의 값을 찍어 주고, 릴리스 빌드는 멈춘다).",
+  "node": {
+    "version": "22.24.0",
+    "url": "https://nodejs.org/dist/v22.24.0/node-v22.24.0-win-x64.zip",
+    "sha256": "4263b6f719b291ceec663d4416100e745429f3981e76eb97d362409e635e3366",
+    "license": "MIT",
+    "home": "https://nodejs.org/"
+  },
+  "postgresql": {
+    "version": "16.16",
+    "url": "https://get.enterprisedb.com/postgresql/postgresql-16.16-1-windows-x64-binaries.zip",
+    "sha256": "5c0d06f3d26a929ecb36dd931409f1e51a4181355794a259b90aae8bffc57a9f",
+    "license": "PostgreSQL License",
+    "home": "https://www.postgresql.org/"
+  },
+  "winsw": {
+    "version": "2.12.0",
+    "url": "https://github.com/winsw/winsw/releases/download/v2.12.0/WinSW-x64.exe",
+    "sha256": "05b82d46ad331cc16bdc00de5c6332c1ef818df8ceefcd49c726553209b3a0da",
+    "license": "MIT",
+    "home": "https://github.com/winsw/winsw"
+  },
+  "vcredist": {
+    "$comment": "PostgreSQL 실행 파일에 필요한 Visual C++ 런타임. Microsoft가 같은 주소의 파일을 새 버전으로 바꾸므로 sha256 대신 Microsoft 서명(Authenticode)을 확인한다: 상태 Valid, 인증서 구조에서 읽은 조직(O, OID 2.5.4.10)이 하나뿐이고 signer와 같음, 인증서 사슬의 맨 위가 roots(Microsoft Root Certificate Authority 2011·2010의 지문) 중 하나.",
+    "version": "14",
+    "url": "https://aka.ms/vs/17/release/vc_redist.x64.exe",
+    "signer": "Microsoft Corporation",
+    "roots": ["8F43288AD272F3103B6FB1428485EA3014C0BCFE", "3B1EFD3A66EA28B16697394703A72CA340A05BD5"],
+    "license": "Microsoft Visual C++ Redistributable 사용 조건",
+    "home": "https://learn.microsoft.com/cpp/windows/latest-supported-vc-redist"
+  }
+}

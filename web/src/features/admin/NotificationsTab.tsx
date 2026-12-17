@@ -7,11 +7,13 @@ import { toastError } from "../../components/toast";
 import { formatDateTime } from "../../lib/format";
 import { notificationLabel, notificationText, type AdminTab } from "./labels";
 import { selectClass } from "./ui";
+import { UpdatePanel } from "./UpdatePanel";
 
 const TAB_LABEL: Record<AdminTab, string> = { users: "사용자 관리로", approvals: "승인 요청으로", notifications: "", data: "데이터 관리로" };
 
 /**
- * 서버가 남기는 알림(새 계정, 승인 요청, 3년 지난 기록, 오래 안 쓴 기기 등). 확인하면 목록과 메뉴 배지에서 빠진다.
+ * 서버가 남기는 알림(새 계정, 승인 요청, 3년 지난 기록, 오래 안 쓴 기기, 새 버전 등). 확인하면 목록과 메뉴 배지에서 빠진다.
+ * 위에는 프로그램 버전과 업데이트(11단계)를 둔다.
  * 계정 승인이나 요청 처리처럼 일을 마치면 저절로 확인된다.
  */
 export function NotificationsTab({ onGo }: { onGo: (tab: AdminTab) => void }) {
@@ -42,6 +44,9 @@ export function NotificationsTab({ onGo }: { onGo: (tab: AdminTab) => void }) {
   const rows = list.data ?? [];
   return (
     <>
+      <div className="mb-6">
+        <UpdatePanel />
+      </div>
       <div className="mb-4 flex items-center gap-3">
         <label htmlFor="notification-open" className="text-sm font-semibold">
           보기

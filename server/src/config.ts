@@ -22,6 +22,8 @@ export interface Config {
   pgDumpBin: string;
   /** 매일 밤 자동 백업. BACKUP_DIR을 비우면 꺼진다. */
   backup: BackupConfig | null;
+  /** 하루 한 번 새 버전 확인(관리직 화면 안내). UPDATE_CHECK=off면 끈다(화면의 "지금 확인"은 그대로). */
+  updateCheck: boolean;
 }
 
 export interface BackupConfig {
@@ -83,8 +85,12 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     throw new ConfigError("MAX_DEVICES_PER_USER가 올바르지 않아요.");
   }
 
+  const updateRaw = (env.UPDATE_CHECK ?? "on").trim().toLowerCase();
+  if (updateRaw !== "on" && updateRaw !== "off") throw new ConfigError("UPDATE_CHECK는 on 또는 off만 쓸 수 있어요.");
+
   return {
     backup: loadBackupConfig(env),
+    updateCheck: updateRaw === "on",
     databaseUrl,
     host,
     port,

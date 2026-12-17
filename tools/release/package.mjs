@@ -4,9 +4,11 @@
 //   node tools/release/package.mjs      ← release/foodbank-pos-<버전>.zip 과 .sha256
 //   node tools/release/package.mjs --check
 //                                       ← 만든 zip을 임시 폴더에 풀어 `pos version`이 도는지까지 확인
+//   node tools/release/package.mjs --stage-dir <폴더>
+//                                       ← 만든 zip을 그 폴더에 풀어 둠(.exe 설치 파일 만들 때)
 //
 // zip 안:
-//   pos.cmd                             Scoop의 nodejs-lts(없으면 PATH의 node)로 server\dist\cli.js 실행
+//   pos.cmd                             .exe 설치의 node, Scoop의 nodejs-lts, PATH의 node 순으로 server\dist\cli.js 실행
 //   server/package.json, server/dist/, server/migrations/
 //   server/node_modules/                서버가 실행 중에 쓰는 패키지만(npm ls --omit=dev 기준, 이 PC에 깔린 그대로)
 //   web/dist/                           화면
@@ -169,6 +171,10 @@ function extractZip(file, dest) {
 const check = process.argv.includes("--check");
 const outIdx = process.argv.indexOf("--out");
 const outDir = path.resolve(outIdx > 0 ? process.argv[outIdx + 1] : path.join(root, "release"));
+// --stage-dir <폴더>: 만든 zip을 그 폴더(비어 있거나 없어야 함)에 풀어 둔다. .exe 설치 파일이 이 폴더를 app\로 넣는다.
+const stageIdx = process.argv.indexOf("--stage-dir");
+const stageDir = stageIdx > 0 ? process.argv[stageIdx + 1] : null;
+if (stageIdx > 0 && !stageDir) fail("--stage-dir 다음에 폴더를 쓰세요.");
 
 const serverPkg = JSON.parse(fs.readFileSync(path.join(root, "server", "package.json"), "utf8"));
 const version = serverPkg.version;
@@ -178,14 +184,31 @@ for (const need of ["server/dist/cli.js", "web/dist/index.html"]) {
   if (!fs.existsSync(path.join(root, need))) fail(`${need}가 없어요. 먼저 npm run build를 하세요.`);
 }
 
-// Scoop의 nodejs-lts(apps\nodejs-lts\current)를 먼저 쓰고, 없으면 PATH의 node.
+// Node 찾는 순서: .exe 설치의 node\node.exe(<설치 폴더>\app\pos.cmd에서 ..\node) → Scoop의 nodejs-lts → PATH의 node.
+// .exe 설치에서 pos update는 node.exe 사본(<설치 폴더>\updates\run-<난수>\node-runner.exe)으로 돌린다. 설치 파일이 node\node.exe를 바꿀 수 있게.
+// 사본은 관리자만 고칠 수 있는 설치 폴더 안에 둔다. 실행마다 새 폴더(mkdir은 이미 있으면 실패)에 복사해, 동시에 친 pos update가
+// 서로의 사본을 덮어쓰지 않는다. 같은 초에 뜬 cmd는 %RANDOM%이 같은 순서로 나오므로, 이름이 겹치면 다음 난수로 다시 한다.
+// 다섯 번 안에 만들지 못하면(관리자 권한이 없는 등) 그냥 돌리고, 업데이트는 cli가 거절한다.
+// 지난 사본 폴더는 cli가 업데이트할 때 치운다(돌고 있는 것은 Windows가 지우지 못하게 막는다).
+// 업데이트가 이 파일(pos.cmd)을 바꿔도 cmd가 남은 줄을 다시 읽지 않도록, 실행과 끝내기를 한 줄에 둔다.
 const POS_CMD = [
   "@echo off",
   "setlocal",
-  'set "POS_NODE=%~dp0..\\..\\nodejs-lts\\current\\node.exe"',
+  'set "POS_NODE=%~dp0..\\node\\node.exe"',
+  'if not exist "%POS_NODE%" set "POS_NODE=%~dp0..\\..\\nodejs-lts\\current\\node.exe"',
   'if not exist "%POS_NODE%" set "POS_NODE=node"',
-  '"%POS_NODE%" "%~dp0server\\dist\\cli.js" %*',
-  "exit /b %ERRORLEVEL%",
+  'if /i "%~1"=="update" if exist "%~dp0..\\install-layout.json" call :runner',
+  '"%POS_NODE%" "%~dp0server\\dist\\cli.js" %* & exit /b',
+  ":runner",
+  'if not exist "%~dp0..\\updates" mkdir "%~dp0..\\updates" >nul 2>&1',
+  "set /a POS_TRY=0",
+  ":runner_try",
+  "set /a POS_TRY+=1",
+  'if %POS_TRY% gtr 5 exit /b 0',
+  'set "POS_RUN=%~dp0..\\updates\\run-%RANDOM%%RANDOM%%RANDOM%"',
+  'mkdir "%POS_RUN%" >nul 2>&1 || goto runner_try',
+  'copy /b "%POS_NODE%" "%POS_RUN%\\node-runner.exe" >nul 2>&1 && set "POS_NODE=%POS_RUN%\\node-runner.exe"',
+  "exit /b 0",
   "",
 ].join("\r\n");
 add("pos.cmd", Buffer.from(POS_CMD, "utf8"));
@@ -212,6 +235,14 @@ const sha256 = createHash("sha256").update(fs.readFileSync(zipFile)).digest("hex
 fs.writeFileSync(`${zipFile}.sha256`, `${sha256}  ${path.basename(zipFile)}\n`);
 console.log(`${path.relative(root, zipFile)}  ${list.length}개 파일, ${fs.statSync(zipFile).size} bytes`);
 console.log(`sha256 ${sha256}`);
+
+if (stageDir) {
+  const dest = path.resolve(stageDir);
+  if (fs.existsSync(dest) && fs.readdirSync(dest).length) fail(`--stage-dir 폴더가 비어 있지 않아요: ${dest}`);
+  fs.mkdirSync(dest, { recursive: true });
+  const n = extractZip(zipFile, dest);
+  console.log(`풀어 둠: ${dest} (${n}개 파일)`);
+}
 
 if (check) {
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "pos-release-"));

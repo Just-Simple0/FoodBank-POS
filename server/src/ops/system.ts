@@ -64,6 +64,8 @@ export interface Layout {
   logs: string;
   backups: string;
   service: string;
+  /** 업데이트 설치 파일·업데이트 상태(status.json)·업데이트하는 동안 쓰는 Node 사본. */
+  updates: string;
 }
 
 /**
@@ -81,6 +83,7 @@ export function dataLayout(env: NodeJS.ProcessEnv = process.env): Layout {
     logs: join(dir, "logs"),
     backups: join(dir, "backups"),
     service: join(dir, "service"),
+    updates: join(dir, "updates"),
   };
 }
 
@@ -247,31 +250,103 @@ export function globalPaths(env: NodeJS.ProcessEnv) {
   };
 }
 
-type GlobalAppName = "postgresql" | "nodejs-lts" | "pos";
+// ── 설치 방식 ─────────────────────────────────────────
+// 1트랙(Scoop 전체 설치)과 2트랙(.exe 설치 파일, %ProgramFiles%\FoodBankPOS)은 프로그램 위치만 다르다.
+// 설정·데이터(%ProgramData%\FoodBankPOS)는 같다. 어느 쪽인지는 지금 도는 cli.js의 위치로 정한다.
 
-/** 전체 설치에 없는 앱 이름들(각 앱의 대표 파일로 확인). */
-export function missingGlobalApps(env: NodeJS.ProcessEnv, apps: GlobalAppName[]): GlobalAppName[] {
+/** .exe 설치 폴더 맨 위에 설치 파일이 두는 표시. {"kind":"exe"} */
+export const LAYOUT_MARKER = "install-layout.json";
+
+export type InstallKind = "scoop" | "exe";
+
+export interface InstallPaths {
+  kind: InstallKind;
+  /** 관리자만 고칠 수 있게 막는 폴더(Scoop 전체 설치 폴더 또는 .exe 설치 폴더). */
+  root: string;
+  pgBin: string;
+  node: string;
+  cli: string;
+  winswDir: string;
+  /** 앱 폴더(server\package.json이 있는 곳). 버전을 여기서 읽는다. */
+  appDir: string;
+  /**
+   * .exe 설치: 받은 업데이트 설치 파일과 업데이트하는 동안 쓰는 Node 사본을 두는 곳(<설치 폴더>\updates).
+   * 관리자 권한으로 실행할 파일이라 관리자만 고칠 수 있는 설치 폴더 안에 둔다. Scoop 설치는 쓰지 않는다.
+   */
+  updates: string;
+}
+
+export function scoopInstall(env: NodeJS.ProcessEnv): InstallPaths {
   const g = globalPaths(env);
-  const file: Record<GlobalAppName, string> = {
-    postgresql: path.join(g.pgBin, "pg_ctl.exe"),
-    "nodejs-lts": g.node,
-    pos: g.cli,
+  return { kind: "scoop", ...g, appDir: globalApp(env, "pos"), updates: path.join(g.root, "pos-updates") };
+}
+
+/** .exe 설치 폴더의 경로들. <root>\app\server\dist\cli.js, <root>\node, <root>\pgsql, <root>\winsw */
+export function exeInstall(root: string): InstallPaths {
+  const join = /^[A-Za-z]:[\\/]|^\\\\/.test(root) ? path.win32.join : path.join;
+  return {
+    kind: "exe",
+    root,
+    pgBin: join(root, "pgsql", "bin"),
+    node: join(root, "node", "node.exe"),
+    cli: join(root, "app", "server", "dist", "cli.js"),
+    winswDir: join(root, "winsw"),
+    appDir: join(root, "app"),
+    updates: join(root, "updates"),
+  };
+}
+
+/**
+ * 지금 도는 cli.js가 .exe 설치 폴더 안(<root>\app\server\dist\cli.js, <root>에 표시 파일)이면 .exe 설치, 아니면 Scoop 전체 설치.
+ * 표시 파일이 없거나 읽을 수 없으면 Scoop으로 본다(9단계와 같게).
+ */
+export function installPaths(env: NodeJS.ProcessEnv, cliFile: string): InstallPaths {
+  const root = path.resolve(path.dirname(cliFile), "..", "..", "..");
+  try {
+    const marker = JSON.parse(fs.readFileSync(path.join(root, LAYOUT_MARKER), "utf8")) as { kind?: unknown };
+    if (marker.kind === "exe" && path.resolve(cliFile) === path.resolve(root, "app", "server", "dist", "cli.js")) return exeInstall(root);
+  } catch {
+    // 표시 파일이 없으면 Scoop
+  }
+  return scoopInstall(env);
+}
+
+export type AppName = "postgresql" | "nodejs-lts" | "pos";
+
+/** 설치에 없는 프로그램 이름들(각 프로그램의 대표 파일로 확인). */
+export function missingApps(p: InstallPaths, apps: AppName[]): AppName[] {
+  const file: Record<AppName, string> = {
+    postgresql: path.join(p.pgBin, "pg_ctl.exe"),
+    "nodejs-lts": p.node,
+    pos: p.cli,
   };
   return apps.filter((a) => !fs.existsSync(file[a]));
 }
 
-export function missingGlobalMessage(env: NodeJS.ProcessEnv, missing: string[]): string {
+export function missingMessage(p: InstallPaths, missing: string[]): string {
+  if (p.kind === "exe") {
+    return `설치 폴더(${p.root})에서 ${missing.join(", ")}를 찾지 못했어요. FoodBank POS 설치 파일을 다시 받아 실행하세요.`;
+  }
   return (
-    `Scoop 전체 설치(${globalScoopRoot(env)})에서 ${missing.join(", ")}를 찾지 못했어요. ` +
+    `Scoop 전체 설치(${p.root})에서 ${missing.join(", ")}를 찾지 못했어요. ` +
     "서비스가 SYSTEM으로 돌아서, 관리자만 고칠 수 있는 전체 설치의 프로그램만 써요. " +
     "관리자 권한 PowerShell에서 scoop install -g foodbank-pos/pos 로 까세요."
   );
 }
 
+/** 전체 설치에 없는 앱 이름들(9단계 이름. Scoop 전체 설치만 본다). */
+export function missingGlobalApps(env: NodeJS.ProcessEnv, apps: AppName[]): AppName[] {
+  return missingApps(scoopInstall(env), apps);
+}
+
+export function missingGlobalMessage(env: NodeJS.ProcessEnv, missing: string[]): string {
+  return missingMessage(scoopInstall(env), missing);
+}
+
 /**
- * Scoop 전체 설치 폴더를 SYSTEM·Administrators만 고치고 Users는 읽고 실행만 하게 막는다.
+ * 설치 폴더(Scoop 전체 설치 폴더 또는 .exe 설치 폴더)를 SYSTEM·Administrators만 고치고 Users는 읽고 실행만 하게 막는다.
  * %ProgramData% 아래는 기본으로 보통 사용자도 새 파일을 만들 수 있어(DLL을 끼워 넣는 등) 그대로 두면 안 된다.
- * 안의 모든 파일·폴더는 주인을 Administrators로 바꾸고 이 권한을 물려받게 되돌린다. 이후 scoop이 새로 까는 버전도 물려받는다.
+ * 안의 모든 파일·폴더는 주인을 Administrators로 바꾸고 이 권한을 물려받게 되돌린다. 이후 새로 까는 버전도 물려받는다.
  */
 export const LOCK_SCOOP = `
 $ErrorActionPreference = 'Stop'
@@ -297,10 +372,15 @@ foreach ($r in @($check.GetAccessRules($true, $true, [System.Security.Principal.
 }
 `;
 
+/** 설치 폴더를 막는다. 실패하면 false. */
+export async function lockInstall(run: Runner, p: InstallPaths): Promise<boolean> {
+  const r = await powershell(run, LOCK_SCOOP, { POS_TARGET: p.root });
+  return r.code === 0;
+}
+
 /** Scoop 전체 설치 폴더를 막는다. 실패하면 false. */
 export async function lockGlobalScoop(run: Runner, env: NodeJS.ProcessEnv): Promise<boolean> {
-  const r = await powershell(run, LOCK_SCOOP, { POS_TARGET: globalScoopRoot(env) });
-  return r.code === 0;
+  return lockInstall(run, scoopInstall(env));
 }
 
 export function exe(platform: NodeJS.Platform, name: string) {
