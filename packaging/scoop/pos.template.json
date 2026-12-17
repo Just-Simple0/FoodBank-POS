@@ -4,6 +4,7 @@
     "homepage": "https://github.com/Just-Simple0/FoodBank-POS",
     "license": "Unknown",
     "notes": [
+        "서비스는 전체 설치(scoop install -g foodbank-pos/pos)에서만 씁니다.",
         "처음 설치라면 관리자 권한 PowerShell에서 차례로 실행하세요:",
         "  pos setup",
         "  pos service install",

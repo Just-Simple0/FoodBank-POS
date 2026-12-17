@@ -264,6 +264,7 @@ const BACKUP_FAIL_TEXT: Record<string, string> = {
   dump_failed: "DB를 내보내지 못했어요. 서버 PC에서 pos backup으로 다시 해 보고 메시지를 확인하세요.",
   write_failed: "파일을 쓰지 못했어요. 백업 디스크의 남은 공간을 확인하세요.",
   verify_failed: "다 쓴 파일을 다시 읽어 확인하지 못했어요. 백업 디스크를 점검하세요.",
+  timed_out: "백업이 정해진 시간 안에 끝나지 않아 그만뒀어요. 서버 PC에서 pos backup으로 다시 해 보세요.",
 };
 const backupFailText = (reason: string) => ownLabel(BACKUP_FAIL_TEXT, reason) ?? "서버 PC에서 pos backup으로 다시 해 보세요.";
 

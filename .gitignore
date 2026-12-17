@@ -37,6 +37,6 @@ Thumbs.db
 *.log
 
 # 릴리스 묶음·백업 파일
-release/
+/release/
 *.posbak
 *.posbak.part

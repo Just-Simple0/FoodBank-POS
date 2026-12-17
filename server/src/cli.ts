@@ -16,7 +16,7 @@ import { createManager } from "./manager.js";
 import { migrate, pendingMigrations } from "./migrate.js";
 import { serviceInstall, serviceStatus, serviceUninstall, type ServiceDeps } from "./ops/service.js";
 import { provisionDatabase, runSetup } from "./ops/setup.js";
-import { dataLayout, portInUse, spawnRunner, stablePath, waitForHealth } from "./ops/system.js";
+import { dataLayout, portInUse, spawnRunner, waitForHealth } from "./ops/system.js";
 import { DEFAULT_RELEASES_URL, fetchLatestVersion, runUpdate } from "./ops/update.js";
 import { createPrivateDir, PrivateFileError, publishNoOverwrite, sealPrivateFile } from "./private-file.js";
 import { runRetentionChecks } from "./retention.js";
@@ -146,8 +146,6 @@ function serviceDeps(): ServiceDeps {
     err: errLog,
     platform: process.platform,
     env: process.env,
-    nodePath: process.execPath,
-    cliPath: fileURLToPath(import.meta.url),
     waitForHealth: (port, ms) => waitForHealth(port, ms),
     lastBackup: async () => {
       const file = dataLayout().envFile;
@@ -363,7 +361,7 @@ async function main(argv: string[]): Promise<number> {
           ask: lineAsker(),
           backup: target ? () => runBackup(pool, dump, target, "update", new Date()) : null,
           port: config.port,
-          nodePath: stablePath(process.execPath),
+          env: process.env,
           envFile: path.resolve(envFile),
           restoreArgs: restoreArgs(config.databaseUrl),
           waitForHealth: (port) => waitForHealth(port, 90_000),

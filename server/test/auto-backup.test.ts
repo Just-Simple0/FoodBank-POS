@@ -156,6 +156,22 @@ describe("백업 한 번", () => {
     assert.equal(fs.readFileSync(part, "utf8"), "left over");
   });
 
+  it("pg_dump가 멈추면 시간 제한에서 끊고, 쓰다 만 파일을 지우고, 실패로 알리고, 잠금을 푼다", async () => {
+    const never = new Promise<void>(() => undefined);
+    const r = await runBackup(pool, fakeDump([Buffer.from("x")], "ok", { hold: never }), { dir, password: PASSWORD }, "nightly", at("2026-12-16T17:00:00Z"), {
+      notifyOnFail: true,
+      limitMs: 200,
+    });
+    assert.equal(r.ok ? null : r.reason, "timed_out");
+    assert.deepEqual(fs.readdirSync(dir), []);
+    const { rows } = await pool.query("SELECT ok, reason FROM backup_runs ORDER BY id DESC LIMIT 1");
+    assert.deepEqual(rows[0], { ok: false, reason: "timed_out" });
+    const n = await pool.query("SELECT detail->>'reason' AS reason FROM notifications WHERE kind = 'backup_failed' AND resolved_at IS NULL");
+    assert.equal(n.rows[0]?.reason, "timed_out");
+    const next = await runBackup(pool, fakeDump([Buffer.from("y")]), { dir, password: PASSWORD }, "manual", at("2026-12-16T17:05:00Z"));
+    assert.equal(next.ok, true);
+  });
+
   it("다른 백업이 돌고 있으면 기다리지 않는다", async () => {
     let release = () => undefined as void;
     const hold = new Promise<void>((r) => (release = r));

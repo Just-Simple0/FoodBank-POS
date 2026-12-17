@@ -84,27 +84,6 @@ export function dataLayout(env: NodeJS.ProcessEnv = process.env): Layout {
   };
 }
 
-/** Scoop을 깐 폴더들(사용자·전체). SCOOP·SCOOP_GLOBAL이 있으면 그 값. */
-export function scoopRoots(env: NodeJS.ProcessEnv = process.env): string[] {
-  const roots = [env.SCOOP?.trim() || (env.USERPROFILE ? path.win32.join(env.USERPROFILE, "scoop") : ""), env.SCOOP_GLOBAL?.trim() || path.win32.join(env.ProgramData?.trim() || "C:\\ProgramData", "scoop")];
-  return roots.filter(Boolean);
-}
-
-/**
- * Scoop 앱의 버전 폴더 경로를 current 경로로 바꾼다(<scoop>\apps\nodejs-lts\26.15.0\node.exe → <scoop>\apps\nodejs-lts\current\node.exe).
- * 서비스에 적은 경로가 `scoop update`·`scoop cleanup` 뒤에도 맞도록. Scoop 폴더 바로 아래 apps가 아니면 그대로.
- */
-export function stablePath(p: string, roots: string[] = scoopRoots()): string {
-  for (const root of roots) {
-    const prefix = `${path.win32.normalize(root).replace(/[\\/]+$/, "")}\\apps\\`;
-    if (!p.toLowerCase().startsWith(prefix.toLowerCase())) continue;
-    const rest = p.slice(prefix.length).split(/[\\/]/);
-    if (rest.length >= 3 && rest[1]!.toLowerCase() !== "current") rest[1] = "current";
-    return prefix + rest.join("\\");
-  }
-  return p;
-}
-
 // ── 비밀값·설정 파일 ───────────────────────────────────
 
 const ALNUM = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789";
@@ -242,29 +221,86 @@ export function scoop(run: Runner, args: string[], opts: RunOptions = {}) {
   return powershell(run, `scoop ${args.join(" ")}`, {}, opts);
 }
 
-/** `scoop prefix <앱>`: 그 앱의 current 폴더. 없으면 null. */
-export async function scoopPrefix(run: Runner, app: string): Promise<string | null> {
-  const r = await scoop(run, ["prefix", app]);
-  const out = r.stdout.trim().split(/\r?\n/).pop()?.trim() ?? "";
-  return r.code === 0 && out && path.win32.isAbsolute(out) ? out : null;
+// ── Scoop 전체 설치(관리자 전용) ─────────────────────────
+// 두 서비스는 SYSTEM으로 돈다. 그래서 서비스가 실행하는 프로그램(PostgreSQL, Node, pos, WinSW)은
+// 관리자만 고칠 수 있는 곳에 있어야 한다. 사용자 Scoop 폴더(%USERPROFILE%\scoop)는 그 계정의 보통 권한
+// 프로그램도 고칠 수 있으므로 쓰지 않고, 전체 설치(scoop install -g, %ProgramData%\scoop)만 쓴다.
+
+/** Scoop 전체 설치 폴더. SCOOP_GLOBAL이 있으면 그 값. */
+export function globalScoopRoot(env: NodeJS.ProcessEnv = process.env): string {
+  return env.SCOOP_GLOBAL?.trim() || path.join(env.ProgramData?.trim() || "C:\\ProgramData", "scoop");
+}
+
+/** 전체 설치한 앱의 current 폴더. */
+export function globalApp(env: NodeJS.ProcessEnv, app: string): string {
+  return path.join(globalScoopRoot(env), "apps", app, "current");
+}
+
+/** 전체 설치에서 서비스가 쓰는 실행 파일들. */
+export function globalPaths(env: NodeJS.ProcessEnv) {
+  return {
+    root: globalScoopRoot(env),
+    pgBin: path.join(globalApp(env, "postgresql"), "bin"),
+    node: path.join(globalApp(env, "nodejs-lts"), "node.exe"),
+    cli: path.join(globalApp(env, "pos"), "server", "dist", "cli.js"),
+    winswDir: globalApp(env, "winsw"),
+  };
+}
+
+type GlobalAppName = "postgresql" | "nodejs-lts" | "pos";
+
+/** 전체 설치에 없는 앱 이름들(각 앱의 대표 파일로 확인). */
+export function missingGlobalApps(env: NodeJS.ProcessEnv, apps: GlobalAppName[]): GlobalAppName[] {
+  const g = globalPaths(env);
+  const file: Record<GlobalAppName, string> = {
+    postgresql: path.join(g.pgBin, "pg_ctl.exe"),
+    "nodejs-lts": g.node,
+    pos: g.cli,
+  };
+  return apps.filter((a) => !fs.existsSync(file[a]));
+}
+
+export function missingGlobalMessage(env: NodeJS.ProcessEnv, missing: string[]): string {
+  return (
+    `Scoop 전체 설치(${globalScoopRoot(env)})에서 ${missing.join(", ")}를 찾지 못했어요. ` +
+    "서비스가 SYSTEM으로 돌아서, 관리자만 고칠 수 있는 전체 설치의 프로그램만 써요. " +
+    "관리자 권한 PowerShell에서 scoop install -g foodbank-pos/pos 로 까세요."
+  );
 }
 
 /**
- * PostgreSQL 실행 파일 폴더. PATH에서 pg_ctl.exe를 찾는다(Scoop의 postgresql이 current\bin을 PATH에 올린다).
- * pg_config의 출력은 ANSI 코드 페이지라 한글 경로가 깨질 수 있어, PowerShell(UTF-8 출력)로 찾는다.
+ * Scoop 전체 설치 폴더를 SYSTEM·Administrators만 고치고 Users는 읽고 실행만 하게 막는다.
+ * %ProgramData% 아래는 기본으로 보통 사용자도 새 파일을 만들 수 있어(DLL을 끼워 넣는 등) 그대로 두면 안 된다.
+ * 안의 모든 파일·폴더는 주인을 Administrators로 바꾸고 이 권한을 물려받게 되돌린다. 이후 scoop이 새로 까는 버전도 물려받는다.
  */
-export async function pgBinDir(run: Runner): Promise<string | null> {
-  const r = await powershell(run, "$c = Get-Command pg_ctl.exe -CommandType Application -ErrorAction Stop | Select-Object -First 1; Split-Path -Parent $c.Source");
-  const out = r.stdout.trim().split(/\r?\n/).pop()?.trim() ?? "";
-  return r.code === 0 && out && path.win32.isAbsolute(out) ? stablePath(out) : null;
+export const LOCK_SCOOP = `
+$ErrorActionPreference = 'Stop'
+$p = $env:POS_TARGET
+$sys = [System.Security.Principal.SecurityIdentifier]::new('S-1-5-18')
+$adm = [System.Security.Principal.SecurityIdentifier]::new('S-1-5-32-544')
+$usr = [System.Security.Principal.SecurityIdentifier]::new('S-1-5-32-545')
+& icacls.exe $p /setowner '*S-1-5-32-544' /T /C /Q | Out-Null
+if ($LASTEXITCODE -ne 0) { throw 'setowner failed' }
+$acl = [System.Security.AccessControl.DirectorySecurity]::new()
+$acl.SetAccessRuleProtection($true, $false)
+$acl.AddAccessRule([System.Security.AccessControl.FileSystemAccessRule]::new($sys, 'FullControl', 'ContainerInherit,ObjectInherit', 'None', 'Allow'))
+$acl.AddAccessRule([System.Security.AccessControl.FileSystemAccessRule]::new($adm, 'FullControl', 'ContainerInherit,ObjectInherit', 'None', 'Allow'))
+$acl.AddAccessRule([System.Security.AccessControl.FileSystemAccessRule]::new($usr, 'ReadAndExecute', 'ContainerInherit,ObjectInherit', 'None', 'Allow'))
+[System.IO.Directory]::SetAccessControl($p, $acl)
+& icacls.exe (Join-Path $p '*') /reset /T /C /Q | Out-Null
+if ($LASTEXITCODE -ne 0) { throw 'reset failed' }
+$check = [System.IO.Directory]::GetAccessControl($p, [System.Security.AccessControl.AccessControlSections]::Access)
+if (-not $check.AreAccessRulesProtected) { throw 'inheritance still on' }
+foreach ($r in @($check.GetAccessRules($true, $true, [System.Security.Principal.SecurityIdentifier]))) {
+  $write = ($r.FileSystemRights -band [System.Security.AccessControl.FileSystemRights]::Write) -ne 0 -or ($r.FileSystemRights -band [System.Security.AccessControl.FileSystemRights]::Delete) -ne 0
+  if ($r.AccessControlType -eq 'Allow' -and $write -and -not ($r.IdentityReference -eq $sys -or $r.IdentityReference -eq $adm)) { throw ('unexpected rule ' + $r.IdentityReference.Value) }
 }
+`;
 
-/** Scoop의 nodejs-lts에 든 node.exe(current 경로). 없으면 null. 서비스와 업데이트는 PATH의 다른 Node가 아니라 이것을 쓴다. */
-export async function scoopNode(run: Runner): Promise<string | null> {
-  const prefix = await scoopPrefix(run, "nodejs-lts");
-  if (!prefix) return null;
-  const node = path.join(stablePath(prefix), "node.exe");
-  return fs.existsSync(node) ? node : null;
+/** Scoop 전체 설치 폴더를 막는다. 실패하면 false. */
+export async function lockGlobalScoop(run: Runner, env: NodeJS.ProcessEnv): Promise<boolean> {
+  const r = await powershell(run, LOCK_SCOOP, { POS_TARGET: globalScoopRoot(env) });
+  return r.code === 0;
 }
 
 export function exe(platform: NodeJS.Platform, name: string) {

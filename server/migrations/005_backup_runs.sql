@@ -8,6 +8,6 @@ CREATE TABLE backup_runs (
   ok          boolean,
   size        bigint CHECK (size IS NULL OR size >= 0),
   file        text,
-  reason      text CHECK (reason IS NULL OR reason IN ('folder_missing', 'dump_unavailable', 'dump_failed', 'write_failed', 'verify_failed'))
+  reason      text CHECK (reason IS NULL OR reason IN ('folder_missing', 'dump_unavailable', 'dump_failed', 'write_failed', 'verify_failed', 'timed_out'))
 );
 CREATE INDEX backup_runs_kind_started ON backup_runs(kind, started_at DESC);

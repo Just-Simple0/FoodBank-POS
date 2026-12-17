@@ -8,7 +8,7 @@ import { autoBackupFileName, countOldBackupFiles, lastSlot } from "../src/auto-b
 import { ConfigError, loadConfig, parseBackupAt } from "../src/config.js";
 import { APP_SERVICE, PG_SERVICE, serviceInstall, serviceUninstall, winswXml, type ServiceDeps } from "../src/ops/service.js";
 import { APP_DB, APP_ROLE, runSetup, type SetupDeps } from "../src/ops/setup.js";
-import { dataLayout, generateSecret, PS_UTF8, renderEnvFile, scoopRoots, stablePath, type RunOptions, type Runner } from "../src/ops/system.js";
+import { dataLayout, generateSecret, globalPaths, PS_UTF8, renderEnvFile, type RunOptions, type Runner } from "../src/ops/system.js";
 import { fetchLatestVersion, isNewer, parseVersion, restoreSteps, runUpdate, type UpdateDeps } from "../src/ops/update.js";
 
 /**
@@ -44,14 +44,31 @@ const label = (c: Call): string => {
   if (c.cmd !== "powershell.exe") return `${base(c.cmd)} ${c.args.join(" ")}`;
   const s = script(c);
   if (s.includes("IsInRole")) return "ps:elevated";
+  if (s.includes("/setowner")) return "ps:lockscoop";
   if (s.includes("SetAccessRuleProtection")) return "ps:protect";
-  if (s.includes("pg_ctl.exe")) return "ps:pgbin";
   if (s.startsWith("scoop ")) return `ps:${s}`;
   if (s.includes("Start-Service")) return `ps:start ${c.opts?.env?.POS_SERVICE}`;
   if (s.includes("Stop-Service")) return `ps:stop ${c.opts?.env?.POS_SERVICE}`;
   if (s.includes("Get-Service")) return `ps:state ${c.opts?.env?.POS_SERVICE}`;
   return "ps:?";
 };
+
+/** 가짜 Scoop 전체 설치(대표 파일만). */
+function fakeGlobalScoop(root: string, apps: string[] = ["postgresql", "nodejs-lts", "pos", "winsw"]) {
+  const env = { SCOOP_GLOBAL: root };
+  const g = globalPaths(env);
+  const files: Record<string, string> = {
+    postgresql: path.join(g.pgBin, "pg_ctl.exe"),
+    "nodejs-lts": g.node,
+    pos: g.cli,
+    winsw: path.join(g.winswDir, "WinSW.exe"),
+  };
+  for (const a of apps) {
+    fs.mkdirSync(path.dirname(files[a]!), { recursive: true });
+    fs.writeFileSync(files[a]!, a === "winsw" ? "fake exe" : "fake");
+  }
+  return g;
+}
 
 let tmp: string;
 beforeEach(() => {
@@ -62,15 +79,12 @@ afterEach(() => {
 });
 
 describe("도구", () => {
-  it("Scoop 버전 폴더는 current로(Scoop 폴더 바로 아래 apps만)", () => {
-    const roots = scoopRoots({ USERPROFILE: "C:\\Users\\a", ProgramData: "C:\\ProgramData" });
-    assert.deepEqual(roots, ["C:\\Users\\a\\scoop", "C:\\ProgramData\\scoop"]);
-    assert.equal(stablePath("C:\\Users\\a\\scoop\\apps\\nodejs-lts\\26.15.0\\node.exe", roots), "C:\\Users\\a\\scoop\\apps\\nodejs-lts\\current\\node.exe");
-    assert.equal(stablePath("C:\\ProgramData\\scoop\\apps\\postgresql\\16.4\\bin", roots), "C:\\ProgramData\\scoop\\apps\\postgresql\\current\\bin");
-    assert.equal(stablePath("C:\\Users\\a\\scoop\\apps\\pos\\current\\server\\dist\\cli.js", roots), "C:\\Users\\a\\scoop\\apps\\pos\\current\\server\\dist\\cli.js");
-    assert.equal(stablePath("C:\\Program Files\\nodejs\\node.exe", roots), "C:\\Program Files\\nodejs\\node.exe");
-    // 다른 곳의 apps 폴더는 건드리지 않는다.
-    assert.equal(stablePath("D:\\work\\apps\\tool\\1.0\\tool.exe", roots), "D:\\work\\apps\\tool\\1.0\\tool.exe");
+  it("서비스가 쓰는 프로그램은 Scoop 전체 설치(ProgramData)에서", () => {
+    const g = globalPaths({ ProgramData: "C:\\ProgramData" });
+    assert.equal(g.root, path.join("C:\\ProgramData", "scoop"));
+    assert.equal(g.node, path.join(g.root, "apps", "nodejs-lts", "current", "node.exe"));
+    assert.equal(g.cli, path.join(g.root, "apps", "pos", "current", "server", "dist", "cli.js"));
+    assert.equal(globalPaths({ SCOOP_GLOBAL: "D:\\scoop-g" }).root, "D:\\scoop-g");
   });
 
   it("비밀값은 영문·숫자만, 매번 다르게", () => {
@@ -166,9 +180,8 @@ describe("자동 백업 예약", () => {
 });
 
 describe("pos setup", () => {
-  const binDir = () => path.join(tmp, "pgbin");
-
   function setupDeps(over: Partial<SetupDeps> = {}, handler?: (c: Call) => Partial<{ code: number; stdout: string }> | void) {
+    fakeGlobalScoop(path.join(tmp, "scoop-global"));
     const provisioned: string[] = [];
     const prepared: { url: string; login: string; name: string }[] = [];
     const out: string[] = [];
@@ -177,7 +190,6 @@ describe("pos setup", () => {
       const h = handler?.(c);
       if (h) return h;
       if (isPs(c, "IsInRole")) return { stdout: "True\r\n" };
-      if (isPs(c, "pg_ctl.exe")) return { stdout: `${binDir()}\r\n` };
       if (base(c.cmd) === "initdb") {
         const d = c.args[c.args.indexOf("-D") + 1]!;
         fs.mkdirSync(d, { recursive: true });
@@ -193,7 +205,7 @@ describe("pos setup", () => {
       log: (m) => out.push(m),
       err: (m) => errs.push(m),
       platform: "win32",
-      env: { POS_DATA_DIR: path.join(tmp, "FoodBankPOS") },
+      env: { POS_DATA_DIR: path.join(tmp, "FoodBankPOS"), SCOOP_GLOBAL: path.join(tmp, "scoop-global") },
       ask: null,
       portInUse: async () => false,
       provision: async (url, spec) => {
@@ -219,7 +231,7 @@ describe("pos setup", () => {
     const L = dataLayout(t.deps.env);
     assert.deepEqual(
       t.calls.map((c) => label(c).split(" ").slice(0, 2).join(" ")),
-      ["ps:elevated", "ps:pgbin", "ps:protect", "initdb -D", "pg_ctl start", "pg_ctl stop", "ps:protect", "ps:scoop hold"],
+      ["ps:elevated", "ps:lockscoop", "ps:protect", "initdb -D", "pg_ctl start", "pg_ctl stop", "ps:protect", "ps:scoop hold"],
     );
     assert.equal(t.calls[4]!.args[0], "start");
     assert.equal(t.calls[5]!.args[0], "stop");
@@ -228,6 +240,10 @@ describe("pos setup", () => {
     assert.equal(t.calls[2]!.opts?.env?.POS_INCLUDE_ME, "1");
     assert.equal(t.calls[6]!.opts?.env?.POS_TARGET, L.dir);
     assert.equal(t.calls[6]!.opts?.env?.POS_INCLUDE_ME, undefined);
+    // 서비스가 SYSTEM으로 돌릴 Scoop 전체 설치 폴더를 막고, PostgreSQL은 전체 설치에서 쓴다.
+    assert.equal(t.calls[1]!.opts?.env?.POS_TARGET, path.join(tmp, "scoop-global"));
+    assert.equal(t.calls[3]!.cmd, path.join(globalPaths(t.deps.env).pgBin, "initdb.exe"));
+    assert.deepEqual(t.calls[7]!.args.at(-1)!.endsWith("scoop hold postgresql --global"), true);
     // 127.0.0.1에서만, 정한 포트로
     assert.match(fs.readFileSync(path.join(L.pgdata, "postgresql.conf"), "utf8"), /listen_addresses = '127\.0\.0\.1'\nport = 5432/);
     // 설정 파일: 앱 계정 주소, 백업 폴더·암호
@@ -268,12 +284,12 @@ describe("pos setup", () => {
 
     const busy = setupDeps({ portInUse: async () => true });
     assert.equal(await runSetup({ manager: "m@example.com" }, busy.deps), 1);
-    assert.ok(!busy.calls.some((c) => isPs(c, "pg_ctl.exe")));
+    assert.ok(!busy.calls.some((c) => isPs(c, "/setowner")));
 
     const appBusy = setupDeps({ portInUse: async (p) => p === 3000 });
     assert.equal(await runSetup({ manager: "m@example.com" }, appBusy.deps), 1);
     assert.match(appBusy.errs.join("\n"), /3000번 포트/);
-    assert.ok(!appBusy.calls.some((c) => isPs(c, "pg_ctl.exe")));
+    assert.ok(!appBusy.calls.some((c) => isPs(c, "/setowner")));
 
     // 설정 파일에 쓸 수 없는 백업 폴더 이름이면 폴더를 만들기 전에 멈춘다.
     const badDir = setupDeps();
@@ -283,6 +299,22 @@ describe("pos setup", () => {
     const noManager = setupDeps();
     assert.equal(await runSetup({ backupDir: path.join(tmp, "b") }, noManager.deps), 2);
     assert.ok(!fs.existsSync(dataLayout(noManager.deps.env).dir));
+  });
+
+  it("Scoop 전체 설치가 아니면(사용자 Scoop만 있음) 아무것도 바꾸지 않는다", async () => {
+    const t = setupDeps();
+    fs.rmSync(path.join(tmp, "scoop-global", "apps", "postgresql"), { recursive: true });
+    assert.equal(await runSetup({ manager: "m@example.com", backupDir: path.join(tmp, "b") }, t.deps), 1);
+    assert.match(t.errs.join("\n"), /scoop install -g/);
+    assert.match(t.errs.join("\n"), /postgresql/);
+    assert.ok(!t.calls.some((c) => isPs(c, "/setowner")));
+    assert.ok(!fs.existsSync(dataLayout(t.deps.env).dir));
+  });
+
+  it("Scoop 전체 설치 폴더를 막지 못하면 데이터 폴더를 만들지 않는다", async () => {
+    const t = setupDeps({}, (c) => (isPs(c, "/setowner") ? { code: 1 } : undefined));
+    assert.equal(await runSetup({ manager: "m@example.com", backupDir: path.join(tmp, "b") }, t.deps), 1);
+    assert.ok(!fs.existsSync(dataLayout(t.deps.env).dir));
   });
 
   it("Windows가 아니면 쓰지 않는다", async () => {
@@ -316,9 +348,7 @@ describe("pos service", () => {
     fs.mkdirSync(L.pgdata, { recursive: true });
     fs.writeFileSync(path.join(L.pgdata, "PG_VERSION"), "16\n");
     fs.writeFileSync(L.envFile, "DATABASE_URL=postgres://pos:x@127.0.0.1:5432/pos\nPORT=3100\n");
-    const winsw = path.join(tmp, "scoop", "apps", "winsw", "current");
-    fs.mkdirSync(winsw, { recursive: true });
-    fs.writeFileSync(path.join(winsw, "WinSW.exe"), "fake exe");
+    const g = fakeGlobalScoop(path.join(tmp, "scoop-global"));
     const out: string[] = [];
     const errs: string[] = [];
     const health: number[] = [];
@@ -326,8 +356,6 @@ describe("pos service", () => {
       const h = handler?.(c);
       if (h) return h;
       if (isPs(c, "IsInRole")) return { stdout: "True" };
-      if (isPs(c, "pg_ctl.exe")) return { stdout: path.join(tmp, "pgbin") };
-      if (isPs(c, "scoop prefix winsw")) return { stdout: `${winsw}\r\n` };
       if (isPs(c, "Get-Service")) return { stdout: states[c.opts!.env!.POS_SERVICE!] ?? "Missing" };
       if (isPs(c, "Start-Service")) states[c.opts!.env!.POS_SERVICE!] = "Running";
       if (base(c.cmd) === APP_SERVICE && c.args[0] === "install") states[APP_SERVICE] = "Stopped";
@@ -338,15 +366,13 @@ describe("pos service", () => {
       log: (m) => out.push(m),
       err: (m) => errs.push(m),
       platform: "win32",
-      env: { POS_DATA_DIR: L.dir, USERPROFILE: "C:\\Users\\a" },
-      nodePath: "C:\\Users\\a\\scoop\\apps\\nodejs-lts\\26.15.0\\node.exe",
-      cliPath: "C:\\Users\\a\\scoop\\apps\\pos\\0.1.0\\server\\dist\\cli.js",
+      env: { POS_DATA_DIR: L.dir, SCOOP_GLOBAL: g.root },
       waitForHealth: async (port) => {
         health.push(port);
         return true;
       },
     };
-    return { deps, calls: fake.calls, L, out, errs, health };
+    return { deps, calls: fake.calls, L, g, out, errs, health };
   }
 
   it("처음 등록: PostgreSQL 등록·시작 → WinSW 복사·설정·등록·시작 → 응답 확인", async () => {
@@ -355,21 +381,20 @@ describe("pos service", () => {
     const seq = t.calls.map(label);
     assert.deepEqual(seq, [
       "ps:elevated",
-      "ps:pgbin",
+      "ps:lockscoop",
       `ps:state ${PG_SERVICE}`,
       `pg_ctl register -N ${PG_SERVICE} -D ${t.L.pgdata} -S auto -w`,
       `sc failure ${PG_SERVICE} reset= 86400 actions= restart/60000/restart/60000/restart/60000`,
       `ps:start ${PG_SERVICE}`,
       `ps:state ${APP_SERVICE}`,
-      "ps:scoop prefix winsw",
-      "ps:scoop prefix nodejs-lts",
       `${APP_SERVICE} install`,
       `ps:start ${APP_SERVICE}`,
     ]);
     const xml = fs.readFileSync(path.join(t.L.service, `${APP_SERVICE}.xml`), "utf8");
-    // scoop update 뒤에도 맞도록 current 경로
-    assert.match(xml, /apps\\nodejs-lts\\current\\node\.exe/);
-    assert.match(xml, /apps\\pos\\current\\server\\dist\\cli\.js/);
+    // Scoop 전체 설치의 current 경로(scoop update 뒤에도 그대로, 관리자만 고칠 수 있음)
+    assert.ok(xml.includes(`<executable>${t.g.node}</executable>`));
+    assert.ok(xml.includes(`"${t.g.cli}" start`));
+    assert.equal(t.calls[3]!.cmd, path.join(t.g.pgBin, "pg_ctl.exe"));
     assert.match(xml, /<stopparentprocessfirst>true<\/stopparentprocessfirst>/);
     assert.equal(fs.readFileSync(path.join(t.L.service, `${APP_SERVICE}.exe`), "utf8"), "fake exe");
     assert.deepEqual(t.health, [3100]);
@@ -381,18 +406,27 @@ describe("pos service", () => {
     fs.writeFileSync(path.join(t.L.service, `${APP_SERVICE}.exe`), "old exe");
     assert.equal(await serviceInstall(t.deps), 0);
     const seq = t.calls.map(label);
-    assert.ok(!seq.some((s) => s.includes("register") || s.endsWith(" install") || s.includes("scoop prefix winsw")));
+    assert.ok(!seq.some((s) => s.includes("register") || s.endsWith(" install")));
     // 돌고 있는 서비스 실행 파일은 바꾸지 않는다.
     assert.equal(fs.readFileSync(path.join(t.L.service, `${APP_SERVICE}.exe`), "utf8"), "old exe");
   });
 
-  it("pos setup 전이거나 빌드되지 않은 pos면 등록하지 않는다", async () => {
+  it("pos setup 전이거나, Scoop 전체 설치에 pos·WinSW가 없으면 등록하지 않는다", async () => {
     const t = serviceDeps({});
     fs.rmSync(t.L.envFile);
     assert.equal(await serviceInstall(t.deps), 1);
     assert.equal(t.calls.length, 1);
-    const t2 = serviceDeps({});
-    assert.equal(await serviceInstall({ ...t2.deps, cliPath: "C:\\src\\cli.ts" }), 1);
+    for (const app of ["pos", "winsw"]) {
+      const t2 = serviceDeps({});
+      fs.rmSync(path.join(t2.g.root, "apps", app), { recursive: true });
+      assert.equal(await serviceInstall(t2.deps), 1);
+      assert.match(t2.errs.join("\n"), new RegExp(app));
+      assert.ok(!t2.calls.some((c) => isPs(c, "/setowner") || base(c.cmd) === "pg_ctl"));
+    }
+    // 폴더를 막지 못하면 등록하지 않는다.
+    const t3 = serviceDeps({}, (c) => (isPs(c, "/setowner") ? { code: 1 } : undefined));
+    assert.equal(await serviceInstall(t3.deps), 1);
+    assert.ok(!t3.calls.some((c) => base(c.cmd) === "pg_ctl"));
   });
 
   it("등록 지우기: 앱 → PostgreSQL 순으로 멈추고 지우며, 데이터는 둔다", async () => {
@@ -401,7 +435,7 @@ describe("pos service", () => {
     fs.writeFileSync(path.join(t.L.service, `${APP_SERVICE}.exe`), "exe");
     assert.equal(await serviceUninstall(t.deps), 0);
     const seq = t.calls.map(label).filter((s) => !s.startsWith("ps:state") && s !== "ps:elevated");
-    assert.deepEqual(seq, [`ps:stop ${APP_SERVICE}`, `${APP_SERVICE} uninstall`, `ps:stop ${PG_SERVICE}`, "ps:pgbin", `pg_ctl unregister -N ${PG_SERVICE}`]);
+    assert.deepEqual(seq, [`ps:stop ${APP_SERVICE}`, `${APP_SERVICE} uninstall`, `ps:stop ${PG_SERVICE}`, `pg_ctl unregister -N ${PG_SERVICE}`]);
     assert.ok(fs.existsSync(t.L.envFile));
     assert.ok(fs.existsSync(t.L.pgdata));
   });
@@ -409,7 +443,8 @@ describe("pos service", () => {
 
 describe("pos update", () => {
   function updateDeps(opts: { installedAfter?: string; migrateCode?: number; healthy?: boolean; backupOk?: boolean; updateFails?: boolean; admin?: boolean } = {}) {
-    const prefix = path.join(tmp, "scoop", "apps", "pos", "current");
+    const g = fakeGlobalScoop(path.join(tmp, "scoop-global"), ["pos", "nodejs-lts"]);
+    const prefix = path.join(g.root, "apps", "pos", "current");
     const writeVersion = (v: string) => {
       fs.mkdirSync(path.join(prefix, "server"), { recursive: true });
       fs.writeFileSync(path.join(prefix, "server", "package.json"), JSON.stringify({ version: v }));
@@ -419,17 +454,21 @@ describe("pos update", () => {
     const out: string[] = [];
     const errs: string[] = [];
     let backups = 0;
+    let appAtBackup = "";
     let healthChecks = 0;
     const fake = fakeRunner((c) => {
       if (isPs(c, "IsInRole")) return { stdout: opts.admin === false ? "False" : "True" };
-      if (isPs(c, "scoop prefix pos")) return { stdout: prefix };
       if (isPs(c, "scoop update pos")) {
         writeVersion(opts.installedAfter ?? "0.2.0");
         if (opts.updateFails) return { code: 1 };
       }
       if (isPs(c, "scoop reset pos@0.1.0")) writeVersion("0.1.0");
+      // 멈추기 스크립트도 Get-Service를 쓰니 먼저 본다.
+      if (isPs(c, "Stop-Service")) {
+        states[c.opts!.env!.POS_SERVICE!] = "Stopped";
+        return;
+      }
       if (isPs(c, "Get-Service")) return { stdout: states[c.opts!.env!.POS_SERVICE!] ?? "Missing" };
-      if (isPs(c, "Stop-Service")) states[c.opts!.env!.POS_SERVICE!] = "Stopped";
       if (isPs(c, "Start-Service")) states[c.opts!.env!.POS_SERVICE!] = "Running";
       if (c.args[1] === "migrate") {
         // 새 버전의 cli로 설치 설정 파일을 써서 돌린다.
@@ -448,12 +487,13 @@ describe("pos update", () => {
       ask: null,
       backup: async () => {
         backups++;
+        appAtBackup = states[APP_SERVICE] ?? "";
         return opts.backupOk === false
           ? { ok: false, reason: "folder_missing", message: "백업 폴더를 찾지 못했어요(예시)" }
           : { ok: true, file: "E:\\backup\\foodbank-pos-update-20261217-1000.posbak", size: 10 };
       },
       port: 3000,
-      nodePath: "C:\\scoop\\apps\\nodejs-lts\\current\\node.exe",
+      env: { SCOOP_GLOBAL: g.root },
       envFile: "C:\\ProgramData\\FoodBankPOS\\pos.env",
       restoreArgs: "-h 127.0.0.1 -p 5432 -U pos -d foodbank_pos",
       waitForHealth: async () => {
@@ -462,22 +502,23 @@ describe("pos update", () => {
         return healthChecks > 1 ? true : (opts.healthy ?? true);
       },
     };
-    return { deps, calls: fake.calls, out, errs, states, prefix, backups: () => backups };
+    return { deps, calls: fake.calls, out, errs, states, prefix, backups: () => backups, appAtBackup: () => appAtBackup };
   }
 
   it("백업 → 멈춤 → scoop update → 새 버전 migrate → 시작·응답 확인", async () => {
     const t = updateDeps();
     assert.equal(await runUpdate({ yes: true }, t.deps), 0, t.errs.join("\n"));
     assert.equal(t.backups(), 1);
+    // 앱을 멈춘 뒤에 백업한다(그 사이 기록이 백업에서 빠지지 않게).
+    assert.equal(t.appAtBackup(), "Stopped");
     assert.deepEqual(
       t.calls.map(label).filter((s) => !s.startsWith("ps:state")),
       [
         "ps:elevated",
-        "ps:scoop prefix pos",
+        "ps:lockscoop",
         `ps:stop ${APP_SERVICE}`,
         "ps:scoop update",
-        "ps:scoop update pos",
-        "ps:scoop prefix nodejs-lts",
+        "ps:scoop update pos --global",
         `node ${path.join(t.prefix, "server", "dist", "cli.js")} migrate`,
         `ps:start ${APP_SERVICE}`,
       ],
@@ -494,10 +535,11 @@ describe("pos update", () => {
     assert.equal(t.backups(), 0);
   });
 
-  it("백업이 실패하면 멈추지도 받지도 않는다", async () => {
+  it("백업이 실패하면 받지 않고 앱을 다시 켠다", async () => {
     const t = updateDeps({ backupOk: false });
     assert.equal(await runUpdate({ yes: true }, t.deps), 1);
-    assert.ok(!t.calls.some((c) => isPs(c, "Stop-Service") || isPs(c, "scoop update")));
+    assert.ok(!t.calls.some((c) => isPs(c, "scoop update")));
+    assert.equal(t.states[APP_SERVICE], "Running");
   });
 
   it("마이그레이션이 실패하면 이전 버전으로 되돌리고 백업으로 되살리는 방법을 알려 준다(DB는 건드리지 않음)", async () => {

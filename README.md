@@ -67,7 +67,7 @@ tailscale serve 3999                # 창 2, 나온 https 주소를 다른 기�
 |---|---|
 | `pos setup` | 서버 PC 처음 설치: 데이터 폴더·DB·설정 파일·첫 관리직 계정 |
 | `pos service install\|status\|uninstall` | PostgreSQL과 앱을 Windows 서비스로 등록·상태 보기·등록 지우기 |
-| `pos update [--check]` | 새 버전 확인 → 백업 → `scoop update pos` → DB 구조 변경 → 다시 시작 |
+| `pos update [--check]` | 새 버전 확인 → 앱 멈춤 → 백업 → `scoop update pos --global` → DB 구조 변경 → 다시 시작 |
 | `pos backup` | 지금 바로 백업(매일 밤 백업과 같은 폴더·암호) |
 | `pos start` | API 서버 시작(DB 변경이 남아 있으면 시작하지 않음), 매일 밤 백업 예약 |
 | `pos migrate` | DB 구조 변경 적용 |

@@ -6,8 +6,11 @@ import {
   dataLayout,
   exe,
   generateSecret,
+  globalPaths,
   isElevated,
-  pgBinDir,
+  lockGlobalScoop,
+  missingGlobalApps,
+  missingGlobalMessage,
   powershell,
   PROTECT_DIR,
   renderEnvFile,
@@ -19,6 +22,7 @@ import {
 /**
  * `pos setup`(설계 6장): 서버 PC에 처음 한 번.
  *
+ * 0. Scoop 전체 설치 폴더를 관리자만 고칠 수 있게 막는다(서비스가 SYSTEM으로 그 프로그램을 돌린다).
  * 1. %ProgramData%\FoodBankPOS를 만들고 관리자·SYSTEM·설치한 사람만 쓰게 막는다(설치한 사람은 끝나면 뺀다).
  * 2. 그 안 pgdata에 PostgreSQL 데이터 폴더를 새로 만든다(127.0.0.1만, 암호 접속). Scoop 폴더 밖이라 다시 깔아도 남는다.
  * 3. 앱 전용 계정 pos와 DB foodbank_pos를 만들고, 설정 파일 pos.env를 쓴다.
@@ -130,11 +134,14 @@ export async function runSetup(o: SetupOptions, d: SetupDeps): Promise<number> {
     return 1;
   }
 
-  const bin = await pgBinDir(run);
-  if (!bin) {
-    err("PostgreSQL을 찾지 못했어요. scoop install postgresql을 먼저 하세요(pos를 Scoop으로 깔면 함께 깔려요).");
+  // 서비스(SYSTEM)가 쓸 프로그램은 Scoop 전체 설치에서만.
+  const missing = missingGlobalApps(d.env, ["postgresql", "nodejs-lts", "pos"]);
+  if (missing.length) {
+    err(missingGlobalMessage(d.env, missing));
     return 1;
   }
+  const g = globalPaths(d.env);
+  const bin = g.pgBin;
 
   // 첫 관리직 계정
   let login = o.manager ? normalizeLogin(o.manager) : "";
@@ -181,6 +188,10 @@ export async function runSetup(o: SetupOptions, d: SetupDeps): Promise<number> {
   }
 
   // 1. 폴더와 권한
+  if (!(await lockGlobalScoop(run, d.env))) {
+    err(`${g.root} 폴더를 관리자만 고칠 수 있게 막지 못했어요. 다시 실행해 보고, 계속 안 되면 폴더 속성 → 보안을 확인하세요.`);
+    return 1;
+  }
   try {
     fs.mkdirSync(L.dir, { recursive: true });
   } catch (e) {
@@ -251,8 +262,8 @@ export async function runSetup(o: SetupOptions, d: SetupDeps): Promise<number> {
   if (relock.code !== 0) err(`주의: ${L.dir} 폴더에서 설치한 계정의 권한을 빼지 못했어요. 폴더 속성 → 보안에서 SYSTEM·Administrators만 남기세요.`);
 
   // 큰 버전이 바뀌면 데이터 폴더를 그대로 못 쓰므로 PostgreSQL은 scoop update에서 빼 둔다.
-  const held = await scoop(run, ["hold", "postgresql"]);
-  if (held.code !== 0) err("주의: scoop hold postgresql에 실패했어요. scoop update로 PostgreSQL 큰 버전이 바뀌지 않게 직접 해 두세요.");
+  const held = await scoop(run, ["hold", "postgresql", "--global"]);
+  if (held.code !== 0) err("주의: scoop hold postgresql --global에 실패했어요. scoop update로 PostgreSQL 큰 버전이 바뀌지 않게 직접 해 두세요.");
 
   log("");
   log("설치 준비가 끝났어요.");

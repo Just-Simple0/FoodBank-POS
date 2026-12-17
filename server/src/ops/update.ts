@@ -2,14 +2,27 @@ import fs from "node:fs";
 import path from "node:path";
 import type { BackupResult } from "../auto-backup.js";
 import { APP_SERVICE } from "./service.js";
-import { childEnv, isElevated, scoop, scoopNode, scoopPrefix, serviceState, startService, stopService, type Runner } from "./system.js";
+import {
+  childEnv,
+  globalApp,
+  globalPaths,
+  isElevated,
+  lockGlobalScoop,
+  missingGlobalApps,
+  missingGlobalMessage,
+  scoop,
+  serviceState,
+  startService,
+  stopService,
+  type Runner,
+} from "./system.js";
 
 /**
  * `pos update`(설계 6장, Scoop 트랙).
  * 1. 새 버전 확인(GitHub Releases, 공개 저장소라 토큰 없음)
- * 2. 업데이트 전 백업(암호화, 자동 백업 폴더에 update 파일)
- * 3. 앱 서비스 멈춤 → 4. scoop update pos → 5. 새 버전의 pos migrate → 6. 서비스 시작, /api/health 확인
- * 5·6이 실패하면 이전 버전으로 되돌리고(scoop reset pos@이전) 2번 백업으로 되살리는 방법을 알려 준다.
+ * 2. 앱 서비스 멈춤(PostgreSQL은 켜 둠) → 3. 업데이트 전 백업(암호화, 자동 백업 폴더에 update 파일, 실패하면 앱을 다시 켬)
+ * 4. scoop update pos --global → 5. 새 버전의 pos migrate → 6. 서비스 시작, /api/health 확인
+ * 5·6이 실패하면 이전 버전으로 되돌리고(scoop reset pos@이전) 3번 백업으로 되살리는 방법을 알려 준다.
  * DB를 스스로 덮어쓰지 않는다.
  */
 
@@ -60,8 +73,8 @@ export interface UpdateDeps {
   /** 업데이트 전 백업. 설정에 백업 폴더가 없으면 null. */
   backup: (() => Promise<BackupResult>) | null;
   port: number;
-  /** 서비스에 쓰는 node.exe(Scoop의 current 경로). */
-  nodePath: string;
+  /** Scoop 전체 설치 위치를 찾을 환경 변수. */
+  env: NodeJS.ProcessEnv;
   envFile: string;
   /** pg_restore 접속 인자(암호 없이). 예: -h 127.0.0.1 -p 5432 -U pos -d foodbank_pos */
   restoreArgs: string;
@@ -96,9 +109,15 @@ export async function runUpdate(o: UpdateOptions, d: UpdateDeps): Promise<number
     err("서비스를 멈추고 다시 띄워야 해서 관리자 권한 PowerShell에서 실행해야 해요.");
     return 1;
   }
-  const prefix = await scoopPrefix(run, "pos");
-  if (!prefix) {
-    err("Scoop으로 깐 pos에서만 업데이트할 수 있어요(scoop prefix pos 실패).");
+  const missing = missingGlobalApps(d.env, ["pos", "nodejs-lts"]);
+  if (missing.length) {
+    err(missingGlobalMessage(d.env, missing));
+    return 1;
+  }
+  const prefix = globalApp(d.env, "pos");
+  // 새 버전 폴더도 이 권한을 물려받도록, 받기 전에 한 번 더 막아 둔다.
+  if (!(await lockGlobalScoop(run, d.env))) {
+    err(`${globalPaths(d.env).root} 폴더를 관리자만 고칠 수 있게 막지 못해 업데이트하지 않았어요.`);
     return 1;
   }
   if (!d.backup) {
@@ -117,16 +136,7 @@ export async function runUpdate(o: UpdateOptions, d: UpdateDeps): Promise<number
     }
   }
 
-  // 2. 백업
-  log("업데이트 전 백업 중…");
-  const b = await d.backup();
-  if (!b.ok) {
-    err(`업데이트 전 백업에 실패해 업데이트하지 않았어요: ${b.message}`);
-    return 1;
-  }
-  log(`백업: ${b.file}`);
-
-  // 3. 멈춤
+  // 2. 앱 멈춤: 백업 뒤에 들어온 방문·제공이 복구용 백업에서 빠지지 않게, 앱 쓰기를 먼저 막는다(PostgreSQL은 켜 둔다).
   const hadService = (await serviceState(run, APP_SERVICE)) !== "Missing";
   if (hadService && !(await stopService(run, APP_SERVICE))) {
     err(`${APP_SERVICE} 서비스를 멈추지 못해 업데이트하지 않았어요.`);
@@ -136,10 +146,20 @@ export async function runUpdate(o: UpdateOptions, d: UpdateDeps): Promise<number
     if (hadService && !(await startService(run, APP_SERVICE))) err(`${APP_SERVICE} 서비스를 다시 시작하지 못했어요. Start-Service ${APP_SERVICE}로 시작하세요.`);
   };
 
+  // 3. 백업
+  log("업데이트 전 백업 중…");
+  const b = await d.backup();
+  if (!b.ok) {
+    err(`업데이트 전 백업에 실패해 업데이트하지 않았어요: ${b.message}`);
+    await restart();
+    return 1;
+  }
+  log(`백업: ${b.file}`);
+
   // 4. 새 버전
   log("새 버전 받는 중(scoop update pos)…");
   const upBuckets = await scoop(run, ["update"], { inherit: true });
-  const up = upBuckets.code === 0 ? await scoop(run, ["update", "pos"], { inherit: true }) : upBuckets;
+  const up = upBuckets.code === 0 ? await scoop(run, ["update", "pos", "--global"], { inherit: true }) : upBuckets;
   if (up.code !== 0) {
     const now = readVersion(prefix);
     if (now && now !== d.currentVersion) {
@@ -162,8 +182,7 @@ export async function runUpdate(o: UpdateOptions, d: UpdateDeps): Promise<number
 
   // 5. 새 버전의 마이그레이션(새 코드로 돌리려고 따로 띄운다)
   const newCli = path.join(prefix, "server", "dist", "cli.js");
-  const node = (await scoopNode(run)) ?? d.nodePath;
-  const mig = await run(node, [newCli, "migrate"], { inherit: true, env: childEnv(process.env, { POS_ENV_FILE: d.envFile }) });
+  const mig = await run(globalPaths(d.env).node, [newCli, "migrate"], { inherit: true, env: childEnv(process.env, { POS_ENV_FILE: d.envFile }) });
   if (mig.code !== 0) {
     err("새 버전의 DB 구조 변경(pos migrate)에 실패했어요.");
     await rollback(d, prefix, b.file);

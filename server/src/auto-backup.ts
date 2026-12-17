@@ -20,7 +20,10 @@ import { cutoffDay, syncOldBackupsNotice } from "./retention.js";
  */
 
 export type BackupKind = "nightly" | "update" | "manual";
-export type BackupFailReason = "folder_missing" | "dump_unavailable" | "dump_failed" | "write_failed" | "verify_failed";
+export type BackupFailReason = "folder_missing" | "dump_unavailable" | "dump_failed" | "write_failed" | "verify_failed" | "timed_out";
+
+/** 백업 한 번의 시간 제한. pg_dump가 멈춰도 잠금을 풀고 실패로 남기도록. */
+export const BACKUP_TIME_LIMIT_MS = 60 * 60_000;
 
 export interface BackupTarget {
   dir: string;
@@ -72,8 +75,13 @@ export async function writeBackupFile(
   target: BackupTarget,
   name: string,
   signal?: AbortSignal,
+  limitMs = BACKUP_TIME_LIMIT_MS,
 ): Promise<{ file: string; size: number }> {
   if (signal?.aborted) throw new BackupAbortedError("백업을 그만뒀어요.");
+  const timer = AbortSignal.timeout(limitMs);
+  const sig = signal ? AbortSignal.any([signal, timer]) : timer;
+  const timedOut = () =>
+    new BackupRunError("timed_out", `백업이 ${Math.round(limitMs / 60_000)}분 안에 끝나지 않아 그만뒀어요.`);
   let dirOk = false;
   try {
     dirOk = fs.statSync(target.dir).isDirectory();
@@ -115,11 +123,12 @@ export async function writeBackupFile(
   run.done.catch(() => undefined);
   try {
     const enc = await createEncryptor(target.password, () => run.done);
-    await pipeline(run.stdout, enc, out, { signal });
+    await pipeline(run.stdout, enc, out, { signal: sig });
   } catch (err) {
     run.kill();
     await cleanup();
     if (signal?.aborted) throw new BackupAbortedError("백업을 그만뒀어요.", { cause: err });
+    if (timer.aborted) throw timedOut();
     if (err instanceof DumpUnavailableError) throw new BackupRunError("dump_unavailable", err.message, { cause: err });
     if (err instanceof DumpFailedError) throw new BackupRunError("dump_failed", err.message, { cause: err });
     throw new BackupRunError("write_failed", `백업 파일을 쓰지 못했어요: ${errMessage(err)}`, { cause: err });
@@ -127,10 +136,11 @@ export async function writeBackupFile(
 
   try {
     const sink = new Writable({ write: (_c, _e, cb) => cb() });
-    await pipeline(fs.createReadStream(part), createDecryptor(target.password), sink, { signal });
+    await pipeline(fs.createReadStream(part), createDecryptor(target.password), sink, { signal: sig });
   } catch (err) {
     await cleanup();
     if (signal?.aborted) throw new BackupAbortedError("백업을 그만뒀어요.", { cause: err });
+    if (timer.aborted) throw timedOut();
     throw new BackupRunError("verify_failed", `다 쓴 백업을 다시 풀어 보지 못했어요: ${errMessage(err)}`, { cause: err });
   }
 
@@ -176,7 +186,7 @@ export async function runBackup(
   target: BackupTarget,
   kind: BackupKind,
   now: Date,
-  opts: { notifyOnFail?: boolean; signal?: AbortSignal } = {},
+  opts: { notifyOnFail?: boolean; signal?: AbortSignal; limitMs?: number } = {},
 ): Promise<BackupResult> {
   const lock = await pool.connect();
   try {
@@ -186,7 +196,7 @@ export async function runBackup(
       const { rows: run } = await pool.query<{ id: number }>("INSERT INTO backup_runs(kind, started_at) VALUES ($1, $2) RETURNING id", [kind, now]);
       const id = run[0]!.id;
       try {
-        const { file, size } = await writeBackupFile(dump, target, autoBackupFileName(kind, now), opts.signal);
+        const { file, size } = await writeBackupFile(dump, target, autoBackupFileName(kind, now), opts.signal, opts.limitMs);
         await pool.query("UPDATE backup_runs SET finished_at = now(), ok = true, size = $2, file = $3 WHERE id = $1", [id, size, path.basename(file)]);
         return { ok: true, file, size };
       } catch (err) {
