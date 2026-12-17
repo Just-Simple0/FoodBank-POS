@@ -320,7 +320,7 @@ Serve가 접속 IP를 앱에 넘겨주는지는 공식 문서에 없다. 서버 
 1. 새 버전 확인(GitHub Releases `latest`, 초안·시험판 제외, 공개 저장소라 토큰 불필요). `--check`는 여기까지. 그다음은 관리자 권한이어야 한다.
 2. 전체 설치 확인·폴더 막기 → 묻기(터미널이 아니면 `--yes`가 있어야 한다).
 3. 앱 서비스 중지(백업 뒤 기록이 빠지지 않게) → DB 백업(`update` 종류, 밤 백업과 같은 폴더·암호). 백업이 실패하면(실패 결과든 예외든) 아무것도 받지 않고 앱을 다시 켠 뒤 멈춤. 원래 멈춰 있던 앱은 멈추지도 켜지도 않는다(성공해도 시작하지 않음). 그 밖의 예상하지 못한 오류도 버전이 바뀌었으면 되돌리고, 아니면 원래 앱을 다시 켠다.
-4. 새 버전 받기: `scoop update`(bucket) → `scoop update pos --global`. 받은 뒤 설치 폴더의 `server/package.json` 버전이 새 버전인지 본다. bucket의 매니페스트가 아직 그대로면 다시 시작만 하고 알린다. `scoop update pos`가 실패했는데 버전이 이미 바뀌었으면 되돌린다.
+4. 새 버전 받기: `scoop update`(bucket) → `scoop update pos --global`. 받은 뒤 설치 폴더의 `server/package.json` 버전이 새 버전인지 본다. bucket의 매니페스트가 아직 그대로면 다시 시작만 하고 알린다. `scoop update pos`가 실패했는데 버전이 바뀌었거나 `current`를 읽을 수 없으면(Scoop은 기존 `current`를 끊은 뒤 새 버전을 깐다) 되돌린다. Scoop을 부른 뒤에는 이전 버전이 확인될 때만 그대로 다시 켠다.
 5. 새 버전의 `cli.js migrate`(같은 `pos.env`).
 6. 앱 서비스 시작, `/api/health` 확인.
 - 5·6이 실패하면 `scoop reset pos@이전버전`으로 되돌리고 서비스를 다시 켠 뒤, 2번 백업으로 되살리는 방법을 보여 준다: 앱 멈춤 → 서버 PC 내 문서에 `pos decrypt-backup` → `DROP SCHEMA public CASCADE` → `pg_restore --single-transaction --exit-on-error` → 시작 → 풀어 낸 파일 지우기. 자동으로 DB를 덮어쓰지 않는다.

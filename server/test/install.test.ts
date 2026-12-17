@@ -442,7 +442,7 @@ describe("pos service", () => {
 });
 
 describe("pos update", () => {
-  function updateDeps(opts: { installedAfter?: string; migrateCode?: number; healthy?: boolean; backupOk?: boolean; backupThrows?: boolean; appState?: string; updateFails?: boolean; admin?: boolean } = {}) {
+  function updateDeps(opts: { installedAfter?: string; migrateCode?: number; healthy?: boolean; backupOk?: boolean; backupThrows?: boolean; appState?: string; updateFails?: boolean; currentGone?: boolean; admin?: boolean } = {}) {
     const g = fakeGlobalScoop(path.join(tmp, "scoop-global"), ["pos", "nodejs-lts"]);
     const prefix = path.join(g.root, "apps", "pos", "current");
     const writeVersion = (v: string) => {
@@ -459,6 +459,11 @@ describe("pos update", () => {
     const fake = fakeRunner((c) => {
       if (isPs(c, "IsInRole")) return { stdout: opts.admin === false ? "False" : "True" };
       if (isPs(c, "scoop update pos")) {
+        // Scoop은 기존 current를 끊은 뒤 새 버전을 깐다. 설치가 실패하면 current가 없을 수 있다.
+        if (opts.currentGone) {
+          fs.rmSync(prefix, { recursive: true, force: true });
+          return { code: 1 };
+        }
         writeVersion(opts.installedAfter ?? "0.2.0");
         if (opts.updateFails) return { code: 1 };
       }
@@ -560,6 +565,18 @@ describe("pos update", () => {
     assert.equal(await runUpdate({ yes: true }, ok.deps), 0);
     assert.equal(ok.states[APP_SERVICE], "Stopped");
     assert.ok(!ok.calls.some((c) => isPs(c, "Start-Service")));
+  });
+
+  it("Scoop이 current를 끊고 실패하면(current 없음) 다시 켜기 전에 이전 버전으로 다시 잇는다", async () => {
+    const t = updateDeps({ currentGone: true });
+    assert.equal(await runUpdate({ yes: true }, t.deps), 1);
+    const seq = t.calls.map(label);
+    const reset = seq.indexOf("ps:scoop reset pos@0.1.0");
+    assert.ok(reset >= 0, seq.join("\n"));
+    assert.ok(seq.lastIndexOf(`ps:start ${APP_SERVICE}`) > reset);
+    assert.ok(!seq.some((s) => s.includes("migrate")));
+    assert.equal(t.states[APP_SERVICE], "Running");
+    assert.match(t.errs.join("\n"), /설치 폴더를 읽을 수 없음/);
   });
 
   it("마이그레이션이 실패하면 이전 버전으로 되돌리고 백업으로 되살리는 방법을 알려 준다(DB는 건드리지 않음)", async () => {

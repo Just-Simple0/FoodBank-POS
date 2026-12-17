@@ -147,16 +147,15 @@ export async function runUpdate(o: UpdateOptions, d: UpdateDeps): Promise<number
   const restart = async () => {
     if (wasRunning && !(await startService(run, APP_SERVICE))) err(`${APP_SERVICE} 서비스를 다시 시작하지 못했어요. Start-Service ${APP_SERVICE}로 시작하세요.`);
   };
-  const s: UpdateState = { backupFile: null };
+  const s: UpdateState = { backupFile: null, scoopTried: false };
   try {
     return await afterStop(d, prefix, latest, wasRunning, restart, s);
   } catch (e) {
     // 예상하지 못한 오류(DB 연결, PowerShell 실행 등): 버전이 바뀌었으면 되돌리고, 아니면 원래 앱을 다시 켠다.
     err(`업데이트 중 오류가 났어요: ${e instanceof Error ? e.message : String(e)}`);
     try {
-      const now = readVersion(prefix);
-      if (now && now !== d.currentVersion && s.backupFile) await rollback(d, prefix, s.backupFile, wasRunning);
-      else if (now && now !== d.currentVersion) err(`버전이 ${now}로 바뀌었어요. scoop reset pos@${d.currentVersion}을 직접 실행하세요.`);
+      // Scoop을 부른 뒤에는 이전 버전이 확인될 때만 그대로 다시 켠다(current가 없거나 깨졌으면 되돌린다).
+      if (s.scoopTried && readVersion(prefix) !== d.currentVersion) await rollback(d, prefix, s.backupFile!, wasRunning);
       else await restart();
     } catch (e2) {
       err(`되돌리는 중에도 오류가 났어요: ${e2 instanceof Error ? e2.message : String(e2)}. Start-Service ${APP_SERVICE}로 앱 상태를 확인하세요.`);
@@ -167,6 +166,8 @@ export async function runUpdate(o: UpdateOptions, d: UpdateDeps): Promise<number
 
 interface UpdateState {
   backupFile: string | null;
+  /** scoop update를 불렀는지. 그 뒤로는 current가 이전 버전인지 확인한 뒤에만 다시 켠다. */
+  scoopTried: boolean;
 }
 
 /** 앱을 멈춘 뒤의 3~6단계. 실패하면 스스로 되돌리고 1을 돌려준다. 예외는 runUpdate가 받아 앱을 되살린다. */
@@ -191,13 +192,15 @@ async function afterStop(d: UpdateDeps, prefix: string, latest: string, wasRunni
 
   // 4. 새 버전
   log("새 버전 받는 중(scoop update pos --global)…");
+  s.scoopTried = true;
   const upBuckets = await scoop(run, ["update"], { inherit: true });
   const up = upBuckets.code === 0 ? await scoop(run, ["update", "pos", "--global"], { inherit: true }) : upBuckets;
   if (up.code !== 0) {
     const now = readVersion(prefix);
-    if (now && now !== d.currentVersion) {
-      // 버전은 바뀌었는데 Scoop이 도중에 실패했다: 새 버전으로 띄우지 않고 되돌린다.
-      err(`scoop update가 도중에 실패했어요(지금 ${now}).`);
+    if (now !== d.currentVersion) {
+      // Scoop이 도중에 실패해 버전이 바뀌었거나, 기존 current를 끊은 뒤 새 버전 설치가 실패해 current가 없다:
+      // 그대로 다시 켜지 않고 이전 버전으로 되돌린다(scoop reset이 current를 다시 잇는다).
+      err(`scoop update가 도중에 실패했어요(지금 ${now ?? "설치 폴더를 읽을 수 없음"}).`);
       await rollback(d, prefix, b.file, wasRunning);
       return 1;
     }
@@ -208,7 +211,7 @@ async function afterStop(d: UpdateDeps, prefix: string, latest: string, wasRunni
   const installed = readVersion(prefix);
   if (installed !== latest) {
     err(`Scoop이 아직 ${latest}를 받지 않았어요(지금 ${installed ?? "알 수 없음"}). 매니페스트가 새 버전을 가리키는지 확인하세요.`);
-    if (installed && installed !== d.currentVersion) await rollback(d, prefix, b.file, wasRunning);
+    if (installed !== d.currentVersion) await rollback(d, prefix, b.file, wasRunning);
     else await restart();
     return 1;
   }
