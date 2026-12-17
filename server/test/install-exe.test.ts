@@ -1,8 +1,10 @@
 import assert from "node:assert/strict";
+import { execFile } from "node:child_process";
 import { createHash } from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { pathToFileURL } from "node:url";
 import { afterEach, beforeEach, describe, it } from "node:test";
 import { ConfigError, loadConfig } from "../src/config.js";
 import { downloadInstaller, parseSha256File, pruneInstallers } from "../src/ops/installer-download.js";
@@ -11,7 +13,7 @@ import { runSetup, type SetupDeps } from "../src/ops/setup.js";
 import { dataLayout, exeInstall, installPaths, LAYOUT_MARKER, PS_UTF8, scoopInstall, type InstallPaths, type RunOptions, type Runner } from "../src/ops/system.js";
 import { copyRunnerNode, launchUpdateTask, RUNNER_NODE, samePath, UPDATE_TASK, updateLogName } from "../src/ops/update-launch.js";
 import { INSTALLER_ARGS, installerName, runUpdate, type UpdateDeps, type UpdateStatus } from "../src/ops/update.js";
-import { acquireUpdateLock, lockPath, updateLocked, type LockEnv } from "../src/update-lock.js";
+import { acquireUpdateLock, GUARD_FILE, lockPath, updateLocked, type LockEnv } from "../src/update-lock.js";
 import { inProgress, readStatus, STALE_MS, statusPath, writeStatus } from "../src/update-status.js";
 
 /**
@@ -202,7 +204,7 @@ describe(".exe 설치에서 pos setup·service", () => {
 
 describe(".exe 설치에서 pos update", () => {
   function exeUpdate(
-    opts: { migrateCode?: number; installFails?: boolean; installFailsKeepingVersion?: boolean; fetchFails?: boolean; pgState?: string; runningInstallNode?: boolean; latest?: string; dbOk?: boolean } = {},
+    opts: { migrateCode?: number; installFails?: boolean; installFailsKeepingVersion?: boolean; fetchFails?: boolean; pgState?: string; runningInstallNode?: boolean; latest?: string; dbOk?: boolean; pgStartFailsOnce?: boolean } = {},
   ) {
     const g = fakeExeInstall(path.join(tmp, "FoodBankPOS"));
     const setups = path.join(tmp, "dl");
@@ -212,6 +214,7 @@ describe(".exe 설치에서 pos update", () => {
     const errs: string[] = [];
     const statuses: UpdateStatus[] = [];
     const fetched: string[] = [];
+    let pgFailed = false;
     const fake = fakeRunner((c) => {
       if (isPs(c, "IsInRole")) return { stdout: "True" };
       if (isPs(c, "Stop-Service")) {
@@ -219,7 +222,14 @@ describe(".exe 설치에서 pos update", () => {
         return;
       }
       if (isPs(c, "Get-Service")) return { stdout: states[c.opts!.env!.POS_SERVICE!] ?? "Missing" };
-      if (isPs(c, "Start-Service")) states[c.opts!.env!.POS_SERVICE!] = "Running";
+      if (isPs(c, "Start-Service")) {
+        // 새 버전 파일로는 PostgreSQL이 켜지지 않음(이전 버전으로 되돌리면 켜짐).
+        if (opts.pgStartFailsOnce && c.opts!.env!.POS_SERVICE === PG_SERVICE && !pgFailed) {
+          pgFailed = true;
+          return { code: 1 };
+        }
+        states[c.opts!.env!.POS_SERVICE!] = "Running";
+      }
       if (base(c.cmd).startsWith("FoodBankPOS-Setup-")) {
         // 설치 파일은 PostgreSQL이 멈춘 동안에만 돈다(pgsql 폴더를 바꾸므로).
         assert.equal(states[PG_SERVICE] === "Running", false, "설치 파일은 PostgreSQL을 멈춘 뒤에");
@@ -327,6 +337,18 @@ describe(".exe 설치에서 pos update", () => {
     assert.equal(t.states[PG_SERVICE], "Running");
     assert.match(t.errs.join("\n"), /도중에 실패/);
     assert.match(t.out.join("\n"), /DB: 접속돼요/);
+  });
+
+  it("새 버전에서 PostgreSQL이 켜지지 않으면 이전 설치 파일로 되돌린 뒤 업데이트 전처럼 PostgreSQL을 다시 켠다", async () => {
+    const t = exeUpdate({ pgStartFailsOnce: true });
+    assert.equal(await runUpdate({ yes: true }, t.deps), 1);
+    const seq = t.calls.map(label).filter((s) => !s.startsWith("ps:state"));
+    const j = seq.indexOf(`FoodBankPOS-Setup-0.1.0 ${INSTALLER_ARGS.join(" ")}`);
+    assert.ok(j >= 0, seq.join("\n"));
+    assert.ok(seq.slice(j).includes(`ps:start ${PG_SERVICE}`), seq.join("\n"));
+    assert.equal(t.states[PG_SERVICE], "Running");
+    assert.equal(t.states[APP_SERVICE], "Running");
+    assert.equal(t.dbChecks(), 1);
   });
 
   it("되돌린 뒤 DB에 접속되지 않으면 PostgreSQL 서비스를 확인하라고 알린다", async () => {
@@ -552,6 +574,53 @@ describe("업데이트 잠금", () => {
     assert.ok(a.ok && b.ok);
     a.release();
     assert.equal(JSON.parse(fs.readFileSync(lockPath(dir), "utf8")).pid, 200);
+  });
+
+  it("다른 프로세스가 회수 중(보호 표시)이면 버려진 잠금도 지우지 않고, 도중에 끝난 프로세스의 보호 표시는 치운다", () => {
+    const dir = path.join(tmp, "updates");
+    assert.ok(acquireUpdateLock(dir, "cli", {}, env({ pid: 100 })).ok);
+    const guard = path.join(dir, GUARD_FILE);
+    fs.writeFileSync(guard, "999 예시");
+    const dead = env({ pid: 200, alive: () => false });
+    assert.equal(acquireUpdateLock(dir, "cli", {}, dead).ok, false);
+    assert.equal(JSON.parse(fs.readFileSync(lockPath(dir), "utf8")).pid, 100);
+    // 10초보다 오래된 보호 표시는 잡은 쪽이 끝난 것.
+    const old = new Date(Date.now() - 60_000);
+    fs.utimesSync(guard, old, old);
+    assert.ok(acquireUpdateLock(dir, "cli", {}, dead).ok);
+    assert.equal(JSON.parse(fs.readFileSync(lockPath(dir), "utf8")).pid, 200);
+    assert.equal(fs.existsSync(guard), false);
+  });
+
+  it("같은 버려진 잠금을 여러 프로세스가 동시에 회수해도 하나만 잡는다", async () => {
+    const worker = path.join(tmp, "lock-worker.ts");
+    fs.writeFileSync(
+      worker,
+      [
+        `import { acquireUpdateLock, processAlive } from ${JSON.stringify(pathToFileURL(path.resolve("src/update-lock.ts")).href)};`,
+        "const [dir, startAt] = process.argv.slice(2);",
+        "while (Date.now() < Number(startAt)) {}",
+        "const r = acquireUpdateLock(dir, 'cli', {}, { now: () => new Date(), pid: process.pid, alive: (p) => p !== 999 && processAlive(p) });",
+        "console.log(r.ok ? 'ok' : 'no');",
+        // 다른 프로세스가 회수를 끝낼 때까지 살아 있는다(끝난 프로세스의 잠금은 버려진 것으로 보므로).
+        "setTimeout(() => undefined, 1500);",
+      ].join("\n"),
+    );
+    for (let round = 0; round < 3; round++) {
+      const dir = path.join(tmp, `race${round}`);
+      fs.mkdirSync(dir, { recursive: true });
+      fs.writeFileSync(lockPath(dir), JSON.stringify({ owner: "cli", pid: 999, startedAt: new Date().toISOString() }));
+      const startAt = Date.now() + 1500;
+      const outs = await Promise.all(
+        Array.from({ length: 6 }, () =>
+          new Promise<string>((resolve, reject) =>
+            execFile(process.execPath, ["--import", "tsx", worker, dir, String(startAt)], { cwd: process.cwd() }, (e, stdout) => (e ? reject(e) : resolve(stdout.trim()))),
+          ),
+        ),
+      );
+      assert.equal(outs.filter((o) => o === "ok").length, 1, `round ${round}: ${outs.join(",")}`);
+      assert.notEqual(JSON.parse(fs.readFileSync(lockPath(dir), "utf8")).pid, 999);
+    }
   });
 
   it("읽을 수 없는 잠금 파일은 잠깐 기다린 뒤에만 버린다", () => {

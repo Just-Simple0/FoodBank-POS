@@ -171,10 +171,14 @@ function scoopTrack(d: UpdateDeps): Track {
 function exeTrack(d: UpdateDeps, newSetup: string, oldSetup: string): Track {
   const { run, err } = d;
   let started = false;
+  // 업데이트 전 PostgreSQL이 돌고 있었는지는 처음 한 번만 본다. 새 버전에서 시작이 실패해 멈춰 있어도,
+  // 되돌릴 때 이전 파일로 다시 켜야 하므로.
+  let pgWasRunning: boolean | null = null;
   const runSetup = async (file: string, isNew: boolean) => {
     const pg = await serviceState(run, PG_SERVICE);
-    const pgWasRunning = pg !== "Missing" && pg !== "Stopped";
-    if (pgWasRunning && !(await stopService(run, PG_SERVICE))) {
+    const pgRunningNow = pg !== "Missing" && pg !== "Stopped";
+    if (pgWasRunning === null) pgWasRunning = pgRunningNow;
+    if (pgRunningNow && !(await stopService(run, PG_SERVICE))) {
       err(`${PG_SERVICE} 서비스를 멈추지 못해 설치 파일을 실행하지 않았어요.`);
       return false;
     }
