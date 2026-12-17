@@ -1,6 +1,9 @@
 import fs from "node:fs";
 import path from "node:path";
+import { acquireUpdateLock } from "../update-lock.js";
+import { readStatus, writeStatus } from "../update-status.js";
 import { powershell, type Runner } from "./system.js";
+import type { UpdateStatus } from "./update.js";
 
 /**
  * 관리직 화면에서 누른 업데이트를 앱과 떨어진 작업으로 띄운다.
@@ -59,4 +62,53 @@ export function samePath(a: string, b: string, platform: NodeJS.Platform = proce
 /** 화면에서 띄운 업데이트의 기록 파일 이름(시각이 들어가 겹치지 않는다). */
 export function updateLogName(now: Date): string {
   return `update-${now.toISOString().replace(/[:.]/g, "-")}.log`;
+}
+
+/** 화면이 남긴 queued 기록이 그대로면(이 작업이 넘겨받지 못함) 화면 잠금을 넘겨받아 놓고 실패로 기록한다. */
+export function finishQueued(updatesDir: string, queued: UpdateStatus, now: () => Date = () => new Date()): void {
+  const cur = readStatus(updatesDir);
+  if (cur?.state !== "queued" || cur.startedAt !== queued.startedAt) return;
+  const lock = acquireUpdateLock(updatesDir, "cli", { adopt: true });
+  if (!lock.ok) return; // 다른 업데이트가 잡고 있으면 그쪽 기록을 덮지 않는다.
+  try {
+    writeStatus(updatesDir, {
+      ...queued,
+      state: "done",
+      finishedAt: now().toISOString(),
+      ok: false,
+      message: "업데이트 작업이 시작 단계에서 멈췄어요. logs 폴더의 update-*.log를 확인하세요.",
+    });
+  } finally {
+    lock.release();
+  }
+}
+
+/** 터미널 pos update의 Node 사본 폴더(pos.cmd가 실행마다 updates\run-<난수>에 만든다). */
+const RUN_DIR = /^run-\d+$/;
+/** 이보다 오래된 사본 폴더만 치운다(막 복사를 마치고 띄우려는 다른 pos update의 폴더를 건드리지 않게). */
+export const RUN_DIR_KEEP_MS = 60 * 60_000;
+
+/** 지난 사본 폴더를 치운다. 지금 쓰는 폴더와 돌고 있는 사본(Windows가 지우지 못하게 막음)은 남는다. 지운 개수. */
+export function pruneRunnerDirs(updatesDir: string, keep: string, now: Date = new Date()): number {
+  let n = 0;
+  let names: string[];
+  try {
+    names = fs.readdirSync(updatesDir);
+  } catch {
+    return 0;
+  }
+  for (const name of names) {
+    if (!RUN_DIR.test(name)) continue;
+    const dir = path.join(updatesDir, name);
+    if (samePath(dir, keep)) continue;
+    try {
+      const st = fs.lstatSync(dir);
+      if (!st.isDirectory() || now.getTime() - st.mtimeMs < RUN_DIR_KEEP_MS) continue;
+      fs.rmSync(dir, { recursive: true });
+      n++;
+    } catch {
+      // 돌고 있는 사본이거나 이미 없음: 다음에 다시 본다.
+    }
+  }
+  return n;
 }

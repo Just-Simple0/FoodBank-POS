@@ -185,8 +185,11 @@ for (const need of ["server/dist/cli.js", "web/dist/index.html"]) {
 }
 
 // Node 찾는 순서: .exe 설치의 node\node.exe(<설치 폴더>\app\pos.cmd에서 ..\node) → Scoop의 nodejs-lts → PATH의 node.
-// .exe 설치에서 pos update는 node.exe 사본(<설치 폴더>\updates\node-runner.exe)으로 돌린다. 설치 파일이 node\node.exe를 바꿀 수 있게.
-// 사본은 관리자만 고칠 수 있는 설치 폴더 안에 둔다. 만들지 못하면(관리자 권한이 없는 등) 그냥 돌리고, 업데이트는 cli가 거절한다.
+// .exe 설치에서 pos update는 node.exe 사본(<설치 폴더>\updates\run-<난수>\node-runner.exe)으로 돌린다. 설치 파일이 node\node.exe를 바꿀 수 있게.
+// 사본은 관리자만 고칠 수 있는 설치 폴더 안에 둔다. 실행마다 새 폴더(mkdir은 이미 있으면 실패)에 복사해, 동시에 친 pos update가
+// 서로의 사본을 덮어쓰지 않는다. 같은 초에 뜬 cmd는 %RANDOM%이 같은 순서로 나오므로, 이름이 겹치면 다음 난수로 다시 한다.
+// 다섯 번 안에 만들지 못하면(관리자 권한이 없는 등) 그냥 돌리고, 업데이트는 cli가 거절한다.
+// 지난 사본 폴더는 cli가 업데이트할 때 치운다(돌고 있는 것은 Windows가 지우지 못하게 막는다).
 // 업데이트가 이 파일(pos.cmd)을 바꿔도 cmd가 남은 줄을 다시 읽지 않도록, 실행과 끝내기를 한 줄에 둔다.
 const POS_CMD = [
   "@echo off",
@@ -198,7 +201,13 @@ const POS_CMD = [
   '"%POS_NODE%" "%~dp0server\\dist\\cli.js" %* & exit /b',
   ":runner",
   'if not exist "%~dp0..\\updates" mkdir "%~dp0..\\updates" >nul 2>&1',
-  'copy /y "%POS_NODE%" "%~dp0..\\updates\\node-runner.exe" >nul 2>&1 && set "POS_NODE=%~dp0..\\updates\\node-runner.exe"',
+  "set /a POS_TRY=0",
+  ":runner_try",
+  "set /a POS_TRY+=1",
+  'if %POS_TRY% gtr 5 exit /b 0',
+  'set "POS_RUN=%~dp0..\\updates\\run-%RANDOM%%RANDOM%%RANDOM%"',
+  'mkdir "%POS_RUN%" >nul 2>&1 || goto runner_try',
+  'copy /b "%POS_NODE%" "%POS_RUN%\\node-runner.exe" >nul 2>&1 && set "POS_NODE=%POS_RUN%\\node-runner.exe"',
   "exit /b 0",
   "",
 ].join("\r\n");

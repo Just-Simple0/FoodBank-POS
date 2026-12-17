@@ -19,7 +19,7 @@ import { provisionDatabase, runSetup } from "./ops/setup.js";
 import { downloadInstaller, pruneInstallers } from "./ops/installer-download.js";
 import { appHosts, dataLayout, installPaths, listeningOnAny, portInUse, spawnRunner, waitForHealth, type InstallPaths } from "./ops/system.js";
 import { DEFAULT_RELEASES_URL, fetchLatestVersion, runUpdate, type UpdateStatus } from "./ops/update.js";
-import { copyRunnerNode, launchUpdateTask, samePath, updateLogName } from "./ops/update-launch.js";
+import { copyRunnerNode, finishQueued, launchUpdateTask, pruneRunnerDirs, samePath, updateLogName } from "./ops/update-launch.js";
 import { notify } from "./access.js";
 import { UpdateBusyError, UpdateChecker, type UpdateControl } from "./update-check.js";
 import { acquireUpdateLock, updateLocked } from "./update-lock.js";
@@ -602,11 +602,12 @@ async function main(argv: string[]): Promise<number> {
       });
       const g = install();
       const L = dataLayout();
+      if (g.kind === "exe") pruneRunnerDirs(g.updates, path.dirname(process.execPath));
       // 관리직 화면에서 띄운 업데이트(창이 없는 SYSTEM 작업): 출력은 logs\update-<시각>.log에.
       let out = log;
       let outErr = errLog;
       let logFd: number | null = null;
-      let queuedTo: string | undefined;
+      let queued: UpdateStatus | null = null;
       if (values["from-screen"]) {
         fs.mkdirSync(L.logs, { recursive: true });
         logFd = fs.openSync(path.join(L.logs, updateLogName(new Date())), "a");
@@ -621,12 +622,13 @@ async function main(argv: string[]): Promise<number> {
         out = write;
         outErr = write;
         const q = readStatus(L.updates);
-        if (q?.state === "queued") queuedTo = q.to;
+        if (q?.state === "queued") queued = q;
       }
-      const target = backupTarget(config);
-      const dump = pgDumpSource(config.databaseUrl, config.pgDumpBin);
+      const queuedTo = queued?.to;
       let last: UpdateStatus | null = null;
       try {
+        const target = backupTarget(config);
+        const dump = pgDumpSource(config.databaseUrl, config.pgDumpBin);
         const code = await runUpdate(
           { check: values.check, yes: values.yes, queuedTo },
           {
@@ -665,7 +667,12 @@ async function main(argv: string[]): Promise<number> {
           );
         }
         return code;
+      } catch (e) {
+        outErr(`업데이트 중 오류가 났어요: ${e instanceof Error ? e.message : String(e)}`);
+        return 1;
       } finally {
+        // 화면에서 띄웠는데 업데이트가 넘겨받기 전에 끝남: 기다리는 표시와 화면 잠금이 2시간 남지 않게 실패로 끝낸다.
+        if (queued) finishQueued(L.updates, queued);
         if (logFd !== null) fs.closeSync(logFd);
       }
     }

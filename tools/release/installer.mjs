@@ -71,18 +71,51 @@ export function checkSha256(actual, expected) {
 }
 
 /**
+ * 인증서 주체(X.500 이름, "CN=..., O=..., C=US")를 [키, 값] 목록으로 나눈다.
+ * 따옴표 안의 쉼표와 백슬래시로 이스케이프한 글자(\,)는 값의 일부로 본다(구분자로 보면 남의 이름 안에 O=를 숨길 수 있다).
+ */
+export function parseDn(subject) {
+  const parts = [];
+  let cur = "";
+  let quoted = false;
+  const s = String(subject);
+  for (let i = 0; i < s.length; i++) {
+    const ch = s[i];
+    if (ch === "\\" && i + 1 < s.length) {
+      cur += s[++i];
+      continue;
+    }
+    if (ch === '"') {
+      quoted = !quoted;
+      continue;
+    }
+    if ((ch === "," || ch === "+") && !quoted) {
+      parts.push(cur);
+      cur = "";
+      continue;
+    }
+    cur += ch;
+  }
+  parts.push(cur);
+  return parts
+    .map((p) => p.trim())
+    .filter(Boolean)
+    .map((p) => {
+      const at = p.indexOf("=");
+      return at < 0 ? [p.toUpperCase(), ""] : [p.slice(0, at).trim().toUpperCase(), p.slice(at + 1).trim()];
+    });
+}
+
+/**
  * Get-AuthenticodeSignature 결과("상태|서명 인증서 주체")가 믿을 만한지.
- * 상태가 Valid이고 주체의 O(조직)가 signer와 정확히 같아야 한다.
+ * 상태가 Valid이고 주체의 O(조직)가 하나뿐이며 signer와 정확히 같아야 한다.
  */
 export function checkSigner(output, signer) {
   const [status, ...rest] = String(output).trim().split("|");
   if (status !== "Valid") return `서명이 유효하지 않아요(${status || "없음"})`;
   const subject = rest.join("|");
-  const org = subject
-    .split(/,\s*/)
-    .map((p) => p.split("="))
-    .find(([k]) => k.trim().toUpperCase() === "O");
-  if (!org || org.slice(1).join("=").trim().replace(/^"|"$/g, "") !== signer) return `서명한 곳이 ${signer}가 아니에요(${subject || "없음"})`;
+  const orgs = parseDn(subject).filter(([k]) => k === "O");
+  if (orgs.length !== 1 || orgs[0][1] !== signer) return `서명한 곳이 ${signer}가 아니에요(${subject || "없음"})`;
   return "ok";
 }
 

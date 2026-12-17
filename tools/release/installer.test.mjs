@@ -5,7 +5,7 @@ import os from "node:os";
 import path from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
-import { checkSha256, checkSigner, fileNameOf, isccCandidates, keepPgPath, parseDeps, peLinkerVersion, requiredVcMinor, vcMinorOf, windowsPowerShellEnv, sha256File, sha256Line, thirdPartyText } from "./installer.mjs";
+import { checkSha256, checkSigner, fileNameOf, parseDn, isccCandidates, keepPgPath, parseDeps, peLinkerVersion, requiredVcMinor, vcMinorOf, windowsPowerShellEnv, sha256File, sha256Line, thirdPartyText } from "./installer.mjs";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..");
 const depsText = fs.readFileSync(path.join(root, "packaging", "windows", "deps.json"), "utf8");
@@ -51,6 +51,13 @@ test("Visual C++ 런타임 설치 파일은 Microsoft의 유효한 서명만 받
   assert.match(checkSigner("Valid|CN=Microsoft Corporation, O=Microsoft Corporation Fake, C=US", "Microsoft Corporation"), /서명한 곳/);
   assert.match(checkSigner("Valid|CN=Microsoft Corporation, O=Example Ltd, C=US", "Microsoft Corporation"), /서명한 곳/);
   assert.match(checkSigner("Valid|CN=Example, C=US", "Microsoft Corporation"), /서명한 곳/);
+  // 이스케이프한 쉼표나 따옴표 안에 O=를 숨겨도, O가 둘이어도 거절한다.
+  assert.match(checkSigner("Valid|CN=Evil\\, O=Microsoft Corporation, O=Evil Inc, C=US", "Microsoft Corporation"), /서명한 곳/);
+  assert.match(checkSigner('Valid|CN="Evil, O=Microsoft Corporation", O=Evil Inc, C=US', "Microsoft Corporation"), /서명한 곳/);
+  assert.match(checkSigner('Valid|CN="Evil, O=Microsoft Corporation", C=US', "Microsoft Corporation"), /서명한 곳/);
+  assert.match(checkSigner("Valid|CN=X, O=Microsoft Corporation, O=Evil Inc, C=US", "Microsoft Corporation"), /서명한 곳/);
+  assert.equal(checkSigner('Valid|CN=Microsoft Corporation, O="Microsoft Corporation", C=US', "Microsoft Corporation"), "ok");
+  assert.deepEqual(parseDn('CN="a, b", O=c\\, d+OU=e'), [["CN", "a, b"], ["O", "c, d"], ["OU", "e"]]);
 });
 
 test("sha256 맞추기", () => {

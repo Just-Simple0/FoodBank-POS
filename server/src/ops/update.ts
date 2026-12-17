@@ -220,7 +220,13 @@ export function installerExitMessage(code: number | null): string {
 export async function runUpdate(o: UpdateOptions, d: UpdateDeps): Promise<number> {
   if (o.check || !d.acquireLock || d.platform !== "win32") return runUpdateUnlocked(o, d);
   // 화면·터미널 공통 잠금: 받기·백업·서비스 변경보다 먼저 잡는다. 못 잡으면 진행 상황도 쓰지 않는다(진행 중인 쪽 기록을 덮지 않게).
-  const lock = d.acquireLock();
+  let lock: LockResult;
+  try {
+    lock = d.acquireLock();
+  } catch (e) {
+    d.err(`업데이트 잠금을 잡지 못해 업데이트하지 않았어요: ${e instanceof Error ? e.message : String(e)}`);
+    return 1;
+  }
   if (!lock.ok) {
     d.err(busyMessage(lock.holder));
     return 1;
@@ -255,10 +261,17 @@ async function runUpdateUnlocked(o: UpdateOptions, d: UpdateDeps): Promise<numbe
       d.err(m);
     },
   };
-  const code = await updateInner(o, inner, (from, to) => {
-    started = { state: "running", from, to, startedAt: now().toISOString() };
-    d.onStatus!(started);
-  });
+  let code: number;
+  try {
+    code = await updateInner(o, inner, (from, to) => {
+      started = { state: "running", from, to, startedAt: now().toISOString() };
+      d.onStatus!(started);
+    });
+  } catch (e) {
+    // 예상하지 못한 예외도 결과(done, 실패)를 남긴 뒤 잠금을 놓는다. 화면이 running·queued 기록만 보고 막히지 않게.
+    inner.err(`업데이트 중 오류가 났어요: ${e instanceof Error ? e.message : String(e)}`);
+    code = 1;
+  }
   const s = started as UpdateStatus | null;
   const end = { state: "done" as const, finishedAt: now().toISOString(), ok: code === 0, ...(code === 0 ? {} : { message: lastError.slice(0, 300) }) };
   if (s) d.onStatus({ ...s, ...end });
@@ -351,19 +364,31 @@ async function updateInner(o: UpdateOptions, d: UpdateDeps, markStarted: (from: 
 
   // 2. 앱 멈춤: 백업 뒤에 들어온 방문·제공이 복구용 백업에서 빠지지 않게, 앱 쓰기를 먼저 막는다(PostgreSQL은 켜 둔다).
   // 원래 돌고 있던 경우에만 멈추고, 끝나거나 실패하면 그때만 다시 켠다(관리자가 일부러 멈춰 둔 앱은 켜지 않는다).
-  const before = await serviceState(run, APP_SERVICE);
-  const wasRunning = before !== "Missing" && before !== "Stopped";
-  if (wasRunning && !(await stopService(run, APP_SERVICE))) {
-    err(`${APP_SERVICE} 서비스를 멈추지 못해 업데이트하지 않았어요.`);
-    return 1;
-  }
+  let wasRunning = false;
   const restart = async () => {
     if (wasRunning && !(await startService(run, APP_SERVICE))) err(`${APP_SERVICE} 서비스를 다시 시작하지 못했어요. Start-Service ${APP_SERVICE}로 시작하세요.`);
   };
-  // 서비스가 아니라 pos start로 직접 띄운 앱이 같은 DB에 계속 쓰고 있으면 백업 뒤 기록이 빠진다: 시작하지 않는다.
-  if (await d.appListening(d.port)) {
-    err(`앱이 아직 ${d.port}번 포트에서 돌고 있어요(pos start로 직접 띄운 창 등). 그 창을 닫은 뒤 다시 하세요. 아무것도 바꾸지 않았어요.`);
-    await restart();
+  try {
+    const before = await serviceState(run, APP_SERVICE);
+    wasRunning = before !== "Missing" && before !== "Stopped";
+    if (wasRunning && !(await stopService(run, APP_SERVICE))) {
+      err(`${APP_SERVICE} 서비스를 멈추지 못해 업데이트하지 않았어요.`);
+      return 1;
+    }
+    // 서비스가 아니라 pos start로 직접 띄운 앱이 같은 DB에 계속 쓰고 있으면 백업 뒤 기록이 빠진다: 시작하지 않는다.
+    if (await d.appListening(d.port)) {
+      err(`앱이 아직 ${d.port}번 포트에서 돌고 있어요(pos start로 직접 띄운 창 등). 그 창을 닫은 뒤 다시 하세요. 아무것도 바꾸지 않았어요.`);
+      await restart();
+      return 1;
+    }
+  } catch (e) {
+    // 서비스 상태를 읽거나 포트를 보다 예외: 아무것도 바꾸지 않았으니 원래 앱만 되살린다.
+    err(`앱을 멈추는 단계에서 오류가 나 업데이트하지 않았어요: ${e instanceof Error ? e.message : String(e)}`);
+    try {
+      await restart();
+    } catch {
+      err(`${APP_SERVICE} 서비스를 다시 시작하지 못했어요. Start-Service ${APP_SERVICE}로 시작하세요.`);
+    }
     return 1;
   }
   const s: UpdateState = { backupFile: null, installTried: false };

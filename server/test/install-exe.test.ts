@@ -11,7 +11,7 @@ import { downloadInstaller, parseSha256File, pruneInstallers } from "../src/ops/
 import { APP_SERVICE, PG_SERVICE, serviceInstall, type ServiceDeps } from "../src/ops/service.js";
 import { runSetup, type SetupDeps } from "../src/ops/setup.js";
 import { dataLayout, exeInstall, installPaths, LAYOUT_MARKER, PS_UTF8, scoopInstall, type InstallPaths, type RunOptions, type Runner } from "../src/ops/system.js";
-import { copyRunnerNode, launchUpdateTask, RUNNER_NODE, samePath, UPDATE_TASK, updateLogName } from "../src/ops/update-launch.js";
+import { copyRunnerNode, finishQueued, launchUpdateTask, pruneRunnerDirs, RUN_DIR_KEEP_MS, RUNNER_NODE, samePath, UPDATE_TASK, updateLogName } from "../src/ops/update-launch.js";
 import { INSTALLER_ARGS, installerName, runUpdate, type UpdateDeps, type UpdateStatus } from "../src/ops/update.js";
 import { acquireUpdateLock, GUARD_FILE, lockPath, parseBootId, takeGuard, tasklistIsPos, updateLocked, type LockEnv } from "../src/update-lock.js";
 import { inProgress, readStatus, STALE_MS, statusPath, writeStatus } from "../src/update-status.js";
@@ -204,7 +204,7 @@ describe(".exe 설치에서 pos setup·service", () => {
 
 describe(".exe 설치에서 pos update", () => {
   function exeUpdate(
-    opts: { migrateCode?: number; installFails?: boolean; installFailsKeepingVersion?: boolean; installerCode?: number; fetchFails?: boolean; pgState?: string; runningInstallNode?: boolean; latest?: string; dbOk?: boolean; pgStartFailsOnce?: boolean } = {},
+    opts: { migrateCode?: number; installFails?: boolean; installFailsKeepingVersion?: boolean; installerCode?: number; fetchFails?: boolean; pgState?: string; runningInstallNode?: boolean; latest?: string; dbOk?: boolean; pgStartFailsOnce?: boolean; stateFails?: boolean } = {},
   ) {
     const g = fakeExeInstall(path.join(tmp, "FoodBankPOS"));
     const setups = path.join(tmp, "dl");
@@ -221,7 +221,7 @@ describe(".exe 설치에서 pos update", () => {
         states[c.opts!.env!.POS_SERVICE!] = "Stopped";
         return;
       }
-      if (isPs(c, "Get-Service")) return { stdout: states[c.opts!.env!.POS_SERVICE!] ?? "Missing" };
+      if (isPs(c, "Get-Service")) return opts.stateFails ? { code: 1, stderr: "PowerShell 오류(예시)" } : { stdout: states[c.opts!.env!.POS_SERVICE!] ?? "Missing" };
       if (isPs(c, "Start-Service")) {
         // 새 버전 파일로는 PostgreSQL이 켜지지 않음(이전 버전으로 되돌리면 켜짐).
         if (opts.pgStartFailsOnce && c.opts!.env!.POS_SERVICE === PG_SERVICE && !pgFailed) {
@@ -454,6 +454,47 @@ describe(".exe 설치에서 pos update", () => {
     assert.equal(failed.statuses.length, 1);
     assert.equal(failed.statuses[0]!.ok, false);
     assert.match(failed.statuses[0]!.message ?? "", /설치 파일을 받지 못해/);
+  });
+
+  it("서비스 상태를 읽다 예외가 나도 실패 결과를 남기고 잠금을 놓아 다시 할 수 있다(화면에서 띄운 것도)", async () => {
+    const dir = path.join(tmp, "updates");
+    assert.ok(acquireUpdateLock(dir, "screen").ok);
+    const t = exeUpdate({ stateFails: true });
+    t.deps.acquireLock = () => acquireUpdateLock(dir, "cli", { adopt: true });
+    assert.equal(await runUpdate({ yes: true, queuedTo: "0.2.0" }, t.deps), 1);
+    const done = t.statuses.at(-1)!;
+    assert.equal(done.state, "done");
+    assert.equal(done.ok, false);
+    assert.match(done.message ?? "", /서비스 상태를 읽지 못했어요/);
+    assert.equal(fs.existsSync(lockPath(dir)), false);
+    assert.ok(!t.calls.some((c) => isPs(c, "Stop-Service")));
+    // 놓았으니 바로 다시 잡을 수 있다.
+    const again = acquireUpdateLock(dir, "cli");
+    assert.ok(again.ok);
+    again.release();
+  });
+
+  it("앱을 멈춘 뒤 포트 확인에서 예외가 나면 앱을 다시 켜고 실패 결과를 남긴다", async () => {
+    const t = exeUpdate();
+    t.deps.appListening = async () => {
+      throw new Error("포트를 보지 못했어요(예시)");
+    };
+    assert.equal(await runUpdate({ yes: true }, t.deps), 1);
+    assert.equal(t.states[APP_SERVICE], "Running");
+    const done = t.statuses.at(-1)!;
+    assert.equal(done.state, "done");
+    assert.equal(done.ok, false);
+    assert.match(done.message ?? "", /포트를 보지 못했어요/);
+  });
+
+  it("잠금을 잡다 예외가 나도 던지지 않고 실패로 끝낸다", async () => {
+    const t = exeUpdate();
+    t.deps.acquireLock = () => {
+      throw new Error("EACCES(예시)");
+    };
+    assert.equal(await runUpdate({ yes: true }, t.deps), 1);
+    assert.match(t.errs.join("\n"), /잠금을 잡지 못해/);
+    assert.deepEqual(t.calls, []);
   });
 
   it("--check는 진행 기록을 남기지 않는다", async () => {
@@ -766,5 +807,62 @@ describe("설정: UPDATE_CHECK", () => {
 
   it("Scoop 설치 경로는 그대로", () => {
     assert.equal(scoopInstall({ SCOOP_GLOBAL: path.join(tmp, "sg") }).kind, "scoop");
+  });
+});
+
+describe("화면 업데이트 작업이 넘겨받기 전에 끝남", () => {
+  const at = "2026-12-17T01:00:00.000Z";
+  const queued: UpdateStatus = { state: "queued", from: "0.1.0", to: "0.2.0", startedAt: at };
+
+  it("queued 그대로면 화면 잠금을 넘겨받아 놓고 실패로 기록한다", () => {
+    const dir = path.join(tmp, "updates");
+    assert.ok(acquireUpdateLock(dir, "screen").ok);
+    assert.ok(writeStatus(dir, queued));
+    finishQueued(dir, queued, () => new Date("2026-12-17T01:01:00.000Z"));
+    const s = readStatus(dir)!;
+    assert.equal(s.state, "done");
+    assert.equal(s.ok, false);
+    assert.equal(s.to, "0.2.0");
+    assert.equal(fs.existsSync(lockPath(dir)), false);
+  });
+
+  it("업데이트가 이미 기록을 바꿨거나 다른 업데이트가 잠금을 잡고 있으면 건드리지 않는다", () => {
+    const dir = path.join(tmp, "updates");
+    assert.ok(writeStatus(dir, { ...queued, state: "done", ok: true, finishedAt: at }));
+    finishQueued(dir, queued);
+    assert.equal(readStatus(dir)!.ok, true);
+
+    assert.ok(writeStatus(dir, queued));
+    const other = acquireUpdateLock(dir, "cli");
+    assert.ok(other.ok);
+    finishQueued(dir, queued);
+    assert.equal(readStatus(dir)!.state, "queued");
+    other.release();
+  });
+});
+
+describe("터미널 pos update의 Node 사본 폴더 치우기", () => {
+  it("한 시간 넘은 run-<숫자> 폴더만 지우고 지금 쓰는 폴더와 다른 파일은 남긴다", () => {
+    const dir = path.join(tmp, "updates");
+    const mk = (name: string, ageMs: number) => {
+      const p = path.join(dir, name);
+      fs.mkdirSync(p, { recursive: true });
+      fs.writeFileSync(path.join(p, RUNNER_NODE), "x");
+      const t = new Date(Date.now() - ageMs);
+      fs.utimesSync(p, t, t);
+      return p;
+    };
+    const old = mk("run-123", RUN_DIR_KEEP_MS + 60_000);
+    const mine = mk("run-456", RUN_DIR_KEEP_MS + 60_000);
+    const fresh = mk("run-789", 1_000);
+    const other = mk("backups-run-1", RUN_DIR_KEEP_MS + 60_000);
+    fs.writeFileSync(path.join(dir, "FoodBankPOS-Setup-0.1.0.exe"), "x");
+    assert.equal(pruneRunnerDirs(dir, mine), 1);
+    assert.equal(fs.existsSync(old), false);
+    assert.ok(fs.existsSync(mine));
+    assert.ok(fs.existsSync(fresh));
+    assert.ok(fs.existsSync(other));
+    assert.ok(fs.existsSync(path.join(dir, "FoodBankPOS-Setup-0.1.0.exe")));
+    assert.equal(pruneRunnerDirs(path.join(tmp, "없음"), mine), 0);
   });
 });
