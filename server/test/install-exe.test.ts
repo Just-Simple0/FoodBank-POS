@@ -11,7 +11,7 @@ import { downloadInstaller, parseSha256File, pruneInstallers } from "../src/ops/
 import { APP_SERVICE, PG_SERVICE, serviceInstall, type ServiceDeps } from "../src/ops/service.js";
 import { runSetup, type SetupDeps } from "../src/ops/setup.js";
 import { dataLayout, exeInstall, installPaths, LAYOUT_MARKER, PS_UTF8, scoopInstall, type InstallPaths, type RunOptions, type Runner } from "../src/ops/system.js";
-import { copyRunnerNode, finishQueued, launchUpdateTask, pruneRunnerDirs, RUN_DIR_KEEP_MS, RUNNER_NODE, samePath, UPDATE_TASK, updateLogName } from "../src/ops/update-launch.js";
+import { copyRunnerNode, finishQueued, withQueuedCleanup, launchUpdateTask, pruneRunnerDirs, RUN_DIR_KEEP_MS, RUNNER_NODE, samePath, UPDATE_TASK, updateLogName } from "../src/ops/update-launch.js";
 import { INSTALLER_ARGS, installerName, runUpdate, type UpdateDeps, type UpdateStatus } from "../src/ops/update.js";
 import { acquireUpdateLock, GUARD_FILE, lockPath, parseBootId, takeGuard, tasklistIsPos, updateLocked, type LockEnv } from "../src/update-lock.js";
 import { inProgress, readStatus, STALE_MS, statusPath, writeStatus } from "../src/update-status.js";
@@ -838,6 +838,38 @@ describe("화면 업데이트 작업이 넘겨받기 전에 끝남", () => {
     finishQueued(dir, queued);
     assert.equal(readStatus(dir)!.state, "queued");
     other.release();
+  });
+});
+
+describe("화면 업데이트 작업 전체 감싸기", () => {
+  const queued: UpdateStatus = { state: "queued", from: "0.1.0", to: "0.2.0", startedAt: "2026-12-17T01:00:00.000Z" };
+
+  it("시작 직후(기록 파일 열기·설정 읽기) 예외로 끝나도 실패를 남기고 화면 잠금을 놓아 바로 다시 할 수 있다", async () => {
+    const dir = path.join(tmp, "updates");
+    assert.ok(acquireUpdateLock(dir, "screen").ok);
+    assert.ok(writeStatus(dir, queued));
+    await assert.rejects(
+      withQueuedCleanup(dir, async () => {
+        throw Object.assign(new Error("ENOSPC: no space left on device(예시)"), { code: "ENOSPC" });
+      }),
+      /ENOSPC/,
+    );
+    const s = readStatus(dir)!;
+    assert.equal(s.state, "done");
+    assert.equal(s.ok, false);
+    assert.equal(inProgress(s, new Date()), false);
+    assert.equal(fs.existsSync(lockPath(dir)), false);
+    const again = acquireUpdateLock(dir, "screen");
+    assert.ok(again.ok);
+    again.release();
+  });
+
+  it("업데이트가 결과를 이미 썼으면 그대로 두고 결과 코드를 돌려준다", async () => {
+    const dir = path.join(tmp, "updates");
+    assert.ok(writeStatus(dir, queued));
+    const done: UpdateStatus = { ...queued, state: "done", ok: true, finishedAt: "2026-12-17T01:05:00.000Z" };
+    assert.equal(await withQueuedCleanup(dir, async () => (writeStatus(dir, done), 0)), 0);
+    assert.equal(readStatus(dir)!.ok, true);
   });
 });
 

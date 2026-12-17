@@ -83,6 +83,31 @@ export function finishQueued(updatesDir: string, queued: UpdateStatus, now: () =
   }
 }
 
+/**
+ * 화면에서 띄운 업데이트 작업 전체를 감싼다. 시작할 때 queued 기록을 먼저 확보해 두고, body가 어디서 끝나든(예외 포함)
+ * 그 기록이 그대로면 finishQueued로 실패를 남기고 화면 잠금을 놓는다. body의 결과·예외는 그대로 돌려준다.
+ */
+export async function withQueuedCleanup<T>(updatesDir: string, body: () => Promise<T>, now: () => Date = () => new Date()): Promise<T> {
+  let queued: UpdateStatus | null = null;
+  try {
+    const q = readStatus(updatesDir);
+    if (q?.state === "queued") queued = q;
+  } catch {
+    // 읽지 못하면 정리할 것도 없다.
+  }
+  try {
+    return await body();
+  } finally {
+    if (queued) {
+      try {
+        finishQueued(updatesDir, queued, now);
+      } catch {
+        // 정리하지 못해도 2시간 뒤에는 끝난 것으로 본다.
+      }
+    }
+  }
+}
+
 /** 터미널 pos update의 Node 사본 폴더(pos.cmd가 실행마다 updates\run-<난수>에 만든다). */
 const RUN_DIR = /^run-\d+$/;
 /** 이보다 오래된 사본 폴더만 치운다(막 복사를 마치고 띄우려는 다른 pos update의 폴더를 건드리지 않게). */

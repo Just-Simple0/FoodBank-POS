@@ -19,7 +19,7 @@ import { provisionDatabase, runSetup } from "./ops/setup.js";
 import { downloadInstaller, pruneInstallers } from "./ops/installer-download.js";
 import { appHosts, dataLayout, installPaths, listeningOnAny, portInUse, spawnRunner, waitForHealth, type InstallPaths } from "./ops/system.js";
 import { DEFAULT_RELEASES_URL, fetchLatestVersion, runUpdate, type UpdateStatus } from "./ops/update.js";
-import { copyRunnerNode, finishQueued, launchUpdateTask, pruneRunnerDirs, samePath, updateLogName } from "./ops/update-launch.js";
+import { copyRunnerNode, launchUpdateTask, pruneRunnerDirs, samePath, updateLogName, withQueuedCleanup } from "./ops/update-launch.js";
 import { notify } from "./access.js";
 import { UpdateBusyError, UpdateChecker, type UpdateControl } from "./update-check.js";
 import { acquireUpdateLock, updateLocked } from "./update-lock.js";
@@ -609,20 +609,25 @@ async function main(argv: string[]): Promise<number> {
       let logFd: number | null = null;
       let queued: UpdateStatus | null = null;
       if (values["from-screen"]) {
-        fs.mkdirSync(L.logs, { recursive: true });
-        logFd = fs.openSync(path.join(L.logs, updateLogName(new Date())), "a");
-        const fd = logFd;
-        const write = (m: string) => {
-          try {
-            fs.writeSync(fd, `${m}\n`);
-          } catch {
-            // 기록을 못 써도 업데이트는 그대로.
-          }
-        };
-        out = write;
-        outErr = write;
         const q = readStatus(L.updates);
         if (q?.state === "queued") queued = q;
+        try {
+          fs.mkdirSync(L.logs, { recursive: true });
+          logFd = fs.openSync(path.join(L.logs, updateLogName(new Date())), "a");
+          const fd = logFd;
+          const write = (m: string) => {
+            try {
+              fs.writeSync(fd, `${m}\n`);
+            } catch {
+              // 기록을 못 써도 업데이트는 그대로.
+            }
+          };
+          out = write;
+          outErr = write;
+        } catch (e) {
+          // 기록 파일을 열지 못해도(디스크 부족·권한) 업데이트와 결과 기록은 그대로 한다.
+          errLog(`업데이트 기록 파일을 열지 못했어요: ${e instanceof Error ? e.message : String(e)}`);
+        }
       }
       const queuedTo = queued?.to;
       let last: UpdateStatus | null = null;
@@ -671,8 +676,6 @@ async function main(argv: string[]): Promise<number> {
         outErr(`업데이트 중 오류가 났어요: ${e instanceof Error ? e.message : String(e)}`);
         return 1;
       } finally {
-        // 화면에서 띄웠는데 업데이트가 넘겨받기 전에 끝남: 기다리는 표시와 화면 잠금이 2시간 남지 않게 실패로 끝낸다.
-        if (queued) finishQueued(L.updates, queued);
         if (logFd !== null) fs.closeSync(logFd);
       }
     }
@@ -757,7 +760,11 @@ async function main(argv: string[]): Promise<number> {
   }
 }
 
-main(process.argv.slice(2)).then(
+// 화면에서 띄운 업데이트 작업: 설정 읽기·기록 파일 열기까지 어디서 끝나든, 업데이트가 넘겨받지 못한 queued 기록과
+// 화면 잠금이 2시간 남지 않게 실패로 끝낸다(업데이트가 결과를 이미 썼으면 그대로 둔다).
+const cliArgs = process.argv.slice(2);
+const fromScreen = cliArgs[0] === "update" && cliArgs.includes("--from-screen");
+(fromScreen ? withQueuedCleanup(dataLayout().updates, () => main(cliArgs)) : main(cliArgs)).then(
   (code) => process.exit(code),
   (err) => {
     if (err instanceof ConfigError) console.error(`설정 오류: ${err.message}`);
