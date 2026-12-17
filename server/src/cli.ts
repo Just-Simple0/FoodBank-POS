@@ -16,8 +16,13 @@ import { createManager } from "./manager.js";
 import { migrate, pendingMigrations } from "./migrate.js";
 import { serviceInstall, serviceStatus, serviceUninstall, type ServiceDeps } from "./ops/service.js";
 import { provisionDatabase, runSetup } from "./ops/setup.js";
-import { appHosts, dataLayout, listeningOnAny, portInUse, spawnRunner, waitForHealth } from "./ops/system.js";
-import { DEFAULT_RELEASES_URL, fetchLatestVersion, runUpdate } from "./ops/update.js";
+import { downloadInstaller, pruneInstallers } from "./ops/installer-download.js";
+import { appHosts, dataLayout, installPaths, listeningOnAny, portInUse, spawnRunner, waitForHealth, type InstallPaths } from "./ops/system.js";
+import { DEFAULT_RELEASES_URL, fetchLatestVersion, runUpdate, type UpdateStatus } from "./ops/update.js";
+import { copyRunnerNode, launchUpdateTask, samePath, updateLogName } from "./ops/update-launch.js";
+import { notify } from "./access.js";
+import { UpdateChecker, type UpdateControl } from "./update-check.js";
+import { readStatus, writeStatus } from "./update-status.js";
 import { checkExportDir, issueLine, LegacyImportError } from "./legacy/data.js";
 import { isFakeExport, writeFakeExport } from "./legacy/fake.js";
 import { installedDatabaseUrl, practiceProblem } from "./legacy/practice.js";
@@ -27,7 +32,10 @@ import { createPrivateDir, PrivateFileError, publishNoOverwrite, sealPrivateFile
 import { runRetentionChecks } from "./retention.js";
 import { cliWhoIs, WhoIsUnavailableError } from "./tailscale/whois.js";
 
-const here = path.dirname(fileURLToPath(import.meta.url));
+const cliFile = fileURLToPath(import.meta.url);
+const here = path.dirname(cliFile);
+/** 프로그램 위치(Scoop 전체 설치 또는 .exe 설치). 지금 도는 cli.js의 위치로 정한다. */
+const install = (): InstallPaths => installPaths(process.env, cliFile);
 /** server/dist(또는 src)에서 본 web/dist. */
 const defaultWebDir = path.resolve(here, "..", "..", "web", "dist");
 
@@ -44,11 +52,12 @@ function appVersion(): string {
 const HELP = `pos <명령>
 
 서버 PC 설치·운영(관리자 권한 PowerShell, 자세한 순서는 docs/install.md)
-  setup [--manager <계정>] [--name <이름>] [--backup-dir <폴더>] [--pg-port <번호>] [--port <번호>]
+  setup [--manager <계정>] [--name <이름>] [--backup-dir <폴더>] [--pg-port <번호>] [--port <번호>] [--service]
                                 처음 한 번: 데이터 폴더·DB·설정 파일(pos.env)·첫 관리직 계정
+                                (--service: 끝나면 이어서 서비스 등록)
   service install|status|uninstall
                                 PostgreSQL과 앱을 Windows 서비스로 등록·상태 보기·등록 지우기
-  update [--check] [--yes]      새 버전 확인 → 백업 → scoop update pos → 구조 변경 → 다시 시작
+  update [--check] [--yes]      새 버전 확인 → 백업 → 새 버전 설치(scoop update pos 또는 설치 파일) → 구조 변경 → 다시 시작
   backup                        지금 바로 백업(자동 백업과 같은 폴더·암호)
 
 앱
@@ -155,6 +164,7 @@ const errLog = (m: string) => console.error(m);
 
 function serviceDeps(): ServiceDeps {
   return {
+    install: install(),
     run: spawnRunner,
     log,
     err: errLog,
@@ -374,6 +384,35 @@ async function legacyCommand(
   }
 }
 
+/**
+ * pos start가 관리직 화면에 넘기는 업데이트 도구.
+ * .exe 설치(Windows)는 화면에서 업데이트를 띄울 수 있고, 그 밖(Scoop 설치 등)은 서버 PC에서 pos update로 하라고 안내한다.
+ */
+function updateControl(): UpdateControl {
+  const g = install();
+  const L = dataLayout();
+  const current = appVersion();
+  return {
+    current,
+    mode: process.platform === "win32" && g.kind === "exe" ? "screen" : "terminal",
+    latest: () => fetchLatestVersion(fetch, process.env.POS_RELEASES_URL?.trim() || DEFAULT_RELEASES_URL),
+    readStatus: () => readStatus(L.updates),
+    launch: async (to) => {
+      const startedAt = new Date().toISOString();
+      if (!writeStatus(L.updates, { state: "queued", from: current, to, startedAt })) throw new Error("업데이트 상태 파일을 쓰지 못했어요.");
+      try {
+        // 설치 파일이 node\node.exe를 바꿀 수 있게 업데이트는 사본으로 돈다.
+        const runner = copyRunnerNode(g.node, g.updates);
+        await launchUpdateTask(spawnRunner, { node: runner, cli: g.cli, workdir: L.dir });
+      } catch (e) {
+        const message = (e instanceof Error ? e.message : String(e)).slice(0, 300);
+        writeStatus(L.updates, { state: "done", from: current, to, startedAt, finishedAt: new Date().toISOString(), ok: false, message });
+        throw e;
+      }
+    },
+  };
+}
+
 async function main(argv: string[]): Promise<number> {
   const [cmd = "help", ...rest] = argv;
   const major = Number(process.versions.node.split(".")[0]);
@@ -400,9 +439,12 @@ async function main(argv: string[]): Promise<number> {
         "backup-dir": { type: "string" },
         "pg-port": { type: "string" },
         port: { type: "string" },
+        service: { type: "boolean" },
+        // .exe 설치 마법사가 띄운 창: 끝나면 Enter를 누를 때까지 창을 닫지 않는다(백업 암호를 적어 둘 수 있게).
+        pause: { type: "boolean" },
       },
     });
-    return runSetup(
+    let code = await runSetup(
       {
         manager: values.manager,
         name: values.name,
@@ -411,6 +453,7 @@ async function main(argv: string[]): Promise<number> {
         appPort: values.port ? Number(values.port) : undefined,
       },
       {
+        install: install(),
         run: spawnRunner,
         log,
         err: errLog,
@@ -432,6 +475,16 @@ async function main(argv: string[]): Promise<number> {
         now: () => new Date(),
       },
     );
+    if (code === 0 && values.service) {
+      log("");
+      log("이어서 서비스 등록…");
+      code = await serviceInstall(serviceDeps());
+      if (code !== 0) errLog("서비스 등록이 끝나지 않았어요. 문제를 고친 뒤 관리자 권한 PowerShell에서 pos service install로 다시 하세요.");
+    }
+    if (values.pause && process.stdin.isTTY) {
+      await lineAsker()!(code === 0 ? "\n다 됐어요. Enter를 누르면 창이 닫혀요. " : "\nEnter를 누르면 창이 닫혀요. ");
+    }
+    return code;
   }
 
   // 서비스 등록은 설치 폴더의 설정 파일을 직접 본다.
@@ -521,29 +574,76 @@ async function main(argv: string[]): Promise<number> {
     }
 
     if (cmd === "update") {
-      const { values } = parseArgs({ args: rest, options: { check: { type: "boolean" }, yes: { type: "boolean" } } });
+      const { values } = parseArgs({
+        args: rest,
+        options: { check: { type: "boolean" }, yes: { type: "boolean" }, "from-screen": { type: "boolean" } },
+      });
+      const g = install();
+      const L = dataLayout();
+      // 관리직 화면에서 띄운 업데이트(창이 없는 SYSTEM 작업): 출력은 logs\update-<시각>.log에.
+      let out = log;
+      let outErr = errLog;
+      let logFd: number | null = null;
+      let queuedTo: string | undefined;
+      if (values["from-screen"]) {
+        fs.mkdirSync(L.logs, { recursive: true });
+        logFd = fs.openSync(path.join(L.logs, updateLogName(new Date())), "a");
+        const fd = logFd;
+        const write = (m: string) => {
+          try {
+            fs.writeSync(fd, `${m}\n`);
+          } catch {
+            // 기록을 못 써도 업데이트는 그대로.
+          }
+        };
+        out = write;
+        outErr = write;
+        const q = readStatus(L.updates);
+        if (q?.state === "queued") queuedTo = q.to;
+      }
       const target = backupTarget(config);
       const dump = pgDumpSource(config.databaseUrl, config.pgDumpBin);
-      return runUpdate(
-        { check: values.check, yes: values.yes },
-        {
-          run: spawnRunner,
-          log,
-          err: errLog,
-          platform: process.platform,
-          currentVersion: appVersion(),
-          latestVersion: () => fetchLatestVersion(fetch, process.env.POS_RELEASES_URL?.trim() || DEFAULT_RELEASES_URL),
-          ask: lineAsker(),
-          backup: target ? () => runBackup(pool, dump, target, "update", new Date()) : null,
-          port: config.port,
-          env: process.env,
-          envFile: path.resolve(envFile),
-          restoreArgs: restoreArgs(config.databaseUrl),
-          host: config.host,
-          waitForHealth: (port, host) => waitForHealth(port, 90_000, fetch, host),
-          appListening: (port) => listeningOnAny(port, appHosts(config.host)),
-        },
-      );
+      let last: UpdateStatus | null = null;
+      try {
+        const code = await runUpdate(
+          { check: values.check, yes: values.yes, queuedTo },
+          {
+            run: spawnRunner,
+            log: out,
+            err: outErr,
+            platform: process.platform,
+            currentVersion: appVersion(),
+            latestVersion: () => fetchLatestVersion(fetch, process.env.POS_RELEASES_URL?.trim() || DEFAULT_RELEASES_URL),
+            ask: values["from-screen"] ? null : lineAsker(),
+            backup: target ? () => runBackup(pool, dump, target, "update", new Date()) : null,
+            port: config.port,
+            env: process.env,
+            envFile: path.resolve(envFile),
+            restoreArgs: restoreArgs(config.databaseUrl),
+            host: config.host,
+            waitForHealth: (port, host) => waitForHealth(port, 90_000, fetch, host),
+            appListening: (port) => listeningOnAny(port, appHosts(config.host)),
+            install: g,
+            runningInstallNode: samePath(process.execPath, g.node),
+            fetchInstaller: (v) => downloadInstaller(v, { dir: g.updates, base: process.env.POS_DOWNLOAD_BASE?.trim() || undefined }),
+            onStatus: (st) => {
+              last = st;
+              if (!writeStatus(L.updates, st)) outErr(`업데이트 상태 파일을 쓰지 못했어요: ${L.updates}`);
+            },
+          },
+        );
+        const done = last as UpdateStatus | null;
+        if (done?.state === "done" && done.ok && g.kind === "exe") pruneInstallers(g.updates, [done.from, done.to]);
+        // 실패는 관리직 알림으로도 남긴다(화면에서 띄운 업데이트는 창이 없어서).
+        if (done?.state === "done" && done.ok === false) {
+          await notify(pool, "update_failed", { from: done.from, to: done.to, at: done.finishedAt ?? new Date().toISOString() }).catch((e: Error) =>
+            outErr(`업데이트 실패 알림을 남기지 못했어요: ${e.message}`),
+          );
+        }
+        return code;
+      } finally {
+        if (logFd !== null) fs.closeSync(logFd);
+      }
     }
 
     if (cmd === "import-legacy" || cmd === "verify-legacy") {
@@ -572,8 +672,10 @@ async function main(argv: string[]): Promise<number> {
         console.error(`적용 안 된 DB 변경이 있어요(${pending.map((m) => m.version).join(", ")}). pos migrate를 먼저 실행하세요.`);
         return 1;
       }
+      const updates = new UpdateChecker(pool, updateControl());
       const app = createApp({
         pool,
+        updates,
         whois: cliWhoIs(config.tailscaleBin),
         identityMode: config.identityMode,
         maxDevicesPerUser: config.maxDevicesPerUser,
@@ -600,10 +702,14 @@ async function main(argv: string[]): Promise<number> {
         ? startBackupSchedule({ pool, dump: pgDumpSource(config.databaseUrl, config.pgDumpBin), target, at: config.backup!.at })
         : null;
       if (!schedule) console.log("매일 밤 자동 백업이 꺼져 있어요(BACKUP_DIR이 없음).");
+      // 하루 한 번 새 버전 확인(설계 6장). 자동으로 업데이트하지 않고 관리직 알림만 남긴다.
+      const stopUpdateCheck = config.updateCheck ? updates.schedule() : null;
+      if (!stopUpdateCheck) console.log("새 버전 확인이 꺼져 있어요(UPDATE_CHECK=off). 관리직 화면의 '지금 확인'은 그대로 돼요.");
       await new Promise<void>((resolve) => {
         const stop = () => {
           clearTimeout(first);
           clearInterval(every);
+          stopUpdateCheck?.();
           // 도는 백업을 그만두게 하고(쓰다 만 파일은 지움) 끝난 뒤에 연결을 닫는다.
           void (schedule?.stop() ?? Promise.resolve()).finally(() => server.close(() => resolve()));
         };

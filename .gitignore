@@ -40,3 +40,6 @@ Thumbs.db
 /release/
 *.posbak
 *.posbak.part
+
+# .exe 설치 파일 만들 때 받은 프로그램과 작업 폴더
+/.cache/

@@ -1,0 +1,24 @@
+{
+  "$comment": ".exe 설치 파일에 함께 넣는 프로그램. 바꿀 때는 sha256도 함께 바꾼다(비어 있으면 빌드가 받은 파일의 값을 찍어 주고, 릴리스 빌드는 멈춘다).",
+  "node": {
+    "version": "22.24.0",
+    "url": "https://nodejs.org/dist/v22.24.0/node-v22.24.0-win-x64.zip",
+    "sha256": "4263b6f719b291ceec663d4416100e745429f3981e76eb97d362409e635e3366",
+    "license": "MIT",
+    "home": "https://nodejs.org/"
+  },
+  "postgresql": {
+    "version": "16.16",
+    "url": "https://get.enterprisedb.com/postgresql/postgresql-16.16-1-windows-x64-binaries.zip",
+    "sha256": "",
+    "license": "PostgreSQL License",
+    "home": "https://www.postgresql.org/"
+  },
+  "winsw": {
+    "version": "2.12.0",
+    "url": "https://github.com/winsw/winsw/releases/download/v2.12.0/WinSW-x64.exe",
+    "sha256": "",
+    "license": "MIT",
+    "home": "https://github.com/winsw/winsw"
+  }
+}

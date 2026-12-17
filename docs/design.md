@@ -338,13 +338,27 @@ Serve가 접속 IP를 앱에 넘겨주는지는 공식 문서에 없다. 서버 
 5. 새 버전의 `cli.js migrate`(같은 `pos.env`).
 6. 앱 서비스 시작, `/api/health` 확인.
 - 5·6이 실패하면 앱 서비스를 멈춘 뒤(멈추지 못하면 버전을 바꾸지 않고 직접 할 일을 알린다) `scoop reset pos@이전버전`으로 되돌리고 서비스를 다시 켠 뒤, 2번 백업으로 되살리는 방법을 보여 준다: 앱 멈춤 → 서버 PC 내 문서에 `pos decrypt-backup` → `DROP SCHEMA public CASCADE` → `pg_restore --single-transaction --exit-on-error` → 시작 → 풀어 낸 파일 지우기. 자동으로 DB를 덮어쓰지 않는다.
-- `.exe` 트랙(11단계)은 4번만 "설치 파일을 받아 조용히 실행"으로 바뀐다.
+- `.exe` 설치(11단계)는 4번만 다르다: 앱을 멈추기 전에 새 버전과 지금 버전의 설치 파일을 받아 둔다(같은 릴리스의 `.sha256`과 맞춤, 설치 폴더의 `updates`) → PostgreSQL 서비스도 멈춤 → 새 설치 파일을 조용히 실행(`/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /UPDATER=1`) → PostgreSQL 다시 시작. 되돌리기는 받아 둔 지금 버전의 설치 파일을 같은 방법으로 실행한다. 설치 파일을 받지 못하면 아무것도 멈추지 않고 끝낸다. 성공하면 두 버전 말고 받아 둔 설치 파일은 지운다.
 
-### 2트랙: `.exe` 설치 파일 (앱 완성 뒤)
-- GitHub Actions에서 설치 파일(Inno Setup 등)을 만들어 Releases에 올린다. 직원들이 익숙한 "다운로드 → 실행" 방식.
-- 설치 파일이 Node 런타임과 앱을 함께 넣고, PostgreSQL은 함께 넣거나 설치를 안내하고, 두 서비스 등록과 첫 관리직 계정 입력까지 마법사로 진행한다.
-- 코드 서명이 없으면 Windows SmartScreen 경고가 뜬다. 서명 인증서는 비용이 들어 따로 결정.
-- 관리직 화면 업데이트 안내: 하루 한 번 GitHub Releases를 확인해 "새 버전 있음"을 관리직에게만 보여 준다. 관리직이 누르면 서비스가 별도 업데이트 프로세스를 띄워 `pos update`와 같은 순서로 진행하고, 재시작 후 결과를 보여 준다. 자동 업데이트는 하지 않는다.
+### 2트랙: `.exe` 설치 파일 (11단계)
+- 직원들이 익숙한 "다운로드 → 실행". 태그 릴리스 때 GitHub Actions(Windows)가 Inno Setup으로 `FoodBankPOS-Setup-<버전>.exe`와 `.sha256`을 만들어 zip과 함께 초안 릴리스에 붙인다(`tools/release/installer.mjs`, `packaging/windows/pos.iss`).
+- 설치 폴더 `%ProgramFiles%\FoodBankPOS`(바꿀 수 없음, 관리자만 고침): `app\`(zip과 같은 내용), `node\`(Node), `pgsql\`(PostgreSQL 16 실행 파일, pgAdmin·StackBuilder·문서·헤더·디버그 기호는 뺌), `winsw\WinSW.exe`, `install-layout.json`(`{"kind":"exe"}`), `THIRD-PARTY.txt`. `app`을 시스템 PATH에 올려 `pos`를 그대로 쓴다. 설정·데이터는 1트랙과 같은 `%ProgramData%\FoodBankPOS`.
+- 함께 넣는 프로그램의 버전·주소·sha256은 `packaging/windows/deps.json`에 고정한다. 받은 파일이 sha256과 다르면 멈추고, 비어 있으면 값을 찍어 주며 태그 릴리스(`--require-pinned`)는 멈춘다. PostgreSQL은 16만 넣는다(데이터 폴더가 주 버전에 묶인다).
+- `pos`는 지금 도는 `cli.js`가 `<설치 폴더>\app\server\dist\cli.js`이고 `<설치 폴더>\install-layout.json`이 `exe`면 .exe 설치로 보고 그 폴더의 PostgreSQL·Node·WinSW를 쓴다. 아니면 1트랙(Scoop 전체 설치). `setup`·`service`·`update`의 순서는 같고 프로그램 위치와 4번만 다르다. Scoop을 붙잡는 일(`scoop hold`)은 .exe 설치에서 하지 않는다.
+- 마법사: 처음 설치(`pos.env` 없음)면 첫 관리직의 Tailscale 계정·이름, 백업 폴더를 받고, 파일을 깐 뒤 보이는 창에서 `pos setup --service --pause`를 돌린다(백업 암호는 그 창에만 보이고 파일로 남지 않는다. Enter를 눌러야 닫힘). 계정은 `이름@도메인` 모양만, 이름·경로에 큰따옴표는 받지 않는다. 조용히 실행하면 파일만 깔고 설정은 하지 않는다.
+- 이미 설치돼 있으면(`pos.env`와 설치 폴더) `/UPDATER=1` 없이는 거절한다(업데이트는 화면이나 `pos update`로). Scoop으로 설치한 PC도 거절한다. 지운 뒤 다시 깔면(데이터만 남음) 파일을 깔고 서비스만 다시 등록한다(DB 구조가 이전 버전이면 `pos migrate` 뒤 한 번 더).
+- 지우기: 서비스 등록을 지우고(`pos service uninstall`) 프로그램 파일과 받아 둔 설치 파일, PATH만 지운다. `%ProgramData%\FoodBankPOS`(데이터·설정·백업)는 남긴다.
+- CI(Windows)가 PR마다 설치 파일을 만들어 조용히 깔고, 가짜 관리직으로 `pos setup --service` → `/api/health`·`pos service status` → 다시 실행하면 거절되는지 → 조용히 지운 뒤 서비스·PATH가 없어지고 데이터는 남았는지까지 본다.
+- 코드 서명이 없어 Windows SmartScreen 경고가 뜬다(“추가 정보 → 실행”). 서명 인증서는 비용이 들어 따로 결정.
+
+### 관리직 화면 업데이트 안내 (11단계)
+- `pos start`가 1분 뒤, 그다음 하루마다 GitHub Releases의 최신 공개 버전을 본다(`UPDATE_CHECK=off`면 안 봄). 새 버전이면 관리직 알림 `update_available`(버전·지금 버전만)을 남긴다. 열린 알림이 있으면 버전만 고치고, 관리직이 닫은 버전은 다시 알리지 않으며, 그 버전 이상이 깔리면 닫는다. 자동으로 업데이트하지 않는다.
+- 관리 → 알림 맨 위 "프로그램 버전": 지금·최신 버전, 마지막 확인 시각, "지금 확인", 마지막 업데이트 결과. .exe 설치면 "<버전>으로 업데이트" 버튼(한 번 더 묻기), Scoop 설치면 서버 PC에서 `pos update`를 쓰라는 안내만.
+- API(관리직만): `GET /api/admin/update`, `POST /api/admin/update/check`, `POST /api/admin/update`(202). 진행 중이면 409 `UPDATE_RUNNING`, 새 버전이 없으면 409 `UPDATE_LATEST`, Scoop 설치면 409 `UPDATE_TERMINAL`, 누른 순간 확인이 실패하면 502, 작업을 못 띄우면 500 `UPDATE_LAUNCH_FAILED`. 시작하면 감사 로그 `update_started`.
+- 누르면: 진행 상황 파일(`%ProgramData%\FoodBankPOS\updates\status.json`)에 `queued` → Node 사본(`<설치 폴더>\updates\node-runner.exe`) → SYSTEM 예약 작업 `FoodBankPOS-Update`(가장 높은 권한, 2시간 제한, 겹치면 무시)를 등록해 바로 실행: `node-runner.exe <설치 폴더>\app\server\dist\cli.js update --yes --from-screen`. 앱 서비스 밖에서 돌아야 앱을 멈추고 바꿀 수 있다.
+- Node 사본을 쓰는 까닭: 설치 파일이 `node\node.exe`를 바꿔야 하는데 그 파일로 돌면 잠긴다. 그래서 .exe 설치의 `pos update`는 `pos.cmd`가 사본을 만들어 그것으로 돌리고, `cli.js`는 설치 폴더의 `node.exe`로 돌고 있으면 거절한다. 사본과 받은 설치 파일은 관리자만 고칠 수 있는 설치 폴더 안에 둔다(`%ProgramData%`처럼 다른 사람이 미리 만들어 둘 수 있는 곳을 쓰지 않음).
+- `--from-screen`은 출력을 `%ProgramData%\FoodBankPOS\logs\update-<시각>.log`에 남기고, `running` → `done`(성공 여부, 실패면 마지막 오류 한 줄)을 진행 상황 파일에 쓴다. 실패하면 관리직 알림 `update_failed`(이전·새 버전, 시각). 화면은 진행 중이면 10초마다 다시 묻고(앱이 멈춘 동안은 마지막 값을 보여 줌), 앱이 다시 켜지면 결과를 보여 준다. 2시간이 지난 진행 기록은 끝난 것으로 본다.
+- 받는 설치 파일은 같은 GitHub 릴리스의 `.sha256`과 맞춘다. 즉 저장소(릴리스 권한)를 믿는다. 서명이 생기면 서명 확인을 더한다.
 
 ## 7. 진행 순서
 
@@ -357,7 +371,7 @@ Serve가 접속 IP를 앱에 넘겨주는지는 공식 문서에 없다. 서버 
 7. 관리자: 승인 큐, 감사 로그, 사용자·기기, 알림, 오래된 기록·고객 정리, 백업 내보내기
 8. 대시보드, 내 정보
 9. 설치·운영 1트랙: Scoop 매니페스트, `pos setup`, `pos service`, 매일 밤 백업, `pos update`
-10. 데이터 이전 후 병행 검증 ← 지금
-11. 설치 2트랙: `.exe` 설치 파일, 관리직 화면 업데이트 안내
+10. 데이터 이전 후 병행 검증
+11. 설치 2트랙: `.exe` 설치 파일, 관리직 화면 업데이트 안내 ← 지금
 
-Scoop 매니페스트와 `pos service`는 실제 서버 PC에서 써 보며 다듬는다. 9단계는 Windows 명령을 가짜로 바꾼 테스트와 CI(Windows)의 묶음 확인까지 했고, 실제 서버 PC 설치는 10단계(병행 검증)에서 같이 본다.
+Scoop 매니페스트와 `pos service`는 실제 서버 PC에서 써 보며 다듬는다. 9단계는 Windows 명령을 가짜로 바꾼 테스트와 CI(Windows)의 묶음 확인까지 했고, 11단계는 CI(Windows)에서 설치 파일로 실제로 깔고 지워 본다. 실제 서버 PC 설치는 병행 검증 때 같이 본다.

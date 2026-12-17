@@ -1,4 +1,4 @@
-import type { Approval, AuditGroup, AuditLog, Notification, RecordCounts } from "../../api/admin";
+import type { Approval, AuditGroup, AuditLog, Notification, RecordCounts, UpdateRun } from "../../api/admin";
 import { ROLE_LABEL } from "../../api/me";
 import { formatCount, formatDateTime, formatDay } from "../../lib/format";
 
@@ -54,6 +54,7 @@ const AUDIT_TYPE_LABEL: Record<string, string> = {
   records_purged: "3년 지난 기록 정리",
   customers_purged: "오래된 고객 정리",
   backup_exported: "백업 파일 내보내기",
+  update_started: "프로그램 업데이트 시작",
 };
 
 /**
@@ -324,6 +325,8 @@ export const NOTIFICATION_LABEL: Record<string, string> = {
   backup_exported: "백업 파일 내보냄",
   backup_failed: "백업 실패",
   old_backups: "오래된 백업",
+  update_available: "새 버전",
+  update_failed: "업데이트 실패",
 };
 export const notificationLabel = (kind: string) => ownLabel(NOTIFICATION_LABEL, kind) ?? kind;
 
@@ -360,7 +363,24 @@ export function notificationText(n: Notification, userName: (id: number) => stri
         text: `백업 폴더에 3년 지난 자동 백업 파일이 ${formatCount(Number(d.count) || 0)}개 있어요. 필요 없으면 서버 PC에서 직접 지우세요.`,
         tab: null,
       };
+    case "update_available":
+      return {
+        text: `새 버전 ${str(d.version)}이 나왔어요(지금 ${str(d.current)}). 이 화면 위의 프로그램 버전에서 업데이트할 수 있어요.`,
+        tab: null,
+      };
+    case "update_failed": {
+      const when = str(d.at) ? `${formatDateTime(str(d.at))} ` : "";
+      return { text: `${when}${str(d.from)} → ${str(d.to)} 업데이트가 끝나지 않았어요. 서버 PC의 FoodBankPOS\\logs 폴더에서 업데이트 기록을 확인하세요.`, tab: null };
+    }
     default:
       return { text: "", tab: null };
   }
 }
+
+/** 마지막 업데이트 결과 한 줄. */
+export function updateRunText(run: UpdateRun, current: string): string {
+  const when = run.finishedAt ? `${formatDateTime(run.finishedAt)} ` : "";
+  if (run.ok) return run.from !== run.to && current === run.to ? `${when}${run.from} → ${run.to} 업데이트를 마쳤어요.` : `${when}확인해 보니 업데이트할 새 버전이 없었어요.`;
+  return `${when}${run.from} → ${run.to} 업데이트를 하지 못했어요${run.message ? `: ${run.message}` : "."} 지금 버전은 ${current}이에요.`;
+}
+

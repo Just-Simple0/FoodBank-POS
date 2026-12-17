@@ -2,17 +2,18 @@ import fs from "node:fs";
 import path from "node:path";
 import {
   dataLayout,
-  globalPaths,
   isElevated,
-  lockGlobalScoop,
-  missingGlobalApps,
-  missingGlobalMessage,
+  lockInstall,
+  missingApps,
+  missingMessage,
   powershell,
   PROTECT_DIR,
   readEnvFile,
+  scoopInstall,
   serviceState,
   startService,
   stopService,
+  type InstallPaths,
   type Layout,
   type Runner,
   urlHost,
@@ -21,8 +22,9 @@ import {
 /**
  * `pos service install|status|uninstall`(설계 6장). 관리자 권한 PowerShell에서 한 번.
  * - PostgreSQL: `pg_ctl register`로 FoodBankPOS-PostgreSQL 서비스(자동 시작, 실패하면 다시 시작).
- * - 앱: WinSW(Scoop의 winsw)를 FoodBankPOS.exe로 복사하고 설정 XML을 옆에 둔 FoodBankPOS 서비스.
+ * - 앱: WinSW(Scoop의 winsw 또는 .exe 설치 폴더의 winsw)를 FoodBankPOS.exe로 복사하고 설정 XML을 옆에 둔 FoodBankPOS 서비스.
  *   Node와 앱 경로는 Scoop 전체 설치(관리자 전용)의 current 경로로 적어 `scoop update` 뒤에도 그대로 돈다.
+ *   .exe 설치는 %ProgramFiles%\FoodBankPOS 아래의 고정 경로(업데이트해도 같은 자리).
  *   SYSTEM이 실행하는 프로그램이라, 보통 권한으로 고칠 수 있는 사용자 Scoop 폴더는 쓰지 않는다.
  * 지우기(uninstall)는 서비스 등록만 지운다. 데이터·설정·백업은 그대로 둔다.
  */
@@ -39,6 +41,8 @@ export interface ServiceDeps {
   waitForHealth: (port: number, timeoutMs: number | undefined, host: string) => Promise<boolean>;
   /** status에서 마지막 자동 백업 한 줄(DB를 못 읽으면 null). */
   lastBackup?: () => Promise<string | null>;
+  /** 프로그램 위치. 없으면 Scoop 전체 설치. */
+  install?: InstallPaths;
 }
 
 const xmlEscape = (s: string) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;").replace(/'/g, "&apos;");
@@ -115,15 +119,15 @@ export async function serviceInstall(d: ServiceDeps): Promise<number> {
     err("먼저 pos setup을 하세요(설정 파일과 데이터 폴더가 없어요).");
     return 1;
   }
-  const g = globalPaths(d.env);
-  const missing: string[] = missingGlobalApps(d.env, ["postgresql", "nodejs-lts", "pos"]);
+  const g = d.install ?? scoopInstall(d.env);
+  const missing: string[] = missingApps(g, ["postgresql", "nodejs-lts", "pos"]);
   const winswSrc = findWinsw(g.winswDir);
   if (!winswSrc) missing.push("winsw");
   if (missing.length) {
-    err(missingGlobalMessage(d.env, missing));
+    err(missingMessage(g, missing));
     return 1;
   }
-  if (!(await lockGlobalScoop(run, d.env))) {
+  if (!(await lockInstall(run, g))) {
     err(`${g.root} 폴더를 관리자만 고칠 수 있게 막지 못했어요. 다시 실행해 보고, 계속 안 되면 폴더 속성 → 보안을 확인하세요.`);
     return 1;
   }
@@ -160,7 +164,7 @@ export async function serviceInstall(d: ServiceDeps): Promise<number> {
   fs.mkdirSync(L.service, { recursive: true });
   // WinSW는 관리자 전용 데이터 폴더(service)로 복사해 그 사본을 등록한다.
   if (appMissing || !fs.existsSync(svcExe)) fs.copyFileSync(winswSrc!, svcExe);
-  // PATH에 다른 Node가 먼저 잡혀 있어도 서비스는 전체 설치의 nodejs-lts로 돌린다.
+  // PATH에 다른 Node가 먼저 잡혀 있어도 서비스는 설치 폴더의 Node로 돌린다.
   fs.writeFileSync(svcXml, winswXml({ node: g.node, cli: g.cli, envFile: L.envFile, workDir: L.dir, logDir: L.logs }));
   if (appMissing) {
     const inst = await run(svcExe, ["install"], { inherit: true });
@@ -229,7 +233,7 @@ export async function serviceUninstall(d: ServiceDeps): Promise<number> {
       err(`${PG_SERVICE}를 멈추지 못했어요.`);
       return 1;
     }
-    const pgCtl = path.join(globalPaths(d.env).pgBin, "pg_ctl.exe");
+    const pgCtl = path.join((d.install ?? scoopInstall(d.env)).pgBin, "pg_ctl.exe");
     const r = fs.existsSync(pgCtl) ? await run(pgCtl, ["unregister", "-N", PG_SERVICE], { inherit: true }) : await run("sc.exe", ["delete", PG_SERVICE]);
     if (r.code === 0) log(`지움: ${PG_SERVICE}`);
     else {

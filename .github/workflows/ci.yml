@@ -38,6 +38,8 @@ jobs:
       - run: npm test
       - name: 예전 앱 내보내기 도구의 값 변환 시험(가짜 값, firebase-admin 없이)
         run: node --test tools/migration/encode.test.mjs tools/migration/protect.test.mjs
+      - name: 설치 파일 도구 시험
+        run: node --test tools/release/installer.test.mjs
       # 태그 릴리스는 Ubuntu에서 묶으므로 여기서도 같은 확인을 한다.
       - name: 릴리스 묶음을 풀어 돌려 보기
         run: node tools/release/package.mjs --check
@@ -56,3 +58,70 @@ jobs:
       - run: npm run test:unit
       - name: 릴리스 묶음을 풀어 돌려 보기
         run: node tools/release/package.mjs --check
+
+  installer:
+    name: Windows 설치 파일 만들어 깔아 보기
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm run build
+      - name: 받은 프로그램 캐시(Node·PostgreSQL·WinSW)
+        uses: actions/cache@v4
+        with:
+          path: .cache/installer
+          key: installer-deps-${{ hashFiles('packaging/windows/deps.json') }}
+      - name: Inno Setup 준비
+        shell: pwsh
+        run: |
+          $found = @("${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe", "$env:ProgramFiles\Inno Setup 6\ISCC.exe") | Where-Object { Test-Path $_ }
+          if (-not $found) { choco install innosetup -y --no-progress }
+      - name: 설치 파일 만들기
+        run: node tools/release/installer.mjs
+      - name: 조용히 설치하고 처음 설정(가짜 관리직)
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $v = node -p "require('./server/package.json').version"
+          $p = Start-Process "release\FoodBankPOS-Setup-$v.exe" -ArgumentList '/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART','/LOG=install.log' -Wait -PassThru
+          if ($p.ExitCode -ne 0) { Get-Content install.log; throw "설치 실패($($p.ExitCode))" }
+          $root = "$env:ProgramFiles\FoodBankPOS"
+          foreach ($f in 'install-layout.json','node\node.exe','pgsql\bin\pg_ctl.exe','winsw\WinSW.exe','app\pos.cmd','app\server\dist\cli.js') {
+            if (-not (Test-Path "$root\$f")) { throw "$f 이(가) 없어요" }
+          }
+          $machinePath = [Environment]::GetEnvironmentVariable('Path', 'Machine')
+          if (-not ($machinePath -split ';' -contains "$root\app")) { throw "PATH에 $root\app이 없어요" }
+          & "$root\app\pos.cmd" version
+          if ($LASTEXITCODE -ne 0) { throw "pos version 실패" }
+          & "$root\app\pos.cmd" setup --manager ci-manager@example.com --name "CI" --backup-dir C:\fbpos-ci-backup --pg-port 5433 --service
+          if ($LASTEXITCODE -ne 0) { throw "pos setup 실패" }
+          & "$root\app\pos.cmd" service status
+          if ($LASTEXITCODE -ne 0) { Get-ChildItem "$env:ProgramData\FoodBankPOS\logs" | ForEach-Object { Get-Content $_.FullName -Tail 50 }; throw "서비스 상태 확인 실패" }
+          $h = Invoke-RestMethod http://127.0.0.1:3000/api/health
+          $h | ConvertTo-Json -Compress
+      - name: 설치돼 있으면 업데이트 표시 없이 다시 깔지 않는다
+        shell: pwsh
+        run: |
+          $v = node -p "require('./server/package.json').version"
+          $p = Start-Process "release\FoodBankPOS-Setup-$v.exe" -ArgumentList '/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART' -Wait -PassThru
+          if ($p.ExitCode -eq 0) { throw "이미 설치된 PC에서 설치 파일이 거절하지 않았어요" }
+          & "$env:ProgramFiles\FoodBankPOS\app\pos.cmd" service status
+          if ($LASTEXITCODE -ne 0) { throw "거절한 뒤 서비스가 멈췄어요" }
+      - name: 조용히 지우기(데이터는 남김)
+        shell: pwsh
+        run: |
+          $root = "$env:ProgramFiles\FoodBankPOS"
+          Start-Process "$root\unins000.exe" -ArgumentList '/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART' -Wait
+          for ($i = 0; $i -lt 60 -and (Test-Path "$root\unins000.exe"); $i++) { Start-Sleep -Seconds 2 }
+          if (Test-Path "$root\app") { throw "프로그램 파일이 남았어요" }
+          foreach ($s in 'FoodBankPOS','FoodBankPOS-PostgreSQL') {
+            if (Get-Service $s -ErrorAction SilentlyContinue) { throw "$s 서비스가 남았어요" }
+          }
+          $machinePath = [Environment]::GetEnvironmentVariable('Path', 'Machine')
+          if ($machinePath -split ';' -contains "$root\app") { throw "PATH에 $root\app이 남았어요" }
+          if (-not (Test-Path "$env:ProgramData\FoodBankPOS\pos.env")) { throw "설정 파일까지 지워졌어요" }
+          if (-not (Test-Path "$env:ProgramData\FoodBankPOS\pgdata\PG_VERSION")) { throw "데이터 폴더까지 지워졌어요" }

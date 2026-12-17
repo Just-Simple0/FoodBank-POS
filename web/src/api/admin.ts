@@ -34,6 +34,56 @@ export function useNotifications(open: boolean) {
 
 export const resolveNotification = (id: number) => api.post<{ ok: true }>(`/api/admin/notifications/${id}/resolve`);
 
+// ── 프로그램 업데이트(11단계) ──
+
+export interface UpdateRun {
+  state: "queued" | "running" | "done";
+  from: string;
+  to: string;
+  startedAt: string;
+  finishedAt?: string;
+  ok?: boolean;
+  message?: string;
+}
+
+export interface UpdateInfo {
+  current: string;
+  latest: string | null;
+  newer: boolean;
+  checkedAt: string | null;
+  checkError: string | null;
+  /** screen: 이 화면에서 업데이트(.exe 설치). terminal: 서버 PC에서 pos update(Scoop 설치). */
+  mode: "screen" | "terminal";
+  run: UpdateRun | null;
+  running: boolean;
+}
+
+const updateKey = [...adminKey, "update"] as const;
+
+/**
+ * 버전과 업데이트 진행 상황. 업데이트하는 동안에는 앱이 잠깐 멈추므로, 진행 중이면 10초마다 다시 묻는다.
+ * 업데이트를 모르는 서버(404)는 null.
+ */
+export function useUpdateInfo() {
+  return useQuery({
+    queryKey: updateKey,
+    queryFn: async () => {
+      try {
+        return await api.get<UpdateInfo>("/api/admin/update");
+      } catch (err) {
+        if (err instanceof ApiError && err.status === 404) return null;
+        throw err;
+      }
+    },
+    // 실패해도 마지막으로 받은 값(진행 중)이 남아 있으므로 앱이 다시 켜질 때까지 계속 묻는다.
+    refetchInterval: (q) => (q.state.data?.running ? 10_000 : false),
+    retry: false,
+  });
+}
+
+export const checkUpdate = () => api.post<UpdateInfo>("/api/admin/update/check");
+export const startUpdate = () => api.post<UpdateInfo>("/api/admin/update");
+
 // ── 탭 배지 ──
 
 export interface Summary {

@@ -2,6 +2,11 @@
 
 사무실 서버 PC(Windows) 한 대에 FoodBank POS를 설치하고, 매일 밤 백업과 업데이트를 하는 방법입니다. 직원 PC에는 Tailscale만 설치하고 브라우저로 접속합니다.
 
+설치 방법은 두 가지입니다. 한 PC에는 한 가지만 쓰세요.
+
+- **설치 파일(.exe)**: GitHub Releases에서 받아 실행합니다. 마법사가 처음 설정과 서비스 등록까지 합니다. 업데이트도 관리직 화면에서 누르면 됩니다. 처음이라면 이쪽을 권합니다.
+- **Scoop**: 명령으로 깔고 올립니다(아래 1~3).
+
 아래 명령은 모두 **관리자 권한 PowerShell**에서 실행합니다(시작 메뉴에서 PowerShell을 오른쪽 클릭 → 관리자 권한으로 실행).
 
 ## 준비
@@ -10,6 +15,20 @@
 - 디스크 암호화(BitLocker)를 켜세요.
 - 자동 백업을 받을 외장 디스크를 꽂아 두세요. 드라이브 문자가 바뀌지 않게 정해 두면 좋습니다(예: `E:`).
 - [Tailscale](https://tailscale.com/download/windows)을 공식 설치 파일로 설치하고 로그인하세요.
+
+## 설치 파일(.exe)로 설치
+
+1. [Releases](https://github.com/Just-Simple0/FoodBank-POS/releases/latest)에서 `FoodBankPOS-Setup-<버전>.exe`를 받습니다. 같은 이름의 `.sha256`과 맞춰 보려면 PowerShell에서 `Get-FileHash .\FoodBankPOS-Setup-<버전>.exe`.
+2. 실행합니다. 코드 서명이 없어 "Windows의 PC 보호" 창이 뜨면 **추가 정보 → 실행**을 누르세요. 관리자 권한을 묻습니다.
+3. 마법사에 첫 관리직의 Tailscale 로그인 계정(예: `manager@example.com`)과 이름, 매일 밤 백업 폴더(외장 디스크 권장)를 적습니다.
+4. 파일을 깐 뒤 검은 창이 열려 `pos setup --service`를 진행합니다(아래 2·3과 같은 일). 끝에 **백업 암호**가 나오니 종이에 적어 안전한 곳에 두고 Enter를 누르세요. 이 암호는 어디에도 저장되지 않습니다.
+5. 아래 "3. 서비스 등록과 Tailscale Serve"의 `tailscale serve`부터 이어서 합니다.
+
+- 프로그램은 `C:\Program Files\FoodBankPOS`, 설정·데이터·백업·로그는 `C:\ProgramData\FoodBankPOS`에 있습니다. `pos` 명령도 PATH에 올라가 관리자 권한 PowerShell에서 그대로 쓸 수 있습니다(설치 직후 새로 연 창에서).
+- Node.js·PostgreSQL 16·WinSW가 함께 들어 있어 따로 깔 것이 없습니다. 함께 넣은 프로그램과 라이선스는 설치 폴더의 `THIRD-PARTY.txt`에 있습니다.
+- 처음 설정이 도중에 멈추면 창에 나온 문제를 고친 뒤 관리자 권한 PowerShell에서 `pos setup --service`로 다시 합니다.
+- 조용히 실행(`/VERYSILENT`)하면 파일만 깔고 처음 설정은 하지 않습니다.
+- 이미 설치된 PC에서 설치 파일을 다시 실행하면 거절합니다. 업데이트는 아래 "업데이트"를 보세요.
 
 ## 1. Scoop과 pos 설치
 
@@ -72,6 +91,23 @@ tailscale serve --bg 3000
 
 ## 업데이트
 
+### 설치 파일(.exe)로 설치했다면
+
+서버가 하루 한 번 새 버전을 확인해 관리직 화면에 **새 버전** 알림을 띄웁니다. 자동으로 바꾸지는 않습니다.
+
+1. 손님 응대가 없을 때 관리 → 알림 맨 위의 **프로그램 버전**에서 **<버전>으로 업데이트**를 누르고 한 번 더 확인합니다.
+2. 몇 분 동안 모든 PC에서 앱이 멈췄다가 다시 켜집니다. 화면에 결과가 나옵니다.
+
+순서는 아래 `pos update`와 같고, 새 버전 받기만 다릅니다: 지금 버전과 새 버전의 설치 파일을 먼저 받아(`.sha256`으로 확인) → 앱 멈춤 → 업데이트 전 백업 → PostgreSQL 멈춤 → 새 설치 파일을 조용히 실행 → PostgreSQL 시작 → DB 구조 변경 적용 → 앱 시작·응답 확인. 도중에 실패하면 받아 둔 지금 버전의 설치 파일로 되돌리고 관리직 알림 **업데이트 실패**를 남깁니다. 기록은 `C:\ProgramData\FoodBankPOS\logs\update-<시각>.log`에 있습니다.
+
+- 서버 PC에서 바로 해도 됩니다: 관리자 권한 PowerShell에서 `pos update`.
+- 확인을 끄려면 `pos.env`에 `UPDATE_CHECK=off`를 넣고 `Restart-Service FoodBankPOS`.
+- PostgreSQL은 큰 버전(16)이 바뀌지 않습니다. 설치 파일에는 16의 작은 버전만 들어갑니다.
+
+### Scoop으로 설치했다면
+
+관리직 화면에도 새 버전 알림이 뜨지만, 업데이트는 서버 PC에서 합니다.
+
 ```powershell
 pos update --check     # 새 버전이 있는지만
 pos update             # 업데이트
@@ -110,11 +146,15 @@ Remove-Item "$env:USERPROFILE\Documents\foodbank-restore.dump"
 
 `pos service uninstall`은 서비스 등록만 지웁니다. 데이터(`%ProgramData%\FoodBankPOS\`)와 백업은 남습니다. `scoop uninstall pos`도 데이터 폴더는 건드리지 않습니다.
 
+설치 파일로 깔았다면 설정 → 앱 → FoodBank POS → 제거. 서비스 등록과 프로그램 파일만 지우고 데이터·설정·백업은 남깁니다. 다시 깔면 남은 데이터로 서비스만 다시 등록합니다. 데이터까지 없애려면 지운 뒤 `C:\ProgramData\FoodBankPOS`를 직접 지우세요(백업 파일을 먼저 옮겨 두세요).
+
 ## 릴리스 만들기(개발자)
 
 1. `server/package.json`의 `version`을 올리고 병합합니다.
-2. `git tag v<버전>` → 태그를 올리면 GitHub Actions가 묶음(`foodbank-pos-<버전>.zip`, `.sha256`)을 만들어 초안 릴리스에 붙입니다.
-3. 초안을 확인하고 공개합니다.
-4. `node tools/release/update-manifest.mjs <버전> <sha256>`으로 `bucket/pos.json`을 갱신해 PR로 올립니다. 이것이 병합돼야 `pos update`가 새 버전을 받습니다.
+2. `git tag v<버전>` → 태그를 올리면 GitHub Actions가 묶음(`foodbank-pos-<버전>.zip`)과 설치 파일(`FoodBankPOS-Setup-<버전>.exe`), 각각의 `.sha256`을 만들어 초안 릴리스에 붙입니다.
+3. 초안을 확인하고 공개합니다. 공개하면 .exe로 설치한 PC의 관리직 화면에 하루 안에 새 버전 알림이 뜹니다.
+4. `node tools/release/update-manifest.mjs <버전> <sha256>`으로 `bucket/pos.json`을 갱신해 PR로 올립니다. 이것이 병합돼야 Scoop의 `pos update`가 새 버전을 받습니다.
 
 묶음은 로컬에서도 만들 수 있습니다: `npm run build` → `node tools/release/package.mjs --check`.
+
+설치 파일은 Windows에서 [Inno Setup 6](https://jrsoftware.org/isinfo.php)을 깐 뒤 `npm run build` → `node tools/release/installer.mjs`. 함께 넣는 Node·PostgreSQL·WinSW의 버전과 sha256은 `packaging/windows/deps.json`에 있습니다. 바꿀 때는 sha256도 함께 고치세요(비우면 빌드가 받은 파일의 값을 알려 주지만 태그 릴리스는 멈춥니다).

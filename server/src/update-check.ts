@@ -1,0 +1,120 @@
+import type { Queryable } from "./db.js";
+import { notify } from "./access.js";
+import { isNewer, type UpdateStatus } from "./ops/update.js";
+
+/**
+ * 관리직 화면 업데이트 안내(설계 6장 2트랙).
+ * - 하루 한 번 GitHub Releases의 최신 버전을 확인해, 새 버전이 있으면 관리직 알림(update_available)을 남긴다.
+ *   열린 알림이 있으면 새로 쌓지 않고 버전만 고친다. 관리직이 닫은 버전은 다시 알리지 않는다. 그 버전 이상이 깔리면 닫는다.
+ * - 업데이트는 자동으로 하지 않는다. .exe 설치에서는 관리직이 화면에서 누르면 별도 작업(pos update)이 돈다.
+ */
+
+/** 화면에서 업데이트하는 방법. screen: 관리직 화면의 버튼(.exe 설치). terminal: 서버 PC에서 pos update(Scoop 설치 등). */
+export type UpdateMode = "screen" | "terminal";
+
+export interface UpdateView {
+  current: string;
+  latest: string | null;
+  newer: boolean;
+  checkedAt: string | null;
+  /** 마지막 확인이 실패했으면 그 이유. */
+  checkError: string | null;
+  mode: UpdateMode;
+  /** 마지막 업데이트 진행 상황. */
+  run: UpdateStatus | null;
+  /** 지금 업데이트가 도는 중인지(오래된 진행 기록은 아님). */
+  running: boolean;
+}
+
+/** pos start가 넣는 업데이트 도구. 테스트에서는 가짜. */
+export interface UpdateControl {
+  current: string;
+  mode: UpdateMode;
+  /** 최신 공개 버전(초안·시험판 제외). */
+  latest: () => Promise<string>;
+  readStatus: () => UpdateStatus | null;
+  /** 업데이트 작업을 띄운다(관리직 화면에서 누름). 띄우기 전에 queued를 남긴다. 실패하면 예외. */
+  launch: (to: string) => Promise<void>;
+}
+
+export const UPDATE_FIRST_MS = 60_000;
+export const UPDATE_EVERY_MS = 24 * 60 * 60_000;
+
+/** 확인 결과에 맞춰 알림을 고친다. */
+export async function syncUpdateNotice(db: Queryable, current: string, latest: string): Promise<void> {
+  if (!isNewer(latest, current)) {
+    // 그 버전 이상이 깔렸으면 열린 안내를 닫는다(관리직이 누른 것이 아니라 resolved_by는 비워 둔다).
+    const { rows } = await db.query<{ id: number; version: string | null }>(
+      "SELECT id, detail->>'version' AS version FROM notifications WHERE kind = 'update_available' AND resolved_at IS NULL",
+    );
+    const done = rows.filter((r) => !r.version || !isNewer(r.version, current)).map((r) => r.id);
+    if (done.length) await db.query("UPDATE notifications SET resolved_at = now() WHERE id = ANY($1::bigint[])", [done]);
+    return;
+  }
+  const { rowCount } = await db.query(
+    `UPDATE notifications SET detail = jsonb_build_object('version', $1::text, 'current', $2::text)
+      WHERE kind = 'update_available' AND resolved_at IS NULL`,
+    [latest, current],
+  );
+  if (rowCount) return;
+  const { rows: seen } = await db.query("SELECT 1 FROM notifications WHERE kind = 'update_available' AND detail->>'version' = $1 LIMIT 1", [latest]);
+  if (!seen.length) await notify(db, "update_available", { version: latest, current });
+}
+
+export class UpdateChecker {
+  private latest: string | null = null;
+  private checkedAt: Date | null = null;
+  private checkError: string | null = null;
+  private pending: Promise<void> | null = null;
+
+  constructor(
+    private readonly db: Queryable,
+    readonly control: UpdateControl,
+    private readonly now: () => Date = () => new Date(),
+  ) {}
+
+  /** 지금 확인한다(같은 때 여러 번 불러도 한 번만). 실패는 기록만 하고 예외를 내지 않는다. */
+  check(): Promise<void> {
+    this.pending ??= (async () => {
+      try {
+        const v = await this.control.latest();
+        this.latest = v;
+        this.checkError = null;
+        await syncUpdateNotice(this.db, this.control.current, v);
+      } catch (e) {
+        this.checkError = e instanceof Error ? e.message : String(e);
+      } finally {
+        this.checkedAt = this.now();
+        this.pending = null;
+      }
+    })();
+    return this.pending;
+  }
+
+  view(running: (s: UpdateStatus | null) => boolean): UpdateView {
+    const run = this.control.readStatus();
+    return {
+      current: this.control.current,
+      latest: this.latest,
+      newer: this.latest !== null && isNewer(this.latest, this.control.current),
+      checkedAt: this.checkedAt?.toISOString() ?? null,
+      checkError: this.checkError,
+      mode: this.control.mode,
+      run,
+      running: running(run),
+    };
+  }
+
+  /** 앱이 켜져 있는 동안 하루 한 번 확인. 멈추는 함수를 돌려준다. */
+  schedule(onError: (e: Error) => void = () => undefined): () => void {
+    const tick = () => void this.check().catch(onError);
+    const first = setTimeout(tick, UPDATE_FIRST_MS);
+    const every = setInterval(tick, UPDATE_EVERY_MS);
+    first.unref?.();
+    every.unref?.();
+    return () => {
+      clearTimeout(first);
+      clearInterval(every);
+    };
+  }
+}

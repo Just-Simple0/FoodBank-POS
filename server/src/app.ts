@@ -12,6 +12,8 @@ import type { AccessDeps } from "./gate.js";
 import type { DumpSource } from "./backup.js";
 import { adminRouter } from "./routes/admin.js";
 import { adminDataRouter } from "./routes/admin-data.js";
+import { adminUpdateRouter } from "./routes/admin-update.js";
+import type { UpdateChecker } from "./update-check.js";
 import { adminApprovalsRouter, myApprovalsRouter } from "./routes/approvals.js";
 import { customersRouter } from "./routes/customers.js";
 import { meRouter } from "./routes/me.js";
@@ -45,6 +47,8 @@ export interface AppOptions {
   dump?: DumpSource;
   /** 백업 내려받기가 이만큼 멈추면 끊는다(시험용). */
   backupStallMs?: number;
+  /** 관리직 화면 업데이트 안내(pos start가 넣는다). 없으면 /api/admin/update는 없음(404). */
+  updates?: UpdateChecker;
 }
 
 export function createApp(opts: AppOptions) {
@@ -114,6 +118,7 @@ export function createApp(opts: AppOptions) {
   app.use("/api/me/approvals", myApprovalsRouter(opts.pool, deps));
   app.use("/api/me", meRouter(opts.pool, deps));
   app.use("/api/admin/approvals", adminApprovalsRouter(opts.pool, deps, now));
+  if (opts.updates) app.use("/api/admin", adminUpdateRouter(opts.pool, deps, opts.updates, now));
   app.use("/api/admin", adminRouter(opts.pool, deps));
   app.use("/api/admin", adminDataRouter(opts.pool, deps, now, { dump: opts.dump, exportMax: opts.exportMax, backupStallMs: opts.backupStallMs, logError: opts.logError ?? ((e) => console.error(e)) }));
   app.use("/api/customers", customersRouter(opts.pool, deps, now));

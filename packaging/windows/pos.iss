@@ -1,0 +1,279 @@
+﻿; FoodBank POS .exe 설치 파일(2트랙, 설계 6장). tools/release/installer.mjs가 /DAppVersion, /DStageDir을 넘겨 만든다.
+;
+; 처음 설치: 파일을 깔고, 마법사에서 받은 첫 관리직·백업 폴더로 pos setup --service를 보이는 창에서 돌린다
+;            (백업 암호는 그 창에만 보이고 어디에도 저장하지 않는다).
+; 업데이트:  pos update가 /VERYSILENT /SUPPRESSMSGBOXES /NORESTART /UPDATER=1로 조용히 실행한다. 파일만 바꾼다.
+; 다시 설치: 지운 뒤(데이터는 남음) 다시 깔면 파일을 깔고 서비스만 다시 등록한다.
+; 지우기:    서비스 등록을 지우고 프로그램 파일만 지운다. 데이터·설정·백업(%ProgramData%\FoodBankPOS)은 남긴다.
+; 조용히 실행(/VERYSILENT)하면 파일만 깐다(처음 설정은 관리자 권한 PowerShell에서 pos setup).
+
+#ifndef AppVersion
+  #error AppVersion이 없어요. tools/release/installer.mjs로 만드세요.
+#endif
+#ifndef StageDir
+  #error StageDir이 없어요. tools/release/installer.mjs로 만드세요.
+#endif
+#define KoreanIsl AddBackslash(CompilerPath) + "Languages\Korean.isl"
+
+[Setup]
+AppId={{8A124BEA-1837-40E8-A114-67D95BEDAD57}
+AppName=FoodBank POS
+AppVersion={#AppVersion}
+AppVerName=FoodBank POS {#AppVersion}
+AppPublisher=FoodBank POS
+VersionInfoVersion={#AppVersion}
+DefaultDirName={autopf}\FoodBankPOS
+DisableDirPage=yes
+DisableProgramGroupPage=yes
+UsePreviousAppDir=no
+PrivilegesRequired=admin
+ArchitecturesAllowed=x64compatible
+ArchitecturesInstallIn64BitMode=x64compatible
+MinVersion=10.0
+OutputBaseFilename=FoodBankPOS-Setup-{#AppVersion}
+Compression=lzma2/max
+SolidCompression=yes
+WizardStyle=modern
+; 업데이트는 pos update가 서비스를 먼저 멈춘 뒤 실행한다. 다른 프로그램을 닫거나 다시 켜지 않는다.
+CloseApplications=no
+RestartApplications=no
+ChangesEnvironment=yes
+SetupLogging=yes
+UninstallDisplayName=FoodBank POS
+UninstallDisplayIcon={app}\node\node.exe
+
+[Languages]
+#if FileExists(KoreanIsl)
+Name: "ko"; MessagesFile: "compiler:Languages\Korean.isl"
+#else
+Name: "en"; MessagesFile: "compiler:Default.isl"
+#endif
+
+[InstallDelete]
+; 지난 버전의 파일이 남지 않게 프로그램 폴더를 비우고 새로 깐다. 데이터는 %ProgramData%에 있어 그대로다.
+Type: filesandordirs; Name: "{app}\app"
+Type: filesandordirs; Name: "{app}\node"
+Type: filesandordirs; Name: "{app}\pgsql"
+Type: filesandordirs; Name: "{app}\winsw"
+
+[Files]
+Source: "{#StageDir}\app\*"; DestDir: "{app}\app"; Flags: ignoreversion recursesubdirs createallsubdirs
+Source: "{#StageDir}\node\*"; DestDir: "{app}\node"; Flags: ignoreversion recursesubdirs createallsubdirs
+Source: "{#StageDir}\pgsql\*"; DestDir: "{app}\pgsql"; Flags: ignoreversion recursesubdirs createallsubdirs
+Source: "{#StageDir}\winsw\*"; DestDir: "{app}\winsw"; Flags: ignoreversion recursesubdirs createallsubdirs
+Source: "{#StageDir}\THIRD-PARTY.txt"; DestDir: "{app}"; Flags: ignoreversion
+; pos가 이 파일로 .exe 설치인지 안다. 맨 마지막에 깐다.
+Source: "{#StageDir}\install-layout.json"; DestDir: "{app}"; Flags: ignoreversion
+
+[UninstallRun]
+Filename: "{app}\node\node.exe"; Parameters: """{app}\app\server\dist\cli.js"" service uninstall"; Flags: runhidden waituntilterminated; RunOnceId: "FoodBankPOSServiceUninstall"; StatusMsg: "서비스 등록을 지우는 중…"
+
+[UninstallDelete]
+; pos update가 받아 둔 설치 파일과 Node 사본
+Type: filesandordirs; Name: "{app}\updates"
+
+[Code]
+const
+  EnvKey = 'SYSTEM\CurrentControlSet\Control\Session Manager\Environment';
+
+type
+  TMode = (modeFresh, modeReinstall, modeUpdate);
+
+var
+  Mode: TMode;
+  ManagerPage: TInputQueryWizardPage;
+  BackupPage: TInputDirWizardPage;
+
+function IsUpdater: Boolean;
+begin
+  Result := ExpandConstant('{param:UPDATER|0}') = '1';
+end;
+
+function DataDir: String;
+begin
+  Result := ExpandConstant('{commonappdata}\FoodBankPOS');
+end;
+
+function InitializeSetup: Boolean;
+begin
+  Result := True;
+  if IsUpdater then
+    Mode := modeUpdate
+  else if not FileExists(DataDir + '\pos.env') then
+    Mode := modeFresh
+  else if FileExists(ExpandConstant('{autopf}\FoodBankPOS\install-layout.json')) then
+  begin
+    SuppressibleMsgBox('FoodBank POS가 이미 설치돼 있어요.' + #13#10#13#10 +
+      '업데이트는 관리직 화면(관리 → 알림)의 프로그램 버전에서 하거나, 관리자 권한 PowerShell에서 pos update로 하세요.',
+      mbInformation, MB_OK, IDOK);
+    Result := False;
+  end
+  else if DirExists(ExpandConstant('{commonappdata}\scoop\apps\pos')) then
+  begin
+    SuppressibleMsgBox('이 PC에는 Scoop으로 설치한 FoodBank POS가 있어요. 한 PC에는 한 가지 방법으로만 설치하세요.' + #13#10#13#10 +
+      '업데이트는 관리자 권한 PowerShell에서 pos update로 하세요.', mbInformation, MB_OK, IDOK);
+    Result := False;
+  end
+  else
+    Mode := modeReinstall;
+end;
+
+procedure InitializeWizard;
+begin
+  if Mode <> modeFresh then
+    exit;
+  ManagerPage := CreateInputQueryPage(wpSelectTasks, '첫 관리직', '이 앱을 처음 관리할 사람',
+    '그 사람이 Tailscale에 로그인하는 계정을 적으세요. 이 계정으로 접속하면 관리 화면을 쓸 수 있어요. 다른 직원은 나중에 관리 화면에서 승인해요.');
+  ManagerPage.Add('Tailscale 로그인 계정(예: manager@example.com):', False);
+  ManagerPage.Add('이름(비워도 돼요):', False);
+  BackupPage := CreateInputDirPage(ManagerPage.ID, '매일 밤 백업', '백업 파일을 둘 폴더',
+    '매일 밤 DB를 암호를 건 백업 파일로 남겨요. 서버 PC가 고장 나도 남도록 외장 디스크를 권해요. 나중에 바꿀 수 있어요.',
+    False, '');
+  BackupPage.Add('');
+  BackupPage.Values[0] := DataDir + '\backups';
+end;
+
+function ValidLogin(S: String): Boolean;
+var
+  At, I: Integer;
+begin
+  At := Pos('@', S);
+  Result := (At > 1) and (At < Length(S)) and (Pos('@', Copy(S, At + 1, Length(S))) = 0);
+  for I := 1 to Length(S) do
+    if (S[I] = ' ') or (S[I] = '"') or (S[I] = #9) then
+      Result := False;
+end;
+
+function AbsoluteDir(S: String): Boolean;
+begin
+  Result := ((Length(S) >= 3) and (S[2] = ':') and (S[3] = '\')) or (Copy(S, 1, 2) = '\\');
+end;
+
+function NextButtonClick(CurPageID: Integer): Boolean;
+var
+  Dir: String;
+begin
+  Result := True;
+  if Mode <> modeFresh then
+    exit;
+  if CurPageID = ManagerPage.ID then
+  begin
+    ManagerPage.Values[0] := Trim(ManagerPage.Values[0]);
+    ManagerPage.Values[1] := Trim(ManagerPage.Values[1]);
+    if not ValidLogin(ManagerPage.Values[0]) then
+    begin
+      MsgBox('Tailscale 로그인 계정을 이름@도메인 모양으로 적으세요(예: manager@example.com).', mbError, MB_OK);
+      Result := False;
+    end
+    else if Pos('"', ManagerPage.Values[1]) > 0 then
+    begin
+      MsgBox('이름에 큰따옴표(")는 쓸 수 없어요.', mbError, MB_OK);
+      Result := False;
+    end;
+  end
+  else if CurPageID = BackupPage.ID then
+  begin
+    Dir := Trim(BackupPage.Values[0]);
+    if (Pos('"', Dir) > 0) or not AbsoluteDir(Dir) then
+    begin
+      MsgBox('백업 폴더를 D:\FoodBankPOS-backup처럼 드라이브부터 적으세요.', mbError, MB_OK);
+      Result := False;
+    end;
+  end;
+end;
+
+{ 명령줄 인수 하나. 끝의 \는 닫는 따옴표를 먹지 않게 두 번 쓴다. }
+function Quote(S: String): String;
+begin
+  if (Length(S) > 0) and (S[Length(S)] = '\') then
+    S := S + '\';
+  Result := '"' + S + '"';
+end;
+
+function PathHas(Paths, Dir: String): Boolean;
+begin
+  Result := Pos(';' + Uppercase(Dir) + ';', ';' + Uppercase(Paths) + ';') > 0;
+end;
+
+procedure AddToPath(Dir: String);
+var
+  Paths: String;
+begin
+  if not RegQueryStringValue(HKLM, EnvKey, 'Path', Paths) then
+    Paths := '';
+  if PathHas(Paths, Dir) then
+    exit;
+  if (Paths <> '') and (Paths[Length(Paths)] <> ';') then
+    Paths := Paths + ';';
+  RegWriteExpandStringValue(HKLM, EnvKey, 'Path', Paths + Dir);
+end;
+
+procedure RemoveFromPath(Dir: String);
+var
+  Paths, Padded: String;
+  P: Integer;
+begin
+  if not RegQueryStringValue(HKLM, EnvKey, 'Path', Paths) then
+    exit;
+  Padded := ';' + Paths + ';';
+  P := Pos(';' + Uppercase(Dir) + ';', Uppercase(Padded));
+  if P = 0 then
+    exit;
+  Delete(Padded, P, Length(Dir) + 1);
+  RegWriteExpandStringValue(HKLM, EnvKey, 'Path', Copy(Padded, 2, Length(Padded) - 2));
+end;
+
+procedure RunFirstSetup;
+var
+  Node, Cli, Params: String;
+  Code: Integer;
+begin
+  Node := ExpandConstant('{app}\node\node.exe');
+  Cli := ExpandConstant('{app}\app\server\dist\cli.js');
+  Params := Quote(Cli) + ' setup --manager ' + Quote(ManagerPage.Values[0]) + ' --name ' + Quote(ManagerPage.Values[1]) +
+    ' --backup-dir ' + Quote(Trim(BackupPage.Values[0])) + ' --service --pause';
+  WizardForm.StatusLabel.Caption := '처음 설정 중… 새로 열린 창의 안내를 따르세요.';
+  if not Exec(Node, Params, DataDir + '\..', SW_SHOWNORMAL, ewWaitUntilTerminated, Code) or (Code <> 0) then
+    MsgBox('프로그램은 깔았지만 처음 설정을 마치지 못했어요.' + #13#10#13#10 +
+      '창에 나온 문제를 고친 뒤 관리자 권한 PowerShell에서 다시 하세요:' + #13#10 +
+      'pos setup --service', mbError, MB_OK);
+end;
+
+procedure RunServiceReinstall;
+var
+  Cmd, Node, Cli, Line: String;
+  Code: Integer;
+begin
+  Node := Quote(ExpandConstant('{app}\node\node.exe'));
+  Cli := Quote(ExpandConstant('{app}\app\server\dist\cli.js'));
+  Cmd := ExpandConstant('{cmd}');
+  { 서비스를 다시 등록한다. 앱이 안 켜지면(DB 구조가 이전 버전) 구조를 맞추고 한 번 더. }
+  Line := '/c "' + Node + ' ' + Cli + ' service install || (' + Node + ' ' + Cli + ' migrate && ' + Node + ' ' + Cli +
+    ' service install) & echo. & pause"';
+  WizardForm.StatusLabel.Caption := '서비스를 다시 등록하는 중… 새로 열린 창의 안내를 따르세요.';
+  if not Exec(Cmd, Line, DataDir + '\..', SW_SHOWNORMAL, ewWaitUntilTerminated, Code) then
+    MsgBox('서비스를 다시 등록하지 못했어요. 관리자 권한 PowerShell에서 pos service install로 하세요.', mbError, MB_OK);
+end;
+
+procedure CurStepChanged(CurStep: TSetupStep);
+begin
+  if CurStep <> ssPostInstall then
+    exit;
+  AddToPath(ExpandConstant('{app}\app'));
+  if WizardSilent then
+    exit;
+  if Mode = modeFresh then
+    RunFirstSetup
+  else if Mode = modeReinstall then
+    RunServiceReinstall;
+end;
+
+procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
+begin
+  if CurUninstallStep = usPostUninstall then
+  begin
+    RemoveFromPath(ExpandConstant('{app}\app'));
+    if not UninstallSilent then
+      MsgBox('프로그램을 지웠어요. 데이터·설정·백업은 ' + ExpandConstant('{commonappdata}\FoodBankPOS') + '에 그대로 있어요.', mbInformation, MB_OK);
+  end;
+end;
