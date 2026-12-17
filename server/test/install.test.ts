@@ -156,15 +156,18 @@ describe("자동 백업 예약", () => {
 
   it("파일 이름과 3년 지난 파일 세기(자동 백업 이름만)", () => {
     assert.equal(autoBackupFileName("nightly", new Date("2026-12-16T17:00:00Z")), "foodbank-pos-nightly-20261217-0200.posbak");
+    assert.equal(autoBackupFileName("manual", new Date("2026-12-16T17:00:00Z"), 2), "foodbank-pos-manual-20261217-0200-2.posbak");
     const names = [
       "foodbank-pos-nightly-20231215-0200.posbak",
+      "foodbank-pos-manual-20231215-0200-2.posbak",
+      "foodbank-pos-manual-20231216-0900-2.posbak",
       "foodbank-pos-update-20231201-1010.posbak",
       "foodbank-pos-nightly-20231216-0200.posbak",
       "foodbank-pos-backup-20200101-0000.posbak",
       "foodbank-pos-nightly-20231214-0200.posbak.part",
       "notes.txt",
     ];
-    assert.equal(countOldBackupFiles(names, "2023-12-16"), 2);
+    assert.equal(countOldBackupFiles(names, "2023-12-16"), 3);
   });
 
   it("설정: 폴더가 있으면 암호와 시각을 확인", () => {
@@ -317,6 +320,17 @@ describe("pos setup", () => {
     assert.ok(!fs.existsSync(dataLayout(t.deps.env).dir));
   });
 
+  it("설치가 끝난 뒤 설치한 계정 권한을 빼지 못하면 백업 암호는 보여 주되 실패로 끝낸다", async () => {
+    let protects = 0;
+    const t = setupDeps({}, (c) => {
+      if (isPs(c, "SetAccessRuleProtection") && !isPs(c, "/setowner") && ++protects === 2) return { code: 1 };
+    });
+    assert.equal(await runSetup({ manager: "m@example.com", backupDir: path.join(tmp, "b") }, t.deps), 1);
+    assert.match(t.out.join("\n"), /자동 백업 암호: /);
+    assert.match(t.errs.join("\n"), /권한을 빼지 못했어요/);
+    assert.doesNotMatch(t.out.join("\n"), /다음 순서/);
+  });
+
   it("Windows가 아니면 쓰지 않는다", async () => {
     const t = setupDeps({ platform: "linux" });
     assert.equal(await runSetup({ manager: "m@example.com" }, t.deps), 2);
@@ -382,6 +396,7 @@ describe("pos service", () => {
     assert.deepEqual(seq, [
       "ps:elevated",
       "ps:lockscoop",
+      "ps:protect",
       `ps:state ${PG_SERVICE}`,
       `pg_ctl register -N ${PG_SERVICE} -D ${t.L.pgdata} -S auto -w`,
       `sc failure ${PG_SERVICE} reset= 86400 actions= restart/60000/restart/60000/restart/60000`,
@@ -394,7 +409,9 @@ describe("pos service", () => {
     // Scoop 전체 설치의 current 경로(scoop update 뒤에도 그대로, 관리자만 고칠 수 있음)
     assert.ok(xml.includes(`<executable>${t.g.node}</executable>`));
     assert.ok(xml.includes(`"${t.g.cli}" start`));
-    assert.equal(t.calls[3]!.cmd, path.join(t.g.pgBin, "pg_ctl.exe"));
+    assert.equal(t.calls[4]!.cmd, path.join(t.g.pgBin, "pg_ctl.exe"));
+    assert.equal(t.calls[2]!.opts?.env?.POS_TARGET, t.L.dir);
+    assert.equal(t.calls[2]!.opts?.env?.POS_INCLUDE_ME, undefined);
     assert.match(xml, /<stopparentprocessfirst>true<\/stopparentprocessfirst>/);
     assert.equal(fs.readFileSync(path.join(t.L.service, `${APP_SERVICE}.exe`), "utf8"), "fake exe");
     assert.deepEqual(t.health, [3100]);
@@ -427,6 +444,11 @@ describe("pos service", () => {
     const t3 = serviceDeps({}, (c) => (isPs(c, "/setowner") ? { code: 1 } : undefined));
     assert.equal(await serviceInstall(t3.deps), 1);
     assert.ok(!t3.calls.some((c) => base(c.cmd) === "pg_ctl"));
+    // 설정 폴더를 다시 막지 못해도 등록하지 않는다.
+    const t4 = serviceDeps({}, (c) => (isPs(c, "SetAccessRuleProtection") && !isPs(c, "/setowner") ? { code: 1 } : undefined));
+    assert.equal(await serviceInstall(t4.deps), 1);
+    assert.ok(t4.calls.some((c) => isPs(c, "/setowner")));
+    assert.ok(!t4.calls.some((c) => base(c.cmd) === "pg_ctl"));
   });
 
   it("등록 지우기: 앱 → PostgreSQL 순으로 멈추고 지우며, 데이터는 둔다", async () => {
@@ -442,7 +464,7 @@ describe("pos service", () => {
 });
 
 describe("pos update", () => {
-  function updateDeps(opts: { installedAfter?: string; migrateCode?: number; healthy?: boolean; backupOk?: boolean; backupThrows?: boolean; appState?: string; updateFails?: boolean; currentGone?: boolean; admin?: boolean } = {}) {
+  function updateDeps(opts: { installedAfter?: string; migrateCode?: number; healthy?: boolean; backupOk?: boolean; backupThrows?: boolean; appState?: string; updateFails?: boolean; currentGone?: boolean; directApp?: boolean; rollbackStopFails?: boolean; admin?: boolean } = {}) {
     const g = fakeGlobalScoop(path.join(tmp, "scoop-global"), ["pos", "nodejs-lts"]);
     const prefix = path.join(g.root, "apps", "pos", "current");
     const writeVersion = (v: string) => {
@@ -456,6 +478,7 @@ describe("pos update", () => {
     let backups = 0;
     let appAtBackup = "";
     let healthChecks = 0;
+    let stops = 0;
     const fake = fakeRunner((c) => {
       if (isPs(c, "IsInRole")) return { stdout: opts.admin === false ? "False" : "True" };
       if (isPs(c, "scoop update pos")) {
@@ -470,6 +493,8 @@ describe("pos update", () => {
       if (isPs(c, "scoop reset pos@0.1.0")) writeVersion("0.1.0");
       // 멈추기 스크립트도 Get-Service를 쓰니 먼저 본다.
       if (isPs(c, "Stop-Service")) {
+        stops++;
+        if (opts.rollbackStopFails && stops > 1) return { code: 1 };
         states[c.opts!.env!.POS_SERVICE!] = "Stopped";
         return;
       }
@@ -507,6 +532,8 @@ describe("pos update", () => {
         // 첫 확인(새 버전)만 opts.healthy를 따르고, 되돌린 뒤에는 정상.
         return healthChecks > 1 ? true : (opts.healthy ?? true);
       },
+      // 서비스가 돌면 포트를 듣는다. directApp은 pos start로 직접 띄운 앱(서비스와 무관하게 듣는다).
+      appListening: async () => opts.directApp === true || states[APP_SERVICE] === "Running",
     };
     return { deps, calls: fake.calls, out, errs, states, prefix, backups: () => backups, appAtBackup: () => appAtBackup };
   }
@@ -554,6 +581,27 @@ describe("pos update", () => {
     assert.ok(!t.calls.some((c) => isPs(c, "scoop update")));
     assert.equal(t.states[APP_SERVICE], "Running");
     assert.match(t.errs.join("\n"), /DB에 연결하지 못했어요/);
+  });
+
+  it("pos start로 직접 띄운 앱이 돌고 있으면 백업·Scoop·마이그레이션을 시작하지 않는다", async () => {
+    for (const appState of ["Missing", "Stopped", "Running"]) {
+      const t = updateDeps({ directApp: true, appState });
+      assert.equal(await runUpdate({ yes: true }, t.deps), 1);
+      assert.equal(t.backups(), 0);
+      assert.ok(!t.calls.some((c) => isPs(c, "scoop update") || c.args[1] === "migrate"));
+      assert.match(t.errs.join("\n"), /직접 띄운/);
+      // 원래 돌던 서비스는 다시 켠다.
+      if (appState === "Running") assert.equal(t.states[APP_SERVICE], "Running");
+    }
+  });
+
+  it("되돌리다가 앱을 멈추지 못하면 버전을 바꾸지 않고 직접 할 일을 알려 준다", async () => {
+    const t = updateDeps({ migrateCode: 1, rollbackStopFails: true });
+    assert.equal(await runUpdate({ yes: true }, t.deps), 1);
+    assert.ok(!t.calls.some((c) => isPs(c, "scoop reset")));
+    const guide = t.errs.join("\n");
+    assert.match(guide, /멈추지 못해 되돌리지 않았어요/);
+    assert.match(guide, /pos decrypt-backup/);
   });
 
   it("멈춰 있던 앱은 멈추지도 켜지도 않는다(백업 실패·성공 모두)", async () => {

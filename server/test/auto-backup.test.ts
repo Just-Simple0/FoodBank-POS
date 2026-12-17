@@ -135,13 +135,19 @@ describe("백업 한 번", () => {
     assert.equal((await notices("backup_failed")).length, 0);
   });
 
-  it("같은 이름의 파일이 있으면 덮어쓰지 않는다", async () => {
+  it("같은 이름의 파일이 있으면 덮어쓰지 않고 -2, -3을 붙여 저장한다(같은 분의 수동 백업·업데이트 재시도)", async () => {
     const now = at("2026-12-16T17:00:00Z");
-    fs.writeFileSync(path.join(dir, "foodbank-pos-nightly-20261217-0200.posbak"), "earlier");
-    const r = await runBackup(pool, fakeDump([Buffer.from("x")]), { dir, password: PASSWORD }, "nightly", now);
-    assert.deepEqual(r.ok ? null : r.reason, "write_failed");
-    assert.equal(fs.readFileSync(path.join(dir, "foodbank-pos-nightly-20261217-0200.posbak"), "utf8"), "earlier");
-    assert.deepEqual(fs.readdirSync(dir), ["foodbank-pos-nightly-20261217-0200.posbak"]);
+    fs.writeFileSync(path.join(dir, "foodbank-pos-manual-20261217-0200.posbak"), "earlier");
+    const r1 = await runBackup(pool, fakeDump([Buffer.from("x")]), { dir, password: PASSWORD }, "manual", now);
+    const r2 = await runBackup(pool, fakeDump([Buffer.from("y")]), { dir, password: PASSWORD }, "manual", now);
+    assert.equal(r1.ok && path.basename(r1.file), "foodbank-pos-manual-20261217-0200-2.posbak");
+    assert.equal(r2.ok && path.basename(r2.file), "foodbank-pos-manual-20261217-0200-3.posbak");
+    assert.equal(fs.readFileSync(path.join(dir, "foodbank-pos-manual-20261217-0200.posbak"), "utf8"), "earlier");
+    assert.deepEqual(fs.readdirSync(dir).sort(), [
+      "foodbank-pos-manual-20261217-0200-2.posbak",
+      "foodbank-pos-manual-20261217-0200-3.posbak",
+      "foodbank-pos-manual-20261217-0200.posbak",
+    ]);
   });
 
   it("이전 실행이 남긴 .part는 지우지 않고 알린다(pg_dump도 띄우지 않음)", async () => {

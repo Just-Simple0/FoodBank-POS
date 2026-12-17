@@ -283,7 +283,7 @@ Serve가 접속 IP를 앱에 넘겨주는지는 공식 문서에 없다. 서버 
 - `pos start`(앱 서비스) 안에서 돈다. 시작 2분 뒤, 그다음 10분마다 할 때인지 본다: 가장 가까운 지난 예정 시각(`BACKUP_AT`, 기본 02:00 KST) 뒤에 결과가 난 밤 백업이 없으면 한다. 꺼져 있던 사이 지나간 예정은 켜진 뒤 한 번만 따라잡는다. 실패도 시도로 쳐서 다음 예정까지 되풀이하지 않는다.
 - 내보내기와 같은 파일 형식(`FBPOSBK1`)과 `pg_dump`. 암호는 `pos.env`의 `BACKUP_PASSWORD`(8자 이상, `pos setup`이 만들어 한 번 보여 주고 종이에 적게 한다). 설정 파일 폴더는 관리자 권한과 SYSTEM만 읽는다. 앱은 설정을 읽은 뒤 환경 변수에서 암호를 지워 `pg_dump` 등에 물려주지 않는다.
 - 한 번에 60분까지. 넘으면 `pg_dump`를 끊고 실패(`timed_out`)로 남긴다(외장 디스크가 멈춰도 다음 백업·서비스 중지가 막히지 않게).
-- 파일 이름 `foodbank-pos-<nightly|update|manual>-YYYYMMDD-HHmm.posbak`(KST). `.part`로 쓰고(이미 있으면 실패), 다시 풀어 인증 태그까지 확인한 뒤, 같은 이름이 없을 때만 이름을 붙인다. 실패하면 이번에 만든 `.part`만 지우고, 이전 실행이 남긴 `.part`(정전 등)는 두고 알린다. 백신 등이 파일을 잡고 있으면 이름 붙이기를 몇 번 다시 한다.
+- 파일 이름 `foodbank-pos-<nightly|update|manual>-YYYYMMDD-HHmm.posbak`(KST). `.part`로 쓰고(이미 있으면 실패), 다시 풀어 인증 태그까지 확인한 뒤, 같은 이름이 없을 때만 이름을 붙인다. 같은 분에 같은 종류를 또 받으면 `-2`, `-3`…을 붙인 새 이름을 쓴다(3년 확인은 두 형식을 모두 센다). 실패하면 이번에 만든 `.part`만 지우고, 이전 실행이 남긴 `.part`(정전 등)는 두고 알린다. 백신 등이 파일을 잡고 있으면 이름 붙이기를 몇 번 다시 한다.
 - 백업 폴더(`BACKUP_DIR`, 절대 경로)는 만들지 않는다. 외장 디스크가 빠졌을 때 서버 PC 안에 몰래 쌓이지 않도록 실패(`folder_missing`)로 둔다.
 - 한 번에 하나(advisory lock). 겹치면 기다리지 않고 건너뛴다. 서비스가 멈추면 도는 백업을 그만두게 하고 끝날 때까지 기다린 뒤 닫는다. 그만둔 시도는 결과 없이 남겨 다음에 다시 한다.
 - `backup_runs`: 종류·시작·끝·성공 여부·크기·파일 이름(경로 없이)·실패 이유(`folder_missing`, `dump_unavailable`, `dump_failed`, `write_failed`, `verify_failed`, `timed_out`). 지우지 않는다(하루 한 줄).
@@ -309,6 +309,7 @@ Serve가 접속 IP를 앱에 넘겨주는지는 공식 문서에 없다. 서버 
 ### `pos setup`
 - Windows·관리자 권한에서만. `pos.env`가 있거나 `pgdata`가 비어 있지 않으면 아무것도 바꾸지 않는다. PostgreSQL·앱 포트가 쓰이고 있거나, 설정 파일에 쓸 수 없는 경로(따옴표·# 등)면 아무것도 만들기 전에 멈춘다. DB 계정을 만들 때는 `log_min_error_statement`를 올려 암호가 든 문장이 PostgreSQL 로그에 남지 않게 한다.
 - 이 앱 전용 클러스터: `initdb -U postgres -A scram-sha-256 -E UTF8 --locale=C`(관리자 암호는 임시 파일로만 넘기고 지운다) → `listen_addresses='127.0.0.1'` → 임시로 띄워 앱 계정 `pos`(로그인만)와 DB `foodbank_pos`(주인 `pos`, `PUBLIC` 접속 권한 없음) → `pos.env` → 마이그레이션·첫 관리직 → 멈춤. 관리자 암호는 어디에도 남기지 않는다(필요하면 `pg_hba.conf`로 다시 정한다).
+- 설치가 끝나면 설치한 사람 권한을 빼는데, 실패하면 백업 암호는 보여 주되 실패(1)로 끝낸다. `service install`은 등록 전에 설정 폴더를 다시 막고, 막지 못하면 등록하지 않는다.
 - `scoop hold postgresql --global`: 큰 버전이 바뀌면 데이터 폴더를 그대로 못 쓰므로 PostgreSQL은 자동으로 올리지 않는다. 큰 버전 올리기는 따로(덤프 → 새 클러스터 → 되살리기).
 
 ### `pos service`
@@ -319,11 +320,12 @@ Serve가 접속 IP를 앱에 넘겨주는지는 공식 문서에 없다. 서버 
 ### `pos update`
 1. 새 버전 확인(GitHub Releases `latest`, 초안·시험판 제외, 공개 저장소라 토큰 불필요). `--check`는 여기까지. 그다음은 관리자 권한이어야 한다.
 2. 전체 설치 확인·폴더 막기 → 묻기(터미널이 아니면 `--yes`가 있어야 한다).
+   원래 돌던 앱 서비스만 멈추고, 그 뒤에도 앱 포트가 응답하면(`pos start`로 직접 띄운 앱) 아무것도 하지 않고 멈춘다.
 3. 앱 서비스 중지(백업 뒤 기록이 빠지지 않게) → DB 백업(`update` 종류, 밤 백업과 같은 폴더·암호). 백업이 실패하면(실패 결과든 예외든) 아무것도 받지 않고 앱을 다시 켠 뒤 멈춤. 원래 멈춰 있던 앱은 멈추지도 켜지도 않는다(성공해도 시작하지 않음). 그 밖의 예상하지 못한 오류도 버전이 바뀌었으면 되돌리고, 아니면 원래 앱을 다시 켠다.
 4. 새 버전 받기: `scoop update`(bucket) → `scoop update pos --global`. 받은 뒤 설치 폴더의 `server/package.json` 버전이 새 버전인지 본다. bucket의 매니페스트가 아직 그대로면 다시 시작만 하고 알린다. `scoop update pos`가 실패했는데 버전이 바뀌었거나 `current`를 읽을 수 없으면(Scoop은 기존 `current`를 끊은 뒤 새 버전을 깐다) 되돌린다. Scoop을 부른 뒤에는 이전 버전이 확인될 때만 그대로 다시 켠다.
 5. 새 버전의 `cli.js migrate`(같은 `pos.env`).
 6. 앱 서비스 시작, `/api/health` 확인.
-- 5·6이 실패하면 `scoop reset pos@이전버전`으로 되돌리고 서비스를 다시 켠 뒤, 2번 백업으로 되살리는 방법을 보여 준다: 앱 멈춤 → 서버 PC 내 문서에 `pos decrypt-backup` → `DROP SCHEMA public CASCADE` → `pg_restore --single-transaction --exit-on-error` → 시작 → 풀어 낸 파일 지우기. 자동으로 DB를 덮어쓰지 않는다.
+- 5·6이 실패하면 앱 서비스를 멈춘 뒤(멈추지 못하면 버전을 바꾸지 않고 직접 할 일을 알린다) `scoop reset pos@이전버전`으로 되돌리고 서비스를 다시 켠 뒤, 2번 백업으로 되살리는 방법을 보여 준다: 앱 멈춤 → 서버 PC 내 문서에 `pos decrypt-backup` → `DROP SCHEMA public CASCADE` → `pg_restore --single-transaction --exit-on-error` → 시작 → 풀어 낸 파일 지우기. 자동으로 DB를 덮어쓰지 않는다.
 - `.exe` 트랙(11단계)은 4번만 "설치 파일을 받아 조용히 실행"으로 바뀐다.
 
 ### 2트랙: `.exe` 설치 파일 (앱 완성 뒤)

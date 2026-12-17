@@ -7,6 +7,8 @@ import {
   lockGlobalScoop,
   missingGlobalApps,
   missingGlobalMessage,
+  powershell,
+  PROTECT_DIR,
   readEnvFile,
   serviceState,
   startService,
@@ -120,6 +122,11 @@ export async function serviceInstall(d: ServiceDeps): Promise<number> {
   }
   if (!(await lockGlobalScoop(run, d.env))) {
     err(`${g.root} 폴더를 관리자만 고칠 수 있게 막지 못했어요. 다시 실행해 보고, 계속 안 되면 폴더 속성 → 보안을 확인하세요.`);
+    return 1;
+  }
+  // 설정·서비스 파일 폴더도 다시 SYSTEM·Administrators만 쓰게 막는다(setup이 권한 빼기에 실패했을 수 있음).
+  if ((await powershell(run, PROTECT_DIR, { POS_TARGET: L.dir })).code !== 0) {
+    err(`${L.dir} 폴더를 SYSTEM·Administrators만 쓸 수 있게 막지 못해 등록하지 않았어요. 폴더 속성 → 보안을 확인하세요.`);
     return 1;
   }
   const pgCtl = path.join(g.pgBin, "pg_ctl.exe");

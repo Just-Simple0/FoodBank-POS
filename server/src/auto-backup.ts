@@ -46,13 +46,23 @@ export class BackupRunError extends Error {
 const KST_MS = 9 * 3600_000;
 const pad = (n: number) => String(n).padStart(2, "0");
 
-/** 자동 백업 파일 이름: foodbank-pos-<종류>-YYYYMMDD-HHmm.posbak(한국 시간). */
-export function autoBackupFileName(kind: BackupKind, now: Date): string {
+/** 자동 백업 파일 이름: foodbank-pos-<종류>-YYYYMMDD-HHmm.posbak(한국 시간). 같은 분에 또 받으면 -2, -3…을 붙인다. */
+export function autoBackupFileName(kind: BackupKind, now: Date, n = 1): string {
   const t = new Date(now.getTime() + KST_MS);
-  return `foodbank-pos-${kind}-${t.getUTCFullYear()}${pad(t.getUTCMonth() + 1)}${pad(t.getUTCDate())}-${pad(t.getUTCHours())}${pad(t.getUTCMinutes())}.posbak`;
+  const suffix = n > 1 ? `-${n}` : "";
+  return `foodbank-pos-${kind}-${t.getUTCFullYear()}${pad(t.getUTCMonth() + 1)}${pad(t.getUTCDate())}-${pad(t.getUTCHours())}${pad(t.getUTCMinutes())}${suffix}.posbak`;
 }
 
-const AUTO_NAME = /^foodbank-pos-(nightly|update|manual)-(\d{4})(\d{2})(\d{2})-\d{4}\.posbak$/;
+/** 폴더에 아직 없는 이름(같은 분의 수동 백업·업데이트 재시도도 저장되게). 기존 파일은 덮어쓰지 않는다. */
+export function freeBackupFileName(dir: string, kind: BackupKind, now: Date): string {
+  for (let n = 1; n < 100; n++) {
+    const name = autoBackupFileName(kind, now, n);
+    if (!fs.existsSync(path.join(dir, name))) return name;
+  }
+  throw new BackupRunError("write_failed", "같은 분에 받은 백업이 너무 많아요. 잠시 뒤 다시 하세요.");
+}
+
+const AUTO_NAME = /^foodbank-pos-(nightly|update|manual)-(\d{4})(\d{2})(\d{2})-\d{4}(?:-\d+)?\.posbak$/;
 
 /** 폴더 안 자동 백업 파일 중 기준일('YYYY-MM-DD')보다 앞선 날짜의 개수. 이름으로만 판단한다(내려받은 백업 등 다른 파일은 세지 않음). */
 export function countOldBackupFiles(names: string[], day: string): number {
@@ -196,7 +206,7 @@ export async function runBackup(
       const { rows: run } = await pool.query<{ id: number }>("INSERT INTO backup_runs(kind, started_at) VALUES ($1, $2) RETURNING id", [kind, now]);
       const id = run[0]!.id;
       try {
-        const { file, size } = await writeBackupFile(dump, target, autoBackupFileName(kind, now), opts.signal, opts.limitMs);
+        const { file, size } = await writeBackupFile(dump, target, freeBackupFileName(target.dir, kind, now), opts.signal, opts.limitMs);
         await pool.query("UPDATE backup_runs SET finished_at = now(), ok = true, size = $2, file = $3 WHERE id = $1", [id, size, path.basename(file)]);
         return { ok: true, file, size };
       } catch (err) {

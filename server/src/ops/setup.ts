@@ -259,7 +259,9 @@ export async function runSetup(o: SetupOptions, d: SetupDeps): Promise<number> {
 
   // 설치한 사람의 권한은 initdb·pg_ctl 때문에 넣었던 것이라 뺀다(관리자 권한과 SYSTEM만 남음).
   const relock = await powershell(run, PROTECT_DIR, { POS_TARGET: L.dir });
-  if (relock.code !== 0) err(`주의: ${L.dir} 폴더에서 설치한 계정의 권한을 빼지 못했어요. 폴더 속성 → 보안에서 SYSTEM·Administrators만 남기세요.`);
+  // 실패하면 성공으로 끝내지 않는다(설치한 계정이 pos.env의 비밀값과 서비스 파일을 계속 고칠 수 있음).
+  // 백업 암호는 그래도 아래에서 보여 준다. pos service install이 등록 전에 다시 막아 보고, 안 되면 등록하지 않는다.
+  const relocked = relock.code === 0;
 
   // 큰 버전이 바뀌면 데이터 폴더를 그대로 못 쓰므로 PostgreSQL은 scoop update에서 빼 둔다.
   const held = await scoop(run, ["hold", "postgresql", "--global"]);
@@ -277,6 +279,11 @@ export async function runSetup(o: SetupOptions, d: SetupDeps): Promise<number> {
   log("종이에 적어 서버 PC와 떨어진 곳에 보관하세요. 서버 PC가 망가지면 이 암호 없이는 백업을 풀 수 없어요.");
   log("──────────────────────────────────────────────");
   log("");
+  if (!relocked) {
+    err(`${L.dir} 폴더에서 설치한 계정의 권한을 빼지 못했어요(설정 파일의 암호가 이 계정에 열려 있어요).`);
+    err("폴더 속성 → 보안에서 SYSTEM·Administrators만 남기거나, pos service install로 다시 막아 보세요. 막지 못하면 서비스를 등록하지 않아요.");
+    return 1;
+  }
   log("다음 순서:");
   log("  1. pos service install        (이 관리자 PowerShell에서)");
   log(`  2. tailscale serve --bg ${appPort}`);

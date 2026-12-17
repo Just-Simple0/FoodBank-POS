@@ -79,6 +79,8 @@ export interface UpdateDeps {
   /** pg_restore 접속 인자(암호 없이). 예: -h 127.0.0.1 -p 5432 -U pos -d foodbank_pos */
   restoreArgs: string;
   waitForHealth: (port: number) => Promise<boolean>;
+  /** 앱 포트(127.0.0.1)를 누가 듣고 있는지. 서비스 말고 pos start로 직접 띄운 앱을 찾는다. */
+  appListening: (port: number) => Promise<boolean>;
 }
 
 export async function runUpdate(o: UpdateOptions, d: UpdateDeps): Promise<number> {
@@ -147,6 +149,12 @@ export async function runUpdate(o: UpdateOptions, d: UpdateDeps): Promise<number
   const restart = async () => {
     if (wasRunning && !(await startService(run, APP_SERVICE))) err(`${APP_SERVICE} 서비스를 다시 시작하지 못했어요. Start-Service ${APP_SERVICE}로 시작하세요.`);
   };
+  // 서비스가 아니라 pos start로 직접 띄운 앱이 같은 DB에 계속 쓰고 있으면 백업 뒤 기록이 빠진다: 시작하지 않는다.
+  if (await d.appListening(d.port)) {
+    err(`앱이 아직 ${d.port}번 포트에서 돌고 있어요(pos start로 직접 띄운 창 등). 그 창을 닫은 뒤 다시 하세요. 아무것도 바꾸지 않았어요.`);
+    await restart();
+    return 1;
+  }
   const s: UpdateState = { backupFile: null, scoopTried: false };
   try {
     return await afterStop(d, prefix, latest, wasRunning, restart, s);
@@ -252,7 +260,15 @@ function readVersion(prefix: string): string | null {
 async function rollback(d: UpdateDeps, prefix: string, backupFile: string, wasRunning: boolean) {
   const { run, log, err } = d;
   log(`이전 버전 ${d.currentVersion}으로 되돌리는 중…`);
-  await stopService(run, APP_SERVICE);
+  if ((await serviceState(run, APP_SERVICE)) !== "Missing" && !(await stopService(run, APP_SERVICE))) {
+    // 돌고 있을지 모르는 프로세스 밑에서 버전을 바꾸지 않는다.
+    err(`${APP_SERVICE} 서비스를 멈추지 못해 되돌리지 않았어요. Stop-Service ${APP_SERVICE} 뒤 scoop reset pos@${d.currentVersion}, Start-Service ${APP_SERVICE}를 직접 하세요.`);
+    err("");
+    err("앱이 이상하면 업데이트 전 백업으로 되살리세요:");
+    for (const line of restoreSteps(backupFile, d.restoreArgs)) err(`  ${line}`);
+    err("자동으로 DB를 덮어쓰지 않았어요.");
+    return;
+  }
   const reset = await scoop(run, ["reset", `pos@${d.currentVersion}`], { inherit: true });
   const back = reset.code === 0 && readVersion(prefix) === d.currentVersion;
   if (!back) err(`되돌리지 못했어요. scoop reset pos@${d.currentVersion}을 직접 실행하세요.`);

@@ -309,6 +309,8 @@ async function main(argv: string[]): Promise<number> {
       return 2;
     }
     const bin = (process.env.TAILSCALE_BIN ?? "tailscale").trim() || "tailscale";
+    // 설정 파일에서 읽은 비밀값은 쓰지 않으니 지운다(tailscale에도 물려주지 않음).
+    delete process.env.BACKUP_PASSWORD;
     const r = await cliWhoIs(bin).lookup(ip);
     console.log(r ? JSON.stringify(r, null, 2) : "tailnet에서 찾지 못했어요.");
     return r ? 0 : 1;
@@ -365,6 +367,7 @@ async function main(argv: string[]): Promise<number> {
           envFile: path.resolve(envFile),
           restoreArgs: restoreArgs(config.databaseUrl),
           waitForHealth: (port) => waitForHealth(port, 90_000),
+          appListening: (port) => portInUse(port),
         },
       );
     }

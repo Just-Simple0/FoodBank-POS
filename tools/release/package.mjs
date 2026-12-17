@@ -64,6 +64,8 @@ function productionPackages() {
   for (const line of out.split(/\r?\n/)) {
     const p = line.trim();
     if (!p || path.resolve(p) === root) continue;
+    // npm 버전에 따라 작업 공간 서버가 링크(node_modules/…) 대신 실제 폴더로 나올 수 있다. 위에서 따로 넣는다.
+    if (path.resolve(p) === path.join(root, "server")) continue;
     const rel = path.relative(nm, p);
     if (rel.startsWith("..") || path.isAbsolute(rel)) fail(`node_modules 밖의 패키지: ${p}`);
     // 작업 공간의 서버 자신(링크)은 빼고 위에서 따로 넣는다.
