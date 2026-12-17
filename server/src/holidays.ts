@@ -108,13 +108,9 @@ function weekend(day: string): boolean {
   return w === 0 || w === 6;
 }
 
-/**
- * 기준일(오늘이 영업일이면 오늘, 아니면 바로 앞 영업일)과 그 앞 영업일.
- * 공휴일을 받지 못한 해가 있으면 fallback을 true로 알린다.
- */
-export async function businessDays(cal: HolidayCalendar, today: string): Promise<{ refDay: string; prevDay: string; fallback: boolean }> {
+/** 한 번 계산하는 동안 해마다 한 번만 묻는 영업일 판정. 공휴일을 받지 못한 해를 만나면 fallback()이 true. */
+function businessChecker(cal: HolidayCalendar) {
   let fallback = false;
-  // 한 번 계산하는 동안 해마다 한 번만 묻는다.
   const years = new Map<number, Promise<{ days: Set<string>; origin: HolidayOrigin }>>();
   const yearOf = (y: number) => {
     let p = years.get(y);
@@ -127,9 +123,32 @@ export async function businessDays(cal: HolidayCalendar, today: string): Promise
     if (y.origin === "fallback") fallback = true;
     return !y.days.has(day);
   };
+  return { isBusiness, fallback: () => fallback };
+}
+
+/**
+ * 기준일(오늘이 영업일이면 오늘, 아니면 바로 앞 영업일)과 그 앞 영업일.
+ * 공휴일을 받지 못한 해가 있으면 fallback을 true로 알린다.
+ */
+export async function businessDays(cal: HolidayCalendar, today: string): Promise<{ refDay: string; prevDay: string; fallback: boolean }> {
+  const { isBusiness, fallback } = businessChecker(cal);
   let refDay = today;
   for (let i = 0; i < 370 && !(await isBusiness(refDay)); i++) refDay = addDays(refDay, -1);
   let prevDay = addDays(refDay, -1);
   for (let i = 0; i < 370 && !(await isBusiness(prevDay)); i++) prevDay = addDays(prevDay, -1);
-  return { refDay, prevDay, fallback };
+  return { refDay, prevDay, fallback: fallback() };
+}
+
+/**
+ * 오늘부터 거슬러 올라간 최근 영업일 count개(오래된 날부터). 대시보드 방문 추이용.
+ * 예전 앱과 같이 60일 안에서만 찾는다(긴 연휴에도 끝나게). 그래서 count개보다 적을 수 있다.
+ */
+export async function recentBusinessDays(cal: HolidayCalendar, today: string, count: number): Promise<{ days: string[]; fallback: boolean }> {
+  const { isBusiness, fallback } = businessChecker(cal);
+  const days: string[] = [];
+  let d = today;
+  for (let i = 0; days.length < count && i < 60; i++, d = addDays(d, -1)) {
+    if (await isBusiness(d)) days.push(d);
+  }
+  return { days: days.reverse(), fallback: fallback() };
 }

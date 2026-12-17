@@ -2,7 +2,7 @@ import { createBrowserRouter } from "react-router";
 import { MePage } from "../pages/MePage";
 import { NotFound } from "../pages/NotFound";
 import { ProvisionPage } from "../features/provision/ProvisionPage";
-import { Placeholder } from "../pages/Placeholder";
+import { DashboardPage } from "../features/dashboard/DashboardPage";
 import { CustomersPage } from "../features/customers/CustomersPage";
 import { ProductsPage } from "../features/products/ProductsPage";
 import { StatisticsPage } from "../features/stats/StatisticsPage";
@@ -22,7 +22,7 @@ export const routes = [
     ),
     errorElement: <RouteError />,
     children: [
-      { index: true, element: <Placeholder title="대시보드" /> },
+      { index: true, element: <DashboardPage /> },
       { path: "provision", element: <ProvisionPage /> },
       { path: "customers", element: <CustomersPage /> },
       { path: "products", element: <ProductsPage /> },

@@ -386,7 +386,7 @@ describe("오래된 비활성 고객", () => {
     // 방문은 지운 고객 번호로 묶여 남고, 제공은 고객 칸만 비워진다
     assert.deepEqual((await pool.query("SELECT customer_id, former_customer_id FROM visits")).rows, [{ customer_id: null, former_customer_id: a }]);
     assert.equal((await pool.query("SELECT customer_id FROM provisions WHERE id = $1", [p])).rows[0].customer_id, null);
-    const log = (await pool.query("SELECT data FROM audit_logs WHERE type = 'customers_purged'")).rows[0];
+    const log = (await pool.query("SELECT data FROM audit_logs WHERE type = 'customers_purged' ORDER BY id")).rows[0];
     assert.deepEqual(log.data, { cutoff: "2023-12-16", count: 1 });
     assert.equal((await pool.query("SELECT 1 FROM notifications WHERE kind = 'old_customers' AND resolved_at IS NULL")).rowCount, 0);
     // 방문 기록 백업에는 지우기 전 고객 번호로 남는다

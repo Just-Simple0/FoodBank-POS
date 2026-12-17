@@ -1,0 +1,169 @@
+import type { ReactNode } from "react";
+import { useId, useRef, useState } from "react";
+import { Link } from "react-router";
+import { useDashboard } from "../../api/dashboard";
+import { Button } from "../../components/Button";
+import { PageHeader } from "../../components/PageHeader";
+import { cn } from "../../lib/cn";
+import { formatCount, formatDay, todayKst } from "../../lib/format";
+import { Change } from "../stats/StatCards";
+import { addDays, dayWithWeekday } from "../stats/periods";
+import { ExpiryDialog, SNACK_DRINK_DAYS, FOOD_DAILY_DAYS } from "./ExpiryDialog";
+import { VisitTrend } from "./VisitTrend";
+
+/**
+ * 첫 화면. 예전 앱의 카드 넷을 옮겼다.
+ * 이용 고객 수·오늘 제공된 물품은 통계로, 최근 상품 내역은 상품으로 가고, 임박 기준일은 날짜 계산기를 연다.
+ * 카드 전체를 누를 수 있게 제목의 링크·버튼이 카드를 덮는다. 카드 안에서 따로 누를 것(방문 추이의 그래프·표로 보기)은 덮개 위에 둔다.
+ */
+export function DashboardPage() {
+  const q = useDashboard();
+  const d = q.data;
+  const [expiryOpen, setExpiryOpen] = useState(false);
+  const expiryButton = useRef<HTMLButtonElement>(null);
+  const today = todayKst();
+
+  return (
+    <>
+      <PageHeader title="대시보드" />
+      {q.isError && (
+        <div role="alert" className="mb-4 rounded-panel border border-line bg-paper px-6 py-5 text-center">
+          <p className="font-semibold">대시보드 숫자를 불러오지 못했어요.</p>
+          <Button className="mt-3" onClick={() => void q.refetch()} pending={q.isFetching}>
+            다시 불러오기
+          </Button>
+        </div>
+      )}
+      <div className="grid gap-4 md:grid-cols-2">
+        <Card title={<Link to="/statistics" className="stretch">이용 고객 수</Link>} busy={q.isPending}>
+          <Big value={d?.visitors} unit="명" />
+          {d && <Versus now={d.visitors} prev={d.prevVisitors} unit="명" />}
+          {/* 그래프와 '표로 보기'는 카드 덮개 위에 둬 마우스를 올리거나 펼칠 수 있게 한다. */}
+          <div className="relative z-[1] mt-3">{d ? <VisitTrend data={d.visits} /> : <Skeleton className="h-36" />}</div>
+        </Card>
+
+        <Card title={<Link to="/statistics" className="stretch">오늘 제공된 물품</Link>} busy={q.isPending}>
+          <Big value={d?.items} unit="개" prefix="총" />
+          {d && <Versus now={d.items} prev={d.prevItems} unit="개" />}
+          <div className="mt-3">
+            {!d ? (
+              <Skeleton className="h-36" />
+            ) : d.topItems.length === 0 || d.items <= 0 ? (
+              <Empty>기준일에 제공한 물품이 없어요. 제공을 등록하면 많이 나간 품목 3개가 보여요.</Empty>
+            ) : (
+              <ol aria-label="많이 나간 품목" className="space-y-2">
+                {d.topItems.map((t, i) => (
+                  <li key={t.name} className="flex items-center justify-between gap-3 rounded-ctl bg-husk/60 px-3 py-2">
+                    <span className="flex min-w-0 items-center gap-2">
+                      <span aria-hidden="true">{MEDALS[i]}</span>
+                      <span className="sr-only">{i + 1}위</span>
+                      <span className="truncate font-semibold">{t.name}</span>
+                    </span>
+                    <span className="num shrink-0 font-semibold text-leaf">{formatCount(t.qty)}개</span>
+                  </li>
+                ))}
+              </ol>
+            )}
+          </div>
+        </Card>
+
+        <Card title={<Link to="/products" className="stretch">최근 상품 내역</Link>} busy={q.isPending}>
+          {!d ? (
+            <Skeleton className="h-48" />
+          ) : d.recentProducts.length === 0 ? (
+            <Empty>최근 추가·수정된 상품이 없어요. 상품을 등록하면 최근 6개가 여기에 보여요.</Empty>
+          ) : (
+            <ul aria-label="최근 추가·수정된 상품" className="space-y-2">
+              {d.recentProducts.map((p) => (
+                <li key={p.id} className="flex items-center justify-between gap-3 rounded-ctl bg-husk/60 px-3 py-2">
+                  <span className="truncate font-medium">{p.name}</span>
+                  <span className="num shrink-0 text-sm text-ink-soft">{formatDay(todayKst(new Date(p.updatedAt)))}</span>
+                </li>
+              ))}
+            </ul>
+          )}
+        </Card>
+
+        <Card
+          title={
+            <button ref={expiryButton} type="button" className="stretch text-left" onClick={() => setExpiryOpen(true)} aria-haspopup="dialog">
+              임박 기준일
+            </button>
+          }
+        >
+          <dl className="grid grid-cols-[auto_1fr] items-baseline gap-x-4 gap-y-2.5">
+            <dt className="text-sm text-ink-soft">오늘</dt>
+            <dd className="num text-lg font-bold">{formatDay(today)}</dd>
+            <dt className="text-sm text-ink-soft">제과류 / 음료수</dt>
+            <dd className="num text-lg font-bold">{formatDay(addDays(today, SNACK_DRINK_DAYS))}</dd>
+            <dt className="text-sm text-ink-soft">식료품 / 생필품</dt>
+            <dd className="num text-lg font-bold">{formatDay(addDays(today, FOOD_DAILY_DAYS))}</dd>
+          </dl>
+          <p className="mt-3 text-sm text-ink-faint">
+            오늘에서 {SNACK_DRINK_DAYS}일, {FOOD_DAILY_DAYS}일 뒤예요. 누르면 다른 날로 계산할 수 있어요.
+          </p>
+        </Card>
+      </div>
+      {d && (
+        <p className="mt-3 text-sm text-ink-faint">
+          기준일 {dayWithWeekday(d.refDay)}, 견준 날 {dayWithWeekday(d.prevDay)}. 주말·공휴일은 건너뛰어요.
+          {d.holidaysUnknown && " 공휴일 목록을 받아오지 못해 이번에는 주말과 근로자의 날만 건너뛰었어요."}
+        </p>
+      )}
+      {/* 닫으면 연 버튼으로 초점을 돌려준다(Radix Trigger가 아니라 직접 맞춘다). */}
+      <ExpiryDialog open={expiryOpen} onOpenChange={setExpiryOpen} restoreFocus={() => expiryButton.current?.focus()} />
+    </>
+  );
+}
+
+const MEDALS = ["🥇", "🥈", "🥉"];
+
+function Card({ title, busy, children }: { title: ReactNode; busy?: boolean; children: ReactNode }) {
+  const id = useId();
+  return (
+    <section
+      aria-labelledby={id}
+      aria-busy={busy || undefined}
+      className={cn(
+        "relative rounded-panel border border-line bg-paper px-5 py-4",
+        "transition-[border-color] duration-150 ease-out",
+        "[@media(hover:hover)_and_(pointer:fine)]:hover:border-ink-faint",
+      )}
+    >
+      <h2 id={id} className="text-[17px] font-bold">
+        {title}
+      </h2>
+      <div className="mt-2">{children}</div>
+    </section>
+  );
+}
+
+function Big({ value, unit, prefix }: { value: number | undefined; unit: string; prefix?: string }) {
+  if (value === undefined) return <Skeleton className="h-9 w-28" label />;
+  return (
+    <p className="num text-[30px] leading-tight font-bold tracking-tight">
+      {prefix && <span className="mr-1 text-lg font-semibold text-ink-soft">{prefix}</span>}
+      {formatCount(value)}
+      <span className="ml-1 text-lg font-semibold text-ink-soft">{unit}</span>
+    </p>
+  );
+}
+
+function Versus({ now, prev, unit }: { now: number; prev: number; unit: string }) {
+  return (
+    <div className="flex items-baseline gap-2">
+      <span className="text-sm text-ink-faint">이전 대비</span>
+      <Change now={now} prev={prev} unit={unit} />
+    </div>
+  );
+}
+
+function Skeleton({ className, label }: { className?: string; label?: boolean }) {
+  return (
+    <div className={cn("animate-pulse rounded bg-husk", className)}>{label && <span className="sr-only">불러오는 중…</span>}</div>
+  );
+}
+
+function Empty({ children }: { children: ReactNode }) {
+  return <p className="rounded-ctl bg-husk/60 px-4 py-6 text-center text-sm text-ink-soft">{children}</p>;
+}

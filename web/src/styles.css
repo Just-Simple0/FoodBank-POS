@@ -75,6 +75,23 @@
   font-variant-numeric: tabular-nums;
 }
 
+/* 카드 전체를 누를 수 있게: 제목의 링크·버튼이 가장 가까운 relative 상자(카드)를 덮는다. 초점 표시도 카드 둘레에. */
+@utility stretch {
+  &::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+    border-radius: var(--radius-panel);
+  }
+  &:focus-visible {
+    outline: none;
+  }
+  &:focus-visible::after {
+    outline: 2px solid var(--color-leaf);
+    outline-offset: 2px;
+  }
+}
+
 /* 움직임 줄이기: 움직임(이동·확대)은 빼고, 이해를 돕는 서서히 나타나기만 남긴다. */
 @media (prefers-reduced-motion: reduce) {
   *,

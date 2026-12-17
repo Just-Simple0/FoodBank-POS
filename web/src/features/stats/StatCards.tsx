@@ -13,7 +13,7 @@ export function changeOf(now: number, prev: number): { kind: "up" | "down" | "sa
   return { kind: diff > 0 ? "up" : diff < 0 ? "down" : "same", diff: Math.abs(diff), pct };
 }
 
-function Change({ now, prev, unit }: { now: number; prev: number; unit: string }) {
+export function Change({ now, prev, unit }: { now: number; prev: number; unit: string }) {
   const c = changeOf(now, prev);
   if (c.kind === "same") return <p className="mt-1 text-sm text-ink-soft">변동 없음</p>;
   return (

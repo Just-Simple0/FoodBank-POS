@@ -17,6 +17,7 @@ import { customersRouter } from "./routes/customers.js";
 import { meRouter } from "./routes/me.js";
 import { categoryPoliciesRouter, productsRouter } from "./routes/products.js";
 import { provisionsRouter } from "./routes/provisions.js";
+import { dashboardRouter } from "./routes/dashboard.js";
 import { statsRouter } from "./routes/stats.js";
 import { HolidayCalendar, nagerHolidays, type HolidaySource } from "./holidays.js";
 import { WhoIsUnavailableError, type WhoIs } from "./tailscale/whois.js";
@@ -119,7 +120,10 @@ export function createApp(opts: AppOptions) {
   app.use("/api/products", productsRouter(opts.pool, deps));
   app.use("/api/category-policies", categoryPoliciesRouter(opts.pool, deps));
   app.use("/api/provisions", provisionsRouter(opts.pool, deps, now));
-  app.use("/api/stats", statsRouter(opts.pool, deps, now, new HolidayCalendar(opts.holidays ?? nagerHolidays(), now), opts.exportMax));
+  // 통계와 대시보드가 같은 공휴일 목록을 함께 기억한다.
+  const holidays = new HolidayCalendar(opts.holidays ?? nagerHolidays(), now);
+  app.use("/api/stats", statsRouter(opts.pool, deps, now, holidays, opts.exportMax));
+  app.use("/api/dashboard", dashboardRouter(opts.pool, deps, now, holidays));
 
   app.use("/api", (_req, _res, next) => next(new HttpError(404, "NOT_FOUND", "없는 주소예요.")));
 
