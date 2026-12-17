@@ -145,8 +145,11 @@ jobs:
           foreach ($c in @(@(0, 0), @(1, 1), @(2, 2), @(3, 2), @(-1, 2), @(-1073741819, 2))) {
             & "$t\app\pos.cmd" $c[0]
             if ($LASTEXITCODE -ne $c[1]) { throw "종료 코드 $($c[0])이(가) $LASTEXITCODE(으)로 나왔어요(기대 $($c[1]))" }
+            "종료 코드 $($c[0]) → $LASTEXITCODE"
           }
           Remove-Item -Recurse -Force $t
+          # 마지막 경우가 2로 끝나 그대로 두면 이 단계가 실패로 끝난다(러너가 $LASTEXITCODE로 끝낸다).
+          $global:LASTEXITCODE = 0
       - name: 시험용 합성 데이터는 실제 설치에 넣지 않고, 시험 설치에만 넣는다
         timeout-minutes: 10
         shell: pwsh
