@@ -21,6 +21,7 @@ import {
   type Runner,
   urlHost,
 } from "./system.js";
+import { isLoopback } from "../net.js";
 
 /**
  * `pos service install|status|uninstall`(설계 6장). 관리자 권한 PowerShell에서 한 번.
@@ -107,7 +108,7 @@ async function preflight(d: ServiceDeps): Promise<Layout | null> {
   return dataLayout(d.env);
 }
 
-/** 설정 파일의 앱 주소(HOST, 늘 127.0.0.1). 상태 확인은 이 주소로 한다. */
+/** 설정 파일의 앱 주소(HOST, 보통 127.0.0.1이고 예전 direct 설정만 tailnet IP). 상태 확인은 이 주소로 한다. */
 function appAddress(L: Layout): { host: string; port: number } {
   const e = readEnvFile(L.envFile);
   const port = Number(e.PORT ?? "3000");
@@ -118,6 +119,8 @@ function appAddress(L: Layout): { host: string; port: number } {
 function directHttpsPort(L: Layout): number | null {
   const e = readEnvFile(L.envFile);
   if ((e.IDENTITY_MODE ?? "serve").trim() !== "direct") return null;
+  // 예전 direct 설정(HOST가 tailnet IP)은 HTTPS를 열지 않으므로 방화벽 규칙도 만들지 않는다.
+  if (!isLoopback(e.HOST?.trim() || "127.0.0.1")) return null;
   const p = Number(e.HTTPS_PORT?.trim() || "443");
   return Number.isInteger(p) && p > 0 && p < 65536 ? p : 443;
 }
@@ -205,6 +208,9 @@ export async function serviceInstall(d: ServiceDeps): Promise<number> {
   log(`앱이 ${urlHost(host)}:${port}에서 돌고 있어요.`);
   if (httpsPort !== null) {
     log(`메인 PC와 직원 기기 모두 https://<이 PC 이름>.<tailnet>.ts.net${httpsPort === 443 ? "" : `:${httpsPort}`}/ 로 열어요. 열리지 않으면 ${L.logs} 폴더의 로그에서 HTTPS 안내를 확인하세요.`);
+  } else if (!isLoopback(host)) {
+    // 예전 direct 설정: 전처럼 tailnet IP의 HTTP로 돈다.
+    log(`예전 direct 설정이라 직원 기기는 http://${urlHost(host)}:${port}/ 로 열어요. HTTPS로 바꾸려면 docs/install.md의 "예전 direct 설정을 HTTPS로 바꾸기"를 따라 하세요.`);
   } else {
     log(`다음: tailscale serve --bg ${port}`);
   }

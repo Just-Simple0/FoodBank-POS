@@ -141,9 +141,18 @@ describe("loadConfig", () => {
     assert.equal(c.host, "127.0.0.1");
     assert.equal(c.httpsPort, 443);
     assert.equal(loadConfig({ ...base, IDENTITY_MODE: "direct", HTTPS_PORT: "8443" }).httpsPort, 8443);
-    assert.throws(() => loadConfig({ ...base, IDENTITY_MODE: "direct", HOST: "100.64.0.1" }), ConfigError);
+    assert.equal(c.directHttp, false);
+    assert.throws(() => loadConfig({ ...base, IDENTITY_MODE: "direct", HOST: "0.0.0.0" }), ConfigError);
+    assert.throws(() => loadConfig({ ...base, IDENTITY_MODE: "direct", HOST: "192.0.2.7" }), ConfigError);
     assert.throws(() => loadConfig({ ...base, IDENTITY_MODE: "direct", HTTPS_PORT: "0" }), ConfigError);
     assert.throws(() => loadConfig({ ...base, IDENTITY_MODE: "proxy" }), ConfigError);
+  });
+  it("예전 direct 설정(HOST가 tailnet IP)은 업데이트 뒤에도 전처럼 그 주소의 HTTP로 돈다", () => {
+    const c = loadConfig({ ...base, IDENTITY_MODE: "direct", HOST: "100.64.0.1" });
+    assert.equal(c.host, "100.64.0.1");
+    assert.equal(c.directHttp, true);
+    // serve 방식에서는 여전히 밖으로 열 수 없다.
+    assert.throws(() => loadConfig({ ...base, HOST: "100.64.0.1" }), ConfigError);
   });
 });
 

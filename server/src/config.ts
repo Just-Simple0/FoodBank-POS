@@ -1,17 +1,25 @@
 import path from "node:path";
 import { parse as parseConnectionString } from "pg-connection-string";
 import { MIN_PASSWORD } from "./backup.js";
-import { isLoopback } from "./net.js";
+import { isLoopback, isTailnetIp } from "./net.js";
 
 export type IdentityMode = "serve" | "direct";
 
 export interface Config {
   databaseUrl: string;
-  /** API가 듣는 주소. 늘 127.0.0.1(serve 방식은 Serve가, direct 방식은 상태 확인과 운영 도구가 이 주소로 부른다). */
+  /**
+   * API가 듣는 주소. 보통 127.0.0.1(serve 방식은 Serve가, direct 방식은 상태 확인과 운영 도구가 이 주소로 부른다).
+   * 예전 direct 설정(HOST가 tailnet IP)만 그 주소에서 HTTP로 듣는다(directHttp).
+   */
   host: string;
   port: number;
   /** direct 방식에서 메인 PC의 tailnet 주소에 여는 HTTPS 포트. */
   httpsPort: number;
+  /**
+   * 예전 direct 설정: HOST가 tailnet IP라 앱이 그 주소에서 HTTP로 바로 듣는다(HTTPS는 열지 않음).
+   * 업데이트해도 전처럼 돌게 받아 두고, 시작할 때 HTTPS로 바꾸는 방법을 알린다(docs/install.md).
+   */
+  directHttp: boolean;
   identityMode: IdentityMode;
   /** tailscale CLI 경로. Windows 기본 설치는 PATH에 tailscale.exe가 들어간다. */
   tailscaleBin: string;
@@ -71,9 +79,11 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
   const identityMode: IdentityMode = modeRaw;
 
   const host = (env.HOST ?? "127.0.0.1").trim();
-  if (!isLoopback(host)) {
-    // serve: Serve 신원 헤더는 Serve를 거쳐 온 요청에만 믿을 수 있다.
-    // direct: tailnet 쪽은 앱이 HTTPS로 따로 연다(HTTPS_PORT). 이 주소는 상태 확인용이라 밖에 열 이유가 없다.
+  // serve: Serve 신원 헤더는 Serve를 거쳐 온 요청에만 믿을 수 있다.
+  // direct: tailnet 쪽은 앱이 HTTPS로 따로 연다(HTTPS_PORT). 이 주소는 상태 확인용이라 밖에 열 이유가 없다.
+  // 다만 예전 direct 설정(HOST가 tailnet IP)은 업데이트 뒤에도 전처럼 그 주소에서 HTTP로 돌게 둔다.
+  const directHttp = identityMode === "direct" && isTailnetIp(host);
+  if (!isLoopback(host) && !directHttp) {
     throw new ConfigError("HOST는 127.0.0.1로 두세요. direct 방식은 메인 PC의 tailnet 주소에 HTTPS(HTTPS_PORT)를 따로 열어요.");
   }
 
@@ -97,6 +107,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     host,
     port,
     httpsPort,
+    directHttp,
     identityMode,
     tailscaleBin: (env.TAILSCALE_BIN ?? "tailscale").trim() || "tailscale",
     pgDumpBin: (env.PG_DUMP_BIN ?? "pg_dump").trim() || "pg_dump",

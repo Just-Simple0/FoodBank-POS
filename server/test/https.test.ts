@@ -28,10 +28,11 @@ function tempDir() {
 }
 
 /** status는 statuses를 차례로 돌려주고(마지막은 계속), cert는 시험 인증서를 파일로 쓴다. */
-function fakeExec(statuses: unknown[], certFails = 0) {
+function fakeExec(statuses: unknown[], certFails = 0, brokenWrites = 0) {
   const calls: string[][] = [];
   let i = 0;
   let fails = certFails;
+  let broken = brokenWrites;
   const exec: TailscaleExec = async (args) => {
     calls.push(args);
     if (args[0] === "status") {
@@ -43,8 +44,11 @@ function fakeExec(statuses: unknown[], certFails = 0) {
         fails--;
         return { code: 1, stdout: "", stderr: "your Tailscale account does not support getting TLS certs; HTTPS is disabled" };
       }
-      fs.writeFileSync(args[args.indexOf("--cert-file") + 1]!, CERT);
-      fs.writeFileSync(args[args.indexOf("--key-file") + 1]!, KEY);
+      // brokenWrites만큼은 성공했다고 하면서 읽을 수 없는 파일을 남긴다(쓰다 만 파일 등).
+      const bad = broken > 0;
+      if (bad) broken--;
+      fs.writeFileSync(args[args.indexOf("--cert-file") + 1]!, bad ? "깨진 인증서" : CERT);
+      fs.writeFileSync(args[args.indexOf("--key-file") + 1]!, bad ? "깨진 키" : KEY);
       return { code: 0, stdout: "", stderr: "" };
     }
     return { code: 1, stdout: "", stderr: "unknown" };
@@ -153,6 +157,42 @@ describe("direct 방식 HTTPS", () => {
       assert.equal(h.port(), port);
     } finally {
       busy.close();
+      await h.stop();
+    }
+  });
+
+  it("받은 인증서를 읽지 못하면 앱을 끝내지 않고 다시 받아 연다", async () => {
+    const { exec, calls } = fakeExec([RUNNING], 0, 1);
+    const logs: string[] = [];
+    const h = startDirectHttps({ handler: (_req, res) => res.end("ok"), exec, dir: tempDir(), port: 0, bindHost: "127.0.0.1", log: (m) => logs.push(m), retryMs: 5 });
+    try {
+      const self = await h.ready;
+      assert.equal(self?.dnsName, "main-pc.example.ts.net");
+      assert.equal((await get(h.port()!)).body, "ok");
+      assert.equal(calls.filter((c) => c[0] === "cert").length, 2);
+      assert.equal(logs.length, 1);
+      assert.ok(logs[0]?.includes("인증서를 읽지 못했어요"));
+    } finally {
+      await h.stop();
+    }
+  });
+
+  it("예상하지 못한 오류(tailscale 실행 실패 등)도 다시 시도한다", async () => {
+    const { exec: inner } = fakeExec([RUNNING]);
+    let thrown = false;
+    const exec: TailscaleExec = async (args, timeoutMs) => {
+      if (!thrown) {
+        thrown = true;
+        throw new Error("spawn EPERM");
+      }
+      return inner(args, timeoutMs);
+    };
+    const logs: string[] = [];
+    const h = startDirectHttps({ handler: (_req, res) => res.end("ok"), exec, dir: tempDir(), port: 0, bindHost: "127.0.0.1", log: (m) => logs.push(m), retryMs: 5 });
+    try {
+      assert.equal((await h.ready)?.ip, "100.64.0.7");
+      assert.ok(logs[0]?.includes("spawn EPERM"));
+    } finally {
       await h.stop();
     }
   });

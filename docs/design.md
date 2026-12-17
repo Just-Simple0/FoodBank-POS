@@ -34,12 +34,13 @@
 | 계정 | whois 계정(헤더는 보지 않음) | whois 계정 = `Tailscale-User-Login` 헤더여야 통과 |
 | HTTPS | 앱이 `tailscale cert`로 받은 인증서로 직접 | Serve가 처리 |
 
-- direct: 앱이 시작할 때 `tailscale status --json`에서 메인 PC의 tailnet 주소와 MagicDNS 이름(`*.ts.net`)을 읽고, `tailscale cert`로 그 이름의 인증서를 데이터 폴더의 `tls\`에 받는다. 관리 콘솔에서 MagicDNS와 HTTPS 인증서를 켜 둬야 한다. 부팅 직후 Tailscale이 아직 안 켜졌거나 인증서를 못 받으면 15초마다 다시 보고, 같은 문제는 로그에 한 번만 적는다. 인증서는 하루마다 다시 받아(tailscaled가 만료가 다가올 때만 새로 받는다) 연결을 끊지 않고 바꿔 끼운다.
+- direct: 앱이 시작할 때 `tailscale status --json`에서 메인 PC의 tailnet 주소와 MagicDNS 이름(`*.ts.net`)을 읽고, `tailscale cert`로 그 이름의 인증서를 데이터 폴더의 `tls\`에 받는다. 관리 콘솔에서 MagicDNS와 HTTPS 인증서를 켜 둬야 한다. 부팅 직후 Tailscale이 아직 안 켜졌거나, 인증서를 못 받았거나 받은 파일을 읽지 못하면(TLS 초기화 실패 포함) 15초마다 다시 보고, 같은 문제는 로그에 한 번만 적는다. 인증서는 하루마다 다시 받아(tailscaled가 만료가 다가올 때만 새로 받는다) 연결을 끊지 않고 바꿔 끼운다.
 - direct의 방화벽: 앱이 SYSTEM 서비스로 tailnet 주소에 포트를 여니 Windows 방화벽이 다른 기기의 연결을 막는다(Serve는 tailscaled가 받아서 필요 없었다). `pos service install`이 들어오는 TCP `HTTPS_PORT`를 원격 주소 `100.64.0.0/10`에서만 허용하는 `FoodBankPOS-HTTPS` 규칙을 만들고(같은 이름은 지우고 다시), `uninstall`이 지운다. 프로그램 경로로 묶지 않는다: Scoop의 `current`는 연결 폴더라 방화벽이 보는 실제 경로와 다를 수 있다. 규칙을 못 만들어도 설치는 이어 가고 손으로 여는 방법을 알린다.
 - direct: 127.0.0.1로 온 요청은 신원 헤더가 있어도 `NOT_TAILNET`(403)이다. 메인 PC의 브라우저도 `https://<메인 PC 이름>.<tailnet>.ts.net/`으로 연다. 그러면 소켓 주소가 메인 PC 자신의 tailnet 주소라 메인 PC의 Tailscale 계정으로 잡힌다. 메인 PC의 다른 프로그램도 그 계정 말고 다른 사람으로 행세할 수 없다.
 - direct: 메인 PC의 브라우저가 자기 tailnet 주소로 들어올 때 whois가 메인 PC 자신을 돌려주는지는 실제 메인 PC에서 확인한다(병행 검증 목록).
-- direct: `HOST`는 serve와 같이 127.0.0.1이다. `pos service`·`pos update`의 응답 확인은 그 주소의 `/api/health`로 한다.
+- direct: `HOST`는 serve와 같이 127.0.0.1이다(예전 direct 설정만 아래처럼 예외). `pos service`·`pos update`의 응답 확인은 그 주소의 `/api/health`로 한다.
 - serve 방식에서 `X-Forwarded-For` 앞쪽 항목은 클라이언트가 넣을 수 있으므로 쓰지 않는다. 마지막 항목도 whois 계정이 헤더 계정과 같아야 통과하므로, 다른 기기에서 다른 사람 기기 주소를 넣어도 막힌다. 127.0.0.1이 아닌 곳에서 온 요청은 거절한다.
+- 예전 direct 설정(`HOST`가 tailnet IP, 그 주소에서 HTTP로 듣던 것)은 업데이트한 뒤에도 그대로 돈다. 설정 파일을 업데이트가 바꾸지 않고, 그 상태에서 HTTPS를 열면 상태 확인 주소·방화벽이 함께 바뀌어야 해서다. 이때는 HTTPS와 방화벽 규칙을 만들지 않고, 시작할 때와 `pos service install` 때 HTTPS로 바꾸는 순서(install.md)를 알린다. 다른 바깥 주소(`0.0.0.0`, LAN 주소)는 여전히 받지 않는다.
 - serve에서 direct로 바꾸려면 `tailscale serve reset`으로 Serve를 끄고(같은 443을 쓴다) `pos.env`의 `IDENTITY_MODE=direct`, `HTTPS_PORT=443`을 넣은 뒤 `pos service install`(방화벽 규칙)과 앱 다시 시작.
 
 ### 메인 PC를 여러 사람이 쓸 때
@@ -342,7 +343,7 @@
 ### `pos update`
 1. 새 버전 확인(GitHub Releases `latest`, 초안·시험판 제외, 공개 저장소라 토큰 불필요). `--check`는 여기까지. 그다음은 관리자 권한이어야 한다.
 2. 전체 설치 확인·폴더 막기 → 묻기(터미널이 아니면 `--yes`가 있어야 한다).
-   원래 돌던 앱 서비스만 멈추고, 그 뒤에도 앱 포트가 응답하면(`pos start`로 직접 띄운 앱. 설정의 HOST와 127.0.0.1, ::1을 모두 본다) 아무것도 하지 않고 멈춘다. 새 버전 응답 확인도 HOST 주소로 한다(direct면 tailnet IP).
+   원래 돌던 앱 서비스만 멈추고, 그 뒤에도 앱 포트가 응답하면(`pos start`로 직접 띄운 앱. 설정의 HOST와 127.0.0.1, ::1을 모두 본다) 아무것도 하지 않고 멈춘다. 새 버전 응답 확인도 HOST 주소로 한다(예전 direct 설정이면 tailnet IP).
 3. 앱 서비스 중지(백업 뒤 기록이 빠지지 않게) → DB 백업(`update` 종류, 밤 백업과 같은 폴더·암호). 백업이 실패하면(실패 결과든 예외든) 아무것도 받지 않고 앱을 다시 켠 뒤 멈춤. 원래 멈춰 있던 앱은 멈추지도 켜지도 않는다(성공해도 시작하지 않음). 그 밖의 예상하지 못한 오류도 버전이 바뀌었으면 되돌리고, 아니면 원래 앱을 다시 켠다.
 4. 새 버전 받기: `scoop update`(bucket) → `scoop update pos --global`. 받은 뒤 설치 폴더의 `server/package.json` 버전이 새 버전인지 본다. bucket의 매니페스트가 아직 그대로면 다시 시작만 하고 알린다. `scoop update pos`가 실패했는데 버전이 바뀌었거나 `current`를 읽을 수 없으면(Scoop은 기존 `current`를 끊은 뒤 새 버전을 깐다) 되돌린다. Scoop을 부른 뒤에는 이전 버전이 확인될 때만 그대로 다시 켠다.
 5. 새 버전의 `cli.js migrate`(같은 `pos.env`).

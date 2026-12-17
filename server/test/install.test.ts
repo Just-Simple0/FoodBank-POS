@@ -563,6 +563,18 @@ describe("pos service", () => {
     assert.ok(t.calls.map(label).includes("ps:firewall 443"));
   });
 
+  it("예전 direct 설정(HOST가 tailnet IP)은 그 주소로 확인하고, 방화벽 규칙 없이 HTTPS로 바꾸는 방법을 알린다", async () => {
+    const t = serviceDeps({});
+    fs.appendFileSync(t.L.envFile, "IDENTITY_MODE=direct\nHOST=100.64.0.7\n");
+    assert.equal(await serviceInstall(t.deps), 0, t.errs.join("\n"));
+    assert.deepEqual(t.health, ["100.64.0.7:3100"]);
+    assert.ok(!t.calls.map(label).some((s) => s.startsWith("ps:firewall")));
+    const out = t.out.join("\n");
+    assert.match(out, /http:\/\/100\.64\.0\.7:3100\//);
+    assert.match(out, /예전 direct 설정을 HTTPS로 바꾸기/);
+    assert.doesNotMatch(out, /tailscale serve/);
+  });
+
   it("이미 등록돼 있으면 다시 등록하지 않고 시작만", async () => {
     const t = serviceDeps({ [PG_SERVICE]: "Running", [APP_SERVICE]: "Running" });
     fs.mkdirSync(t.L.service, { recursive: true });

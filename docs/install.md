@@ -86,6 +86,17 @@ pos service install
 - 443을 다른 프로그램이 꼭 써야 하면 `pos.env`의 `HTTPS_PORT`를 바꾸고(예: `8443`) `pos service install`(방화벽 규칙을 새 포트로 바꿉니다)과 `Restart-Service FoodBankPOS`를 차례로 실행합니다. 주소 끝에 `:8443`이 붙습니다.
 - 예전 버전에서 `tailscale serve`를 켰다면 `tailscale serve reset`으로 끄고, `pos.env`의 `IDENTITY_MODE`를 `direct`로 바꾸고 `HTTPS_PORT=443`을 넣은 뒤 `pos service install`(방화벽 규칙을 만듭니다)과 `Restart-Service FoodBankPOS`를 차례로 실행합니다.
 
+### 예전 direct 설정을 HTTPS로 바꾸기
+
+예전 버전에서 `pos.env`를 직접 고쳐 `IDENTITY_MODE=direct`와 `HOST=<메인 PC의 tailnet IP>`로 쓰고 있었다면, 업데이트한 뒤에도 전처럼 `http://<tailnet IP>:<PORT>/`로 돕니다(로그에 "예전 direct 설정이라" 줄이 나옵니다). HTTPS로 바꾸려면 손님 응대가 없을 때 관리자 권한 PowerShell에서:
+
+1. 관리 콘솔 → DNS에서 MagicDNS와 HTTPS 인증서가 켜져 있는지 봅니다.
+2. `pos.env`(`C:\ProgramData\FoodBankPOS\pos.env`)를 메모장(관리자 권한)으로 열어 `HOST`를 `127.0.0.1`로 바꾸고 `HTTPS_PORT=443`을 넣습니다. 바꾸기 전 줄은 지우지 말고 앞에 `#`을 붙여 남겨 둡니다.
+3. `pos service install`(방화벽 규칙을 만듭니다)과 `Restart-Service FoodBankPOS`를 차례로 실행합니다.
+4. 로그에 `주소:` 줄이 나오면 그 주소로 엽니다. 예전 방식으로 열던 방화벽 규칙(`PORT` 번호를 직접 연 규칙)이 있으면 지웁니다.
+
+잘 안 되면 2에서 남겨 둔 `HOST` 줄을 되살리고 `HTTPS_PORT` 줄을 지운 뒤 `Restart-Service FoodBankPOS`를 실행하면 전처럼 돌아갑니다.
+
 메인 PC의 브라우저에서 "tailnet에서 이 기기를 찾지 못했어요"가 뜨면 메인 PC가 자기 주소로 들어온 요청을 못 알아본 것이니 개발자에게 알려 주세요.
 
 첫 관리직은 **본인 기기**(관리직 계정으로 Tailscale에 로그인한 PC·폰)에서 이 주소로 접속합니다. 그러면 그 기기가 자동 등록됩니다. 메인 PC는 공용 계정이라 첫 관리직 기기가 될 수 없습니다.

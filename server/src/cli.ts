@@ -791,8 +791,13 @@ async function main(argv: string[]): Promise<number> {
       if (!server) return 1;
       console.log(`POS API: http://${config.host}:${config.port} (신원 확인: ${config.identityMode})`);
       // direct 방식: 메인 PC의 tailnet 주소에 HTTPS를 연다. 127.0.0.1 쪽은 상태 확인용으로만 남는다(그 밖은 403).
+      // 예전 direct 설정(HOST가 tailnet IP)은 전처럼 그 주소의 HTTP로만 돌고, HTTPS로 바꾸는 방법만 알린다.
       let directHttps: DirectHttps | null = null;
-      if (config.identityMode === "direct") {
+      if (config.directHttp) {
+        console.error(
+          `예전 direct 설정이라 ${config.host}:${config.port}에서 HTTP로 돌아요. HTTPS로 바꾸려면 docs/install.md의 "예전 direct 설정을 HTTPS로 바꾸기"를 따라 하세요.`,
+        );
+      } else if (config.identityMode === "direct") {
         const https = startDirectHttps({
           handler: app,
           exec: cliExec(config.tailscaleBin),
@@ -801,9 +806,13 @@ async function main(argv: string[]): Promise<number> {
           log: (m) => console.error(m),
         });
         directHttps = https;
-        void https.ready.then((self) => {
-          if (self) console.log(`주소: ${directUrl(self, config.httpsPort)} (HTTPS, ${self.ip}:${config.httpsPort})`);
-        });
+        // ready는 그만둘 때 말고는 끝나지 않는다(읽기·TLS 오류도 다시 시도). 그래도 예상 못 한 오류로 프로세스가 죽지 않게 적어만 둔다.
+        void https.ready.then(
+          (self) => {
+            if (self) console.log(`주소: ${directUrl(self, config.httpsPort)} (HTTPS, ${self.ip}:${config.httpsPort})`);
+          },
+          (e: Error) => console.error(`HTTPS를 열지 못했어요: ${e.message}`),
+        );
       }
       // 지울 때가 된 기록·고객, 오래 안 쓴 기기를 알림으로만 알린다(설계 4장).
       const check = () => runRetentionChecks(pool, new Date()).catch((e: Error) => console.error("정리 알림 확인 실패:", e.message));

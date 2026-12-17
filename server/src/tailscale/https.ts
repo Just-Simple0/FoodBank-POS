@@ -83,7 +83,14 @@ export function startDirectHttps(o: DirectHttpsOptions): DirectHttps {
   }
 
   async function listen(self: TailnetSelf): Promise<boolean> {
-    const s = https.createServer({ ...loadPair(), minVersion: "TLSv1.2" }, o.handler);
+    let s: https.Server;
+    try {
+      // 파일 읽기와 TLS 초기화(잘못된 인증서 등)는 동기로 던진다. 포트 충돌처럼 다시 시도한다.
+      s = https.createServer({ ...loadPair(), minVersion: "TLSv1.2" }, o.handler);
+    } catch (e) {
+      note(`인증서를 읽지 못했어요(${(e as NodeJS.ErrnoException).code ?? (e as Error).message}).`);
+      return false;
+    }
     const ok = await new Promise<boolean>((resolve) => {
       s.once("error", (err: NodeJS.ErrnoException) => {
         note(`${self.ip}:${o.port}에서 듣지 못했어요(${err.code ?? err.message}). 다른 프로그램(tailscale serve 등)이 이 포트를 쓰는지 확인하세요.`);
@@ -114,12 +121,17 @@ export function startDirectHttps(o: DirectHttpsOptions): DirectHttps {
 
   const ready = (async () => {
     while (!stopped) {
-      const self = await prepare();
-      if (!self) return null;
-      if (await listen(self)) {
-        lastProblem = "";
-        void renewLoop(self);
-        return self;
+      try {
+        const self = await prepare();
+        if (!self) return null;
+        if (await listen(self)) {
+          lastProblem = "";
+          void renewLoop(self);
+          return self;
+        }
+      } catch (e) {
+        // 폴더 만들기·tailscale 실행 같은 예상 못 한 오류도 앱을 끝내지 않고 다시 시도한다.
+        note(`예상하지 못한 오류(${(e as Error).message}).`);
       }
       await sleep(retryMs);
     }
