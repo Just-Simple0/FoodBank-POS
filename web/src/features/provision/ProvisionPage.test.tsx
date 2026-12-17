@@ -46,7 +46,7 @@ const cupRamen: Product = { id: 3, name: "컵라면", category: "라면", price:
 function routes(extra: Record<string, Parameters<typeof mockFetch>[0][string]> = {}) {
   return mockFetch({
     "GET /api/me": () => ({ body: me() }),
-    "GET /api/admin/notifications?open=1": () => ({ body: { notifications: [] } }),
+    "GET /api/admin/summary": () => ({ body: { pendingUsers: 0, pendingApprovals: 0, openNotifications: 0 } }),
     "GET /api/customers/search?q=%EA%B9%80%ED%95%98": () => ({ body: { customers: [hit()] } }),
     "GET /api/customers/7/provision-status": () => ({ body: status() }),
     "GET /api/category-policies": () => ({ body: { policies: [{ category: "라면", mode: "category", limit: 2, active: true }] } }),

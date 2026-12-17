@@ -9,7 +9,9 @@ import { HttpError } from "./errors.js";
 import { identityMiddleware } from "./identity.js";
 import { isAllowedHost } from "./net.js";
 import type { AccessDeps } from "./gate.js";
+import type { DumpSource } from "./backup.js";
 import { adminRouter } from "./routes/admin.js";
+import { adminDataRouter } from "./routes/admin-data.js";
 import { adminApprovalsRouter, myApprovalsRouter } from "./routes/approvals.js";
 import { customersRouter } from "./routes/customers.js";
 import { meRouter } from "./routes/me.js";
@@ -38,6 +40,10 @@ export interface AppOptions {
   holidays?: HolidaySource;
   /** 테스트용 엑셀 내려받기 최대 줄 수. 기본은 50,000. */
   exportMax?: number;
+  /** 백업 내보내기에 쓸 pg_dump(pos start가 넣는다). 없으면 백업 내보내기는 503. */
+  dump?: DumpSource;
+  /** 백업 내려받기가 이만큼 멈추면 끊는다(시험용). */
+  backupStallMs?: number;
 }
 
 export function createApp(opts: AppOptions) {
@@ -108,6 +114,7 @@ export function createApp(opts: AppOptions) {
   app.use("/api/me", meRouter(opts.pool, deps));
   app.use("/api/admin/approvals", adminApprovalsRouter(opts.pool, deps, now));
   app.use("/api/admin", adminRouter(opts.pool, deps));
+  app.use("/api/admin", adminDataRouter(opts.pool, deps, now, { dump: opts.dump, exportMax: opts.exportMax, backupStallMs: opts.backupStallMs, logError: opts.logError ?? ((e) => console.error(e)) }));
   app.use("/api/customers", customersRouter(opts.pool, deps, now));
   app.use("/api/products", productsRouter(opts.pool, deps));
   app.use("/api/category-policies", categoryPoliciesRouter(opts.pool, deps));

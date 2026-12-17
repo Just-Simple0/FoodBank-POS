@@ -17,6 +17,8 @@ export interface Config {
   publicHosts: string[];
   /** 화면 빌드 폴더. 비우면 설치 폴더의 web/dist. */
   webDir?: string;
+  /** 백업 내보내기에 쓸 pg_dump 경로. */
+  pgDumpBin: string;
 }
 
 export class ConfigError extends Error {}
@@ -75,6 +77,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     port,
     identityMode,
     tailscaleBin: (env.TAILSCALE_BIN ?? "tailscale").trim() || "tailscale",
+    pgDumpBin: (env.PG_DUMP_BIN ?? "pg_dump").trim() || "pg_dump",
     maxDevicesPerUser,
     webDir: env.WEB_DIR?.trim() ? path.resolve(env.WEB_DIR.trim()) : undefined,
     publicHosts: (env.PUBLIC_HOST ?? "")

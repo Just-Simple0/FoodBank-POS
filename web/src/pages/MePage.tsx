@@ -16,7 +16,7 @@ const col = createColumnHelper<Device>();
 function DeviceStatus({ d }: { d: Device }) {
   if (d.current) return <Tag tone="leaf">지금 쓰는 기기</Tag>;
   if (d.status === "active") return <Tag>등록됨</Tag>;
-  if (d.status === "pending") return <Tag tone="grain">자리 대기</Tag>;
+  if (d.status === "pending") return <Tag tone="grain">등록 대기</Tag>;
   if (d.blocked) return <Tag tone="danger">관리직이 해제</Tag>;
   return <Tag>해제됨</Tag>;
 }

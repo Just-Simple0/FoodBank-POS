@@ -1,13 +1,17 @@
 #!/usr/bin/env node
 import fs from "node:fs";
 import path from "node:path";
+import { pipeline } from "node:stream/promises";
 import { parseArgs } from "node:util";
 import { audit } from "./access.js";
 import { createApp } from "./app.js";
+import { BackupDecryptError, createDecryptor, pgDumpSource } from "./backup.js";
 import { ConfigError, loadConfig } from "./config.js";
 import { createPool, withTx } from "./db.js";
+import { createPrivateDir, PrivateFileError, publishNoOverwrite, sealPrivateFile } from "./private-file.js";
 import { normalizeLogin } from "./identity.js";
 import { migrate, pendingMigrations } from "./migrate.js";
+import { runRetentionChecks } from "./retention.js";
 import { cliWhoIs, WhoIsUnavailableError } from "./tailscale/whois.js";
 import { fileURLToPath } from "node:url";
 
@@ -21,10 +25,97 @@ const HELP = `pos <명령>
   create-manager --login <계정> [--name <이름>]
                                 첫 관리직 계정 만들기(서버 PC에서). 이미 있으면 관리직·사용으로 바꿈
   whois <tailnet IP>            tailscale whois 결과에서 앱이 쓰는 값 보기
+  decrypt-backup <백업 파일> [<풀어 낼 파일>]
+                                관리 화면에서 내려받은 백업(.posbak)을 암호로 풀어 pg_restore용 파일로 만들기
+                                (암호는 물어봄. POS_BACKUP_PASSWORD로도 줄 수 있음)
   help                          이 안내
 
 설정은 환경 변수로 받습니다(.env.example 참고).
 예정: service install|uninstall|status, backup, update (docs/design.md 6장)`;
+
+/** 정리 알림 확인 간격. 시작 1분 뒤 한 번, 그다음 6시간마다. 무엇도 지우지 않고 알림만 남긴다. */
+const RETENTION_FIRST_MS = 60_000;
+const RETENTION_EVERY_MS = 6 * 3600_000;
+
+/** 화면에 보이지 않게 암호를 묻는다(터미널이 아니면 한 줄을 읽는다). */
+async function askHidden(prompt: string): Promise<string> {
+  const stdin = process.stdin;
+  if (!stdin.isTTY) {
+    const chunks: Buffer[] = [];
+    for await (const c of stdin) chunks.push(c as Buffer);
+    return Buffer.concat(chunks).toString("utf8").split(/\r?\n/)[0] ?? "";
+  }
+  process.stdout.write(prompt);
+  stdin.setRawMode(true);
+  stdin.resume();
+  stdin.setEncoding("utf8");
+  return new Promise((resolve, reject) => {
+    let value = "";
+    const done = (err?: Error) => {
+      stdin.setRawMode(false);
+      stdin.pause();
+      stdin.off("data", onData);
+      process.stdout.write("\n");
+      if (err) reject(err);
+      else resolve(value);
+    };
+    const onData = (ch: string) => {
+      for (const c of ch) {
+        if (c === "\r" || c === "\n") return done();
+        if (c === "\u0003") return done(new Error("취소했어요."));
+        if (c === "\u007f" || c === "\b") value = value.slice(0, -1);
+        else value += c;
+      }
+    };
+    stdin.on("data", onData);
+  });
+}
+
+async function decryptBackup(rest: string[]): Promise<number> {
+  const [input, outArg] = rest;
+  if (!input) {
+    console.error("사용법: pos decrypt-backup <백업 파일> [<풀어 낼 파일>]");
+    return 2;
+  }
+  if (!fs.existsSync(input)) {
+    console.error(`백업 파일이 없어요: ${input}`);
+    return 1;
+  }
+  const out = outArg ?? input.replace(/\.posbak$/i, "") + ".dump";
+  if (fs.existsSync(out)) {
+    console.error(`이미 있는 파일이라 덮어쓰지 않아요: ${out}`);
+    return 1;
+  }
+  // 암호는 설정 파일이 아니라 이 명령을 부를 때만 받는다(main이 설정 파일을 읽기 전에 부른다).
+  const password = process.env.POS_BACKUP_PASSWORD ?? (await askHidden("백업 암호: "));
+  // 인증 태그를 확인하기 전 내용은 본인만 쓰는 임시 폴더 안에 풀고, 다 확인한 뒤에만 이름을 붙인다.
+  let dir: string | null = null;
+  try {
+    dir = createPrivateDir(path.dirname(path.resolve(out)));
+    const tmp = path.join(dir, "restore.part");
+    await pipeline(fs.createReadStream(input), createDecryptor(password), fs.createWriteStream(tmp, { flags: "wx", mode: 0o600 }));
+    sealPrivateFile(tmp);
+    publishNoOverwrite(tmp, out);
+  } catch (err) {
+    const code = (err as NodeJS.ErrnoException).code;
+    if (err instanceof BackupDecryptError) console.error(err.message);
+    else if (err instanceof PrivateFileError) {
+      console.error(err.message);
+      if (err.detail) console.error(`  자세히: ${err.detail}`);
+    }
+    else if (code === "EEXIST") console.error(`이미 있는 파일이라 덮어쓰지 않아요: ${out}`);
+    else if (code === "ENOENT") console.error(`풀어 낼 폴더가 없어요: ${path.dirname(path.resolve(out))}`);
+    else throw err;
+    return 1;
+  } finally {
+    // 확인되지 않은 내용이 남지 않게, 이 명령이 만든 임시 폴더만 지운다.
+    if (dir) fs.rmSync(dir, { recursive: true, force: true });
+  }
+  console.log(`풀었어요: ${out}`);
+  console.log("되살리기 전에 앱 서비스를 멈추고, 지금 DB도 따로 백업해 두세요. 예:");
+  console.log(`  pg_restore --clean --if-exists --no-owner -d <DB 이름> "${out}"`);
+  return 0;
+}
 
 async function main(argv: string[]): Promise<number> {
   const [cmd = "help", ...rest] = argv;
@@ -32,6 +123,9 @@ async function main(argv: string[]): Promise<number> {
     console.log(HELP);
     return 0;
   }
+
+  // 백업 풀기는 DB도 설정 파일도 없이 한다(서버 PC가 망가져 새로 설치한 뒤에도 쓰도록, 암호가 설정 파일에서 오지 않도록).
+  if (cmd === "decrypt-backup") return decryptBackup(rest);
 
   // 설정 파일: POS_ENV_FILE, 없으면 현재 폴더의 .env. 이미 정해진 환경 변수가 우선한다.
   const envFile = process.env.POS_ENV_FILE ?? path.resolve(".env");
@@ -103,6 +197,7 @@ async function main(argv: string[]): Promise<number> {
         maxDevicesPerUser: config.maxDevicesPerUser,
         publicHosts: config.publicHosts,
         webDir: config.webDir ?? defaultWebDir,
+        dump: pgDumpSource(config.databaseUrl, config.pgDumpBin),
       });
       // 포트가 이미 쓰이는 등 시작에 실패하면 성공 메시지 없이 오류로 끝낸다(서비스 관리자가 알아채도록).
       const server = await new Promise<ReturnType<typeof app.listen>>((resolve, reject) => {
@@ -113,8 +208,16 @@ async function main(argv: string[]): Promise<number> {
       });
       if (!server) return 1;
       console.log(`POS API: http://${config.host}:${config.port} (신원 확인: ${config.identityMode})`);
+      // 지울 때가 된 기록·고객, 오래 안 쓴 기기를 알림으로만 알린다(설계 4장).
+      const check = () => runRetentionChecks(pool, new Date()).catch((e: Error) => console.error("정리 알림 확인 실패:", e.message));
+      const first = setTimeout(check, RETENTION_FIRST_MS);
+      const every = setInterval(check, RETENTION_EVERY_MS);
       await new Promise<void>((resolve) => {
-        const stop = () => server.close(() => resolve());
+        const stop = () => {
+          clearTimeout(first);
+          clearInterval(every);
+          server.close(() => resolve());
+        };
         process.once("SIGINT", stop);
         process.once("SIGTERM", stop);
       });

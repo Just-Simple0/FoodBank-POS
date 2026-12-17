@@ -43,7 +43,7 @@ const staffMe = () =>
 function routes(extra: Parameters<typeof mockFetch>[0] = {}, who = me()) {
   return mockFetch({
     "GET /api/me": () => ({ body: who }),
-    "GET /api/admin/notifications?open=1": () => ({ body: { notifications: [] } }),
+    "GET /api/admin/summary": () => ({ body: { pendingUsers: 0, pendingApprovals: 0, openNotifications: 0 } }),
     "GET /api/customers": () => ({ body: page([cust(), cust({ id: 8, name: "이바다", status: "중단", gender: null, phonePrimary: null, lastVisit: null })], 2) }),
     ...extra,
   });
@@ -277,6 +277,8 @@ describe("고객 추가·고치기", () => {
     expect(await within(dialog).findByText("다른 자리에서 이 고객을 먼저 고쳤어요.")).toBeInTheDocument();
     await user.click(within(dialog).getByRole("button", { name: "새 정보 불러오기" }));
     await waitFor(() => expect(within(dialog).getByLabelText("행정구역")).toHaveValue("가나동"));
+    // 불러온 뒤 다음 화면 그리기 때 초점이 이름 칸으로 간다. 그 전에 적기 시작하면 글자가 이름 칸으로 갈 수 있다.
+    await waitFor(() => expect(within(dialog).getByLabelText(/^이름/)).toHaveFocus());
     await user.clear(within(dialog).getByLabelText("행정구역"));
     await user.type(within(dialog).getByLabelText("행정구역"), "새동");
     await user.click(within(dialog).getByRole("button", { name: "승인 요청" }));

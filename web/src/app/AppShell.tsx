@@ -47,10 +47,11 @@ export function AppShell() {
               <li key={n.to}>
                 <NavLink to={n.to} end={n.to === "/"} className={itemClass}>
                   {n.label}
+                  {n.to === "/admin" && open.data !== undefined && open.data > 0 && " "}
                   {n.to === "/admin" && open.data !== undefined && open.data > 0 && (
                     <span className="num ml-auto inline-flex h-5 min-w-5 items-center justify-center rounded-full bg-grain px-1.5 text-xs font-bold text-grain-ink">
-                      <span className="sr-only">확인 안 한 알림 </span>
-                      {open.data > 99 ? "99+" : open.data}
+                      <span className="sr-only">확인 안 한 알림</span>
+                      {` ${open.data > 99 ? "99+" : open.data}`}
                       <span className="sr-only">건</span>
                     </span>
                   )}

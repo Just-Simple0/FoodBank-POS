@@ -1,9 +1,17 @@
+import { execFileSync } from "node:child_process";
+import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import assert from "node:assert/strict";
+import { Readable, Writable } from "node:stream";
+import { pipeline } from "node:stream/promises";
 import { describe, it } from "node:test";
+import { backupFileName, createDecryptor, createEncryptor, pgDumpEnv } from "../src/backup.js";
 import { ConfigError, isLocalDatabaseUrl, loadConfig } from "../src/config.js";
+import { cutoffDay } from "../src/retention.js";
 import { clientTailnetIp } from "../src/identity.js";
 import { isAllowedHost, isLoopback, isTailnetIp, lastForwardedFor, normalizeIp } from "../src/net.js";
+import { createPrivateDir, PrivateFileError, psEnv, publishNoOverwrite, sealPrivateFile } from "../src/private-file.js";
 import { isNoMatch, parseWhoIs } from "../src/tailscale/whois.js";
 
 describe("net", () => {
@@ -109,6 +117,7 @@ describe("loadConfig", () => {
     assert.equal(c.port, 3000);
     assert.equal(c.maxDevicesPerUser, 3);
     assert.deepEqual(c.publicHosts, []);
+    assert.equal(c.pgDumpBin, "pg_dump");
     assert.deepEqual(loadConfig({ ...base, PUBLIC_HOST: "pos.example.com, other.example.com" }).publicHosts, ["pos.example.com", "other.example.com"]);
     assert.equal(c.webDir, undefined);
     // 상대 경로는 시작할 때의 폴더 기준 절대 경로로 바꿔 둔다.
@@ -130,5 +139,220 @@ describe("loadConfig", () => {
   it("direct 방식은 tailnet IP에서만 듣는다", () => {
     assert.throws(() => loadConfig({ ...base, IDENTITY_MODE: "direct" }), ConfigError);
     assert.equal(loadConfig({ ...base, IDENTITY_MODE: "direct", HOST: "100.64.0.1" }).host, "100.64.0.1");
+  });
+});
+
+describe("백업 파일 암호화", () => {
+  async function run(input: Buffer[], t: import("node:stream").Transform): Promise<Buffer> {
+    const out: Buffer[] = [];
+    await pipeline(
+      Readable.from(input),
+      t,
+      new Writable({
+        write(c: Buffer, _e, cb) {
+          out.push(c);
+          cb();
+        },
+      }),
+    );
+    return Buffer.concat(out);
+  }
+  const plain = Buffer.from("PGDMP 가짜 덤프 ".repeat(3000));
+
+  it("같은 암호로 풀리고, 조각을 어떻게 나눠 읽어도 같다", async () => {
+    const file = await run([plain.subarray(0, 7), plain.subarray(7)], await createEncryptor("가짜 암호 abc"));
+    assert.equal(file.subarray(0, 8).toString("ascii"), "FBPOSBK1");
+    assert.equal(file.length, 40 + plain.length + 16);
+    // 1바이트씩 읽어도 풀린다
+    const bytes = [...file].map((b) => Buffer.from([b]));
+    assert.deepEqual(await run(bytes, createDecryptor("가짜 암호 abc")), plain);
+    // 같은 내용이라도 파일은 매번 다르다(salt·iv)
+    const again = await run([plain], await createEncryptor("가짜 암호 abc"));
+    assert.notDeepEqual(again.subarray(0, 40), file.subarray(0, 40));
+  });
+
+  it("틀린 암호, 잘린 파일, 바뀐 머리, 다른 파일은 풀지 않는다", async () => {
+    const file = await run([plain], await createEncryptor("가짜 암호 abc"));
+    await assert.rejects(run([file], createDecryptor("가짜 암호 abd")), /암호가 틀렸거나/);
+    await assert.rejects(run([file.subarray(0, file.length - 1)], createDecryptor("가짜 암호 abc")), /암호가 틀렸거나/);
+    await assert.rejects(run([file.subarray(0, 50)], createDecryptor("가짜 암호 abc")), /잘렸어요|틀렸거나/);
+    const tampered = Buffer.from(file);
+    tampered[20] = tampered[20]! ^ 1; // salt를 바꾸면 키가 달라진다
+    await assert.rejects(run([tampered], createDecryptor("가짜 암호 abc")), /암호가 틀렸거나/);
+    await assert.rejects(run([Buffer.from("PK\u0003\u0004 not a backup at all, just some other file....")], createDecryptor("x")), /이 앱의 백업 파일이 아니에요/);
+    // 메모리 한도를 넘는 값을 적은 머리는 손상으로(오류 더미 없이)
+    const huge = Buffer.from(file);
+    huge[9] = 20;
+    huge[10] = 16;
+    await assert.rejects(run([huge], createDecryptor("가짜 암호 abc")), /머리가 손상됐어요/);
+  });
+
+  it("pg_dump가 실패로 끝나면 인증 태그를 붙이지 않는다", async () => {
+    const enc = await createEncryptor("가짜 암호 abc", () => Promise.reject(new Error("pg_dump 실패")));
+    await assert.rejects(run([plain], enc), /pg_dump 실패/);
+  });
+
+  it("파일 이름은 한국 시간", () => {
+    assert.equal(backupFileName(new Date("2026-12-16T15:30:00Z")), "foodbank-pos-backup-20261217-0030.posbak");
+  });
+});
+
+describe("pg_dump 접속 환경", () => {
+  const pgKeys = (env: NodeJS.ProcessEnv) =>
+    Object.fromEntries(Object.entries(env).filter(([k]) => k.toUpperCase().startsWith("PG")).sort(([a], [b]) => a.localeCompare(b)));
+
+  it("물려받은 접속 변수는 지우고 DATABASE_URL의 로컬 대상만 쓴다", () => {
+    const base = {
+      PATH: "/usr/bin",
+      PGHOSTADDR: "192.0.2.10",
+      PGHOST: "db.example.com",
+      pgport: "6543",
+      PGSERVICE: "other",
+      PGOPTIONS: "-c search_path=x",
+      PGSSLROOTCERT: "/elsewhere/root.crt",
+      PGTARGETSESSIONATTRS: "read-write",
+    };
+    const env = pgDumpEnv("postgres://pos:fake-pw@127.0.0.1:5432/pos", base);
+    assert.equal(env.PATH, "/usr/bin");
+    assert.deepEqual(pgKeys(env), {
+      PGDATABASE: "pos",
+      PGHOST: "127.0.0.1",
+      PGPASSWORD: "fake-pw",
+      PGPORT: "5432",
+      PGSSLMODE: "disable",
+      PGUSER: "pos",
+    });
+  });
+
+  it("주소에 없는 값은 앱(pg)처럼 원래 환경을 따른다", () => {
+    const base = { PGUSER: "pos", PGPASSWORD: "fake-pw", PGDATABASE: "pos", PGPORT: "5433", PGPASSFILE: "/fake/pgpass", PGSSLMODE: "no-verify" };
+    assert.deepEqual(pgKeys(pgDumpEnv("postgres://127.0.0.1", base)), {
+      PGDATABASE: "pos",
+      PGHOST: "127.0.0.1",
+      PGPASSFILE: "/fake/pgpass",
+      PGPASSWORD: "fake-pw",
+      PGPORT: "5433",
+      PGSSLMODE: "require",
+      PGUSER: "pos",
+    });
+  });
+
+  it("TLS는 앱(pg)이 실제로 확인하는 수준 그대로, 더 약하게 넘기지 않는다", () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "pos-ssl-"));
+    try {
+      const f = (n: string) => {
+        const p = path.join(dir, n);
+        fs.writeFileSync(p, "fake");
+        return p;
+      };
+      const [ca, cert, key] = [f("root.crt"), f("client.crt"), f("client.key")];
+      const q = (v: string) => encodeURIComponent(v);
+      const tls = (query: string, base: NodeJS.ProcessEnv = {}) => {
+        const env = pgDumpEnv(`postgres://pos@127.0.0.1/pos${query}`, base);
+        return [env.PGSSLMODE, env.PGSSLROOTCERT];
+      };
+      // pg 기본 해석: prefer·require·verify-ca도 서버 이름까지 확인한다.
+      for (const m of ["prefer", "require", "verify-ca", "verify-full"]) {
+        assert.deepEqual(tls(`?sslmode=${m}`), ["verify-full", "system"], m);
+        assert.deepEqual(tls(`?sslmode=${m}&sslrootcert=${q(ca)}`), ["verify-full", ca], `${m}+ca`);
+      }
+      assert.deepEqual(tls("?ssl=true"), ["verify-full", "system"]);
+      assert.deepEqual(tls("?ssl=1&sslrootcert=" + q(ca)), ["verify-full", ca]);
+      assert.deepEqual(tls(`?sslcert=${q(cert)}&sslkey=${q(key)}`), ["verify-full", "system"]);
+      assert.deepEqual(tls("?sslnegotiation=direct"), ["verify-full", "system"]);
+      assert.deepEqual(tls("?sslmode=no-verify"), ["require", undefined]);
+      assert.deepEqual(tls("?ssl=no-verify"), ["require", undefined]);
+      assert.deepEqual(tls(`?ssl=no-verify&sslrootcert=${q(ca)}`), ["verify-full", ca]); // 인증서를 주면 pg도 확인한다
+      assert.deepEqual(tls("?sslmode=disable"), ["disable", undefined]);
+      assert.deepEqual(tls("?ssl=0", { PGSSLMODE: "verify-full" }), ["disable", undefined]);
+      // uselibpqcompat=true: libpq 뜻을 따르되, prefer는 평문으로 물러나지 않게 require.
+      assert.deepEqual(tls("?uselibpqcompat=true&sslmode=prefer"), ["require", undefined]);
+      assert.deepEqual(tls("?uselibpqcompat=true&sslmode=require"), ["require", undefined]);
+      assert.deepEqual(tls(`?uselibpqcompat=true&sslmode=require&sslrootcert=${q(ca)}`), ["verify-ca", ca]);
+      assert.deepEqual(tls(`?uselibpqcompat=true&sslmode=verify-ca&sslrootcert=${q(ca)}`), ["verify-ca", ca]);
+      assert.deepEqual(tls("?uselibpqcompat=true&sslmode=verify-full"), ["verify-full", "system"]);
+      // 주소에 없으면 pg처럼 PGSSLMODE를 읽는다. 아무것도 없으면 pg처럼 TLS 없이.
+      assert.deepEqual(tls("", { PGSSLMODE: "require" }), ["verify-full", "system"]);
+      assert.deepEqual(tls("", { PGSSLMODE: "no-verify" }), ["require", undefined]);
+      assert.deepEqual(tls("", {}), ["disable", undefined]);
+      // 인증서 경로와 직접 연결 방식도 넘긴다.
+      const env = pgDumpEnv(`postgres://pos@127.0.0.1/pos?sslmode=verify-full&sslrootcert=${q(ca)}&sslcert=${q(cert)}&sslkey=${q(key)}&sslnegotiation=direct`, {});
+      assert.equal(env.PGSSLCERT, cert);
+      assert.equal(env.PGSSLKEY, key);
+      assert.equal(env.PGSSLNEGOTIATION, "direct");
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+});
+
+describe("보관 기준일", () => {
+  it("오늘(KST)에서 3년 전", () => {
+    assert.equal(cutoffDay(new Date("2026-12-16T01:00:00Z")), "2023-12-16");
+    assert.equal(cutoffDay(new Date("2026-12-31T15:00:00Z")), "2024-01-01");
+    assert.equal(cutoffDay(new Date("2028-02-29T03:00:00Z")), "2025-02-28");
+  });
+});
+
+describe("백업을 푼 파일", () => {
+  const dir = () => fs.mkdtempSync(path.join(os.tmpdir(), "pos-private-"));
+
+  it("본인만 쓰는 임시 폴더에서 만든 파일은 처음부터 남이 읽을 수 없다", () => {
+    const d = dir();
+    let priv: string;
+    try {
+      priv = createPrivateDir(d);
+    } catch (err) {
+      // 실패하면 Windows가 왜 거절했는지까지 보이게.
+      throw new Error(`${(err as Error).message} / ${(err as PrivateFileError).detail}`);
+    }
+    assert.equal(path.dirname(priv), d);
+    const file = path.join(priv, "a.part");
+    fs.writeFileSync(file, "x", { flag: "wx", mode: 0o600 });
+    if (process.platform === "win32") {
+      // 규칙마다 "SID|물려받음"을 본다. 지금 사용자 하나뿐이어야 한다.
+      const rulesOf = (f: string) =>
+        execFileSync(
+          "powershell.exe",
+          [
+            "-NoProfile",
+            "-NonInteractive",
+            "-Command",
+            "$p = $env:F; $s = if ([System.IO.Directory]::Exists($p)) { [System.IO.Directory]::GetAccessControl($p) } else { [System.IO.File]::GetAccessControl($p) }; " +
+              "$s.GetAccessRules($true, $true, [System.Security.Principal.SecurityIdentifier]) | ForEach-Object { $_.IdentityReference.Value + '|' + $_.IsInherited }",
+          ],
+          { encoding: "utf8", env: { ...psEnv(), F: f } },
+        )
+          .trim()
+          .split(/\r?\n/);
+      const me = execFileSync("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", "[System.Security.Principal.WindowsIdentity]::GetCurrent().User.Value"], {
+        encoding: "utf8",
+        env: psEnv(),
+      }).trim();
+      assert.deepEqual(rulesOf(priv), [`${me}|False`]);
+      assert.deepEqual(rulesOf(file), [`${me}|True`]);
+      sealPrivateFile(file);
+      assert.deepEqual(rulesOf(file), [`${me}|False`]);
+    } else {
+      assert.equal(fs.statSync(priv).mode & 0o777, 0o700);
+      sealPrivateFile(file);
+      assert.equal(fs.statSync(file).mode & 0o777, 0o600);
+    }
+    fs.rmSync(d, { recursive: true, force: true });
+  });
+
+  it("이름을 붙일 때 이미 있는 파일은 덮어쓰지 않는다", () => {
+    const d = dir();
+    const tmp = path.join(d, "a.part");
+    const out = path.join(d, "a.dump");
+    fs.writeFileSync(tmp, "새 내용");
+    fs.writeFileSync(out, "원래 내용");
+    assert.throws(() => publishNoOverwrite(tmp, out), { code: "EEXIST" });
+    assert.equal(fs.readFileSync(out, "utf8"), "원래 내용");
+    fs.rmSync(out);
+    publishNoOverwrite(tmp, out);
+    assert.equal(fs.readFileSync(out, "utf8"), "새 내용");
+    assert.equal(fs.existsSync(tmp), false);
+    fs.rmSync(d, { recursive: true, force: true });
   });
 });
