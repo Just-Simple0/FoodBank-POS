@@ -264,7 +264,7 @@ export async function runSetup(o: SetupOptions, d: SetupDeps): Promise<number> {
     const started = await run(pgCtl, ["start", "-D", L.pgdata, "-w", "-l", path.join(L.logs, "postgresql-setup.log")], { inherit: true });
     if (started.code !== 0) {
       err(`PostgreSQL을 띄우지 못했어요. ${path.join(L.logs, "postgresql-setup.log")}를 확인하세요.`);
-      failedHint(err, L);
+      failedHint(err, L, o.testInstall);
       return await giveBack();
     }
     const appUrl = `postgres://${APP_ROLE}:${appPassword}@127.0.0.1:${pgPort}/${APP_DB}`;
@@ -277,7 +277,7 @@ export async function runSetup(o: SetupOptions, d: SetupDeps): Promise<number> {
       prepared = true;
     } catch (e) {
       err(`DB를 준비하지 못했어요: ${(e as Error).message}`);
-      failedHint(err, L);
+      failedHint(err, L, o.testInstall);
     } finally {
       await run(pgCtl, ["stop", "-D", L.pgdata, "-m", "fast", "-w"], { inherit: true });
     }
@@ -285,7 +285,7 @@ export async function runSetup(o: SetupOptions, d: SetupDeps): Promise<number> {
     if (!prepared) return await giveBack();
   } catch (e) {
     err(`설정을 마치지 못했어요: ${(e as Error).message}`);
-    failedHint(err, L);
+    failedHint(err, L, o.testInstall);
     return await giveBack();
   }
 
@@ -326,6 +326,8 @@ export async function runSetup(o: SetupOptions, d: SetupDeps): Promise<number> {
   return 0;
 }
 
-function failedHint(err: (m: string) => void, L: Layout) {
-  err(`설정이 중간에 멈췄어요. 이 PC에 아직 쓰던 데이터가 없다면 ${L.dir} 폴더를 치운 뒤 pos setup을 다시 하세요.`);
+function failedHint(err: (m: string) => void, L: Layout, testInstall?: boolean) {
+  // 시험 설치는 다시 할 때도 표시를 붙여야 시험용 합성 데이터를 넣을 수 있다.
+  const again = testInstall ? "pos setup --test-install" : "pos setup";
+  err(`설정이 중간에 멈췄어요. 이 PC에 아직 쓰던 데이터가 없다면 ${L.dir} 폴더를 치운 뒤 ${again}을 다시 하세요.`);
 }

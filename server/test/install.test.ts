@@ -396,8 +396,19 @@ describe("pos setup", () => {
     assert.equal(last.opts?.env?.POS_TARGET, L.dir);
     assert.equal(last.opts?.env?.POS_INCLUDE_ME, undefined);
     assert.match(t.errs.join("\n"), /DB를 준비하지 못했어요/);
+    assert.match(t.errs.join("\n"), /치운 뒤 pos setup을 다시/);
     assert.doesNotMatch(t.errs.join("\n"), /권한도 빼지 못했어요/);
     assert.ok(!t.calls.some((c) => label(c).startsWith("ps:scoop hold")));
+  });
+
+  it("시험 설치가 중간에 멈추면 다시 할 때도 --test-install을 붙이라고 안내한다", async () => {
+    const t = setupDeps({
+      prepareApp: async () => {
+        throw new Error("마이그레이션 실패(예시)");
+      },
+    });
+    assert.equal(await runSetup({ manager: "m@example.com", backupDir: path.join(tmp, "b"), testInstall: true }, t.deps), 1);
+    assert.match(t.errs.join("\n"), /치운 뒤 pos setup --test-install을 다시/);
   });
 
   it("initdb가 실패하거나 중간에 예외가 나도 임시 권한을 빼고, 그것마저 실패하면 알린다", async () => {

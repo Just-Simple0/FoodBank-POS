@@ -303,20 +303,25 @@ end;
 
 procedure RunFirstSetup;
 var
-  Node, Cli, Params: String;
+  Node, Cli, Params, Again: String;
   Code: Integer;
 begin
   Node := ExpandConstant('{app}\node\node.exe');
   Cli := ExpandConstant('{app}\app\server\dist\cli.js');
   Params := Quote(Cli) + ' setup --manager ' + Quote(ManagerPage.Values[0]) + ' --name ' + Quote(ManagerPage.Values[1]) +
     ' --backup-dir ' + Quote(Trim(BackupPage.Values[0])) + ' --service --pause';
+  Again := 'pos setup --service';
+  { 시험 설치는 다시 할 때도 표시를 붙여야 시험용 합성 데이터를 넣을 수 있다. }
   if IsTestInstall then
+  begin
     Params := Params + ' --test-install';
+    Again := Again + ' --test-install';
+  end;
   WizardForm.StatusLabel.Caption := '처음 설정 중… 새로 열린 창의 안내를 따르세요.';
   if not Exec(Node, Params, DataDir + '\..', SW_SHOWNORMAL, ewWaitUntilTerminated, Code) or (Code <> 0) then
     MsgBox('프로그램은 깔았지만 처음 설정을 마치지 못했어요.' + #13#10#13#10 +
       '창에 나온 문제를 고친 뒤 관리자 권한 PowerShell에서 다시 하세요:' + #13#10 +
-      'pos setup --service', mbError, MB_OK);
+      Again, mbError, MB_OK);
 end;
 
 procedure RunServiceReinstall;
