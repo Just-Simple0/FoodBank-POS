@@ -30,7 +30,7 @@ describe("마이그레이션", () => {
       "SELECT table_name FROM information_schema.tables WHERE table_schema = 'public'",
     );
     const names = new Set(rows.map((r) => r.table_name));
-    for (const t of ["users", "devices", "customers", "products", "provisions", "visits", "approvals", "audit_logs", "notifications"]) {
+    for (const t of ["users", "devices", "customers", "products", "provisions", "visits", "approvals", "audit_logs", "notifications", "backup_runs"]) {
       assert.ok(names.has(t), `${t} 표가 없어요`);
     }
   });

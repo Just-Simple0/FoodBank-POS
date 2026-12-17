@@ -188,13 +188,21 @@ export async function deleteOldCustomers(
  * 없고 1건 이상이면 새로 남긴다. 누가 정리해서 0이 됐으면 그 사람이 확인한 것으로.
  */
 async function syncCountNotice(c: Client, kind: string, count: number, detail: Record<string, unknown>, resolvedBy: number | null = null) {
-  const full = kind === "old_customers" ? { ...detail, count } : detail;
+  const full = kind === "old_customers" || kind === "old_backups" ? { ...detail, count } : detail;
   if (count === 0) {
     await c.query("UPDATE notifications SET resolved_by = $2, resolved_at = now() WHERE kind = $1 AND resolved_at IS NULL", [kind, resolvedBy]);
     return;
   }
   const { rowCount } = await c.query("UPDATE notifications SET detail = $2 WHERE kind = $1 AND resolved_at IS NULL", [kind, JSON.stringify(full)]);
   if (!rowCount) await notify(c, kind, full);
+}
+
+/** 3년 넘은 자동 백업 파일 알림을 지금 개수에 맞춘다(파일은 관리직이 직접 지운다). */
+export async function syncOldBackupsNotice(pool: Pool, count: number, day: string): Promise<void> {
+  await withTx(pool, async (c) => {
+    await c.query(RETENTION_LOCK);
+    await syncCountNotice(c, "old_backups", count, { cutoff: day });
+  });
 }
 
 /**

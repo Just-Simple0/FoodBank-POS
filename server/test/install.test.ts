@@ -1,0 +1,559 @@
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { parseEnv } from "node:util";
+import { afterEach, beforeEach, describe, it } from "node:test";
+import { autoBackupFileName, countOldBackupFiles, lastSlot } from "../src/auto-backup.js";
+import { ConfigError, loadConfig, parseBackupAt } from "../src/config.js";
+import { APP_SERVICE, PG_SERVICE, serviceInstall, serviceUninstall, winswXml, type ServiceDeps } from "../src/ops/service.js";
+import { APP_DB, APP_ROLE, runSetup, type SetupDeps } from "../src/ops/setup.js";
+import { dataLayout, generateSecret, PS_UTF8, renderEnvFile, scoopRoots, stablePath, type RunOptions, type Runner } from "../src/ops/system.js";
+import { fetchLatestVersion, isNewer, parseVersion, restoreSteps, runUpdate, type UpdateDeps } from "../src/ops/update.js";
+
+/**
+ * 서버 PC 설치·운영 명령. Windows 명령은 가짜 Runner로 바꿔, 무엇을 어떤 순서로 부르는지와
+ * 실패했을 때 멈추는지·되돌리는지만 본다(Windows CI의 단위 테스트에서도 돈다). 경로·계정은 모두 예시 값.
+ */
+
+type Call = { cmd: string; args: string[]; opts?: RunOptions };
+
+/** 부른 명령을 적고, handler가 돌려준 결과(없으면 성공)를 준다. PowerShell은 스크립트 대신 넘긴 환경 변수로 구별한다. */
+function fakeRunner(handler: (c: Call) => Partial<{ code: number; stdout: string; stderr: string }> | void) {
+  const calls: Call[] = [];
+  const run: Runner = async (cmd, args, opts) => {
+    const c = { cmd, args, opts };
+    calls.push(c);
+    const r = handler(c) ?? {};
+    return { code: r.code ?? 0, stdout: r.stdout ?? "", stderr: r.stderr ?? "" };
+  };
+  return { run, calls };
+}
+
+/** PowerShell에 넘긴 스크립트(앞에 붙는 UTF-8 출력 설정은 뺀다). */
+const script = (c: Call) => {
+  if (c.cmd !== "powershell.exe") return "";
+  const s = c.args[c.args.length - 1]!;
+  assert.ok(s.startsWith(PS_UTF8), "PowerShell 출력은 UTF-8로");
+  return s.slice(PS_UTF8.length);
+};
+const isPs = (c: Call, needle: string) => c.cmd === "powershell.exe" && script(c).includes(needle);
+/** 실행 파일 이름(.exe 없이). Windows에서는 exe()가 .exe를 붙인다. */
+const base = (cmd: string) => cmd.split(/[\\/]/).pop()!.replace(/\.exe$/i, "");
+const label = (c: Call): string => {
+  if (c.cmd !== "powershell.exe") return `${base(c.cmd)} ${c.args.join(" ")}`;
+  const s = script(c);
+  if (s.includes("IsInRole")) return "ps:elevated";
+  if (s.includes("SetAccessRuleProtection")) return "ps:protect";
+  if (s.includes("pg_ctl.exe")) return "ps:pgbin";
+  if (s.startsWith("scoop ")) return `ps:${s}`;
+  if (s.includes("Start-Service")) return `ps:start ${c.opts?.env?.POS_SERVICE}`;
+  if (s.includes("Stop-Service")) return `ps:stop ${c.opts?.env?.POS_SERVICE}`;
+  if (s.includes("Get-Service")) return `ps:state ${c.opts?.env?.POS_SERVICE}`;
+  return "ps:?";
+};
+
+let tmp: string;
+beforeEach(() => {
+  tmp = fs.mkdtempSync(path.join(os.tmpdir(), "pos-install-"));
+});
+afterEach(() => {
+  fs.rmSync(tmp, { recursive: true, force: true });
+});
+
+describe("도구", () => {
+  it("Scoop 버전 폴더는 current로(Scoop 폴더 바로 아래 apps만)", () => {
+    const roots = scoopRoots({ USERPROFILE: "C:\\Users\\a", ProgramData: "C:\\ProgramData" });
+    assert.deepEqual(roots, ["C:\\Users\\a\\scoop", "C:\\ProgramData\\scoop"]);
+    assert.equal(stablePath("C:\\Users\\a\\scoop\\apps\\nodejs-lts\\26.15.0\\node.exe", roots), "C:\\Users\\a\\scoop\\apps\\nodejs-lts\\current\\node.exe");
+    assert.equal(stablePath("C:\\ProgramData\\scoop\\apps\\postgresql\\16.4\\bin", roots), "C:\\ProgramData\\scoop\\apps\\postgresql\\current\\bin");
+    assert.equal(stablePath("C:\\Users\\a\\scoop\\apps\\pos\\current\\server\\dist\\cli.js", roots), "C:\\Users\\a\\scoop\\apps\\pos\\current\\server\\dist\\cli.js");
+    assert.equal(stablePath("C:\\Program Files\\nodejs\\node.exe", roots), "C:\\Program Files\\nodejs\\node.exe");
+    // 다른 곳의 apps 폴더는 건드리지 않는다.
+    assert.equal(stablePath("D:\\work\\apps\\tool\\1.0\\tool.exe", roots), "D:\\work\\apps\\tool\\1.0\\tool.exe");
+  });
+
+  it("비밀값은 영문·숫자만, 매번 다르게", () => {
+    const a = generateSecret(32);
+    assert.match(a, /^[A-Za-z0-9]{32}$/);
+    assert.notEqual(a, generateSecret(32));
+  });
+
+  it("설정 파일은 Node가 읽는 그대로, 쓸 수 없는 값은 거절", () => {
+    const text = renderEnvFile([
+      { comment: "예시" },
+      { key: "BACKUP_DIR", value: "E:\\FoodBankPOS backup" },
+      { key: "PORT", value: "3000" },
+    ]);
+    assert.deepEqual({ ...parseEnv(text) }, { BACKUP_DIR: "E:\\FoodBankPOS backup", PORT: "3000" });
+    assert.throws(() => renderEnvFile([{ key: "BACKUP_DIR", value: "E:\\a#b" }]));
+    assert.throws(() => renderEnvFile([{ key: "X", value: "a\nY=b" }]));
+    assert.throws(() => renderEnvFile([{ key: "lower", value: "1" }]));
+  });
+
+  it("설정·데이터 폴더는 ProgramData 아래", () => {
+    const L = dataLayout({ ProgramData: "C:\\ProgramData" });
+    assert.equal(L.envFile, "C:\\ProgramData\\FoodBankPOS\\pos.env");
+    assert.equal(L.pgdata, "C:\\ProgramData\\FoodBankPOS\\pgdata");
+  });
+
+  it("버전 비교", () => {
+    assert.deepEqual(parseVersion("v1.2.3"), [1, 2, 3]);
+    assert.equal(parseVersion("1.2"), null);
+    assert.equal(isNewer("0.10.0", "0.9.9"), true);
+    assert.equal(isNewer("0.9.0", "0.9.0"), false);
+    assert.equal(isNewer("garbage", "0.1.0"), false);
+  });
+
+  it("GitHub 최신 릴리스 읽기", async () => {
+    const ok = (body: unknown, status = 200) => (async () => new Response(JSON.stringify(body), { status })) as unknown as typeof fetch;
+    assert.equal(await fetchLatestVersion(ok({ tag_name: "v0.2.0" }), "https://example.com/latest"), "0.2.0");
+    await assert.rejects(fetchLatestVersion(ok({ message: "Not Found" }, 404), "https://example.com/latest"), /HTTP 404/);
+    await assert.rejects(fetchLatestVersion(ok({ tag_name: "nightly" }), "https://example.com/latest"));
+    await assert.rejects(fetchLatestVersion(ok({ tag_name: "v0.3.0", prerelease: true }), "https://example.com/latest"));
+  });
+
+  it("WinSW 설정: 경로는 XML로 감싸고, PostgreSQL에 기대며, Ctrl+C로 멈출 시간을 준다", () => {
+    const xml = winswXml({ node: "C:\\a&b\\node.exe", cli: "C:\\x\\cli.js", envFile: "C:\\ProgramData\\FoodBankPOS\\pos.env", workDir: "C:\\ProgramData\\FoodBankPOS", logDir: "C:\\l" });
+    assert.match(xml, /<executable>C:\\a&amp;b\\node.exe<\/executable>/);
+    assert.match(xml, /<arguments>"C:\\x\\cli.js" start<\/arguments>/);
+    assert.match(xml, new RegExp(`<depend>${PG_SERVICE}</depend>`));
+    assert.match(xml, /<env name="POS_ENV_FILE" value="C:\\ProgramData\\FoodBankPOS\\pos.env"\/>/);
+    assert.match(xml, /<stoptimeout>/);
+  });
+});
+
+describe("자동 백업 예약", () => {
+  it("한국 시간 HH:MM", () => {
+    assert.equal(parseBackupAt("02:00"), 120);
+    assert.equal(parseBackupAt("23:59"), 1439);
+    assert.equal(parseBackupAt("24:00"), null);
+    assert.equal(parseBackupAt("2:00"), null);
+  });
+
+  it("가장 가까운 지난 예정 시각", () => {
+    // 2026-12-17 01:30 KST → 전날 02:00 KST
+    assert.equal(lastSlot(new Date("2026-12-16T16:30:00Z"), 120).toISOString(), "2026-12-15T17:00:00.000Z");
+    // 2026-12-17 02:00 KST 정각 → 그날
+    assert.equal(lastSlot(new Date("2026-12-16T17:00:00Z"), 120).toISOString(), "2026-12-16T17:00:00.000Z");
+    // 2026-12-17 15:00 KST → 그날 02:00
+    assert.equal(lastSlot(new Date("2026-12-17T06:00:00Z"), 120).toISOString(), "2026-12-16T17:00:00.000Z");
+  });
+
+  it("파일 이름과 3년 지난 파일 세기(자동 백업 이름만)", () => {
+    assert.equal(autoBackupFileName("nightly", new Date("2026-12-16T17:00:00Z")), "foodbank-pos-nightly-20261217-0200.posbak");
+    const names = [
+      "foodbank-pos-nightly-20231215-0200.posbak",
+      "foodbank-pos-update-20231201-1010.posbak",
+      "foodbank-pos-nightly-20231216-0200.posbak",
+      "foodbank-pos-backup-20200101-0000.posbak",
+      "foodbank-pos-nightly-20231214-0200.posbak.part",
+      "notes.txt",
+    ];
+    assert.equal(countOldBackupFiles(names, "2023-12-16"), 2);
+  });
+
+  it("설정: 폴더가 있으면 암호와 시각을 확인", () => {
+    const base = { DATABASE_URL: "postgres://pos:secret@127.0.0.1:5432/pos" };
+    assert.equal(loadConfig(base).backup, null);
+    const dir = path.resolve(tmp, "backup");
+    const c = loadConfig({ ...base, BACKUP_DIR: dir, BACKUP_PASSWORD: "longenough" });
+    assert.deepEqual(c.backup, { dir, password: "longenough", at: 120 });
+    assert.throws(() => loadConfig({ ...base, BACKUP_DIR: dir, BACKUP_PASSWORD: "short" }), ConfigError);
+    assert.throws(() => loadConfig({ ...base, BACKUP_DIR: "backup", BACKUP_PASSWORD: "longenough" }), ConfigError);
+    assert.throws(() => loadConfig({ ...base, BACKUP_DIR: dir, BACKUP_PASSWORD: "longenough", BACKUP_AT: "2am" }), ConfigError);
+  });
+});
+
+describe("pos setup", () => {
+  const binDir = () => path.join(tmp, "pgbin");
+
+  function setupDeps(over: Partial<SetupDeps> = {}, handler?: (c: Call) => Partial<{ code: number; stdout: string }> | void) {
+    const provisioned: string[] = [];
+    const prepared: { url: string; login: string; name: string }[] = [];
+    const out: string[] = [];
+    const errs: string[] = [];
+    const fake = fakeRunner((c) => {
+      const h = handler?.(c);
+      if (h) return h;
+      if (isPs(c, "IsInRole")) return { stdout: "True\r\n" };
+      if (isPs(c, "pg_ctl.exe")) return { stdout: `${binDir()}\r\n` };
+      if (base(c.cmd) === "initdb") {
+        const d = c.args[c.args.indexOf("-D") + 1]!;
+        fs.mkdirSync(d, { recursive: true });
+        fs.writeFileSync(path.join(d, "postgresql.conf"), "# fake\n");
+        fs.writeFileSync(path.join(d, "PG_VERSION"), "16\n");
+        // 관리자 암호는 파일로만 받는다.
+        const pw = c.args.find((a) => a.startsWith("--pwfile="))!.slice("--pwfile=".length);
+        assert.match(fs.readFileSync(pw, "utf8"), /^[A-Za-z0-9]{32}\n$/);
+      }
+    });
+    const deps: SetupDeps = {
+      run: fake.run,
+      log: (m) => out.push(m),
+      err: (m) => errs.push(m),
+      platform: "win32",
+      env: { POS_DATA_DIR: path.join(tmp, "FoodBankPOS") },
+      ask: null,
+      portInUse: async () => false,
+      provision: async (url, spec) => {
+        assert.equal(spec.role, APP_ROLE);
+        assert.equal(spec.database, APP_DB);
+        assert.match(url, /^postgres:\/\/postgres:[A-Za-z0-9]{32}@127\.0\.0\.1:5432\/postgres$/);
+        provisioned.push(spec.password);
+      },
+      prepareApp: async (url, m) => {
+        prepared.push({ url, ...m });
+      },
+      now: () => new Date("2026-12-17T00:00:00Z"),
+      ...over,
+    };
+    return { deps, calls: fake.calls, provisioned, prepared, out, errs };
+  }
+
+  it("폴더 권한 → initdb → 임시 시작 → DB·설정 파일 → 마이그레이션·관리직 → 멈춤 → PostgreSQL 업데이트 막기", async () => {
+    const backupDir = path.join(tmp, "ext-backup");
+    const t = setupDeps();
+    const code = await runSetup({ manager: "Manager@Example.com", name: "관리 예시", backupDir }, t.deps);
+    assert.equal(code, 0, t.errs.join("\n"));
+    const L = dataLayout(t.deps.env);
+    assert.deepEqual(
+      t.calls.map((c) => label(c).split(" ").slice(0, 2).join(" ")),
+      ["ps:elevated", "ps:pgbin", "ps:protect", "initdb -D", "pg_ctl start", "pg_ctl stop", "ps:protect", "ps:scoop hold"],
+    );
+    assert.equal(t.calls[4]!.args[0], "start");
+    assert.equal(t.calls[5]!.args[0], "stop");
+    // initdb·pg_ctl 동안만 설치한 계정에 권한을 주고, 끝나면 뺀다.
+    assert.equal(t.calls[2]!.opts?.env?.POS_TARGET, L.dir);
+    assert.equal(t.calls[2]!.opts?.env?.POS_INCLUDE_ME, "1");
+    assert.equal(t.calls[6]!.opts?.env?.POS_TARGET, L.dir);
+    assert.equal(t.calls[6]!.opts?.env?.POS_INCLUDE_ME, undefined);
+    // 127.0.0.1에서만, 정한 포트로
+    assert.match(fs.readFileSync(path.join(L.pgdata, "postgresql.conf"), "utf8"), /listen_addresses = '127\.0\.0\.1'\nport = 5432/);
+    // 설정 파일: 앱 계정 주소, 백업 폴더·암호
+    const env = parseEnv(fs.readFileSync(L.envFile, "utf8"));
+    assert.equal(env.DATABASE_URL, `postgres://${APP_ROLE}:${t.provisioned[0]}@127.0.0.1:5432/${APP_DB}`);
+    assert.equal(env.BACKUP_DIR, backupDir);
+    assert.match(env.BACKUP_PASSWORD ?? "", /^[A-Za-z0-9]{24}$/);
+    assert.equal(env.IDENTITY_MODE, "serve");
+    assert.ok(loadConfig({ ...env }).backup);
+    assert.ok(fs.existsSync(backupDir));
+    // 관리자 암호 파일은 남지 않는다.
+    assert.deepEqual(fs.readdirSync(L.dir).filter((f) => f.startsWith(".setup-")), []);
+    assert.deepEqual(t.prepared, [{ url: env.DATABASE_URL, login: "manager@example.com", name: "관리 예시" }]);
+    // 백업 암호를 한 번 보여 준다.
+    assert.ok(t.out.some((l) => l.includes(env.BACKUP_PASSWORD!)));
+  });
+
+  it("이미 설정돼 있거나 데이터 폴더가 있으면 아무것도 바꾸지 않는다", async () => {
+    const t = setupDeps();
+    const L = dataLayout(t.deps.env);
+    fs.mkdirSync(L.dir, { recursive: true });
+    fs.writeFileSync(L.envFile, "DATABASE_URL=postgres://pos:x@127.0.0.1/pos\n");
+    assert.equal(await runSetup({ manager: "m@example.com", backupDir: path.join(tmp, "b") }, t.deps), 1);
+    assert.equal(fs.readFileSync(L.envFile, "utf8"), "DATABASE_URL=postgres://pos:x@127.0.0.1/pos\n");
+
+    fs.rmSync(L.envFile);
+    fs.mkdirSync(L.pgdata);
+    fs.writeFileSync(path.join(L.pgdata, "PG_VERSION"), "16\n");
+    const t2 = setupDeps();
+    assert.equal(await runSetup({ manager: "m@example.com", backupDir: path.join(tmp, "b") }, t2.deps), 1);
+    assert.ok(!t2.calls.some((c) => base(c.cmd) === "initdb"));
+  });
+
+  it("관리자 권한이 아니거나, 포트를 쓰고 있거나, 관리직 계정이 없으면 시작하지 않는다", async () => {
+    const notAdmin = setupDeps({}, (c) => (isPs(c, "IsInRole") ? { stdout: "False" } : undefined));
+    assert.equal(await runSetup({ manager: "m@example.com" }, notAdmin.deps), 1);
+    assert.equal(notAdmin.calls.length, 1);
+
+    const busy = setupDeps({ portInUse: async () => true });
+    assert.equal(await runSetup({ manager: "m@example.com" }, busy.deps), 1);
+    assert.ok(!busy.calls.some((c) => isPs(c, "pg_ctl.exe")));
+
+    const appBusy = setupDeps({ portInUse: async (p) => p === 3000 });
+    assert.equal(await runSetup({ manager: "m@example.com" }, appBusy.deps), 1);
+    assert.match(appBusy.errs.join("\n"), /3000번 포트/);
+    assert.ok(!appBusy.calls.some((c) => isPs(c, "pg_ctl.exe")));
+
+    // 설정 파일에 쓸 수 없는 백업 폴더 이름이면 폴더를 만들기 전에 멈춘다.
+    const badDir = setupDeps();
+    assert.equal(await runSetup({ manager: "m@example.com", backupDir: path.join(tmp, "a#b") }, badDir.deps), 2);
+    assert.ok(!fs.existsSync(dataLayout(badDir.deps.env).dir));
+
+    const noManager = setupDeps();
+    assert.equal(await runSetup({ backupDir: path.join(tmp, "b") }, noManager.deps), 2);
+    assert.ok(!fs.existsSync(dataLayout(noManager.deps.env).dir));
+  });
+
+  it("Windows가 아니면 쓰지 않는다", async () => {
+    const t = setupDeps({ platform: "linux" });
+    assert.equal(await runSetup({ manager: "m@example.com" }, t.deps), 2);
+    assert.equal(t.calls.length, 0);
+  });
+
+  it("DB 준비가 실패해도 임시로 띄운 PostgreSQL은 멈춘다", async () => {
+    const t = setupDeps({
+      prepareApp: async () => {
+        throw new Error("마이그레이션 실패(예시)");
+      },
+    });
+    assert.equal(await runSetup({ manager: "m@example.com", backupDir: path.join(tmp, "b") }, t.deps), 1);
+    const last = t.calls[t.calls.length - 1]!;
+    assert.equal(base(last.cmd), "pg_ctl");
+    assert.equal(last.args[0], "stop");
+  });
+
+  it("폴더 권한을 막지 못하면 데이터 폴더를 만들지 않는다", async () => {
+    const t = setupDeps({}, (c) => (isPs(c, "SetAccessRuleProtection") ? { code: 1 } : undefined));
+    assert.equal(await runSetup({ manager: "m@example.com", backupDir: path.join(tmp, "b") }, t.deps), 1);
+    assert.ok(!t.calls.some((c) => base(c.cmd) === "initdb"));
+  });
+});
+
+describe("pos service", () => {
+  function serviceDeps(states: Record<string, string>, handler?: (c: Call) => Partial<{ code: number; stdout: string }> | void) {
+    const L = dataLayout({ POS_DATA_DIR: path.join(tmp, "FoodBankPOS") });
+    fs.mkdirSync(L.pgdata, { recursive: true });
+    fs.writeFileSync(path.join(L.pgdata, "PG_VERSION"), "16\n");
+    fs.writeFileSync(L.envFile, "DATABASE_URL=postgres://pos:x@127.0.0.1:5432/pos\nPORT=3100\n");
+    const winsw = path.join(tmp, "scoop", "apps", "winsw", "current");
+    fs.mkdirSync(winsw, { recursive: true });
+    fs.writeFileSync(path.join(winsw, "WinSW.exe"), "fake exe");
+    const out: string[] = [];
+    const errs: string[] = [];
+    const health: number[] = [];
+    const fake = fakeRunner((c) => {
+      const h = handler?.(c);
+      if (h) return h;
+      if (isPs(c, "IsInRole")) return { stdout: "True" };
+      if (isPs(c, "pg_ctl.exe")) return { stdout: path.join(tmp, "pgbin") };
+      if (isPs(c, "scoop prefix winsw")) return { stdout: `${winsw}\r\n` };
+      if (isPs(c, "Get-Service")) return { stdout: states[c.opts!.env!.POS_SERVICE!] ?? "Missing" };
+      if (isPs(c, "Start-Service")) states[c.opts!.env!.POS_SERVICE!] = "Running";
+      if (base(c.cmd) === APP_SERVICE && c.args[0] === "install") states[APP_SERVICE] = "Stopped";
+      if (base(c.cmd) === "pg_ctl" && c.args[0] === "register") states[PG_SERVICE] = "Stopped";
+    });
+    const deps: ServiceDeps = {
+      run: fake.run,
+      log: (m) => out.push(m),
+      err: (m) => errs.push(m),
+      platform: "win32",
+      env: { POS_DATA_DIR: L.dir, USERPROFILE: "C:\\Users\\a" },
+      nodePath: "C:\\Users\\a\\scoop\\apps\\nodejs-lts\\26.15.0\\node.exe",
+      cliPath: "C:\\Users\\a\\scoop\\apps\\pos\\0.1.0\\server\\dist\\cli.js",
+      waitForHealth: async (port) => {
+        health.push(port);
+        return true;
+      },
+    };
+    return { deps, calls: fake.calls, L, out, errs, health };
+  }
+
+  it("처음 등록: PostgreSQL 등록·시작 → WinSW 복사·설정·등록·시작 → 응답 확인", async () => {
+    const t = serviceDeps({});
+    assert.equal(await serviceInstall(t.deps), 0, t.errs.join("\n"));
+    const seq = t.calls.map(label);
+    assert.deepEqual(seq, [
+      "ps:elevated",
+      "ps:pgbin",
+      `ps:state ${PG_SERVICE}`,
+      `pg_ctl register -N ${PG_SERVICE} -D ${t.L.pgdata} -S auto -w`,
+      `sc failure ${PG_SERVICE} reset= 86400 actions= restart/60000/restart/60000/restart/60000`,
+      `ps:start ${PG_SERVICE}`,
+      `ps:state ${APP_SERVICE}`,
+      "ps:scoop prefix winsw",
+      "ps:scoop prefix nodejs-lts",
+      `${APP_SERVICE} install`,
+      `ps:start ${APP_SERVICE}`,
+    ]);
+    const xml = fs.readFileSync(path.join(t.L.service, `${APP_SERVICE}.xml`), "utf8");
+    // scoop update 뒤에도 맞도록 current 경로
+    assert.match(xml, /apps\\nodejs-lts\\current\\node\.exe/);
+    assert.match(xml, /apps\\pos\\current\\server\\dist\\cli\.js/);
+    assert.match(xml, /<stopparentprocessfirst>true<\/stopparentprocessfirst>/);
+    assert.equal(fs.readFileSync(path.join(t.L.service, `${APP_SERVICE}.exe`), "utf8"), "fake exe");
+    assert.deepEqual(t.health, [3100]);
+  });
+
+  it("이미 등록돼 있으면 다시 등록하지 않고 시작만", async () => {
+    const t = serviceDeps({ [PG_SERVICE]: "Running", [APP_SERVICE]: "Running" });
+    fs.mkdirSync(t.L.service, { recursive: true });
+    fs.writeFileSync(path.join(t.L.service, `${APP_SERVICE}.exe`), "old exe");
+    assert.equal(await serviceInstall(t.deps), 0);
+    const seq = t.calls.map(label);
+    assert.ok(!seq.some((s) => s.includes("register") || s.endsWith(" install") || s.includes("scoop prefix winsw")));
+    // 돌고 있는 서비스 실행 파일은 바꾸지 않는다.
+    assert.equal(fs.readFileSync(path.join(t.L.service, `${APP_SERVICE}.exe`), "utf8"), "old exe");
+  });
+
+  it("pos setup 전이거나 빌드되지 않은 pos면 등록하지 않는다", async () => {
+    const t = serviceDeps({});
+    fs.rmSync(t.L.envFile);
+    assert.equal(await serviceInstall(t.deps), 1);
+    assert.equal(t.calls.length, 1);
+    const t2 = serviceDeps({});
+    assert.equal(await serviceInstall({ ...t2.deps, cliPath: "C:\\src\\cli.ts" }), 1);
+  });
+
+  it("등록 지우기: 앱 → PostgreSQL 순으로 멈추고 지우며, 데이터는 둔다", async () => {
+    const t = serviceDeps({ [PG_SERVICE]: "Running", [APP_SERVICE]: "Running" });
+    fs.mkdirSync(t.L.service, { recursive: true });
+    fs.writeFileSync(path.join(t.L.service, `${APP_SERVICE}.exe`), "exe");
+    assert.equal(await serviceUninstall(t.deps), 0);
+    const seq = t.calls.map(label).filter((s) => !s.startsWith("ps:state") && s !== "ps:elevated");
+    assert.deepEqual(seq, [`ps:stop ${APP_SERVICE}`, `${APP_SERVICE} uninstall`, `ps:stop ${PG_SERVICE}`, "ps:pgbin", `pg_ctl unregister -N ${PG_SERVICE}`]);
+    assert.ok(fs.existsSync(t.L.envFile));
+    assert.ok(fs.existsSync(t.L.pgdata));
+  });
+});
+
+describe("pos update", () => {
+  function updateDeps(opts: { installedAfter?: string; migrateCode?: number; healthy?: boolean; backupOk?: boolean; updateFails?: boolean; admin?: boolean } = {}) {
+    const prefix = path.join(tmp, "scoop", "apps", "pos", "current");
+    const writeVersion = (v: string) => {
+      fs.mkdirSync(path.join(prefix, "server"), { recursive: true });
+      fs.writeFileSync(path.join(prefix, "server", "package.json"), JSON.stringify({ version: v }));
+    };
+    writeVersion("0.1.0");
+    const states: Record<string, string> = { [APP_SERVICE]: "Running" };
+    const out: string[] = [];
+    const errs: string[] = [];
+    let backups = 0;
+    let healthChecks = 0;
+    const fake = fakeRunner((c) => {
+      if (isPs(c, "IsInRole")) return { stdout: opts.admin === false ? "False" : "True" };
+      if (isPs(c, "scoop prefix pos")) return { stdout: prefix };
+      if (isPs(c, "scoop update pos")) {
+        writeVersion(opts.installedAfter ?? "0.2.0");
+        if (opts.updateFails) return { code: 1 };
+      }
+      if (isPs(c, "scoop reset pos@0.1.0")) writeVersion("0.1.0");
+      if (isPs(c, "Get-Service")) return { stdout: states[c.opts!.env!.POS_SERVICE!] ?? "Missing" };
+      if (isPs(c, "Stop-Service")) states[c.opts!.env!.POS_SERVICE!] = "Stopped";
+      if (isPs(c, "Start-Service")) states[c.opts!.env!.POS_SERVICE!] = "Running";
+      if (c.args[1] === "migrate") {
+        // 새 버전의 cli로 설치 설정 파일을 써서 돌린다.
+        assert.equal(c.args[0], path.join(prefix, "server", "dist", "cli.js"));
+        assert.equal(c.opts?.env?.POS_ENV_FILE, "C:\\ProgramData\\FoodBankPOS\\pos.env");
+        return { code: opts.migrateCode ?? 0 };
+      }
+    });
+    const deps: UpdateDeps = {
+      run: fake.run,
+      log: (m) => out.push(m),
+      err: (m) => errs.push(m),
+      platform: "win32",
+      currentVersion: "0.1.0",
+      latestVersion: async () => "0.2.0",
+      ask: null,
+      backup: async () => {
+        backups++;
+        return opts.backupOk === false
+          ? { ok: false, reason: "folder_missing", message: "백업 폴더를 찾지 못했어요(예시)" }
+          : { ok: true, file: "E:\\backup\\foodbank-pos-update-20261217-1000.posbak", size: 10 };
+      },
+      port: 3000,
+      nodePath: "C:\\scoop\\apps\\nodejs-lts\\current\\node.exe",
+      envFile: "C:\\ProgramData\\FoodBankPOS\\pos.env",
+      restoreArgs: "-h 127.0.0.1 -p 5432 -U pos -d foodbank_pos",
+      waitForHealth: async () => {
+        healthChecks++;
+        // 첫 확인(새 버전)만 opts.healthy를 따르고, 되돌린 뒤에는 정상.
+        return healthChecks > 1 ? true : (opts.healthy ?? true);
+      },
+    };
+    return { deps, calls: fake.calls, out, errs, states, prefix, backups: () => backups };
+  }
+
+  it("백업 → 멈춤 → scoop update → 새 버전 migrate → 시작·응답 확인", async () => {
+    const t = updateDeps();
+    assert.equal(await runUpdate({ yes: true }, t.deps), 0, t.errs.join("\n"));
+    assert.equal(t.backups(), 1);
+    assert.deepEqual(
+      t.calls.map(label).filter((s) => !s.startsWith("ps:state")),
+      [
+        "ps:elevated",
+        "ps:scoop prefix pos",
+        `ps:stop ${APP_SERVICE}`,
+        "ps:scoop update",
+        "ps:scoop update pos",
+        "ps:scoop prefix nodejs-lts",
+        `node ${path.join(t.prefix, "server", "dist", "cli.js")} migrate`,
+        `ps:start ${APP_SERVICE}`,
+      ],
+    );
+    assert.ok(t.out.some((l) => l.includes("0.1.0 → 0.2.0")));
+  });
+
+  it("이미 최신이거나 --check면 아무것도 바꾸지 않는다", async () => {
+    const t = updateDeps();
+    assert.equal(await runUpdate({ yes: true }, { ...t.deps, latestVersion: async () => "0.1.0" }), 0);
+    assert.equal(t.calls.length, 0);
+    assert.equal(await runUpdate({ check: true }, t.deps), 0);
+    assert.equal(t.calls.length, 0);
+    assert.equal(t.backups(), 0);
+  });
+
+  it("백업이 실패하면 멈추지도 받지도 않는다", async () => {
+    const t = updateDeps({ backupOk: false });
+    assert.equal(await runUpdate({ yes: true }, t.deps), 1);
+    assert.ok(!t.calls.some((c) => isPs(c, "Stop-Service") || isPs(c, "scoop update")));
+  });
+
+  it("마이그레이션이 실패하면 이전 버전으로 되돌리고 백업으로 되살리는 방법을 알려 준다(DB는 건드리지 않음)", async () => {
+    const t = updateDeps({ migrateCode: 1 });
+    assert.equal(await runUpdate({ yes: true }, t.deps), 1);
+    const seq = t.calls.map(label);
+    assert.ok(seq.includes("ps:scoop reset pos@0.1.0"));
+    assert.equal(t.states[APP_SERVICE], "Running");
+    const guide = t.errs.join("\n");
+    assert.match(guide, /pos decrypt-backup "E:\\backup\\foodbank-pos-update-20261217-1000\.posbak"/);
+    assert.match(guide, /DROP SCHEMA public CASCADE; CREATE SCHEMA public;/);
+    assert.match(guide, /pg_restore --single-transaction --exit-on-error --no-owner -h 127\.0\.0\.1 -p 5432 -U pos -d foodbank_pos/);
+    assert.match(guide, /자동으로 DB를 덮어쓰지 않았어요/);
+  });
+
+  it("새 버전이 응답하지 않아도 되돌린다", async () => {
+    const t = updateDeps({ healthy: false });
+    assert.equal(await runUpdate({ yes: true }, t.deps), 1);
+    assert.ok(t.calls.map(label).includes("ps:scoop reset pos@0.1.0"));
+  });
+
+  it("Scoop이 새 버전을 받지 않았으면(매니페스트가 그대로) 다시 시작만 하고 알린다", async () => {
+    const t = updateDeps({ installedAfter: "0.1.0" });
+    assert.equal(await runUpdate({ yes: true }, t.deps), 1);
+    const seq = t.calls.map(label);
+    assert.ok(!seq.some((s) => s.includes("migrate") || s.includes("reset")));
+    assert.equal(t.states[APP_SERVICE], "Running");
+    assert.match(t.errs.join("\n"), /매니페스트/);
+  });
+
+  it("Scoop이 버전을 바꾼 뒤 실패하면 새 버전으로 띄우지 않고 되돌린다", async () => {
+    const t = updateDeps({ updateFails: true });
+    assert.equal(await runUpdate({ yes: true }, t.deps), 1);
+    const seq = t.calls.map(label);
+    assert.ok(seq.includes("ps:scoop reset pos@0.1.0"));
+    assert.ok(!seq.some((s) => s.includes("migrate")));
+  });
+
+  it("관리자 권한이 아니면 백업도 하지 않는다", async () => {
+    const t = updateDeps({ admin: false });
+    assert.equal(await runUpdate({ yes: true }, t.deps), 1);
+    assert.equal(t.backups(), 0);
+    assert.ok(!t.calls.some((c) => isPs(c, "Stop-Service")));
+  });
+
+  it("되살리기 안내: 풀어 낸 파일은 서버 PC 내 문서에, 다 쓰면 지우기", () => {
+    const steps = restoreSteps("E:\\b\\x.posbak", "-h 127.0.0.1 -p 5432 -U pos -d foodbank_pos").join("\n");
+    assert.match(steps, /\$env:USERPROFILE\\Documents\\foodbank-restore\.dump/);
+    assert.ok(steps.indexOf("Stop-Service") < steps.indexOf("DROP SCHEMA"));
+    assert.ok(steps.indexOf("DROP SCHEMA") < steps.indexOf("pg_restore"));
+    assert.match(steps, /지우세요/);
+  });
+
+  it("터미널이 아닌데 --yes가 없으면 묻지 못하므로 멈춘다", async () => {
+    const t = updateDeps();
+    assert.equal(await runUpdate({}, t.deps), 2);
+    assert.equal(t.backups(), 0);
+  });
+});

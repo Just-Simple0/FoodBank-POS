@@ -257,6 +257,16 @@ export function auditDetail(l: AuditLog): string {
   }
 }
 
+/** 자동 백업 실패 이유별 안내(다음에 할 일까지). */
+const BACKUP_FAIL_TEXT: Record<string, string> = {
+  folder_missing: "백업 폴더를 찾지 못했어요. 외장 디스크가 꽂혀 있는지 확인하세요.",
+  dump_unavailable: "서버 PC에서 pg_dump를 찾지 못했어요. 설정 파일의 PG_DUMP_BIN을 확인하세요.",
+  dump_failed: "DB를 내보내지 못했어요. 서버 PC에서 pos backup으로 다시 해 보고 메시지를 확인하세요.",
+  write_failed: "파일을 쓰지 못했어요. 백업 디스크의 남은 공간을 확인하세요.",
+  verify_failed: "다 쓴 파일을 다시 읽어 확인하지 못했어요. 백업 디스크를 점검하세요.",
+};
+const backupFailText = (reason: string) => ownLabel(BACKUP_FAIL_TEXT, reason) ?? "서버 PC에서 pos backup으로 다시 해 보세요.";
+
 export type AdminTab = "users" | "approvals" | "notifications" | "data";
 
 export const NOTIFICATION_LABEL: Record<string, string> = {
@@ -293,6 +303,18 @@ export function notificationText(n: Notification, userName: (id: number) => stri
       return { text: `${who(d.user_id)}이(가) 기기 ${str(d.node_name)}을(를) 직접 해제했어요.`, tab: "users" };
     case "backup_exported":
       return { text: `${who(d.userId)}이(가) 전체 백업 파일${typeof d.size === "number" ? `(${formatBytes(d.size)})` : ""}을 내려받았어요.`, tab: null };
+    case "backup_failed": {
+      const failures = Number(d.failures) || 1;
+      const when = str(d.at) ? formatDateTime(str(d.at)) : "";
+      const what = d.kind === "nightly" || !d.kind ? "자동 백업" : "백업";
+      const more = failures > 1 ? ` 확인하지 않은 실패가 ${formatCount(failures)}번이에요.` : "";
+      return { text: `${when ? `${when} ` : ""}${what}에 실패했어요. ${backupFailText(str(d.reason))}${more}`, tab: null };
+    }
+    case "old_backups":
+      return {
+        text: `백업 폴더에 3년 지난 자동 백업 파일이 ${formatCount(Number(d.count) || 0)}개 있어요. 필요 없으면 서버 PC에서 직접 지우세요.`,
+        tab: null,
+      };
     default:
       return { text: "", tab: null };
   }

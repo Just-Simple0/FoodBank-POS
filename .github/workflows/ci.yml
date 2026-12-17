@@ -49,3 +49,5 @@ jobs:
       - run: npm ci
       - run: npm run build
       - run: npm run test:unit
+      - name: 릴리스 묶음을 풀어 돌려 보기
+        run: node tools/release/package.mjs --check

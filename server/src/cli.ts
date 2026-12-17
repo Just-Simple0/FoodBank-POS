@@ -1,37 +1,65 @@
 #!/usr/bin/env node
 import fs from "node:fs";
 import path from "node:path";
+import { createInterface } from "node:readline/promises";
 import { pipeline } from "node:stream/promises";
+import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
-import { audit } from "./access.js";
+import { parse as parseConnectionString } from "pg-connection-string";
 import { createApp } from "./app.js";
+import { runBackup, startBackupSchedule } from "./auto-backup.js";
 import { BackupDecryptError, createDecryptor, pgDumpSource } from "./backup.js";
-import { ConfigError, loadConfig } from "./config.js";
-import { createPool, withTx } from "./db.js";
-import { createPrivateDir, PrivateFileError, publishNoOverwrite, sealPrivateFile } from "./private-file.js";
+import { ConfigError, loadConfig, type Config } from "./config.js";
+import { createPool } from "./db.js";
 import { normalizeLogin } from "./identity.js";
+import { createManager } from "./manager.js";
 import { migrate, pendingMigrations } from "./migrate.js";
+import { serviceInstall, serviceStatus, serviceUninstall, type ServiceDeps } from "./ops/service.js";
+import { provisionDatabase, runSetup } from "./ops/setup.js";
+import { dataLayout, portInUse, spawnRunner, stablePath, waitForHealth } from "./ops/system.js";
+import { DEFAULT_RELEASES_URL, fetchLatestVersion, runUpdate } from "./ops/update.js";
+import { createPrivateDir, PrivateFileError, publishNoOverwrite, sealPrivateFile } from "./private-file.js";
 import { runRetentionChecks } from "./retention.js";
 import { cliWhoIs, WhoIsUnavailableError } from "./tailscale/whois.js";
-import { fileURLToPath } from "node:url";
 
+const here = path.dirname(fileURLToPath(import.meta.url));
 /** server/dist(또는 src)에서 본 web/dist. */
-const defaultWebDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..", "web", "dist");
+const defaultWebDir = path.resolve(here, "..", "..", "web", "dist");
+
+/** server/package.json의 버전. */
+function appVersion(): string {
+  try {
+    const v = (JSON.parse(fs.readFileSync(path.resolve(here, "..", "package.json"), "utf8")) as { version?: unknown }).version;
+    return typeof v === "string" ? v : "0.0.0";
+  } catch {
+    return "0.0.0";
+  }
+}
 
 const HELP = `pos <명령>
 
+서버 PC 설치·운영(관리자 권한 PowerShell, 자세한 순서는 docs/install.md)
+  setup [--manager <계정>] [--name <이름>] [--backup-dir <폴더>] [--pg-port <번호>] [--port <번호>]
+                                처음 한 번: 데이터 폴더·DB·설정 파일(pos.env)·첫 관리직 계정
+  service install|status|uninstall
+                                PostgreSQL과 앱을 Windows 서비스로 등록·상태 보기·등록 지우기
+  update [--check] [--yes]      새 버전 확인 → 백업 → scoop update pos → 구조 변경 → 다시 시작
+  backup                        지금 바로 백업(자동 백업과 같은 폴더·암호)
+
+앱
   start                         API 서버 시작(마이그레이션이 남아 있으면 시작하지 않음)
   migrate                       DB 구조 변경 적용
   create-manager --login <계정> [--name <이름>]
-                                첫 관리직 계정 만들기(서버 PC에서). 이미 있으면 관리직·사용으로 바꿈
+                                관리직 계정 만들기(서버 PC에서). 이미 있으면 관리직·사용으로 바꿈
   whois <tailnet IP>            tailscale whois 결과에서 앱이 쓰는 값 보기
   decrypt-backup <백업 파일> [<풀어 낼 파일>]
-                                관리 화면에서 내려받은 백업(.posbak)을 암호로 풀어 pg_restore용 파일로 만들기
+                                백업(.posbak)을 암호로 풀어 pg_restore용 파일로 만들기
                                 (암호는 물어봄. POS_BACKUP_PASSWORD로도 줄 수 있음)
+  version                       버전
   help                          이 안내
 
-설정은 환경 변수로 받습니다(.env.example 참고).
-예정: service install|uninstall|status, backup, update (docs/design.md 6장)`;
+설정 파일: POS_ENV_FILE, 없으면 지금 폴더의 .env, 그것도 없으면(Windows) %ProgramData%\\FoodBankPOS\\pos.env.
+설정 이름은 .env.example을 보세요.`;
 
 /** 정리 알림 확인 간격. 시작 1분 뒤 한 번, 그다음 6시간마다. 무엇도 지우지 않고 알림만 남긴다. */
 const RETENTION_FIRST_MS = 60_000;
@@ -69,6 +97,86 @@ async function askHidden(prompt: string): Promise<string> {
     };
     stdin.on("data", onData);
   });
+}
+
+/** 한 줄을 묻는다. 터미널이 아니면 null(묻지 않음). */
+function lineAsker(): ((q: string) => Promise<string>) | null {
+  if (!process.stdin.isTTY) return null;
+  return async (q: string) => {
+    const rl = createInterface({ input: process.stdin, output: process.stdout });
+    try {
+      return await rl.question(q);
+    } finally {
+      rl.close();
+    }
+  };
+}
+
+/**
+ * 설정 파일 위치: POS_ENV_FILE → (Windows, pos setup을 한 PC) %ProgramData%\FoodBankPOS\pos.env → 지금 폴더의 .env.
+ * 설치한 PC에서는 어느 폴더에서 실행하든 설치 설정을 쓴다(엉뚱한 .env를 집어 오지 않게).
+ */
+function envFilePath(): string {
+  if (process.env.POS_ENV_FILE) return process.env.POS_ENV_FILE;
+  if (process.platform === "win32" && fs.existsSync(dataLayout().dir)) return dataLayout().envFile;
+  return path.resolve(".env");
+}
+
+/** 설정 파일을 읽는다. 관리자 권한이 없어 못 읽으면 알려 주고 false. */
+function loadEnv(file: string): boolean {
+  try {
+    if (fs.existsSync(file)) process.loadEnvFile(file);
+    return true;
+  } catch (e) {
+    const code = (e as NodeJS.ErrnoException).code;
+    if (code !== "EACCES" && code !== "EPERM") throw e;
+    console.error(`설정 파일을 읽을 권한이 없어요: ${file}`);
+    console.error("관리자 권한 PowerShell에서 다시 실행하세요.");
+    return false;
+  }
+}
+
+const log = (m: string) => console.log(m);
+const errLog = (m: string) => console.error(m);
+
+function serviceDeps(): ServiceDeps {
+  return {
+    run: spawnRunner,
+    log,
+    err: errLog,
+    platform: process.platform,
+    env: process.env,
+    nodePath: process.execPath,
+    cliPath: fileURLToPath(import.meta.url),
+    waitForHealth: (port, ms) => waitForHealth(port, ms),
+    lastBackup: async () => {
+      const file = dataLayout().envFile;
+      if (!fs.existsSync(file)) return null;
+      process.loadEnvFile(file);
+      const pool = createPool(loadConfig().databaseUrl);
+      try {
+        const { rows } = await pool.query<{ started_at: Date; ok: boolean | null; reason: string | null }>(
+          "SELECT started_at, ok, reason FROM backup_runs WHERE kind = 'nightly' ORDER BY started_at DESC LIMIT 1",
+        );
+        const r = rows[0];
+        if (!r) return "마지막 자동 백업: 아직 없음";
+        const at = r.started_at.toLocaleString("ko-KR", { timeZone: "Asia/Seoul" });
+        return `마지막 자동 백업: ${at} ${r.ok ? "성공" : r.ok === false ? `실패(${r.reason})` : "끝나지 않음"}`;
+      } finally {
+        await pool.end();
+      }
+    },
+  };
+}
+
+/** pg_restore에 넘길 접속 인자(암호 없이). */
+function restoreArgs(databaseUrl: string): string {
+  const cs = parseConnectionString(databaseUrl);
+  return [`-h ${cs.host ?? "127.0.0.1"}`, `-p ${cs.port ?? "5432"}`, cs.user ? `-U ${cs.user}` : "", `-d ${cs.database ?? ""}`].filter(Boolean).join(" ");
+}
+
+function backupTarget(config: Config) {
+  return config.backup ? { dir: config.backup.dir, password: config.backup.password } : null;
 }
 
 async function decryptBackup(rest: string[]): Promise<number> {
@@ -112,24 +220,88 @@ async function decryptBackup(rest: string[]): Promise<number> {
     if (dir) fs.rmSync(dir, { recursive: true, force: true });
   }
   console.log(`풀었어요: ${out}`);
-  console.log("되살리기 전에 앱 서비스를 멈추고, 지금 DB도 따로 백업해 두세요. 예:");
-  console.log(`  pg_restore --clean --if-exists --no-owner -d <DB 이름> "${out}"`);
+  console.log("되살리는 순서는 docs/install.md의 '백업 되살리기'를 보세요. 핵심은:");
+  console.log(`  pg_restore --single-transaction --exit-on-error --no-owner -d <DB 이름> "${out}"`);
+  console.log("풀어 낸 파일에는 고객 정보가 암호 없이 들어 있어요. 다 쓰면 지우세요.");
   return 0;
 }
 
 async function main(argv: string[]): Promise<number> {
   const [cmd = "help", ...rest] = argv;
+  const major = Number(process.versions.node.split(".")[0]);
+  if (!(major >= 22) || typeof process.loadEnvFile !== "function") {
+    console.error(`Node.js ${process.versions.node}은(는) 너무 오래됐어요. 22 이상이 필요해요(scoop install nodejs-lts).`);
+    return 1;
+  }
   if (cmd === "help" || cmd === "--help" || cmd === "-h") {
     console.log(HELP);
     return 0;
+  }
+  if (cmd === "version" || cmd === "--version" || cmd === "-v") {
+    console.log(appVersion());
+    return 0;
+  }
+
+  // 처음 설치: 설정 파일을 이 명령이 만든다.
+  if (cmd === "setup") {
+    const { values } = parseArgs({
+      args: rest,
+      options: {
+        manager: { type: "string" },
+        name: { type: "string" },
+        "backup-dir": { type: "string" },
+        "pg-port": { type: "string" },
+        port: { type: "string" },
+      },
+    });
+    return runSetup(
+      {
+        manager: values.manager,
+        name: values.name,
+        backupDir: values["backup-dir"],
+        pgPort: values["pg-port"] ? Number(values["pg-port"]) : undefined,
+        appPort: values.port ? Number(values.port) : undefined,
+      },
+      {
+        run: spawnRunner,
+        log,
+        err: errLog,
+        platform: process.platform,
+        env: process.env,
+        ask: lineAsker(),
+        portInUse: (port) => portInUse(port),
+        provision: provisionDatabase,
+        prepareApp: async (url, m) => {
+          const pool = createPool(url);
+          try {
+            const applied = await migrate(pool);
+            log(`DB 구조 적용: ${applied.join(", ")}`);
+            await createManager(pool, m.login, m.name);
+          } finally {
+            await pool.end();
+          }
+        },
+        now: () => new Date(),
+      },
+    );
+  }
+
+  // 서비스 등록은 설치 폴더의 설정 파일을 직접 본다.
+  if (cmd === "service") {
+    const sub = rest[0];
+    if (sub === "install") return serviceInstall(serviceDeps());
+    if (sub === "status") return serviceStatus(serviceDeps());
+    if (sub === "uninstall") return serviceUninstall(serviceDeps());
+    console.error("사용법: pos service install|status|uninstall");
+    return 2;
   }
 
   // 백업 풀기는 DB도 설정 파일도 없이 한다(서버 PC가 망가져 새로 설치한 뒤에도 쓰도록, 암호가 설정 파일에서 오지 않도록).
   if (cmd === "decrypt-backup") return decryptBackup(rest);
 
   // 설정 파일: POS_ENV_FILE, 없으면 현재 폴더의 .env. 이미 정해진 환경 변수가 우선한다.
-  const envFile = process.env.POS_ENV_FILE ?? path.resolve(".env");
-  if (fs.existsSync(envFile)) process.loadEnvFile(envFile);
+  const envFile = envFilePath();
+  if (!loadEnv(envFile)) return 1;
 
   // whois는 DB 없이 Tailscale만 확인한다(처음 설치할 때 .env 없이도 쓰도록).
   if (cmd === "whois") {
@@ -145,6 +317,8 @@ async function main(argv: string[]): Promise<number> {
   }
 
   const config = loadConfig();
+  // 백업 암호는 설정에만 두고, 이 프로세스가 띄우는 pg_dump·tailscale 등에는 물려주지 않는다.
+  delete process.env.BACKUP_PASSWORD;
 
   const pool = createPool(config.databaseUrl);
   try {
@@ -152,6 +326,49 @@ async function main(argv: string[]): Promise<number> {
       const applied = await migrate(pool);
       console.log(applied.length ? `적용: ${applied.join(", ")}` : "적용할 변경이 없어요.");
       return 0;
+    }
+
+    if (cmd === "backup") {
+      const target = backupTarget(config);
+      if (!target) {
+        console.error("설정에 백업 폴더(BACKUP_DIR)와 암호(BACKUP_PASSWORD)가 없어요.");
+        return 1;
+      }
+      if ((await pendingMigrations(pool)).length) {
+        console.error("먼저 pos migrate를 실행하세요.");
+        return 1;
+      }
+      const r = await runBackup(pool, pgDumpSource(config.databaseUrl, config.pgDumpBin), target, "manual", new Date());
+      if (!r.ok) {
+        console.error(`백업 실패: ${r.message}`);
+        return 1;
+      }
+      console.log(`백업했어요: ${r.file} (${r.size} bytes)`);
+      return 0;
+    }
+
+    if (cmd === "update") {
+      const { values } = parseArgs({ args: rest, options: { check: { type: "boolean" }, yes: { type: "boolean" } } });
+      const target = backupTarget(config);
+      const dump = pgDumpSource(config.databaseUrl, config.pgDumpBin);
+      return runUpdate(
+        { check: values.check, yes: values.yes },
+        {
+          run: spawnRunner,
+          log,
+          err: errLog,
+          platform: process.platform,
+          currentVersion: appVersion(),
+          latestVersion: () => fetchLatestVersion(fetch, process.env.POS_RELEASES_URL?.trim() || DEFAULT_RELEASES_URL),
+          ask: lineAsker(),
+          backup: target ? () => runBackup(pool, dump, target, "update", new Date()) : null,
+          port: config.port,
+          nodePath: stablePath(process.execPath),
+          envFile: path.resolve(envFile),
+          restoreArgs: restoreArgs(config.databaseUrl),
+          waitForHealth: (port) => waitForHealth(port, 90_000),
+        },
+      );
     }
 
     if (cmd === "create-manager") {
@@ -165,21 +382,7 @@ async function main(argv: string[]): Promise<number> {
         console.error("먼저 pos migrate를 실행하세요.");
         return 1;
       }
-      const id = await withTx(pool, async (c) => {
-        const { rows } = await c.query<{ id: number }>(
-          `INSERT INTO users(tailscale_login, display_name, role, status, approved_at)
-           VALUES ($1, $2, 'manager', 'active', now())
-           ON CONFLICT (tailscale_login) DO UPDATE
-             SET role = 'manager', status = 'active',
-                 display_name = COALESCE(NULLIF($2, ''), users.display_name),
-                 approved_at = COALESCE(users.approved_at, now())
-           RETURNING id`,
-          [login, values.name?.trim() ?? ""],
-        );
-        const userId = rows[0]!.id;
-        await audit(c, "manager_created_cli", null, { user_id: userId });
-        return userId;
-      });
+      const id = await createManager(pool, login, values.name ?? "");
       console.log(`관리직 계정 준비됨(id ${id}). 이 계정으로 접속하면 기기가 자동 등록돼요.`);
       return 0;
     }
@@ -212,11 +415,18 @@ async function main(argv: string[]): Promise<number> {
       const check = () => runRetentionChecks(pool, new Date()).catch((e: Error) => console.error("정리 알림 확인 실패:", e.message));
       const first = setTimeout(check, RETENTION_FIRST_MS);
       const every = setInterval(check, RETENTION_EVERY_MS);
+      // 매일 밤 자동 백업(설계 5장). 실패하면 관리직 알림.
+      const target = backupTarget(config);
+      const schedule = target
+        ? startBackupSchedule({ pool, dump: pgDumpSource(config.databaseUrl, config.pgDumpBin), target, at: config.backup!.at })
+        : null;
+      if (!schedule) console.log("매일 밤 자동 백업이 꺼져 있어요(BACKUP_DIR이 없음).");
       await new Promise<void>((resolve) => {
         const stop = () => {
           clearTimeout(first);
           clearInterval(every);
-          server.close(() => resolve());
+          // 도는 백업을 그만두게 하고(쓰다 만 파일은 지움) 끝난 뒤에 연결을 닫는다.
+          void (schedule?.stop() ?? Promise.resolve()).finally(() => server.close(() => resolve()));
         };
         process.once("SIGINT", stop);
         process.once("SIGTERM", stop);

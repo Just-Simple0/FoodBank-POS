@@ -1,0 +1,243 @@
+import fs from "node:fs";
+import path from "node:path";
+import {
+  dataLayout,
+  exe,
+  isElevated,
+  pgBinDir,
+  readEnvFile,
+  scoopNode,
+  scoopRoots,
+  scoopPrefix,
+  serviceState,
+  stablePath,
+  startService,
+  stopService,
+  type Layout,
+  type Runner,
+} from "./system.js";
+
+/**
+ * `pos service install|status|uninstall`(설계 6장). 관리자 권한 PowerShell에서 한 번.
+ * - PostgreSQL: `pg_ctl register`로 FoodBankPOS-PostgreSQL 서비스(자동 시작, 실패하면 다시 시작).
+ * - 앱: WinSW(Scoop의 winsw)를 FoodBankPOS.exe로 복사하고 설정 XML을 옆에 둔 FoodBankPOS 서비스.
+ *   Node와 앱 경로는 Scoop의 current 경로로 적어 `scoop update` 뒤에도 그대로 돈다.
+ * 지우기(uninstall)는 서비스 등록만 지운다. 데이터·설정·백업은 그대로 둔다.
+ */
+
+export const PG_SERVICE = "FoodBankPOS-PostgreSQL";
+export const APP_SERVICE = "FoodBankPOS";
+
+export interface ServiceDeps {
+  run: Runner;
+  log: (msg: string) => void;
+  err: (msg: string) => void;
+  platform: NodeJS.Platform;
+  env: NodeJS.ProcessEnv;
+  /** 지금 도는 node.exe(process.execPath). Scoop의 nodejs-lts를 못 찾을 때만 쓴다. */
+  nodePath: string;
+  /** 빌드된 cli.js 경로. */
+  cliPath: string;
+  waitForHealth: (port: number, timeoutMs?: number) => Promise<boolean>;
+  /** status에서 마지막 자동 백업 한 줄(DB를 못 읽으면 null). */
+  lastBackup?: () => Promise<string | null>;
+}
+
+const xmlEscape = (s: string) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;").replace(/'/g, "&apos;");
+
+/**
+ * WinSW 2.x 설정. 멈출 때는 Ctrl+C를 먼저 보내(앱이 도는 백업을 그만두고 연결을 정리하고 끝남) stoptimeout 뒤에 끊는다.
+ * stopparentprocessfirst: 앱(node)을 먼저 멈춰, 백업 중인 pg_dump가 먼저 끊겨 실패로 남지 않게.
+ */
+export function winswXml(o: { node: string; cli: string; envFile: string; workDir: string; logDir: string }): string {
+  const e = xmlEscape;
+  return `<?xml version="1.0" encoding="UTF-8"?>
+<service>
+  <id>${APP_SERVICE}</id>
+  <name>FoodBank POS</name>
+  <description>FoodBank POS 서버(127.0.0.1). 설정: ${e(o.envFile)}</description>
+  <executable>${e(o.node)}</executable>
+  <arguments>"${e(o.cli)}" start</arguments>
+  <env name="POS_ENV_FILE" value="${e(o.envFile)}"/>
+  <workingdirectory>${e(o.workDir)}</workingdirectory>
+  <startmode>Automatic</startmode>
+  <depend>${PG_SERVICE}</depend>
+  <onfailure action="restart" delay="10 sec"/>
+  <onfailure action="restart" delay="60 sec"/>
+  <resetfailure>1 hour</resetfailure>
+  <stoptimeout>30 sec</stoptimeout>
+  <stopparentprocessfirst>true</stopparentprocessfirst>
+  <logpath>${e(o.logDir)}</logpath>
+  <log mode="roll-by-size">
+    <sizeThreshold>10240</sizeThreshold>
+    <keepFiles>8</keepFiles>
+  </log>
+</service>
+`;
+}
+
+/** Scoop winsw 폴더의 실행 파일(WinSW.exe, 없으면 winsw로 시작하는 .exe 하나). */
+function findWinsw(dir: string): string | null {
+  let names: string[];
+  try {
+    names = fs.readdirSync(dir);
+  } catch {
+    return null;
+  }
+  const exact = names.find((n) => n.toLowerCase() === "winsw.exe");
+  const any = names.filter((n) => /^winsw.*\.exe$/i.test(n)).sort();
+  const pick = exact ?? any[0];
+  return pick ? path.join(dir, pick) : null;
+}
+
+async function preflight(d: ServiceDeps): Promise<Layout | null> {
+  if (d.platform !== "win32") {
+    d.err("pos service는 Windows 서버 PC에서 써요.");
+    return null;
+  }
+  if (!(await isElevated(d.run))) {
+    d.err("관리자 권한 PowerShell에서 실행하세요.");
+    return null;
+  }
+  return dataLayout(d.env);
+}
+
+function appPort(L: Layout): number {
+  const port = Number(readEnvFile(L.envFile).PORT ?? "3000");
+  return Number.isInteger(port) && port > 0 && port < 65536 ? port : 3000;
+}
+
+export async function serviceInstall(d: ServiceDeps): Promise<number> {
+  const L = await preflight(d);
+  if (!L) return 1;
+  const { run, log, err } = d;
+  if (!fs.existsSync(L.envFile) || !fs.existsSync(path.join(L.pgdata, "PG_VERSION"))) {
+    err("먼저 pos setup을 하세요(설정 파일과 데이터 폴더가 없어요).");
+    return 1;
+  }
+  if (!d.cliPath.endsWith(".js")) {
+    err("빌드된 pos에서만 서비스로 등록할 수 있어요(Scoop으로 깐 pos를 쓰세요).");
+    return 1;
+  }
+  const bin = await pgBinDir(run);
+  if (!bin) {
+    err("PostgreSQL을 찾지 못했어요(pg_config).");
+    return 1;
+  }
+  const pgCtl = path.join(bin, exe(d.platform, "pg_ctl"));
+
+  // PostgreSQL 서비스
+  if ((await serviceState(run, PG_SERVICE)) === "Missing") {
+    const reg = await run(pgCtl, ["register", "-N", PG_SERVICE, "-D", L.pgdata, "-S", "auto", "-w"], { inherit: true });
+    if (reg.code !== 0) {
+      err("PostgreSQL 서비스를 등록하지 못했어요(pg_ctl register).");
+      return 1;
+    }
+    // 비정상으로 끝나면 1분 뒤 다시 시작(하루가 지나면 횟수를 다시 셈). 못 걸어도 등록은 그대로 쓴다.
+    const fail = await run("sc.exe", ["failure", PG_SERVICE, "reset=", "86400", "actions=", "restart/60000/restart/60000/restart/60000"]);
+    if (fail.code !== 0) log(`${PG_SERVICE}의 다시 시작 설정을 걸지 못했어요(sc failure). 서비스 관리자의 복구 탭에서 정할 수 있어요.`);
+    log(`등록: ${PG_SERVICE}`);
+  } else {
+    log(`이미 등록됨: ${PG_SERVICE}`);
+  }
+  if (!(await startService(run, PG_SERVICE))) {
+    err(`${PG_SERVICE}를 시작하지 못했어요. 이벤트 뷰어 → Windows 로그 → 응용 프로그램에서 PostgreSQL 오류를 확인하세요.`);
+    return 1;
+  }
+
+  // 앱 서비스
+  const svcExe = path.join(L.service, `${APP_SERVICE}.exe`);
+  const svcXml = path.join(L.service, `${APP_SERVICE}.xml`);
+  const missing = (await serviceState(run, APP_SERVICE)) === "Missing";
+  fs.mkdirSync(L.service, { recursive: true });
+  if (missing || !fs.existsSync(svcExe)) {
+    const winsw = await scoopPrefix(run, "winsw");
+    const src = winsw ? findWinsw(winsw) : null;
+    if (!src) {
+      err("WinSW를 찾지 못했어요. scoop install winsw를 하세요(pos를 Scoop으로 깔면 함께 깔려요).");
+      return 1;
+    }
+    fs.copyFileSync(src, svcExe);
+  }
+  // PATH 순서상 다른 Node(전체 설치)가 먼저 잡혀도, 서비스는 Scoop이 함께 깐 nodejs-lts로 돌린다.
+  const roots = scoopRoots(d.env);
+  const node = (await scoopNode(run)) ?? stablePath(d.nodePath, roots);
+  if (node !== stablePath(d.nodePath, roots)) log(`서비스는 Scoop의 Node로 돌려요: ${node}`);
+  fs.writeFileSync(svcXml, winswXml({ node, cli: stablePath(d.cliPath, roots), envFile: L.envFile, workDir: L.dir, logDir: L.logs }));
+  if (missing) {
+    const inst = await run(svcExe, ["install"], { inherit: true });
+    if (inst.code !== 0) {
+      err("앱 서비스를 등록하지 못했어요.");
+      return 1;
+    }
+    log(`등록: ${APP_SERVICE}`);
+  } else {
+    log(`이미 등록됨: ${APP_SERVICE} (설정을 새로 썼어요. 반영하려면 Restart-Service ${APP_SERVICE})`);
+  }
+  if (!(await startService(run, APP_SERVICE))) {
+    err(`${APP_SERVICE}를 시작하지 못했어요. ${L.logs} 폴더의 로그를 확인하세요.`);
+    return 1;
+  }
+  const port = appPort(L);
+  if (!(await d.waitForHealth(port))) {
+    err(`앱이 응답하지 않아요(127.0.0.1:${port}). ${L.logs} 폴더의 로그를 확인하세요.`);
+    return 1;
+  }
+  log(`앱이 127.0.0.1:${port}에서 돌고 있어요.`);
+  log(`다음: tailscale serve --bg ${port}`);
+  return 0;
+}
+
+export async function serviceStatus(d: ServiceDeps): Promise<number> {
+  const L = await preflight(d);
+  if (!L) return 1;
+  const pgState = await serviceState(d.run, PG_SERVICE);
+  const appState = await serviceState(d.run, APP_SERVICE);
+  d.log(`${PG_SERVICE}: ${pgState}`);
+  d.log(`${APP_SERVICE}: ${appState}`);
+  let healthy = false;
+  if (appState === "Running" && fs.existsSync(L.envFile)) {
+    healthy = await d.waitForHealth(appPort(L), 5000);
+    d.log(`앱 응답: ${healthy ? "정상" : "없음"}`);
+  }
+  if (d.lastBackup) {
+    const line = await d.lastBackup().catch(() => null);
+    if (line) d.log(line);
+  }
+  return pgState === "Running" && appState === "Running" && healthy ? 0 : 1;
+}
+
+export async function serviceUninstall(d: ServiceDeps): Promise<number> {
+  const L = await preflight(d);
+  if (!L) return 1;
+  const { run, log, err } = d;
+  let ok = true;
+  if ((await serviceState(run, APP_SERVICE)) !== "Missing") {
+    if (!(await stopService(run, APP_SERVICE))) {
+      err(`${APP_SERVICE}를 멈추지 못했어요.`);
+      return 1;
+    }
+    const svcExe = path.join(L.service, `${APP_SERVICE}.exe`);
+    const r = fs.existsSync(svcExe) ? await run(svcExe, ["uninstall"], { inherit: true }) : await run("sc.exe", ["delete", APP_SERVICE]);
+    if (r.code === 0) log(`지움: ${APP_SERVICE}`);
+    else {
+      err(`${APP_SERVICE} 등록을 지우지 못했어요.`);
+      ok = false;
+    }
+  }
+  if ((await serviceState(run, PG_SERVICE)) !== "Missing") {
+    if (!(await stopService(run, PG_SERVICE))) {
+      err(`${PG_SERVICE}를 멈추지 못했어요.`);
+      return 1;
+    }
+    const bin = await pgBinDir(run);
+    const r = bin ? await run(path.join(bin, exe(d.platform, "pg_ctl")), ["unregister", "-N", PG_SERVICE], { inherit: true }) : await run("sc.exe", ["delete", PG_SERVICE]);
+    if (r.code === 0) log(`지움: ${PG_SERVICE}`);
+    else {
+      err(`${PG_SERVICE} 등록을 지우지 못했어요.`);
+      ok = false;
+    }
+  }
+  log(`데이터·설정·백업은 그대로 두었어요: ${L.dir}`);
+  return ok ? 0 : 1;
+}
