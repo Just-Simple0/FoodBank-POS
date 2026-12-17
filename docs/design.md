@@ -343,12 +343,12 @@ Serve가 접속 IP를 앱에 넘겨주는지는 공식 문서에 없다. 서버 
 ### 2트랙: `.exe` 설치 파일 (11단계)
 - 직원들이 익숙한 "다운로드 → 실행". 태그 릴리스 때 GitHub Actions(Windows)가 Inno Setup으로 `FoodBankPOS-Setup-<버전>.exe`와 `.sha256`을 만들어 zip과 함께 초안 릴리스에 붙인다(`tools/release/installer.mjs`, `packaging/windows/pos.iss`).
 - 설치 폴더 `%ProgramFiles%\FoodBankPOS`(바꿀 수 없음, 관리자만 고침): `app\`(zip과 같은 내용), `node\`(Node), `pgsql\`(PostgreSQL 16 실행 파일, pgAdmin·StackBuilder·문서·헤더·디버그 기호는 뺌), `winsw\WinSW.exe`, `install-layout.json`(`{"kind":"exe"}`), `THIRD-PARTY.txt`. `app`을 시스템 PATH에 올려 `pos`를 그대로 쓴다. 설정·데이터는 1트랙과 같은 `%ProgramData%\FoodBankPOS`.
-- 함께 넣는 프로그램의 버전·주소·sha256은 `packaging/windows/deps.json`에 고정한다. 받은 파일이 sha256과 다르면 멈추고, 비어 있으면 값을 찍어 주며 태그 릴리스(`--require-pinned`)는 멈춘다. PostgreSQL은 16만 넣는다(데이터 폴더가 주 버전에 묶인다).
+- 함께 넣는 프로그램의 버전·주소·sha256은 `packaging/windows/deps.json`에 고정한다. 받은 파일이 sha256과 다르면 멈추고, 비어 있으면 값을 찍어 주며 태그 릴리스(`--require-pinned`)는 멈춘다. PostgreSQL은 16만 넣는다(데이터 폴더가 주 버전에 묶인다). PostgreSQL 실행 파일 묶음에는 Visual C++ 런타임이 없어, Microsoft의 `vc_redist.x64.exe`를 설치 파일에 넣어 둔다. 같은 주소의 파일이 새 버전으로 바뀌므로 sha256 대신 빌드할 때마다 받아 Microsoft 서명(Authenticode, 상태 Valid, 조직 `Microsoft Corporation`)을 확인한다. 설치 중(조용히 실행·업데이트 포함) Microsoft가 안내하는 레지스트리 값으로 런타임이 없는 PC에만 조용히 깔고(0·1638·3010·1641은 성공), 실패하면 알린다.
 - `pos`는 지금 도는 `cli.js`가 `<설치 폴더>\app\server\dist\cli.js`이고 `<설치 폴더>\install-layout.json`이 `exe`면 .exe 설치로 보고 그 폴더의 PostgreSQL·Node·WinSW를 쓴다. 아니면 1트랙(Scoop 전체 설치). `setup`·`service`·`update`의 순서는 같고 프로그램 위치와 4번만 다르다. Scoop을 붙잡는 일(`scoop hold`)은 .exe 설치에서 하지 않는다.
-- 마법사: 처음 설치(`pos.env` 없음)면 첫 관리직의 Tailscale 계정·이름, 백업 폴더를 받고, 파일을 깐 뒤 보이는 창에서 `pos setup --service --pause`를 돌린다(백업 암호는 그 창에만 보이고 파일로 남지 않는다. Enter를 눌러야 닫힘). 계정은 `이름@도메인` 모양만, 이름·경로에 큰따옴표는 받지 않는다. 조용히 실행하면 파일만 깔고 설정은 하지 않는다.
+- 마법사: 처음 설치(`pos.env` 없음)면 첫 관리직의 Tailscale 계정·이름, 백업 폴더를 받고, 파일을 깐 뒤 보이는 창에서 `pos setup --service --pause`를 돌린다(백업 암호는 그 창에만 보이고 파일로 남지 않는다. Enter를 눌러야 닫힘). 계정은 `이름@도메인` 모양만, 이름·경로에 큰따옴표는 받지 않는다. 조용히 실행하면 파일만 깔고 설정은 하지 않으며, 마법사 입력 확인도 건너뛴다(조용히 실행해도 Inno가 페이지마다 확인 함수를 불러, 빈 입력에 창을 띄우면 아무도 닫지 못해 멈춘다). 조용히 실행될 수 있는 길의 알림 창은 모두 `/SUPPRESSMSGBOXES`가 닫는 종류로 띄운다.
 - 이미 설치돼 있으면(`pos.env`와 설치 폴더) `/UPDATER=1` 없이는 거절한다(업데이트는 화면이나 `pos update`로). Scoop으로 설치한 PC도 거절한다. 지운 뒤 다시 깔면(데이터만 남음) 파일을 깔고 서비스만 다시 등록한다(DB 구조가 이전 버전이면 `pos migrate` 뒤 한 번 더).
 - 지우기: 서비스 등록을 지우고(`pos service uninstall`) 프로그램 파일과 받아 둔 설치 파일, PATH만 지운다. `%ProgramData%\FoodBankPOS`(데이터·설정·백업)는 남긴다.
-- CI(Windows)가 PR마다 설치 파일을 만들어 조용히 깔고, 가짜 관리직으로 `pos setup --service` → `/api/health`·`pos service status` → 다시 실행하면 거절되는지 → 조용히 지운 뒤 서비스·PATH가 없어지고 데이터는 남았는지까지 본다.
+- CI(Windows)가 PR마다 설치 파일을 만들어 조용히 깔고, 가짜 관리직으로 `pos setup --service` → `/api/health`·`pos service status` → 다시 실행하면 거절되는지 → 조용히 지운 뒤 서비스·PATH가 없어지고 데이터는 남았는지까지 본다. 설치 단계마다 시간 제한을 두어, 창을 띄우고 기다리면 멈춘 채로 두지 않고 실패로 끝낸다.
 - 코드 서명이 없어 Windows SmartScreen 경고가 뜬다(“추가 정보 → 실행”). 서명 인증서는 비용이 들어 따로 결정.
 
 ### 관리직 화면 업데이트 안내 (11단계)

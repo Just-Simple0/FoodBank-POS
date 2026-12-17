@@ -10,7 +10,7 @@
   "postgresql": {
     "version": "16.16",
     "url": "https://get.enterprisedb.com/postgresql/postgresql-16.16-1-windows-x64-binaries.zip",
-    "sha256": "",
+    "sha256": "5c0d06f3d26a929ecb36dd931409f1e51a4181355794a259b90aae8bffc57a9f",
     "license": "PostgreSQL License",
     "home": "https://www.postgresql.org/"
   },
@@ -20,5 +20,13 @@
     "sha256": "05b82d46ad331cc16bdc00de5c6332c1ef818df8ceefcd49c726553209b3a0da",
     "license": "MIT",
     "home": "https://github.com/winsw/winsw"
+  },
+  "vcredist": {
+    "$comment": "PostgreSQL 실행 파일에 필요한 Visual C++ 런타임. Microsoft가 같은 주소의 파일을 새 버전으로 바꾸므로 sha256 대신 Microsoft 서명(Authenticode)을 확인한다.",
+    "version": "14",
+    "url": "https://aka.ms/vs/17/release/vc_redist.x64.exe",
+    "signer": "Microsoft Corporation",
+    "license": "Microsoft Visual C++ Redistributable 사용 조건",
+    "home": "https://learn.microsoft.com/cpp/windows/latest-supported-vc-redist"
   }
 }

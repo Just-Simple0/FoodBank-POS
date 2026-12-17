@@ -12,10 +12,11 @@
 //   node\node.exe        Node(deps.json의 버전)
 //   pgsql\               PostgreSQL 실행 파일(pgAdmin·StackBuilder·문서·헤더·디버그 기호는 뺌)
 //   winsw\WinSW.exe      서비스 등록 도구
+//   (임시) vc_redist.x64.exe  Visual C++ 런타임. 설치 중에 런타임이 없는 PC에만 조용히 깔고 지운다(PostgreSQL이 쓴다).
 //   install-layout.json  .exe 설치 표시({"kind":"exe"}). pos가 이것으로 프로그램 위치를 정한다.
 //   THIRD-PARTY.txt      함께 넣은 프로그램과 라이선스
 //
-// 받은 파일은 deps.json의 sha256과 맞춰 본다. 압축은 Windows에 들어 있는 tar.exe로 푼다(외부 패키지 없음).
+// 받은 파일은 deps.json의 sha256과 맞춰 본다(Visual C++ 런타임은 Microsoft 서명을 확인한다). 압축은 Windows에 들어 있는 tar.exe로 푼다(외부 패키지 없음).
 
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
@@ -49,6 +50,16 @@ export function parseDeps(text) {
   if (d.postgresql && !String(d.postgresql.version).startsWith("16.")) problems.push("postgresql은 16.x만 넣어요(데이터 폴더가 주 버전에 묶여요)");
   if (d.postgresql && !String(d.postgresql.url).endsWith("-binaries.zip")) problems.push("postgresql.url은 binaries zip이어야 해요");
   if (d.winsw && !String(d.winsw.url).endsWith(".exe")) problems.push("winsw.url은 .exe여야 해요");
+  // Visual C++ 런타임: 같은 주소가 새 버전으로 바뀌므로 sha256 대신 서명한 곳(signer)을 확인한다.
+  const vc = d.vcredist;
+  if (!vc || typeof vc !== "object") problems.push("vcredist가 없어요");
+  else {
+    if (typeof vc.version !== "string" || !/^\d+$/.test(vc.version)) problems.push("vcredist.version은 주 버전(예: 14)이어야 해요");
+    if (typeof vc.url !== "string" || !vc.url.startsWith("https://")) problems.push("vcredist.url은 https 주소여야 해요");
+    else if (!vc.url.endsWith("/vc_redist.x64.exe")) problems.push("vcredist.url은 vc_redist.x64.exe여야 해요");
+    if (typeof vc.signer !== "string" || !/^[A-Za-z0-9 .]+$/.test(vc.signer)) problems.push("vcredist.signer가 없어요");
+    if (typeof vc.license !== "string" || !vc.license) problems.push("vcredist.license가 없어요");
+  }
   if (problems.length) throw new Error(`deps.json: ${problems.join(", ")}`);
   return d;
 }
@@ -57,6 +68,22 @@ export function parseDeps(text) {
 export function checkSha256(actual, expected) {
   if (!expected) return "unpinned";
   return actual.toLowerCase() === expected.toLowerCase() ? "ok" : "mismatch";
+}
+
+/**
+ * Get-AuthenticodeSignature 결과("상태|서명 인증서 주체")가 믿을 만한지.
+ * 상태가 Valid이고 주체의 O(조직)가 signer와 정확히 같아야 한다.
+ */
+export function checkSigner(output, signer) {
+  const [status, ...rest] = String(output).trim().split("|");
+  if (status !== "Valid") return `서명이 유효하지 않아요(${status || "없음"})`;
+  const subject = rest.join("|");
+  const org = subject
+    .split(/,\s*/)
+    .map((p) => p.split("="))
+    .find(([k]) => k.trim().toUpperCase() === "O");
+  if (!org || org.slice(1).join("=").trim().replace(/^"|"$/g, "") !== signer) return `서명한 곳이 ${signer}가 아니에요(${subject || "없음"})`;
+  return "ok";
 }
 
 export function sha256File(file) {
@@ -112,6 +139,14 @@ export function thirdPartyText(deps, version) {
     const x = deps[key];
     lines.push(`- ${names[key]} ${x.version} (${x.license})`, `  ${x.home ?? ""}`.trimEnd(), `  받은 곳: ${x.url}`, "");
   }
+  const vc = deps.vcredist;
+  lines.push(
+    `- Microsoft Visual C++ ${vc.version} 재배포 가능 패키지 (${vc.license})`,
+    `  ${vc.home ?? ""}`.trimEnd(),
+    `  받은 곳: ${vc.url} (${vc.signer} 서명을 확인함)`,
+    "  설치 파일에 그대로 넣어 두고, 런타임이 없는 PC에만 설치 중에 실행합니다.",
+    "",
+  );
   lines.push("Node.js의 라이선스 전문은 node\\LICENSE에 있습니다.", "");
   return lines.join("\r\n");
 }
@@ -159,6 +194,26 @@ async function fetchDep(key, dep, cache, requirePinned) {
     console.warn(`::warning::${key}의 sha256이 deps.json에 없어요. 받은 파일: ${hash}`);
     if (requirePinned) fail(`${key}의 sha256을 deps.json에 적은 뒤 다시 하세요.`);
   }
+  return file;
+}
+
+/** Visual C++ 런타임 설치 파일: 매번 새로 받고 Microsoft 서명을 확인한다(같은 주소가 새 버전으로 바뀐다). */
+async function fetchSigned(key, dep, cache) {
+  const file = path.join(cache, fileNameOf(dep.url));
+  fs.rmSync(file, { force: true });
+  await download(dep.url, file);
+  const ps = path.win32.join(process.env.SystemRoot || "C:\\Windows", "System32", "WindowsPowerShell", "v1.0", "powershell.exe");
+  const out = execFileSync(
+    ps,
+    ["-NoProfile", "-NonInteractive", "-Command", '$s = Get-AuthenticodeSignature -LiteralPath $env:FBPOS_SIGNED_FILE; "$($s.Status)|$($s.SignerCertificate.Subject)"'],
+    { encoding: "utf8", env: { ...process.env, FBPOS_SIGNED_FILE: file } },
+  );
+  const r = checkSigner(out, dep.signer);
+  if (r !== "ok") {
+    fs.rmSync(file, { force: true });
+    fail(`${key}: ${r}`);
+  }
+  console.log(`${key}: ${dep.signer} 서명 확인, sha256 ${sha256File(file)}`);
   return file;
 }
 
@@ -243,9 +298,10 @@ async function main() {
   for (const need of ["pg_ctl.exe", "postgres.exe", "initdb.exe", "psql.exe", "pg_dump.exe", "pg_restore.exe"]) {
     if (!fs.existsSync(path.join(stage, "pgsql", "bin", need))) fail(`PostgreSQL 묶음에 bin\\${need}가 없어요.`);
   }
-  // Visual C++ 런타임이 함께 들어 있는지(없으면 런타임이 없는 PC에서 PostgreSQL이 안 켜진다).
-  const vc = fs.existsSync(path.join(stage, "pgsql", "bin", "vcruntime140.dll"));
-  console.log(`pgsql\\bin\\vcruntime140.dll: ${vc ? "있음" : "없음"}`);
+  // PostgreSQL 묶음에는 Visual C++ 런타임이 없다. 설치 파일이 런타임이 없는 PC에만 따로 깐다.
+  const vcredist = await fetchSigned("vcredist", deps.vcredist, cache);
+  fs.mkdirSync(path.join(stage, "vcredist"));
+  fs.copyFileSync(vcredist, path.join(stage, "vcredist", "vc_redist.x64.exe"));
 
   // WinSW
   const winsw = await fetchDep("winsw", deps.winsw, cache, requirePinned);

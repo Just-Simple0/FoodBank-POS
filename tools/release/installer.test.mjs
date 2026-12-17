@@ -5,7 +5,7 @@ import os from "node:os";
 import path from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
-import { checkSha256, fileNameOf, isccCandidates, keepPgPath, parseDeps, sha256File, sha256Line, thirdPartyText } from "./installer.mjs";
+import { checkSha256, checkSigner, fileNameOf, isccCandidates, keepPgPath, parseDeps, sha256File, sha256Line, thirdPartyText } from "./installer.mjs";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..");
 const depsText = fs.readFileSync(path.join(root, "packaging", "windows", "deps.json"), "utf8");
@@ -15,6 +15,9 @@ test("저장소의 deps.json이 모양 확인을 통과한다", () => {
   const d = parseDeps(depsText);
   assert.match(d.postgresql.version, /^16\./);
   assert.match(d.node.sha256, /^[0-9a-f]{64}$/);
+  // 릴리스 빌드(--require-pinned)가 멈추지 않게 받는 파일은 모두 sha256을 적어 둔다.
+  for (const key of ["node", "postgresql", "winsw"]) assert.match(d[key].sha256, /^[0-9a-f]{64}$/, key);
+  assert.equal(d.vcredist.signer, "Microsoft Corporation");
 });
 
 test("deps.json: 이상한 값은 거절한다", () => {
@@ -31,6 +34,23 @@ test("deps.json: 이상한 값은 거절한다", () => {
   bad((d) => (d.node.url = "https://example.com/node-v22.24.0-linux-x64.tar.xz"), /win-x64/);
   bad((d) => delete d.winsw, /winsw가 없어요/);
   bad((d) => (d.postgresql.license = ""), /license/);
+  bad((d) => delete d.vcredist, /vcredist가 없어요/);
+  bad((d) => (d.vcredist.url = "https://example.com/vc_redist.x86.exe"), /vc_redist\.x64\.exe/);
+  bad((d) => (d.vcredist.url = "http://aka.ms/vs/17/release/vc_redist.x64.exe"), /https/);
+  bad((d) => (d.vcredist.signer = ""), /signer/);
+  bad((d) => (d.vcredist.version = "14.40"), /주 버전/);
+});
+
+test("Visual C++ 런타임 설치 파일은 Microsoft의 유효한 서명만 받는다", () => {
+  const ms = "CN=Microsoft Corporation, O=Microsoft Corporation, L=Redmond, S=Washington, C=US";
+  assert.equal(checkSigner(`Valid|${ms}\r\n`, "Microsoft Corporation"), "ok");
+  assert.match(checkSigner(`HashMismatch|${ms}`, "Microsoft Corporation"), /유효하지 않아요\(HashMismatch\)/);
+  assert.match(checkSigner("NotSigned|", "Microsoft Corporation"), /NotSigned/);
+  assert.match(checkSigner("", "Microsoft Corporation"), /없음/);
+  // 이름만 비슷한 조직, CN에만 있는 이름은 거절한다.
+  assert.match(checkSigner("Valid|CN=Microsoft Corporation, O=Microsoft Corporation Fake, C=US", "Microsoft Corporation"), /서명한 곳/);
+  assert.match(checkSigner("Valid|CN=Microsoft Corporation, O=Example Ltd, C=US", "Microsoft Corporation"), /서명한 곳/);
+  assert.match(checkSigner("Valid|CN=Example, C=US", "Microsoft Corporation"), /서명한 곳/);
 });
 
 test("sha256 맞추기", () => {
@@ -74,5 +94,5 @@ test("Inno Setup 6·7과 PATH를 찾는다", () => {
 
 test("함께 넣은 프로그램 안내에 이름·버전·라이선스·받은 곳이 있다", () => {
   const t = thirdPartyText(parseDeps(depsText), "0.1.0");
-  for (const s of ["Node.js 22.24.0 (MIT)", "PostgreSQL 16.16 (PostgreSQL License)", "WinSW 2.12.0 (MIT)", "받은 곳: https://nodejs.org/dist/"]) assert.ok(t.includes(s), s);
+  for (const s of ["Node.js 22.24.0 (MIT)", "PostgreSQL 16.16 (PostgreSQL License)", "WinSW 2.12.0 (MIT)", "받은 곳: https://nodejs.org/dist/", "Microsoft Visual C++ 14 재배포 가능 패키지", "Microsoft Corporation 서명을 확인함"]) assert.ok(t.includes(s), s);
 });

@@ -25,7 +25,7 @@
 5. 아래 "3. 서비스 등록과 Tailscale Serve"의 `tailscale serve`부터 이어서 합니다.
 
 - 프로그램은 `C:\Program Files\FoodBankPOS`, 설정·데이터·백업·로그는 `C:\ProgramData\FoodBankPOS`에 있습니다. `pos` 명령도 PATH에 올라가 관리자 권한 PowerShell에서 그대로 쓸 수 있습니다(설치 직후 새로 연 창에서).
-- Node.js·PostgreSQL 16·WinSW가 함께 들어 있어 따로 깔 것이 없습니다. 함께 넣은 프로그램과 라이선스는 설치 폴더의 `THIRD-PARTY.txt`에 있습니다.
+- Node.js·PostgreSQL 16·WinSW가 함께 들어 있어 따로 깔 것이 없습니다. PostgreSQL에 필요한 Visual C++ 런타임은 PC에 없을 때만 설치 중에 함께 깝니다. 함께 넣은 프로그램과 라이선스는 설치 폴더의 `THIRD-PARTY.txt`에 있습니다.
 - 처음 설정이 도중에 멈추면 창에 나온 문제를 고친 뒤 관리자 권한 PowerShell에서 `pos setup --service`로 다시 합니다.
 - 조용히 실행(`/VERYSILENT`)하면 파일만 깔고 처음 설정은 하지 않습니다.
 - 이미 설치된 PC에서 설치 파일을 다시 실행하면 거절합니다. 업데이트는 아래 "업데이트"를 보세요.
@@ -157,4 +157,4 @@ Remove-Item "$env:USERPROFILE\Documents\foodbank-restore.dump"
 
 묶음은 로컬에서도 만들 수 있습니다: `npm run build` → `node tools/release/package.mjs --check`.
 
-설치 파일은 Windows에서 [Inno Setup 6](https://jrsoftware.org/isinfo.php)을 깐 뒤 `npm run build` → `node tools/release/installer.mjs`. 함께 넣는 Node·PostgreSQL·WinSW의 버전과 sha256은 `packaging/windows/deps.json`에 있습니다. 바꿀 때는 sha256도 함께 고치세요(비우면 빌드가 받은 파일의 값을 알려 주지만 태그 릴리스는 멈춥니다).
+설치 파일은 Windows에서 [Inno Setup 6](https://jrsoftware.org/isinfo.php)을 깐 뒤 `npm run build` → `node tools/release/installer.mjs`. 함께 넣는 Node·PostgreSQL·WinSW의 버전과 sha256은 `packaging/windows/deps.json`에 있습니다. 바꿀 때는 sha256도 함께 고치세요(비우면 빌드가 받은 파일의 값을 알려 주지만 태그 릴리스는 멈춥니다). Visual C++ 런타임 설치 파일은 Microsoft가 같은 주소에서 새 버전으로 바꾸므로 빌드할 때마다 새로 받고 Microsoft 서명을 확인합니다.

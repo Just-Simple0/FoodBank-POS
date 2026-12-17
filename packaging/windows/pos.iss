@@ -5,7 +5,8 @@
 ; 업데이트:  pos update가 /VERYSILENT /SUPPRESSMSGBOXES /NORESTART /UPDATER=1로 조용히 실행한다. 파일만 바꾼다.
 ; 다시 설치: 지운 뒤(데이터는 남음) 다시 깔면 파일을 깔고 서비스만 다시 등록한다.
 ; 지우기:    서비스 등록을 지우고 프로그램 파일만 지운다. 데이터·설정·백업(%ProgramData%\FoodBankPOS)은 남긴다.
-; 조용히 실행(/VERYSILENT)하면 파일만 깐다(처음 설정은 관리자 권한 PowerShell에서 pos setup).
+; 조용히 실행(/VERYSILENT)하면 파일만 깐다(처음 설정은 관리자 권한 PowerShell에서 pos setup). 마법사 입력 확인도 건너뛴다.
+; Visual C++ 런타임: PostgreSQL 실행 파일에 필요하다. 이 PC에 없을 때만 함께 넣은 vc_redist.x64.exe를 조용히 깐다(업데이트 때도).
 
 #ifndef AppVersion
   #error AppVersion이 없어요. tools/release/installer.mjs로 만드세요.
@@ -62,6 +63,8 @@ Source: "{#StageDir}\node\*"; DestDir: "{app}\node"; Flags: ignoreversion recurs
 Source: "{#StageDir}\pgsql\*"; DestDir: "{app}\pgsql"; Flags: ignoreversion recursesubdirs createallsubdirs
 Source: "{#StageDir}\winsw\*"; DestDir: "{app}\winsw"; Flags: ignoreversion recursesubdirs createallsubdirs
 Source: "{#StageDir}\THIRD-PARTY.txt"; DestDir: "{app}"; Flags: ignoreversion
+; 설치 폴더에 깔지 않고, 필요할 때만 임시 폴더에 풀어 실행한다.
+Source: "{#StageDir}\vcredist\vc_redist.x64.exe"; Flags: dontcopy
 ; pos가 이 파일로 .exe 설치인지 안다. 맨 마지막에 깐다.
 Source: "{#StageDir}\install-layout.json"; DestDir: "{app}"; Flags: ignoreversion
 
@@ -154,7 +157,8 @@ var
   Dir: String;
 begin
   Result := True;
-  if Mode <> modeFresh then
+  { 조용히 실행하면 Inno가 페이지마다 이 함수를 불러 넘긴다. 빈 입력을 확인해 창을 띄우면 아무도 닫지 못해 멈춘다. }
+  if (Mode <> modeFresh) or WizardSilent then
     exit;
   if CurPageID = ManagerPage.ID then
   begin
@@ -162,12 +166,12 @@ begin
     ManagerPage.Values[1] := Trim(ManagerPage.Values[1]);
     if not ValidLogin(ManagerPage.Values[0]) then
     begin
-      MsgBox('Tailscale 로그인 계정을 이름@도메인 모양으로 적으세요(예: manager@example.com).', mbError, MB_OK);
+      SuppressibleMsgBox('Tailscale 로그인 계정을 이름@도메인 모양으로 적으세요(예: manager@example.com).', mbError, MB_OK, IDOK);
       Result := False;
     end
     else if Pos('"', ManagerPage.Values[1]) > 0 then
     begin
-      MsgBox('이름에 큰따옴표(")는 쓸 수 없어요.', mbError, MB_OK);
+      SuppressibleMsgBox('이름에 큰따옴표(")는 쓸 수 없어요.', mbError, MB_OK, IDOK);
       Result := False;
     end;
   end
@@ -176,7 +180,7 @@ begin
     Dir := Trim(BackupPage.Values[0]);
     if (Pos('"', Dir) > 0) or not AbsoluteDir(Dir) then
     begin
-      MsgBox('백업 폴더를 D:\FoodBankPOS-backup처럼 드라이브부터 적으세요.', mbError, MB_OK);
+      SuppressibleMsgBox('백업 폴더를 D:\FoodBankPOS-backup처럼 드라이브부터 적으세요.', mbError, MB_OK, IDOK);
       Result := False;
     end;
   end;
@@ -223,6 +227,41 @@ begin
   RegWriteExpandStringValue(HKLM, EnvKey, 'Path', Copy(Padded, 2, Length(Padded) - 2));
 end;
 
+{ Visual C++ 2015-2022 x64 런타임이 깔려 있는지. Microsoft가 안내하는 레지스트리 값(두 보기 모두 본다). }
+function VCRuntimeInstalled: Boolean;
+var
+  Installed: Cardinal;
+begin
+  Result :=
+    (RegQueryDWordValue(HKLM64, 'SOFTWARE\Microsoft\VisualStudio\14.0\VC\Runtimes\x64', 'Installed', Installed) and (Installed = 1)) or
+    (RegQueryDWordValue(HKLM32, 'SOFTWARE\Microsoft\VisualStudio\14.0\VC\Runtimes\x64', 'Installed', Installed) and (Installed = 1));
+end;
+
+{ 런타임이 없을 때만 함께 넣은 설치 파일을 조용히 실행한다.
+  0 성공, 1638 같거나 새 버전이 이미 있음, 3010·1641 성공(다시 시작하면 마무리)은 괜찮다. }
+procedure EnsureVCRuntime;
+var
+  Code: Integer;
+begin
+  if VCRuntimeInstalled then
+  begin
+    Log('Visual C++ 런타임: 이미 있어요.');
+    exit;
+  end;
+  if not WizardSilent then
+    WizardForm.StatusLabel.Caption := 'Visual C++ 런타임을 까는 중…';
+  ExtractTemporaryFile('vc_redist.x64.exe');
+  if Exec(ExpandConstant('{tmp}\vc_redist.x64.exe'), '/install /quiet /norestart', '', SW_HIDE, ewWaitUntilTerminated, Code) and
+    ((Code = 0) or (Code = 1638) or (Code = 3010) or (Code = 1641)) then
+    Log(Format('Visual C++ 런타임: 깔았어요(%d).', [Code]))
+  else
+  begin
+    Log(Format('Visual C++ 런타임: 깔지 못했어요(%d).', [Code]));
+    SuppressibleMsgBox('Visual C++ 런타임을 깔지 못했어요. 이것이 없으면 DB(PostgreSQL)가 켜지지 않아요.' + #13#10#13#10 +
+      'https://aka.ms/vs/17/release/vc_redist.x64.exe 를 받아 깐 뒤 계속하세요.', mbError, MB_OK, IDOK);
+  end;
+end;
+
 procedure RunFirstSetup;
 var
   Node, Cli, Params: String;
@@ -259,6 +298,7 @@ procedure CurStepChanged(CurStep: TSetupStep);
 begin
   if CurStep <> ssPostInstall then
     exit;
+  EnsureVCRuntime;
   AddToPath(ExpandConstant('{app}\app'));
   if WizardSilent then
     exit;
