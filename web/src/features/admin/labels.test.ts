@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import type { Approval, AuditLog, Notification } from "../../api/admin";
 import type { ProvisionRow } from "../../api/stats";
 import { defaultBackupRange, lastYearRange, provisionBackupSheet, visitBackupSheet } from "./backupSheets";
-import { approvalSummary, approvalTarget, auditDetail, auditTypeLabel, formatBytes, notificationText } from "./labels";
+import { approvalSummary, approvalTarget, approvalTypeLabel, auditDetail, auditTypeLabel, formatBytes, notificationLabel, notificationText } from "./labels";
 
 // 모두 지어낸 가짜 데이터.
 
@@ -92,6 +92,18 @@ describe("감사 로그 내용", () => {
   it("모르는 종류는 이름 그대로", () => {
     expect(auditTypeLabel("legacy_thing")).toBe("legacy_thing");
     expect(auditDetail(log({ type: "legacy_thing", data: { x: 1 } }))).toBe("");
+  });
+
+  it("물려받은 속성 이름과 같은 종류·값도 글자 그대로", () => {
+    for (const t of ["__proto__", "constructor", "toString", "hasOwnProperty"]) {
+      expect(auditTypeLabel(t)).toBe(t);
+      expect(approvalTypeLabel(t)).toBe(t);
+      expect(notificationLabel(t)).toBe(t);
+    }
+    expect(auditDetail(log({ type: "user_updated", data: { role: ["constructor", "__proto__"], status: ["toString", "active"] } }))).toBe(
+      "역할 constructor → __proto__, toString → 사용 중",
+    );
+    expect(auditDetail(log({ type: "user_approved", data: { role: "valueOf" } }))).toBe("역할: valueOf");
   });
 });
 

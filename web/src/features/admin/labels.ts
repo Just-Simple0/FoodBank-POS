@@ -1,8 +1,16 @@
 import type { Approval, AuditGroup, AuditLog, Notification, RecordCounts } from "../../api/admin";
-import { ROLE_LABEL, type Role } from "../../api/me";
+import { ROLE_LABEL } from "../../api/me";
 import { formatCount, formatDateTime, formatDay } from "../../lib/format";
 
 /** 관리 화면의 글자들. 서버의 영어 이름을 사람이 읽는 말로 바꾼다. */
+
+/**
+ * 저장된 이름(옮겨 온 기록이면 무엇이든 올 수 있다)으로 글자표를 찾는다. 표의 자기 칸만 보므로
+ * `__proto__`·`constructor` 같은 이름도 글자가 아닌 값을 돌려주지 않는다. 없으면 undefined.
+ */
+function ownLabel(map: Readonly<Record<string, string>>, key: unknown): string | undefined {
+  return typeof key === "string" && Object.prototype.hasOwnProperty.call(map, key) ? map[key] : undefined;
+}
 
 export const USER_STATUS_LABEL = { pending: "승인 대기", active: "사용 중", disabled: "사용 중지" } as const;
 
@@ -49,7 +57,7 @@ const AUDIT_TYPE_LABEL: Record<string, string> = {
 };
 
 /** 모르는 종류(옮겨 온 옛 기록 등)는 이름을 그대로 보인다. */
-export const auditTypeLabel = (type: string) => AUDIT_TYPE_LABEL[type] ?? type;
+export const auditTypeLabel = (type: string) => ownLabel(AUDIT_TYPE_LABEL, type) ?? type;
 
 export const APPROVAL_TYPE_LABEL: Record<string, string> = {
   customer_add: "고객 등록",
@@ -60,7 +68,7 @@ export const APPROVAL_TYPE_LABEL: Record<string, string> = {
   provision_delete: "제공 내역 삭제",
   lifelove_delete: "생명사랑 취소",
 };
-export const approvalTypeLabel = (type: string) => APPROVAL_TYPE_LABEL[type] ?? type;
+export const approvalTypeLabel = (type: string) => ownLabel(APPROVAL_TYPE_LABEL, type) ?? type;
 
 /** 유형 표의 색: 등록은 초록, 지우기는 빨강, 나머지는 기본(예전 앱과 같은 구분). */
 export function approvalTone(type: string): "leaf" | "danger" | "neutral" {
@@ -82,7 +90,7 @@ const CUSTOMER_FIELD_LABEL: Record<string, string> = {
   category: "이용자분류",
   note: "비고",
 };
-const fieldLabel = (k: string) => CUSTOMER_FIELD_LABEL[k] ?? k;
+const fieldLabel = (k: string) => ownLabel(CUSTOMER_FIELD_LABEL, k) ?? k;
 
 const str = (v: unknown) => (typeof v === "string" ? v : typeof v === "number" ? String(v) : "");
 const shown = (v: unknown) => {
@@ -186,8 +194,8 @@ export function approvalResultPerson(a: Approval): string {
 
 export const APPROVAL_STATUS_LABEL = { pending: "대기", approved: "승인", rejected: "거부", cancelled: "취소" } as const;
 
-const roleName = (v: unknown) => ROLE_LABEL[v as Role] ?? str(v);
-const statusName = (v: unknown) => USER_STATUS_LABEL[v as keyof typeof USER_STATUS_LABEL] ?? str(v);
+const roleName = (v: unknown) => ownLabel(ROLE_LABEL, v) ?? str(v);
+const statusName = (v: unknown) => ownLabel(USER_STATUS_LABEL, v) ?? str(v);
 const pair = (v: unknown): [unknown, unknown] | null => (Array.isArray(v) && v.length === 2 ? [v[0], v[1]] : null);
 
 export function formatBytes(n: number): string {
@@ -262,7 +270,7 @@ export const NOTIFICATION_LABEL: Record<string, string> = {
   backup_failed: "백업 실패",
   old_backups: "오래된 백업",
 };
-export const notificationLabel = (kind: string) => NOTIFICATION_LABEL[kind] ?? kind;
+export const notificationLabel = (kind: string) => ownLabel(NOTIFICATION_LABEL, kind) ?? kind;
 
 /** 알림 내용과 보러 갈 탭. 개인 정보(고객 이름 등)는 담지 않는다. */
 export function notificationText(n: Notification, userName: (id: number) => string | null): { text: string; tab: AdminTab | null } {
