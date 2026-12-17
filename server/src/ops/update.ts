@@ -78,8 +78,10 @@ export interface UpdateDeps {
   envFile: string;
   /** pg_restore 접속 인자(암호 없이). 예: -h 127.0.0.1 -p 5432 -U pos -d foodbank_pos */
   restoreArgs: string;
-  waitForHealth: (port: number) => Promise<boolean>;
-  /** 앱 포트(127.0.0.1)를 누가 듣고 있는지. 서비스 말고 pos start로 직접 띄운 앱을 찾는다. */
+  /** 앱이 바인딩하는 주소(설정의 HOST). 상태 확인을 이 주소로 한다. */
+  host: string;
+  waitForHealth: (port: number, host: string) => Promise<boolean>;
+  /** 앱 포트를 누가 듣고 있는지(설정한 HOST와 루프백 모두). 서비스 말고 pos start로 직접 띄운 앱을 찾는다. */
   appListening: (port: number) => Promise<boolean>;
 }
 
@@ -235,7 +237,7 @@ async function afterStop(d: UpdateDeps, prefix: string, latest: string, wasRunni
 
   // 6. 시작·확인(원래 돌던 앱만)
   if (wasRunning) {
-    if (!(await startService(run, APP_SERVICE)) || !(await d.waitForHealth(d.port))) {
+    if (!(await startService(run, APP_SERVICE)) || !(await d.waitForHealth(d.port, d.host))) {
       err("새 버전이 시작되지 않았어요.");
       await rollback(d, prefix, b.file, wasRunning);
       return 1;
@@ -273,7 +275,7 @@ async function rollback(d: UpdateDeps, prefix: string, backupFile: string, wasRu
   const back = reset.code === 0 && readVersion(prefix) === d.currentVersion;
   if (!back) err(`되돌리지 못했어요. scoop reset pos@${d.currentVersion}을 직접 실행하세요.`);
   else if (wasRunning) {
-    const ok = (await startService(run, APP_SERVICE)) && (await d.waitForHealth(d.port));
+    const ok = (await startService(run, APP_SERVICE)) && (await d.waitForHealth(d.port, d.host));
     log(ok ? `이전 버전 ${d.currentVersion}으로 다시 돌고 있어요.` : `이전 버전도 시작되지 않았어요.`);
   }
   err("");

@@ -307,7 +307,7 @@ export function exe(platform: NodeJS.Platform, name: string) {
   return platform === "win32" ? `${name}.exe` : name;
 }
 
-/** 127.0.0.1의 그 포트를 누가 듣고 있는지. */
+/** 그 주소(기본 127.0.0.1)의 포트를 누가 듣고 있는지. */
 export function portInUse(port: number, host = "127.0.0.1"): Promise<boolean> {
   return new Promise((resolve) => {
     const s = net.connect({ port, host });
@@ -321,12 +321,29 @@ export function portInUse(port: number, host = "127.0.0.1"): Promise<boolean> {
   });
 }
 
-/** /api/health가 응답할 때까지 기다린다. */
-export async function waitForHealth(port: number, timeoutMs = 60_000, fetchImpl: typeof fetch = fetch): Promise<boolean> {
+/** URL에 넣는 호스트 모양(IPv6는 대괄호로 감싼다). */
+export function urlHost(host: string): string {
+  const h = host.trim().replace(/^\[(.*)\]$/, "$1");
+  return net.isIPv6(h) ? `[${h}]` : h;
+}
+
+/** 앱이 듣고 있을 수 있는 주소: 설정한 HOST(direct면 tailnet IP)와 루프백 IPv4·IPv6. */
+export function appHosts(host: string): string[] {
+  return [...new Set([host.trim().replace(/^\[(.*)\]$/, "$1"), "127.0.0.1", "::1"].filter(Boolean))];
+}
+
+/** 그 주소들 중 하나라도 그 포트를 듣고 있는지. */
+export async function listeningOnAny(port: number, hosts: string[], probe: (port: number, host: string) => Promise<boolean> = portInUse): Promise<boolean> {
+  for (const host of hosts) if (await probe(port, host)) return true;
+  return false;
+}
+
+/** /api/health가 응답할 때까지 기다린다. 앱이 HOST에 바인딩하므로 그 주소로 묻는다. */
+export async function waitForHealth(port: number, timeoutMs = 60_000, fetchImpl: typeof fetch = fetch, host = "127.0.0.1"): Promise<boolean> {
   const until = Date.now() + timeoutMs;
   while (Date.now() < until) {
     try {
-      const r = await fetchImpl(`http://127.0.0.1:${port}/api/health`, { signal: AbortSignal.timeout(3000) });
+      const r = await fetchImpl(`http://${urlHost(host)}:${port}/api/health`, { signal: AbortSignal.timeout(3000) });
       if (r.ok) return true;
     } catch {
       // 아직 안 떴음

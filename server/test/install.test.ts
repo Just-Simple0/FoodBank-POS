@@ -8,7 +8,8 @@ import { autoBackupFileName, countOldBackupFiles, lastSlot } from "../src/auto-b
 import { ConfigError, loadConfig, parseBackupAt } from "../src/config.js";
 import { APP_SERVICE, PG_SERVICE, serviceInstall, serviceUninstall, winswXml, type ServiceDeps } from "../src/ops/service.js";
 import { APP_DB, APP_ROLE, runSetup, type SetupDeps } from "../src/ops/setup.js";
-import { dataLayout, generateSecret, globalPaths, PS_UTF8, renderEnvFile, type RunOptions, type Runner } from "../src/ops/system.js";
+import net from "node:net";
+import { appHosts, dataLayout, generateSecret, globalPaths, listeningOnAny, portInUse, PS_UTF8, renderEnvFile, waitForHealth, type RunOptions, type Runner } from "../src/ops/system.js";
 import { fetchLatestVersion, isNewer, parseVersion, restoreSteps, runUpdate, type UpdateDeps } from "../src/ops/update.js";
 
 /**
@@ -85,6 +86,40 @@ describe("도구", () => {
     assert.equal(g.node, path.join(g.root, "apps", "nodejs-lts", "current", "node.exe"));
     assert.equal(g.cli, path.join(g.root, "apps", "pos", "current", "server", "dist", "cli.js"));
     assert.equal(globalPaths({ SCOOP_GLOBAL: "D:\\scoop-g" }).root, "D:\\scoop-g");
+  });
+
+  it("직접 띄운 앱은 설정한 HOST(tailnet IP)와 루프백 IPv4·IPv6 모두에서 찾는다", async () => {
+    assert.deepEqual(appHosts("100.64.0.7"), ["100.64.0.7", "127.0.0.1", "::1"]);
+    assert.deepEqual(appHosts("[::1]"), ["::1", "127.0.0.1"]);
+    const asked: string[] = [];
+    assert.equal(await listeningOnAny(3000, appHosts("100.64.0.7"), async (_p, h) => (asked.push(h), h === "100.64.0.7")), true);
+    assert.deepEqual(asked, ["100.64.0.7"]);
+    assert.equal(await listeningOnAny(3000, appHosts("127.0.0.1"), async () => false), false);
+
+    // 실제 소켓: IPv6 루프백에만 바인딩한 앱도 찾는다(이 PC에 IPv6가 없으면 건너뜀).
+    const srv = net.createServer();
+    const bound = await new Promise<boolean>((ok) => {
+      srv.once("error", () => ok(false));
+      srv.listen(0, "::1", () => ok(true));
+    });
+    if (bound) {
+      try {
+        const { port } = srv.address() as net.AddressInfo;
+        assert.equal(await portInUse(port), false);
+        assert.equal(await listeningOnAny(port, appHosts("127.0.0.1")), true);
+      } finally {
+        srv.close();
+      }
+    }
+  });
+
+  it("상태 확인은 앱이 바인딩한 주소로(IPv6는 대괄호)", async () => {
+    const urls: string[] = [];
+    const fetchImpl = (async (u: string) => (urls.push(u), new Response("{}"))) as unknown as typeof fetch;
+    assert.equal(await waitForHealth(3000, 1000, fetchImpl, "100.64.0.7"), true);
+    assert.equal(await waitForHealth(3000, 1000, fetchImpl, "::1"), true);
+    assert.equal(await waitForHealth(3000, 1000, fetchImpl), true);
+    assert.deepEqual(urls, ["http://100.64.0.7:3000/api/health", "http://[::1]:3000/api/health", "http://127.0.0.1:3000/api/health"]);
   });
 
   it("비밀값은 영문·숫자만, 매번 다르게", () => {
@@ -337,16 +372,44 @@ describe("pos setup", () => {
     assert.equal(t.calls.length, 0);
   });
 
-  it("DB 준비가 실패해도 임시로 띄운 PostgreSQL은 멈춘다", async () => {
+  it("설정 파일을 쓴 뒤 DB 준비가 실패해도 PostgreSQL을 멈추고 임시 권한을 뺀다", async () => {
     const t = setupDeps({
       prepareApp: async () => {
         throw new Error("마이그레이션 실패(예시)");
       },
     });
     assert.equal(await runSetup({ manager: "m@example.com", backupDir: path.join(tmp, "b") }, t.deps), 1);
-    const last = t.calls[t.calls.length - 1]!;
-    assert.equal(base(last.cmd), "pg_ctl");
-    assert.equal(last.args[0], "stop");
+    const L = dataLayout(t.deps.env);
+    assert.ok(fs.existsSync(L.envFile));
+    assert.deepEqual(t.calls.slice(-2).map((c) => label(c).split(" ").slice(0, 2).join(" ")), ["pg_ctl stop", "ps:protect"]);
+    const last = t.calls.at(-1)!;
+    assert.equal(last.opts?.env?.POS_TARGET, L.dir);
+    assert.equal(last.opts?.env?.POS_INCLUDE_ME, undefined);
+    assert.match(t.errs.join("\n"), /DB를 준비하지 못했어요/);
+    assert.doesNotMatch(t.errs.join("\n"), /권한도 빼지 못했어요/);
+    assert.ok(!t.calls.some((c) => label(c).startsWith("ps:scoop hold")));
+  });
+
+  it("initdb가 실패하거나 중간에 예외가 나도 임시 권한을 빼고, 그것마저 실패하면 알린다", async () => {
+    const initFail = setupDeps({}, (c) => (base(c.cmd) === "initdb" ? { code: 1 } : undefined));
+    assert.equal(await runSetup({ manager: "m@example.com", backupDir: path.join(tmp, "b") }, initFail.deps), 1);
+    assert.equal(label(initFail.calls.at(-1)!).split(" ")[0], "ps:protect");
+    assert.equal(initFail.calls.at(-1)!.opts?.env?.POS_INCLUDE_ME, undefined);
+
+    let protects = 0;
+    const both = setupDeps(
+      {
+        provision: async () => {
+          throw new Error("접속 실패(예시)");
+        },
+      },
+      (c) => {
+        if (isPs(c, "SetAccessRuleProtection") && !isPs(c, "/setowner") && ++protects === 2) return { code: 1 };
+      },
+    );
+    assert.equal(await runSetup({ manager: "m@example.com", backupDir: path.join(tmp, "b2") }, both.deps), 1);
+    assert.match(both.errs.join("\n"), /권한도 빼지 못했어요/);
+    assert.ok(!fs.existsSync(dataLayout(both.deps.env).envFile));
   });
 
   it("폴더 권한을 막지 못하면 데이터 폴더를 만들지 않는다", async () => {
@@ -365,7 +428,7 @@ describe("pos service", () => {
     const g = fakeGlobalScoop(path.join(tmp, "scoop-global"));
     const out: string[] = [];
     const errs: string[] = [];
-    const health: number[] = [];
+    const health: string[] = [];
     const fake = fakeRunner((c) => {
       const h = handler?.(c);
       if (h) return h;
@@ -381,8 +444,8 @@ describe("pos service", () => {
       err: (m) => errs.push(m),
       platform: "win32",
       env: { POS_DATA_DIR: L.dir, SCOOP_GLOBAL: g.root },
-      waitForHealth: async (port) => {
-        health.push(port);
+      waitForHealth: async (port, _ms, host) => {
+        health.push(`${host}:${port}`);
         return true;
       },
     };
@@ -414,7 +477,15 @@ describe("pos service", () => {
     assert.equal(t.calls[2]!.opts?.env?.POS_INCLUDE_ME, undefined);
     assert.match(xml, /<stopparentprocessfirst>true<\/stopparentprocessfirst>/);
     assert.equal(fs.readFileSync(path.join(t.L.service, `${APP_SERVICE}.exe`), "utf8"), "fake exe");
-    assert.deepEqual(t.health, [3100]);
+    assert.deepEqual(t.health, ["127.0.0.1:3100"]);
+  });
+
+  it("direct 방식(HOST가 tailnet IP)이면 그 주소로 응답을 확인한다", async () => {
+    const t = serviceDeps({});
+    fs.appendFileSync(t.L.envFile, "IDENTITY_MODE=direct\nHOST=100.64.0.7\n");
+    assert.equal(await serviceInstall(t.deps), 0, t.errs.join("\n"));
+    assert.deepEqual(t.health, ["100.64.0.7:3100"]);
+    assert.match(t.out.join("\n"), /100\.64\.0\.7:3100/);
   });
 
   it("이미 등록돼 있으면 다시 등록하지 않고 시작만", async () => {
@@ -464,7 +535,7 @@ describe("pos service", () => {
 });
 
 describe("pos update", () => {
-  function updateDeps(opts: { installedAfter?: string; migrateCode?: number; healthy?: boolean; backupOk?: boolean; backupThrows?: boolean; appState?: string; updateFails?: boolean; currentGone?: boolean; directApp?: boolean; rollbackStopFails?: boolean; admin?: boolean } = {}) {
+  function updateDeps(opts: { installedAfter?: string; migrateCode?: number; healthy?: boolean; backupOk?: boolean; backupThrows?: boolean; appState?: string; updateFails?: boolean; currentGone?: boolean; directApp?: boolean; rollbackStopFails?: boolean; admin?: boolean; host?: string } = {}) {
     const g = fakeGlobalScoop(path.join(tmp, "scoop-global"), ["pos", "nodejs-lts"]);
     const prefix = path.join(g.root, "apps", "pos", "current");
     const writeVersion = (v: string) => {
@@ -478,6 +549,7 @@ describe("pos update", () => {
     let backups = 0;
     let appAtBackup = "";
     let healthChecks = 0;
+    const healthHosts: string[] = [];
     let stops = 0;
     const fake = fakeRunner((c) => {
       if (isPs(c, "IsInRole")) return { stdout: opts.admin === false ? "False" : "True" };
@@ -527,15 +599,17 @@ describe("pos update", () => {
       env: { SCOOP_GLOBAL: g.root },
       envFile: "C:\\ProgramData\\FoodBankPOS\\pos.env",
       restoreArgs: "-h 127.0.0.1 -p 5432 -U pos -d foodbank_pos",
-      waitForHealth: async () => {
+      host: opts.host ?? "127.0.0.1",
+      waitForHealth: async (_port, host) => {
         healthChecks++;
+        healthHosts.push(host);
         // 첫 확인(새 버전)만 opts.healthy를 따르고, 되돌린 뒤에는 정상.
         return healthChecks > 1 ? true : (opts.healthy ?? true);
       },
       // 서비스가 돌면 포트를 듣는다. directApp은 pos start로 직접 띄운 앱(서비스와 무관하게 듣는다).
       appListening: async () => opts.directApp === true || states[APP_SERVICE] === "Running",
     };
-    return { deps, calls: fake.calls, out, errs, states, prefix, backups: () => backups, appAtBackup: () => appAtBackup };
+    return { deps, calls: fake.calls, out, errs, states, prefix, backups: () => backups, appAtBackup: () => appAtBackup, healthHosts };
   }
 
   it("백업 → 멈춤 → scoop update → 새 버전 migrate → 시작·응답 확인", async () => {
@@ -581,6 +655,12 @@ describe("pos update", () => {
     assert.ok(!t.calls.some((c) => isPs(c, "scoop update")));
     assert.equal(t.states[APP_SERVICE], "Running");
     assert.match(t.errs.join("\n"), /DB에 연결하지 못했어요/);
+  });
+
+  it("direct 방식이면 새 버전 응답도 tailnet 주소로 확인한다", async () => {
+    const t = updateDeps({ host: "100.64.0.7", appState: "Running" });
+    assert.equal(await runUpdate({ yes: true }, t.deps), 0, t.errs.join("\n"));
+    assert.deepEqual(t.healthHosts, ["100.64.0.7"]);
   });
 
   it("pos start로 직접 띄운 앱이 돌고 있으면 백업·Scoop·마이그레이션을 시작하지 않는다", async () => {

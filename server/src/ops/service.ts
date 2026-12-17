@@ -15,6 +15,7 @@ import {
   stopService,
   type Layout,
   type Runner,
+  urlHost,
 } from "./system.js";
 
 /**
@@ -35,7 +36,7 @@ export interface ServiceDeps {
   err: (msg: string) => void;
   platform: NodeJS.Platform;
   env: NodeJS.ProcessEnv;
-  waitForHealth: (port: number, timeoutMs?: number) => Promise<boolean>;
+  waitForHealth: (port: number, timeoutMs: number | undefined, host: string) => Promise<boolean>;
   /** status에서 마지막 자동 백업 한 줄(DB를 못 읽으면 null). */
   lastBackup?: () => Promise<string | null>;
 }
@@ -99,9 +100,11 @@ async function preflight(d: ServiceDeps): Promise<Layout | null> {
   return dataLayout(d.env);
 }
 
-function appPort(L: Layout): number {
-  const port = Number(readEnvFile(L.envFile).PORT ?? "3000");
-  return Number.isInteger(port) && port > 0 && port < 65536 ? port : 3000;
+/** 설정 파일의 앱 주소. 앱은 HOST에 바인딩하므로(direct면 tailnet IP) 상태 확인도 그 주소로 한다. */
+function appAddress(L: Layout): { host: string; port: number } {
+  const e = readEnvFile(L.envFile);
+  const port = Number(e.PORT ?? "3000");
+  return { host: e.HOST?.trim() || "127.0.0.1", port: Number.isInteger(port) && port > 0 && port < 65536 ? port : 3000 };
 }
 
 export async function serviceInstall(d: ServiceDeps): Promise<number> {
@@ -173,12 +176,12 @@ export async function serviceInstall(d: ServiceDeps): Promise<number> {
     err(`${APP_SERVICE}를 시작하지 못했어요. ${L.logs} 폴더의 로그를 확인하세요.`);
     return 1;
   }
-  const port = appPort(L);
-  if (!(await d.waitForHealth(port))) {
-    err(`앱이 응답하지 않아요(127.0.0.1:${port}). ${L.logs} 폴더의 로그를 확인하세요.`);
+  const { host, port } = appAddress(L);
+  if (!(await d.waitForHealth(port, undefined, host))) {
+    err(`앱이 응답하지 않아요(${urlHost(host)}:${port}). ${L.logs} 폴더의 로그를 확인하세요.`);
     return 1;
   }
-  log(`앱이 127.0.0.1:${port}에서 돌고 있어요.`);
+  log(`앱이 ${urlHost(host)}:${port}에서 돌고 있어요.`);
   log(`다음: tailscale serve --bg ${port}`);
   return 0;
 }
@@ -192,7 +195,8 @@ export async function serviceStatus(d: ServiceDeps): Promise<number> {
   d.log(`${APP_SERVICE}: ${appState}`);
   let healthy = false;
   if (appState === "Running" && fs.existsSync(L.envFile)) {
-    healthy = await d.waitForHealth(appPort(L), 5000);
+    const a = appAddress(L);
+    healthy = await d.waitForHealth(a.port, 5000, a.host);
     d.log(`앱 응답: ${healthy ? "정상" : "없음"}`);
   }
   if (d.lastBackup) {

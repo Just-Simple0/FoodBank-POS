@@ -16,7 +16,7 @@ import { createManager } from "./manager.js";
 import { migrate, pendingMigrations } from "./migrate.js";
 import { serviceInstall, serviceStatus, serviceUninstall, type ServiceDeps } from "./ops/service.js";
 import { provisionDatabase, runSetup } from "./ops/setup.js";
-import { dataLayout, portInUse, spawnRunner, waitForHealth } from "./ops/system.js";
+import { appHosts, dataLayout, listeningOnAny, portInUse, spawnRunner, waitForHealth } from "./ops/system.js";
 import { DEFAULT_RELEASES_URL, fetchLatestVersion, runUpdate } from "./ops/update.js";
 import { createPrivateDir, PrivateFileError, publishNoOverwrite, sealPrivateFile } from "./private-file.js";
 import { runRetentionChecks } from "./retention.js";
@@ -146,7 +146,7 @@ function serviceDeps(): ServiceDeps {
     err: errLog,
     platform: process.platform,
     env: process.env,
-    waitForHealth: (port, ms) => waitForHealth(port, ms),
+    waitForHealth: (port, ms, host) => waitForHealth(port, ms, fetch, host),
     lastBackup: async () => {
       const file = dataLayout().envFile;
       if (!fs.existsSync(file)) return null;
@@ -366,8 +366,9 @@ async function main(argv: string[]): Promise<number> {
           env: process.env,
           envFile: path.resolve(envFile),
           restoreArgs: restoreArgs(config.databaseUrl),
-          waitForHealth: (port) => waitForHealth(port, 90_000),
-          appListening: (port) => portInUse(port),
+          host: config.host,
+          waitForHealth: (port, host) => waitForHealth(port, 90_000, fetch, host),
+          appListening: (port) => listeningOnAny(port, appHosts(config.host)),
         },
       );
     }

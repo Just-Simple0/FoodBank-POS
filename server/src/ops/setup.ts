@@ -203,58 +203,75 @@ export async function runSetup(o: SetupOptions, d: SetupDeps): Promise<number> {
     err(`설정 폴더 권한을 막지 못해 멈췄어요(${L.dir}): ${prot.stderr.trim().split(/\r?\n/)[0] ?? ""}`);
     return 1;
   }
-  try {
-    fs.mkdirSync(L.logs, { recursive: true });
-    fs.mkdirSync(backupDir, { recursive: true });
-  } catch (e) {
-    err(`폴더를 만들지 못했어요: ${(e as Error).message}`);
-    err("외장 디스크라면 꽂혀 있는지, 드라이브 글자가 맞는지 확인하세요.");
-    return 1;
-  }
-
   const superPassword = generateSecret(32);
   const appPassword = generateSecret(32);
   const backupPassword = generateSecret(24);
-
-  // 2. 데이터 폴더. 관리자 계정 암호는 initdb에 파일로만 넘기고 남기지 않는다(앱은 pos 계정만 쓴다).
-  const pwDir = fs.mkdtempSync(path.join(L.dir, ".setup-"));
-  try {
-    const pwFile = path.join(pwDir, "pw");
-    fs.writeFileSync(pwFile, `${superPassword}\n`, { mode: 0o600, flag: "wx" });
-    const init = await run(
-      path.join(bin, exe(d.platform, "initdb")),
-      ["-D", L.pgdata, "-U", "postgres", "-A", "scram-sha-256", `--pwfile=${pwFile}`, "-E", "UTF8", "--locale=C"],
-      { inherit: true },
-    );
-    if (init.code !== 0) {
-      err("PostgreSQL 데이터 폴더를 만들지 못했어요(initdb). 위 메시지를 확인하세요.");
-      return 1;
-    }
-  } finally {
-    fs.rmSync(pwDir, { recursive: true, force: true });
-  }
-  fs.appendFileSync(path.join(L.pgdata, "postgresql.conf"), `\n# FoodBank POS: 이 PC 안에서만 접속\nlisten_addresses = '127.0.0.1'\nport = ${pgPort}\n`);
-
-  // 3~4. 임시로 띄워 DB를 준비하고 다시 멈춘다.
   const pgCtl = path.join(bin, exe(d.platform, "pg_ctl"));
-  const started = await run(pgCtl, ["start", "-D", L.pgdata, "-w", "-l", path.join(L.logs, "postgresql-setup.log")], { inherit: true });
-  if (started.code !== 0) {
-    err(`PostgreSQL을 띄우지 못했어요. ${path.join(L.logs, "postgresql-setup.log")}를 확인하세요.`);
-    failedHint(err, L);
+  // 여기부터는 설치한 계정에 임시 권한이 있다. 중간에 멈춰도 그 권한은 빼고 끝낸다.
+  const giveBack = async () => {
+    const back = await powershell(run, PROTECT_DIR, { POS_TARGET: L.dir });
+    if (back.code !== 0) {
+      err(`${L.dir} 폴더에서 설치한 계정의 권한도 빼지 못했어요(남은 설정 파일의 암호가 이 계정에 열려 있어요).`);
+      err("폴더 속성 → 보안에서 SYSTEM·Administrators만 남기거나 폴더를 치우세요.");
+    }
     return 1;
-  }
-  const appUrl = `postgres://${APP_ROLE}:${appPassword}@127.0.0.1:${pgPort}/${APP_DB}`;
+  };
   try {
-    await d.provision(`postgres://postgres:${superPassword}@127.0.0.1:${pgPort}/postgres`, { role: APP_ROLE, password: appPassword, database: APP_DB });
-    const text = envText(appUrl, backupPassword);
-    fs.writeFileSync(L.envFile, text, { flag: "wx" });
-    await d.prepareApp(appUrl, { login, name });
+    try {
+      fs.mkdirSync(L.logs, { recursive: true });
+      fs.mkdirSync(backupDir, { recursive: true });
+    } catch (e) {
+      err(`폴더를 만들지 못했어요: ${(e as Error).message}`);
+      err("외장 디스크라면 꽂혀 있는지, 드라이브 글자가 맞는지 확인하세요.");
+      return await giveBack();
+    }
+
+    // 2. 데이터 폴더. 관리자 계정 암호는 initdb에 파일로만 넘기고 남기지 않는다(앱은 pos 계정만 쓴다).
+    const pwDir = fs.mkdtempSync(path.join(L.dir, ".setup-"));
+    try {
+      const pwFile = path.join(pwDir, "pw");
+      fs.writeFileSync(pwFile, `${superPassword}\n`, { mode: 0o600, flag: "wx" });
+      const init = await run(
+        path.join(bin, exe(d.platform, "initdb")),
+        ["-D", L.pgdata, "-U", "postgres", "-A", "scram-sha-256", `--pwfile=${pwFile}`, "-E", "UTF8", "--locale=C"],
+        { inherit: true },
+      );
+      if (init.code !== 0) {
+        err("PostgreSQL 데이터 폴더를 만들지 못했어요(initdb). 위 메시지를 확인하세요.");
+        return await giveBack();
+      }
+    } finally {
+      fs.rmSync(pwDir, { recursive: true, force: true });
+    }
+    fs.appendFileSync(path.join(L.pgdata, "postgresql.conf"), `\n# FoodBank POS: 이 PC 안에서만 접속\nlisten_addresses = '127.0.0.1'\nport = ${pgPort}\n`);
+
+    // 3~4. 임시로 띄워 DB를 준비하고 다시 멈춘다.
+    const started = await run(pgCtl, ["start", "-D", L.pgdata, "-w", "-l", path.join(L.logs, "postgresql-setup.log")], { inherit: true });
+    if (started.code !== 0) {
+      err(`PostgreSQL을 띄우지 못했어요. ${path.join(L.logs, "postgresql-setup.log")}를 확인하세요.`);
+      failedHint(err, L);
+      return await giveBack();
+    }
+    const appUrl = `postgres://${APP_ROLE}:${appPassword}@127.0.0.1:${pgPort}/${APP_DB}`;
+    let prepared = false;
+    try {
+      await d.provision(`postgres://postgres:${superPassword}@127.0.0.1:${pgPort}/postgres`, { role: APP_ROLE, password: appPassword, database: APP_DB });
+      const text = envText(appUrl, backupPassword);
+      fs.writeFileSync(L.envFile, text, { flag: "wx" });
+      await d.prepareApp(appUrl, { login, name });
+      prepared = true;
+    } catch (e) {
+      err(`DB를 준비하지 못했어요: ${(e as Error).message}`);
+      failedHint(err, L);
+    } finally {
+      await run(pgCtl, ["stop", "-D", L.pgdata, "-m", "fast", "-w"], { inherit: true });
+    }
+    // 권한은 PostgreSQL을 멈춘 뒤에 뺀다.
+    if (!prepared) return await giveBack();
   } catch (e) {
-    err(`DB를 준비하지 못했어요: ${(e as Error).message}`);
+    err(`설정을 마치지 못했어요: ${(e as Error).message}`);
     failedHint(err, L);
-    return 1;
-  } finally {
-    await run(pgCtl, ["stop", "-D", L.pgdata, "-m", "fast", "-w"], { inherit: true });
+    return await giveBack();
   }
 
   // 설치한 사람의 권한은 initdb·pg_ctl 때문에 넣었던 것이라 뺀다(관리자 권한과 SYSTEM만 남음).
