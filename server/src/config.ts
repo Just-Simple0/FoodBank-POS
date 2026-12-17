@@ -1,5 +1,6 @@
 import path from "node:path";
 import { parse as parseConnectionString } from "pg-connection-string";
+import { MIN_PASSWORD } from "./backup.js";
 import { isLoopback, isTailnetIp } from "./net.js";
 
 export type IdentityMode = "serve" | "direct";
@@ -19,6 +20,17 @@ export interface Config {
   webDir?: string;
   /** 백업 내보내기에 쓸 pg_dump 경로. */
   pgDumpBin: string;
+  /** 매일 밤 자동 백업. BACKUP_DIR을 비우면 꺼진다. */
+  backup: BackupConfig | null;
+}
+
+export interface BackupConfig {
+  /** 백업 폴더(보통 외장 디스크). 절대 경로. */
+  dir: string;
+  /** 자동 백업 파일 암호. `pos setup`이 만들어 설정 파일에 넣는다. */
+  password: string;
+  /** 하루 중 몇 분(한국 시간). */
+  at: number;
 }
 
 export class ConfigError extends Error {}
@@ -72,6 +84,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
   }
 
   return {
+    backup: loadBackupConfig(env),
     databaseUrl,
     host,
     port,
@@ -85,4 +98,24 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
       .map((h) => h.trim())
       .filter(Boolean),
   };
+}
+
+/** 'HH:MM'(한국 시간)을 하루 중 분으로. 틀린 값이면 null. */
+export function parseBackupAt(value: string): number | null {
+  const m = /^([01]\d|2[0-3]):([0-5]\d)$/.exec(value.trim());
+  return m ? Number(m[1]) * 60 + Number(m[2]) : null;
+}
+
+function loadBackupConfig(env: NodeJS.ProcessEnv): BackupConfig | null {
+  const dir = (env.BACKUP_DIR ?? "").trim();
+  if (!dir) return null;
+  // 상대 경로는 서비스가 어디서 도느냐에 따라 달라지므로 받지 않는다.
+  if (!path.isAbsolute(dir) || (process.platform === "win32" && !path.win32.isAbsolute(dir))) {
+    throw new ConfigError("BACKUP_DIR은 전체 경로로 적으세요. 예: E:\\FoodBankPOS-backup");
+  }
+  const password = env.BACKUP_PASSWORD ?? "";
+  if (password.length < MIN_PASSWORD) throw new ConfigError(`BACKUP_PASSWORD는 ${MIN_PASSWORD}자 이상이어야 해요(BACKUP_DIR을 정했을 때).`);
+  const at = parseBackupAt(env.BACKUP_AT ?? "02:00");
+  if (at === null) throw new ConfigError("BACKUP_AT은 한국 시간 HH:MM으로 적으세요. 예: 02:00");
+  return { dir: path.resolve(dir), password, at };
 }

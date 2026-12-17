@@ -1,0 +1,28 @@
+{
+    "version": "$version",
+    "description": "푸드마켓용 로컬 POS 서버 (FoodBank POS)",
+    "homepage": "https://github.com/Just-Simple0/FoodBank-POS",
+    "license": "Unknown",
+    "notes": [
+        "서비스는 전체 설치(scoop install -g foodbank-pos/pos)에서만 씁니다.",
+        "처음 설치라면 관리자 권한 PowerShell에서 차례로 실행하세요:",
+        "  pos setup",
+        "  pos service install",
+        "업데이트는 pos update 로 하세요(백업을 먼저 받고 서비스를 멈췄다가 다시 켭니다)."
+    ],
+    "depends": [
+        "main/nodejs-lts",
+        "main/postgresql",
+        "main/winsw"
+    ],
+    "url": "https://github.com/Just-Simple0/FoodBank-POS/releases/download/v$version/foodbank-pos-$version.zip",
+    "hash": "$hash",
+    "bin": "pos.cmd",
+    "checkver": "github",
+    "autoupdate": {
+        "url": "https://github.com/Just-Simple0/FoodBank-POS/releases/download/v$version/foodbank-pos-$version.zip",
+        "hash": {
+            "url": "$url.sha256"
+        }
+    }
+}

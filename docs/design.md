@@ -277,28 +277,56 @@ Serve가 접속 IP를 앱에 넘겨주는지는 공식 문서에 없다. 서버 
 ## 5. 서버 PC와 백업
 
 - 절전·최대 절전 끄기, 업데이트 재부팅은 업무 시간 밖, 디스크 암호화(BitLocker) 켜기.
-- 매일 밤 `pg_dump`를 암호화해 외장 디스크에. 실패하거나 디스크가 없으면 다음 날 관리직 알림.
 - 백업 내보내기: 관리직만, 등록된 본인 기기에서. 내보낼 때 정한 암호로 `pg_dump` 전체를 암호화한 한 파일. 암호는 저장하지 않는다. 복원은 서버 PC의 스크립트로만(앱 화면에 복원 없음). `audit_logs`에 누가·언제·크기, 다른 관리직에게 알림.
+
+### 매일 밤 백업 (9단계)
+- `pos start`(앱 서비스) 안에서 돈다. 시작 2분 뒤, 그다음 10분마다 할 때인지 본다: 가장 가까운 지난 예정 시각(`BACKUP_AT`, 기본 02:00 KST) 뒤에 결과가 난 밤 백업이 없으면 한다. 꺼져 있던 사이 지나간 예정은 켜진 뒤 한 번만 따라잡는다. 실패도 시도로 쳐서 다음 예정까지 되풀이하지 않는다.
+- 내보내기와 같은 파일 형식(`FBPOSBK1`)과 `pg_dump`. 암호는 `pos.env`의 `BACKUP_PASSWORD`(8자 이상, `pos setup`이 만들어 한 번 보여 주고 종이에 적게 한다). 설정 파일 폴더는 관리자 권한과 SYSTEM만 읽는다. 앱은 설정을 읽은 뒤 환경 변수에서 암호를 지워 `pg_dump` 등에 물려주지 않는다.
+- 한 번에 60분까지. 넘으면 `pg_dump`를 끊고 실패(`timed_out`)로 남긴다(외장 디스크가 멈춰도 다음 백업·서비스 중지가 막히지 않게).
+- 파일 이름 `foodbank-pos-<nightly|update|manual>-YYYYMMDD-HHmm.posbak`(KST). `.part`로 쓰고(이미 있으면 실패), 다시 풀어 인증 태그까지 확인한 뒤, 같은 이름이 없을 때만 이름을 붙인다. 같은 분에 같은 종류를 또 받으면 `-2`, `-3`…을 붙인 새 이름을 쓴다(3년 확인은 두 형식을 모두 센다). 실패하면 이번에 만든 `.part`만 지우고, 이전 실행이 남긴 `.part`(정전 등)는 두고 알린다. 백신 등이 파일을 잡고 있으면 이름 붙이기를 몇 번 다시 한다.
+- 백업 폴더(`BACKUP_DIR`, 절대 경로)는 만들지 않는다. 외장 디스크가 빠졌을 때 서버 PC 안에 몰래 쌓이지 않도록 실패(`folder_missing`)로 둔다.
+- 한 번에 하나(advisory lock). 겹치면 기다리지 않고 건너뛴다. 서비스가 멈추면 도는 백업을 그만두게 하고 끝날 때까지 기다린 뒤 닫는다. 그만둔 시도는 결과 없이 남겨 다음에 다시 한다.
+- `backup_runs`: 종류·시작·끝·성공 여부·크기·파일 이름(경로 없이)·실패 이유(`folder_missing`, `dump_unavailable`, `dump_failed`, `write_failed`, `verify_failed`, `timed_out`). 지우지 않는다(하루 한 줄).
+- 밤 백업이 실패하면 관리직 알림 `backup_failed`(종류·이유·시각·확인하지 않은 실패 횟수만). 닫히지 않은 알림이 있으면 새로 쌓지 않고 고친다. 다음 날 성공해도 닫지 않는다(관리직이 보고 닫는다).
+- 백업 파일은 지우지 않는다. 확인할 때마다 폴더의 자동 백업 파일(이름으로만 판단) 중 3년 기준일보다 앞선 것을 세어 `old_backups` 알림을 맞춘다(0이면 닫음). 폴더를 못 읽으면 알림을 건드리지 않는다.
+- `pos backup`: 지금 바로(같은 폴더·암호, 알림 없음). `pos update`도 시작 전에 같은 방법으로 받는다.
 
 ## 6. 설치와 업데이트 (Windows)
 
 서버 PC와 직원 PC 모두 Windows. 직원 PC는 Tailscale만 설치하고 브라우저로 접속한다. Tailscale은 공식 설치 파일로 따로 설치한다.
 
-### 1트랙: Scoop (지금부터)
-- 공개 Scoop bucket 저장소에 `pos` 매니페스트를 둔다. 매니페스트는 이 저장소의 GitHub Release에 올린 zip(빌드된 서버 + 마이그레이션 + 화면)을 가리킨다.
-- 의존: Scoop의 `nodejs-lts`, `postgresql`. `pos`는 `bin` 심(shim)으로 PATH에 잡힌다.
-- 설정·데이터는 Scoop 폴더 밖 `%ProgramData%\FoodBankPOS\`(설정 파일 `pos.env`, 백업, 로그)에 둔다. 앱을 지우거나 다시 깔아도 남는다.
-- 서비스 등록: `pos service install`(관리자 권한 PowerShell에서 한 번). PostgreSQL은 `pg_ctl register`, 앱은 WinSW 같은 서비스 래퍼로 등록. `pos service status|uninstall`.
-- 설치 순서: `scoop bucket add ...` → `scoop install pos` → `pos setup`(DB 만들기, `pos.env` 작성, 마이그레이션, 첫 관리직 계정) → `pos service install` → `tailscale serve --bg 3000`.
+### 1트랙: Scoop (9단계)
+- 이 저장소가 Scoop bucket이다(`bucket/pos.json`, 첫 릴리스 때 생김). 매니페스트는 GitHub Release의 zip을 가리킨다. 의존: Scoop main의 `nodejs-lts`, `postgresql`, `winsw`. `pos.cmd`가 `bin` 심으로 PATH에 잡힌다.
+- 전체 설치만 쓴다(`scoop install -g foodbank-pos/pos`, 관리자). 서비스는 LocalSystem으로 돌므로, 서비스가 실행하는 코드(PostgreSQL·Node·`cli.js`·WinSW)는 Scoop 전체 설치(`SCOOP_GLOBAL`, 기본 `%ProgramData%\scoop`)의 `apps\<앱>\current`에서만 가져온다. 사용자 Scoop에만 있으면 `setup`·`service install`·`update`가 무엇이 없는지 알리고 멈춘다.
+- `%ProgramData%` 아래는 기본으로 일반 사용자도 새 파일을 만들 수 있어, 세 명령은 시작할 때 Scoop 전체 설치 폴더를 막는다: 안의 모든 주인을 Administrators로, 맨 위는 상속을 끊고 SYSTEM·Administrators 전체 권한, Users 읽기·실행만, 안은 그 권한을 물려받게 되돌린 뒤, SYSTEM·Administrators가 아닌 쪽에 쓰기·지우기 권한이 남지 않았는지 확인한다. 막지 못하면 아무것도 바꾸지 않고 멈춘다.
+- zip(`tools/release/package.mjs`): `pos.cmd`, `server/`(dist·migrations·package.json, 실행에 쓰는 패키지만 넣은 `node_modules`), `web/dist`, `tools/serve-check.mjs`. 외부 패키지 없이 `node:zlib`로 만들고, 파일 순서·시각을 고정해 같은 입력이면 같은 zip이 나온다. CI(Windows)가 매번 만들어 풀고 `pos version`과 서버 패키지 불러오기까지 확인한다.
+- 릴리스: `v<버전>` 태그 → 워크플로가 태그와 `server/package.json` 버전을 맞춰 보고 zip·`.sha256`을 초안 릴리스에 붙인다 → 사람이 공개 → `tools/release/update-manifest.mjs`로 `bucket/pos.json`을 고쳐 PR. 매니페스트에 `checkver`·`autoupdate`도 둔다.
+- 설정·데이터는 Scoop 폴더 밖 `%ProgramData%\FoodBankPOS\`(`pos.env`, `pgdata`, `logs`, `backups`, `service`). 앱을 지우거나 다시 깔아도 남는다. 처음 만들 때 상속을 끊고 SYSTEM·Administrators·설치한 사람만 전체 권한을 준다(`initdb`·`pg_ctl`은 관리자 권한을 내려놓고 돌아 설치한 사람 본인 권한이 있어야 한다). 설치가 끝나면 설치한 사람을 빼 SYSTEM·Administrators만 남긴다.
+- PowerShell을 부를 때는 출력을 UTF-8로 바꾼다(한글 사용자 이름이 든 경로가 깨지지 않게). 
+- 자식 프로세스(PowerShell·Scoop·pg_ctl 등)에는 `DATABASE_URL`·`BACKUP_PASSWORD`·`PGPASSWORD`를 물려주지 않는다.
+- Node는 Scoop의 `nodejs-lts`를 쓴다(`pos.cmd`는 같은 Scoop 폴더의 것을 먼저, 앱 서비스와 `pos update`의 마이그레이션은 전체 설치의 것). 22보다 오래된 Node면 `pos`가 바로 멈춘다.
+
+### `pos setup`
+- Windows·관리자 권한에서만. `pos.env`가 있거나 `pgdata`가 비어 있지 않으면 아무것도 바꾸지 않는다. PostgreSQL·앱 포트가 쓰이고 있거나, 설정 파일에 쓸 수 없는 경로(따옴표·# 등)면 아무것도 만들기 전에 멈춘다. DB 계정을 만들 때는 `log_min_error_statement`를 올려 암호가 든 문장이 PostgreSQL 로그에 남지 않게 한다.
+- 이 앱 전용 클러스터: `initdb -U postgres -A scram-sha-256 -E UTF8 --locale=C`(관리자 암호는 임시 파일로만 넘기고 지운다) → `listen_addresses='127.0.0.1'` → 임시로 띄워 앱 계정 `pos`(로그인만)와 DB `foodbank_pos`(주인 `pos`, `PUBLIC` 접속 권한 없음) → `pos.env` → 마이그레이션·첫 관리직 → 멈춤. 관리자 암호는 어디에도 남기지 않는다(필요하면 `pg_hba.conf`로 다시 정한다).
+- 설치가 끝나면 설치한 사람 권한을 빼는데, 실패하면 백업 암호는 보여 주되 실패(1)로 끝낸다. `service install`은 등록 전에 설정 폴더를 다시 막고, 막지 못하면 등록하지 않는다. 임시 권한을 준 뒤 중간에 실패해도(initdb, DB 준비, 예외) PostgreSQL을 멈춘 다음 권한을 빼고, 빼지 못하면 따로 알린다.
+- `scoop hold postgresql --global`: 큰 버전이 바뀌면 데이터 폴더를 그대로 못 쓰므로 PostgreSQL은 자동으로 올리지 않는다. 큰 버전 올리기는 따로(덤프 → 새 클러스터 → 되살리기).
+
+### `pos service`
+- PostgreSQL: `pg_ctl register -N FoodBankPOS-PostgreSQL -S auto`(LocalSystem), 실패하면 1분 뒤 다시 시작(`sc failure`, 걸지 못하면 알리고 등록은 그대로).
+- 앱: WinSW 2.x(`service` 폴더의 `FoodBankPOS.exe`와 `.xml`). `<전체 설치 nodejs-lts current>\node.exe <전체 설치 pos current>\server\dist\cli.js start`, `POS_ENV_FILE`, PostgreSQL 서비스에 기댐, 자동 시작, 실패하면 10초·60초 뒤 다시 시작, 멈출 때 Ctrl+C를 node에 먼저 보내고(`stopparentprocessfirst`) 30초 기다림(그사이 백업을 그만두고 연결을 닫는다), 로그는 10MB씩 8개. 경로는 버전 폴더 대신 Scoop의 `current`를 써서 `scoop update` 뒤에도 그대로.
+- `install`은 이미 등록된 것은 건드리지 않고 시작만 한다. 등록 뒤 `/api/health` 응답을 기다린다. `status`는 두 서비스·응답·마지막 밤 백업, `uninstall`은 등록만 지운다(데이터 남음).
 
 ### `pos update`
-1. 새 버전 확인(GitHub Releases, 공개 저장소라 토큰 불필요).
-2. DB 백업(암호화 `pg_dump`, 업데이트 전용 파일).
-3. 앱 서비스 중지.
-4. 새 버전 받기: Scoop 트랙은 `scoop update pos`, `.exe` 트랙은 설치 파일을 받아 조용히 실행.
-5. `pos migrate`.
+1. 새 버전 확인(GitHub Releases `latest`, 초안·시험판 제외, 공개 저장소라 토큰 불필요). `--check`는 여기까지. 그다음은 관리자 권한이어야 한다.
+2. 전체 설치 확인·폴더 막기 → 묻기(터미널이 아니면 `--yes`가 있어야 한다).
+   원래 돌던 앱 서비스만 멈추고, 그 뒤에도 앱 포트가 응답하면(`pos start`로 직접 띄운 앱. 설정의 HOST와 127.0.0.1, ::1을 모두 본다) 아무것도 하지 않고 멈춘다. 새 버전 응답 확인도 HOST 주소로 한다(direct면 tailnet IP).
+3. 앱 서비스 중지(백업 뒤 기록이 빠지지 않게) → DB 백업(`update` 종류, 밤 백업과 같은 폴더·암호). 백업이 실패하면(실패 결과든 예외든) 아무것도 받지 않고 앱을 다시 켠 뒤 멈춤. 원래 멈춰 있던 앱은 멈추지도 켜지도 않는다(성공해도 시작하지 않음). 그 밖의 예상하지 못한 오류도 버전이 바뀌었으면 되돌리고, 아니면 원래 앱을 다시 켠다.
+4. 새 버전 받기: `scoop update`(bucket) → `scoop update pos --global`. 받은 뒤 설치 폴더의 `server/package.json` 버전이 새 버전인지 본다. bucket의 매니페스트가 아직 그대로면 다시 시작만 하고 알린다. `scoop update pos`가 실패했는데 버전이 바뀌었거나 `current`를 읽을 수 없으면(Scoop은 기존 `current`를 끊은 뒤 새 버전을 깐다) 되돌린다. Scoop을 부른 뒤에는 이전 버전이 확인될 때만 그대로 다시 켠다.
+5. 새 버전의 `cli.js migrate`(같은 `pos.env`).
 6. 앱 서비스 시작, `/api/health` 확인.
-- 마이그레이션이나 시작이 실패하면 이전 버전으로 되돌리고(`scoop reset pos@이전버전` 등) 2번 백업으로 복원하는 방법을 안내한다. 자동으로 DB를 덮어쓰지 않는다.
+- 5·6이 실패하면 앱 서비스를 멈춘 뒤(멈추지 못하면 버전을 바꾸지 않고 직접 할 일을 알린다) `scoop reset pos@이전버전`으로 되돌리고 서비스를 다시 켠 뒤, 2번 백업으로 되살리는 방법을 보여 준다: 앱 멈춤 → 서버 PC 내 문서에 `pos decrypt-backup` → `DROP SCHEMA public CASCADE` → `pg_restore --single-transaction --exit-on-error` → 시작 → 풀어 낸 파일 지우기. 자동으로 DB를 덮어쓰지 않는다.
+- `.exe` 트랙(11단계)은 4번만 "설치 파일을 받아 조용히 실행"으로 바뀐다.
 
 ### 2트랙: `.exe` 설치 파일 (앱 완성 뒤)
 - GitHub Actions에서 설치 파일(Inno Setup 등)을 만들어 Releases에 올린다. 직원들이 익숙한 "다운로드 → 실행" 방식.
@@ -315,9 +343,9 @@ Serve가 접속 IP를 앱에 넘겨주는지는 공식 문서에 없다. 서버 
 5. 상품, 분류 정책
 6. 통계, 엑셀 내보내기
 7. 관리자: 승인 큐, 감사 로그, 사용자·기기, 알림, 오래된 기록·고객 정리, 백업 내보내기
-8. 대시보드, 내 정보 ← 지금
-9. 설치·운영 1트랙: Scoop 매니페스트, `pos setup`, `pos service`, 매일 밤 백업, `pos update`
+8. 대시보드, 내 정보
+9. 설치·운영 1트랙: Scoop 매니페스트, `pos setup`, `pos service`, 매일 밤 백업, `pos update` ← 지금
 10. 데이터 이전 후 병행 검증
 11. 설치 2트랙: `.exe` 설치 파일, 관리직 화면 업데이트 안내
 
-Scoop 매니페스트와 `pos service`는 실제로 서버 PC에서 써 보며 다듬어야 해서 9단계에 두었다. 앞 단계에서 서버 PC에 먼저 올려 보고 싶으면 9단계를 앞당길 수 있다.
+Scoop 매니페스트와 `pos service`는 실제 서버 PC에서 써 보며 다듬는다. 9단계는 Windows 명령을 가짜로 바꾼 테스트와 CI(Windows)의 묶음 확인까지 했고, 실제 서버 PC 설치는 10단계(병행 검증)에서 같이 본다.

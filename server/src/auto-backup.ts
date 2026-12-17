@@ -1,0 +1,329 @@
+import fs from "node:fs";
+import { once } from "node:events";
+import path from "node:path";
+import { Writable } from "node:stream";
+import { pipeline } from "node:stream/promises";
+import { notify } from "./access.js";
+import { createDecryptor, createEncryptor, DumpFailedError, DumpUnavailableError, type DumpSource } from "./backup.js";
+import type { Pool } from "./db.js";
+import { cutoffDay, syncOldBackupsNotice } from "./retention.js";
+
+/**
+ * 매일 밤 자동 백업과 업데이트 전 백업(설계 5·6장).
+ *
+ * - 백업 내보내기와 같은 암호화 파일(FBPOSBK1)을 BACKUP_DIR(보통 외장 디스크)에 쓴다. 암호는 설정 파일의 BACKUP_PASSWORD.
+ *   서버 PC 밖으로 나가는 것은 암호화된 파일뿐이고, 풀 때는 `pos decrypt-backup`.
+ * - 다 쓴 파일은 처음부터 끝까지 다시 풀어 보아(버리면서) 정말 되살릴 수 있는지 확인한 뒤에만 이름을 붙인다.
+ * - 폴더(디스크)가 없거나 실패하면 관리직 알림(backup_failed). 폴더를 대신 만들지 않는다: 디스크가 빠진 자리에
+ *   다른 디스크가 같은 글자로 잡혔을 때 엉뚱한 곳에 쌓이지 않게.
+ * - 앱은 백업 파일을 지우지 않는다. 3년 넘은 파일은 알림(old_backups)만 남긴다.
+ */
+
+export type BackupKind = "nightly" | "update" | "manual";
+export type BackupFailReason = "folder_missing" | "dump_unavailable" | "dump_failed" | "write_failed" | "verify_failed" | "timed_out";
+
+/** 백업 한 번의 시간 제한. pg_dump가 멈춰도 잠금을 풀고 실패로 남기도록. */
+export const BACKUP_TIME_LIMIT_MS = 60 * 60_000;
+
+export interface BackupTarget {
+  dir: string;
+  password: string;
+}
+
+/** 서비스가 멈추며 중간에 그만둔 백업. 실패로 알리지 않고, 다시 켜지면 따라잡는다. */
+export class BackupAbortedError extends Error {}
+
+export class BackupRunError extends Error {
+  constructor(
+    readonly reason: BackupFailReason,
+    message: string,
+    options?: { cause?: unknown },
+  ) {
+    super(message, options);
+  }
+}
+
+const KST_MS = 9 * 3600_000;
+const pad = (n: number) => String(n).padStart(2, "0");
+
+/** 자동 백업 파일 이름: foodbank-pos-<종류>-YYYYMMDD-HHmm.posbak(한국 시간). 같은 분에 또 받으면 -2, -3…을 붙인다. */
+export function autoBackupFileName(kind: BackupKind, now: Date, n = 1): string {
+  const t = new Date(now.getTime() + KST_MS);
+  const suffix = n > 1 ? `-${n}` : "";
+  return `foodbank-pos-${kind}-${t.getUTCFullYear()}${pad(t.getUTCMonth() + 1)}${pad(t.getUTCDate())}-${pad(t.getUTCHours())}${pad(t.getUTCMinutes())}${suffix}.posbak`;
+}
+
+/** 폴더에 아직 없는 이름(같은 분의 수동 백업·업데이트 재시도도 저장되게). 기존 파일은 덮어쓰지 않는다. */
+export function freeBackupFileName(dir: string, kind: BackupKind, now: Date): string {
+  for (let n = 1; n < 100; n++) {
+    const name = autoBackupFileName(kind, now, n);
+    if (!fs.existsSync(path.join(dir, name))) return name;
+  }
+  throw new BackupRunError("write_failed", "같은 분에 받은 백업이 너무 많아요. 잠시 뒤 다시 하세요.");
+}
+
+const AUTO_NAME = /^foodbank-pos-(nightly|update|manual)-(\d{4})(\d{2})(\d{2})-\d{4}(?:-\d+)?\.posbak$/;
+
+/** 폴더 안 자동 백업 파일 중 기준일('YYYY-MM-DD')보다 앞선 날짜의 개수. 이름으로만 판단한다(내려받은 백업 등 다른 파일은 세지 않음). */
+export function countOldBackupFiles(names: string[], day: string): number {
+  let n = 0;
+  for (const name of names) {
+    const m = AUTO_NAME.exec(name);
+    if (m && `${m[2]}-${m[3]}-${m[4]}` < day) n++;
+  }
+  return n;
+}
+
+const errMessage = (err: unknown) => (err instanceof Error ? err.message : String(err));
+
+/**
+ * 백업 파일 하나를 쓴다. 이름이 붙은 파일은 다시 풀어 확인까지 끝난 것뿐이다.
+ * 실패하면 쓰다 만 파일(.part)을 남기지 않고 BackupRunError.
+ */
+export async function writeBackupFile(
+  dump: DumpSource,
+  target: BackupTarget,
+  name: string,
+  signal?: AbortSignal,
+  limitMs = BACKUP_TIME_LIMIT_MS,
+): Promise<{ file: string; size: number }> {
+  if (signal?.aborted) throw new BackupAbortedError("백업을 그만뒀어요.");
+  const timer = AbortSignal.timeout(limitMs);
+  const sig = signal ? AbortSignal.any([signal, timer]) : timer;
+  const timedOut = () =>
+    new BackupRunError("timed_out", `백업이 ${Math.round(limitMs / 60_000)}분 안에 끝나지 않아 그만뒀어요.`);
+  let dirOk = false;
+  try {
+    dirOk = fs.statSync(target.dir).isDirectory();
+  } catch {
+    dirOk = false;
+  }
+  if (!dirOk) throw new BackupRunError("folder_missing", `백업 폴더를 찾지 못했어요: ${target.dir}`);
+
+  const file = path.join(target.dir, name);
+  const part = `${file}.part`;
+
+  // .part는 이번에 새로 만든 것만 지운다(이전 실행이 남긴 파일은 그대로 두고 알린다).
+  let fd: number;
+  try {
+    fd = fs.openSync(part, "wx");
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code === "EEXIST") {
+      throw new BackupRunError("write_failed", `끝나지 않은 백업 조각이 남아 있어요: ${name}.part (정전 등으로 남은 파일이면 지워도 돼요)`, { cause: err });
+    }
+    throw new BackupRunError("write_failed", `백업 파일을 만들지 못했어요: ${errMessage(err)}`, { cause: err });
+  }
+  const out = fs.createWriteStream(part, { fd });
+  // 지우기가 실패해도 원래 오류를 가리지 않는다.
+  const cleanup = async () => {
+    if (!out.closed) {
+      const closed = once(out, "close").catch(() => undefined);
+      out.destroy();
+      await closed;
+    }
+    try {
+      fs.rmSync(part, { force: true, maxRetries: 5, retryDelay: 200 });
+    } catch {
+      // 남은 .part는 다음 실행이 알린다.
+    }
+  };
+
+  const run = dump();
+  // 흐름이 먼저 끊겨 아무도 기다리지 않게 되더라도 처리되지 않은 거절로 남지 않게.
+  run.done.catch(() => undefined);
+  try {
+    const enc = await createEncryptor(target.password, () => run.done);
+    await pipeline(run.stdout, enc, out, { signal: sig });
+  } catch (err) {
+    run.kill();
+    await cleanup();
+    if (signal?.aborted) throw new BackupAbortedError("백업을 그만뒀어요.", { cause: err });
+    if (timer.aborted) throw timedOut();
+    if (err instanceof DumpUnavailableError) throw new BackupRunError("dump_unavailable", err.message, { cause: err });
+    if (err instanceof DumpFailedError) throw new BackupRunError("dump_failed", err.message, { cause: err });
+    throw new BackupRunError("write_failed", `백업 파일을 쓰지 못했어요: ${errMessage(err)}`, { cause: err });
+  }
+
+  try {
+    const sink = new Writable({ write: (_c, _e, cb) => cb() });
+    await pipeline(fs.createReadStream(part), createDecryptor(target.password), sink, { signal: sig });
+  } catch (err) {
+    await cleanup();
+    if (signal?.aborted) throw new BackupAbortedError("백업을 그만뒀어요.", { cause: err });
+    if (timer.aborted) throw timedOut();
+    throw new BackupRunError("verify_failed", `다 쓴 백업을 다시 풀어 보지 못했어요: ${errMessage(err)}`, { cause: err });
+  }
+
+  try {
+    // 같은 이름이 있으면 덮어쓰지 않는다(외장 디스크는 하드 링크를 못 쓰는 형식일 수 있어 이름 바꾸기 전에 확인).
+    if (fs.existsSync(file)) throw new Error(`같은 이름의 파일이 있어요: ${name}`);
+    await renameWithRetry(part, file);
+  } catch (err) {
+    await cleanup();
+    throw new BackupRunError("write_failed", `백업 파일 이름을 붙이지 못했어요: ${errMessage(err)}`, { cause: err });
+  }
+  return { file, size: fs.statSync(file).size };
+}
+
+/** 백신·검색 색인이 막 쓴 파일을 잠깐 잡고 있으면(Windows) 몇 번 다시 해 본다. */
+async function renameWithRetry(from: string, to: string, tries = 5) {
+  for (let i = 1; ; i++) {
+    try {
+      fs.renameSync(from, to);
+      return;
+    } catch (err) {
+      const code = (err as NodeJS.ErrnoException).code;
+      if (i >= tries || (code !== "EPERM" && code !== "EBUSY" && code !== "EACCES")) throw err;
+      await new Promise((r) => setTimeout(r, 200 * i));
+    }
+  }
+}
+
+export type BackupResult =
+  | { ok: true; file: string; size: number }
+  | { ok: false; reason: BackupFailReason | "busy" | "aborted"; message: string };
+
+// 자동 백업이 겹치지 않게 잡는 advisory lock 번호(임의 상수).
+const BACKUP_LOCK = 4_270_332;
+
+/**
+ * 백업 한 번. backup_runs에 결과(이름·크기·이유)를 남기고, notifyOnFail이면 실패를 관리직 알림으로 남긴다.
+ * 이미 다른 백업이 돌고 있으면 기다리지 않고 busy.
+ */
+export async function runBackup(
+  pool: Pool,
+  dump: DumpSource,
+  target: BackupTarget,
+  kind: BackupKind,
+  now: Date,
+  opts: { notifyOnFail?: boolean; signal?: AbortSignal; limitMs?: number } = {},
+): Promise<BackupResult> {
+  const lock = await pool.connect();
+  try {
+    const { rows } = await lock.query<{ ok: boolean }>("SELECT pg_try_advisory_lock($1) AS ok", [BACKUP_LOCK]);
+    if (!rows[0]!.ok) return { ok: false, reason: "busy", message: "다른 백업이 아직 끝나지 않았어요." };
+    try {
+      const { rows: run } = await pool.query<{ id: number }>("INSERT INTO backup_runs(kind, started_at) VALUES ($1, $2) RETURNING id", [kind, now]);
+      const id = run[0]!.id;
+      try {
+        const { file, size } = await writeBackupFile(dump, target, freeBackupFileName(target.dir, kind, now), opts.signal, opts.limitMs);
+        await pool.query("UPDATE backup_runs SET finished_at = now(), ok = true, size = $2, file = $3 WHERE id = $1", [id, size, path.basename(file)]);
+        return { ok: true, file, size };
+      } catch (err) {
+        if (err instanceof BackupAbortedError) {
+          // 결과(ok)를 비워 둔다: 시도로 치지 않아 다시 켜지면 따라잡는다.
+          await pool.query("UPDATE backup_runs SET finished_at = now() WHERE id = $1", [id]);
+          return { ok: false, reason: "aborted", message: err.message };
+        }
+        const reason: BackupFailReason = err instanceof BackupRunError ? err.reason : "write_failed";
+        await pool.query("UPDATE backup_runs SET finished_at = now(), ok = false, reason = $2 WHERE id = $1", [id, reason]);
+        if (opts.notifyOnFail) await noteFailure(pool, kind, reason, now);
+        return { ok: false, reason, message: errMessage(err) };
+      }
+    } finally {
+      await lock.query("SELECT pg_advisory_unlock($1)", [BACKUP_LOCK]).catch(() => undefined);
+    }
+  } finally {
+    lock.release();
+  }
+}
+
+/**
+ * 실패 알림. 관리직이 확인하지 않은 실패 알림이 있으면 새로 쌓지 않고 마지막 실패와 횟수만 고친다.
+ * 다음 밤에 성공해도 닫지 않는다(실패했던 밤이 있었다는 것을 관리직이 보고 확인하도록).
+ * 내용에는 종류·이유·시각·횟수만(경로·오류 원문 없음).
+ */
+async function noteFailure(pool: Pool, kind: BackupKind, reason: BackupFailReason, now: Date) {
+  const at = now.toISOString();
+  const { rowCount } = await pool.query(
+    `UPDATE notifications
+        SET detail = detail || jsonb_build_object('kind', $1::text, 'reason', $2::text, 'at', $3::text,
+                                                  'failures', COALESCE((detail->>'failures')::int, 1) + 1)
+      WHERE kind = 'backup_failed' AND resolved_at IS NULL`,
+    [kind, reason, at],
+  );
+  if (!rowCount) await notify(pool, "backup_failed", { kind, reason, at, failures: 1 });
+}
+
+/** now 이전(같은 시각 포함) 가장 가까운 예정 시각. at은 한국 시간 하루 중 분. */
+export function lastSlot(now: Date, at: number): Date {
+  const t = new Date(now.getTime() + KST_MS);
+  const todaySlot = Date.UTC(t.getUTCFullYear(), t.getUTCMonth(), t.getUTCDate()) + at * 60_000 - KST_MS;
+  return new Date(todaySlot <= now.getTime() ? todaySlot : todaySlot - 86_400_000);
+}
+
+/**
+ * 마지막 자동 백업 시도가 가장 가까운 예정 시각보다 앞서면(또는 한 번도 없으면) 할 때. 실패한 시도도 시도로 친다
+ * (다음 예정까지 다시 하지 않음). 결과가 없는 시도(서비스가 멈추며 그만둠, 도중에 꺼짐)는 치지 않는다.
+ */
+export async function nightlyDue(pool: Pool, now: Date, at: number): Promise<boolean> {
+  const { rows } = await pool.query<{ last: Date | null }>("SELECT max(started_at) AS last FROM backup_runs WHERE kind = 'nightly' AND ok IS NOT NULL");
+  const last = rows[0]!.last;
+  return !last || last.getTime() < lastSlot(now, at).getTime();
+}
+
+/** 폴더 안의 3년 넘은 자동 백업 파일을 세어 알림을 맞춘다. 폴더를 못 읽으면(디스크 없음) 알림을 건드리지 않는다. */
+export async function checkOldBackups(pool: Pool, dir: string, now: Date): Promise<number | null> {
+  let names: string[];
+  try {
+    names = fs.readdirSync(dir);
+  } catch {
+    return null;
+  }
+  const day = cutoffDay(now);
+  const count = countOldBackupFiles(names, day);
+  await syncOldBackupsNotice(pool, count, day);
+  return count;
+}
+
+export interface ScheduleOptions {
+  pool: Pool;
+  dump: DumpSource;
+  target: BackupTarget;
+  /** 한국 시간 하루 중 분. */
+  at: number;
+  log?: (msg: string) => void;
+  firstMs?: number;
+  everyMs?: number;
+  now?: () => Date;
+}
+
+/**
+ * 매일 밤 백업 예약. 몇 분마다 할 때인지 보고, 꺼져 있던 사이 지나간 예정이 있으면 켜진 뒤 한 번 따라잡는다.
+ * 돌아가는 동안에는 다음 확인을 건너뛴다. stop은 도는 백업을 그만두게 하고 끝날 때까지 기다린다.
+ */
+export function startBackupSchedule(o: ScheduleOptions): { stop: () => Promise<void> } {
+  const log = o.log ?? ((m: string) => console.log(m));
+  const now = o.now ?? (() => new Date());
+  const abort = new AbortController();
+  let running: Promise<void> | null = null;
+  const tick = () => {
+    if (running || abort.signal.aborted) return;
+    running = once().finally(() => {
+      running = null;
+    });
+  };
+  const once = async () => {
+    try {
+      const t = now();
+      if (await nightlyDue(o.pool, t, o.at)) {
+        const r = await runBackup(o.pool, o.dump, o.target, "nightly", t, { notifyOnFail: true, signal: abort.signal });
+        if (r.ok) log(`자동 백업 완료: ${path.basename(r.file)} (${r.size} bytes)`);
+        else log(`자동 백업 ${r.reason === "aborted" ? "중단" : `실패(${r.reason})`}: ${r.message}`);
+      }
+      if (!abort.signal.aborted) await checkOldBackups(o.pool, o.target.dir, t);
+    } catch (err) {
+      log(`자동 백업 확인 실패: ${errMessage(err)}`);
+    }
+  };
+  const first = setTimeout(tick, o.firstMs ?? 2 * 60_000);
+  const every = setInterval(tick, o.everyMs ?? 10 * 60_000);
+  return {
+    stop: async () => {
+      clearTimeout(first);
+      clearInterval(every);
+      abort.abort();
+      await running;
+    },
+  };
+}

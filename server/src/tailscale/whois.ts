@@ -1,4 +1,5 @@
 import { execFile } from "node:child_process";
+import { childEnv } from "../ops/system.js";
 
 /** `tailscale whois --json <ip>`에서 앱이 쓰는 부분. */
 export interface WhoIsResult {
@@ -72,7 +73,7 @@ export function cliWhoIs(bin: string, opts: { ttlMs?: number; timeoutMs?: number
 
   function run(ip: string): Promise<WhoIsResult | null> {
     return new Promise((resolve, reject) => {
-      execFile(bin, ["whois", "--json", ip], { timeout: timeoutMs, windowsHide: true }, (err, stdout, stderr) => {
+      execFile(bin, ["whois", "--json", ip], { timeout: timeoutMs, windowsHide: true, env: childEnv(process.env) }, (err, stdout, stderr) => {
         if (err) {
           const code = (err as NodeJS.ErrnoException).code;
           if (code === "ENOENT") {

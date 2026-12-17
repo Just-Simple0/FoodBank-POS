@@ -35,3 +35,8 @@ Thumbs.db
 .vscode/
 .idea/
 *.log
+
+# 릴리스 묶음·백업 파일
+/release/
+*.posbak
+*.posbak.part

@@ -119,6 +119,24 @@ describe("알림 내용", () => {
     });
     expect(notificationText(n("idle_device", { deviceId: 5, userId: 9, nodeName: "old-laptop" }), name).text).toContain("어떤 계정의 기기 old-laptop");
   });
+
+  it("자동 백업 실패는 이유와 할 일을 함께", () => {
+    expect(notificationText(n("backup_failed", { kind: "nightly", reason: "folder_missing", at: "2026-12-16T17:00:00.000Z", failures: 1 }), name)).toEqual({
+      text: "2026. 12. 17. 02:00 자동 백업에 실패했어요. 백업 폴더를 찾지 못했어요. 외장 디스크가 꽂혀 있는지 확인하세요.",
+      tab: null,
+    });
+    const again = notificationText(n("backup_failed", { kind: "nightly", reason: "write_failed", at: "2026-12-18T17:00:00.000Z", failures: 3 }), name).text;
+    expect(again).toContain("남은 공간");
+    expect(again).toContain("확인하지 않은 실패가 3번이에요.");
+    // 모르는 이유나 프로토타입 이름이어도 안내가 비지 않는다.
+    expect(notificationText(n("backup_failed", { reason: "toString" }), name).text).toBe("자동 백업에 실패했어요. 서버 PC에서 pos backup으로 다시 해 보세요.");
+  });
+
+  it("3년 지난 백업 파일은 개수만", () => {
+    expect(notificationText(n("old_backups", { cutoff: "2023-12-16", count: 12 }), name).text).toBe(
+      "백업 폴더에 3년 지난 자동 백업 파일이 12개 있어요. 필요 없으면 서버 PC에서 직접 지우세요.",
+    );
+  });
 });
 
 describe("엑셀 백업", () => {

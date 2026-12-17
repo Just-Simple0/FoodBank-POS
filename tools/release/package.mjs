@@ -1,0 +1,239 @@
+// 릴리스 묶음(zip) 만들기. Scoop이 이 zip을 받아 apps\pos\<버전>\ 아래에 풀고 pos.cmd를 PATH에 올린다.
+//
+//   npm run build                       ← 먼저 server/dist, web/dist를 만든다
+//   node tools/release/package.mjs      ← release/foodbank-pos-<버전>.zip 과 .sha256
+//   node tools/release/package.mjs --check
+//                                       ← 만든 zip을 임시 폴더에 풀어 `pos version`이 도는지까지 확인
+//
+// zip 안:
+//   pos.cmd                             Scoop의 nodejs-lts(없으면 PATH의 node)로 server\dist\cli.js 실행
+//   server/package.json, server/dist/, server/migrations/
+//   server/node_modules/                서버가 실행 중에 쓰는 패키지만(npm ls --omit=dev 기준, 이 PC에 깔린 그대로)
+//   web/dist/                           화면
+//   tools/serve-check.mjs               Tailscale Serve 확인용
+//
+// 같은 입력이면 같은 zip이 나오도록 파일을 이름순으로 넣고 시각을 고정한다. 외부 패키지 없이 node:zlib만 쓴다.
+
+import { execFileSync } from "node:child_process";
+import { createHash } from "node:crypto";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+import zlib from "node:zlib";
+
+const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..");
+const SERVER_PKG = "@foodbank-pos/server";
+
+function fail(msg) {
+  console.error(`릴리스 묶음 실패: ${msg}`);
+  process.exit(1);
+}
+
+/** zip 안 경로(앞에 / 없이, 구분자 /) → 원본 파일 경로 또는 내용 */
+const entries = new Map();
+function add(zipPath, source) {
+  if (entries.has(zipPath)) return;
+  entries.set(zipPath, source);
+}
+
+/** 폴더를 통째로 넣는다. skipNodeModules면 그 바로 아래 node_modules는 건너뛴다(따로 넣음). */
+function addDir(dir, zipDir, { skipNodeModules = false } = {}) {
+  for (const name of fs.readdirSync(dir).sort()) {
+    const full = path.join(dir, name);
+    const st = fs.lstatSync(full);
+    const zp = `${zipDir}/${name}`;
+    if (st.isSymbolicLink()) fail(`링크는 넣지 않아요: ${path.relative(root, full)}`);
+    if (st.isDirectory()) {
+      if (skipNodeModules && name === "node_modules") continue;
+      addDir(full, zp);
+    } else if (st.isFile()) {
+      add(zp, full);
+    }
+  }
+}
+
+function productionPackages() {
+  const out = execFileSync(process.platform === "win32" ? "npm.cmd" : "npm", ["ls", "--omit=dev", "-w", "server", "--all", "--parseable"], {
+    cwd: root,
+    encoding: "utf8",
+    shell: process.platform === "win32",
+  });
+  const nm = path.join(root, "node_modules");
+  const dirs = [];
+  for (const line of out.split(/\r?\n/)) {
+    const p = line.trim();
+    if (!p || path.resolve(p) === root) continue;
+    // npm 버전에 따라 작업 공간 서버가 링크(node_modules/…) 대신 실제 폴더로 나올 수 있다. 위에서 따로 넣는다.
+    if (path.resolve(p) === path.join(root, "server")) continue;
+    const rel = path.relative(nm, p);
+    if (rel.startsWith("..") || path.isAbsolute(rel)) fail(`node_modules 밖의 패키지: ${p}`);
+    // 작업 공간의 서버 자신(링크)은 빼고 위에서 따로 넣는다.
+    if (rel.split(path.sep).join("/") === SERVER_PKG) continue;
+    dirs.push(rel);
+  }
+  if (!dirs.includes("express") || !dirs.includes("pg")) fail("서버 패키지 목록이 이상해요(npm ci를 먼저 하세요).");
+  return dirs;
+}
+
+// ── zip 쓰기(deflate, UTF-8 이름, 고정 시각) ──────────────────────────────
+
+const DOS_TIME = 0; // 00:00:00
+const DOS_DATE = (0 << 9) | (1 << 5) | 1; // 1980-01-01
+
+function writeZip(file, list) {
+  const chunks = [];
+  const central = [];
+  let offset = 0;
+  for (const [name, source] of list) {
+    const data = typeof source === "string" ? fs.readFileSync(source) : source;
+    const nameBuf = Buffer.from(name, "utf8");
+    const comp = zlib.deflateRawSync(data, { level: 9 });
+    const crc = zlib.crc32(data);
+    const local = Buffer.alloc(30);
+    local.writeUInt32LE(0x04034b50, 0);
+    local.writeUInt16LE(20, 4); // 풀 때 필요한 버전 2.0
+    local.writeUInt16LE(0x0800, 6); // UTF-8 이름
+    local.writeUInt16LE(8, 8); // deflate
+    local.writeUInt16LE(DOS_TIME, 10);
+    local.writeUInt16LE(DOS_DATE, 12);
+    local.writeUInt32LE(crc, 14);
+    local.writeUInt32LE(comp.length, 18);
+    local.writeUInt32LE(data.length, 22);
+    local.writeUInt16LE(nameBuf.length, 26);
+    local.writeUInt16LE(0, 28);
+    chunks.push(local, nameBuf, comp);
+
+    const cd = Buffer.alloc(46);
+    cd.writeUInt32LE(0x02014b50, 0);
+    cd.writeUInt16LE(20, 4);
+    cd.writeUInt16LE(20, 6);
+    cd.writeUInt16LE(0x0800, 8);
+    cd.writeUInt16LE(8, 10);
+    cd.writeUInt16LE(DOS_TIME, 12);
+    cd.writeUInt16LE(DOS_DATE, 14);
+    cd.writeUInt32LE(crc, 16);
+    cd.writeUInt32LE(comp.length, 20);
+    cd.writeUInt32LE(data.length, 24);
+    cd.writeUInt16LE(nameBuf.length, 28);
+    // 30 extra, 32 comment, 34 disk, 36 internal attr, 38 external attr = 0
+    cd.writeUInt32LE(offset, 42);
+    central.push(cd, nameBuf);
+
+    offset += local.length + nameBuf.length + comp.length;
+    if (offset > 0xffffffff) fail("zip이 4GB를 넘어요.");
+  }
+  const cdBuf = Buffer.concat(central);
+  const end = Buffer.alloc(22);
+  end.writeUInt32LE(0x06054b50, 0);
+  end.writeUInt16LE(list.length, 8);
+  end.writeUInt16LE(list.length, 10);
+  end.writeUInt32LE(cdBuf.length, 12);
+  end.writeUInt32LE(offset, 16);
+  if (list.length > 0xffff) fail("파일이 너무 많아요.");
+  fs.writeFileSync(file, Buffer.concat([...chunks, cdBuf, end]));
+}
+
+/** 이 스크립트가 쓴 zip만 푼다(확인용). 이름에 .. 이나 절대 경로가 있으면 거절. */
+function extractZip(file, dest) {
+  const buf = fs.readFileSync(file);
+  const endAt = buf.lastIndexOf(Buffer.from([0x50, 0x4b, 0x05, 0x06]));
+  if (endAt < 0) fail("zip 끝을 찾지 못했어요.");
+  const count = buf.readUInt16LE(endAt + 10);
+  let p = buf.readUInt32LE(endAt + 16);
+  for (let i = 0; i < count; i++) {
+    if (buf.readUInt32LE(p) !== 0x02014b50) fail("zip 목록이 깨졌어요.");
+    const crc = buf.readUInt32LE(p + 16);
+    const compSize = buf.readUInt32LE(p + 20);
+    const nameLen = buf.readUInt16LE(p + 28);
+    const extraLen = buf.readUInt16LE(p + 30);
+    const commentLen = buf.readUInt16LE(p + 32);
+    const localAt = buf.readUInt32LE(p + 42);
+    const name = buf.subarray(p + 46, p + 46 + nameLen).toString("utf8");
+    p += 46 + nameLen + extraLen + commentLen;
+    if (name.startsWith("/") || name.split("/").includes("..")) fail(`이상한 이름: ${name}`);
+    const lNameLen = buf.readUInt16LE(localAt + 26);
+    const lExtraLen = buf.readUInt16LE(localAt + 28);
+    const start = localAt + 30 + lNameLen + lExtraLen;
+    const data = zlib.inflateRawSync(buf.subarray(start, start + compSize));
+    if (zlib.crc32(data) !== crc) fail(`CRC가 맞지 않아요: ${name}`);
+    const out = path.join(dest, ...name.split("/"));
+    fs.mkdirSync(path.dirname(out), { recursive: true });
+    fs.writeFileSync(out, data);
+  }
+  return count;
+}
+
+// ── 묶기 ──────────────────────────────────────────────────────────────
+
+const check = process.argv.includes("--check");
+const outIdx = process.argv.indexOf("--out");
+const outDir = path.resolve(outIdx > 0 ? process.argv[outIdx + 1] : path.join(root, "release"));
+
+const serverPkg = JSON.parse(fs.readFileSync(path.join(root, "server", "package.json"), "utf8"));
+const version = serverPkg.version;
+if (!/^\d+\.\d+\.\d+$/.test(version)) fail(`server/package.json의 version이 x.y.z가 아니에요: ${version}`);
+
+for (const need of ["server/dist/cli.js", "web/dist/index.html"]) {
+  if (!fs.existsSync(path.join(root, need))) fail(`${need}가 없어요. 먼저 npm run build를 하세요.`);
+}
+
+// Scoop의 nodejs-lts(apps\nodejs-lts\current)를 먼저 쓰고, 없으면 PATH의 node.
+const POS_CMD = [
+  "@echo off",
+  "setlocal",
+  'set "POS_NODE=%~dp0..\\..\\nodejs-lts\\current\\node.exe"',
+  'if not exist "%POS_NODE%" set "POS_NODE=node"',
+  '"%POS_NODE%" "%~dp0server\\dist\\cli.js" %*',
+  "exit /b %ERRORLEVEL%",
+  "",
+].join("\r\n");
+add("pos.cmd", Buffer.from(POS_CMD, "utf8"));
+add("server/package.json", path.join(root, "server", "package.json"));
+addDir(path.join(root, "server", "dist"), "server/dist");
+addDir(path.join(root, "server", "migrations"), "server/migrations");
+for (const rel of productionPackages()) {
+  addDir(path.join(root, "node_modules", rel), `server/node_modules/${rel.split(path.sep).join("/")}`, { skipNodeModules: true });
+}
+addDir(path.join(root, "web", "dist"), "web/dist");
+add("tools/serve-check.mjs", path.join(root, "tools", "serve-check.mjs"));
+
+// 실수로 비밀이나 데이터가 섞이지 않았는지(설정 파일·백업·소스맵의 원본 경로 등).
+for (const name of entries.keys()) {
+  if (/(^|\/)\.env(\.|$)|\.posbak$|\.dump$|\.pem$|\.key$/i.test(name)) fail(`넣으면 안 되는 파일: ${name}`);
+}
+
+fs.mkdirSync(outDir, { recursive: true });
+const zipFile = path.join(outDir, `foodbank-pos-${version}.zip`);
+const list = [...entries].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
+writeZip(zipFile, list);
+const sha256 = createHash("sha256").update(fs.readFileSync(zipFile)).digest("hex");
+// Scoop autoupdate가 읽는 형식: "<hash>  <파일 이름>"
+fs.writeFileSync(`${zipFile}.sha256`, `${sha256}  ${path.basename(zipFile)}\n`);
+console.log(`${path.relative(root, zipFile)}  ${list.length}개 파일, ${fs.statSync(zipFile).size} bytes`);
+console.log(`sha256 ${sha256}`);
+
+if (check) {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "pos-release-"));
+  try {
+    const n = extractZip(zipFile, tmp);
+    if (n !== list.length) fail(`푼 파일 수가 달라요: ${n} / ${list.length}`);
+    // 저장소 밖(설치 폴더처럼)에서 돌려, 저장소의 node_modules에 기대지 않는지 본다.
+    const env = { ...process.env, NODE_PATH: "" };
+    delete env.DATABASE_URL;
+    delete env.POS_ENV_FILE;
+    const got = execFileSync(process.execPath, [path.join(tmp, "server", "dist", "cli.js"), "version"], { cwd: tmp, env, encoding: "utf8" }).trim();
+    if (got !== version) fail(`풀어 돌린 pos version이 ${version}이 아니에요: ${got}`);
+    // 서버가 쓰는 패키지를 실제로 불러 본다.
+    execFileSync(process.execPath, ["--input-type=module", "-e", 'await import("express"); await import("pg"); await import("zod"); await import("pg-connection-string");'], {
+      cwd: path.join(tmp, "server", "dist"),
+      env,
+    });
+    for (const need of ["server/migrations/001_init.sql", "web/dist/index.html", "pos.cmd"]) {
+      if (!fs.existsSync(path.join(tmp, ...need.split("/")))) fail(`풀어 보니 ${need}가 없어요.`);
+    }
+    console.log(`확인: 풀어서 pos version = ${got}, 서버 패키지 불러오기 됨`);
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+}

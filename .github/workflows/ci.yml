@@ -36,6 +36,9 @@ jobs:
       - run: npm run typecheck
       - run: npm run build
       - run: npm test
+      # 태그 릴리스는 Ubuntu에서 묶으므로 여기서도 같은 확인을 한다.
+      - name: 릴리스 묶음을 풀어 돌려 보기
+        run: node tools/release/package.mjs --check
 
   windows:
     name: Windows 빌드·단위 테스트
@@ -49,3 +52,5 @@ jobs:
       - run: npm ci
       - run: npm run build
       - run: npm run test:unit
+      - name: 릴리스 묶음을 풀어 돌려 보기
+        run: node tools/release/package.mjs --check
