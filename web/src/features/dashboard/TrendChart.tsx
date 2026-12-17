@@ -5,13 +5,14 @@ import type { VisitPoint } from "./VisitTrend";
 
 /**
  * 축·눈금 없는 선 그래프(예전 앱과 같음). 숫자는 아래 표가 화면 읽기 프로그램에 주므로 그림은 숨긴다.
+ * 그래서 Recharts의 키보드 접근 층도 꺼서 Tab 순서에 남지 않게 한다.
  * 움직임 효과는 끈다(디자인을 다시 볼 때 같이 정한다).
  */
 export default function TrendChart({ data }: { data: VisitPoint[] }) {
   return (
     <div aria-hidden="true" className="h-36">
-      <ResponsiveContainer width="100%" height="100%">
-        <AreaChart data={data} margin={{ top: 8, right: 8, bottom: 8, left: 8 }}>
+      <ResponsiveContainer width="100%" height="100%" initialDimension={{ width: 320, height: 144 }}>
+        <AreaChart data={data} accessibilityLayer={false} margin={{ top: 8, right: 8, bottom: 8, left: 8 }}>
           <defs>
             <linearGradient id="visit-fill" x1="0" y1="0" x2="0" y2="1">
               <stop offset="0%" stopColor="var(--color-leaf)" stopOpacity={0.22} />

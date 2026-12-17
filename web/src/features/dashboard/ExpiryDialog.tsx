@@ -14,7 +14,15 @@ export const MAX_CUSTOM_DAYS = 3650;
 const validDay = (s: string) => /^\d{4}-\d{2}-\d{2}$/.test(s) && new Date(`${s}T00:00:00Z`).toISOString().startsWith(s);
 
 /** 날짜 계산기(예전 앱의 '날짜 계산기' 창). 기준 날짜에서 20일·30일, 원하는 일수 뒤의 날짜를 보여 준다. */
-export function ExpiryDialog({ open, onOpenChange }: { open: boolean; onOpenChange: (o: boolean) => void }) {
+export function ExpiryDialog({
+  open,
+  onOpenChange,
+  restoreFocus,
+}: {
+  open: boolean;
+  onOpenChange: (o: boolean) => void;
+  restoreFocus?: () => void;
+}) {
   const id = useId();
   const [base, setBase] = useState(() => todayKst());
   const [days, setDays] = useState("");
@@ -42,6 +50,7 @@ export function ExpiryDialog({ open, onOpenChange }: { open: boolean; onOpenChan
     <Modal
       open={open}
       onOpenChange={onOpenChange}
+      restoreFocus={restoreFocus}
       title="날짜 계산기"
       description="기준 날짜를 골라 며칠 뒤가 언제인지 계산해요."
       footer={<Button onClick={() => onOpenChange(false)}>닫기</Button>}

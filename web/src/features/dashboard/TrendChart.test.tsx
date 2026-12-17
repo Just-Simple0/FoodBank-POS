@@ -15,8 +15,15 @@ describe("방문 추이 그래프", () => {
     expect(container).toBeEmptyDOMElement();
   });
 
-  it("그림은 화면 읽기 프로그램에서 숨긴다(숫자는 표로 준다)", () => {
-    const { container } = render(<TrendChart data={[{ day: "2026-12-16", visitors: 3 }]} />);
+  it("그림은 화면 읽기 프로그램에서 숨기고 Tab 순서에도 넣지 않는다(숫자는 표로 준다)", () => {
+    const data = [
+      { day: "2026-12-15", visitors: 1 },
+      { day: "2026-12-16", visitors: 3 },
+    ];
+    const { container } = render(<TrendChart data={data} />);
     expect(container.firstElementChild).toHaveAttribute("aria-hidden", "true");
+    expect(container.querySelector("svg")).not.toBeNull();
+    // 툴팁 상자의 tabindex=-1은 Tab 순서에 들지 않는다.
+    expect(container.querySelector('[tabindex]:not([tabindex^="-"])')).toBeNull();
   });
 });

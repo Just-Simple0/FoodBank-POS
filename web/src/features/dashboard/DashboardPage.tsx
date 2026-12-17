@@ -1,5 +1,5 @@
 import type { ReactNode } from "react";
-import { useId, useState } from "react";
+import { useId, useRef, useState } from "react";
 import { Link } from "react-router";
 import { useDashboard } from "../../api/dashboard";
 import { Button } from "../../components/Button";
@@ -20,6 +20,7 @@ export function DashboardPage() {
   const q = useDashboard();
   const d = q.data;
   const [expiryOpen, setExpiryOpen] = useState(false);
+  const expiryButton = useRef<HTMLButtonElement>(null);
   const today = todayKst();
 
   return (
@@ -85,7 +86,7 @@ export function DashboardPage() {
 
         <Card
           title={
-            <button type="button" className="stretch text-left" onClick={() => setExpiryOpen(true)} aria-haspopup="dialog">
+            <button ref={expiryButton} type="button" className="stretch text-left" onClick={() => setExpiryOpen(true)} aria-haspopup="dialog">
               임박 기준일
             </button>
           }
@@ -109,7 +110,8 @@ export function DashboardPage() {
           {d.holidaysUnknown && " 공휴일 목록을 받아오지 못해 이번에는 주말과 근로자의 날만 건너뛰었어요."}
         </p>
       )}
-      <ExpiryDialog open={expiryOpen} onOpenChange={setExpiryOpen} />
+      {/* 닫으면 연 버튼으로 초점을 돌려준다(Radix Trigger가 아니라 직접 맞춘다). */}
+      <ExpiryDialog open={expiryOpen} onOpenChange={setExpiryOpen} restoreFocus={() => expiryButton.current?.focus()} />
     </>
   );
 }

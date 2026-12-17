@@ -151,5 +151,13 @@ describe("대시보드", () => {
     expect(base).toHaveValue(today);
     await user.click(within(dialog).getAllByRole("button", { name: "닫기" })[0]!);
     await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+    // 닫으면 연 버튼으로 초점이 돌아온다(Esc로 닫아도).
+    const opener = within(card).getByRole("button", { name: "임박 기준일" });
+    await waitFor(() => expect(opener).toHaveFocus());
+    await user.keyboard("{Enter}");
+    await screen.findByRole("dialog", { name: "날짜 계산기" });
+    await user.keyboard("{Escape}");
+    await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+    await waitFor(() => expect(opener).toHaveFocus());
   });
 });
