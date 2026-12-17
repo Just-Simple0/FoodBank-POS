@@ -317,11 +317,12 @@ begin
   Node := Quote(ExpandConstant('{app}\node\node.exe'));
   Cli := Quote(ExpandConstant('{app}\app\server\dist\cli.js'));
   Cmd := ExpandConstant('{cmd}');
-  { 서비스를 다시 등록한다. 앱이 안 켜지면(DB 구조가 이전 버전) 구조를 맞추고 한 번 더. }
-  Line := '/c "' + Node + ' ' + Cli + ' service install || (' + Node + ' ' + Cli + ' migrate && ' + Node + ' ' + Cli +
-    ' service install) & echo. & pause"';
+  { 서비스를 다시 등록한다. 앱이 안 켜지면(DB 구조가 이전 버전) 구조를 맞추고 한 번 더.
+    창은 결과를 읽을 수 있게 멈춘 뒤, 성공이면 0, 둘 다 실패면 1로 끝난다(pause의 종료 코드가 결과를 덮지 않게). }
+  Line := '/c "(' + Node + ' ' + Cli + ' service install || (' + Node + ' ' + Cli + ' migrate && ' + Node + ' ' + Cli +
+    ' service install)) && (echo. & pause & exit 0) || (echo. & pause & exit 1)"';
   WizardForm.StatusLabel.Caption := '서비스를 다시 등록하는 중… 새로 열린 창의 안내를 따르세요.';
-  if not Exec(Cmd, Line, DataDir + '\..', SW_SHOWNORMAL, ewWaitUntilTerminated, Code) then
+  if not Exec(Cmd, Line, DataDir + '\..', SW_SHOWNORMAL, ewWaitUntilTerminated, Code) or (Code <> 0) then
     MsgBox('서비스를 다시 등록하지 못했어요. 관리자 권한 PowerShell에서 pos service install로 하세요.', mbError, MB_OK);
 end;
 
