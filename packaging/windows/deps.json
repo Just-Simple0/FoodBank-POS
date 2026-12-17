@@ -22,10 +22,11 @@
     "home": "https://github.com/winsw/winsw"
   },
   "vcredist": {
-    "$comment": "PostgreSQL 실행 파일에 필요한 Visual C++ 런타임. Microsoft가 같은 주소의 파일을 새 버전으로 바꾸므로 sha256 대신 Microsoft 서명(Authenticode)을 확인한다.",
+    "$comment": "PostgreSQL 실행 파일에 필요한 Visual C++ 런타임. Microsoft가 같은 주소의 파일을 새 버전으로 바꾸므로 sha256 대신 Microsoft 서명(Authenticode)을 확인한다: 상태 Valid, 인증서 구조에서 읽은 조직(O, OID 2.5.4.10)이 하나뿐이고 signer와 같음, 인증서 사슬의 맨 위가 roots(Microsoft Root Certificate Authority 2011·2010의 지문) 중 하나.",
     "version": "14",
     "url": "https://aka.ms/vs/17/release/vc_redist.x64.exe",
     "signer": "Microsoft Corporation",
+    "roots": ["8F43288AD272F3103B6FB1428485EA3014C0BCFE", "3B1EFD3A66EA28B16697394703A72CA340A05BD5"],
     "license": "Microsoft Visual C++ Redistributable 사용 조건",
     "home": "https://learn.microsoft.com/cpp/windows/latest-supported-vc-redist"
   }

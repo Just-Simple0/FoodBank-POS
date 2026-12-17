@@ -157,4 +157,4 @@ Remove-Item "$env:USERPROFILE\Documents\foodbank-restore.dump"
 
 묶음은 로컬에서도 만들 수 있습니다: `npm run build` → `node tools/release/package.mjs --check`.
 
-설치 파일은 Windows에서 [Inno Setup 6](https://jrsoftware.org/isinfo.php)을 깐 뒤 `npm run build` → `node tools/release/installer.mjs`. 함께 넣는 Node·PostgreSQL·WinSW의 버전과 sha256은 `packaging/windows/deps.json`에 있습니다. 바꿀 때는 sha256도 함께 고치세요(비우면 빌드가 받은 파일의 값을 알려 주지만 태그 릴리스는 멈춥니다). Visual C++ 런타임 설치 파일은 Microsoft가 같은 주소에서 새 버전으로 바꾸므로 빌드할 때마다 새로 받고 Microsoft 서명을 확인합니다.
+설치 파일은 Windows에서 [Inno Setup 6](https://jrsoftware.org/isinfo.php)을 깐 뒤 `npm run build` → `node tools/release/installer.mjs`. 함께 넣는 Node·PostgreSQL·WinSW의 버전과 sha256은 `packaging/windows/deps.json`에 있습니다. 바꿀 때는 sha256도 함께 고치세요(비우면 빌드가 받은 파일의 값을 알려 주지만 태그 릴리스는 멈춥니다). Visual C++ 런타임 설치 파일은 Microsoft가 같은 주소에서 새 버전으로 바꾸므로 빌드할 때마다 새로 받고 Microsoft 서명(인증서의 조직과 Microsoft 루트 인증서 지문)을 확인합니다. Microsoft가 루트를 바꾸면 `vcredist.roots`에 새 지문을 더하세요.

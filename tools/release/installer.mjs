@@ -58,6 +58,7 @@ export function parseDeps(text) {
     if (typeof vc.url !== "string" || !vc.url.startsWith("https://")) problems.push("vcredist.url은 https 주소여야 해요");
     else if (!vc.url.endsWith("/vc_redist.x64.exe")) problems.push("vcredist.url은 vc_redist.x64.exe여야 해요");
     if (typeof vc.signer !== "string" || !/^[A-Za-z0-9 .]+$/.test(vc.signer)) problems.push("vcredist.signer가 없어요");
+    if (!Array.isArray(vc.roots) || !vc.roots.length || !vc.roots.every((r) => typeof r === "string" && /^[0-9A-F]{40}$/.test(r))) problems.push("vcredist.roots는 대문자 40자리 인증서 지문 목록이어야 해요");
     if (typeof vc.license !== "string" || !vc.license) problems.push("vcredist.license가 없어요");
   }
   if (problems.length) throw new Error(`deps.json: ${problems.join(", ")}`);
@@ -70,52 +71,95 @@ export function checkSha256(actual, expected) {
   return actual.toLowerCase() === expected.toLowerCase() ? "ok" : "mismatch";
 }
 
-/**
- * 인증서 주체(X.500 이름, "CN=..., O=..., C=US")를 [키, 값] 목록으로 나눈다.
- * 따옴표 안의 쉼표와 백슬래시로 이스케이프한 글자(\,)는 값의 일부로 본다(구분자로 보면 남의 이름 안에 O=를 숨길 수 있다).
- */
-export function parseDn(subject) {
-  const parts = [];
-  let cur = "";
-  let quoted = false;
-  const s = String(subject);
-  for (let i = 0; i < s.length; i++) {
-    const ch = s[i];
-    if (ch === "\\" && i + 1 < s.length) {
-      cur += s[++i];
-      continue;
-    }
-    if (ch === '"') {
-      quoted = !quoted;
-      continue;
-    }
-    if ((ch === "," || ch === "+") && !quoted) {
-      parts.push(cur);
-      cur = "";
-      continue;
-    }
-    cur += ch;
+/** DER 한 덩어리(태그·길이·값)를 읽는다. 모양이 맞지 않으면 예외. */
+function derAt(buf, off) {
+  if (off + 2 > buf.length) throw new Error("DER가 짧아요");
+  const tag = buf[off];
+  let len = buf[off + 1];
+  let start = off + 2;
+  if (len & 0x80) {
+    const n = len & 0x7f;
+    if (n < 1 || n > 4 || start + n > buf.length) throw new Error("DER 길이가 이상해요");
+    len = 0;
+    for (let i = 0; i < n; i++) len = len * 256 + buf[start + i];
+    start += n;
   }
-  parts.push(cur);
-  return parts
-    .map((p) => p.trim())
-    .filter(Boolean)
-    .map((p) => {
-      const at = p.indexOf("=");
-      return at < 0 ? [p.toUpperCase(), ""] : [p.slice(0, at).trim().toUpperCase(), p.slice(at + 1).trim()];
-    });
+  const end = start + len;
+  if (end > buf.length) throw new Error("DER가 잘렸어요");
+  return { tag, start, end };
+}
+
+function derChildren(buf, node) {
+  const out = [];
+  for (let off = node.start; off < node.end; ) {
+    const c = derAt(buf, off);
+    if (c.end > node.end) throw new Error("DER가 잘렸어요");
+    out.push(c);
+    off = c.end;
+  }
+  return out;
+}
+
+function derOid(b) {
+  if (!b.length) throw new Error("OID가 비었어요");
+  const parts = [Math.min(2, Math.floor(b[0] / 40)), b[0] - Math.min(2, Math.floor(b[0] / 40)) * 40];
+  let v = 0;
+  for (let i = 1; i < b.length; i++) {
+    v = v * 128 + (b[i] & 0x7f);
+    if (!(b[i] & 0x80)) {
+      parts.push(v);
+      v = 0;
+    }
+  }
+  return parts.join(".");
+}
+
+function derString(tag, b) {
+  if (tag === 0x0c || tag === 0x13 || tag === 0x16) return b.toString("utf8"); // UTF8String·PrintableString·IA5String
+  if (tag === 0x1e) return Buffer.from(b).swap16().toString("utf16le"); // BMPString(UTF-16 BE)
+  throw new Error(`알 수 없는 문자열 형식(0x${tag.toString(16)})`);
 }
 
 /**
- * Get-AuthenticodeSignature 결과("상태|서명 인증서 주체")가 믿을 만한지.
- * 상태가 Valid이고 주체의 O(조직)가 하나뿐이며 signer와 정확히 같아야 한다.
+ * 인증서 주체의 원래 바이트(X.500 Name, DER)를 [OID, 값] 목록으로 읽는다. 표시용 문자열을 자르지 않아
+ * 다른 값 안의 쉼표·따옴표·"O=" 글자에 속지 않는다. 모양이 맞지 않으면 예외.
  */
-export function checkSigner(output, signer) {
-  const [status, ...rest] = String(output).trim().split("|");
+export function parseNameDer(der) {
+  const buf = Buffer.isBuffer(der) ? der : Buffer.from(der);
+  const name = derAt(buf, 0);
+  if (name.tag !== 0x30 || name.end !== buf.length) throw new Error("Name이 SEQUENCE가 아니에요");
+  const out = [];
+  for (const rdn of derChildren(buf, name)) {
+    if (rdn.tag !== 0x31) throw new Error("RDN이 SET이 아니에요");
+    for (const atv of derChildren(buf, rdn)) {
+      if (atv.tag !== 0x30) throw new Error("속성이 SEQUENCE가 아니에요");
+      const [oid, val, ...extra] = derChildren(buf, atv);
+      if (!oid || !val || extra.length || oid.tag !== 0x06) throw new Error("속성 모양이 이상해요");
+      out.push([derOid(buf.subarray(oid.start, oid.end)), derString(val.tag, buf.subarray(val.start, val.end))]);
+    }
+  }
+  return out;
+}
+
+const OID_ORG = "2.5.4.10";
+
+/**
+ * 서명 확인 결과가 믿을 만한지. status는 Get-AuthenticodeSignature의 상태, subject는 서명 인증서 주체의
+ * DER(base64), root는 인증서 사슬 맨 위 인증서의 지문. 상태가 Valid이고, 조직(O)이 하나뿐이며 signer와 정확히 같고,
+ * 사슬 맨 위가 roots 중 하나여야 한다(Valid는 누군가의 유효한 서명일 뿐, Microsoft 서명이라는 뜻은 아니다).
+ */
+export function checkSigner({ status, subject, root }, dep) {
   if (status !== "Valid") return `서명이 유효하지 않아요(${status || "없음"})`;
-  const subject = rest.join("|");
-  const orgs = parseDn(subject).filter(([k]) => k === "O");
-  if (orgs.length !== 1 || orgs[0][1] !== signer) return `서명한 곳이 ${signer}가 아니에요(${subject || "없음"})`;
+  let attrs;
+  try {
+    attrs = parseNameDer(Buffer.from(String(subject || ""), "base64"));
+  } catch (e) {
+    return `서명 인증서의 주체를 읽지 못했어요(${e.message})`;
+  }
+  const orgs = attrs.filter(([oid]) => oid === OID_ORG).map(([, v]) => v);
+  if (orgs.length !== 1 || orgs[0] !== dep.signer) return `서명한 곳이 ${dep.signer}가 아니에요(조직: ${orgs.join(" / ") || "없음"})`;
+  const r = String(root || "").trim().toUpperCase();
+  if (!dep.roots.includes(r)) return `서명 인증서 사슬의 맨 위가 알려진 ${dep.signer} 루트가 아니에요(${r || "없음"})`;
   return "ok";
 }
 
@@ -267,6 +311,29 @@ export function windowsPowerShellEnv(extra, base = process.env) {
 }
 
 /** Visual C++ 런타임 설치 파일: 매번 새로 받고 Microsoft 서명을 확인한다(같은 주소가 새 버전으로 바뀐다). */
+/**
+ * 서명 상태, 서명 인증서 주체의 DER(base64), 인증서 사슬 맨 위의 지문, 파일 버전을 한 줄씩 찍는다.
+ * 사슬은 폐기 확인 없이 만든다(서명 자체의 유효성은 Get-AuthenticodeSignature가 본다).
+ */
+const SIGNATURE_PS = [
+  "$f = $env:FBPOS_SIGNED_FILE",
+  "$s = Get-AuthenticodeSignature -LiteralPath $f",
+  "$c = $s.SignerCertificate",
+  "$root = ''",
+  "$subject = ''",
+  "if ($c) {",
+  "  $subject = [Convert]::ToBase64String($c.SubjectName.RawData)",
+  "  $ch = New-Object System.Security.Cryptography.X509Certificates.X509Chain",
+  "  $ch.ChainPolicy.RevocationMode = 'NoCheck'",
+  "  $null = $ch.Build($c)",
+  "  if ($ch.ChainElements.Count) { $root = $ch.ChainElements[$ch.ChainElements.Count - 1].Certificate.Thumbprint }",
+  "}",
+  '"$($s.Status)"',
+  "$subject",
+  "$root",
+  "(Get-Item -LiteralPath $f).VersionInfo.FileVersion",
+].join("; ").replace(/\{; /g, "{ ").replace(/; \}/g, " }");
+
 async function fetchSigned(key, dep, cache) {
   const file = path.join(cache, fileNameOf(dep.url));
   fs.rmSync(file, { force: true });
@@ -278,12 +345,12 @@ async function fetchSigned(key, dep, cache) {
       "-NoProfile",
       "-NonInteractive",
       "-Command",
-      '$s = Get-AuthenticodeSignature -LiteralPath $env:FBPOS_SIGNED_FILE; "$($s.Status)|$($s.SignerCertificate.Subject)"; (Get-Item -LiteralPath $env:FBPOS_SIGNED_FILE).VersionInfo.FileVersion',
+      SIGNATURE_PS,
     ],
     { encoding: "utf8", env: windowsPowerShellEnv({ FBPOS_SIGNED_FILE: file }) },
   );
-  const [sig = "", version = ""] = out.split(/\r?\n/);
-  const r = checkSigner(sig, dep.signer);
+  const [status = "", subject = "", rootPrint = "", version = ""] = out.split(/\r?\n/).map((l) => l.trim());
+  const r = checkSigner({ status, subject, root: rootPrint }, dep);
   if (r !== "ok") {
     fs.rmSync(file, { force: true });
     fail(`${key}: ${r}`);

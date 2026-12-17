@@ -5,7 +5,7 @@ import os from "node:os";
 import path from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
-import { checkSha256, checkSigner, fileNameOf, parseDn, isccCandidates, keepPgPath, parseDeps, peLinkerVersion, requiredVcMinor, vcMinorOf, windowsPowerShellEnv, sha256File, sha256Line, thirdPartyText } from "./installer.mjs";
+import { checkSha256, checkSigner, fileNameOf, parseNameDer, isccCandidates, keepPgPath, parseDeps, peLinkerVersion, requiredVcMinor, vcMinorOf, windowsPowerShellEnv, sha256File, sha256Line, thirdPartyText } from "./installer.mjs";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..");
 const depsText = fs.readFileSync(path.join(root, "packaging", "windows", "deps.json"), "utf8");
@@ -38,26 +38,61 @@ test("deps.json: 이상한 값은 거절한다", () => {
   bad((d) => (d.vcredist.url = "https://example.com/vc_redist.x86.exe"), /vc_redist\.x64\.exe/);
   bad((d) => (d.vcredist.url = "http://aka.ms/vs/17/release/vc_redist.x64.exe"), /https/);
   bad((d) => (d.vcredist.signer = ""), /signer/);
+  bad((d) => (d.vcredist.roots = []), /roots/);
+  bad((d) => (d.vcredist.roots = ["8f43288ad272f3103b6fb1428485ea3014c0bcfe"]), /roots/);
   bad((d) => (d.vcredist.version = "14.40"), /주 버전/);
 });
 
-test("Visual C++ 런타임 설치 파일은 Microsoft의 유효한 서명만 받는다", () => {
-  const ms = "CN=Microsoft Corporation, O=Microsoft Corporation, L=Redmond, S=Washington, C=US";
-  assert.equal(checkSigner(`Valid|${ms}\r\n`, "Microsoft Corporation"), "ok");
-  assert.match(checkSigner(`HashMismatch|${ms}`, "Microsoft Corporation"), /유효하지 않아요\(HashMismatch\)/);
-  assert.match(checkSigner("NotSigned|", "Microsoft Corporation"), /NotSigned/);
-  assert.match(checkSigner("", "Microsoft Corporation"), /없음/);
-  // 이름만 비슷한 조직, CN에만 있는 이름은 거절한다.
-  assert.match(checkSigner("Valid|CN=Microsoft Corporation, O=Microsoft Corporation Fake, C=US", "Microsoft Corporation"), /서명한 곳/);
-  assert.match(checkSigner("Valid|CN=Microsoft Corporation, O=Example Ltd, C=US", "Microsoft Corporation"), /서명한 곳/);
-  assert.match(checkSigner("Valid|CN=Example, C=US", "Microsoft Corporation"), /서명한 곳/);
-  // 이스케이프한 쉼표나 따옴표 안에 O=를 숨겨도, O가 둘이어도 거절한다.
-  assert.match(checkSigner("Valid|CN=Evil\\, O=Microsoft Corporation, O=Evil Inc, C=US", "Microsoft Corporation"), /서명한 곳/);
-  assert.match(checkSigner('Valid|CN="Evil, O=Microsoft Corporation", O=Evil Inc, C=US', "Microsoft Corporation"), /서명한 곳/);
-  assert.match(checkSigner('Valid|CN="Evil, O=Microsoft Corporation", C=US', "Microsoft Corporation"), /서명한 곳/);
-  assert.match(checkSigner("Valid|CN=X, O=Microsoft Corporation, O=Evil Inc, C=US", "Microsoft Corporation"), /서명한 곳/);
-  assert.equal(checkSigner('Valid|CN=Microsoft Corporation, O="Microsoft Corporation", C=US', "Microsoft Corporation"), "ok");
-  assert.deepEqual(parseDn('CN="a, b", O=c\\, d+OU=e'), [["CN", "a, b"], ["O", "c, d"], ["OU", "e"]]);
+// 시험용 X.500 이름(DER) 만들기: [[OID, 값, 문자열 태그?], ...]을 RDN 하나씩으로.
+function der(tag, body) {
+  const len = body.length < 0x80 ? Buffer.from([body.length]) : body.length < 0x100 ? Buffer.from([0x81, body.length]) : Buffer.from([0x82, body.length >> 8, body.length & 0xff]);
+  return Buffer.concat([Buffer.from([tag]), len, body]);
+}
+function oid(dotted) {
+  const [a, b, ...rest] = dotted.split(".").map(Number);
+  const bytes = [a * 40 + b];
+  for (const n of rest) {
+    const chunk = [n & 0x7f];
+    for (let v = n >> 7; v; v >>= 7) chunk.unshift((v & 0x7f) | 0x80);
+    bytes.push(...chunk);
+  }
+  return der(0x06, Buffer.from(bytes));
+}
+function nameDer(rdns) {
+  return der(
+    0x30,
+    Buffer.concat(rdns.map((atvs) => der(0x31, Buffer.concat(atvs.map(([o, v, t = 0x0c]) => der(0x30, Buffer.concat([oid(o), der(t, t === 0x1e ? Buffer.from(v, "utf16le").swap16() : Buffer.from(v, "utf8"))]))))))),
+  );
+}
+const CN = "2.5.4.3";
+const O = "2.5.4.10";
+const C = "2.5.4.6";
+
+test("Visual C++ 런타임 설치 파일은 Microsoft의 유효한 서명만 받는다(인증서 구조의 조직과 사슬 맨 위 지문)", () => {
+  const dep = parseDeps(depsText).vcredist;
+  const root = dep.roots[0];
+  const b64 = (rdns) => nameDer(rdns).toString("base64");
+  const ms = b64([[[C, "US", 0x13]], [[O, "Microsoft Corporation"]], [[CN, "Microsoft Corporation"]]]);
+  assert.equal(checkSigner({ status: "Valid", subject: ms, root }, dep), "ok");
+  assert.equal(checkSigner({ status: "Valid", subject: ms, root: root.toLowerCase() }, dep), "ok");
+  // BMPString으로 적힌 조직도 읽는다.
+  assert.equal(checkSigner({ status: "Valid", subject: b64([[[O, "Microsoft Corporation", 0x1e]]]), root }, dep), "ok");
+  assert.match(checkSigner({ status: "HashMismatch", subject: ms, root }, dep), /유효하지 않아요\(HashMismatch\)/);
+  assert.match(checkSigner({ status: "", subject: "", root: "" }, dep), /없음/);
+  // 사슬 맨 위가 Microsoft 루트가 아니면(다른 곳의 유효한 서명) 거절한다.
+  assert.match(checkSigner({ status: "Valid", subject: ms, root: "A".repeat(40) }, dep), /루트가 아니에요/);
+  assert.match(checkSigner({ status: "Valid", subject: ms, root: "" }, dep), /루트가 아니에요\(없음\)/);
+  // 비슷한 이름, 조직 없음, 조직 둘, 다른 값 안에 "O=" 글자를 숨긴 이름은 거절한다.
+  assert.match(checkSigner({ status: "Valid", subject: b64([[[O, "Microsoft Corporation Fake"]]]), root }, dep), /서명한 곳/);
+  assert.match(checkSigner({ status: "Valid", subject: b64([[[CN, "Microsoft Corporation"]]]), root }, dep), /조직: 없음/);
+  assert.match(checkSigner({ status: "Valid", subject: b64([[[O, "Microsoft Corporation"]], [[O, "Evil Inc"]]]), root }, dep), /서명한 곳/);
+  assert.match(checkSigner({ status: "Valid", subject: b64([[[O, "Microsoft Corporation"], [O, "Microsoft Corporation"]]]), root }, dep), /서명한 곳/);
+  assert.match(checkSigner({ status: "Valid", subject: b64([[[CN, "Evil, O=Microsoft Corporation"]], [[O, "Evil Inc"]]]), root }, dep), /서명한 곳/);
+  assert.match(checkSigner({ status: "Valid", subject: b64([[[CN, 'x", O=Microsoft Corporation']]]), root }, dep), /조직: 없음/);
+  // 모양이 깨진 DER는 읽지 못했다고 거절한다.
+  assert.match(checkSigner({ status: "Valid", subject: nameDer([[[O, "Microsoft Corporation"]]]).subarray(0, 10).toString("base64"), root }, dep), /주체를 읽지 못했어요/);
+  assert.match(checkSigner({ status: "Valid", subject: b64([[[O, "Microsoft Corporation", 0x04]]]), root }, dep), /주체를 읽지 못했어요/);
+  assert.deepEqual(parseNameDer(nameDer([[[CN, "a, b"], [O, "c"]], [[C, "US", 0x13]]])), [[CN, "a, b"], [O, "c"], [C, "US"]]);
 });
 
 test("sha256 맞추기", () => {
