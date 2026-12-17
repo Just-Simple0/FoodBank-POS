@@ -41,10 +41,14 @@ export const APP_DB = "foodbank_pos";
  */
 export const EXIT_SERVICE_PENDING = 3;
 
-/** 설정이 끝났으면(0) 이어서 서비스를 등록한다. 등록만 실패하면 EXIT_SERVICE_PENDING을 돌려준다. */
+/** 설정이 끝났으면(0) 이어서 서비스를 등록한다. 등록만 실패하면(예외로 멈춰도) EXIT_SERVICE_PENDING을 돌려준다. */
 export async function setupThenService(setupCode: number, install: () => Promise<number>, err: (m: string) => void): Promise<number> {
   if (setupCode !== 0) return setupCode;
-  if ((await install()) === 0) return 0;
+  try {
+    if ((await install()) === 0) return 0;
+  } catch (e) {
+    err(`서비스를 등록하지 못했어요: ${(e as Error).message}`);
+  }
   err("서비스 등록이 끝나지 않았어요. 설정은 끝났으니 문제를 고친 뒤 관리자 권한 PowerShell에서 pos service install만 다시 하세요.");
   return EXIT_SERVICE_PENDING;
 }

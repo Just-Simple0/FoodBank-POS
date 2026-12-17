@@ -414,11 +414,18 @@ describe("pos setup", () => {
     assert.match(t.errs.join("\n"), /치운 뒤 pos setup --test-install을 다시/);
   });
 
-  it("설정이 끝난 뒤 서비스 등록만 실패하면 서비스 등록만 다시 하라는 코드로 끝낸다", async () => {
+  it("설정이 끝난 뒤 서비스 등록만 실패하거나 예외로 멈추면 서비스 등록만 다시 하라는 코드로 끝낸다", async () => {
     const errs: string[] = [];
     const e = (m: string) => errs.push(m);
     assert.equal(await setupThenService(0, async () => 0, e), 0);
     assert.equal(await setupThenService(0, async () => 1, e), EXIT_SERVICE_PENDING);
+    assert.match(errs.join("\n"), /pos service install만 다시/);
+    errs.length = 0;
+    const thrown = async (): Promise<number> => {
+      throw new Error("서비스 등록 예외(예시)");
+    };
+    assert.equal(await setupThenService(0, thrown, e), EXIT_SERVICE_PENDING);
+    assert.match(errs.join("\n"), /서비스 등록 예외\(예시\)/);
     assert.match(errs.join("\n"), /pos service install만 다시/);
     let called = false;
     const install = async () => ((called = true), 0);
