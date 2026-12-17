@@ -13,7 +13,7 @@ import { runSetup, type SetupDeps } from "../src/ops/setup.js";
 import { dataLayout, exeInstall, installPaths, LAYOUT_MARKER, PS_UTF8, scoopInstall, type InstallPaths, type RunOptions, type Runner } from "../src/ops/system.js";
 import { copyRunnerNode, launchUpdateTask, RUNNER_NODE, samePath, UPDATE_TASK, updateLogName } from "../src/ops/update-launch.js";
 import { INSTALLER_ARGS, installerName, runUpdate, type UpdateDeps, type UpdateStatus } from "../src/ops/update.js";
-import { acquireUpdateLock, GUARD_FILE, lockPath, parseBootId, tasklistIsPos, updateLocked, type LockEnv } from "../src/update-lock.js";
+import { acquireUpdateLock, GUARD_FILE, lockPath, parseBootId, takeGuard, tasklistIsPos, updateLocked, type LockEnv } from "../src/update-lock.js";
 import { inProgress, readStatus, STALE_MS, statusPath, writeStatus } from "../src/update-status.js";
 
 /**
@@ -638,35 +638,47 @@ describe("업데이트 잠금", () => {
     assert.equal(JSON.parse(fs.readFileSync(lockPath(dir), "utf8")).pid, 200);
   });
 
-  it("다른 프로세스가 회수 중(보호 표시)이면 버려진 잠금도 지우지 않고, 끝난 프로세스의 보호 표시만 치운다", () => {
+  it("다른 프로세스가 회수 중(보호 표시)이면 버려진 잠금도 지우지 않고, 놓으면 회수한다", () => {
     const dir = path.join(tmp, "updates");
     assert.ok(acquireUpdateLock(dir, "cli", {}, env({ pid: 100 })).ok);
-    const guard = path.join(dir, GUARD_FILE);
-    fs.writeFileSync(guard, JSON.stringify({ pid: 999, token: "예시" }));
-    const old = new Date(Date.now() - 60_000);
-    fs.utimesSync(guard, old, old);
-    // 보호 표시를 잡은 999가 살아 있으면 오래돼도 치우지 않는다.
-    const guardAlive = env({ pid: 200, alive: (p) => p === 999 });
-    assert.equal(acquireUpdateLock(dir, "cli", {}, guardAlive).ok, false);
-    assert.equal(JSON.parse(fs.readFileSync(lockPath(dir), "utf8")).pid, 100);
-    assert.ok(fs.existsSync(guard));
-    // 999가 끝났으면 치우고 버려진 잠금을 가져간다.
-    const dead = env({ pid: 200, alive: () => false });
-    assert.ok(acquireUpdateLock(dir, "cli", {}, dead).ok);
-    assert.equal(JSON.parse(fs.readFileSync(lockPath(dir), "utf8")).pid, 200);
-    assert.equal(fs.existsSync(guard), false);
-  });
-
-  it("읽을 수 없는 보호 표시는 잠깐 지난 뒤에만 치운다", () => {
-    const dir = path.join(tmp, "updates");
-    assert.ok(acquireUpdateLock(dir, "cli", {}, env({ pid: 100 })).ok);
-    const guard = path.join(dir, GUARD_FILE);
-    fs.writeFileSync(guard, "{");
+    const held = takeGuard(dir, env({ pid: 999 }));
+    assert.ok(held);
+    // 보호 표시는 한 번에 하나만.
+    assert.equal(takeGuard(dir, env({ pid: 300 })), null);
     const dead = env({ pid: 200, alive: () => false });
     assert.equal(acquireUpdateLock(dir, "cli", {}, dead).ok, false);
-    const old = new Date(Date.now() - 60_000);
-    fs.utimesSync(guard, old, old);
+    assert.equal(JSON.parse(fs.readFileSync(lockPath(dir), "utf8")).pid, 100);
+    held();
     assert.ok(acquireUpdateLock(dir, "cli", {}, dead).ok);
+    assert.equal(JSON.parse(fs.readFileSync(lockPath(dir), "utf8")).pid, 200);
+  });
+
+  it("Windows: 보호 표시는 OS 잠금이라 다른 프로세스가 열지 못하고, 잡은 프로세스가 끝나면 풀린다(파일을 지우지 않음)", { skip: process.platform !== "win32" && "보호 표시의 OS 잠금은 Windows 전용" }, async () => {
+    const dir = path.join(tmp, "updates");
+    fs.mkdirSync(dir, { recursive: true });
+    const release = takeGuard(dir, env());
+    assert.ok(release);
+    assert.throws(() => fs.readFileSync(path.join(dir, GUARD_FILE)), /EBUSY|EPERM|EACCES/);
+    release();
+    assert.ok(fs.existsSync(path.join(dir, GUARD_FILE)));
+    // 보호 표시를 잡은 채 끝난 프로세스: OS가 풀어 다시 잡힌다.
+    const worker = path.join(tmp, "guard-worker.ts");
+    fs.writeFileSync(
+      worker,
+      [
+        `import { takeGuard } from ${JSON.stringify(pathToFileURL(path.resolve("src/update-lock.ts")).href)};`,
+        "const g = takeGuard(process.argv[2]!);",
+        "console.log(g ? 'held' : 'no');",
+        "process.exit(0);",
+      ].join("\n"),
+    );
+    const out = await new Promise<string>((resolve, reject) =>
+      execFile(process.execPath, ["--import", "tsx", worker, dir], { cwd: process.cwd() }, (e, stdout) => (e ? reject(e) : resolve(stdout.trim()))),
+    );
+    assert.equal(out, "held");
+    const again = takeGuard(dir, env());
+    assert.ok(again);
+    again();
   });
 
   it("같은 버려진 잠금을 여러 프로세스가 동시에 회수해도 하나만 잡는다", async () => {
@@ -687,6 +699,8 @@ describe("업데이트 잠금", () => {
       const dir = path.join(tmp, `race${round}`);
       fs.mkdirSync(dir, { recursive: true });
       fs.writeFileSync(lockPath(dir), JSON.stringify({ owner: "cli", pid: 999, startedAt: new Date().toISOString() }));
+      // Windows: 끝난 프로세스가 남긴 보호 표시 파일(OS 잠금은 이미 풀림)도 있는 채로 동시에 회수한다.
+      if (process.platform === "win32") fs.writeFileSync(path.join(dir, GUARD_FILE), JSON.stringify({ pid: 999, token: "예시" }));
       const startAt = Date.now() + 1500;
       const outs = await Promise.all(
         Array.from({ length: 6 }, () =>

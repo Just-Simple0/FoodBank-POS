@@ -11,15 +11,17 @@ import { STALE_MS } from "./update-status.js";
  * 파일 만들기(wx)가 한 번에 하나만 성공하므로, 두 프로세스가 같은 때 시작해도 하나만 진행한다.
  * 잠금 파일을 지우거나 바꾸는 일(버려진 잠금 회수, 화면 잠금 넘겨받기, 놓기)은 짧은 보호 표시(update.lock.guard) 안에서
  * 다시 확인한 뒤에만 한다. 그래서 두 프로세스가 같은 버려진 잠금을 동시에 회수해도, 한쪽이 새로 잡은 잠금을 다른 쪽이 지우지 않는다.
- * 터미널 잠금과 보호 표시는 시간이 지났다고 빼앗지 않는다. 잡은 프로세스가 끝났거나(Windows는 그 번호가 pos의 node인지까지 본다)
+ * 보호 표시는 Windows에서 OS 잠금(다른 프로세스와 나눠 쓰지 않게 연 파일)이라, 잡은 프로세스가 끝나면 OS가 풀고
+ * 아무도 이름을 지우거나 옮기지 않는다(살아 있는 표시가 사라지는 일이 없다). 다른 OS(개발·시험용)에서는 wx 파일이며 치우지 않는다.
+ * 터미널 잠금은 시간이 지났다고 빼앗지 않는다. 잡은 프로세스가 끝났거나(Windows는 그 번호가 pos의 node인지까지 본다)
  * PC가 다시 시작된 뒤일 때만 버려진 것으로 본다. 화면 잠금은 넘겨받기 전까지만 있으므로 시각으로 본다(작업 실행 제한 2시간).
  * 프로세스 번호·시각만 담는다(경로·비밀값 없음).
  */
 
 export const LOCK_FILE = "update.lock";
 export const GUARD_FILE = "update.lock.guard";
-/** 읽을 수 없는 보호 표시(쓰다 만 것)를 버려진 것으로 보기까지. 읽히는 표시는 잡은 프로세스가 끝났을 때만 치운다. */
-const GUARD_UNREADABLE_MS = 10_000;
+/** libuv(Windows)의 UV_FS_O_EXLOCK: 나눠 쓰기 없이 연다. 열려 있는 동안 다른 열기는 EBUSY. */
+const UV_FS_O_EXLOCK = 0x10000000;
 const GUARD_TRIES = 25;
 const GUARD_WAIT_MS = 20;
 /** 반쯤 쓴 잠금 파일을 버려진 것으로 보기까지(쓰는 중인 다른 프로세스를 기다린다). */
@@ -168,18 +170,27 @@ function sleepMs(ms: number) {
 }
 
 /**
- * 보호 표시를 잡는다. 못 잡으면 null.
- * 잡은 프로세스가 끝난 표시만 다른 이름으로 옮겨 치운다(시간이 지났다고 치우지 않는다). 옮긴 것이 판단한 표시와 다르면
- * (그사이 새로 잡힘) 덮어쓰지 않고(link) 되돌린다.
+ * 보호 표시를 잡는다. 못 잡으면 null. 놓는 함수를 돌려준다.
+ * - Windows: 보호 표시 파일을 나눠 쓰기 없이 열어 둔다. 놓으면 닫고, 프로세스가 도중에 끝나도 OS가 닫는다.
+ *   파일은 지우지 않으므로, 버려진 표시를 치우다 남의 살아 있는 표시를 지우는 일이 없다.
+ * - 다른 OS: wx로 만들고 놓을 때 지운다(개발·시험용. 업데이트 잠금은 Windows에서만 쓴다).
  */
 export function takeGuard(updatesDir: string, env: LockEnv = defaultLockEnv()): (() => void) | null {
   const g = path.join(updatesDir, GUARD_FILE);
-  const guard: { pid: number; token: string; boot?: string } = { pid: env.pid, token: randomUUID() };
-  const boot = env.boot?.();
-  if (boot !== undefined) guard.boot = boot;
-  const token = JSON.stringify(guard);
+  const win = process.platform === "win32";
+  const token = JSON.stringify({ pid: env.pid, token: randomUUID() });
   for (let i = 0; i < GUARD_TRIES; i++) {
     try {
+      if (win) {
+        const fd = fs.openSync(g, fs.constants.O_RDWR | fs.constants.O_CREAT | UV_FS_O_EXLOCK);
+        return () => {
+          try {
+            fs.closeSync(fd);
+          } catch {
+            // 이미 닫힘
+          }
+        };
+      }
       fs.writeFileSync(g, token, { flag: "wx" });
       return () => {
         try {
@@ -189,59 +200,12 @@ export function takeGuard(updatesDir: string, env: LockEnv = defaultLockEnv()): 
         }
       };
     } catch (e) {
-      if ((e as NodeJS.ErrnoException).code !== "EEXIST") throw e;
+      const code = (e as NodeJS.ErrnoException).code;
+      if (!(win ? code === "EBUSY" || code === "EPERM" || code === "EACCES" : code === "EEXIST")) throw e;
     }
-    breakStaleGuard(g, env);
     sleepMs(GUARD_WAIT_MS);
   }
   return null;
-}
-
-/** 보호 표시를 잡은 프로세스가 끝났는지. 읽을 수 없는 표시(쓰다 만 것)는 잠깐 지난 뒤에만. */
-function guardGone(text: string | null, file: string, env: LockEnv): boolean {
-  if (text === null) return false;
-  try {
-    const r = JSON.parse(text) as Record<string, unknown>;
-    if (Number.isInteger(r.pid)) return ownerGone(r.pid as number, typeof r.boot === "string" ? r.boot : undefined, env);
-  } catch {
-    // 아래에서 시각으로
-  }
-  try {
-    return Date.now() - fs.statSync(file).mtimeMs >= GUARD_UNREADABLE_MS;
-  } catch {
-    return false;
-  }
-}
-
-function readText(file: string): string | null {
-  try {
-    return fs.readFileSync(file, "utf8");
-  } catch {
-    return null;
-  }
-}
-
-function breakStaleGuard(g: string, env: LockEnv) {
-  const seen = readText(g);
-  if (!guardGone(seen, g, env)) return;
-  const aside = `${g}.${process.pid}.${randomUUID()}.broken`;
-  try {
-    fs.renameSync(g, aside);
-  } catch {
-    return;
-  }
-  if (readText(aside) !== seen) {
-    try {
-      fs.linkSync(aside, g);
-    } catch {
-      // 그사이 또 새 표시가 생김: 그쪽을 둔다.
-    }
-  }
-  try {
-    fs.unlinkSync(aside);
-  } catch {
-    // 이미 없음
-  }
 }
 
 const same = (a: LockInfo | null, b: LockInfo) => !!a && a.pid === b.pid && a.startedAt === b.startedAt && a.owner === b.owner;
