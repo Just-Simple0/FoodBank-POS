@@ -1,7 +1,6 @@
 import { execFileSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import fs from "node:fs";
-import os from "node:os";
 import path from "node:path";
 import { STALE_MS } from "./update-status.js";
 
@@ -21,8 +20,6 @@ export const LOCK_FILE = "update.lock";
 export const GUARD_FILE = "update.lock.guard";
 /** 읽을 수 없는 보호 표시(쓰다 만 것)를 버려진 것으로 보기까지. 읽히는 표시는 잡은 프로세스가 끝났을 때만 치운다. */
 const GUARD_UNREADABLE_MS = 10_000;
-/** PC 시작 시각을 잴 때의 오차. 이보다 다르면 다시 시작한 뒤로 본다. */
-const BOOT_TOLERANCE_MS = 120_000;
 const GUARD_TRIES = 25;
 const GUARD_WAIT_MS = 20;
 /** 반쯤 쓴 잠금 파일을 버려진 것으로 보기까지(쓰는 중인 다른 프로세스를 기다린다). */
@@ -34,8 +31,8 @@ export interface LockInfo {
   owner: LockOwner;
   pid: number;
   startedAt: string;
-  /** 잡을 때 PC가 시작된 시각(ms). 다시 시작한 뒤에는 같은 번호의 다른 프로세스를 잡은 쪽으로 착각하지 않는다. */
-  boot?: number;
+  /** 잡을 때의 부팅 번호. 다시 시작한 뒤에는 같은 번호의 다른 프로세스를 잡은 쪽으로 착각하지 않는다. */
+  boot?: string;
 }
 
 export type LockResult = { ok: true; release: () => void } | { ok: false; holder: LockInfo | null };
@@ -45,8 +42,8 @@ export interface LockEnv {
   pid: number;
   /** 그 프로세스가 살아 있는지. */
   alive: (pid: number) => boolean;
-  /** 이 PC가 시작된 시각(ms). 없으면 다시 시작했는지는 보지 않는다. */
-  boot?: () => number;
+  /** 이 PC의 부팅 번호(부팅마다 바뀌고 시계를 고쳐도 그대로). 모르면 undefined이고, 그러면 다시 시작했는지는 보지 않는다. */
+  boot?: () => string | undefined;
 }
 
 export const lockPath = (updatesDir: string) => path.join(updatesDir, LOCK_FILE);
@@ -82,14 +79,50 @@ export function processAlive(pid: number): boolean {
   }
 }
 
-export const bootTime = () => Date.now() - os.uptime() * 1000;
+/** reg query 출력에서 BootId 값(REG_DWORD 0x…). 없으면 undefined. */
+export function parseBootId(output: string): string | undefined {
+  const m = /\bBootId\s+REG_DWORD\s+(0x[0-9a-f]+)/i.exec(output);
+  return m ? `win:${Number.parseInt(m[1]!, 16)}` : undefined;
+}
 
-export const defaultLockEnv = (): LockEnv => ({ now: () => new Date(), pid: process.pid, alive: processAlive, boot: bootTime });
+let cachedBoot: { v: string | undefined } | null = null;
+
+/**
+ * 부팅 번호. 벽시계로 계산하지 않는다(시계를 고치면 바뀌므로).
+ * Windows: 부팅마다 늘어나는 레지스트리 값 BootId. Linux: /proc/sys/kernel/random/boot_id. 모르면 undefined.
+ */
+export function bootId(): string | undefined {
+  if (cachedBoot) return cachedBoot.v;
+  let v: string | undefined;
+  try {
+    if (process.platform === "win32") {
+      const out = execFileSync(
+        "reg.exe",
+        ["query", "HKLM\\SYSTEM\\CurrentControlSet\\Control\\Session Manager\\Memory Management\\PrefetchParameters", "/v", "BootId"],
+        { encoding: "utf8", windowsHide: true, timeout: 10_000 },
+      );
+      v = parseBootId(out);
+    } else if (process.platform === "linux") {
+      v = `linux:${fs.readFileSync("/proc/sys/kernel/random/boot_id", "utf8").trim()}`;
+    }
+  } catch {
+    v = undefined;
+  }
+  cachedBoot = { v };
+  return v;
+}
+
+export const defaultLockEnv = (): LockEnv => ({ now: () => new Date(), pid: process.pid, alive: processAlive, boot: bootId });
+
+/** 잠금을 잡을 때와 지금의 부팅 번호가 둘 다 있고 다르면 PC를 다시 시작한 것. */
+function rebooted(boot: string | undefined, env: LockEnv): boolean {
+  const now = env.boot?.();
+  return boot !== undefined && now !== undefined && now !== boot;
+}
 
 /** 잡은 프로세스가 끝났는지: PC가 다시 시작된 뒤이거나 그 프로세스가 없다. */
-function ownerGone(pid: number, boot: number | undefined, env: LockEnv): boolean {
-  if (boot !== undefined && env.boot && Math.abs(env.boot() - boot) > BOOT_TOLERANCE_MS) return true;
-  return !env.alive(pid);
+function ownerGone(pid: number, boot: string | undefined, env: LockEnv): boolean {
+  return rebooted(boot, env) || !env.alive(pid);
 }
 
 function readLock(file: string): LockInfo | null {
@@ -97,7 +130,7 @@ function readLock(file: string): LockInfo | null {
     const r = JSON.parse(fs.readFileSync(file, "utf8")) as Record<string, unknown>;
     if ((r.owner !== "screen" && r.owner !== "cli") || !Number.isInteger(r.pid) || typeof r.startedAt !== "string" || Number.isNaN(Date.parse(r.startedAt))) return null;
     const info: LockInfo = { owner: r.owner, pid: r.pid as number, startedAt: r.startedAt };
-    if (typeof r.boot === "number" && Number.isFinite(r.boot)) info.boot = r.boot;
+    if (typeof r.boot === "string" && r.boot) info.boot = r.boot;
     return info;
   } catch {
     return null;
@@ -119,7 +152,7 @@ function stale(file: string, info: LockInfo | null, env: LockEnv): boolean {
     }
   }
   if (info.owner === "cli") return ownerGone(info.pid, info.boot, env);
-  if (info.boot !== undefined && env.boot && Math.abs(env.boot() - info.boot) > BOOT_TOLERANCE_MS) return true;
+  if (rebooted(info.boot, env)) return true;
   return now - Date.parse(info.startedAt) >= STALE_MS;
 }
 
@@ -141,8 +174,9 @@ function sleepMs(ms: number) {
  */
 export function takeGuard(updatesDir: string, env: LockEnv = defaultLockEnv()): (() => void) | null {
   const g = path.join(updatesDir, GUARD_FILE);
-  const guard: { pid: number; token: string; boot?: number } = { pid: env.pid, token: randomUUID() };
-  if (env.boot) guard.boot = env.boot();
+  const guard: { pid: number; token: string; boot?: string } = { pid: env.pid, token: randomUUID() };
+  const boot = env.boot?.();
+  if (boot !== undefined) guard.boot = boot;
   const token = JSON.stringify(guard);
   for (let i = 0; i < GUARD_TRIES; i++) {
     try {
@@ -168,7 +202,7 @@ function guardGone(text: string | null, file: string, env: LockEnv): boolean {
   if (text === null) return false;
   try {
     const r = JSON.parse(text) as Record<string, unknown>;
-    if (Number.isInteger(r.pid)) return ownerGone(r.pid as number, typeof r.boot === "number" ? r.boot : undefined, env);
+    if (Number.isInteger(r.pid)) return ownerGone(r.pid as number, typeof r.boot === "string" ? r.boot : undefined, env);
   } catch {
     // 아래에서 시각으로
   }
@@ -220,7 +254,8 @@ export function acquireUpdateLock(updatesDir: string, owner: LockOwner, opts: { 
   fs.mkdirSync(updatesDir, { recursive: true });
   const file = lockPath(updatesDir);
   const mine: LockInfo = { owner, pid: env.pid, startedAt: env.now().toISOString() };
-  if (env.boot) mine.boot = env.boot();
+  const boot = env.boot?.();
+  if (boot !== undefined) mine.boot = boot;
   const text = `${JSON.stringify(mine)}\n`;
   const release = () => {
     const done = takeGuard(updatesDir, env);

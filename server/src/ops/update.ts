@@ -185,6 +185,8 @@ function exeTrack(d: UpdateDeps, newSetup: string, oldSetup: string): Track {
     if (isNew) started = true;
     const r = await run(file, INSTALLER_ARGS, { inherit: true });
     if (r.code !== 0) err(installerExitMessage(r.code));
+    // 7·8은 파일을 바꾸기 전 준비 단계에서 멈춘 것: 이전 설치 파일로 되돌리지 않고 지금 파일로 서비스만 다시 켠다.
+    if (isNew && PREPARE_FAILED.has(r.code ?? -1)) started = false;
     if (pgWasRunning && !(await startService(run, PG_SERVICE))) {
       err(`${PG_SERVICE} 서비스를 다시 시작하지 못했어요.`);
       return false;
@@ -203,12 +205,15 @@ function exeTrack(d: UpdateDeps, newSetup: string, oldSetup: string): Track {
   };
 }
 
+/** Inno Setup 종료 코드 중 파일을 바꾸기 전(준비 단계)에 멈춘 것. */
+const PREPARE_FAILED = new Set([7, 8]);
+
 /**
  * 설치 파일의 종료 코드 설명(Inno Setup). 7·8은 파일을 바꾸기 전 준비 단계(Visual C++ 런타임 확인·설치)에서 멈춘 것.
  */
 export function installerExitMessage(code: number | null): string {
   if (code === 8) return "설치 파일이 준비 단계에서 멈췄어요: Visual C++ 런타임을 깔았지만 Windows를 다시 시작해야 마무리돼요. Windows를 다시 시작한 뒤 다시 업데이트하세요.";
-  if (code === 7) return "설치 파일이 준비 단계에서 멈췄어요(Visual C++ 런타임을 확인하거나 깔지 못함). 설치 기록(%TEMP%\\Setup Log*.txt)을 확인하세요.";
+  if (code === 7) return "설치 파일이 준비 단계에서 멈췄어요(Visual C++ 런타임을 확인하거나 깔지 못함). 프로그램 파일은 바꾸지 않았어요. 설치 기록(%TEMP%\\Setup Log*.txt)을 확인하세요.";
   return `설치 파일이 오류 코드 ${code ?? "없음"}로 끝났어요.`;
 }
 

@@ -13,7 +13,7 @@ import { runSetup, type SetupDeps } from "../src/ops/setup.js";
 import { dataLayout, exeInstall, installPaths, LAYOUT_MARKER, PS_UTF8, scoopInstall, type InstallPaths, type RunOptions, type Runner } from "../src/ops/system.js";
 import { copyRunnerNode, launchUpdateTask, RUNNER_NODE, samePath, UPDATE_TASK, updateLogName } from "../src/ops/update-launch.js";
 import { INSTALLER_ARGS, installerName, runUpdate, type UpdateDeps, type UpdateStatus } from "../src/ops/update.js";
-import { acquireUpdateLock, GUARD_FILE, lockPath, tasklistIsPos, updateLocked, type LockEnv } from "../src/update-lock.js";
+import { acquireUpdateLock, GUARD_FILE, lockPath, parseBootId, tasklistIsPos, updateLocked, type LockEnv } from "../src/update-lock.js";
 import { inProgress, readStatus, STALE_MS, statusPath, writeStatus } from "../src/update-status.js";
 
 /**
@@ -353,17 +353,18 @@ describe(".exe 설치에서 pos update", () => {
     assert.equal(t.dbChecks(), 1);
   });
 
-  it("설치 파일이 준비 단계에서 멈추면 그 이유(다시 시작 필요·런타임)를 알리고 이전 설치 파일로 되돌린다", async () => {
-    for (const [code, msg] of [
-      [8, /Windows를 다시 시작한 뒤 다시 업데이트/],
-      [7, /준비 단계에서 멈췄어요.*Visual C\+\+ 런타임/],
-      [5, /오류 코드 5/],
+  it("설치 파일이 준비 단계(7·8)에서 멈추면 이유를 알리고 이전 설치 파일 없이 서비스만 다시 켠다. 그 밖의 오류는 되돌린다", async () => {
+    for (const [code, msg, reverts] of [
+      [8, /Windows를 다시 시작한 뒤 다시 업데이트/, false],
+      [7, /준비 단계에서 멈췄어요.*Visual C\+\+ 런타임/, false],
+      [5, /오류 코드 5/, true],
     ] as const) {
       const t = exeUpdate({ installerCode: code });
       assert.equal(await runUpdate({ yes: true }, t.deps), 1);
       assert.match(t.errs.join("\n"), msg);
-      assert.ok(t.calls.some((c) => base(c.cmd).startsWith("FoodBankPOS-Setup-0.1.0")), `code ${code}`);
-      assert.equal(t.states[APP_SERVICE], "Running");
+      assert.equal(t.calls.some((c) => base(c.cmd).startsWith("FoodBankPOS-Setup-0.1.0")), reverts, `code ${code}`);
+      assert.equal(t.states[APP_SERVICE], "Running", `code ${code}`);
+      assert.equal(t.states[PG_SERVICE], "Running", `code ${code}`);
       fs.rmSync(tmp, { recursive: true, force: true });
       fs.mkdirSync(tmp, { recursive: true });
     }
@@ -587,7 +588,7 @@ describe("업데이트 잠금", () => {
 
   it("터미널 잠금은 2시간이 지나도 잡은 프로세스가 살아 있으면 빼앗지 않고, PC를 다시 시작한 뒤면 가져간다", () => {
     const dir = path.join(tmp, "updates");
-    const boot = Date.parse("2026-12-17T00:00:00Z");
+    const boot = "win:41";
     assert.ok(acquireUpdateLock(dir, "cli", {}, env({ pid: 100, boot: () => boot })).ok);
     assert.equal(JSON.parse(fs.readFileSync(lockPath(dir), "utf8")).boot, boot);
     const muchLater = (over: Partial<LockEnv> = {}) => env({ now: () => new Date(Date.parse("2026-12-17T01:00:00Z") + 5 * STALE_MS), pid: 200, boot: () => boot, ...over });
@@ -596,10 +597,13 @@ describe("업데이트 잠금", () => {
     assert.equal(r.ok, false);
     assert.equal(acquireUpdateLock(dir, "cli", { adopt: true }, muchLater()).ok, false);
     assert.equal(JSON.parse(fs.readFileSync(lockPath(dir), "utf8")).pid, 100);
-    // 시작 시각을 잴 때의 작은 오차는 같은 부팅으로 본다.
-    assert.equal(updateLocked(dir, muchLater({ boot: () => boot + 1500 })), true);
+    // 시계를 고쳐도(지금 시각만 바뀜) 부팅 번호가 같고 프로세스가 살아 있으면 그대로.
+    assert.equal(updateLocked(dir, muchLater({ now: () => new Date("2026-12-16T20:00:00Z") })), true);
+    assert.equal(acquireUpdateLock(dir, "cli", {}, muchLater({ now: () => new Date("2026-12-18T09:00:00Z") })).ok, false);
+    // 부팅 번호를 모르면 프로세스만 본다.
+    assert.equal(updateLocked(dir, muchLater({ boot: () => undefined })), true);
     // 다시 시작한 뒤에는 같은 번호의 프로세스가 살아 있어도 다른 프로세스다.
-    const rebooted = muchLater({ boot: () => boot + 3 * 3600_000 });
+    const rebooted = muchLater({ boot: () => "win:42" });
     assert.equal(updateLocked(dir, rebooted), false);
     assert.ok(acquireUpdateLock(dir, "cli", {}, rebooted).ok);
     assert.equal(JSON.parse(fs.readFileSync(lockPath(dir), "utf8")).pid, 200);
@@ -608,7 +612,13 @@ describe("업데이트 잠금", () => {
     const dir2 = path.join(tmp, "updates2");
     assert.ok(acquireUpdateLock(dir2, "screen", {}, env({ pid: 100, boot: () => boot })).ok);
     assert.equal(updateLocked(dir2, env({ boot: () => boot })), true);
-    assert.equal(updateLocked(dir2, env({ boot: () => boot + 3 * 3600_000 })), false);
+    assert.equal(updateLocked(dir2, env({ boot: () => "win:42" })), false);
+  });
+
+  it("부팅 번호는 레지스트리 BootId에서 읽는다", () => {
+    const out = "\r\nHKEY_LOCAL_MACHINE\\SYSTEM\\CurrentControlSet\\Control\\Session Manager\\Memory Management\\PrefetchParameters\r\n    BootId    REG_DWORD    0x2a\r\n";
+    assert.equal(parseBootId(out), "win:42");
+    assert.equal(parseBootId("ERROR: The system was unable to find the specified registry key or value."), undefined);
   });
 
   it("Windows: 그 번호의 프로세스가 pos의 node인지 tasklist로 본다", () => {
