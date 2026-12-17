@@ -9,8 +9,8 @@ import { LegacyImportError } from "./data.js";
  * 처리 안 된 승인 요청 등)을 일부러 넣어 가져오기가 어떻게 다루는지 볼 수 있게 한다.
  */
 
-const T = (iso: string) => ({ __ts: iso });
-type Doc = Record<string, unknown> & { _id: string };
+export const T = (iso: string) => ({ __ts: iso });
+export type Doc = Record<string, unknown> & { _id: string };
 
 export interface FakeExport {
   /** 파일 이름(확장자 없음) → 문서들. */
@@ -210,22 +210,38 @@ export function fakeExport(): FakeExport {
 
 /** 가짜 내보내기를 폴더에 쓴다. 폴더가 있고 비어 있지 않으면 쓰지 않는다. */
 export function writeFakeExport(dir: string): void {
+  writeExportFiles(dir, fakeExport().files, {});
+}
+
+/**
+ * 내보내기 모양의 파일들과 manifest.json(가짜 표시 포함)을 쓴다. 폴더가 있고 비어 있지 않으면 쓰지 않는다.
+ * extra는 manifest에 더할 표시(예: 시험용 합성 데이터의 demo: true).
+ */
+export function writeExportFiles(dir: string, files: Record<string, Doc[]>, extra: Record<string, unknown>): void {
   if (fs.existsSync(dir) && fs.readdirSync(dir).length) throw new LegacyImportError(`비어 있지 않은 폴더라 쓰지 않아요: ${dir}`);
   fs.mkdirSync(dir, { recursive: true });
-  const { files } = fakeExport();
   const counts: Record<string, number> = {};
   for (const [name, docs] of Object.entries(files)) {
     fs.writeFileSync(path.join(dir, `${name}.jsonl`), docs.map((d) => JSON.stringify(d)).join("\n") + (docs.length ? "\n" : ""));
     counts[name] = docs.length;
   }
-  fs.writeFileSync(path.join(dir, "manifest.json"), JSON.stringify({ exportedAt: new Date().toISOString(), fake: true, counts }, null, 2));
+  fs.writeFileSync(path.join(dir, "manifest.json"), JSON.stringify({ exportedAt: new Date().toISOString(), ...extra, fake: true, counts }, null, 2));
+}
+
+function manifestFlag(dir: string, key: "fake" | "demo"): boolean {
+  try {
+    return (JSON.parse(fs.readFileSync(path.join(dir, "manifest.json"), "utf8")) as Record<string, unknown>)[key] === true;
+  } catch {
+    return false;
+  }
 }
 
 /** manifest.json에 가짜 표시가 있는지. */
 export function isFakeExport(dir: string): boolean {
-  try {
-    return (JSON.parse(fs.readFileSync(path.join(dir, "manifest.json"), "utf8")) as { fake?: unknown }).fake === true;
-  } catch {
-    return false;
-  }
+  return manifestFlag(dir, "fake");
+}
+
+/** pos legacy-fake --demo로 만든 시험용 합성 데이터인지(가짜 표시와 함께 있을 때만). */
+export function isDemoExport(dir: string): boolean {
+  return manifestFlag(dir, "fake") && manifestFlag(dir, "demo");
 }

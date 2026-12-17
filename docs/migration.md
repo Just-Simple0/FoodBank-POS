@@ -31,6 +31,8 @@ dropdb -h 127.0.0.1 -U postgres pos_legacy_practice
 
 가짜 내보내기는 `--practice`를 붙여야 넣습니다. `--practice`는 이름이 `_practice`로 끝나는 DB에만 넣고, `DATABASE_URL`을 설정 파일(`pos.env`, `.env`)이 아니라 이 창에서 직접 정했을 때만, 그리고 이 PC의 설치 설정(`pos.env`)과 다른 DB일 때만 넣습니다(새로 설치해 아직 비어 있는 실제 서버 DB에 가짜 데이터가 들어가지 않게). 아니면 아무것도 쓰기 전에 멈춥니다. `verify-legacy`가 "모두 맞아요"로 끝나면 됩니다. 같은 일을 자동 테스트(`server/test/legacy.test.ts`)도 매번 합니다.
 
+화면을 두루 볼 데이터가 필요하면 `pos legacy-fake <폴더> --demo`로 시험용 합성 데이터(고객 150명, 여섯 달 치 제공 기록, 이상한 모양 없음)를 만듭니다. 이것만은 `--demo`로 시험 설치(`/TESTINSTALL=1`, `pos setup --test-install`)의 설치 DB에 넣을 수 있습니다(DB 이름을 입력해 확인). 실제 서버 PC는 시험 설치가 아니라서 거부됩니다. 순서는 [시험 PC에 깔아 보기](try-on-windows.md)를 보세요.
+
 ## 4. 읽기 전용 서비스 계정 만들기
 
 Firebase 콘솔(또는 Google Cloud 콘솔)에서 이 일에만 쓸 서비스 계정을 만듭니다.

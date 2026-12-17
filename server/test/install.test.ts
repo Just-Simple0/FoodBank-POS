@@ -7,7 +7,7 @@ import { afterEach, beforeEach, describe, it } from "node:test";
 import { autoBackupFileName, countOldBackupFiles, lastSlot } from "../src/auto-backup.js";
 import { ConfigError, loadConfig, parseBackupAt } from "../src/config.js";
 import { APP_SERVICE, PG_SERVICE, serviceInstall, serviceUninstall, winswXml, type ServiceDeps } from "../src/ops/service.js";
-import { APP_DB, APP_ROLE, runSetup, type SetupDeps } from "../src/ops/setup.js";
+import { APP_DB, APP_ROLE, EXIT_SERVICE_PENDING, runSetup, setupThenService, type SetupDeps } from "../src/ops/setup.js";
 import net from "node:net";
 import { appHosts, dataLayout, generateSecret, globalPaths, listeningOnAny, portInUse, PS_UTF8, renderEnvFile, waitForHealth, type RunOptions, type Runner } from "../src/ops/system.js";
 import { fetchLatestVersion, isNewer, parseVersion, restoreSteps, runUpdate, type UpdateDeps } from "../src/ops/update.js";
@@ -261,6 +261,14 @@ describe("pos setup", () => {
     return { deps, calls: fake.calls, provisioned, prepared, out, errs };
   }
 
+  it("--test-install이면 설정 파일에 시험 설치 표시를 남긴다", async () => {
+    const t = setupDeps();
+    assert.equal(await runSetup({ manager: "m@example.com", backupDir: path.join(tmp, "b"), testInstall: true }, t.deps), 0, t.errs.join("\n"));
+    const env = parseEnv(fs.readFileSync(dataLayout(t.deps.env).envFile, "utf8"));
+    assert.equal(env.POS_TEST_INSTALL, "1");
+    assert.ok(t.out.some((l) => l.includes("시험 설치")));
+  });
+
   it("폴더 권한 → initdb → 임시 시작 → DB·설정 파일 → 마이그레이션·관리직 → 멈춤 → PostgreSQL 업데이트 막기", async () => {
     const backupDir = path.join(tmp, "ext-backup");
     const t = setupDeps();
@@ -290,6 +298,8 @@ describe("pos setup", () => {
     assert.equal(env.BACKUP_DIR, backupDir);
     assert.match(env.BACKUP_PASSWORD ?? "", /^[A-Za-z0-9]{24}$/);
     assert.equal(env.IDENTITY_MODE, "serve");
+    // 시험 설치 표시는 --test-install로만 남는다.
+    assert.equal(env.POS_TEST_INSTALL, undefined);
     assert.ok(loadConfig({ ...env }).backup);
     assert.ok(fs.existsSync(backupDir));
     // 관리자 암호 파일은 남지 않는다.
@@ -360,7 +370,8 @@ describe("pos setup", () => {
     const t = setupDeps({}, (c) => {
       if (isPs(c, "SetAccessRuleProtection") && !isPs(c, "/setowner") && ++protects === 2) return { code: 1 };
     });
-    assert.equal(await runSetup({ manager: "m@example.com", backupDir: path.join(tmp, "b") }, t.deps), 1);
+    // 설정은 끝났으니 다시 할 일은 pos service install뿐이라는 코드로 끝낸다(.exe 마법사가 이 값으로 안내를 고른다).
+    assert.equal(await runSetup({ manager: "m@example.com", backupDir: path.join(tmp, "b") }, t.deps), EXIT_SERVICE_PENDING);
     assert.match(t.out.join("\n"), /자동 백업 암호: /);
     assert.match(t.errs.join("\n"), /권한을 빼지 못했어요/);
     assert.doesNotMatch(t.out.join("\n"), /다음 순서/);
@@ -386,8 +397,41 @@ describe("pos setup", () => {
     assert.equal(last.opts?.env?.POS_TARGET, L.dir);
     assert.equal(last.opts?.env?.POS_INCLUDE_ME, undefined);
     assert.match(t.errs.join("\n"), /DB를 준비하지 못했어요/);
+    assert.match(t.errs.join("\n"), /치운 뒤 pos setup을 다시/);
     assert.doesNotMatch(t.errs.join("\n"), /권한도 빼지 못했어요/);
     assert.ok(!t.calls.some((c) => label(c).startsWith("ps:scoop hold")));
+  });
+
+  it("시험 설치가 중간에 멈추면 다시 할 때도 --test-install을 붙이라고 안내한다", async () => {
+    const t = setupDeps({
+      prepareApp: async () => {
+        throw new Error("마이그레이션 실패(예시)");
+      },
+    });
+    // 설정 파일은 이미 썼지만 DB 준비가 안 됐으니 서비스 등록만 남은 경우(EXIT_SERVICE_PENDING)가 아니다.
+    assert.equal(await runSetup({ manager: "m@example.com", backupDir: path.join(tmp, "b"), testInstall: true }, t.deps), 1);
+    assert.ok(fs.existsSync(dataLayout(t.deps.env).envFile));
+    assert.match(t.errs.join("\n"), /치운 뒤 pos setup --test-install을 다시/);
+  });
+
+  it("설정이 끝난 뒤 서비스 등록만 실패하거나 예외로 멈추면 서비스 등록만 다시 하라는 코드로 끝낸다", async () => {
+    const errs: string[] = [];
+    const e = (m: string) => errs.push(m);
+    assert.equal(await setupThenService(0, async () => 0, e), 0);
+    assert.equal(await setupThenService(0, async () => 1, e), EXIT_SERVICE_PENDING);
+    assert.match(errs.join("\n"), /pos service install만 다시/);
+    errs.length = 0;
+    const thrown = async (): Promise<number> => {
+      throw new Error("서비스 등록 예외(예시)");
+    };
+    assert.equal(await setupThenService(0, thrown, e), EXIT_SERVICE_PENDING);
+    assert.match(errs.join("\n"), /서비스 등록 예외\(예시\)/);
+    assert.match(errs.join("\n"), /pos service install만 다시/);
+    let called = false;
+    const install = async () => ((called = true), 0);
+    assert.equal(await setupThenService(1, install, e), 1);
+    assert.equal(await setupThenService(EXIT_SERVICE_PENDING, install, e), EXIT_SERVICE_PENDING);
+    assert.equal(called, false);
   });
 
   it("initdb가 실패하거나 중간에 예외가 나도 임시 권한을 빼고, 그것마저 실패하면 알린다", async () => {

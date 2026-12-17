@@ -84,6 +84,16 @@ jobs:
           if (-not $found) { choco install innosetup -y --no-progress }
       - name: 설치 파일 만들기
         run: node tools/release/installer.mjs
+      # 개발자가 시험 PC에 직접 깔아 볼 수 있게 남긴다(docs/try-on-windows.md). 릴리스가 아니고 14일 뒤 지워진다.
+      - name: 시험 설치용으로 설치 파일 남기기
+        uses: actions/upload-artifact@v4
+        with:
+          name: FoodBankPOS-Setup-${{ github.sha }}
+          path: |
+            release/FoodBankPOS-Setup-*.exe
+            release/FoodBankPOS-Setup-*.exe.sha256
+          if-no-files-found: error
+          retention-days: 14
       - name: Visual C++ 런타임을 확보하지 못하면 파일을 깔지 않고 실패로 끝난다
         timeout-minutes: 15
         shell: pwsh
@@ -117,6 +127,59 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw "pos setup 실패" }
           & "$root\app\pos.cmd" service status
           if ($LASTEXITCODE -ne 0) { Get-ChildItem "$env:ProgramData\FoodBankPOS\logs" | ForEach-Object { Get-Content $_.FullName -Tail 50 }; throw "서비스 상태 확인 실패" }
+          $h = Invoke-RestMethod http://127.0.0.1:3000/api/health
+          $h | ConvertTo-Json -Compress
+      - name: pos.cmd는 0만 성공으로 돌려준다
+        timeout-minutes: 5
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          # 깐 pos.cmd를 같은 모양의 임시 폴더로 옮기고, 받은 값으로 끝나는 가짜 cli.js로 종료 코드만 본다.
+          $root = "$env:ProgramFiles\FoodBankPOS"
+          $t = Join-Path $env:RUNNER_TEMP 'poscmd'
+          New-Item -ItemType Directory -Force "$t\app\server\dist", "$t\node" | Out-Null
+          Copy-Item "$root\app\pos.cmd" "$t\app\pos.cmd"
+          Copy-Item "$root\node\node.exe" "$t\node\node.exe"
+          Set-Content -Encoding ascii "$t\app\server\dist\cli.js" 'process.exit(Number(process.argv[2]))'
+          # -1073741819 = 0xC0000005(접근 위반으로 죽은 경우의 상태 값)
+          foreach ($c in @(@(0, 0), @(1, 1), @(2, 2), @(3, 3), @(4, 2), @(-1, 2), @(-1073741819, 2))) {
+            & "$t\app\pos.cmd" $c[0]
+            if ($LASTEXITCODE -ne $c[1]) { throw "종료 코드 $($c[0])이(가) $LASTEXITCODE(으)로 나왔어요(기대 $($c[1]))" }
+            "종료 코드 $($c[0]) → $LASTEXITCODE"
+          }
+          Remove-Item -Recurse -Force $t
+          # 마지막 경우가 2로 끝나 그대로 두면 이 단계가 실패로 끝난다(러너가 $LASTEXITCODE로 끝낸다).
+          $global:LASTEXITCODE = 0
+      - name: 시험용 합성 데이터는 실제 설치에 넣지 않고, 시험 설치에만 넣는다
+        timeout-minutes: 10
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $pos = "$env:ProgramFiles\FoodBankPOS\app\pos.cmd"
+          $demo = Join-Path $env:RUNNER_TEMP 'demo'
+          & $pos legacy-fake $demo --demo
+          if ($LASTEXITCODE -ne 0) { throw "합성 데이터 만들기 실패" }
+          # 위 설치는 --test-install 없이 한 실제 설치와 같다. 맞는 DB 이름을 넣어도 보고서도 만들기 전에 멈춘다.
+          $prodReport = Join-Path $env:RUNNER_TEMP 'demo-prod.json'
+          "foodbank_pos" | & $pos import-legacy $demo --demo --report $prodReport
+          if ($LASTEXITCODE -ne 1) { throw "실제 설치에 합성 데이터를 넣으려 했어요($LASTEXITCODE)" }
+          if (Test-Path $prodReport) { throw "실제 설치에서 보고서를 만들었어요" }
+          # 시험 설치(pos setup --test-install)는 한 PC에 한 번이라, CI에서만 같은 DB를 가리키는 설정에 표시를 붙여 흉내 낸다.
+          $testEnv = Join-Path $env:RUNNER_TEMP 'pos-test.env'
+          (Get-Content -Raw "$env:ProgramData\FoodBankPOS\pos.env") + "POS_TEST_INSTALL=1`r`n" | Set-Content -NoNewline -Encoding utf8NoBOM $testEnv
+          $env:POS_ENV_FILE = $testEnv
+          try {
+            # DB 이름을 다르게 입력하면 넣지 않는다.
+            "아님" | & $pos import-legacy $demo --demo --report (Join-Path $env:RUNNER_TEMP 'demo-wrong.json')
+            if ($LASTEXITCODE -ne 1) { throw "DB 이름이 달라도 멈추지 않았어요($LASTEXITCODE)" }
+            "foodbank_pos" | & $pos import-legacy $demo --demo --report (Join-Path $env:RUNNER_TEMP 'demo-report.json')
+            if ($LASTEXITCODE -ne 0) { throw "합성 데이터 넣기 실패" }
+            & $pos verify-legacy $demo
+            if ($LASTEXITCODE -ne 0) { throw "맞춰 보기 실패" }
+          } finally {
+            Remove-Item Env:POS_ENV_FILE
+            Remove-Item -Force $testEnv
+          }
           $h = Invoke-RestMethod http://127.0.0.1:3000/api/health
           $h | ConvertTo-Json -Compress
       - name: 설치돼 있으면 업데이트 표시 없이 다시 깔지 않는다

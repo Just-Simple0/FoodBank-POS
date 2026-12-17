@@ -8,9 +8,11 @@ import request from "supertest";
 import { createApp } from "../src/app.js";
 import type { Pool } from "../src/db.js";
 import { ISSUE_TEXT, issueLine, LegacyImportError, legacyDay, readCollection, when } from "../src/legacy/data.js";
-import { isFakeExport, writeFakeExport } from "../src/legacy/fake.js";
+import { demoBarcode, demoExport, writeDemoExport } from "../src/legacy/demo.js";
+import { isDemoExport, isFakeExport, writeFakeExport } from "../src/legacy/fake.js";
 import { importLegacy, type LegacyImportResult } from "../src/legacy/import.js";
-import { practiceProblem } from "../src/legacy/practice.js";
+import { demoConfirmProblem, demoInstallProblem, practiceProblem, testInstallMarked } from "../src/legacy/practice.js";
+import { isEan13 } from "../src/points.js";
 import { verifyLegacy } from "../src/legacy/verify.js";
 import { createTestDb } from "./helpers/db.js";
 import { FakeTailnet } from "./helpers/fake.js";
@@ -337,12 +339,127 @@ describe("옮기다 멈추면 아무것도 남기지 않는다", () => {
   });
 });
 
+describe("시험용 합성 데이터", () => {
+  let db: Awaited<ReturnType<typeof createTestDb>>;
+  let dir: string;
+  let result: LegacyImportResult;
+  before(async () => {
+    db = await createTestDb();
+    await db.pool.query("INSERT INTO users(tailscale_login, display_name, role, status, approved_at) VALUES ('manager@example.com', '관리 나', 'manager', 'active', now())");
+    dir = path.join(tmp(), "demo");
+    writeDemoExport(dir, NOW);
+    result = await importLegacy(db.pool, dir, NOW);
+  });
+  after(async () => {
+    await db.drop();
+  });
+
+  it("같은 날짜면 같은 데이터가 나오고, 가짜·시험용 표시가 있다", () => {
+    assert.deepEqual(demoExport(NOW), demoExport(NOW));
+    assert.notDeepEqual(demoExport(NOW, { seed: 1 }), demoExport(NOW));
+    assert.equal(isFakeExport(dir), true);
+    assert.equal(isDemoExport(dir), true);
+    assert.equal(isDemoExport(fakeDir()), false);
+  });
+
+  it("실제 정보처럼 쓰일 수 있는 값이 없다", () => {
+    const files = demoExport(NOW);
+    for (const c of files.customers!) {
+      assert.match(String(c.phonePrimary), /^010-0000-\d{4}$/);
+      if (c.phoneSecondary !== undefined) assert.match(String(c.phoneSecondary), /^02-000-\d{4}$/);
+      assert.match(String(c.address), /^가상로 /);
+    }
+    for (const u of files.users!) assert.match(String(u.email), /@example\.com$/);
+    for (const p of files.products!) {
+      assert.ok(isEan13(String(p.barcode)), String(p.barcode));
+      assert.ok(String(p.barcode).startsWith("200"));
+    }
+    assert.equal(demoBarcode(1).length, 13);
+  });
+
+  it("제공 기록은 지금보다 앞이고, 한 번에 30점을 넘지 않고, 고객은 한 달에 한 번만 온다", () => {
+    const files = demoExport(NOW);
+    const seen = new Set<string>();
+    for (const p of files.provisions!) {
+      assert.ok(new Date((p.timestamp as { __ts: string }).__ts) < NOW);
+      assert.ok(Number(p.total) > 0 && Number(p.total) <= 30, String(p.total));
+      const month = `${String(p.customerId)}|${(p.timestamp as { __ts: string }).__ts.slice(0, 7)}`;
+      assert.equal(seen.has(month), false, month);
+      seen.add(month);
+    }
+    // 이번 달(KST 12월)과 다섯 달 전(7월)까지 있다.
+    const months = new Set(files.visits!.map((v) => String(v.dateKey).slice(0, 7)));
+    assert.deepEqual([...months].sort(), ["2026-07", "2026-08", "2026-09", "2026-10", "2026-11", "2026-12"]);
+  });
+
+  it("옮겨도 '확인할 것'이 없고, 확인 도구가 모두 맞다고 한다", async () => {
+    assert.deepEqual(result.issues, {});
+    assert.equal(result.counts.customers, 150);
+    const checks = await verifyLegacy(db.pool, dir, { sample: 30, now: NOW });
+    assert.deepEqual(checks.filter((c) => !c.ok && !c.info).map((c) => c.name), []);
+  });
+
+  it("넣은 뒤 관리직이 주요 화면을 열 수 있다", async () => {
+    const net = new FakeTailnet();
+    const app = createApp({ pool: db.pool, whois: net, identityMode: "serve", maxDevicesPerUser: 3, logError: () => undefined, now: () => NOW, holidays: async () => [] });
+    const ip = net.addDevice("manager@example.com");
+    const get = (p: string) => request(app).get(p).set("X-Forwarded-For", ip).set("Tailscale-User-Login", "manager@example.com");
+    assert.equal((await get("/api/me")).body.state, "ok");
+    const pages = [
+      "/api/dashboard",
+      "/api/stats/overview",
+      "/api/stats/month?month=2026-12",
+      "/api/stats/provisions?from=2026-07-01&to=2026-12-17",
+      "/api/stats/visits?fy=26-27",
+      "/api/stats/lifelove?quarter=2026-Q4",
+      "/api/customers",
+      "/api/products",
+      "/api/category-policies",
+      "/api/admin/approvals",
+    ];
+    const bodies: Record<string, unknown> = {};
+    for (const p of pages) {
+      const r = await get(p);
+      assert.equal(r.status, 200, `${p}: ${JSON.stringify(r.body)}`);
+      bodies[p] = r.body;
+    }
+    // 이번 달(12월) 방문자가 있다.
+    assert.ok((bodies["/api/stats/month?month=2026-12"] as { total: number }).total > 0);
+  });
+
+  it("설치 DB에 넣기 전에 DB 이름을 그대로 입력해야 한다", () => {
+    assert.equal(demoConfirmProblem({ dbName: "foodbank_pos", typed: "foodbank_pos" }), null);
+    assert.equal(demoConfirmProblem({ dbName: "foodbank_pos", typed: ' "foodbank_pos" ' }), null);
+    assert.match(demoConfirmProblem({ dbName: "foodbank_pos", typed: "y" })!, /달라 넣지 않았어요/);
+    assert.match(demoConfirmProblem({ dbName: "foodbank_pos", typed: "" })!, /달라 넣지 않았어요/);
+    assert.match(demoConfirmProblem({ dbName: "foodbank_pos", typed: null })!, /입력이 없어/);
+  });
+
+  it("시험 설치 표시가 있는 설정 파일의 DB에만 넣는다", () => {
+    const d = tmp();
+    const file = (name: string, text: string) => {
+      const f = path.join(d, name);
+      fs.writeFileSync(f, text);
+      return f;
+    };
+    assert.equal(testInstallMarked(path.join(d, "없음.env")), false);
+    assert.equal(testInstallMarked(file("prod.env", "DATABASE_URL=postgres://pos:x@127.0.0.1:5432/foodbank_pos\n")), false);
+    assert.equal(testInstallMarked(file("zero.env", "POS_TEST_INSTALL=0\n")), false);
+    assert.equal(testInstallMarked(file("test.env", "DATABASE_URL=postgres://pos:x@127.0.0.1:5432/foodbank_pos\r\nPOS_TEST_INSTALL=1\r\n")), true);
+    assert.equal(testInstallMarked(d), "unreadable"); // 폴더라 읽지 못함
+    assert.equal(demoInstallProblem({ fromShell: false, marked: true }), null);
+    assert.match(demoInstallProblem({ fromShell: false, marked: false })!, /시험 설치가 아니라/);
+    assert.match(demoInstallProblem({ fromShell: false, marked: "unreadable" })!, /읽지 못해/);
+    assert.match(demoInstallProblem({ fromShell: true, marked: true })!, /DATABASE_URL을 지우고/);
+  });
+});
+
 describe("pos 명령", () => {
   let db: Awaited<ReturnType<typeof createTestDb>>;
   const serverDir = path.resolve(import.meta.dirname, "..");
   // 연습용 DB(이름이 _practice로 끝남)를 창에서 정한 것처럼 DATABASE_URL로 넘긴다. 설치 폴더는 빈 임시 폴더.
-  const run = (env: NodeJS.ProcessEnv, args: string[]) => {
-    const r = spawnSync(process.execPath, ["--import", "tsx", "src/cli.ts", ...args], { cwd: serverDir, encoding: "utf8", env });
+  const run = (env: NodeJS.ProcessEnv, args: string[], input = "") => {
+    const r = spawnSync(process.execPath, ["--import", "tsx", "src/cli.ts", ...args], { cwd: serverDir, encoding: "utf8", env, input });
     return { code: r.status, out: r.stdout, err: r.stderr };
   };
   const baseEnv = (): NodeJS.ProcessEnv => {
@@ -437,6 +554,73 @@ describe("pos 명령", () => {
       assert.equal(fs.existsSync(report), false);
     } finally {
       await real.drop();
+    }
+  });
+
+  it("시험용 합성 데이터는 시험 설치에서만, DB 이름을 입력해야 넣는다", async () => {
+    // 막 설치한 빈 DB. 실제 서버도 이전 전에는 이렇게 비어 있고 DB 이름(foodbank_pos)도 같다.
+    // 같은 DB를 가리키는 실제 설치 설정과 시험 설치 설정을 따로 두고, 시험 설치 표시만 다르게 한다.
+    const inst = await createTestDb();
+    try {
+      const work = tmp();
+      const dir = path.join(work, "demo");
+      const made = pos("legacy-fake", dir, "--demo");
+      assert.equal(made.code, 0, made.err);
+      assert.equal(isDemoExport(dir), true);
+      const install = (marker: string) => {
+        const dataDir = tmp();
+        fs.writeFileSync(path.join(dataDir, "pos.env"), `DATABASE_URL=${inst.url}\n${marker}`);
+        return { ...baseEnv(), POS_DATA_DIR: dataDir, POS_ENV_FILE: path.join(dataDir, "pos.env") };
+      };
+      const prod = install("");
+      const test = install("POS_TEST_INSTALL=1\n");
+      const dbName = new URL(inst.url).pathname.slice(1);
+      const report = path.join(work, "r.json");
+      const count = async (table: string) => (await inst.pool.query(`SELECT count(*)::int AS n FROM ${table}`)).rows[0].n as number;
+      const untouched = async () => {
+        assert.equal(fs.existsSync(report), false);
+        assert.equal(await count("customers"), 0);
+        assert.equal(await count("products"), 0);
+      };
+
+      // 실제 설치: 맞는 DB 이름을 입력해도, 창에 시험 설치 표시를 정해도 쓰기 전에(보고서도 만들기 전에) 멈춘다.
+      const prodRefused = run(prod, ["import-legacy", dir, "--demo", "--report", report], `${dbName}\n`);
+      assert.equal(prodRefused.code, 1);
+      assert.match(prodRefused.err, /시험 설치가 아니라/);
+      assert.doesNotMatch(prodRefused.err, /입력하세요/);
+      const shellMarker = run({ ...prod, POS_TEST_INSTALL: "1" }, ["import-legacy", dir, "--demo", "--report", report], `${dbName}\n`);
+      assert.equal(shellMarker.code, 1);
+      assert.match(shellMarker.err, /시험 설치가 아니라/);
+      // 시험 설치 설정이 있어도 창에서 DB를 따로 정하면 그 DB에는 표시가 없는 것으로 본다.
+      const fromShell = run({ ...test, DATABASE_URL: inst.url }, ["import-legacy", dir, "--demo", "--report", report], `${dbName}\n`);
+      assert.equal(fromShell.code, 1);
+      assert.match(fromShell.err, /DATABASE_URL을 지우고/);
+      await untouched();
+
+      // 시험 설치: 플래그 조합, 확인 입력.
+      const noFlag = run(test, ["import-legacy", dir, "--report", report]);
+      assert.equal(noFlag.code, 1);
+      assert.match(noFlag.err, /--demo/);
+      assert.equal(run(test, ["import-legacy", dir, "--demo", "--practice", "--report", report]).code, 2);
+      assert.equal(run(test, ["import-legacy", fakeDir(), "--demo", "--report", report]).code, 2);
+      const wrong = run(test, ["import-legacy", dir, "--demo", "--report", report], "yes\n");
+      assert.equal(wrong.code, 1);
+      assert.match(wrong.err, /달라 넣지 않았어요/);
+      const none = run(test, ["import-legacy", dir, "--demo", "--report", report]);
+      assert.equal(none.code, 1);
+      assert.match(none.err, /입력이 없어/);
+      await untouched();
+
+      const ok = run(test, ["import-legacy", dir, "--demo", "--report", report], `${dbName}\n`);
+      assert.equal(ok.code, 0, ok.err);
+      assert.equal(await count("customers"), 150);
+      assert.doesNotMatch(ok.out, /확인할 것/);
+      const verify = run(test, ["verify-legacy", dir]);
+      assert.equal(verify.code, 0, verify.out);
+      assert.equal(pos("legacy-fake", dir, "--demo").code, 1); // 비어 있지 않은 폴더
+      assert.equal(pos("legacy-fake").code, 2);
+    } finally {
+      await inst.drop();
     }
   });
 

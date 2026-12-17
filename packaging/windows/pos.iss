@@ -5,6 +5,7 @@
 ; 업데이트:  pos update가 /VERYSILENT /SUPPRESSMSGBOXES /NORESTART /UPDATER=1로 조용히 실행한다. 파일만 바꾼다.
 ; 다시 설치: 지운 뒤(데이터는 남음) 다시 깔면 파일을 깔고 서비스만 다시 등록한다.
 ; 지우기:    서비스 등록을 지우고 프로그램 파일만 지운다. 데이터·설정·백업(%ProgramData%\FoodBankPOS)은 남긴다.
+; 시험 설치: /TESTINSTALL=1을 붙여 처음 설치하면 pos setup --test-install로 설정한다(개발자 확인용, 시험용 합성 데이터를 넣을 수 있다).
 ; 조용히 실행(/VERYSILENT)하면 파일만 깐다(처음 설정은 관리자 권한 PowerShell에서 pos setup). 마법사 입력 확인도 건너뛴다.
 ; Visual C++ 런타임: PostgreSQL 실행 파일에 필요하다(14.<VCMinMinor> 이상, installer.mjs가 PostgreSQL 파일의 빌드 도구 버전으로 정함).
 ;   파일을 바꾸기 전(PrepareToInstall) 없거나 오래됐으면 함께 넣은 vc_redist.x64.exe를 조용히 깐다(업데이트 때도).
@@ -100,6 +101,11 @@ begin
   Result := ExpandConstant('{param:UPDATER|0}') = '1';
 end;
 
+function IsTestInstall: Boolean;
+begin
+  Result := ExpandConstant('{param:TESTINSTALL|0}') = '1';
+end;
+
 function DataDir: String;
 begin
   Result := ExpandConstant('{commonappdata}\FoodBankPOS');
@@ -133,6 +139,8 @@ procedure InitializeWizard;
 begin
   if Mode <> modeFresh then
     exit;
+  if IsTestInstall then
+    WizardForm.Caption := WizardForm.Caption + ' (시험 설치)';
   ManagerPage := CreateInputQueryPage(wpSelectTasks, '첫 관리직', '이 앱을 처음 관리할 사람',
     '그 사람이 Tailscale에 로그인하는 계정을 적으세요. 이 계정으로 접속하면 관리 화면을 쓸 수 있어요. 다른 직원은 나중에 관리 화면에서 승인해요.');
   ManagerPage.Add('Tailscale 로그인 계정(예: manager@example.com):', False);
@@ -295,18 +303,33 @@ end;
 
 procedure RunFirstSetup;
 var
-  Node, Cli, Params: String;
+  Node, Cli, Params, Again: String;
   Code: Integer;
 begin
   Node := ExpandConstant('{app}\node\node.exe');
   Cli := ExpandConstant('{app}\app\server\dist\cli.js');
   Params := Quote(Cli) + ' setup --manager ' + Quote(ManagerPage.Values[0]) + ' --name ' + Quote(ManagerPage.Values[1]) +
     ' --backup-dir ' + Quote(Trim(BackupPage.Values[0])) + ' --service --pause';
+  Again := 'pos setup --service';
+  { 시험 설치는 다시 할 때도 표시를 붙여야 시험용 합성 데이터를 넣을 수 있다. }
+  if IsTestInstall then
+  begin
+    Params := Params + ' --test-install';
+    Again := Again + ' --test-install';
+  end;
   WizardForm.StatusLabel.Caption := '처음 설정 중… 새로 열린 창의 안내를 따르세요.';
-  if not Exec(Node, Params, DataDir + '\..', SW_SHOWNORMAL, ewWaitUntilTerminated, Code) or (Code <> 0) then
+  if not Exec(Node, Params, DataDir + '\..', SW_SHOWNORMAL, ewWaitUntilTerminated, Code) then
+    Code := -1;
+  { 3(EXIT_SERVICE_PENDING): 설정은 끝났고 서비스 등록만 남았다(pos setup은 설정 파일이 있으면 거절한다).
+    그 밖의 실패는 설정 파일을 쓴 뒤 DB 준비에서 멈췄을 수도 있으니 창에 나온 안내를 먼저 따르게 한다. }
+  if Code = 3 then
+    MsgBox('프로그램을 깔고 처음 설정도 마쳤지만 서비스 등록을 마치지 못했어요.' + #13#10#13#10 +
+      '창에 나온 문제를 고친 뒤 관리자 권한 PowerShell에서 서비스 등록만 다시 하세요:' + #13#10 +
+      'pos service install', mbError, MB_OK)
+  else if Code <> 0 then
     MsgBox('프로그램은 깔았지만 처음 설정을 마치지 못했어요.' + #13#10#13#10 +
-      '창에 나온 문제를 고친 뒤 관리자 권한 PowerShell에서 다시 하세요:' + #13#10 +
-      'pos setup --service', mbError, MB_OK);
+      '창에 나온 안내대로 고친 뒤(폴더를 치우라고 했다면 먼저 치운 뒤) 관리자 권한 PowerShell에서 다시 하세요:' + #13#10 +
+      Again, mbError, MB_OK);
 end;
 
 procedure RunServiceReinstall;

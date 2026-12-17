@@ -34,6 +34,27 @@ import {
 
 export const APP_ROLE = "pos";
 export const APP_DB = "foodbank_pos";
+/**
+ * pos setup --service에서 설정(설정 파일·DB·첫 관리직)은 끝났고 서비스 등록만 실패했을 때의 종료 코드.
+ * 이때는 pos setup을 다시 할 수 없고(설정 파일이 있으면 거절) pos service install만 하면 된다.
+ * .exe 설치 마법사가 이 값으로 다시 할 명령을 고른다.
+ */
+export const EXIT_SERVICE_PENDING = 3;
+
+/** 설정이 끝났으면(0) 이어서 서비스를 등록한다. 등록만 실패하면(예외로 멈춰도) EXIT_SERVICE_PENDING을 돌려준다. */
+export async function setupThenService(setupCode: number, install: () => Promise<number>, err: (m: string) => void): Promise<number> {
+  if (setupCode !== 0) return setupCode;
+  try {
+    if ((await install()) === 0) return 0;
+  } catch (e) {
+    err(`서비스를 등록하지 못했어요: ${(e as Error).message}`);
+  }
+  err("서비스 등록이 끝나지 않았어요. 설정은 끝났으니 문제를 고친 뒤 관리자 권한 PowerShell에서 pos service install만 다시 하세요.");
+  return EXIT_SERVICE_PENDING;
+}
+
+/** 시험 설치 표시. pos setup --test-install이 pos.env에 1로 쓰고, import-legacy --demo가 본다. */
+export const TEST_INSTALL_KEY = "POS_TEST_INSTALL";
 
 export interface SetupOptions {
   manager?: string;
@@ -41,6 +62,8 @@ export interface SetupOptions {
   backupDir?: string;
   pgPort?: number;
   appPort?: number;
+  /** 개발자가 직접 확인해 보는 시험 설치. pos.env에 POS_TEST_INSTALL=1을 남겨 시험용 합성 데이터(import-legacy --demo)를 넣을 수 있게 한다. */
+  testInstall?: boolean;
 }
 
 export interface SetupDeps {
@@ -183,6 +206,13 @@ export async function runSetup(o: SetupOptions, d: SetupDeps): Promise<number> {
       { key: "BACKUP_DIR", value: backupDir },
       { key: "BACKUP_PASSWORD", value: backupPassword },
       { key: "BACKUP_AT", value: "02:00" },
+      ...(o.testInstall
+        ? [
+            { comment: "" },
+            { comment: "시험 설치(pos setup --test-install). 시험용 합성 데이터를 넣을 수 있어요. 실제 서버 PC에는 쓰지 마세요." },
+            { key: TEST_INSTALL_KEY, value: "1" },
+          ]
+        : []),
     ]);
   try {
     envText(`postgres://${APP_ROLE}:x@127.0.0.1:${pgPort}/${APP_DB}`, "placeholder");
@@ -253,7 +283,7 @@ export async function runSetup(o: SetupOptions, d: SetupDeps): Promise<number> {
     const started = await run(pgCtl, ["start", "-D", L.pgdata, "-w", "-l", path.join(L.logs, "postgresql-setup.log")], { inherit: true });
     if (started.code !== 0) {
       err(`PostgreSQL을 띄우지 못했어요. ${path.join(L.logs, "postgresql-setup.log")}를 확인하세요.`);
-      failedHint(err, L);
+      failedHint(err, L, o.testInstall);
       return await giveBack();
     }
     const appUrl = `postgres://${APP_ROLE}:${appPassword}@127.0.0.1:${pgPort}/${APP_DB}`;
@@ -266,7 +296,7 @@ export async function runSetup(o: SetupOptions, d: SetupDeps): Promise<number> {
       prepared = true;
     } catch (e) {
       err(`DB를 준비하지 못했어요: ${(e as Error).message}`);
-      failedHint(err, L);
+      failedHint(err, L, o.testInstall);
     } finally {
       await run(pgCtl, ["stop", "-D", L.pgdata, "-m", "fast", "-w"], { inherit: true });
     }
@@ -274,7 +304,7 @@ export async function runSetup(o: SetupOptions, d: SetupDeps): Promise<number> {
     if (!prepared) return await giveBack();
   } catch (e) {
     err(`설정을 마치지 못했어요: ${(e as Error).message}`);
-    failedHint(err, L);
+    failedHint(err, L, o.testInstall);
     return await giveBack();
   }
 
@@ -297,6 +327,7 @@ export async function runSetup(o: SetupOptions, d: SetupDeps): Promise<number> {
   log(`  데이터 폴더: ${L.pgdata}`);
   log(`  백업 폴더: ${backupDir}${backupDir === L.backups ? " (서버 PC 안이에요. 외장 디스크로 옮기는 것을 권해요)" : ""}`);
   log(`  첫 관리직: ${login}`);
+  if (o.testInstall) log("  시험 설치예요. 시험용 합성 데이터를 넣을 수 있어요(docs/try-on-windows.md).");
   log("");
   log("──────────────────────────────────────────────");
   log(`자동 백업 암호: ${backupPassword}`);
@@ -306,7 +337,8 @@ export async function runSetup(o: SetupOptions, d: SetupDeps): Promise<number> {
   if (!relocked) {
     err(`${L.dir} 폴더에서 설치한 계정의 권한을 빼지 못했어요(설정 파일의 암호가 이 계정에 열려 있어요).`);
     err("폴더 속성 → 보안에서 SYSTEM·Administrators만 남기거나, pos service install로 다시 막아 보세요. 막지 못하면 서비스를 등록하지 않아요.");
-    return 1;
+    // 설정은 끝났으므로 다시 할 일은 pos service install뿐이다(pos setup은 설정 파일이 있으면 거절).
+    return EXIT_SERVICE_PENDING;
   }
   log("다음 순서:");
   log("  1. pos service install        (이 관리자 PowerShell에서)");
@@ -314,6 +346,8 @@ export async function runSetup(o: SetupOptions, d: SetupDeps): Promise<number> {
   return 0;
 }
 
-function failedHint(err: (m: string) => void, L: Layout) {
-  err(`설정이 중간에 멈췄어요. 이 PC에 아직 쓰던 데이터가 없다면 ${L.dir} 폴더를 치운 뒤 pos setup을 다시 하세요.`);
+function failedHint(err: (m: string) => void, L: Layout, testInstall?: boolean) {
+  // 시험 설치는 다시 할 때도 표시를 붙여야 시험용 합성 데이터를 넣을 수 있다.
+  const again = testInstall ? "pos setup --test-install" : "pos setup";
+  err(`설정이 중간에 멈췄어요. 이 PC에 아직 쓰던 데이터가 없다면 ${L.dir} 폴더를 치운 뒤 ${again}을 다시 하세요.`);
 }

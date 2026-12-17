@@ -7,6 +7,8 @@
 - **설치 파일(.exe)**: GitHub Releases에서 받아 실행합니다. 마법사가 처음 설정과 서비스 등록까지 합니다. 업데이트도 관리직 화면에서 누르면 됩니다. 처음이라면 이쪽을 권합니다.
 - **Scoop**: 명령으로 깔고 올립니다(아래 1~3).
 
+개발자가 서버 PC가 아닌 시험 PC에 깔아 합성 데이터로 화면을 확인하는 순서는 [시험 PC에 깔아 보기](try-on-windows.md)에 있습니다. 거기서 쓰는 시험 설치(`/TESTINSTALL=1`, `pos setup --test-install`)는 실제 서버 PC에서 쓰지 마세요.
+
 아래 명령은 모두 **관리자 권한 PowerShell**에서 실행합니다(시작 메뉴에서 PowerShell을 오른쪽 클릭 → 관리자 권한으로 실행).
 
 ## 준비
@@ -26,7 +28,7 @@
 
 - 프로그램은 `C:\Program Files\FoodBankPOS`, 설정·데이터·백업·로그는 `C:\ProgramData\FoodBankPOS`에 있습니다. `pos` 명령도 PATH에 올라가 관리자 권한 PowerShell에서 그대로 쓸 수 있습니다(설치 직후 새로 연 창에서).
 - Node.js·PostgreSQL 16·WinSW가 함께 들어 있어 따로 깔 것이 없습니다. PostgreSQL에 필요한 Visual C++ 런타임은 PC에 없거나 오래됐을 때만 설치 중에 함께 깝니다. 깔지 못하면 프로그램 파일을 바꾸지 않고 멈추고, Windows를 다시 시작해야 하면 다시 시작한 뒤 설치 파일을 다시 실행하라고 알립니다. 함께 넣은 프로그램과 라이선스는 설치 폴더의 `THIRD-PARTY.txt`에 있습니다.
-- 처음 설정이 도중에 멈추면 창에 나온 문제를 고친 뒤 관리자 권한 PowerShell에서 `pos setup --service`로 다시 합니다.
+- 처음 설정이 도중에 멈추면 창에 나온 안내대로 고친 뒤 관리자 권한 PowerShell에서 마법사가 알려 준 명령으로 다시 합니다. 설정은 끝나고 서비스 등록만 안 됐다면 `pos service install`, 그 밖에는 `pos setup --service`입니다(창에서 폴더를 치우라고 했다면 먼저 치운 뒤). `pos setup --service`는 서비스 등록만 남았을 때 종료 코드 3으로 끝나 마법사가 이를 구분합니다.
 - 조용히 실행(`/VERYSILENT`)하면 파일만 깔고 처음 설정은 하지 않습니다.
 - 이미 설치된 PC에서 설치 파일을 다시 실행하면 거절합니다. 업데이트는 아래 "업데이트"를 보세요.
 
