@@ -376,6 +376,16 @@ describe("고객 추가·수정·삭제", () => {
     assert.equal(late.body.error, "STALE");
     const rej = await as(manager).post(`/api/admin/approvals/${r.body.approval.id}/reject`, { note: "다시 요청" });
     assert.equal(rej.body.approval.status, "rejected");
+
+    // 보낸 사람은 내 정보에서 결과와 거부 사유, 처리한 사람, 대상 고객을 본다
+    const mine = (await as(staff).get("/api/me/approvals")).body.approvals.find((x: { id: number }) => x.id === r.body.approval.id);
+    assert.equal(mine.status, "rejected");
+    assert.equal(mine.note, "다시 요청");
+    assert.equal(mine.decidedBy, manager.login);
+    assert.equal(mine.decidedByName, "Test");
+    assert.deepEqual(mine.target, { name: "김하늘", birth: "1948-03-12" });
+    // 남이 보낸 요청은 내 목록에 없다
+    assert.equal((await as(manager).get("/api/me/approvals")).body.approvals.length, 0);
   });
 
   it("지우기: 관리직은 바로(기록은 남음), 사무직은 승인 요청, 취소할 수 있다", async () => {

@@ -67,4 +67,6 @@ export interface Ask {
   run: () => Promise<unknown>;
   /** 닫힌 뒤 초점을 둘 곳(연 버튼이 사라질 때). */
   restoreFocus?: () => void;
+  /** 설명 아래에 거부 사유 칸을 넣는다. */
+  fields?: boolean;
 }

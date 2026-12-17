@@ -237,7 +237,9 @@ export function useApprovals(status: ApprovalStatus) {
 
 export const approveRequest = (id: number, allowDuplicate = false) =>
   api.post<{ approval: Approval }>(`/api/admin/approvals/${id}/approve`, { allowDuplicate });
-export const rejectRequest = (id: number) => api.post<{ approval: Approval }>(`/api/admin/approvals/${id}/reject`);
+/** 거부 사유는 고르지 않아도 된다(200자까지). 요청을 보낸 사람이 내 정보에서 본다. */
+export const rejectRequest = (id: number, note = "") => api.post<{ approval: Approval }>(`/api/admin/approvals/${id}/reject`, { note });
+export const REJECT_NOTE_MAX = 200;
 
 /** 이름·생년월일이 같은 고객이 있어 다시 물어야 하는 승인. */
 export const isDuplicate = (err: unknown) => err instanceof ApiError && err.code === "DUPLICATE";

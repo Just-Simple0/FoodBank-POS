@@ -17,6 +17,14 @@ const rejectBody = z.object({ note: text().pipe(z.string().trim().max(200)).defa
 
 const COLS = "id, type, target_id, payload, changes, status, requested_by, requested_at, decided_by, decided_at, decision_note, applied_result";
 
+/** 목록 화면용: 요청자·처리자 이름과, 고객 고치기·지우기 요청이면 대상 고객의 지금 이름도 함께 읽는다. */
+const LIST_SELECT = `SELECT ${COLS.split(", ").map((c) => `a.${c}`).join(", ")}, ru.display_name AS requested_by_name, du.display_name AS decided_by_name,
+              tc.name AS target_name, to_char(tc.birth, 'YYYY-MM-DD') AS target_birth
+         FROM approvals a
+         LEFT JOIN users ru ON ru.tailscale_login = a.requested_by
+         LEFT JOIN users du ON du.tailscale_login = a.decided_by
+         LEFT JOIN customers tc ON a.type IN ('customer_update', 'customer_delete') AND tc.id::text = a.target_id`;
+
 type ListRow = ApprovalRow & {
   requested_by_name?: string | null;
   decided_by_name?: string | null;
@@ -76,16 +84,7 @@ export function adminApprovalsRouter(pool: Pool, deps: AccessDeps, now: () => Da
   r.get("/", async (req, res) => {
     const { status } = listQuery.parse(req.query);
     // 관리 화면에 요청자·처리자 이름과, 고객 요청이면 대상 고객의 이름도 보인다.
-    const { rows } = await pool.query<ListRow>(
-      `SELECT ${COLS.split(", ").map((c) => `a.${c}`).join(", ")}, ru.display_name AS requested_by_name, du.display_name AS decided_by_name,
-              tc.name AS target_name, to_char(tc.birth, 'YYYY-MM-DD') AS target_birth
-         FROM approvals a
-         LEFT JOIN users ru ON ru.tailscale_login = a.requested_by
-         LEFT JOIN users du ON du.tailscale_login = a.decided_by
-         LEFT JOIN customers tc ON a.type IN ('customer_update', 'customer_delete') AND tc.id::text = a.target_id
-        WHERE a.status = $1 ORDER BY a.requested_at DESC, a.id DESC LIMIT 200`,
-      [status],
-    );
+    const { rows } = await pool.query<ListRow>(`${LIST_SELECT} WHERE a.status = $1 ORDER BY a.requested_at DESC, a.id DESC LIMIT 200`, [status]);
     res.json({ approvals: rows.map(view) });
   });
 
@@ -140,10 +139,10 @@ export function myApprovalsRouter(pool: Pool, deps: AccessDeps): Router {
   r.use(requireAccess(deps));
 
   r.get("/", async (req, res) => {
-    const { rows } = await pool.query<ApprovalRow>(
-      `SELECT ${COLS} FROM approvals WHERE requested_by = $1 ORDER BY requested_at DESC, id DESC LIMIT 100`,
-      [req.access!.user.tailscale_login],
-    );
+    // 내 정보 화면의 '내가 보낸 승인 요청': 관리 화면과 같은 모양(처리자 이름·대상 고객·거부 사유)으로.
+    const { rows } = await pool.query<ListRow>(`${LIST_SELECT} WHERE a.requested_by = $1 ORDER BY a.requested_at DESC, a.id DESC LIMIT 100`, [
+      req.access!.user.tailscale_login,
+    ]);
     res.json({ approvals: rows.map(view) });
   });
 

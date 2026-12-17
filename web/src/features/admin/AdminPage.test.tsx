@@ -383,7 +383,7 @@ describe("승인 요청", () => {
         body: {
           approvals:
             url.searchParams.get("status") === "rejected"
-              ? [approval({ status: "rejected", decidedBy: "kim.manager@example.com", decidedByName: "김관리", decidedAt: "2026-12-16T02:00:00.000Z" })]
+              ? [approval({ status: "rejected", decidedBy: "kim.manager@example.com", decidedByName: "김관리", decidedAt: "2026-12-16T02:00:00.000Z", note: "이미 등록된 분이에요." })]
               : [],
         },
       }),
@@ -393,7 +393,54 @@ describe("승인 요청", () => {
     await u.selectOptions(screen.getByRole("combobox", { name: "상태" }), "rejected");
     const table = screen.getByRole("table", { name: "승인 요청" });
     expect(await within(table).findByText(/김관리 · /)).toBeInTheDocument();
+    expect(within(table).getByText("사유: 이미 등록된 분이에요.")).toBeInTheDocument();
     expect(within(table).queryByRole("button", { name: /승인$/ })).not.toBeInTheDocument();
+  });
+
+  it("거부할 때 적은 사유를 보내고, 일괄 거부는 고른 요청 모두에 같은 사유를 보낸다", async () => {
+    const u = userEvent.setup();
+    const calls = base({
+      "GET /api/admin/approvals": () => ({ body: { approvals: [approval({}), approval({ id: 12, payload: { customer: { name: "최바다", birth: null, status: "지원" } } })] } }),
+      "POST /api/admin/approvals/11/reject": () => ({ body: { approval: approval({ status: "rejected" }) } }),
+      "POST /api/admin/approvals/12/reject": () => ({ body: { approval: approval({ id: 12, status: "rejected" }) } }),
+    });
+    renderApp("/admin?tab=approvals");
+    const table = await screen.findByRole("table", { name: "승인 요청" });
+    await within(table).findByText("최바다");
+
+    await u.click(within(table).getByRole("button", { name: /박구름.*거부$/ }));
+    let ask = await screen.findByRole("alertdialog", { name: "거부 확인" });
+    await u.type(within(ask).getByRole("textbox", { name: /거부 사유/ }), "  이미 등록된 분이에요. ");
+    await u.click(within(ask).getByRole("button", { name: "거부" }));
+    await waitFor(() => expect(sent(calls, "POST", "/api/admin/approvals/11/reject")).toEqual([{ note: "이미 등록된 분이에요." }]));
+    await waitFor(() => expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument());
+
+    // 다음 창은 빈 사유로 열린다. 적지 않아도 거부된다.
+    await u.click(within(table).getByRole("button", { name: /최바다.*거부$/ }));
+    ask = await screen.findByRole("alertdialog", { name: "거부 확인" });
+    expect(within(ask).getByRole("textbox", { name: /거부 사유/ })).toHaveValue("");
+    await u.click(within(ask).getByRole("button", { name: "거부" }));
+    await waitFor(() => expect(sent(calls, "POST", "/api/admin/approvals/12/reject")).toEqual([{ note: "" }]));
+    await waitFor(() => expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument());
+
+    await u.click(within(table).getByRole("checkbox", { name: "요청 모두 고르기" }));
+    await u.click(screen.getByRole("button", { name: "고른 요청 거부" }));
+    ask = await screen.findByRole("alertdialog", { name: "일괄 거부" });
+    await u.type(within(ask).getByRole("textbox", { name: /거부 사유/ }), "서류 확인 필요");
+    await u.click(within(ask).getByRole("button", { name: "2건 거부" }));
+    await waitFor(() => expect(sent(calls, "POST", "/api/admin/approvals/12/reject")).toHaveLength(2));
+    expect(sent(calls, "POST", "/api/admin/approvals/11/reject").at(-1)).toEqual({ note: "서류 확인 필요" });
+    expect(sent(calls, "POST", "/api/admin/approvals/12/reject").at(-1)).toEqual({ note: "서류 확인 필요" });
+  });
+
+  it("승인 확인 창에는 거부 사유 칸이 없다", async () => {
+    const u = userEvent.setup();
+    base({ "GET /api/admin/approvals": () => ({ body: { approvals: [approval({})] } }) });
+    renderApp("/admin?tab=approvals");
+    const table = await screen.findByRole("table", { name: "승인 요청" });
+    await u.click(await within(table).findByRole("button", { name: /박구름.*승인$/ }));
+    const ask = await screen.findByRole("alertdialog", { name: "승인 확인" });
+    expect(within(ask).queryByRole("textbox")).not.toBeInTheDocument();
   });
 });
 
