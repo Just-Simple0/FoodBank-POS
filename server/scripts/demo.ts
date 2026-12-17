@@ -16,8 +16,8 @@ import { dayKey, kstDate, periodKey, quarterKey } from "../src/kst.js";
 import type { WhoIs, WhoIsResult } from "../src/tailscale/whois.js";
 import { createTestDb } from "../test/helpers/db.js";
 
-// 실제 서버 PC에서 잘못 켜는 일을 막는다(이 서버는 누구든 관리직으로 들여보낸다).
-// 서버 PC는 보통 설정 파일(POS_ENV_FILE이나 .env)로 DB를 정하므로 그것도 본다.
+// 실제 메인 PC에서 잘못 켜는 일을 막는다(이 서버는 누구든 관리직으로 들여보낸다).
+// 메인 PC는 보통 설정 파일(POS_ENV_FILE이나 .env)로 DB를 정하므로 그것도 본다.
 if (
   process.env.NODE_ENV === "production" ||
   process.env.DATABASE_URL ||

@@ -665,11 +665,11 @@ describe("데이터 관리", () => {
 
   it("전체 백업이 실패하면 서버가 준 안내를 보인다", async () => {
     const u = userEvent.setup();
-    base({ "POST /api/admin/backup/export": () => ({ status: 503, body: { error: "BACKUP_UNAVAILABLE", message: "서버 PC에서 pg_dump를 찾지 못했어요." } }) });
+    base({ "POST /api/admin/backup/export": () => ({ status: 503, body: { error: "BACKUP_UNAVAILABLE", message: "메인 PC에서 pg_dump를 찾지 못했어요." } }) });
     renderApp("/admin?tab=data");
     await u.type(await screen.findByLabelText("암호 8자 이상"), "long-password");
     await u.type(screen.getByLabelText("암호 다시"), "long-password");
     await u.click(screen.getByRole("button", { name: "백업 파일 내려받기" }));
-    expect(await screen.findByText("서버 PC에서 pg_dump를 찾지 못했어요.")).toBeInTheDocument();
+    expect(await screen.findByText("메인 PC에서 pg_dump를 찾지 못했어요.")).toBeInTheDocument();
   });
 });

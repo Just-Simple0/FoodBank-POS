@@ -136,9 +136,14 @@ describe("loadConfig", () => {
   it("serve 방식은 밖으로 열 수 없다", () => {
     assert.throws(() => loadConfig({ ...base, HOST: "0.0.0.0" }), ConfigError);
   });
-  it("direct 방식은 tailnet IP에서만 듣는다", () => {
-    assert.throws(() => loadConfig({ ...base, IDENTITY_MODE: "direct" }), ConfigError);
-    assert.equal(loadConfig({ ...base, IDENTITY_MODE: "direct", HOST: "100.64.0.1" }).host, "100.64.0.1");
+  it("direct 방식도 HOST는 127.0.0.1이고, tailnet 쪽은 HTTPS_PORT(기본 443)로 따로 연다", () => {
+    const c = loadConfig({ ...base, IDENTITY_MODE: "direct" });
+    assert.equal(c.host, "127.0.0.1");
+    assert.equal(c.httpsPort, 443);
+    assert.equal(loadConfig({ ...base, IDENTITY_MODE: "direct", HTTPS_PORT: "8443" }).httpsPort, 8443);
+    assert.throws(() => loadConfig({ ...base, IDENTITY_MODE: "direct", HOST: "100.64.0.1" }), ConfigError);
+    assert.throws(() => loadConfig({ ...base, IDENTITY_MODE: "direct", HTTPS_PORT: "0" }), ConfigError);
+    assert.throws(() => loadConfig({ ...base, IDENTITY_MODE: "proxy" }), ConfigError);
   });
 });
 

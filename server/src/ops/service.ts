@@ -1,7 +1,9 @@
 import fs from "node:fs";
 import path from "node:path";
 import {
+  allowTailnetHttps,
   dataLayout,
+  FIREWALL_RULE,
   isElevated,
   lockInstall,
   missingApps,
@@ -9,6 +11,7 @@ import {
   powershell,
   PROTECT_DIR,
   readEnvFile,
+  removeTailnetHttps,
   scoopInstall,
   serviceState,
   startService,
@@ -57,7 +60,7 @@ export function winswXml(o: { node: string; cli: string; envFile: string; workDi
 <service>
   <id>${APP_SERVICE}</id>
   <name>FoodBank POS</name>
-  <description>FoodBank POS 서버(127.0.0.1). 설정: ${e(o.envFile)}</description>
+  <description>FoodBank POS 앱. 설정: ${e(o.envFile)}</description>
   <executable>${e(o.node)}</executable>
   <arguments>"${e(o.cli)}" start</arguments>
   <env name="POS_ENV_FILE" value="${e(o.envFile)}"/>
@@ -94,7 +97,7 @@ function findWinsw(dir: string): string | null {
 
 async function preflight(d: ServiceDeps): Promise<Layout | null> {
   if (d.platform !== "win32") {
-    d.err("pos service는 Windows 서버 PC에서 써요.");
+    d.err("pos service는 Windows 메인 PC에서 써요.");
     return null;
   }
   if (!(await isElevated(d.run))) {
@@ -104,11 +107,19 @@ async function preflight(d: ServiceDeps): Promise<Layout | null> {
   return dataLayout(d.env);
 }
 
-/** 설정 파일의 앱 주소. 앱은 HOST에 바인딩하므로(direct면 tailnet IP) 상태 확인도 그 주소로 한다. */
+/** 설정 파일의 앱 주소(HOST, 늘 127.0.0.1). 상태 확인은 이 주소로 한다. */
 function appAddress(L: Layout): { host: string; port: number } {
   const e = readEnvFile(L.envFile);
   const port = Number(e.PORT ?? "3000");
   return { host: e.HOST?.trim() || "127.0.0.1", port: Number.isInteger(port) && port > 0 && port < 65536 ? port : 3000 };
+}
+
+/** direct 방식이면 tailnet 쪽 HTTPS 포트. serve 방식이면 null. */
+function directHttpsPort(L: Layout): number | null {
+  const e = readEnvFile(L.envFile);
+  if ((e.IDENTITY_MODE ?? "serve").trim() !== "direct") return null;
+  const p = Number(e.HTTPS_PORT?.trim() || "443");
+  return Number.isInteger(p) && p > 0 && p < 65536 ? p : 443;
 }
 
 export async function serviceInstall(d: ServiceDeps): Promise<number> {
@@ -176,6 +187,12 @@ export async function serviceInstall(d: ServiceDeps): Promise<number> {
   } else {
     log(`이미 등록됨: ${APP_SERVICE} (설정을 새로 썼어요. 반영하려면 Restart-Service ${APP_SERVICE})`);
   }
+  const httpsPort = directHttpsPort(L);
+  if (httpsPort !== null) {
+    // 메인 PC 자신의 브라우저는 방화벽을 거치지 않지만, 다른 직원 기기는 이 규칙이 있어야 닿는다.
+    if (await allowTailnetHttps(run, httpsPort)) log(`방화벽: Tailscale 주소에서 오는 ${httpsPort}번 포트 연결을 열었어요(${FIREWALL_RULE}).`);
+    else err(`방화벽 규칙(${FIREWALL_RULE})을 만들지 못했어요. 다른 직원 기기에서 열리지 않으면 Windows 방화벽에서 TCP ${httpsPort} 들어오는 연결을 100.64.0.0/10에서만 허용하세요.`);
+  }
   if (!(await startService(run, APP_SERVICE))) {
     err(`${APP_SERVICE}를 시작하지 못했어요. ${L.logs} 폴더의 로그를 확인하세요.`);
     return 1;
@@ -186,7 +203,11 @@ export async function serviceInstall(d: ServiceDeps): Promise<number> {
     return 1;
   }
   log(`앱이 ${urlHost(host)}:${port}에서 돌고 있어요.`);
-  log(`다음: tailscale serve --bg ${port}`);
+  if (httpsPort !== null) {
+    log(`메인 PC와 직원 기기 모두 https://<이 PC 이름>.<tailnet>.ts.net${httpsPort === 443 ? "" : `:${httpsPort}`}/ 로 열어요. 열리지 않으면 ${L.logs} 폴더의 로그에서 HTTPS 안내를 확인하세요.`);
+  } else {
+    log(`다음: tailscale serve --bg ${port}`);
+  }
   return 0;
 }
 
@@ -240,6 +261,10 @@ export async function serviceUninstall(d: ServiceDeps): Promise<number> {
       err(`${PG_SERVICE} 등록을 지우지 못했어요.`);
       ok = false;
     }
+  }
+  if (fs.existsSync(L.envFile) && directHttpsPort(L) !== null) {
+    if (await removeTailnetHttps(run)) log(`지움: 방화벽 규칙 ${FIREWALL_RULE}`);
+    else err(`방화벽 규칙(${FIREWALL_RULE})을 지우지 못했어요. Windows 방화벽의 들어오는 규칙에서 지우세요.`);
   }
   log(`데이터·설정·백업은 그대로 두었어요: ${L.dir}`);
   return ok ? 0 : 1;

@@ -77,6 +77,6 @@ export function demoInstallProblem(o: { fromShell: boolean; marked: boolean | "u
   if (o.fromShell) return "--demo는 설치 설정(pos.env)의 DB에만 넣어요. 이 창에서 정한 DATABASE_URL을 지우고(Remove-Item Env:DATABASE_URL) 다시 하세요.";
   if (o.marked === "unreadable") return "설치 설정(pos.env)을 읽지 못해 시험 설치인지 확인할 수 없어요. 관리자 권한 PowerShell에서 다시 하세요.";
   if (!o.marked)
-    return "시험 설치가 아니라 넣지 않았어요(설치할 때 시험 설치로 만들지 않았어요). 실제 서버 PC라면 그대로 두세요. 시험 PC라면 docs/try-on-windows.md대로 시험 설치(/TESTINSTALL=1)로 다시 까세요.";
+    return "시험 설치가 아니라 넣지 않았어요(설치할 때 시험 설치로 만들지 않았어요). 실제 메인 PC라면 그대로 두세요. 시험 PC라면 docs/try-on-windows.md대로 시험 설치(/TESTINSTALL=1)로 다시 까세요.";
   return null;
 }

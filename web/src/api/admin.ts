@@ -52,7 +52,7 @@ export interface UpdateInfo {
   newer: boolean;
   checkedAt: string | null;
   checkError: string | null;
-  /** screen: 이 화면에서 업데이트(.exe 설치). terminal: 서버 PC에서 pos update(Scoop 설치). */
+  /** screen: 이 화면에서 업데이트(.exe 설치). terminal: 메인 PC에서 pos update(Scoop 설치). */
   mode: "screen" | "terminal";
   run: UpdateRun | null;
   running: boolean;
@@ -310,7 +310,7 @@ export async function exportBackup(password: string): Promise<{ blob: Blob; file
       body: JSON.stringify({ password }),
     });
   } catch {
-    throw new ApiError(0, "NETWORK", "서버에 연결하지 못했어요. 서버 PC와 Tailscale이 켜져 있는지 확인하세요.");
+    throw new ApiError(0, "NETWORK", "서버에 연결하지 못했어요. 메인 PC와 Tailscale이 켜져 있는지 확인하세요.");
   }
   if (!res.ok) {
     let e: { error?: unknown; message?: unknown } = {};

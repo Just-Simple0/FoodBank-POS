@@ -32,6 +32,8 @@ import { importLegacy } from "./legacy/import.js";
 import { verifyLegacy } from "./legacy/verify.js";
 import { createPrivateDir, PrivateFileError, publishNoOverwrite, sealPrivateFile } from "./private-file.js";
 import { runRetentionChecks } from "./retention.js";
+import { directUrl, startDirectHttps, type DirectHttps } from "./tailscale/https.js";
+import { cliExec } from "./tailscale/self.js";
 import { cliWhoIs, WhoIsUnavailableError } from "./tailscale/whois.js";
 
 const cliFile = fileURLToPath(import.meta.url);
@@ -53,7 +55,7 @@ function appVersion(): string {
 
 const HELP = `pos <명령>
 
-서버 PC 설치·운영(관리자 권한 PowerShell, 자세한 순서는 docs/install.md)
+메인 PC 설치·운영(관리자 권한 PowerShell, 자세한 순서는 docs/install.md)
   setup [--manager <계정>] [--name <이름>] [--backup-dir <폴더>] [--pg-port <번호>] [--port <번호>] [--service] [--test-install]
                                 처음 한 번: 데이터 폴더·DB·설정 파일(pos.env)·첫 관리직 계정
                                 (--service: 끝나면 이어서 서비스 등록, --test-install: 개발자 확인용 시험 설치로 표시)
@@ -66,13 +68,13 @@ const HELP = `pos <명령>
   start                         API 서버 시작(마이그레이션이 남아 있으면 시작하지 않음)
   migrate                       DB 구조 변경 적용
   create-manager --login <계정> [--name <이름>]
-                                관리직 계정 만들기(서버 PC에서). 이미 있으면 관리직·사용으로 바꿈
+                                관리직 계정 만들기(메인 PC에서). 이미 있으면 관리직·사용으로 바꿈
   whois <tailnet IP>            tailscale whois 결과에서 앱이 쓰는 값 보기
   decrypt-backup <백업 파일> [<풀어 낼 파일>]
                                 백업(.posbak)을 암호로 풀어 pg_restore용 파일로 만들기
                                 (암호는 물어봄. POS_BACKUP_PASSWORD로도 줄 수 있음)
 
-예전 앱 데이터 옮기기(서버 PC에서, 자세한 순서는 docs/migration.md)
+예전 앱 데이터 옮기기(메인 PC에서, 자세한 순서는 docs/migration.md)
   import-legacy <내보낸 폴더> [--report <파일>] [--practice | --demo]
                                 예전 앱 내보내기를 새로 만든 DB에 넣기(한 트랜잭션, 이미 데이터가 있으면 멈춤)
                                 가짜 내보내기는 --practice를 붙여야 넣음(연습용 DB에만)
@@ -360,7 +362,7 @@ async function legacyCommand(
       const { rows } = await pool.query<{ db: string }>("SELECT current_database() AS db");
       const dbName = rows[0]!.db;
       console.error(`DB ${dbName}에 시험용 합성 데이터(가짜 고객·상품·제공 기록)를 넣어요.`);
-      console.error("실제 서버 PC라면 여기서 멈추세요. 넣은 뒤에는 이 DB로 실제 이전을 할 수 없고, 지우려면 다시 설치해야 해요(docs/try-on-windows.md).");
+      console.error("실제 메인 PC라면 여기서 멈추세요. 넣은 뒤에는 이 DB로 실제 이전을 할 수 없고, 지우려면 다시 설치해야 해요(docs/try-on-windows.md).");
       process.stderr.write(`계속하려면 DB 이름(${dbName})을 입력하세요: `);
       const problem = demoConfirmProblem({ dbName, typed: await readLine() });
       if (problem) {
@@ -447,7 +449,7 @@ async function legacyCommand(
 
 /**
  * pos start가 관리직 화면에 넘기는 업데이트 도구.
- * .exe 설치(Windows)는 화면에서 업데이트를 띄울 수 있고, 그 밖(Scoop 설치 등)은 서버 PC에서 pos update로 하라고 안내한다.
+ * .exe 설치(Windows)는 화면에서 업데이트를 띄울 수 있고, 그 밖(Scoop 설치 등)은 메인 PC에서 pos update로 하라고 안내한다.
  */
 function updateControl(): UpdateControl {
   const g = install();
@@ -602,7 +604,7 @@ async function main(argv: string[]): Promise<number> {
     return 0;
   }
 
-  // 백업 풀기는 DB도 설정 파일도 없이 한다(서버 PC가 망가져 새로 설치한 뒤에도 쓰도록, 암호가 설정 파일에서 오지 않도록).
+  // 백업 풀기는 DB도 설정 파일도 없이 한다(메인 PC가 망가져 새로 설치한 뒤에도 쓰도록, 암호가 설정 파일에서 오지 않도록).
   if (cmd === "decrypt-backup") return decryptBackup(rest);
 
   // 설정 파일: POS_ENV_FILE, 없으면 현재 폴더의 .env. 이미 정해진 환경 변수가 우선한다.
@@ -788,6 +790,21 @@ async function main(argv: string[]): Promise<number> {
       });
       if (!server) return 1;
       console.log(`POS API: http://${config.host}:${config.port} (신원 확인: ${config.identityMode})`);
+      // direct 방식: 메인 PC의 tailnet 주소에 HTTPS를 연다. 127.0.0.1 쪽은 상태 확인용으로만 남는다(그 밖은 403).
+      let directHttps: DirectHttps | null = null;
+      if (config.identityMode === "direct") {
+        const https = startDirectHttps({
+          handler: app,
+          exec: cliExec(config.tailscaleBin),
+          dir: path.join(dataLayout().dir, "tls"),
+          port: config.httpsPort,
+          log: (m) => console.error(m),
+        });
+        directHttps = https;
+        void https.ready.then((self) => {
+          if (self) console.log(`주소: ${directUrl(self, config.httpsPort)} (HTTPS, ${self.ip}:${config.httpsPort})`);
+        });
+      }
       // 지울 때가 된 기록·고객, 오래 안 쓴 기기를 알림으로만 알린다(설계 4장).
       const check = () => runRetentionChecks(pool, new Date()).catch((e: Error) => console.error("정리 알림 확인 실패:", e.message));
       const first = setTimeout(check, RETENTION_FIRST_MS);
@@ -807,7 +824,7 @@ async function main(argv: string[]): Promise<number> {
           clearInterval(every);
           stopUpdateCheck?.();
           // 도는 백업을 그만두게 하고(쓰다 만 파일은 지움) 끝난 뒤에 연결을 닫는다.
-          void (schedule?.stop() ?? Promise.resolve()).finally(() => server.close(() => resolve()));
+          void Promise.all([schedule?.stop(), directHttps?.stop()]).finally(() => server.close(() => resolve()));
         };
         process.once("SIGINT", stop);
         process.once("SIGTERM", stop);

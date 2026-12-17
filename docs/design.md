@@ -5,16 +5,17 @@
 ## 1. 구조
 
 ```
-직원 PC (Windows, Tailscale 로그인)
-  └─ 브라우저 ──tailnet(HTTPS)──▶ 서버 PC: tailscale serve
-                                        └▶ 127.0.0.1:3000  Node API (+ 화면 정적 파일)
-                                              └▶ 127.0.0.1:5432  PostgreSQL
+직원 PC·폰 (Tailscale 로그인)          메인 PC (Windows, 사무실 공용 Tailscale 계정)
+  └─ 브라우저 ──tailnet(HTTPS)──▶ 100.x.y.z:443  Node API (+ 화면 정적 파일)  ◀── 메인 PC의 브라우저도 같은 주소로
+                                    127.0.0.1:3000  상태 확인용(그 밖의 요청은 403)
+                                    127.0.0.1:5432  PostgreSQL
 ```
 
-- 서버 PC: 사무실에 늘 켜 둔 Windows PC. PostgreSQL·API·Tailscale을 Windows 서비스로 등록해 부팅 때 자동 실행.
-- API와 DB는 127.0.0.1에서만 듣는다. 밖에서는 `tailscale serve`로만 들어온다.
+- 메인 PC: 사무실에 늘 켜 둔 Windows PC. 서버를 겸하면서 여러 직원이 가장 많이 쓰는 업무 PC다. PostgreSQL·API·Tailscale을 Windows 서비스로 등록해 부팅 때 자동 실행.
+- DB는 127.0.0.1에서만 듣는다. 앱은 메인 PC의 tailnet 주소에 HTTPS를 직접 열고(direct 방식, 2장), 127.0.0.1에는 상태 확인만 연다.
 - 화면(React) 빌드 결과는 API 서버가 같은 주소에서 내보낸다(CORS 불필요).
-- 직원 접속: 서버 운영자의 tailnet에서 서버 기기를 각 직원의 Tailscale 계정에 공유한다. 공유받은 사람은 그 기기 하나에만 닿는다.
+- 직원 접속: 메인 PC가 속한 tailnet에서 메인 PC 기기를 각 직원의 Tailscale 계정에 공유한다. 공유받은 사람은 그 기기 하나에만 닿는다.
+- 메인 PC의 Windows는 직원마다 표준 계정(관리자 아님)으로 쓰고, 관리자 계정은 운영자만 쓴다. 설정·DB·백업 폴더는 관리자와 SYSTEM만 읽을 수 있다(6장).
 
 ## 2. 로그인과 기기
 
@@ -24,24 +25,33 @@
 - 태그가 붙은 기기는 받지 않는다(태그 기기는 사람 계정이 없음).
 
 ### 두 가지 방식 (`IDENTITY_MODE`)
-Serve가 접속 IP를 앱에 넘겨주는지는 공식 문서에 없다. 서버 PC에서 `tools/serve-check.mjs`로 확인하고 고른다.
+메인 PC를 여러 직원이 일상 업무에 쓰기 때문에 새 설치는 direct 방식이다(12/17). serve 방식은 메인 PC에서 명령을 칠 수 있는 사람이 신원 헤더를 흉내 낼 수 있어, 관리직만 쓰는 PC일 때만 맞다.
 
-| | serve (기본) | direct (대안) |
+| | direct (새 설치 기본) | serve |
 |---|---|---|
-| 앱이 듣는 곳 | 127.0.0.1 | 서버 PC의 tailnet IP |
-| 기기 IP | Serve가 붙인 `X-Forwarded-For`의 **마지막** 항목 | 소켓 상대 주소 |
-| 계정 | whois 계정 = `Tailscale-User-Login` 헤더여야 통과 | whois 계정 |
-| HTTPS | Serve가 처리 | 따로 필요(`tailscale cert`) |
+| 앱이 듣는 곳 | 메인 PC의 tailnet 주소:`HTTPS_PORT`(기본 443, HTTPS) + 127.0.0.1:`PORT`(상태 확인) | 127.0.0.1:`PORT` |
+| 기기 IP | 소켓 상대 주소 | Serve가 붙인 `X-Forwarded-For`의 **마지막** 항목 |
+| 계정 | whois 계정(헤더는 보지 않음) | whois 계정 = `Tailscale-User-Login` 헤더여야 통과 |
+| HTTPS | 앱이 `tailscale cert`로 받은 인증서로 직접 | Serve가 처리 |
 
-- serve 방식에서 `X-Forwarded-For` 앞쪽 항목은 클라이언트가 넣을 수 있으므로 쓰지 않는다. 마지막 항목도 whois 계정이 헤더 계정과 같아야 통과하므로, 다른 사람 기기 주소를 넣어도 막힌다.
-- serve 방식에서 127.0.0.1이 아닌 곳에서 온 요청은 거절한다.
+- direct: 앱이 시작할 때 `tailscale status --json`에서 메인 PC의 tailnet 주소와 MagicDNS 이름(`*.ts.net`)을 읽고, `tailscale cert`로 그 이름의 인증서를 데이터 폴더의 `tls\`에 받는다. 관리 콘솔에서 MagicDNS와 HTTPS 인증서를 켜 둬야 한다. 부팅 직후 Tailscale이 아직 안 켜졌거나 인증서를 못 받으면 15초마다 다시 보고, 같은 문제는 로그에 한 번만 적는다. 인증서는 하루마다 다시 받아(tailscaled가 만료가 다가올 때만 새로 받는다) 연결을 끊지 않고 바꿔 끼운다.
+- direct의 방화벽: 앱이 SYSTEM 서비스로 tailnet 주소에 포트를 여니 Windows 방화벽이 다른 기기의 연결을 막는다(Serve는 tailscaled가 받아서 필요 없었다). `pos service install`이 들어오는 TCP `HTTPS_PORT`를 원격 주소 `100.64.0.0/10`에서만 허용하는 `FoodBankPOS-HTTPS` 규칙을 만들고(같은 이름은 지우고 다시), `uninstall`이 지운다. 프로그램 경로로 묶지 않는다: Scoop의 `current`는 연결 폴더라 방화벽이 보는 실제 경로와 다를 수 있다. 규칙을 못 만들어도 설치는 이어 가고 손으로 여는 방법을 알린다.
+- direct: 127.0.0.1로 온 요청은 신원 헤더가 있어도 `NOT_TAILNET`(403)이다. 메인 PC의 브라우저도 `https://<메인 PC 이름>.<tailnet>.ts.net/`으로 연다. 그러면 소켓 주소가 메인 PC 자신의 tailnet 주소라 메인 PC의 Tailscale 계정으로 잡힌다. 메인 PC의 다른 프로그램도 그 계정 말고 다른 사람으로 행세할 수 없다.
+- direct: 메인 PC의 브라우저가 자기 tailnet 주소로 들어올 때 whois가 메인 PC 자신을 돌려주는지는 실제 메인 PC에서 확인한다(병행 검증 목록).
+- direct: `HOST`는 serve와 같이 127.0.0.1이다. `pos service`·`pos update`의 응답 확인은 그 주소의 `/api/health`로 한다.
+- serve 방식에서 `X-Forwarded-For` 앞쪽 항목은 클라이언트가 넣을 수 있으므로 쓰지 않는다. 마지막 항목도 whois 계정이 헤더 계정과 같아야 통과하므로, 다른 기기에서 다른 사람 기기 주소를 넣어도 막힌다. 127.0.0.1이 아닌 곳에서 온 요청은 거절한다.
+- serve에서 direct로 바꾸려면 `tailscale serve reset`으로 Serve를 끄고(같은 443을 쓴다) `pos.env`의 `IDENTITY_MODE=direct`, `HTTPS_PORT=443`을 넣은 뒤 `pos service install`(방화벽 규칙)과 앱 다시 시작.
+
+### 메인 PC를 여러 사람이 쓸 때
+- 메인 PC의 Tailscale은 관리직이 아니라 사무실 공용 계정으로 로그인한다. 앱에서 그 계정을 사무직으로 승인한다. 관리직 계정으로 로그인해 두면 그 PC를 쓰는 모든 사람이 관리직이 된다.
+- 지금은 메인 PC에서 한 일이 모두 공용 계정 이름으로 남는다. 사람별로 남기는 직원 선택 + PIN은 다음 단계에서 붙인다(공용 기기로 지정한 기기만, 관리직을 고르면 관리 기능도 열리고 5분 손대지 않으면 잠김).
 
 ### 브라우저를 통한 공격 막기
 신원이 쿠키가 아니라 기기에서 오므로, 직원 브라우저에서 열린 다른 사이트가 요청을 보내도 신원이 붙는다. 그래서:
 - 읽기(GET) 외의 요청은 JSON 본문(`Content-Type: application/json`)만 받는다. 본문이 없는 요청도 `{}`를 보낸다(415 `JSON_ONLY`). 폼 전송은 JSON을 보낼 수 없고, 다른 사이트의 JSON 요청은 CORS 사전 요청에서 막힌다.
 - 브라우저가 `Sec-Fetch-Site`를 보내면 같은 출처(`same-origin`)만 받는다(403 `CROSS_SITE`).
 - `Host`는 IP, `localhost`, 점 없는 MagicDNS 이름, `*.ts.net`, `PUBLIC_HOST`만 받는다(421 `BAD_HOST`). 남의 도메인을 127.0.0.1로 돌리는 DNS 리바인딩을 막는다.
-- 서버 PC에서 도는 다른 프로그램은 serve 방식의 헤더를 흉내 낼 수 있다. 서버 PC는 관리직만 쓰는 믿는 PC로 둔다.
+- serve 방식에서는 메인 PC에서 도는 다른 프로그램이 신원 헤더를 흉내 낼 수 있다. 그래서 여러 사람이 쓰는 메인 PC는 direct 방식으로 둔다(위).
 - 화면 파일(HTML·JS)은 다른 사이트의 링크로도 열린다(`Sec-Fetch-Site` 검사는 `/api`에만). 그래서 화면은 열리자마자 주소나 `#` 뒤 값으로 바꾸는 요청을 보내지 않는다. 바꾸는 일은 모두 사람이 버튼을 눌러야 하고, 되돌리기 어려운 일은 확인 창을 거친다.
 - 모든 응답에 CSP(`default-src 'self'`, 외부 스크립트·글꼴 없음, `frame-ancestors 'none'`)와 `X-Frame-Options: DENY`를 붙인다. 글꼴(SUIT, OFL)과 라이브러리는 빌드에 넣어 인터넷 없이도 돈다.
 
@@ -61,7 +71,7 @@ Serve가 접속 IP를 앱에 넘겨주는지는 공식 문서에 없다. 서버 
 - 관리직 해제: 잃어버린 기기를 막는 용도. 그 기기는 관리직이 다시 허용하기 전까지 자동 등록되지 않는다(`device_blocked`, `devices.blocked`).
 - 다른 사람 기기 해제·다시 허용, 역할 변경, 사용 중지/재개는 관리직만. 마지막 관리직은 내리거나 중지할 수 없다. 계정 변경은 사용 중인 관리직 행을 id 순서로 먼저 잠가, 두 관리직이 동시에 서로를 내려도 한 명은 남는다.
 - 해제·중지는 행을 지우지 않고 상태만 바꾼다. 모든 변경은 `audit_logs`에 남긴다.
-- 첫 관리직은 서버 PC에서 `pos create-manager --login <계정>`으로 만든다. 로그인 이름은 대소문자를 가리지 않고 소문자로 저장·비교한다.
+- 첫 관리직은 메인 PC에서 `pos create-manager --login <계정>`으로 만든다. 로그인 이름은 대소문자를 가리지 않고 소문자로 저장·비교한다.
 - 3대 제한은 계정 행을 잠근 트랜잭션 안에서 센다. 노드 하나에는 해제되지 않은 기기 행이 하나만 있을 수 있다(부분 유니크 인덱스).
 
 ### API (1단계)
@@ -225,7 +235,7 @@ Serve가 접속 IP를 앱에 넘겨주는지는 공식 문서에 없다. 서버 
 - `pg_dump`가 도중에 실패하면 인증 태그 없이 끊어, 잘린 파일은 풀리지 않는다. `pg_dump`를 못 찾으면 `503 BACKUP_UNAVAILABLE`. 경로는 `PG_DUMP_BIN`(없으면 PATH의 `pg_dump`).
 - `pg_dump`는 앱과 같은 DB에, 앱과 같은 수준의 TLS로만 붙는다. 물려받은 접속 환경 변수(`PG`로 시작하는 것, `PGHOSTADDR`·`PGSERVICE` 등)는 모두 지우고 `DATABASE_URL`에서 호스트·포트·계정·암호·DB를 다시 채운다. 주소에 없는 포트·계정·암호·DB는 앱(pg)처럼 원래의 `PGPORT`·`PGUSER`·`PGPASSWORD`·`PGDATABASE`(와 `PGPASSFILE`)를 따른다.
 - TLS는 모드 이름을 그대로 넘기지 않는다. pg는 `prefer`·`require`·`verify-ca`도 서버 이름까지 확인하므로(`uselibpqcompat=true`가 아니면) libpq `verify-full`로, `sslmode=no-verify`와 `ssl=no-verify`는 `require`로, `uselibpqcompat=true`의 `prefer`는 평문으로 물러나지 않게 `require`로, 루트 인증서를 준 `require`·`verify-ca`는 `verify-ca`로 옮긴다. 주소에 TLS 설정이 없으면 pg처럼 `PGSSLMODE`를 읽고, 그것도 없으면 TLS 없이. 루트 인증서를 정하지 않은 확인 모드는 pg처럼 시스템 인증서 저장소(`sslrootcert=system`, libpq 16 이상)를 쓴다. 맞출 수 없으면 백업이 실패할 뿐 더 약하게 붙지 않는다.
-- 되살리기: 서버 PC에서 `pos decrypt-backup <백업 파일> [<풀어 낼 파일>]`(암호를 물어본다) → `pg_restore`. 앱 화면에 복원은 없다. 푼 파일은 본인만 쓰는 임시 폴더 안에서 만들어 처음부터 본인만 읽을 수 있게 하고(Windows는 그 폴더가 물려받은 권한을 끊고 본인 권한만 안으로 물려줌), 이미 있는 파일은 덮어쓰지 않는다. 그렇게 할 수 없는 폴더·디스크에서는 풀지 않는다.
+- 되살리기: 메인 PC에서 `pos decrypt-backup <백업 파일> [<풀어 낼 파일>]`(암호를 물어본다) → `pg_restore`. 앱 화면에 복원은 없다. 푼 파일은 본인만 쓰는 임시 폴더 안에서 만들어 처음부터 본인만 읽을 수 있게 하고(Windows는 그 폴더가 물려받은 권한을 끊고 본인 권한만 안으로 물려줌), 이미 있는 파일은 덮어쓰지 않는다. 그렇게 할 수 없는 폴더·디스크에서는 풀지 않는다.
 - 감사 기록(`backup_exported`, 크기·기기)과 관리직 알림.
 
 ### API (7단계)
@@ -286,17 +296,17 @@ Serve가 접속 IP를 앱에 넘겨주는지는 공식 문서에 없다. 서버 
 - 정리 알림의 건수는 점검·정리 때마다 새로 맞춘다. 대상이 0건이 되면 알림을 닫는다.
 - 알림은 앱 안에서만 보인다(관리직 첫 화면 안내, 메뉴 배지). 메일·메신저로 보내지 않는다. 알림 내용에는 개인정보 없이 건수·기기 이름·id만.
 
-## 5. 서버 PC와 백업
+## 5. 메인 PC와 백업
 
 - 절전·최대 절전 끄기, 업데이트 재부팅은 업무 시간 밖, 디스크 암호화(BitLocker) 켜기.
-- 백업 내보내기: 관리직만, 등록된 본인 기기에서. 내보낼 때 정한 암호로 `pg_dump` 전체를 암호화한 한 파일. 암호는 저장하지 않는다. 복원은 서버 PC의 스크립트로만(앱 화면에 복원 없음). `audit_logs`에 누가·언제·크기, 다른 관리직에게 알림.
+- 백업 내보내기: 관리직만, 등록된 본인 기기에서. 내보낼 때 정한 암호로 `pg_dump` 전체를 암호화한 한 파일. 암호는 저장하지 않는다. 복원은 메인 PC의 스크립트로만(앱 화면에 복원 없음). `audit_logs`에 누가·언제·크기, 다른 관리직에게 알림.
 
 ### 매일 밤 백업 (9단계)
 - `pos start`(앱 서비스) 안에서 돈다. 시작 2분 뒤, 그다음 10분마다 할 때인지 본다: 가장 가까운 지난 예정 시각(`BACKUP_AT`, 기본 02:00 KST) 뒤에 결과가 난 밤 백업이 없으면 한다. 꺼져 있던 사이 지나간 예정은 켜진 뒤 한 번만 따라잡는다. 실패도 시도로 쳐서 다음 예정까지 되풀이하지 않는다.
 - 내보내기와 같은 파일 형식(`FBPOSBK1`)과 `pg_dump`. 암호는 `pos.env`의 `BACKUP_PASSWORD`(8자 이상, `pos setup`이 만들어 한 번 보여 주고 종이에 적게 한다). 설정 파일 폴더는 관리자 권한과 SYSTEM만 읽는다. 앱은 설정을 읽은 뒤 환경 변수에서 암호를 지워 `pg_dump` 등에 물려주지 않는다.
 - 한 번에 60분까지. 넘으면 `pg_dump`를 끊고 실패(`timed_out`)로 남긴다(외장 디스크가 멈춰도 다음 백업·서비스 중지가 막히지 않게).
 - 파일 이름 `foodbank-pos-<nightly|update|manual>-YYYYMMDD-HHmm.posbak`(KST). `.part`로 쓰고(이미 있으면 실패), 다시 풀어 인증 태그까지 확인한 뒤, 같은 이름이 없을 때만 이름을 붙인다. 같은 분에 같은 종류를 또 받으면 `-2`, `-3`…을 붙인 새 이름을 쓴다(3년 확인은 두 형식을 모두 센다). 실패하면 이번에 만든 `.part`만 지우고, 이전 실행이 남긴 `.part`(정전 등)는 두고 알린다. 백신 등이 파일을 잡고 있으면 이름 붙이기를 몇 번 다시 한다.
-- 백업 폴더(`BACKUP_DIR`, 절대 경로)는 만들지 않는다. 외장 디스크가 빠졌을 때 서버 PC 안에 몰래 쌓이지 않도록 실패(`folder_missing`)로 둔다.
+- 백업 폴더(`BACKUP_DIR`, 절대 경로)는 만들지 않는다. 외장 디스크가 빠졌을 때 메인 PC 안에 몰래 쌓이지 않도록 실패(`folder_missing`)로 둔다.
 - 한 번에 하나(advisory lock). 겹치면 기다리지 않고 건너뛴다. 서비스가 멈추면 도는 백업을 그만두게 하고 끝날 때까지 기다린 뒤 닫는다. 그만둔 시도는 결과 없이 남겨 다음에 다시 한다.
 - `backup_runs`: 종류·시작·끝·성공 여부·크기·파일 이름(경로 없이)·실패 이유(`folder_missing`, `dump_unavailable`, `dump_failed`, `write_failed`, `verify_failed`, `timed_out`). 지우지 않는다(하루 한 줄).
 - 밤 백업이 실패하면 관리직 알림 `backup_failed`(종류·이유·시각·확인하지 않은 실패 횟수만). 닫히지 않은 알림이 있으면 새로 쌓지 않고 고친다. 다음 날 성공해도 닫지 않는다(관리직이 보고 닫는다).
@@ -305,7 +315,7 @@ Serve가 접속 IP를 앱에 넘겨주는지는 공식 문서에 없다. 서버 
 
 ## 6. 설치와 업데이트 (Windows)
 
-서버 PC와 직원 PC 모두 Windows. 직원 PC는 Tailscale만 설치하고 브라우저로 접속한다. Tailscale은 공식 설치 파일로 따로 설치한다.
+메인 PC와 직원 PC 모두 Windows. 직원 PC는 Tailscale만 설치하고 브라우저로 접속한다. Tailscale은 공식 설치 파일로 따로 설치한다.
 
 ### 1트랙: Scoop (9단계)
 - 이 저장소가 Scoop bucket이다(`bucket/pos.json`, 첫 릴리스 때 생김). 매니페스트는 GitHub Release의 zip을 가리킨다. 의존: Scoop main의 `nodejs-lts`, `postgresql`, `winsw`. `pos.cmd`가 `bin` 심으로 PATH에 잡힌다.
@@ -337,7 +347,7 @@ Serve가 접속 IP를 앱에 넘겨주는지는 공식 문서에 없다. 서버 
 4. 새 버전 받기: `scoop update`(bucket) → `scoop update pos --global`. 받은 뒤 설치 폴더의 `server/package.json` 버전이 새 버전인지 본다. bucket의 매니페스트가 아직 그대로면 다시 시작만 하고 알린다. `scoop update pos`가 실패했는데 버전이 바뀌었거나 `current`를 읽을 수 없으면(Scoop은 기존 `current`를 끊은 뒤 새 버전을 깐다) 되돌린다. Scoop을 부른 뒤에는 이전 버전이 확인될 때만 그대로 다시 켠다.
 5. 새 버전의 `cli.js migrate`(같은 `pos.env`).
 6. 앱 서비스 시작, `/api/health` 확인.
-- 5·6이 실패하면 앱 서비스를 멈춘 뒤(멈추지 못하면 버전을 바꾸지 않고 직접 할 일을 알린다) `scoop reset pos@이전버전`으로 되돌리고 서비스를 다시 켠 뒤, 2번 백업으로 되살리는 방법을 보여 준다: 앱 멈춤 → 서버 PC 내 문서에 `pos decrypt-backup` → `DROP SCHEMA public CASCADE` → `pg_restore --single-transaction --exit-on-error` → 시작 → 풀어 낸 파일 지우기. 자동으로 DB를 덮어쓰지 않는다.
+- 5·6이 실패하면 앱 서비스를 멈춘 뒤(멈추지 못하면 버전을 바꾸지 않고 직접 할 일을 알린다) `scoop reset pos@이전버전`으로 되돌리고 서비스를 다시 켠 뒤, 2번 백업으로 되살리는 방법을 보여 준다: 앱 멈춤 → 메인 PC 내 문서에 `pos decrypt-backup` → `DROP SCHEMA public CASCADE` → `pg_restore --single-transaction --exit-on-error` → 시작 → 풀어 낸 파일 지우기. 자동으로 DB를 덮어쓰지 않는다.
 - `.exe` 설치(11단계)는 4번만 다르다: 앱을 멈추기 전에 새 버전과 지금 버전의 설치 파일을 받아 둔다(같은 릴리스의 `.sha256`과 맞춤, 설치 폴더의 `updates`) → PostgreSQL 서비스도 멈춤 → 새 설치 파일을 조용히 실행(`/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /UPDATER=1`) → PostgreSQL 다시 시작. 되돌리기는 받아 둔 지금 버전의 설치 파일을 같은 방법으로 실행한다. 설치 파일은 시작하면 이전 프로그램 파일을 먼저 지우므로, 새 설치 파일을 실행한 뒤 실패하면 `package.json` 버전이 그대로여도 되돌린다(PostgreSQL을 멈추지 못해 실행하지 않았으면 앱만 다시 켠다). PostgreSQL이 업데이트 전에 돌고 있었는지는 처음 한 번만 기록해, 새 버전에서 시작이 실패해 멈춰 있어도 되돌린 뒤에는 원래대로 다시 켠다. 되돌린 뒤 DB 접속과 앱 응답을 따로 확인해 알린다. 설치 파일을 받지 못하면 아무것도 멈추지 않고 끝낸다. 성공하면 두 버전 말고 받아 둔 설치 파일은 지운다.
 
 ### 2트랙: `.exe` 설치 파일 (11단계)
@@ -353,7 +363,7 @@ Serve가 접속 IP를 앱에 넘겨주는지는 공식 문서에 없다. 서버 
 
 ### 관리직 화면 업데이트 안내 (11단계)
 - `pos start`가 1분 뒤, 그다음 하루마다 GitHub Releases의 최신 공개 버전을 본다(`UPDATE_CHECK=off`면 안 봄). 새 버전이면 관리직 알림 `update_available`(버전·지금 버전만)을 남긴다. 열린 알림이 있으면 버전만 고치고, 관리직이 닫은 버전은 다시 알리지 않으며, 그 버전 이상이 깔리면 닫는다. 자동으로 업데이트하지 않는다.
-- 관리 → 알림 맨 위 "프로그램 버전": 지금·최신 버전, 마지막 확인 시각, "지금 확인", 마지막 업데이트 결과. .exe 설치면 "<버전>으로 업데이트" 버튼(한 번 더 묻기), Scoop 설치면 서버 PC에서 `pos update`를 쓰라는 안내만.
+- 관리 → 알림 맨 위 "프로그램 버전": 지금·최신 버전, 마지막 확인 시각, "지금 확인", 마지막 업데이트 결과. .exe 설치면 "<버전>으로 업데이트" 버튼(한 번 더 묻기), Scoop 설치면 메인 PC에서 `pos update`를 쓰라는 안내만.
 - API(관리직만): `GET /api/admin/update`, `POST /api/admin/update/check`, `POST /api/admin/update`(202). 진행 중이면 409 `UPDATE_RUNNING`, 새 버전이 없으면 409 `UPDATE_LATEST`, Scoop 설치면 409 `UPDATE_TERMINAL`, 누른 순간 확인이 실패하면 502, 작업을 못 띄우면 500 `UPDATE_LAUNCH_FAILED`. 시작하면 감사 로그 `update_started`.
 - 누르면: 진행 상황 파일(`%ProgramData%\FoodBankPOS\updates\status.json`)에 `queued` → Node 사본(`<설치 폴더>\updates\node-runner.exe`) → SYSTEM 예약 작업 `FoodBankPOS-Update`(가장 높은 권한, 2시간 제한, 겹치면 무시)를 등록해 바로 실행: `node-runner.exe <설치 폴더>\app\server\dist\cli.js update --yes --from-screen`. 앱 서비스 밖에서 돌아야 앱을 멈추고 바꿀 수 있다.
 - Node 사본을 쓰는 까닭: 설치 파일이 `node\node.exe`를 바꿔야 하는데 그 파일로 돌면 잠긴다. 그래서 .exe 설치의 `pos update`는 `pos.cmd`가 실행마다 새 폴더(`updates\run-<난수>\node-runner.exe`, `mkdir`은 이미 있으면 실패하므로 겹치면 다음 난수로 다시)에 사본을 만들어 그것으로 돌리고, `cli.js`는 설치 폴더의 `node.exe`로 돌고 있으면 거절한다. 동시에 친 두 `pos update`가 같은 사본을 덮어쓰다 실행이 깨지지 않게 한 것이다. 한 시간 넘은 사본 폴더는 다음 `pos update`가 치운다(돌고 있는 사본은 Windows가 지우지 못하게 막는다). 화면 작업의 사본(`updates\node-runner.exe`)은 업데이트 잠금을 잡은 뒤에만 복사한다. 사본과 받은 설치 파일은 관리자만 고칠 수 있는 설치 폴더 안에 둔다(`%ProgramData%`처럼 다른 사람이 미리 만들어 둘 수 있는 곳을 쓰지 않음).
@@ -375,4 +385,4 @@ Serve가 접속 IP를 앱에 넘겨주는지는 공식 문서에 없다. 서버 
 10. 데이터 이전 후 병행 검증
 11. 설치 2트랙: `.exe` 설치 파일, 관리직 화면 업데이트 안내 ← 지금
 
-Scoop 매니페스트와 `pos service`는 실제 서버 PC에서 써 보며 다듬는다. 9단계는 Windows 명령을 가짜로 바꾼 테스트와 CI(Windows)의 묶음 확인까지 했고, 11단계는 CI(Windows)에서 설치 파일로 실제로 깔고 지워 본다. 실제 서버 PC 설치는 병행 검증 때 같이 본다.
+Scoop 매니페스트와 `pos service`는 실제 메인 PC에서 써 보며 다듬는다. 9단계는 Windows 명령을 가짜로 바꾼 테스트와 CI(Windows)의 묶음 확인까지 했고, 11단계는 CI(Windows)에서 설치 파일로 실제로 깔고 지워 본다. 실제 메인 PC 설치는 병행 검증 때 같이 본다.

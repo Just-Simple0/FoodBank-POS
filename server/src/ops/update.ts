@@ -283,7 +283,7 @@ async function runUpdateUnlocked(o: UpdateOptions, d: UpdateDeps): Promise<numbe
 async function updateInner(o: UpdateOptions, d: UpdateDeps, markStarted: (from: string, to: string) => void): Promise<number> {
   const { run, log, err } = d;
   if (d.platform !== "win32") {
-    err("pos update는 Windows 서버 PC에서 써요.");
+    err("pos update는 Windows 메인 PC에서 써요.");
     return 2;
   }
   if (!parseVersion(d.currentVersion)) {
@@ -535,7 +535,7 @@ async function rollback(c: Ctx, backupFile: string) {
   err("자동으로 DB를 덮어쓰지 않았어요.");
 }
 
-/** 업데이트 전 백업으로 되살리는 순서(안내만). 풀어 낸 파일은 외장 디스크가 아니라 서버 PC의 내 문서에 둔다. */
+/** 업데이트 전 백업으로 되살리는 순서(안내만). 풀어 낸 파일은 외장 디스크가 아니라 메인 PC의 내 문서에 둔다. */
 export function restoreSteps(backupFile: string, restoreArgs: string): string[] {
   const dump = "$env:USERPROFILE\\Documents\\foodbank-restore.dump";
   return [

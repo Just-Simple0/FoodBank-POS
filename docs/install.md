@@ -1,13 +1,13 @@
-# 서버 PC 설치·운영 안내
+# 메인 PC 설치·운영 안내
 
-사무실 서버 PC(Windows) 한 대에 FoodBank POS를 설치하고, 매일 밤 백업과 업데이트를 하는 방법입니다. 직원 PC에는 Tailscale만 설치하고 브라우저로 접속합니다.
+사무실 메인 PC(Windows) 한 대에 FoodBank POS를 설치하고, 매일 밤 백업과 업데이트를 하는 방법입니다. 메인 PC는 서버를 겸하면서 여러 직원이 업무를 보는 PC입니다. 다른 직원 PC·폰에는 Tailscale만 설치하고 브라우저로 접속합니다.
 
 설치 방법은 두 가지입니다. 한 PC에는 한 가지만 쓰세요.
 
 - **설치 파일(.exe)**: GitHub Releases에서 받아 실행합니다. 마법사가 처음 설정과 서비스 등록까지 합니다. 업데이트도 관리직 화면에서 누르면 됩니다. 처음이라면 이쪽을 권합니다.
 - **Scoop**: 명령으로 깔고 올립니다(아래 1~3).
 
-개발자가 서버 PC가 아닌 시험 PC에 깔아 합성 데이터로 화면을 확인하는 순서는 [시험 PC에 깔아 보기](try-on-windows.md)에 있습니다. 거기서 쓰는 시험 설치(`/TESTINSTALL=1`, `pos setup --test-install`)는 실제 서버 PC에서 쓰지 마세요.
+개발자가 메인 PC가 아닌 시험 PC에 깔아 합성 데이터로 화면을 확인하는 순서는 [시험 PC에 깔아 보기](try-on-windows.md)에 있습니다. 거기서 쓰는 시험 설치(`/TESTINSTALL=1`, `pos setup --test-install`)는 실제 메인 PC에서 쓰지 마세요.
 
 아래 명령은 모두 **관리자 권한 PowerShell**에서 실행합니다(시작 메뉴에서 PowerShell을 오른쪽 클릭 → 관리자 권한으로 실행).
 
@@ -16,7 +16,8 @@
 - 절전·최대 절전을 끄고, Windows 업데이트 재부팅은 업무 시간 밖으로 정하세요.
 - 디스크 암호화(BitLocker)를 켜세요.
 - 자동 백업을 받을 외장 디스크를 꽂아 두세요. 드라이브 문자가 바뀌지 않게 정해 두면 좋습니다(예: `E:`).
-- [Tailscale](https://tailscale.com/download/windows)을 공식 설치 파일로 설치하고 로그인하세요.
+- [Tailscale](https://tailscale.com/download/windows)을 공식 설치 파일로 설치하고, **사무실 공용 계정**으로 로그인하세요. 관리직 본인 계정으로 로그인하면 메인 PC를 쓰는 모든 사람이 관리직이 됩니다(아래 "메인 PC를 여러 직원이 쓸 때").
+- 그 계정의 [Tailscale 관리 콘솔](https://login.tailscale.com/admin/dns) → DNS에서 **MagicDNS**와 **HTTPS 인증서**를 켜세요. 앱이 이 이름으로 HTTPS 인증서를 받습니다.
 
 ## 설치 파일(.exe)로 설치
 
@@ -24,7 +25,7 @@
 2. 실행합니다. 코드 서명이 없어 "Windows의 PC 보호" 창이 뜨면 **추가 정보 → 실행**을 누르세요. 관리자 권한을 묻습니다.
 3. 마법사에 첫 관리직의 Tailscale 로그인 계정(예: `manager@example.com`)과 이름, 매일 밤 백업 폴더(외장 디스크 권장)를 적습니다.
 4. 파일을 깐 뒤 검은 창이 열려 `pos setup --service`를 진행합니다(아래 2·3과 같은 일). 끝에 **백업 암호**가 나오니 종이에 적어 안전한 곳에 두고 Enter를 누르세요. 이 암호는 어디에도 저장되지 않습니다.
-5. 아래 "3. 서비스 등록과 Tailscale Serve"의 `tailscale serve`부터 이어서 합니다.
+5. 아래 "3. 서비스 등록과 접속 주소"의 주소 열기부터 이어서 합니다.
 
 - 프로그램은 `C:\Program Files\FoodBankPOS`, 설정·데이터·백업·로그는 `C:\ProgramData\FoodBankPOS`에 있습니다. `pos` 명령도 PATH에 올라가 관리자 권한 PowerShell에서 그대로 쓸 수 있습니다(설치 직후 새로 연 창에서).
 - Node.js·PostgreSQL 16·WinSW가 함께 들어 있어 따로 깔 것이 없습니다. PostgreSQL에 필요한 Visual C++ 런타임은 PC에 없거나 오래됐을 때만 설치 중에 함께 깝니다. 깔지 못하면 프로그램 파일을 바꾸지 않고 멈추고, Windows를 다시 시작해야 하면 다시 시작한 뒤 설치 파일을 다시 실행하라고 알립니다. 함께 넣은 프로그램과 라이선스는 설치 폴더의 `THIRD-PARTY.txt`에 있습니다.
@@ -54,7 +55,7 @@ pos setup --manager 관리직계정@example.com --name 이름 --backup-dir E:\Fo
 ```
 
 - `--manager`: 첫 관리직의 Tailscale 로그인 계정. 빼면 물어봅니다.
-- `--backup-dir`: 자동 백업 폴더(외장 디스크 권장). **폴더를 미리 만들어 두세요.** 빼면 서버 PC 안(`%ProgramData%\FoodBankPOS\backups`)에 둡니다.
+- `--backup-dir`: 자동 백업 폴더(외장 디스크 권장). **폴더를 미리 만들어 두세요.** 빼면 메인 PC 안(`%ProgramData%\FoodBankPOS\backups`)에 둡니다.
 - 포트를 바꿔야 하면 `--pg-port`(PostgreSQL, 기본 5432), `--port`(앱, 기본 3000).
 
 하는 일:
@@ -65,13 +66,12 @@ pos setup --manager 관리직계정@example.com --name 이름 --backup-dir E:\Fo
 4. DB 구조를 적용하고 첫 관리직 계정을 만듭니다.
 5. Scoop이 PostgreSQL을 다른 큰 버전으로 올리지 않게 막습니다(`scoop hold postgresql --global`). 큰 버전이 바뀌면 데이터 폴더를 그대로 쓸 수 없기 때문입니다.
 
-마지막에 **자동 백업 암호**를 한 번 보여 줍니다. 1번 폴더에서 설치한 계정의 권한을 빼지 못하면 암호는 보여 주되 실패로 끝나고, `pos service install`이 등록 전에 다시 막아 봅니다(막지 못하면 등록하지 않음). 설정이 중간에 멈춰도 그 권한은 빼고 끝나며, 그것마저 안 되면 따로 알려 줍니다. 종이에 적어 서버 PC와 떨어진 곳에 보관하세요. 서버 PC가 망가지면 이 암호 없이는 백업을 풀 수 없습니다.
+마지막에 **자동 백업 암호**를 한 번 보여 줍니다. 1번 폴더에서 설치한 계정의 권한을 빼지 못하면 암호는 보여 주되 실패로 끝나고, `pos service install`이 등록 전에 다시 막아 봅니다(막지 못하면 등록하지 않음). 설정이 중간에 멈춰도 그 권한은 빼고 끝나며, 그것마저 안 되면 따로 알려 줍니다. 종이에 적어 메인 PC와 떨어진 곳에 보관하세요. 메인 PC가 망가지면 이 암호 없이는 백업을 풀 수 없습니다.
 
-## 3. 서비스 등록과 Tailscale Serve
+## 3. 서비스 등록과 접속 주소
 
 ```powershell
 pos service install
-tailscale serve --bg 3000
 ```
 
 - PostgreSQL(`FoodBankPOS-PostgreSQL`)과 앱(`FoodBankPOS`)이 Windows 서비스로 등록되고, PC를 켜면 자동으로 시작합니다. 앱은 비정상으로 끝나면 다시 시작합니다. PostgreSQL에도 같은 복구 설정을 걸어 보고, 걸지 못하면 화면에 알려 줍니다(서비스 관리자의 복구 탭에서 정할 수 있습니다).
@@ -79,11 +79,29 @@ tailscale serve --bg 3000
 - 앱 로그: `%ProgramData%\FoodBankPOS\logs\`
 - 상태 보기: `pos service status`(두 서비스 상태, 앱 응답, 마지막 자동 백업)
 
-`tailscale serve`가 보여 주는 https 주소를 직원 기기 브라우저에서 엽니다. 첫 관리직 계정으로 접속하면 기기가 자동 등록됩니다.
+앱이 메인 PC의 Tailscale 주소에 HTTPS를 직접 엽니다(`tailscale serve`는 쓰지 않습니다). 주소는 `https://<메인 PC 이름>.<tailnet 이름>.ts.net/`이고, 로그(`FoodBankPOS` 서비스 로그)에 `주소:`로 나옵니다. 메인 PC의 브라우저도 이 주소로 엽니다. `127.0.0.1`로 열면 막힙니다.
+
+- 주소가 열리지 않으면 로그에서 "HTTPS를 아직 열지 못했어요" 줄을 보세요. Tailscale이 꺼져 있거나, 관리 콘솔에서 MagicDNS·HTTPS 인증서가 꺼져 있거나, 다른 프로그램이 443 포트를 쓰는 경우입니다. 앱은 15초마다 다시 해 보니 고친 뒤 기다리면 열립니다.
+- `pos service install`은 Windows 방화벽에 `FoodBankPOS-HTTPS` 규칙을 만들어, 그 포트의 들어오는 연결을 Tailscale 주소(`100.64.0.0/10`)에서만 받습니다. 사무실 LAN이나 인터넷 쪽은 열지 않습니다. 메인 PC에서는 열리는데 다른 직원 기기에서만 안 열리면 이 규칙이 있는지 보세요. `pos service uninstall`이 규칙도 지웁니다.
+- 443을 다른 프로그램이 꼭 써야 하면 `pos.env`의 `HTTPS_PORT`를 바꾸고(예: `8443`) `pos service install`(방화벽 규칙을 새 포트로 바꿉니다)과 `Restart-Service FoodBankPOS`를 차례로 실행합니다. 주소 끝에 `:8443`이 붙습니다.
+- 예전 버전에서 `tailscale serve`를 켰다면 `tailscale serve reset`으로 끄고, `pos.env`의 `IDENTITY_MODE`를 `direct`로 바꾸고 `HTTPS_PORT=443`을 넣은 뒤 `pos service install`(방화벽 규칙을 만듭니다)과 `Restart-Service FoodBankPOS`를 차례로 실행합니다.
+
+메인 PC의 브라우저에서 "tailnet에서 이 기기를 찾지 못했어요"가 뜨면 메인 PC가 자기 주소로 들어온 요청을 못 알아본 것이니 개발자에게 알려 주세요.
+
+첫 관리직은 **본인 기기**(관리직 계정으로 Tailscale에 로그인한 PC·폰)에서 이 주소로 접속합니다. 그러면 그 기기가 자동 등록됩니다. 메인 PC는 공용 계정이라 첫 관리직 기기가 될 수 없습니다.
+
+## 메인 PC를 여러 직원이 쓸 때
+
+메인 PC는 서버이면서 여러 직원이 가장 많이 쓰는 업무 PC입니다. 그래서:
+
+- **Windows 계정**: 직원은 표준 계정(관리자 아님)으로 씁니다. 관리자 계정과 암호는 운영자만 압니다. 설정 파일(DB 암호, 백업 암호)·데이터·백업 폴더는 관리자와 SYSTEM만 읽을 수 있어, 표준 계정으로는 열리지 않습니다.
+- **Tailscale 계정**: 메인 PC는 사무실 공용 계정으로 로그인해 둡니다. 메인 PC에서 처음 주소를 열면 공용 계정이 승인 대기로 뜨니, 관리직이 본인 기기에서 관리 → 사용자 관리에서 **사무직**으로 승인합니다.
+- **직원 기기 공유**: 메인 PC가 공용 계정의 tailnet에 있으므로, 그 계정의 관리 콘솔에서 메인 PC를 각 직원(관리직 포함)의 Tailscale 계정에 공유합니다. 공유받은 사람은 메인 PC 하나에만 닿습니다.
+- **기록**: 지금은 메인 PC에서 한 일이 공용 계정 이름으로 남습니다. 사람별로 남기려면 관리 업무는 각자 기기에서 하세요. 메인 PC에서 직원을 골라 PIN으로 들어가는 기능은 다음 업데이트에서 붙습니다.
 
 ## 매일 밤 백업
 
-- 매일 02:00(한국 시간)에 DB 전체를 암호화해 백업 폴더에 `foodbank-pos-nightly-YYYYMMDD-HHmm.posbak`로 남깁니다. 같은 분에 또 받으면(수동 백업 등) 기존 파일을 덮어쓰지 않고 `-2`, `-3`을 붙입니다. 서버 PC가 그 시각에 꺼져 있었으면 켜진 뒤 한 번 따라잡습니다.
+- 매일 02:00(한국 시간)에 DB 전체를 암호화해 백업 폴더에 `foodbank-pos-nightly-YYYYMMDD-HHmm.posbak`로 남깁니다. 같은 분에 또 받으면(수동 백업 등) 기존 파일을 덮어쓰지 않고 `-2`, `-3`을 붙입니다. 메인 PC가 그 시각에 꺼져 있었으면 켜진 뒤 한 번 따라잡습니다.
 - 다 쓴 파일은 다시 풀어 확인한 뒤에만 이름을 붙입니다. 실패하면 쓰다 만 파일(`.part`)을 지웁니다. 다만 정전처럼 PC가 갑자기 꺼지면 `.part`가 남을 수 있고, 같은 이름으로 다시 백업할 때 알림이 뜹니다. 그 `.part`는 지워도 됩니다.
 - 백업이 1시간 안에 끝나지 않으면(디스크가 멈춤 등) 그만두고 실패로 남깁니다.
 - 실패하면(외장 디스크가 빠짐 등) 관리직 화면에 알림이 뜹니다. 백업 폴더는 앱이 만들지 않습니다. 디스크를 다시 꽂고 `pos backup`으로 바로 한 번 백업한 뒤 알림을 확인하세요.
@@ -102,13 +120,13 @@ tailscale serve --bg 3000
 
 순서는 아래 `pos update`와 같고, 새 버전 받기만 다릅니다: 지금 버전과 새 버전의 설치 파일을 먼저 받아(`.sha256`으로 확인) → 앱 멈춤 → 업데이트 전 백업 → PostgreSQL 멈춤 → 새 설치 파일을 조용히 실행 → PostgreSQL 시작 → DB 구조 변경 적용 → 앱 시작·응답 확인. 도중에 실패하면 받아 둔 지금 버전의 설치 파일로 되돌리고 관리직 알림 **업데이트 실패**를 남깁니다. 기록은 `C:\ProgramData\FoodBankPOS\logs\update-<시각>.log`에 있습니다.
 
-- 서버 PC에서 바로 해도 됩니다: 관리자 권한 PowerShell에서 `pos update`. 화면에서 띄운 업데이트가 진행 중이면 아무것도 바꾸지 않고 끝나니, 끝난 뒤 다시 하세요(반대로 `pos update`가 도는 동안에는 화면에서 누를 수 없습니다).
+- 메인 PC에서 바로 해도 됩니다: 관리자 권한 PowerShell에서 `pos update`. 화면에서 띄운 업데이트가 진행 중이면 아무것도 바꾸지 않고 끝나니, 끝난 뒤 다시 하세요(반대로 `pos update`가 도는 동안에는 화면에서 누를 수 없습니다).
 - 확인을 끄려면 `pos.env`에 `UPDATE_CHECK=off`를 넣고 `Restart-Service FoodBankPOS`.
 - PostgreSQL은 큰 버전(16)이 바뀌지 않습니다. 설치 파일에는 16의 작은 버전만 들어갑니다.
 
 ### Scoop으로 설치했다면
 
-관리직 화면에도 새 버전 알림이 뜨지만, 업데이트는 서버 PC에서 합니다.
+관리직 화면에도 새 버전 알림이 뜨지만, 업데이트는 메인 PC에서 합니다.
 
 ```powershell
 pos update --check     # 새 버전이 있는지만
@@ -125,7 +143,7 @@ PostgreSQL은 `scoop hold`로 막혀 있어 `pos update`로 바뀌지 않습니�
 
 ## 백업 되살리기
 
-앱 화면에는 되살리기가 없습니다. 서버 PC의 관리자 권한 PowerShell에서:
+앱 화면에는 되살리기가 없습니다. 메인 PC의 관리자 권한 PowerShell에서:
 
 ```powershell
 Stop-Service FoodBankPOS        # 앱만 멈춘다(PostgreSQL은 켜 둔다)
@@ -137,7 +155,7 @@ Start-Service FoodBankPOS
 Remove-Item "$env:USERPROFILE\Documents\foodbank-restore.dump"
 ```
 
-- 풀어 낸 `.dump`는 **암호화되지 않은 파일**입니다. 외장 디스크(권한을 걸 수 없는 exFAT일 수 있음)가 아니라 서버 PC의 내 문서에 풀고, 되살린 뒤 바로 지우세요.
+- 풀어 낸 `.dump`는 **암호화되지 않은 파일**입니다. 외장 디스크(권한을 걸 수 없는 exFAT일 수 있음)가 아니라 메인 PC의 내 문서에 풀고, 되살린 뒤 바로 지우세요.
 - `decrypt-backup`은 백업 암호를 묻습니다(자동 백업은 `pos setup`에서 적어 둔 암호, 앱 화면에서 내보낸 백업은 그때 정한 암호).
 - `psql`·`pg_restore`는 `pos` 계정 암호를 묻습니다. `pos.env`의 `DATABASE_URL`에 있습니다(`postgres://pos:<암호>@…`).
 - `DROP SCHEMA`는 지금 DB의 표를 모두 지웁니다. 백업보다 새 버전에서 생긴 표가 남지 않게 하려는 것입니다. 그래서 바로 앞의 `pos backup`을 꼭 하세요.
