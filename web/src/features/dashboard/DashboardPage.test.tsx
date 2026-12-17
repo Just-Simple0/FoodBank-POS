@@ -68,9 +68,14 @@ describe("대시보드", () => {
     const visits = await screen.findByRole("region", { name: "이용 고객 수" });
     expect(await within(visits).findByText("12")).toBeInTheDocument();
     expect(within(visits).getByText(/2명 \(20%\) 증가/)).toHaveClass("text-rise");
-    // 그래프의 숫자는 화면 읽기 프로그램용 표로도
-    expect(within(visits).getByRole("table", { name: "최근 영업일 방문 인원" })).toBeInTheDocument();
+    // 그래프의 숫자는 키보드로 펼치는 표로도 본다(누르면 카드 링크가 아니라 표가 열린다).
+    const summary = within(visits).getByText("표로 보기");
+    expect(within(visits).getByRole("table", { name: "최근 영업일 방문 인원", hidden: true })).not.toBeVisible();
+    // 브라우저는 summary에서 Enter·Space로 펼친다(jsdom은 키로 펼치지 않아 누름으로 확인).
+    await user.click(summary);
+    expect(within(visits).getByRole("table", { name: "최근 영업일 방문 인원" })).toBeVisible();
     expect(within(visits).getByRole("row", { name: "12월 16일 (수) 9명" })).toBeInTheDocument();
+    expect(router.state.location.pathname).toBe("/");
 
     const items = screen.getByRole("region", { name: "오늘 제공된 물품" });
     expect(within(items).getByText("30")).toBeInTheDocument();

@@ -14,7 +14,7 @@ import { VisitTrend } from "./VisitTrend";
 /**
  * 첫 화면. 예전 앱의 카드 넷을 옮겼다.
  * 이용 고객 수·오늘 제공된 물품은 통계로, 최근 상품 내역은 상품으로 가고, 임박 기준일은 날짜 계산기를 연다.
- * 카드 전체를 누를 수 있게 제목의 링크·버튼이 카드를 덮는다(카드 안에 다른 누를 것은 없다).
+ * 카드 전체를 누를 수 있게 제목의 링크·버튼이 카드를 덮는다. 카드 안에서 따로 누를 것(방문 추이의 그래프·표로 보기)은 덮개 위에 둔다.
  */
 export function DashboardPage() {
   const q = useDashboard();
@@ -38,7 +38,7 @@ export function DashboardPage() {
         <Card title={<Link to="/statistics" className="stretch">이용 고객 수</Link>} busy={q.isPending}>
           <Big value={d?.visitors} unit="명" />
           {d && <Versus now={d.visitors} prev={d.prevVisitors} unit="명" />}
-          {/* 그래프는 카드 덮개 위에 둬 마우스를 올리면 날짜별 숫자가 보이게 한다. */}
+          {/* 그래프와 '표로 보기'는 카드 덮개 위에 둬 마우스를 올리거나 펼칠 수 있게 한다. */}
           <div className="relative z-[1] mt-3">{d ? <VisitTrend data={d.visits} /> : <Skeleton className="h-36" />}</div>
         </Card>
 

@@ -4,7 +4,7 @@ import { dayWithWeekday } from "../stats/periods";
 import type { VisitPoint } from "./VisitTrend";
 
 /**
- * 축·눈금 없는 선 그래프(예전 앱과 같음). 숫자는 아래 표가 화면 읽기 프로그램에 주므로 그림은 숨긴다.
+ * 축·눈금 없는 선 그래프(예전 앱과 같음). 숫자는 아래 '표로 보기'가 키보드·화면 읽기 프로그램에 주므로 그림은 숨긴다.
  * 그래서 Recharts의 키보드 접근 층도 꺼서 Tab 순서에 남지 않게 한다.
  * 움직임 효과는 끈다(디자인을 다시 볼 때 같이 정한다).
  */
