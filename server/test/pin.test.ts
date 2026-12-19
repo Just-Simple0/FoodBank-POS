@@ -362,14 +362,23 @@ describe("공용 계정(메인 PC)", () => {
       await c.query("SELECT id FROM users WHERE id = $1 FOR UPDATE", [officeId]);
       await c.query("UPDATE users SET status = 'disabled' WHERE id = $1", [officeId]);
       const pending = main.post("/api/pin/login", { userId: staffId, pin: "482913" });
-      await new Promise((r) => setTimeout(r, 300));
+      // 로그인이 공용 계정 줄의 잠금을 기다리기 시작할 때까지 기다린다(시간만 재지 않고 상태로 확인)
+      for (let i = 0; ; i++) {
+        const w = await pool.query(
+          "SELECT count(*)::int AS n FROM pg_stat_activity WHERE wait_event_type = 'Lock' AND query LIKE '%FOR SHARE%' AND datname = current_database()",
+        );
+        if (w.rows[0].n > 0) break;
+        assert.ok(i < 200, "로그인이 공용 계정 줄을 기다리지 않았어요");
+        await new Promise((r) => setTimeout(r, 25));
+      }
       await c.query(
         "UPDATE pin_sessions SET ended_at = now(), end_reason = 'user_changed' WHERE ended_at IS NULL AND device_id IN (SELECT id FROM devices WHERE user_id = $1)",
         [officeId],
       );
       await c.query("COMMIT");
       const res = await pending;
-      assert.notEqual(res.status, 200);
+      assert.equal(res.status, 409);
+      assert.equal(res.body.error, "NOT_SHARED");
     } finally {
       c.release();
     }
