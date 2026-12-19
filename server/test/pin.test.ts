@@ -341,6 +341,16 @@ describe("공용 계정(메인 PC)", () => {
     assert.equal((await main.get("/api/me")).body.state, "pin_required");
   });
 
+  it("공용 계정을 사용 중지하면 그 기기의 직원 세션도 끝나, 다시 사용하게 해도 PIN부터 넣어야 한다", async () => {
+    const { boss, main, officeId, staffId } = await setup();
+    await login(main, staffId, "111111", "482913");
+    assert.equal((await boss.patch(`/api/admin/users/${officeId}`, { status: "disabled" })).status, 200);
+    const { rows } = await pool.query("SELECT end_reason FROM pin_sessions WHERE user_id = $1", [staffId]);
+    assert.deepEqual(rows.map((r) => r.end_reason), ["user_changed"]);
+    assert.equal((await boss.patch(`/api/admin/users/${officeId}`, { status: "active" })).status, 200);
+    assert.equal((await main.get("/api/me")).body.state, "pin_required");
+  });
+
   it("공용 계정을 되돌리면 세션이 끝나고 그 계정으로 돌아간다", async () => {
     const { boss, main, officeId, staffId } = await setup();
     await login(main, staffId, "111111", "482913");

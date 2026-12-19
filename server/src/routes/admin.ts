@@ -158,7 +158,12 @@ export function adminRouter(pool: Pool, deps: AccessDeps, now: () => Date = () =
         [id, nextRole, nextStatus],
       );
       // 사용 중지하면 그 직원이 메인 PC에서 연 세션도 같은 트랜잭션에서 끝낸다(다시 사용하게 해도 예전 세션이 살아나지 않게).
-      if (nextStatus === "disabled" && u.status !== "disabled") await endPinSessions(c, { userId: id }, "user_changed", now());
+      // 공용 계정을 사용 중지하면 그 계정의 기기(메인 PC)에서 직원들이 연 세션도 모두 끝낸다.
+      if (nextStatus === "disabled" && u.status !== "disabled") {
+        const at = now();
+        await endPinSessions(c, { userId: id }, "user_changed", at);
+        if (u.shared_account) await endPinSessions(c, { sharedAccountId: id }, "user_changed", at);
+      }
       await audit(c, "user_updated", actor.tailscale_login, {
         user_id: id,
         role: [u.role, nextRole],
