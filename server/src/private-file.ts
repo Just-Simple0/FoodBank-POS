@@ -113,7 +113,7 @@ export function publishNoOverwrite(tmp: string, out: string) {
     const code = (err as NodeJS.ErrnoException).code;
     if (code === "EEXIST") throw err;
     if (code === "EPERM" || code === "ENOTSUP" || code === "EXDEV" || code === "EINVAL" || code === "ENOSYS") {
-      throw new PrivateFileError("이 디스크에서는 이미 있는 파일을 지키며 이름을 붙일 수 없어 풀지 않았어요. 서버 PC 안의 폴더(NTFS)를 골라 다시 하세요.");
+      throw new PrivateFileError("이 디스크에서는 이미 있는 파일을 지키며 이름을 붙일 수 없어 풀지 않았어요. 메인 PC 안의 폴더(NTFS)를 골라 다시 하세요.");
     }
     throw err;
   }

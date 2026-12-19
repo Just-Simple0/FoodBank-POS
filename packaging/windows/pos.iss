@@ -146,7 +146,7 @@ begin
   ManagerPage.Add('Tailscale 로그인 계정(예: manager@example.com):', False);
   ManagerPage.Add('이름(비워도 돼요):', False);
   BackupPage := CreateInputDirPage(ManagerPage.ID, '매일 밤 백업', '백업 파일을 둘 폴더',
-    '매일 밤 DB를 암호를 건 백업 파일로 남겨요. 서버 PC가 고장 나도 남도록 외장 디스크를 권해요. 나중에 바꿀 수 있어요.',
+    '매일 밤 DB를 암호를 건 백업 파일로 남겨요. 메인 PC가 고장 나도 남도록 외장 디스크를 권해요. 나중에 바꿀 수 있어요.',
     False, '');
   BackupPage.Add('');
   BackupPage.Values[0] := DataDir + '\backups';

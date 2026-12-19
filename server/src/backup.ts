@@ -9,7 +9,7 @@ import { parse as parseConnectionString } from "pg-connection-string";
  * 파일 모양(모두 바이트):
  *   'FBPOSBK1'(8) | 판 1(1) | scrypt logN(1) | r(1) | p(1) | salt(16) | iv(12) | 암호문 | 인증 태그(16)
  * 암호화는 AES-256-GCM, 키는 scrypt(암호, salt). 머리 40바이트는 추가 인증 데이터로 넣어 바꿔치기를 막는다.
- * 복원은 서버 PC에서 `pos decrypt-backup`으로 푼 뒤 pg_restore로(앱 화면에 복원 없음).
+ * 복원은 메인 PC에서 `pos decrypt-backup`으로 푼 뒤 pg_restore로(앱 화면에 복원 없음).
  */
 
 export const MAGIC = Buffer.from("FBPOSBK1", "ascii");

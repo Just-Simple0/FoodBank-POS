@@ -1,6 +1,6 @@
 # 시험 PC에 깔아 보기 (개발자용)
 
-실제 서버 PC가 아닌 개발자 PC(Windows 10/11 64비트)에 .exe로 설치하고, 지어낸 합성 데이터를 넣어 화면을 두루 확인하는 순서입니다. 실제 고객 데이터는 쓰지 않습니다.
+실제 메인 PC가 아닌 개발자 PC(Windows 10/11 64비트)에 .exe로 설치하고, 지어낸 합성 데이터를 넣어 화면을 두루 확인하는 순서입니다. 실제 고객 데이터는 쓰지 않습니다.
 
 ## 준비
 
@@ -26,7 +26,7 @@ gh run download <실행 번호> -R Just-Simple0/FoodBank-POS --pattern "FoodBank
 
 ## 2. 시험 설치와 처음 설정
 
-시험용 합성 데이터는 **시험 설치**에만 들어갑니다. 실제 서버 PC도 데이터를 옮기기 전에는 DB가 비어 있고 이름(`foodbank_pos`)도 같아서, 설치할 때 일부러 시험 설치로 표시해 둔 PC에만 넣게 했습니다.
+시험용 합성 데이터는 **시험 설치**에만 들어갑니다. 실제 메인 PC도 데이터를 옮기기 전에는 DB가 비어 있고 이름(`foodbank_pos`)도 같아서, 설치할 때 일부러 시험 설치로 표시해 둔 PC에만 넣게 했습니다.
 
 1. 설치 파일이 있는 폴더에서 PowerShell을 열고 `/TESTINSTALL=1`을 붙여 실행합니다. 마법사 제목에 "(시험 설치)"가 보이면 맞습니다. "Windows의 PC 보호" 창이 뜨면 **추가 정보 → 실행**을 누릅니다(코드 서명이 없어서).
 
@@ -40,12 +40,11 @@ gh run download <실행 번호> -R Just-Simple0/FoodBank-POS --pattern "FoodBank
 
 ```powershell
 pos service status
-tailscale serve --bg 3000
 ```
 
-`tailscale serve`가 보여 주는 `https://…ts.net` 주소를 이 PC나 같은 Tailscale에 로그인한 휴대폰의 브라우저에서 엽니다. 처음 접속하면 기기가 자동으로 등록됩니다.
+앱이 이 PC의 Tailscale 주소에 HTTPS를 직접 엽니다. `https://<이 PC 이름>.<tailnet 이름>.ts.net/`을 이 PC나 같은 Tailscale에 로그인한 휴대폰의 브라우저에서 엽니다(이 PC 이름은 Tailscale 창이나 관리 콘솔의 Machines에 나옵니다). 처음 접속하면 기기가 자동으로 등록됩니다. 열리지 않으면 Tailscale 관리 콘솔 → DNS에서 MagicDNS와 HTTPS 인증서가 켜져 있는지, `C:\ProgramData\FoodBankPOS\logs`의 앱 로그에 "HTTPS를 아직 열지 못했어요" 줄이 있는지 보세요. 예전에 `tailscale serve`를 켜 둔 PC라면 `tailscale serve reset`으로 먼저 끕니다(같은 443 포트를 씁니다).
 
-처음 설정이 "포트를 이미 쓰고 있어요"로 멈췄다면 아무것도 만들지 않은 채 멈춘 것입니다. 관리자 권한 PowerShell에서 `pos setup --service --test-install --pg-port 5433`처럼 다른 포트로 다시 합니다(앱 포트는 `--port 3001`, 그때는 `tailscale serve --bg 3001`). `--test-install`을 빼면 실제 설치로 만들어져 합성 데이터를 넣을 수 없습니다. 설정은 끝나고 서비스 등록만 안 됐다면 마법사가 그렇게 알려 주니 `pos service install`만 하면 됩니다(시험 표시는 이미 설정 파일에 있어요). 설정 파일을 쓴 뒤 DB 준비에서 멈췄다면 창의 안내대로 폴더를 치운 뒤 처음부터 다시 합니다.
+처음 설정이 "포트를 이미 쓰고 있어요"로 멈췄다면 아무것도 만들지 않은 채 멈춘 것입니다. 관리자 권한 PowerShell에서 `pos setup --service --test-install --pg-port 5433`처럼 다른 포트로 다시 합니다(앱 상태 확인 포트는 `--port 3001`). `--test-install`을 빼면 실제 설치로 만들어져 합성 데이터를 넣을 수 없습니다. 설정은 끝나고 서비스 등록만 안 됐다면 마법사가 그렇게 알려 주니 `pos service install`만 하면 됩니다(시험 표시는 이미 설정 파일에 있어요). 설정 파일을 쓴 뒤 DB 준비에서 멈췄다면 창의 안내대로 폴더를 치운 뒤 처음부터 다시 합니다.
 
 ## 3. 합성 데이터 넣기
 
@@ -60,7 +59,7 @@ pos verify-legacy C:\temp\fbpos-demo
 - `import-legacy`가 DB 이름을 물으면 `foodbank_pos`를 입력합니다. 다르게 입력하면 넣지 않습니다.
 - "시험 설치가 아니라 넣지 않았어요"가 나오면 `/TESTINSTALL=1` 없이 설치한 것입니다. 5번처럼 데이터까지 지우고 2번부터 다시 합니다.
 - `verify-legacy`가 "모두 맞아요"로 끝나면 됩니다. 브라우저를 새로 고칩니다.
-- 실제 서버 PC는 시험 설치로 만들지 않으니 넣기가 거부됩니다. 시험 PC에서도 넣은 뒤에는 그 DB로 실제 이전을 할 수 없고, 지우려면 5번처럼 지우고 다시 설치해야 합니다.
+- 실제 메인 PC는 시험 설치로 만들지 않으니 넣기가 거부됩니다. 시험 PC에서도 넣은 뒤에는 그 DB로 실제 이전을 할 수 없고, 지우려면 5번처럼 지우고 다시 설치해야 합니다.
 
 들어가는 것(모두 지어낸 값입니다. 전화는 쓰이지 않는 `010-0000-xxxx`, 주소는 `가상로`, 메일은 `example.com`, 바코드는 매장 내부용 `200` 대역):
 
@@ -91,7 +90,6 @@ pos verify-legacy C:\temp\fbpos-demo
 2. 데이터까지 지우려면 관리자 권한 PowerShell에서:
 
 ```powershell
-tailscale serve reset
 Remove-Item -Recurse -Force C:\ProgramData\FoodBankPOS
 Remove-Item -Recurse -Force C:\temp\fbpos-demo, C:\temp\fbpos-demo-report.json, C:\FoodBankPOS-test-backup
 ```

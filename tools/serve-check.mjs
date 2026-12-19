@@ -2,10 +2,10 @@
 // Tailscale Serve가 접속한 기기의 tailnet IP를 앱에 넘겨주는지 확인하는 시험 도구.
 // 설치할 것 없이 Node만 있으면 된다. 데이터는 아무 데도 보내지 않고 이 창에만 보여 준다.
 //
-// 사용법(서버 PC, PowerShell 창 두 개):
+// 사용법(메인 PC, PowerShell 창 두 개):
 //   1) node tools/serve-check.mjs            ← 이 시험 서버(127.0.0.1:3999)
 //   2) tailscale serve 3999                  ← 다른 창. 나오는 https://... 주소를 확인
-//   3) 다른 PC(또는 휴대폰)의 브라우저에서 그 주소를 연다. 서버 PC 자신에서도 한 번 연다.
+//   3) 다른 PC(또는 휴대폰)의 브라우저에서 그 주소를 연다. 메인 PC 자신에서도 한 번 연다.
 //   4) 이 창에 나온 "결과" 줄을 알려 주세요. 끝나면 두 창 모두 Ctrl+C.
 //
 // 옵션: --port 3999, --tailscale "C:\Program Files\Tailscale\tailscale.exe"
@@ -102,7 +102,7 @@ const server = http.createServer(async (req, res) => {
   const text = lines.join("\n");
   console.log(`\n${text}`);
   res.writeHead(200, { "Content-Type": "text/plain; charset=utf-8", "Cache-Control": "no-store" });
-  res.end(`${text}\n\n이 내용은 서버 PC의 시험 창에도 나와 있어요.\n`);
+  res.end(`${text}\n\n이 내용은 메인 PC의 시험 창에도 나와 있어요.\n`);
 });
 
 server.listen(port, "127.0.0.1", () => {

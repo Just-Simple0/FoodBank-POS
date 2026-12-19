@@ -275,8 +275,8 @@ export function adminDataRouter(pool: Pool, deps: AccessDeps, now: () => Date, o
       await firstOutput.catch((err) => {
         opts.logError?.(err);
         throw err instanceof DumpUnavailableError
-          ? new HttpError(503, "BACKUP_UNAVAILABLE", "서버 PC에서 pg_dump를 찾지 못했어요. 설치와 PG_DUMP_BIN 설정을 확인하세요.")
-          : new HttpError(500, "BACKUP_FAILED", "백업을 만들지 못했어요. 서버 PC의 기록을 확인하세요.");
+          ? new HttpError(503, "BACKUP_UNAVAILABLE", "메인 PC에서 pg_dump를 찾지 못했어요. 설치와 PG_DUMP_BIN 설정을 확인하세요.")
+          : new HttpError(500, "BACKUP_FAILED", "백업을 만들지 못했어요. 메인 PC의 기록을 확인하세요.");
       });
       res.status(200).set({
         "Content-Type": "application/octet-stream",

@@ -3,7 +3,7 @@ import type { Pool } from "./db.js";
 import { withTx } from "./db.js";
 
 /**
- * 첫 관리직 계정(서버 PC에서 `pos create-manager`·`pos setup`). 이미 있는 계정이면 관리직·사용으로 바꾼다.
+ * 첫 관리직 계정(메인 PC에서 `pos create-manager`·`pos setup`). 이미 있는 계정이면 관리직·사용으로 바꾼다.
  * login은 normalizeLogin을 거친 값이어야 한다.
  */
 export async function createManager(pool: Pool, login: string, name: string): Promise<number> {

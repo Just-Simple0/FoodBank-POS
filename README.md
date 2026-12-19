@@ -18,7 +18,7 @@
 - 6단계: 통계(오늘·이번 달 카드, 물품 제공 내역, 이용자별 방문 일자, 생명사랑 현황)와 엑셀 내려받기
 - 7단계: 관리 화면(승인 요청, 사용자·기기, 감사 기록, 알림, 오래된 기록·고객 정리, 백업 내보내기)
 - 8단계: 대시보드, 내 정보
-- 9단계: 서버 PC 설치·운영(Scoop, `pos setup`, `pos service`, 매일 밤 백업, `pos update`). 설치 방법은 [`docs/install.md`](docs/install.md)
+- 9단계: 메인 PC 설치·운영(Scoop, `pos setup`, `pos service`, 매일 밤 백업, `pos update`). 설치 방법은 [`docs/install.md`](docs/install.md)
 - 10단계: 예전 앱 데이터 옮기기 도구(`pos import-legacy`, `pos verify-legacy`, 연습용 `pos legacy-fake`). 순서는 [`docs/migration.md`](docs/migration.md)
 - 11단계: `.exe` 설치 파일(GitHub Releases)과 관리직 화면의 업데이트 안내
 
@@ -47,7 +47,7 @@ $env:TEST_DATABASE_URL = "postgres://postgres:암호@127.0.0.1:5432/postgres"
 npm run demo -w server       # http://127.0.0.1:3100/__demo 에서 누구로 접속할지 고르기
 ```
 
-화면을 고치면서 바로 보려면 데모 서버를 켜 둔 채 `npm run dev:web`을 씁니다. http://127.0.0.1:5173/__demo 에서 누구로 접속할지 고르면 `/api`는 데모 서버로 넘어갑니다. 실제 API(`pos start`)는 Tailscale serve를 거친 요청만 받으므로 개발 서버에서 바로 붙일 수 없어요.
+화면을 고치면서 바로 보려면 데모 서버를 켜 둔 채 `npm run dev:web`을 씁니다. http://127.0.0.1:5173/__demo 에서 누구로 접속할지 고르면 `/api`는 데모 서버로 넘어갑니다. 실제 API(`pos start`)는 Tailscale로 접속한 기기의 요청만 받으므로 개발 서버에서 바로 붙일 수 없어요.
 
 테스트는 로컬 PostgreSQL에 임시 DB를 만들어 돌립니다.
 
@@ -58,7 +58,7 @@ npm test
 
 ## Tailscale Serve 시험
 
-서버 PC에서 Serve가 접속한 기기의 주소를 앱에 넘겨주는지 확인합니다. 결과에 따라 `.env`의 `IDENTITY_MODE`를 정합니다.
+새 설치는 direct 방식(앱이 메인 PC의 Tailscale 주소에 HTTPS를 직접 엶)이라 이 시험이 필요 없습니다. 관리직만 쓰는 메인 PC에서 serve 방식(`IDENTITY_MODE=serve`)을 쓰려 할 때, Serve가 접속한 기기의 주소를 앱에 넘겨주는지 확인합니다(`docs/design.md` 2장).
 
 ```powershell
 node tools/serve-check.mjs          # 창 1
@@ -69,7 +69,7 @@ tailscale serve 3999                # 창 2, 나온 https 주소를 다른 기�
 
 | 명령 | 하는 일 |
 |---|---|
-| `pos setup` | 서버 PC 처음 설치: 데이터 폴더·DB·설정 파일·첫 관리직 계정(`--test-install`: 개발자가 확인해 보는 시험 설치로 표시) |
+| `pos setup` | 메인 PC 처음 설치: 데이터 폴더·DB·설정 파일·첫 관리직 계정(`--test-install`: 개발자가 확인해 보는 시험 설치로 표시) |
 | `pos service install\|status\|uninstall` | PostgreSQL과 앱을 Windows 서비스로 등록·상태 보기·등록 지우기 |
 | `pos update [--check]` | 새 버전 확인 → 앱 멈춤 → 백업 → `scoop update pos --global` → DB 구조 변경 → 다시 시작 |
 | `pos backup` | 지금 바로 백업(매일 밤 백업과 같은 폴더·암호) |
@@ -82,7 +82,7 @@ tailscale serve 3999                # 창 2, 나온 https 주소를 다른 기�
 | `pos verify-legacy <내보낸 폴더>` | 옮긴 데이터를 내보낸 파일과 맞춰 보기 |
 | `pos legacy-fake <폴더> [--demo]` | 연습용 가짜 내보내기 폴더 만들기(`--demo`: 화면을 두루 볼 시험용 합성 데이터, [`docs/try-on-windows.md`](docs/try-on-windows.md)) |
 
-서버 PC 설치·백업 되살리기·업데이트는 [`docs/install.md`](docs/install.md)에 있습니다. GitHub Releases의 `.exe` 설치 파일로 깔거나 Scoop으로 깔 수 있습니다.
+메인 PC 설치·백업 되살리기·업데이트는 [`docs/install.md`](docs/install.md)에 있습니다. GitHub Releases의 `.exe` 설치 파일로 깔거나 Scoop으로 깔 수 있습니다.
 
 ## 데이터 원칙
 

@@ -31,7 +31,7 @@ const AUDIT_TYPE_LABEL: Record<string, string> = {
   device_registered: "기기 등록",
   device_revoked: "기기 해제",
   device_unblocked: "기기 다시 허용",
-  manager_created_cli: "관리직 계정 만들기(서버 PC)",
+  manager_created_cli: "관리직 계정 만들기(메인 PC)",
   approval_requested: "승인 요청",
   approval_approved: "요청 승인",
   approval_rejected: "요청 거부",
@@ -162,6 +162,8 @@ export function approvalTarget(a: Approval): string {
     case "customer_update":
     case "customer_delete":
       if (a.target) return nameBirth(a.target.name, a.target.birth);
+      // 사무직이 지금 볼 수 없는 고객(비지원). 지금 이름은 오지 않고, 지우기 요청이면 요청할 때의 이름만 있다.
+      if (a.targetHidden) return p.name ? `${nameBirth(p.name, p.birth)} · 지금 볼 수 없음` : "지금 볼 수 없는 고객";
       // 이미 지워진 고객. 지우기 요청에는 요청할 때의 이름이 남아 있다.
       return p.name ? `${nameBirth(p.name, p.birth)} · 지워짐` : "지워진 고객";
     case "customer_bulk_upload":
@@ -307,13 +309,13 @@ export function auditDetail(l: AuditLog): string {
 /** 자동 백업 실패 이유별 안내(다음에 할 일까지). */
 const BACKUP_FAIL_TEXT: Record<string, string> = {
   folder_missing: "백업 폴더를 찾지 못했어요. 외장 디스크가 꽂혀 있는지 확인하세요.",
-  dump_unavailable: "서버 PC에서 pg_dump를 찾지 못했어요. 설정 파일의 PG_DUMP_BIN을 확인하세요.",
-  dump_failed: "DB를 내보내지 못했어요. 서버 PC에서 pos backup으로 다시 해 보고 메시지를 확인하세요.",
+  dump_unavailable: "메인 PC에서 pg_dump를 찾지 못했어요. 설정 파일의 PG_DUMP_BIN을 확인하세요.",
+  dump_failed: "DB를 내보내지 못했어요. 메인 PC에서 pos backup으로 다시 해 보고 메시지를 확인하세요.",
   write_failed: "파일을 쓰지 못했어요. 백업 디스크의 남은 공간을 확인하세요.",
   verify_failed: "다 쓴 파일을 다시 읽어 확인하지 못했어요. 백업 디스크를 점검하세요.",
-  timed_out: "백업이 정해진 시간 안에 끝나지 않아 그만뒀어요. 서버 PC에서 pos backup으로 다시 해 보세요.",
+  timed_out: "백업이 정해진 시간 안에 끝나지 않아 그만뒀어요. 메인 PC에서 pos backup으로 다시 해 보세요.",
 };
-const backupFailText = (reason: string) => ownLabel(BACKUP_FAIL_TEXT, reason) ?? "서버 PC에서 pos backup으로 다시 해 보세요.";
+const backupFailText = (reason: string) => ownLabel(BACKUP_FAIL_TEXT, reason) ?? "메인 PC에서 pos backup으로 다시 해 보세요.";
 
 export type AdminTab = "users" | "approvals" | "notifications" | "data";
 
@@ -362,7 +364,7 @@ export function notificationText(n: Notification, userName: (id: number) => stri
     }
     case "old_backups":
       return {
-        text: `백업 폴더에 3년 지난 자동 백업 파일이 ${formatCount(Number(d.count) || 0)}개 있어요. 필요 없으면 서버 PC에서 직접 지우세요.`,
+        text: `백업 폴더에 3년 지난 자동 백업 파일이 ${formatCount(Number(d.count) || 0)}개 있어요. 필요 없으면 메인 PC에서 직접 지우세요.`,
         tab: null,
       };
     case "update_available":
@@ -372,7 +374,7 @@ export function notificationText(n: Notification, userName: (id: number) => stri
       };
     case "update_failed": {
       const when = str(d.at) ? `${formatDateTime(str(d.at))} ` : "";
-      return { text: `${when}${str(d.from)} → ${str(d.to)} 업데이트가 끝나지 않았어요. 서버 PC의 FoodBankPOS\\logs 폴더에서 업데이트 기록을 확인하세요.`, tab: null };
+      return { text: `${when}${str(d.from)} → ${str(d.to)} 업데이트가 끝나지 않았어요. 메인 PC의 FoodBankPOS\\logs 폴더에서 업데이트 기록을 확인하세요.`, tab: null };
     }
     default:
       return { text: "", tab: null };

@@ -165,7 +165,7 @@ function FullBackup() {
   return (
     <Panel
       title="전체 백업 파일"
-      description="모든 데이터를 암호로 잠근 파일 하나로 내려받아요. 서버 PC가 고장 났을 때 되살리는 데 써요."
+      description="모든 데이터를 암호로 잠근 파일 하나로 내려받아요. 메인 PC가 고장 났을 때 되살리는 데 써요."
     >
       <form onSubmit={submit} noValidate className="flex flex-wrap items-start gap-3">
         <div className="w-56">
@@ -207,7 +207,7 @@ function FullBackup() {
       <ul className="mt-4 list-disc space-y-1 pl-5 text-sm text-ink-soft">
         <li>암호를 잊으면 아무도 파일을 열 수 없어요. 암호는 파일과 따로 보관하세요.</li>
         <li>
-          되살릴 때는 서버 PC에서 <code translate="no" className="rounded bg-husk px-1">pos decrypt-backup 파일이름</code>으로 풀고, 풀어 낸 파일을 pg_restore로 되살려요.
+          되살릴 때는 메인 PC에서 <code translate="no" className="rounded bg-husk px-1">pos decrypt-backup 파일이름</code>으로 풀고, 풀어 낸 파일을 pg_restore로 되살려요.
         </li>
         <li>데이터가 많으면 만드는 데 몇 분 걸릴 수 있어요. 그동안 이 화면을 닫지 마세요. 받는 동안에는 암호를 바꿀 수 없어요(처음 적은 암호로 잠가요).</li>
       </ul>

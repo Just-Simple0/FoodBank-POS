@@ -45,6 +45,11 @@ describe("승인 요청 대상·내용", () => {
       "김하늘 (1950. 1. 2.) · 지워짐",
     );
     expect(approvalTarget(approval({ type: "customer_update", targetId: 3, payload: {}, target: null }))).toBe("지워진 고객");
+    // 사무직이 지금 볼 수 없는 고객(비지원): 지워졌다고 하지 않고, 지우기 요청은 요청할 때의 이름만
+    expect(approvalTarget(approval({ type: "customer_update", targetId: 3, payload: {}, target: null, targetHidden: true }))).toBe("지금 볼 수 없는 고객");
+    expect(
+      approvalTarget(approval({ type: "customer_delete", targetId: 3, payload: { name: "김하늘", birth: null }, target: null, targetHidden: true })),
+    ).toBe("김하늘 · 지금 볼 수 없음");
   });
 
   it("엑셀 올리기는 줄 수와 요약", () => {
@@ -162,7 +167,7 @@ describe("알림 내용", () => {
     expect(again).toContain("남은 공간");
     expect(again).toContain("확인하지 않은 실패가 3번이에요.");
     // 모르는 이유나 프로토타입 이름이어도 안내가 비지 않는다.
-    expect(notificationText(n("backup_failed", { reason: "toString" }), name).text).toBe("자동 백업에 실패했어요. 서버 PC에서 pos backup으로 다시 해 보세요.");
+    expect(notificationText(n("backup_failed", { reason: "toString" }), name).text).toBe("자동 백업에 실패했어요. 메인 PC에서 pos backup으로 다시 해 보세요.");
   });
 
   it("새 버전과 업데이트 실패는 할 일을 함께", () => {
@@ -172,7 +177,7 @@ describe("알림 내용", () => {
       tab: null,
     });
     expect(notificationText(n("update_failed", { from: "0.1.0", to: "0.2.0", at: "2026-12-16T17:00:00.000Z" }), name).text).toBe(
-      "2026. 12. 17. 02:00 0.1.0 → 0.2.0 업데이트가 끝나지 않았어요. 서버 PC의 FoodBankPOS\\logs 폴더에서 업데이트 기록을 확인하세요.",
+      "2026. 12. 17. 02:00 0.1.0 → 0.2.0 업데이트가 끝나지 않았어요. 메인 PC의 FoodBankPOS\\logs 폴더에서 업데이트 기록을 확인하세요.",
     );
   });
 
@@ -188,7 +193,7 @@ describe("알림 내용", () => {
 
   it("3년 지난 백업 파일은 개수만", () => {
     expect(notificationText(n("old_backups", { cutoff: "2023-12-16", count: 12 }), name).text).toBe(
-      "백업 폴더에 3년 지난 자동 백업 파일이 12개 있어요. 필요 없으면 서버 PC에서 직접 지우세요.",
+      "백업 폴더에 3년 지난 자동 백업 파일이 12개 있어요. 필요 없으면 메인 PC에서 직접 지우세요.",
     );
   });
 });

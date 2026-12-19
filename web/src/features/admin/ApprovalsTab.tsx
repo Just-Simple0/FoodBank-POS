@@ -1,7 +1,7 @@
 import { useQueryClient } from "@tanstack/react-query";
 import type { ColumnDef } from "@tanstack/react-table";
 import { useRef, useState } from "react";
-import { approveRequest, isDuplicate, refreshAdmin, rejectRequest, useApprovals, type Approval, type ApprovalStatus } from "../../api/admin";
+import { approveRequest, isDuplicate, REJECT_NOTE_MAX, refreshAdmin, rejectRequest, useApprovals, type Approval, type ApprovalStatus } from "../../api/admin";
 import { refreshAfterProvisionChange } from "../../api/stats";
 import { Button } from "../../components/Button";
 import { ConfirmDialog } from "../../components/ConfirmDialog";
@@ -9,6 +9,7 @@ import { DataTable } from "../../components/DataTable";
 import { Tag } from "../../components/Tag";
 import { toastSuccess } from "../../components/toast";
 import { formatCount, formatDateTime } from "../../lib/format";
+import { inputClass } from "../provision/Field";
 import { APPROVAL_STATUS_LABEL, approvalChanges, approvalResultPerson, approvalSummary, approvalTarget, approvalTone, approvalTypeLabel } from "./labels";
 import { LoadError, runEach, selectClass, type Ask } from "./ui";
 
@@ -52,6 +53,31 @@ function BulkChanges({ targets }: { targets: readonly Approval[] }) {
   );
 }
 
+/** 거부 확인 창의 사유 칸. 적지 않아도 거부할 수 있다. */
+function RejectNote({ value, onChange }: { value: string; onChange: (v: string) => void }) {
+  return (
+    <>
+      <label htmlFor="reject-note" className="block text-sm font-semibold">
+        거부 사유 <span className="font-normal text-ink-soft">(적지 않아도 돼요)</span>
+      </label>
+      <textarea
+        id="reject-note"
+        name="rejectNote"
+        rows={2}
+        maxLength={REJECT_NOTE_MAX}
+        autoComplete="off"
+        value={value}
+        onChange={(e) => onChange(e.target.value)}
+        aria-describedby="reject-note-hint"
+        className={inputClass(false, "mt-1.5 h-auto min-h-16 w-full py-2")}
+      />
+      <p id="reject-note-hint" className="mt-1 text-sm text-ink-soft">
+        요청한 사람이 내 정보 화면에서 봐요. <span className="num">{value.length}</span>/{REJECT_NOTE_MAX}자
+      </p>
+    </>
+  );
+}
+
 const label = (a: Approval) => `${approvalTypeLabel(a.type)}(${approvalTarget(a)})`;
 
 function Truncated({ text, title }: { text: string; title?: string }) {
@@ -64,7 +90,8 @@ function Truncated({ text, title }: { text: string; title?: string }) {
 
 /**
  * 사무직이 보낸 승인 요청(예전 앱의 승인 요청 탭). 승인하면 바로 반영된다.
- * 예전 앱처럼 거부 사유는 받지 않는다. 처리한 요청도 지우지 않고 남겨 두어 상태를 바꿔 볼 수 있다.
+ * 거부할 때 사유를 적을 수 있고(고르지 않아도 됨), 요청한 사람이 내 정보에서 본다.
+ * 처리한 요청도 지우지 않고 남겨 두어 상태를 바꿔 볼 수 있다.
  */
 export function ApprovalsTab() {
   const qc = useQueryClient();
@@ -75,6 +102,13 @@ export function ApprovalsTab() {
   const [busy, setBusy] = useState<string | null>(null);
   const [ask, setAsk] = useState<Ask | null>(null);
   const [askOpen, setAskOpen] = useState(false);
+  /** 거부 사유. 확인 창의 실행 함수가 누를 때의 값을 읽도록 ref에도 둔다. */
+  const [note, setNote] = useState("");
+  const noteRef = useRef("");
+  const changeNote = (v: string) => {
+    noteRef.current = v;
+    setNote(v);
+  };
   /** 같은 고객이 있어 다시 물을 요청. 첫 확인 창이 닫힌 뒤 따로 묻는다. */
   const duplicateOf = useRef<Approval | null>(null);
   const [dup, setDup] = useState<Approval | null>(null);
@@ -87,6 +121,7 @@ export function ApprovalsTab() {
 
   const refresh = () => Promise.all([refreshAdmin(qc), refreshAfterProvisionChange(qc)]);
   const confirm = (a: Ask) => {
+    changeNote("");
     setAsk(a);
     setAskOpen(true);
   };
@@ -137,10 +172,11 @@ export function ApprovalsTab() {
       description: `${label(a)} 요청을 거부할까요? 거부한 요청은 반영되지 않아요.`,
       confirmLabel: "거부",
       destructive: true,
+      fields: true,
       restoreFocus: focusStatus,
       run: () =>
         act(`${a.id}:reject`, async () => {
-          await rejectRequest(a.id);
+          await rejectRequest(a.id, noteRef.current.trim());
           unpick(a.id);
           toastSuccess("거부했어요.");
         }),
@@ -163,10 +199,13 @@ export function ApprovalsTab() {
       ),
       confirmLabel: `${formatCount(targets.length)}건 ${verb}`,
       destructive: kind === "reject",
+      fields: kind === "reject",
       restoreFocus: focusStatus,
       run: () =>
         act(`bulk:${kind}`, async () => {
-          const n = await runEach(targets, (a) => (kind === "approve" ? approveRequest(a.id) : rejectRequest(a.id)), label, "건", done);
+          // 일괄 거부는 고른 요청 모두에 같은 사유를 남긴다.
+          const why = noteRef.current.trim();
+          const n = await runEach(targets, (a) => (kind === "approve" ? approveRequest(a.id) : rejectRequest(a.id, why)), label, "건", done);
           toastSuccess(`${formatCount(n)}건을 ${verb}했어요.`);
           setSelected(new Set());
         }),
@@ -275,6 +314,7 @@ export function ApprovalsTab() {
                 <span className="num text-sm text-ink-soft">
                   {a.decidedByName ?? a.decidedBy ?? "-"} · {formatDateTime(a.decidedAt)}
                 </span>
+                {a.note && <Truncated text={`사유: ${a.note}`} />}
               </div>
             );
           },
@@ -354,7 +394,9 @@ export function ApprovalsTab() {
           destructive={ask.destructive}
           onConfirm={ask.run}
           restoreFocus={ask.restoreFocus}
-        />
+        >
+          {ask.fields && <RejectNote value={note} onChange={changeNote} />}
+        </ConfirmDialog>
       )}
       {dup && (
         <ConfirmDialog

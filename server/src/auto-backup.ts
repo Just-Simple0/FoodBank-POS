@@ -12,7 +12,7 @@ import { cutoffDay, syncOldBackupsNotice } from "./retention.js";
  * 매일 밤 자동 백업과 업데이트 전 백업(설계 5·6장).
  *
  * - 백업 내보내기와 같은 암호화 파일(FBPOSBK1)을 BACKUP_DIR(보통 외장 디스크)에 쓴다. 암호는 설정 파일의 BACKUP_PASSWORD.
- *   서버 PC 밖으로 나가는 것은 암호화된 파일뿐이고, 풀 때는 `pos decrypt-backup`.
+ *   메인 PC 밖으로 나가는 것은 암호화된 파일뿐이고, 풀 때는 `pos decrypt-backup`.
  * - 다 쓴 파일은 처음부터 끝까지 다시 풀어 보아(버리면서) 정말 되살릴 수 있는지 확인한 뒤에만 이름을 붙인다.
  * - 폴더(디스크)가 없거나 실패하면 관리직 알림(backup_failed). 폴더를 대신 만들지 않는다: 디스크가 빠진 자리에
  *   다른 디스크가 같은 글자로 잡혔을 때 엉뚱한 곳에 쌓이지 않게.
