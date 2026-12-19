@@ -1,5 +1,5 @@
 import { useQueryClient } from "@tanstack/react-query";
-import { useEffect, useId, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import { ApiError } from "../../api/client";
 import type { CustomerHit } from "../../api/provision";
 import { editProvision, goneMessage, refreshAfterProvisionChange, type ProvisionRow } from "../../api/stats";
@@ -12,6 +12,13 @@ import { inputClass } from "../provision/Field";
 
 /** 사무직 요청을 보낸 뒤 알림(고치기·지우기·생명사랑 취소 공통). */
 export const REQUESTED = "승인 요청을 보냈어요. 관리직이 승인하면 반영돼요.";
+
+interface LifeloveAsk {
+  provisionId: number;
+  version: number;
+  customerId: number;
+  quarter: string;
+}
 
 /** 서버의 분기 키(2026-Q4)를 읽는 말로. */
 export function quarterText(q: string): string {
@@ -32,8 +39,14 @@ export function EditProvisionDialog({ target, manager, onClose }: { target: Prov
   const [handler, setHandler] = useState("");
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  /** 서버가 확인을 요청한 분기(생명사랑 중복). 있으면 다음 저장에 확인을 붙인다. */
-  const [lifeloveAsk, setLifeloveAsk] = useState<string | null>(null);
+  /**
+   * 서버가 확인을 요청한 생명사랑 중복. 어느 제공(번호·판)을 어느 고객으로 옮기다 받은 경고인지 함께 둔다.
+   * 다음 저장의 제공·판·고객이 모두 같을 때만 확인을 붙인다.
+   */
+  const [lifeloveAsk, setLifeloveAsk] = useState<LifeloveAsk | null>(null);
+  // 늦게 온 답이 그사이 바뀐 선택에 적용되지 않게, 지금 고른 고객을 답이 올 때 다시 본다.
+  const pickedRef = useRef<CustomerHit | null>(null);
+  pickedRef.current = picked;
 
   useEffect(() => {
     setPicked(null);
@@ -54,11 +67,17 @@ export function EditProvisionDialog({ target, manager, onClose }: { target: Prov
     setSaving(true);
     setError(null);
     try {
+      const confirmed =
+        lifeloveAsk !== null &&
+        nextCustomer !== undefined &&
+        lifeloveAsk.provisionId === target.id &&
+        lifeloveAsk.version === target.version &&
+        lifeloveAsk.customerId === nextCustomer;
       const r = await editProvision(target.id, {
         version: target.version,
         customerId: nextCustomer,
         handledBy: nextHandler,
-        ...(lifeloveAsk !== null && nextCustomer !== undefined ? { confirm: { lifeloveRepeat: true } } : {}),
+        ...(confirmed ? { confirm: { lifeloveRepeat: true } } : {}),
       });
       toastSuccess(r.kind === "requested" ? REQUESTED : "제공 내역을 고쳤어요.");
       await refreshAfterProvisionChange(qc);
@@ -67,8 +86,10 @@ export function EditProvisionDialog({ target, manager, onClose }: { target: Prov
       const gone = goneMessage(err);
       const repeat = err instanceof ApiError && err.code === "CONFIRM_REQUIRED" ? (err.details?.lifeloveRepeat as { quarter?: string } | null | undefined) : undefined;
       if (repeat?.quarter) {
-        // 확인을 받고 같은 내용으로 다시 보낸다.
-        setLifeloveAsk(repeat.quarter);
+        // 보내는 사이 고객을 다시 골랐으면 옛 경고는 버린다(새 고객은 다시 저장할 때 서버가 다시 본다).
+        if (nextCustomer !== undefined && pickedRef.current?.id === nextCustomer) {
+          setLifeloveAsk({ provisionId: target.id, version: target.version, customerId: nextCustomer, quarter: repeat.quarter });
+        } else setLifeloveAsk(null);
         return;
       }
       // 다른 이유로 막혔으면 생명사랑 확인 안내와 '그래도' 버튼을 거둔다.
@@ -167,7 +188,7 @@ export function EditProvisionDialog({ target, manager, onClose }: { target: Prov
 
           {lifeloveAsk !== null && (
             <p role="alert" className="rounded-ctl bg-grain px-3 py-2 text-sm font-medium text-grain-ink">
-              바꿀 고객은 이 제공의 분기({quarterText(lifeloveAsk)})에 이미 생명사랑을 받았어요. 그래도 옮기려면 한 번 더 누르세요.
+              바꿀 고객은 이 제공의 분기({quarterText(lifeloveAsk.quarter)})에 이미 생명사랑을 받았어요. 그래도 옮기려면 한 번 더 누르세요.
             </p>
           )}
           {error && (
