@@ -51,7 +51,8 @@ export function validateProduct(f: Form, base?: Form): { input?: ProductInput; e
 }
 
 /**
- * 상품 추가·고치기 창. 사무직도 추가·고치기는 바로 된다(예전 앱과 같음). 지우기는 관리직만.
+ * 상품 추가·고치기 창. 사무직도 추가·고치기는 바로 된다(예전 앱과 같음).
+ * 지우기는 관리직은 바로, 사무직은 승인 요청(기능 추가 12).
  */
 export function ProductEditor({
   target,
@@ -237,9 +238,9 @@ export function ProductEditor({
           !loadFailed && (
             <div className="flex w-full flex-wrap items-center justify-between gap-2">
               <div>
-                {!isNew && manager && (
+                {!isNew && (
                   <Button variant="ghost" className="text-danger hover:bg-danger-soft hover:text-danger-strong" disabled={reloadPending} onClick={() => setConfirmDelete(true)}>
-                    상품 지우기
+                    {manager ? "상품 지우기" : "지우기 승인 요청"}
                   </Button>
                 )}
               </div>
@@ -380,12 +381,20 @@ export function ProductEditor({
         <ConfirmDialog
           open={confirmDelete}
           onOpenChange={setConfirmDelete}
-          title={`${detail.data.name} 상품을 지울까요?`}
-          description="상품만 지워지고 이미 남은 제공 기록은 그대로예요. 지운 상품은 되돌릴 수 없어요."
-          confirmLabel="상품 지우기"
-          destructive
+          title={manager ? `${detail.data.name} 상품을 지울까요?` : `${detail.data.name} 상품을 지우도록 요청할까요?`}
+          description={
+            manager
+              ? "상품만 지워지고 이미 남은 제공 기록은 그대로예요. 지운 상품은 되돌릴 수 없어요."
+              : "관리직이 승인하면 지워져요. 이미 남은 제공 기록은 그대로예요."
+          }
+          confirmLabel={manager ? "상품 지우기" : "승인 요청"}
+          destructive={manager}
           onConfirm={async () => {
-            await deleteProduct(target.id, base?.version ?? detail.data!.version);
+            const r = await deleteProduct(target.id, base?.version ?? detail.data!.version);
+            if (r.kind === "requested") {
+              finish("승인 요청을 보냈어요. 관리직이 승인하면 지워져요.");
+              return;
+            }
             deleted.current = true;
             finish("상품을 지웠어요.");
           }}

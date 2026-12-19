@@ -25,7 +25,7 @@ after(async () => {
 
 beforeEach(async () => {
   await pool.query(
-    `TRUNCATE notifications, audit_logs, devices, login_events, users, provision_exchanges, provision_items, provisions, visits,
+    `TRUNCATE approvals, notifications, audit_logs, devices, login_events, users, provision_exchanges, provision_items, provisions, visits,
               customers, products, category_policies RESTART IDENTITY CASCADE`,
   );
   net = new FakeTailnet();
@@ -218,14 +218,11 @@ describe("상품 고치기·지우기", () => {
     assert.equal(long.status, 400);
   });
 
-  it("지우기는 관리직만. 지난 제공 기록의 품목은 이름·점수로 남는다", async () => {
+  it("관리직은 바로 지운다. 지난 제공 기록의 품목은 이름·점수로 남는다", async () => {
     const id = await product("두유", 1.5, "음료", B1);
     const { rows: pv } = await pool.query<{ id: number }>("INSERT INTO provisions(customer_name, total, provided_at) VALUES ('가짜', 1.5, now()) RETURNING id");
     await pool.query("INSERT INTO provision_items(provision_id, product_id, name, category, price, quantity) VALUES ($1, $2, '두유', '음료', 1.5, 1)", [pv[0]!.id, id]);
     const v = await versionOf(id);
-    const denied = await as(staff).post(`/api/products/${id}/delete`, { version: v });
-    assert.equal(denied.status, 403);
-    assert.equal(denied.body.error, "MANAGER_ONLY");
     assert.equal((await as(manager).post(`/api/products/${id}/delete`, { version: "x" })).body.error, "STALE");
     const ok = await as(manager).post(`/api/products/${id}/delete`, { version: v });
     assert.equal(ok.status, 200);
@@ -235,6 +232,91 @@ describe("상품 고치기·지우기", () => {
     const { rows: logs } = await pool.query("SELECT data FROM audit_logs WHERE type = 'product_deleted'");
     assert.deepEqual(logs[0].data, { product_id: id, name: "두유", category: "음료", price: 1.5, barcode: B1 });
     assert.equal((await as(manager).post(`/api/products/${id}/delete`, { version: v })).status, 404);
+  });
+
+  it("사무직의 지우기는 승인 요청. 관리직이 승인하면 지워지고, 요청은 내 정보에서 보인다", async () => {
+    const id = await product("두유", 1.5, "음료", B1);
+    const v = await versionOf(id);
+    assert.equal((await as(staff).post(`/api/products/${id}/delete`, { version: "x" })).body.error, "STALE");
+    const r = await as(staff).post(`/api/products/${id}/delete`, { version: v });
+    assert.equal(r.status, 202);
+    assert.equal(await count("SELECT count(*) AS n FROM products"), 1, "요청만으로는 지우지 않는다");
+    // 같은 상품의 요청이 기다리는 동안에는 또 보내지 않는다
+    const again = await as(staff).post(`/api/products/${id}/delete`, { version: v });
+    assert.equal(again.status, 409);
+    assert.equal(again.body.error, "ALREADY_REQUESTED");
+    assert.equal(await count("SELECT count(*) AS n FROM approvals"), 1);
+
+    const mine = (await as(staff).get("/api/me/approvals")).body.approvals[0];
+    assert.equal(mine.type, "product_delete");
+    assert.equal(mine.targetId, id);
+    assert.deepEqual(mine.payload, { version: v, name: "두유", category: "음료", price: 1.5, barcode: B1 });
+    const req = (await pool.query("SELECT data FROM audit_logs WHERE type = 'approval_requested'")).rows[0].data;
+    assert.deepEqual(req, { approvalId: r.body.approval.id, type: "product_delete", productId: id });
+    assert.equal(await count("SELECT count(*) AS n FROM notifications WHERE kind = 'pending_approval' AND resolved_at IS NULL"), 1);
+
+    const ok = await as(manager).post(`/api/admin/approvals/${r.body.approval.id}/approve`);
+    assert.equal(ok.status, 200, JSON.stringify(ok.body));
+    assert.deepEqual(ok.body.approval.result, { productId: id });
+    assert.equal(await count("SELECT count(*) AS n FROM products"), 0);
+    const { rows: logs } = await pool.query("SELECT data FROM audit_logs WHERE type = 'product_deleted'");
+    assert.deepEqual(logs[0].data, { product_id: id, name: "두유", category: "음료", price: 1.5, barcode: B1, approval_id: r.body.approval.id });
+    assert.equal(await count("SELECT count(*) AS n FROM notifications WHERE kind = 'pending_approval' AND resolved_at IS NULL"), 0);
+  });
+
+  it("요청한 뒤 상품이 고쳐졌거나 지워졌으면 승인해도 반영하지 않는다", async () => {
+    const id = await product("두유", 1.5, "음료");
+    const r = await as(staff).post(`/api/products/${id}/delete`, { version: await versionOf(id) });
+    assert.equal(r.status, 202);
+    const edit = await as(staff).patch(`/api/products/${id}`, { version: await versionOf(id), product: { name: "두유 큰 것", category: "음료", price: 2, barcode: null } });
+    assert.equal(edit.status, 200);
+    const late = await as(manager).post(`/api/admin/approvals/${r.body.approval.id}/approve`);
+    assert.equal(late.status, 409);
+    assert.equal(late.body.error, "STALE");
+    assert.equal(await count("SELECT count(*) AS n FROM products"), 1);
+    assert.equal((await pool.query("SELECT status FROM approvals WHERE id = $1", [r.body.approval.id])).rows[0].status, "pending");
+    // 그사이 상품이 지워졌으면 TARGET_GONE(직접 SQL로 지워 기다리는 요청이 남은 경우)
+    await pool.query("DELETE FROM products WHERE id = $1", [id]);
+    assert.equal((await as(manager).post(`/api/admin/approvals/${r.body.approval.id}/approve`)).body.error, "TARGET_GONE");
+    const rej = await as(manager).post(`/api/admin/approvals/${r.body.approval.id}/reject`, { note: "이미 지움" });
+    assert.equal(rej.body.approval.status, "rejected");
+    // 없는 상품은 요청도 404
+    assert.equal((await as(staff).post(`/api/products/${id}/delete`, { version: "x" })).status, 404);
+  });
+
+  it("관리직이 직접 지우면 그 상품의 기다리는 지우기 요청은 거절로 닫히고 알림도 닫힌다", async () => {
+    const id = await product("두유", 1.5, "음료");
+    const other = await product("라면", 1, "면류");
+    const r = await as(staff).post(`/api/products/${id}/delete`, { version: await versionOf(id) });
+    const keep = await as(staff).post(`/api/products/${other}/delete`, { version: await versionOf(other) });
+    assert.equal((await as(manager).post(`/api/products/${id}/delete`, { version: await versionOf(id) })).status, 200);
+    const a = (await pool.query("SELECT status, decided_by, decision_note FROM approvals WHERE id = $1", [r.body.approval.id])).rows[0];
+    assert.deepEqual(a, { status: "rejected", decided_by: manager.login, decision_note: "관리직이 상품을 직접 지웠어요." });
+    assert.equal((await pool.query("SELECT status FROM approvals WHERE id = $1", [keep.body.approval.id])).rows[0].status, "pending", "다른 상품 요청은 그대로");
+    assert.equal(await count("SELECT count(*) AS n FROM notifications WHERE kind = 'pending_approval' AND resolved_at IS NULL"), 1);
+    const log = (await pool.query("SELECT actor, data FROM audit_logs WHERE type = 'approval_rejected'")).rows[0];
+    assert.deepEqual(log, { actor: manager.login, data: { approvalId: Number(r.body.approval.id), type: "product_delete", reason: "product_deleted" } });
+    const mine = (await as(staff).get("/api/me/approvals")).body.approvals.find((x: { id: number }) => x.id === r.body.approval.id);
+    assert.equal(mine.note, "관리직이 상품을 직접 지웠어요.");
+  });
+
+  it("같은 상품의 지우기 요청이 동시에 와도 하나만 남는다", async () => {
+    const id = await product("두유", 1.5, "음료");
+    const v = await versionOf(id);
+    const results = await Promise.all([1, 2, 3].map(() => as(staff).post(`/api/products/${id}/delete`, { version: v })));
+    assert.deepEqual(results.map((x) => x.status).sort(), [202, 409, 409]);
+    assert.equal(await count("SELECT count(*) AS n FROM approvals WHERE type = 'product_delete' AND target_id = $1", [String(id)]), 1);
+  });
+
+  it("거절하거나 취소한 뒤에는 다시 요청할 수 있다", async () => {
+    const id = await product("두유", 1.5, "음료");
+    const v = await versionOf(id);
+    const r1 = await as(staff).post(`/api/products/${id}/delete`, { version: v });
+    await as(staff).post(`/api/me/approvals/${r1.body.approval.id}/cancel`);
+    const r2 = await as(staff).post(`/api/products/${id}/delete`, { version: v });
+    assert.equal(r2.status, 202);
+    await as(manager).post(`/api/admin/approvals/${r2.body.approval.id}/reject`, {});
+    assert.equal((await as(staff).post(`/api/products/${id}/delete`, { version: v })).status, 202);
   });
 
   it("한 개 보기는 판과 겹침 표시를 함께 준다", async () => {

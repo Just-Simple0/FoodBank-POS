@@ -2,11 +2,12 @@ import { createHash } from "node:crypto";
 import express, { Router, type Request } from "express";
 import { z } from "zod";
 import { audit } from "../access.js";
+import { requestApproval } from "../customer-store.js";
 import { tidyName } from "../customer-data.js";
 import type { Pool, Queryable } from "../db.js";
 import { withTx } from "../db.js";
 import { HttpError } from "../errors.js";
-import { requireAccess, requireManager, type AccessDeps } from "../gate.js";
+import { requireAccess, type AccessDeps } from "../gate.js";
 import { CATEGORY_MAX, COLUMN, diffProduct, productInput, type ProductFields } from "../product-data.js";
 import { text } from "../text.js";
 import {
@@ -130,6 +131,60 @@ async function lockProduct(c: Queryable, id: number) {
     [id],
   );
   return rows[0];
+}
+
+/** 잠근 상품을 지우고, 행이 없어지므로 무엇을 지웠는지 감사 기록에 남긴다(상품 정보는 개인정보가 아니다). */
+async function deleteLocked(c: Queryable, cur: ProductRow, actor: string, extra: Record<string, unknown> = {}) {
+  await c.query("DELETE FROM products WHERE id = $1", [cur.id]);
+  await audit(c, "product_deleted", actor, {
+    product_id: cur.id,
+    name: cur.name,
+    category: cur.category,
+    price: Number(cur.price),
+    barcode: cur.barcode,
+    ...extra,
+  });
+}
+
+/**
+ * 관리직이 상품을 직접 지우면 그 상품의 기다리는 지우기 요청은 더 할 일이 없으니 거절로 닫는다(알림도 닫고 감사 기록).
+ * 요청한 사무직은 내 정보의 '내가 보낸 승인 요청'에서 거부 사유로 본다.
+ */
+async function rejectPendingDeletes(c: Queryable, productId: number, userId: number, actor: string) {
+  const { rows } = await c.query<{ id: number }>(
+    `UPDATE approvals SET status = 'rejected', decided_by = $2, decided_at = now(), decision_note = $3
+      WHERE type = 'product_delete' AND target_id = $1 AND status = 'pending' RETURNING id`,
+    [String(productId), actor, "관리직이 상품을 직접 지웠어요."],
+  );
+  for (const r of rows) {
+    await c.query(
+      "UPDATE notifications SET resolved_by = $2, resolved_at = now() WHERE kind = 'pending_approval' AND resolved_at IS NULL AND detail->>'approvalId' = $1::text",
+      [r.id, userId],
+    );
+    await audit(c, "approval_rejected", actor, { approvalId: Number(r.id), type: "product_delete", reason: "product_deleted" });
+  }
+}
+
+export const PRODUCT_APPROVAL_TYPES = ["product_delete"] as const;
+
+/**
+ * 관리직이 사무직의 상품 지우기 요청을 승인할 때. 그사이 상품이 지워졌으면 TARGET_GONE, 고쳐졌으면 STALE로 막는다
+ * (고친 상품을 모르고 지우지 않게). 반영과 요청 상태·감사 기록은 승인 라우터가 한 트랜잭션으로 묶는다.
+ */
+export async function applyProductApproval(
+  c: Queryable,
+  a: { id: number; type: string; target_id: string | null; payload: unknown },
+  actor: string,
+): Promise<Record<string, unknown>> {
+  if (a.type !== "product_delete") throw new HttpError(400, "UNSUPPORTED_APPROVAL", "이 화면에서 처리할 수 없는 요청이에요.");
+  const id = Number(a.target_id);
+  const p = a.payload as { version: string };
+  await lockForWrite(c);
+  const cur = await lockProduct(c, id);
+  if (!cur) throw new HttpError(409, "TARGET_GONE", "요청한 상품이 이미 지워졌어요. 거절해 주세요.");
+  if (cur.version !== p.version) throw new HttpError(409, "STALE", "요청한 뒤에 이 상품이 고쳐졌어요. 거절하고, 바뀐 상품을 보고 다시 요청하게 해 주세요.");
+  await deleteLocked(c, cur, actor, { approval_id: a.id });
+  return { productId: id };
 }
 
 /**
@@ -321,26 +376,47 @@ export function productsRouter(pool: Pool, deps: AccessDeps): Router {
     res.json({ product: productView(product) });
   });
 
-  // 지우기는 관리직만. 지난 제공 기록은 상품 이름·분류·점수를 따로 갖고 있어 그대로 남는다.
-  r.post("/:id/delete", requireManager(), async (req, res) => {
+  // 지우기: 관리직은 바로, 사무직은 승인 요청(예전 앱에 없던 것, 기능 추가 12).
+  // 지난 제공 기록은 상품 이름·분류·점수를 따로 갖고 있어 그대로 남는다.
+  r.post("/:id/delete", async (req, res) => {
     const { id } = idParam.parse(req.params);
     const body = deleteBody.parse(req.body);
-    await withTx(pool, async (c) => {
+    const manager = req.access!.user.role === "manager";
+    const out = await withTx(pool, async (c) => {
+      if (!manager) {
+        // 요청만 남기므로 잠그지 않는다. 승인할 때 다시 잠그고 판(version)을 본다.
+        const { rows } = await c.query<ProductRow & { version: string }>(
+          `SELECT ${PRODUCT_COLS}, updated_at::text AS version FROM products WHERE id = $1`,
+          [id],
+        );
+        const cur = rows[0];
+        if (!cur) throw productNotFound();
+        if (cur.version !== body.version) throw stale();
+        // 같은 상품의 요청이 동시에 와도 하나만 남게 상품별로 줄을 세운 뒤 기다리는 요청을 본다.
+        await c.query("SELECT pg_advisory_xact_lock(hashtext('product-delete-request:' || $1))", [String(id)]);
+        const pending = await c.query("SELECT 1 FROM approvals WHERE type = 'product_delete' AND target_id = $1 AND status = 'pending' LIMIT 1", [String(id)]);
+        if (pending.rowCount) throw new HttpError(409, "ALREADY_REQUESTED", "이 상품을 지우는 승인 요청이 이미 기다리고 있어요.");
+        const approvalId = await requestApproval(
+          c,
+          {
+            type: "product_delete",
+            targetId: id,
+            // 승인 화면에 보일 상품 정보(요청할 때의 것). 상품 정보는 개인정보가 아니다.
+            payload: { version: cur.version, name: cur.name, category: cur.category, price: Number(cur.price), barcode: cur.barcode },
+          },
+          actor(req),
+        );
+        return { status: 202, body: { approval: { id: approvalId } } };
+      }
       await lockForWrite(c);
       const cur = await lockProduct(c, id);
       if (!cur) throw productNotFound();
       if (cur.version !== body.version) throw stale();
-      await c.query("DELETE FROM products WHERE id = $1", [id]);
-      // 행이 없어지므로 무엇을 지웠는지 감사 기록에 남긴다(상품 정보는 개인정보가 아니다).
-      await audit(c, "product_deleted", actor(req), {
-        product_id: id,
-        name: cur.name,
-        category: cur.category,
-        price: Number(cur.price),
-        barcode: cur.barcode,
-      });
+      await deleteLocked(c, cur, actor(req));
+      await rejectPendingDeletes(c, id, req.access!.user.id, actor(req));
+      return { status: 200, body: { deleted: id } };
     });
-    res.json({ deleted: id });
+    res.status(out.status).json(out.body);
   });
 
   return r;

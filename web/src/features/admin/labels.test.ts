@@ -53,6 +53,15 @@ describe("승인 요청 대상·내용", () => {
     expect(approvalSummary(a)).toBe("새 고객 3, 고침 4, 중단 2");
   });
 
+  it("상품 삭제 요청은 요청할 때의 상품 이름·분류와 점수·바코드", () => {
+    const a = approval({ type: "product_delete", targetId: 3, payload: { version: "v1", name: "두유", category: "음료", price: 1.5, barcode: "8801234567893" } });
+    expect(approvalTypeLabel(a.type)).toBe("상품 삭제");
+    expect(approvalTarget(a)).toBe("두유 · 음료");
+    expect(approvalSummary(a)).toBe("1.5점 · 바코드 8801234567893");
+    expect(approvalSummary({ ...a, payload: { name: "두유", category: "", price: 2, barcode: null } })).toBe("2점");
+    expect(approvalTarget({ ...a, payload: { name: "두유", category: "", price: 2, barcode: null } })).toBe("두유");
+  });
+
   it("제공 내역 수정은 고객·제공 시각과 바뀌는 것", () => {
     const a = approval({
       type: "provision_update",

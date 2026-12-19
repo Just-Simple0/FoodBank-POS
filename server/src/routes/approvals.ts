@@ -8,6 +8,7 @@ import { HttpError } from "../errors.js";
 import { requireAccess, requireManager, type AccessDeps } from "../gate.js";
 import { dayKey, kstDate } from "../kst.js";
 import { applyProvisionApproval, PROVISION_APPROVAL_TYPES } from "../provision-store.js";
+import { applyProductApproval, PRODUCT_APPROVAL_TYPES } from "./products.js";
 import { text } from "../text.js";
 
 const idParam = z.object({ id: z.coerce.number().int().positive() });
@@ -100,6 +101,8 @@ export function adminApprovalsRouter(pool: Pool, deps: AccessDeps, now: () => Da
         result = await applyApproval(c, a, me.tailscale_login, dayKey(kstDate(now())), allowDuplicate);
       } else if ((PROVISION_APPROVAL_TYPES as readonly string[]).includes(a.type)) {
         result = await applyProvisionApproval(c, a, me.tailscale_login, now());
+      } else if ((PRODUCT_APPROVAL_TYPES as readonly string[]).includes(a.type)) {
+        result = await applyProductApproval(c, a, me.tailscale_login);
       } else {
         throw new HttpError(400, "UNSUPPORTED_APPROVAL", "이 화면에서 처리할 수 없는 요청이에요.");
       }
