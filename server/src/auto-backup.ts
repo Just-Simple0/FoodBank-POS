@@ -4,8 +4,9 @@ import path from "node:path";
 import { Writable } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import { notify } from "./access.js";
-import { createDecryptor, createEncryptor, DumpFailedError, DumpUnavailableError, type DumpSource } from "./backup.js";
+import { createDecryptor, createEncryptor, DumpFailedError, DumpUnavailableError, posbakFileName, type DumpSource } from "./backup.js";
 import type { Pool } from "./db.js";
+import { KST_OFFSET_MS } from "./kst.js";
 import { cutoffDay, syncOldBackupsNotice } from "./retention.js";
 
 /**
@@ -19,21 +20,21 @@ import { cutoffDay, syncOldBackupsNotice } from "./retention.js";
  * - 앱은 백업 파일을 지우지 않는다. 3년 넘은 파일은 알림(old_backups)만 남긴다.
  */
 
-export type BackupKind = "nightly" | "update" | "manual";
-export type BackupFailReason = "folder_missing" | "dump_unavailable" | "dump_failed" | "write_failed" | "verify_failed" | "timed_out";
+type BackupKind = "nightly" | "update" | "manual";
+type BackupFailReason = "folder_missing" | "dump_unavailable" | "dump_failed" | "write_failed" | "verify_failed" | "timed_out";
 
 /** 백업 한 번의 시간 제한. pg_dump가 멈춰도 잠금을 풀고 실패로 남기도록. */
-export const BACKUP_TIME_LIMIT_MS = 60 * 60_000;
+const BACKUP_TIME_LIMIT_MS = 60 * 60_000;
 
-export interface BackupTarget {
+interface BackupTarget {
   dir: string;
   password: string;
 }
 
 /** 서비스가 멈추며 중간에 그만둔 백업. 실패로 알리지 않고, 다시 켜지면 따라잡는다. */
-export class BackupAbortedError extends Error {}
+class BackupAbortedError extends Error {}
 
-export class BackupRunError extends Error {
+class BackupRunError extends Error {
   constructor(
     readonly reason: BackupFailReason,
     message: string,
@@ -43,18 +44,13 @@ export class BackupRunError extends Error {
   }
 }
 
-const KST_MS = 9 * 3600_000;
-const pad = (n: number) => String(n).padStart(2, "0");
-
 /** 자동 백업 파일 이름: foodbank-pos-<종류>-YYYYMMDD-HHmm.posbak(한국 시간). 같은 분에 또 받으면 -2, -3…을 붙인다. */
 export function autoBackupFileName(kind: BackupKind, now: Date, n = 1): string {
-  const t = new Date(now.getTime() + KST_MS);
-  const suffix = n > 1 ? `-${n}` : "";
-  return `foodbank-pos-${kind}-${t.getUTCFullYear()}${pad(t.getUTCMonth() + 1)}${pad(t.getUTCDate())}-${pad(t.getUTCHours())}${pad(t.getUTCMinutes())}${suffix}.posbak`;
+  return posbakFileName(kind, now, n);
 }
 
 /** 폴더에 아직 없는 이름(같은 분의 수동 백업·업데이트 재시도도 저장되게). 기존 파일은 덮어쓰지 않는다. */
-export function freeBackupFileName(dir: string, kind: BackupKind, now: Date): string {
+function freeBackupFileName(dir: string, kind: BackupKind, now: Date): string {
   for (let n = 1; n < 100; n++) {
     const name = autoBackupFileName(kind, now, n);
     if (!fs.existsSync(path.join(dir, name))) return name;
@@ -80,7 +76,7 @@ const errMessage = (err: unknown) => (err instanceof Error ? err.message : Strin
  * 백업 파일 하나를 쓴다. 이름이 붙은 파일은 다시 풀어 확인까지 끝난 것뿐이다.
  * 실패하면 쓰다 만 파일(.part)을 남기지 않고 BackupRunError.
  */
-export async function writeBackupFile(
+async function writeBackupFile(
   dump: DumpSource,
   target: BackupTarget,
   name: string,
@@ -247,8 +243,8 @@ async function noteFailure(pool: Pool, kind: BackupKind, reason: BackupFailReaso
 
 /** now 이전(같은 시각 포함) 가장 가까운 예정 시각. at은 한국 시간 하루 중 분. */
 export function lastSlot(now: Date, at: number): Date {
-  const t = new Date(now.getTime() + KST_MS);
-  const todaySlot = Date.UTC(t.getUTCFullYear(), t.getUTCMonth(), t.getUTCDate()) + at * 60_000 - KST_MS;
+  const t = new Date(now.getTime() + KST_OFFSET_MS);
+  const todaySlot = Date.UTC(t.getUTCFullYear(), t.getUTCMonth(), t.getUTCDate()) + at * 60_000 - KST_OFFSET_MS;
   return new Date(todaySlot <= now.getTime() ? todaySlot : todaySlot - 86_400_000);
 }
 
@@ -276,7 +272,7 @@ export async function checkOldBackups(pool: Pool, dir: string, now: Date): Promi
   return count;
 }
 
-export interface ScheduleOptions {
+interface ScheduleOptions {
   pool: Pool;
   dump: DumpSource;
   target: BackupTarget;

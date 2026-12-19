@@ -1,14 +1,15 @@
 import type { ProductImportRow } from "../../api/products";
+import { matchAliases, normHeader } from "../../lib/sheetHeader";
 import { readFirstSheet, XlsxError, writeSheet, type SheetRow } from "../../lib/xlsx";
 
 /** 상품 목록 엑셀을 서버에 보낼 줄로 바꾼다. 내보내기·양식과 같은 칸 이름을 먼저 본다. */
 
 type Field = "name" | "category" | "price" | "barcode";
 
-/** 머리줄 이름(공백·괄호 등을 뺀 소문자)과 맞춰 볼 이름들. 앞에 있을수록 먼저. */
 /** 서버가 칸마다 받는 글자 수. */
 const MAX_CELL = 200;
 
+/** 머리줄 이름(공백·괄호 등을 뺀 소문자)과 맞춰 볼 이름들. 앞에 있을수록 먼저. */
 const ALIASES: Record<Field, string[]> = {
   name: ["상품명", "상품이름", "품명", "품목", "상품", "이름", "name"],
   category: ["분류", "카테고리", "category"],
@@ -17,8 +18,6 @@ const ALIASES: Record<Field, string[]> = {
 };
 
 export const FIELD_LABEL: Record<Field, string> = { name: "상품 이름", category: "분류", price: "점수", barcode: "바코드" };
-
-const normHeader = (s: string) => s.toLowerCase().replace(/[\s()[\]{}\-_:.·/]/g, "");
 
 export interface ColumnMap {
   headerRow: number;
@@ -34,18 +33,8 @@ export function findColumns(rows: SheetRow[]): ColumnMap | null {
   for (const r of rows.slice(0, 20)) {
     const heads = r.cells.map(normHeader);
     if (!heads.some((h) => ALIASES.name.includes(h))) continue;
-    const fields: ColumnMap["fields"] = {};
     const used = new Set<number>();
-    for (const f of Object.keys(ALIASES) as Field[]) {
-      for (const alias of ALIASES[f]) {
-        const i = heads.findIndex((h, idx) => h === alias && !used.has(idx));
-        if (i >= 0) {
-          fields[f] = i;
-          used.add(i);
-          break;
-        }
-      }
-    }
+    const fields: ColumnMap["fields"] = matchAliases(heads, ALIASES, used);
     if (fields.price === undefined && fields.barcode === undefined) {
       nameOnly ??= { headerRow: r.row, fields };
       continue;

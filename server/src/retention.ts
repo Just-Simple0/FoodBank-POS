@@ -3,7 +3,7 @@ import { deleteCustomer } from "./customer-store.js";
 import type { Client, Pool, Queryable } from "./db.js";
 import { withTx } from "./db.js";
 import { HttpError } from "./errors.js";
-import { kstDate } from "./kst.js";
+import { kstDate, kstDayStart, pad2 } from "./kst.js";
 
 /**
  * 보관 기간과 정리(설계 4장). 앱은 스스로 지우지 않는다. 지울 때가 되면 알림만 남기고,
@@ -11,22 +11,20 @@ import { kstDate } from "./kst.js";
  */
 
 /** 기록 보관 햇수. */
-export const KEEP_YEARS = 3;
+const KEEP_YEARS = 3;
 /** 이 일수보다 오래 안 쓴 기기는 알림. */
-export const IDLE_DEVICE_DAYS = 90;
+const IDLE_DEVICE_DAYS = 90;
 /** 오래된 고객 정리 대상 상태. */
-export const INACTIVE_STATUSES = ["중단", "제외", "사망"] as const;
+const INACTIVE_STATUSES = ["중단", "제외", "사망"] as const;
 /** 한 번에 지울 수 있는 고객 수. */
 export const MAX_CUSTOMER_DELETE = 500;
 /** 오래된 고객 명단에 보이는 최대 수. */
-export const MAX_CUSTOMER_LIST = 2000;
+const MAX_CUSTOMER_LIST = 2000;
 /** 기록 정리 확인 문구(예전 앱과 같음). */
 export const PURGE_PHRASE = "DELETE-DATA";
 
 /** 알림 확인과 정리가 겹치지 않게 잡는 잠금(트랜잭션이 끝나면 풀림). */
 const RETENTION_LOCK = "SELECT pg_advisory_xact_lock(hashtext('retention_checks'))";
-
-const pad = (n: number) => String(n).padStart(2, "0");
 
 /**
  * 기준일: 오늘(KST)에서 3년을 뺀 날('YYYY-MM-DD'). 그날 0시(KST)보다 앞선 기록이 대상이다.
@@ -36,12 +34,12 @@ export function cutoffDay(now: Date): string {
   const t = kstDate(now);
   const year = t.year - KEEP_YEARS;
   const last = new Date(Date.UTC(year, t.month, 0)).getUTCDate();
-  return `${year}-${pad(t.month)}-${pad(Math.min(t.day, last))}`;
+  return `${year}-${pad2(t.month)}-${pad2(Math.min(t.day, last))}`;
 }
 
 /** 기준일 0시(KST)의 시각. */
-export function cutoffInstant(day: string): Date {
-  return new Date(`${day}T00:00:00+09:00`);
+function cutoffInstant(day: string): Date {
+  return kstDayStart(day);
 }
 
 export interface RecordCounts {
@@ -77,7 +75,7 @@ export async function countOldRecords(db: Queryable, day: string): Promise<Recor
   return rows[0]!;
 }
 
-export const totalOf = (c: RecordCounts) => Object.values(c).reduce((s, n) => s + n, 0);
+const totalOf = (c: RecordCounts) => Object.values(c).reduce((s, n) => s + n, 0);
 
 /**
  * 오래된 기록을 한 트랜잭션으로 지운다. 화면이 본 기준일과 지금 기준일이 다르면(자정을 넘김) 다시 보게 한다.
@@ -145,7 +143,7 @@ export async function listOldCustomers(db: Queryable, day: string): Promise<{ to
   };
 }
 
-export async function countOldCustomers(db: Queryable, day: string): Promise<number> {
+async function countOldCustomers(db: Queryable, day: string): Promise<number> {
   const { rows } = await db.query<{ n: number }>(`SELECT count(*)::int AS n ${OLD_CUSTOMER_FROM}`, [day, INACTIVE_STATUSES]);
   return rows[0]!.n;
 }

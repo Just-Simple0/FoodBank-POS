@@ -1,6 +1,7 @@
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import type { CategoryPolicy, Violation } from "../lib/points";
 import { api } from "./client";
+import { createProduct, type ProductInput } from "./products";
 
 /** 가짜 데이터로만 시험한다. 실제 고객 정보는 서버에서만 온다. */
 export interface CustomerHit {
@@ -29,7 +30,7 @@ export interface Product {
   barcode: string | null;
 }
 
-export interface ProvisionItem {
+interface ProvisionItem {
   id: number;
   productId: number | null;
   name: string;
@@ -60,7 +61,7 @@ export interface Confirm {
 }
 
 export const provisionStatusKey = (id: number) => ["customers", id, "provision-status"] as const;
-export const exchangeableKey = (customerId: number) => ["provisions", "exchangeable", customerId] as const;
+const exchangeableKey = (customerId: number) => ["provisions", "exchangeable", customerId] as const;
 
 export function searchCustomers(q: string) {
   return api.get<{ customers: CustomerHit[] }>(`/api/customers/search?q=${encodeURIComponent(q)}`).then((r) => r.customers);
@@ -111,8 +112,7 @@ export function useCategoryPolicies() {
 export function useCreateProduct() {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: (body: { name: string; category: string; price: number; barcode: string | null }) =>
-      api.post<{ product: Product }>("/api/products", body).then((r) => r.product),
+    mutationFn: (body: ProductInput) => createProduct(body),
     onSuccess: () => {
       void qc.invalidateQueries({ queryKey: ["products"] });
     },
@@ -147,7 +147,7 @@ export function useExchangeable(customerId: number | null) {
   });
 }
 
-export type ExchangeItem = { productId: number; quantity: number } | { originalItemId: number; quantity: number };
+type ExchangeItem = { productId: number; quantity: number } | { originalItemId: number; quantity: number };
 
 export function useExchange() {
   const qc = useQueryClient();

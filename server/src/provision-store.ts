@@ -1,7 +1,7 @@
 import type { Client } from "./db.js";
 import { HttpError } from "./errors.js";
 import { addDays } from "./holidays.js";
-import { dayKey, kstDate, periodKey } from "./kst.js";
+import { dayKey, kstDate, kstStartSql, periodKey } from "./kst.js";
 import { lifeloveInQuarter, monthVisit } from "./routes/customers.js";
 
 /**
@@ -32,14 +32,14 @@ export interface ProvisionTarget {
 }
 const COLS = "id, customer_id, customer_name, customer_birth::text AS customer_birth, provided_at, handled_by, lifelove, quarter_key, total, version";
 
-export interface CustomerRef {
+interface CustomerRef {
   id: number;
   name: string;
   birth: string | null;
   status: string;
 }
 
-export const provisionNotFound = () => new HttpError(404, "PROVISION_NOT_FOUND", "제공 기록을 찾지 못했어요.");
+const provisionNotFound = () => new HttpError(404, "PROVISION_NOT_FOUND", "제공 기록을 찾지 못했어요.");
 const customerNotFound = () => new HttpError(404, "CUSTOMER_NOT_FOUND", "고객을 찾지 못했어요.");
 export const provisionStale = () => new HttpError(409, "STALE", "그사이 다른 자리에서 이 제공을 바꿨어요. 목록을 새로 불러와 주세요.");
 
@@ -109,7 +109,6 @@ export function planChanges(target: ProvisionTarget, body: { customerId?: number
   return changes;
 }
 
-const kstStart = (i: number) => `($${i}::date)::timestamp AT TIME ZONE 'Asia/Seoul'`;
 
 /**
  * 그날(KST) 이 고객의 다른 제공이 없으면 방문 기록을 지운다.
@@ -118,7 +117,7 @@ const kstStart = (i: number) => `($${i}::date)::timestamp AT TIME ZONE 'Asia/Seo
 async function dropVisitIfLast(c: Client, customerId: number, providedAt: Date, exceptId: number) {
   const day = dayKey(kstDate(providedAt));
   const other = await c.query(
-    `SELECT 1 FROM provisions WHERE customer_id = $1 AND id <> $2 AND provided_at >= ${kstStart(3)} AND provided_at < ${kstStart(4)} LIMIT 1`,
+    `SELECT 1 FROM provisions WHERE customer_id = $1 AND id <> $2 AND provided_at >= ${kstStartSql(3)} AND provided_at < ${kstStartSql(4)} LIMIT 1`,
     [customerId, exceptId, day, addDays(day, 1)],
   );
   if (!other.rowCount) await c.query("DELETE FROM visits WHERE customer_id = $1 AND visit_date = $2::date", [customerId, day]);
