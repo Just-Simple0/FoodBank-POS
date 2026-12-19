@@ -4,6 +4,7 @@ import { ApiError } from "../api/client";
 import { meKey, useMe, type Me } from "../api/me";
 import { Spinner } from "../components/Button";
 import { ErrorScreen } from "./ErrorScreen";
+import { PinChangeScreen, PinIdleLock, PinPickScreen } from "./PinScreens";
 import { AccessStateScreen } from "./StateScreen";
 
 type ActiveMe = Me & { state: "ok"; device: NonNullable<Me["device"]> };
@@ -36,14 +37,18 @@ export function Gate({ children }: { children: ReactNode }) {
   if (!data || identityError) {
     return <ErrorScreen error={me.error} onRetry={() => void me.refetch()} retrying={me.isFetching} />;
   }
+  if (data.state === "pin_required") return <PinPickScreen me={data} />;
   if (data.state !== "ok" || !data.device) {
     return <AccessStateScreen me={data} onRetry={() => void me.refetch()} retrying={me.isFetching} />;
   }
   // 사람이 바뀐 직후 한 번은 캐시를 비우기 전이라 안쪽을 그리지 않는다(그리기 전에 비워진다).
   if (identity !== shown) return <Checking />;
+  // 공용 기기에서 고른 직원으로 쓰는 중: 손대지 않으면 잠그고, 임시 PIN이면 바꾸기 전에는 안쪽을 열지 않는다.
+  const pin = data.pin;
   return (
     <MeContext.Provider key={identity} value={data as ActiveMe}>
-      {children}
+      {pin && <PinIdleLock idleMs={pin.idleMs} />}
+      {pin?.mustChange ? <PinChangeScreen me={data} /> : children}
     </MeContext.Provider>
   );
 }

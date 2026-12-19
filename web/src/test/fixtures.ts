@@ -15,8 +15,10 @@ export const device = (over: Partial<Device> = {}): Device => ({
 
 export const me = (over: Partial<Me> = {}): Me => ({
   state: "ok",
-  user: { id: 1, login: "kim.manager@example.com", displayName: "김관리", role: "manager", status: "active" },
+  user: { id: 1, login: "kim.manager@example.com", displayName: "김관리", role: "manager", status: "active", pinSet: false, mainPcOnly: false },
   device: device(),
+  shared: false,
+  pin: null,
   maxDevices: 3,
   ...over,
 });

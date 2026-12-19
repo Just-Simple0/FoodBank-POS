@@ -3,6 +3,7 @@ import { useMemo, useState } from "react";
 import { ApiError } from "../api/client";
 import { displayNameOf, ROLE_LABEL, useMyDevices, useRevokeMyDevice, type Device } from "../api/me";
 import { useActiveMe } from "../app/Gate";
+import { PinChangeForm } from "../app/PinScreens";
 import { Button } from "../components/Button";
 import { ConfirmDialog } from "../components/ConfirmDialog";
 import { DataTable } from "../components/DataTable";
@@ -87,9 +88,13 @@ export function MePage() {
           <dt className="text-ink-soft">이름</dt>
           <dd className="font-semibold">{displayNameOf(me)}</dd>
           <dt className="text-ink-soft">Tailscale 계정</dt>
-          <dd translate="no" className="break-all">
-            {me.user.login}
-          </dd>
+          {me.user.mainPcOnly ? (
+            <dd className="text-ink-soft">없음 · 메인 PC에서만 쓰는 계정</dd>
+          ) : (
+            <dd translate="no" className="break-all">
+              {me.user.login}
+            </dd>
+          )}
           <dt className="text-ink-soft">역할</dt>
           <dd>{ROLE_LABEL[me.user.role]}</dd>
           <dt className="text-ink-soft">지금 기기</dt>
@@ -99,6 +104,15 @@ export function MePage() {
         </dl>
       </Section>
 
+      {me.user.pinSet && (
+        <Section title="PIN" description="메인 PC에서 나를 고른 뒤 넣는 숫자 6자리예요. 다른 사람이 알게 됐으면 바꾸세요.">
+          <div className="rounded-panel border border-line bg-paper px-5 py-4">
+            <PinChangeForm />
+          </div>
+        </Section>
+      )}
+
+      {!me.user.mainPcOnly && (
       <Section
         title="내 기기"
         description={
@@ -126,6 +140,7 @@ export function MePage() {
           />
         )}
       </Section>
+      )}
 
       <Section
         title="내가 보낸 승인 요청"

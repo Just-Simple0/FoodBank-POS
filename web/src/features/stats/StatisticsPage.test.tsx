@@ -33,7 +33,7 @@ function stub(routes: Record<string, Route>) {
   return calls;
 }
 
-const staffMe = () => me({ user: { id: 2, login: "lee.staff@example.com", displayName: "이사무", role: "staff", status: "active" } });
+const staffMe = () => me({ user: { id: 2, login: "lee.staff@example.com", displayName: "이사무", role: "staff", status: "active", pinSet: false, mainPcOnly: false } });
 
 const overview = (over: Partial<Overview> = {}): Overview => ({
   refDay: "2026-12-16",

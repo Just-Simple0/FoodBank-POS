@@ -39,7 +39,7 @@ function Who({ me }: { me: Me }) {
   return (
     <>
       접속한 계정: <span className="font-semibold text-ink">{name}</span>
-      {name !== me.user.login && (
+      {me.user.login && name !== me.user.login && (
         <span translate="no" className="break-all text-ink-faint">
           {" "}
           ({me.user.login})
@@ -103,6 +103,7 @@ export function AccessStateScreen({ me, onRetry, retrying }: { me: Me; onRetry: 
         </StateLayout>
       );
     case "ok":
+    case "pin_required":
       return null;
   }
 }

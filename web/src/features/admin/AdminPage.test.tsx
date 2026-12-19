@@ -42,6 +42,9 @@ const user = (over: Partial<AdminUser>): AdminUser => ({
   createdAt: "2026-11-01T00:00:00.000Z",
   lastSeenAt: "2026-12-16T01:00:00.000Z",
   activeDevices: 1,
+  mainPcOnly: false,
+  sharedAccount: false,
+  pin: { set: false, mustChange: false, locked: false },
   ...over,
 });
 
@@ -122,7 +125,7 @@ describe("관리 화면 탭", () => {
 
   it("사무직은 들어오지 못한다", async () => {
     stub({
-      "GET /api/me": () => ({ body: me({ user: { id: 2, login: "lee.staff@example.com", displayName: "이사무", role: "staff", status: "active" } }) }),
+      "GET /api/me": () => ({ body: me({ user: { id: 2, login: "lee.staff@example.com", displayName: "이사무", role: "staff", status: "active", pinSet: false, mainPcOnly: false } }) }),
       "GET /api/admin/notifications": () => ({ body: { notifications: [] } }),
     });
     renderApp("/admin");
@@ -227,6 +230,124 @@ describe("사용자 관리", () => {
     const ask = await screen.findByRole("alertdialog", { name: "office-desk-2 해제" });
     await u.click(within(ask).getByRole("button", { name: "기기 해제" }));
     await waitFor(() => expect(calls.some((c) => c.init?.method === "POST" && c.url.pathname === "/api/admin/devices/5/revoke")).toBe(true));
+  });
+});
+
+describe("메인 PC와 PIN", () => {
+  it("메인 PC 전용 직원을 이름과 임시 PIN으로 추가하고, 같은 이름이면 그 칸에 알린다", async () => {
+    const u = userEvent.setup();
+    let taken = true;
+    const calls = base({
+      "POST /api/admin/users": () =>
+        taken
+          ? ((taken = false), { status: 409, body: { error: "NAME_TAKEN", message: "같은 이름의 계정이 이미 있어요. 구별되게 적어 주세요." } })
+          : { status: 201, body: { user: user({ id: 9, login: null, mainPcOnly: true, displayName: "박전용", role: "staff" }) } },
+    });
+    renderApp("/admin");
+    await screen.findByRole("table", { name: "계정 목록" });
+    await u.click(screen.getByRole("button", { name: "메인 PC 전용 직원 추가" }));
+    const dialog = await screen.findByRole("dialog", { name: "메인 PC 전용 직원 추가" });
+    await u.click(within(dialog).getByRole("button", { name: "추가" }));
+    expect(within(dialog).getByText("이름을 적으세요.")).toBeInTheDocument();
+    expect(sent(calls, "POST", "/api/admin/users")).toEqual([]);
+
+    await u.type(within(dialog).getByLabelText("이름"), " 박전용 ");
+    await u.type(within(dialog).getByLabelText("임시 PIN"), "333333");
+    await u.click(within(dialog).getByRole("button", { name: "추가" }));
+    expect(await within(dialog).findByText("같은 이름의 계정이 이미 있어요. 구별되게 적어 주세요.")).toBeInTheDocument();
+    expect(within(dialog).getByLabelText("이름")).toHaveFocus();
+    await u.click(within(dialog).getByRole("button", { name: "추가" }));
+    await waitFor(() => expect(screen.queryByRole("dialog", { name: "메인 PC 전용 직원 추가" })).not.toBeInTheDocument());
+    expect(sent(calls, "POST", "/api/admin/users")).toEqual([
+      { name: "박전용", role: "staff", pin: "333333" },
+      { name: "박전용", role: "staff", pin: "333333" },
+    ]);
+  });
+
+  it("PIN 상태를 보이고, 임시 PIN을 주거나 잠금을 푼다", async () => {
+    const u = userEvent.setup();
+    const calls = base({
+      "GET /api/admin/users": () => ({
+        body: {
+          users: [
+            user({}),
+            user({ id: 2, login: "lee.staff@example.com", displayName: "이사무", role: "staff", pin: { set: true, mustChange: false, locked: true } }),
+            user({ id: 9, login: null, mainPcOnly: true, displayName: "박전용", role: "staff", activeDevices: 0, pin: { set: true, mustChange: true, locked: false } }),
+          ],
+        },
+      }),
+      "POST /api/admin/users/2/pin/unlock": () => ({ body: { ok: true } }),
+      "POST /api/admin/users/9/pin": () => ({ body: { ok: true } }),
+    });
+    renderApp("/admin");
+    const table = await screen.findByRole("table", { name: "계정 목록" });
+    const lee = (await within(table).findByText("이사무")).closest("tr")!;
+    expect(within(lee).getByText("잠김")).toBeInTheDocument();
+    const park = within(table).getByText("박전용").closest("tr")!;
+    expect(within(park).getByText("메인 PC 전용")).toBeInTheDocument();
+    expect(within(park).getByText("임시 PIN", { selector: "span" })).toBeInTheDocument();
+    expect(within(park).queryByRole("button", { name: /기기 보기/ })).not.toBeInTheDocument();
+
+    await u.click(within(lee).getByRole("button", { name: "잠금 풀기" }));
+    await waitFor(() => expect(sent(calls, "POST", "/api/admin/users/2/pin/unlock")).toHaveLength(1));
+
+    await u.click(within(park).getByRole("button", { name: "박전용에게 임시 PIN 주기" }));
+    const dialog = await screen.findByRole("dialog", { name: "박전용에게 임시 PIN 주기" });
+    await u.click(within(dialog).getByRole("button", { name: "무작위로" }));
+    const value = (within(dialog).getByLabelText("임시 PIN") as HTMLInputElement).value;
+    expect(value).toMatch(/^\d{6}$/);
+    await u.click(within(dialog).getByRole("button", { name: "임시 PIN 주기" }));
+    await waitFor(() => expect(sent(calls, "POST", "/api/admin/users/9/pin")).toEqual([{ pin: value }]));
+  });
+
+  it("기기 창에서 메인 PC의 사무실 계정을 공용 계정으로 정한다", async () => {
+    const u = userEvent.setup();
+    const calls = base({
+      "GET /api/admin/users/2/devices": () => ({
+        body: {
+          devices: [
+            { id: 5, name: "office-main", os: "windows", status: "active", firstSeen: "2026-11-01T00:00:00.000Z", lastSeen: "2026-12-16T01:00:00.000Z", revokedAt: null, blocked: false },
+          ],
+        },
+      }),
+      "POST /api/admin/users/2/shared": () => ({ body: { user: {} } }),
+    });
+    renderApp("/admin");
+    const table = await screen.findByRole("table", { name: "계정 목록" });
+    await u.click(await within(table).findByRole("button", { name: "이사무 기기 보기 (등록 1대)" }));
+    const dialog = await screen.findByRole("dialog", { name: "이사무의 기기" });
+    await u.click(within(within(dialog).getByRole("region", { name: "공용 계정" })).getByRole("button", { name: "공용 계정으로 정하기" }));
+    const ask = await screen.findByRole("alertdialog", { name: "이사무을(를) 공용 계정으로 정할까요?" });
+    await u.click(within(ask).getByRole("button", { name: "공용 계정으로 정하기" }));
+    await waitFor(() => expect(sent(calls, "POST", "/api/admin/users/2/shared")).toEqual([{ shared: true }]));
+  });
+
+  it("공용 계정은 표시하고, 역할은 바꿀 수 없고 PIN 칸은 비운다", async () => {
+    base({ "GET /api/admin/users": () => ({ body: { users: [user({ id: 2, displayName: "사무실 공용", login: "office@example.com", sharedAccount: true })] } }) });
+    renderApp("/admin");
+    const table = await screen.findByRole("table", { name: "계정 목록" });
+    expect(await within(table).findByText("공용 계정")).toBeInTheDocument();
+    expect(within(table).getByRole("combobox", { name: "사무실 공용 역할" })).toBeDisabled();
+    expect(within(table).queryByRole("button", { name: "사무실 공용에게 임시 PIN 주기" })).toBeNull();
+  });
+
+  it("내 계정과 관리직 계정에는 공용 계정 버튼이 없다", async () => {
+    const u = userEvent.setup();
+    base({
+      "GET /api/admin/users": () => ({ body: { users: [user({}), user({ id: 3, login: "choi.manager@example.com", displayName: "최관리" })] } }),
+      "GET /api/admin/users/1/devices": () => ({ body: { devices: [] } }),
+      "GET /api/admin/users/3/devices": () => ({ body: { devices: [] } }),
+    });
+    renderApp("/admin");
+    const table = await screen.findByRole("table", { name: "계정 목록" });
+    for (const name of ["김관리", "최관리"]) {
+      await u.click(await within(table).findByRole("button", { name: `${name} 기기 보기 (등록 1대)` }));
+      const dialog = await screen.findByRole("dialog", { name: `${name}의 기기` });
+      expect(within(dialog).queryByRole("button", { name: "공용 계정으로 정하기" })).toBeNull();
+      if (name === "최관리") expect(within(dialog).getByText(/관리직 계정은 공용 계정이 될 수 없어요/)).toBeInTheDocument();
+      await u.click(within(dialog).getAllByRole("button", { name: "닫기" }).at(-1)!);
+      await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    }
   });
 });
 

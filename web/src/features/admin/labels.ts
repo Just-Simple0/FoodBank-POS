@@ -32,6 +32,15 @@ const AUDIT_TYPE_LABEL: Record<string, string> = {
   device_revoked: "기기 해제",
   device_unblocked: "기기 다시 허용",
   manager_created_cli: "관리직 계정 만들기(메인 PC)",
+  user_created_main_pc: "메인 PC 전용 직원 추가",
+  account_shared: "공용 계정 설정",
+  pin_login: "메인 PC 들어감",
+  pin_failed: "PIN 틀림",
+  pin_locked: "PIN 잠김",
+  pin_lock: "메인 PC 잠금",
+  pin_changed: "PIN 바꿈",
+  pin_reset: "임시 PIN 줌",
+  pin_unlocked: "PIN 잠금 풀기",
   approval_requested: "승인 요청",
   approval_approved: "요청 승인",
   approval_rejected: "요청 거부",
@@ -278,6 +287,12 @@ export function auditDetail(l: AuditLog): string {
     }
     case "device_revoked":
       return d.by === "self" ? "본인이 해제" : "관리직이 해제";
+    case "user_created_main_pc":
+      return `역할: ${roleName(d.role)}`;
+    case "account_shared":
+      return d.shared ? "공용 계정으로 정함" : "공용 계정 해제";
+    case "pin_failed":
+      return `${formatCount(Number(d.failed) || 0)}번째${d.during === "change" ? " · PIN 바꾸다가" : ""}`;
     case "approval_requested":
     case "approval_approved":
     case "approval_rejected":
@@ -329,6 +344,7 @@ export const NOTIFICATION_LABEL: Record<string, string> = {
   old_backups: "오래된 백업",
   update_available: "새 버전",
   update_failed: "업데이트 실패",
+  pin_locked: "PIN 잠김",
 };
 export const notificationLabel = (kind: string) => ownLabel(NOTIFICATION_LABEL, kind) ?? kind;
 
@@ -347,6 +363,8 @@ export function notificationText(n: Notification, userName: (id: number) => stri
     }
     case "old_customers":
       return { text: `3년 넘게 오지 않은 비활성 고객 ${formatCount(Number(d.count) || 0)}명을 정리할 수 있어요.`, tab: "data" };
+    case "pin_locked":
+      return { text: `${who(d.user_id)}의 PIN이 5번 틀려 잠겼어요. 본인이 맞으면 잠금을 풀거나 임시 PIN을 주세요.`, tab: "users" };
     case "idle_device":
       return { text: `${who(d.userId)}의 기기 ${str(d.nodeName)}을(를) 90일 넘게 쓰지 않았어요. 필요 없으면 해제하세요.`, tab: "users" };
     case "device_self_revoked":

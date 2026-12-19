@@ -7,20 +7,23 @@ import { AUDIT_GROUP_LABEL, auditDetail, auditTypeLabel } from "./labels";
 import { selectClass } from "./ui";
 
 const person = (login: string | null, name: string | null) => (name ?? login ?? "메인 PC");
+/** 풍선 도움말에 보일 로그인. 메인 PC 전용 직원의 안쪽 이름(main-pc:번호)은 보이지 않는다. */
+const loginTitle = (login: string | null | undefined) => (!login ? undefined : login.startsWith("main-pc:") ? "메인 PC 전용 직원" : login);
 
 function Row({ l }: { l: AuditLog }) {
-  const detail = auditDetail(l);
+  // 메인 PC(공용 계정의 기기)에서 고른 직원으로 한 일이면 그렇다고 덧붙인다.
+  const detail = [auditDetail(l), l.data?.shared_device_id !== undefined && l.type !== "pin_login" ? "메인 PC에서" : ""].filter(Boolean).join(" · ");
   return (
     <tr className="border-b border-line last:border-0 hover:bg-rice">
       <td className="num h-11 px-4 py-1.5 whitespace-nowrap">{formatDateTime(l.at)}</td>
       <td className="px-4 py-1.5">
-        <span className="block max-w-48 truncate" title={l.actor ?? undefined}>
+        <span className="block max-w-48 truncate" title={loginTitle(l.actor)}>
           {person(l.actor, l.actorName)}
         </span>
       </td>
       <td className="px-4 py-1.5 whitespace-nowrap">{auditTypeLabel(l.type)}</td>
       <td className="px-4 py-1.5">
-        <span className="block max-w-48 truncate" title={l.target?.login ?? undefined}>
+        <span className="block max-w-48 truncate" title={loginTitle(l.target?.login)}>
           {l.target ? person(l.target.login, l.target.name) : "-"}
         </span>
       </td>

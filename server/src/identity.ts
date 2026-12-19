@@ -69,6 +69,10 @@ export function identityMiddleware(opts: IdentityOptions): RequestHandler {
       if (who.tags.length > 0) {
         throw new HttpError(403, "TAGGED_DEVICE", "태그가 붙은 기기에서는 쓸 수 없어요. 개인 계정으로 로그인한 기기에서 접속하세요.");
       }
+      if (who.login.includes(":")) {
+        // 메인 PC 전용 직원의 계정 이름('main-pc:<id>')과 겹치지 않게 한다. 실제 Tailscale 로그인에는 ':'가 없다.
+        throw new HttpError(403, "BAD_LOGIN", "이 Tailscale 계정 이름으로는 쓸 수 없어요.");
+      }
       if (opts.mode === "serve" && normalizeLogin(who.login) !== normalizeLogin(headerLogin)) {
         throw new HttpError(403, "IDENTITY_MISMATCH", "로그인 계정과 기기 주인이 달라요.");
       }

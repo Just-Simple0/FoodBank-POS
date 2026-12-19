@@ -45,7 +45,15 @@
 
 ### 메인 PC를 여러 사람이 쓸 때
 - 메인 PC의 Tailscale은 관리직이 아니라 사무실 공용 계정으로 로그인한다. 앱에서 그 계정을 사무직으로 승인한다. 관리직 계정으로 로그인해 두면 그 PC를 쓰는 모든 사람이 관리직이 된다.
-- 지금은 메인 PC에서 한 일이 모두 공용 계정 이름으로 남는다. 사람별로 남기는 직원 선택 + PIN은 다음 단계에서 붙인다(공용 기기로 지정한 기기만, 관리직을 고르면 관리 기능도 열리고 5분 손대지 않으면 잠김).
+- 관리직이 메인 PC에 로그인한 사무실 계정을 **공용 계정**(`users.shared_account`)으로 정한다. 공용 계정의 기기는 **모두** 계정 자신으로 쓰지 않는다. `/api/me`가 `pin_required`를 돌려주고, 화면은 직원 고르기만 보인다. 기기가 아니라 계정에 두는 것은, 같은 계정으로 새 기기가 들어와도(Tailscale 재설치, 해제 뒤 다시 허용, 다른 PC) PIN 없이 공용 계정으로 쓰이지 않게 하려는 것이다.
+- 공용 계정은 사용 중인 사무직 계정만 된다. 내 계정, 관리직, 메인 PC 전용 직원은 안 되고, 공용 계정을 관리직으로 바꿀 수도 없다(DB 제약도 둠). 공용 계정이 되면 그 계정이 받아 둔 PIN은 지운다.
+- 고를 수 있는 사람: 관리직에게 PIN을 받은 사용 중 계정(공용 계정은 빼고). 직원을 고르고 PIN 6자리를 넣으면 세션(`pin_sessions`)이 생기고, 그 뒤 요청은 **고른 직원**으로 처리한다. 고른 직원이 관리직이면 관리 기능도 열린다.
+- 세션은 쿠키 `__Host-pos_pin`(HttpOnly, Secure, SameSite=Strict, 브라우저를 닫으면 사라짐)에 무작위 값을 두고, DB에는 그 sha256만 둔다. 세션을 연 그 기기에서만 통한다. 끝난 세션도 지우지 않는다.
+- 손대지 않으면 잠김: 관리직 5분, 사무직 10분. 화면은 마지막 입력부터 세어 잠근다. 서버는 읽기(GET) 외의 요청과 `POST /api/pin/activity`(화면이 입력을 보면 30초에 한 번)로만 마지막 사용 시각을 늦추고, 그 알림이 늦게 간 만큼 30초를 더 기다려 끝낸다(화면보다 먼저 끊어 쓰던 내용을 잃지 않게). 자동 새로 고침으로는 늘어나지 않는다. 잠금 버튼, 다른 직원 고르기, 임시 PIN 다시 주기, 사용 중지, 공용 계정 해제도 세션을 끝낸다.
+- PIN: 숫자 6자리, scrypt(N=16384, r=8, p=1, 소금 16바이트) 해시만 둔다. 같은 숫자만, 이어지는 숫자(123456, 987654)는 받지 않는다. 관리직이 주는 PIN은 **임시 PIN**이라 처음 들어오면 자기 PIN으로 바꾸기 전에는 다른 API가 막힌다(`PIN_CHANGE_REQUIRED`). 내 정보에서도 바꿀 수 있다.
+- 5번 틀리면(고를 때와 PIN 바꿀 때를 함께 센다) 그 직원은 잠기고 관리직 알림(`pin_locked`)이 간다. 관리직이 잠금을 풀거나 임시 PIN을 다시 준다. 맞히면 틀린 횟수는 0.
+- **메인 PC 전용 직원**: Tailscale 계정이 없는 직원은 관리직이 이름·역할·임시 PIN으로 추가한다(`users.main_pc_only`). 감사 기록·승인 요청이 `tailscale_login`으로 사람을 잇기 때문에 안에서만 쓰는 이름 `main-pc:<id>`를 넣는다. 실제 Tailscale 로그인에는 `:`가 없고, 앱도 `:`가 든 로그인을 받지 않는다(403 `BAD_LOGIN`). 화면에는 이 이름을 보이지 않는다. 사용 중이거나 승인 대기인 계정과 같은 이름은 받지 않는다.
+- 감사 기록의 행위자는 고른 직원이고, `data`에 `shared_device_id`·`pin_session_id`를 덧붙여 메인 PC에서 한 일임을 남긴다. 들어감·틀림·잠김·잠금·PIN 바꿈·임시 PIN·잠금 풀기·공용 계정 설정도 남긴다. 메인 PC에서 PIN을 틀린 기록은 누가 넣었는지 모르므로 행위자를 비우고 고른 직원을 대상으로 남긴다.
 
 ### 브라우저를 통한 공격 막기
 신원이 쿠키가 아니라 기기에서 오므로, 직원 브라우저에서 열린 다른 사이트가 요청을 보내도 신원이 붙는다. 그래서:
@@ -79,7 +87,7 @@
 | 주소 | 누가 | 하는 일 |
 |---|---|---|
 | `GET /api/health` | 누구나 | 상태 확인(정보 없음) |
-| `GET /api/me` | 신원 확인된 모두 | 내 상태(`ok`/`pending_user`/`disabled`/`device_limit`/`device_conflict`/`device_blocked`), 역할, 지금 기기 |
+| `GET /api/me` | 신원 확인된 모두 | 내 상태(`ok`/`pending_user`/`disabled`/`device_limit`/`device_conflict`/`device_blocked`/`pin_required`), 역할, 지금 기기, 메인 PC에서 고른 직원이면 PIN 세션(`pin`) |
 | `GET /api/me/devices` | 승인+등록 | 내 기기 목록 |
 | `POST /api/me/devices/:id/revoke` | 승인+등록 | 내 다른 기기 해제(관리직 알림) |
 | `GET /api/admin/users?status=` | 관리직 | 계정 목록 |
@@ -88,6 +96,15 @@
 | `GET /api/admin/users/:id/devices` | 관리직 | 그 계정의 기기 |
 | `POST /api/admin/devices/:id/revoke` | 관리직 | 기기 해제(다시 허용할 때까지 막음) |
 | `POST /api/admin/devices/:id/unblock` | 관리직 | 막아 둔 기기 다시 허용 |
+| `POST /api/admin/users/:id/shared` `{shared}` | 관리직 | 공용 계정으로 정하기·되돌리기(사용 중인 사무직만, 내 계정은 안 됨) |
+| `POST /api/admin/users` `{name, role, pin}` | 관리직 | 메인 PC 전용 직원 추가(임시 PIN) |
+| `POST /api/admin/users/:id/pin` `{pin}` | 관리직 | 임시 PIN 주기(잠금도 풀림, 열린 세션 끝) |
+| `POST /api/admin/users/:id/pin/unlock` | 관리직 | 잠긴 PIN 풀기 |
+| `GET /api/pin/staff` | 공용 계정의 기기 | 고를 수 있는 직원(이름, 역할, 잠김) |
+| `POST /api/pin/login` `{userId, pin}` | 공용 계정의 기기 | 직원 고르기. 틀리면 401 `WRONG_PIN`(`details.remaining`), 잠기면 423 `PIN_LOCKED` |
+| `POST /api/pin/lock` | 공용 계정의 기기 | 잠금(세션 끝) |
+| `POST /api/pin/activity` | 공용 계정의 기기 | 화면을 쓰는 중임을 알림 |
+| `POST /api/me/pin` `{current, next}` | 승인+등록 | 내 PIN 바꾸기 |
 | `GET /api/admin/notifications?open=1` | 관리직 | 알림 |
 | `POST /api/admin/notifications/:id/resolve` | 관리직 | 알림 확인 처리 |
 

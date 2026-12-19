@@ -30,7 +30,10 @@ import { EXPORT_MAX } from "./stats.js";
 
 /** 감사 로그 종류 묶음(화면의 "종류" 고르기). 옮겨 온 예전 로그는 "전체"에서만 보인다. */
 export const AUDIT_GROUPS: Record<string, readonly string[]> = {
-  accounts: ["user_first_access", "user_approved", "user_updated", "device_registered", "device_revoked", "device_unblocked", "manager_created_cli"],
+  accounts: [
+    "user_first_access", "user_approved", "user_updated", "device_registered", "device_revoked", "device_unblocked", "manager_created_cli",
+    "user_created_main_pc", "account_shared", "pin_login", "pin_failed", "pin_locked", "pin_lock", "pin_changed", "pin_reset", "pin_unlocked",
+  ],
   approvals: ["approval_requested", "approval_approved", "approval_rejected", "approval_cancelled"],
   customers: ["customer_create", "customer_update", "customer_delete", "customer_import", "customer_export"],
   products: ["product_created", "product_updated", "product_deleted", "product_import", "category_policies_updated"],

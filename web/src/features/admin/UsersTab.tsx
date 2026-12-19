@@ -1,7 +1,7 @@
 import { useQueryClient } from "@tanstack/react-query";
 import type { ColumnDef } from "@tanstack/react-table";
 import { useMemo, useState } from "react";
-import { approveUser, refreshAdmin, updateUser, useCounters, useUsers, type AdminUser, type CounterSet } from "../../api/admin";
+import { approveUser, refreshAdmin, unlockPin, updateUser, useCounters, useUsers, type AdminUser, type CounterSet } from "../../api/admin";
 import { ROLE_LABEL, meKey, type Role } from "../../api/me";
 import { useActiveMe } from "../../app/Gate";
 import { Button } from "../../components/Button";
@@ -13,10 +13,19 @@ import { formatCount, formatDateTime } from "../../lib/format";
 import { inputClass } from "../provision/Field";
 import { AuditLogSection } from "./AuditLogSection";
 import { DevicesDialog } from "./DevicesDialog";
+import { AddMainPcUserDialog, TempPinDialog } from "./PinDialogs";
 import { USER_STATUS_LABEL } from "./labels";
 import { LoadError, runEach, selectClass, smallSelectClass, type Ask } from "./ui";
 
-const nameOf = (u: AdminUser) => u.displayName?.trim() || u.login;
+const nameOf = (u: AdminUser) => u.displayName?.trim() || u.login || "이름 없음";
+
+/** 메인 PC에서 고를 때 쓰는 PIN의 상태. */
+function PinTag({ u }: { u: AdminUser }) {
+  if (u.pin.locked) return <Tag tone="danger">잠김</Tag>;
+  if (u.pin.mustChange) return <Tag tone="grain">임시 PIN</Tag>;
+  if (u.pin.set) return <Tag>있음</Tag>;
+  return <span className="text-ink-faint">없음</span>;
+}
 
 function StatusTag({ u }: { u: AdminUser }) {
   if (u.status === "pending") return <Tag tone="grain">{USER_STATUS_LABEL.pending}</Tag>;
@@ -73,6 +82,9 @@ export function UsersTab() {
   const [askOpen, setAskOpen] = useState(false);
   const [devicesOf, setDevicesOf] = useState<AdminUser | null>(null);
   const [devicesOpen, setDevicesOpen] = useState(false);
+  const [pinOf, setPinOf] = useState<AdminUser | null>(null);
+  const [pinOpen, setPinOpen] = useState(false);
+  const [addOpen, setAddOpen] = useState(false);
 
   const all = users.data;
   const shown = useMemo(() => {
@@ -81,7 +93,7 @@ export function UsersTab() {
       (u) =>
         (!role || u.role === role) &&
         (!status || u.status === status) &&
-        (!term || u.login.toLowerCase().includes(term) || (u.displayName ?? "").toLowerCase().includes(term)),
+        (!term || (u.login ?? "").toLowerCase().includes(term) || (u.displayName ?? "").toLowerCase().includes(term)),
     );
   }, [all, q, role, status]);
   // 고를 수 있는 것: 승인을 마친 계정 중 지금 보이는 것. 찾기 조건을 바꾸면 고른 것을 푼다.
@@ -198,6 +210,13 @@ export function UsersTab() {
       });
   }
 
+  function unlock(u: AdminUser) {
+    act(`${u.id}:unlock`, [u], async () => {
+      await unlockPin(u.id);
+      toastSuccess(`${nameOf(u)}의 PIN 잠금을 풀었어요.`);
+    }).catch((err) => toastError(err));
+  }
+
   const toggle = (id: number, on: boolean) =>
     setSelected((s) => {
       const n = new Set(s);
@@ -241,11 +260,20 @@ export function UsersTab() {
           <p className="truncate font-semibold">
             {nameOf(row.original)}
             {row.original.id === me.user.id && <span className="ml-1.5 text-[13px] font-medium text-ink-soft">(나)</span>}
+            {row.original.sharedAccount && (
+              <span className="ml-1.5 align-middle">
+                <Tag tone="grain">공용 계정</Tag>
+              </span>
+            )}
           </p>
-          {row.original.displayName && (
-            <p translate="no" className="truncate text-[13px] text-ink-soft">
-              {row.original.login}
-            </p>
+          {row.original.mainPcOnly ? (
+            <p className="truncate text-[13px] text-ink-soft">메인 PC 전용</p>
+          ) : (
+            row.original.displayName && (
+              <p translate="no" className="truncate text-[13px] text-ink-soft">
+                {row.original.login}
+              </p>
+            )
           )}
         </div>
       ),
@@ -263,7 +291,8 @@ export function UsersTab() {
               aria-label={`${nameOf(u)} 역할`}
               className={smallSelectClass}
               value={draft}
-              disabled={busy !== null}
+              // 공용 계정은 사무직으로만 둔다(관리 기능은 메인 PC에서 고른 관리직에게 열림).
+              disabled={busy !== null || u.sharedAccount}
               onChange={(e) => setRoleDraft((d) => ({ ...d, [u.id]: e.target.value as Role }))}
             >
               <option value="staff">{ROLE_LABEL.staff}</option>
@@ -290,7 +319,10 @@ export function UsersTab() {
       header: "기기",
       accessorFn: (u) => u.activeDevices,
       meta: { align: "right" },
-      cell: ({ row }) => (
+      cell: ({ row }) =>
+        row.original.mainPcOnly ? (
+          <span className="text-ink-faint">-</span>
+        ) : (
         <Button
           size="sm"
           variant="ghost"
@@ -302,7 +334,41 @@ export function UsersTab() {
         >
           <span className="num">{row.original.activeDevices}대</span>
         </Button>
-      ),
+        ),
+    },
+    {
+      id: "pin",
+      header: "PIN",
+      accessorFn: (u) => (u.pin.locked ? 3 : u.pin.mustChange ? 2 : u.pin.set ? 1 : 0),
+      cell: ({ row }) => {
+        const u = row.original;
+        // 공용 계정은 직원으로 고르지 않으므로 PIN이 없다.
+        if (u.sharedAccount) return <span className="text-ink-faint">-</span>;
+        return (
+          <div className="flex items-center gap-1.5">
+            <PinTag u={u} />
+            {u.status === "active" && (
+              <Button
+                size="sm"
+                variant="ghost"
+                disabled={busy !== null}
+                aria-label={`${nameOf(u)}에게 임시 PIN 주기`}
+                onClick={() => {
+                  setPinOf(u);
+                  setPinOpen(true);
+                }}
+              >
+                임시 PIN
+              </Button>
+            )}
+            {u.pin.locked && (
+              <Button size="sm" variant="ghost" pending={busy === `${u.id}:unlock`} disabled={busy !== null && busy !== `${u.id}:unlock`} onClick={() => unlock(u)}>
+                잠금 풀기
+              </Button>
+            )}
+          </div>
+        );
+      },
     },
     {
       id: "lastSeen",
@@ -364,6 +430,7 @@ export function UsersTab() {
           <option value="active">{USER_STATUS_LABEL.active}</option>
           <option value="disabled">{USER_STATUS_LABEL.disabled}</option>
         </select>
+        <Button onClick={() => setAddOpen(true)}>메인 PC 전용 직원 추가</Button>
       </div>
 
       {picked.length > 0 && (
@@ -430,6 +497,8 @@ export function UsersTab() {
         />
       )}
       {devicesOf && <DevicesDialog user={devicesOf} open={devicesOpen} onOpenChange={setDevicesOpen} />}
+      {pinOf && <TempPinDialog user={pinOf} name={nameOf(pinOf)} open={pinOpen} onOpenChange={setPinOpen} onDone={() => refreshAdmin(qc)} />}
+      <AddMainPcUserDialog open={addOpen} onOpenChange={setAddOpen} onDone={() => refreshAdmin(qc)} />
     </>
   );
 }
