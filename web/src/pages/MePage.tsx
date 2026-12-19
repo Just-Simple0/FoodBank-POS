@@ -9,6 +9,7 @@ import { DataTable } from "../components/DataTable";
 import { PageHeader, Section } from "../components/PageHeader";
 import { Tag } from "../components/Tag";
 import { toastSuccess } from "../components/toast";
+import { MyApprovals } from "../features/me/MyApprovals";
 import { formatDateTime } from "../lib/format";
 
 const col = createColumnHelper<Device>();
@@ -124,6 +125,13 @@ export function MePage() {
             empty="등록된 기기가 없어요."
           />
         )}
+      </Section>
+
+      <Section
+        title="내가 보낸 승인 요청"
+        description="최근 100건까지 보여요. 관리직이 승인하거나 거부하면 결과가 여기에 나와요. 아직 처리되지 않은 요청은 취소할 수 있어요."
+      >
+        <MyApprovals />
       </Section>
 
       <ConfirmDialog

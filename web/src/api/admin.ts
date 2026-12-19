@@ -225,6 +225,8 @@ export interface Approval {
   result: Record<string, unknown> | null;
   /** 고객 고치기·지우기 요청의 지금 고객. 이미 지워졌으면 null. */
   target?: { name: string; birth: string | null } | null;
+  /** 내 요청 목록에서, 대상 고객이 지금 내가 볼 수 없는 고객(사무직에게 비지원)이면 true. 이때 target은 null. */
+  targetHidden?: boolean;
 }
 
 export function useApprovals(status: ApprovalStatus) {
@@ -237,7 +239,9 @@ export function useApprovals(status: ApprovalStatus) {
 
 export const approveRequest = (id: number, allowDuplicate = false) =>
   api.post<{ approval: Approval }>(`/api/admin/approvals/${id}/approve`, { allowDuplicate });
-export const rejectRequest = (id: number) => api.post<{ approval: Approval }>(`/api/admin/approvals/${id}/reject`);
+/** 거부 사유는 고르지 않아도 된다(200자까지). 요청을 보낸 사람이 내 정보에서 본다. */
+export const rejectRequest = (id: number, note = "") => api.post<{ approval: Approval }>(`/api/admin/approvals/${id}/reject`, { note });
+export const REJECT_NOTE_MAX = 200;
 
 /** 이름·생년월일이 같은 고객이 있어 다시 물어야 하는 승인. */
 export const isDuplicate = (err: unknown) => err instanceof ApiError && err.code === "DUPLICATE";
