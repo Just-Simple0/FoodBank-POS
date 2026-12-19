@@ -30,9 +30,9 @@ export function adminUpdateRouter(pool: Pool, deps: AccessDeps, checker: UpdateC
   r.post("/update", async (req, res) => {
     const c = checker.control;
     if (c.mode !== "screen") {
-      throw new HttpError(409, "UPDATE_TERMINAL", "이 서버 PC는 Scoop으로 설치해서, 서버 PC의 관리자 PowerShell에서 pos update로 업데이트해요.");
+      throw new HttpError(409, "UPDATE_TERMINAL", "이 메인 PC는 Scoop으로 설치해서, 메인 PC의 관리자 PowerShell에서 pos update로 업데이트해요.");
     }
-    const busy = () => new HttpError(409, "UPDATE_RUNNING", "업데이트가 이미 진행 중이에요(관리직 화면이나 서버 PC의 pos update).");
+    const busy = () => new HttpError(409, "UPDATE_RUNNING", "업데이트가 이미 진행 중이에요(관리직 화면이나 메인 PC의 pos update).");
     if (inProgress(c.readStatus(), now()) || c.busy()) throw busy();
     // 눌렀을 때의 최신 버전으로 판단한다(하루 전 확인 결과에 기대지 않게).
     await checker.check();
@@ -45,7 +45,7 @@ export function adminUpdateRouter(pool: Pool, deps: AccessDeps, checker: UpdateC
     } catch (e) {
       // 확인하는 사이 다른 쪽이 먼저 잠금을 잡았다: 아무것도 쓰지 않았다.
       if (e instanceof UpdateBusyError) throw busy();
-      throw new HttpError(500, "UPDATE_LAUNCH_FAILED", `업데이트 작업을 띄우지 못했어요. 서버 PC의 관리자 PowerShell에서 pos update를 실행하세요. (${e instanceof Error ? e.message : String(e)})`);
+      throw new HttpError(500, "UPDATE_LAUNCH_FAILED", `업데이트 작업을 띄우지 못했어요. 메인 PC의 관리자 PowerShell에서 pos update를 실행하세요. (${e instanceof Error ? e.message : String(e)})`);
     }
     await audit(pool, "update_started", me.user.tailscale_login, { from: c.current, to: v.latest, device_id: me.device.id });
     res.status(202).json(view());

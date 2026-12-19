@@ -21,7 +21,7 @@ import {
 } from "./system.js";
 
 /**
- * `pos setup`(설계 6장): 서버 PC에 처음 한 번.
+ * `pos setup`(설계 6장): 메인 PC에 처음 한 번.
  *
  * 0. 설치 폴더(Scoop 전체 설치 또는 .exe 설치 폴더)를 관리자만 고칠 수 있게 막는다(서비스가 SYSTEM으로 그 프로그램을 돌린다).
  * 1. %ProgramData%\FoodBankPOS를 만들고 관리자·SYSTEM·설치한 사람만 쓰게 막는다(설치한 사람은 끝나면 뺀다).
@@ -117,7 +117,7 @@ const isWinAbsolute = (p: string) => path.win32.isAbsolute(p) && /^[A-Za-z]:[\\/
 export async function runSetup(o: SetupOptions, d: SetupDeps): Promise<number> {
   const { run, log, err } = d;
   if (d.platform !== "win32") {
-    err("pos setup은 Windows 서버 PC에서 써요. 개발 PC에서는 .env.example을 복사해 .env를 직접 쓰세요.");
+    err("pos setup은 Windows 메인 PC에서 써요. 개발 PC에서는 .env.example을 복사해 .env를 직접 쓰세요.");
     return 2;
   }
   if (!(await isElevated(run))) {
@@ -197,9 +197,12 @@ export async function runSetup(o: SetupOptions, d: SetupDeps): Promise<number> {
       { comment: `FoodBank POS 설정(pos setup, ${d.now().toISOString().slice(0, 10)}). 이 폴더는 관리자 권한과 SYSTEM만 읽을 수 있어요.` },
       { comment: "암호가 들어 있으니 복사해 두거나 다른 곳에 올리지 마세요." },
       { key: "DATABASE_URL", value: appUrl },
-      { key: "IDENTITY_MODE", value: "serve" },
+      { comment: "direct: 메인 PC의 tailnet 주소에 HTTPS(HTTPS_PORT)를 열고, 접속한 기기를 Tailscale로 확인해요." },
+      { comment: "127.0.0.1:PORT는 상태 확인용이에요(그 밖의 요청은 받지 않아요)." },
+      { key: "IDENTITY_MODE", value: "direct" },
       { key: "HOST", value: "127.0.0.1" },
       { key: "PORT", value: String(appPort) },
+      { key: "HTTPS_PORT", value: "443" },
       { key: "PG_DUMP_BIN", value: path.join(bin, exe(d.platform, "pg_dump")) },
       { comment: "" },
       { comment: "매일 밤 자동 백업(한국 시간). 암호를 잃으면 백업을 풀 수 없어요." },
@@ -209,7 +212,7 @@ export async function runSetup(o: SetupOptions, d: SetupDeps): Promise<number> {
       ...(o.testInstall
         ? [
             { comment: "" },
-            { comment: "시험 설치(pos setup --test-install). 시험용 합성 데이터를 넣을 수 있어요. 실제 서버 PC에는 쓰지 마세요." },
+            { comment: "시험 설치(pos setup --test-install). 시험용 합성 데이터를 넣을 수 있어요. 실제 메인 PC에는 쓰지 마세요." },
             { key: TEST_INSTALL_KEY, value: "1" },
           ]
         : []),
@@ -325,13 +328,13 @@ export async function runSetup(o: SetupOptions, d: SetupDeps): Promise<number> {
   log("설치 준비가 끝났어요.");
   log(`  설정 파일: ${L.envFile}`);
   log(`  데이터 폴더: ${L.pgdata}`);
-  log(`  백업 폴더: ${backupDir}${backupDir === L.backups ? " (서버 PC 안이에요. 외장 디스크로 옮기는 것을 권해요)" : ""}`);
+  log(`  백업 폴더: ${backupDir}${backupDir === L.backups ? " (메인 PC 안이에요. 외장 디스크로 옮기는 것을 권해요)" : ""}`);
   log(`  첫 관리직: ${login}`);
   if (o.testInstall) log("  시험 설치예요. 시험용 합성 데이터를 넣을 수 있어요(docs/try-on-windows.md).");
   log("");
   log("──────────────────────────────────────────────");
   log(`자동 백업 암호: ${backupPassword}`);
-  log("종이에 적어 서버 PC와 떨어진 곳에 보관하세요. 서버 PC가 망가지면 이 암호 없이는 백업을 풀 수 없어요.");
+  log("종이에 적어 메인 PC와 떨어진 곳에 보관하세요. 메인 PC가 망가지면 이 암호 없이는 백업을 풀 수 없어요.");
   log("──────────────────────────────────────────────");
   log("");
   if (!relocked) {
@@ -341,8 +344,9 @@ export async function runSetup(o: SetupOptions, d: SetupDeps): Promise<number> {
     return EXIT_SERVICE_PENDING;
   }
   log("다음 순서:");
-  log("  1. pos service install        (이 관리자 PowerShell에서)");
-  log(`  2. tailscale serve --bg ${appPort}`);
+  log("  1. Tailscale 관리 콘솔 → DNS에서 MagicDNS와 HTTPS 인증서를 켜세요(한 번만).");
+  log("  2. pos service install        (이 관리자 PowerShell에서)");
+  log("  3. 이 PC의 Tailscale이 관리직 계정이 아니라 사무실 공용 계정으로 로그인돼 있는지 확인하세요.");
   return 0;
 }
 

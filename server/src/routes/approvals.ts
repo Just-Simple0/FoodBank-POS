@@ -18,11 +18,29 @@ const rejectBody = z.object({ note: text().pipe(z.string().trim().max(200)).defa
 
 const COLS = "id, type, target_id, payload, changes, status, requested_by, requested_at, decided_by, decided_at, decision_note, applied_result";
 
+/**
+ * 목록 화면용: 요청자·처리자 이름과, 고객 고치기·지우기 요청이면 대상 고객의 지금 이름도 함께 읽는다.
+ * allSupport가 false면(사무직의 '내가 보낸 승인 요청') 지금 지원 중인 고객의 이름·생년월일만 싣는다.
+ * 사무직은 비지원 고객을 볼 수 없으므로(설계 3장), 요청한 뒤 비지원으로 바뀐 고객은 target_hidden으로만 알린다.
+ */
+function listSelect(allStatuses: boolean): string {
+  const visible = allStatuses ? "true" : "tc.status = '지원'";
+  return `SELECT ${COLS.split(", ").map((c) => `a.${c}`).join(", ")}, ru.display_name AS requested_by_name, du.display_name AS decided_by_name,
+              CASE WHEN ${visible} THEN tc.name END AS target_name,
+              CASE WHEN ${visible} THEN to_char(tc.birth, 'YYYY-MM-DD') END AS target_birth,
+              (tc.id IS NOT NULL AND NOT (${visible})) AS target_hidden
+         FROM approvals a
+         LEFT JOIN users ru ON ru.tailscale_login = a.requested_by
+         LEFT JOIN users du ON du.tailscale_login = a.decided_by
+         LEFT JOIN customers tc ON a.type IN ('customer_update', 'customer_delete') AND tc.id::text = a.target_id`;
+}
+
 type ListRow = ApprovalRow & {
   requested_by_name?: string | null;
   decided_by_name?: string | null;
   target_name?: string | null;
   target_birth?: string | null;
+  target_hidden?: boolean;
 };
 
 function view(a: ListRow) {
@@ -41,7 +59,9 @@ function view(a: ListRow) {
     requestedBy: a.requested_by,
     ...(a.requested_by_name !== undefined ? { requestedByName: a.requested_by_name || null, decidedByName: a.decided_by_name || null } : {}),
     // 고객 고치기·지우기 요청의 지금 고객(관리 화면의 '대상'). 이미 지워졌으면 null.
+    // 사무직이 지금 볼 수 없는 고객(비지원)이면 이름 없이 targetHidden만.
     ...(a.target_name !== undefined ? { target: a.target_name === null ? null : { name: a.target_name, birth: a.target_birth ?? null } } : {}),
+    ...(a.target_hidden ? { targetHidden: true } : {}),
     requestedAt: a.requested_at,
     decidedBy: a.decided_by,
     decidedAt: a.decided_at,
@@ -77,16 +97,7 @@ export function adminApprovalsRouter(pool: Pool, deps: AccessDeps, now: () => Da
   r.get("/", async (req, res) => {
     const { status } = listQuery.parse(req.query);
     // 관리 화면에 요청자·처리자 이름과, 고객 요청이면 대상 고객의 이름도 보인다.
-    const { rows } = await pool.query<ListRow>(
-      `SELECT ${COLS.split(", ").map((c) => `a.${c}`).join(", ")}, ru.display_name AS requested_by_name, du.display_name AS decided_by_name,
-              tc.name AS target_name, to_char(tc.birth, 'YYYY-MM-DD') AS target_birth
-         FROM approvals a
-         LEFT JOIN users ru ON ru.tailscale_login = a.requested_by
-         LEFT JOIN users du ON du.tailscale_login = a.decided_by
-         LEFT JOIN customers tc ON a.type IN ('customer_update', 'customer_delete') AND tc.id::text = a.target_id
-        WHERE a.status = $1 ORDER BY a.requested_at DESC, a.id DESC LIMIT 200`,
-      [status],
-    );
+    const { rows } = await pool.query<ListRow>(`${listSelect(true)} WHERE a.status = $1 ORDER BY a.requested_at DESC, a.id DESC LIMIT 200`, [status]);
     res.json({ approvals: rows.map(view) });
   });
 
@@ -147,9 +158,12 @@ export function myApprovalsRouter(pool: Pool, deps: AccessDeps): Router {
   r.use(requireAccess(deps));
 
   r.get("/", async (req, res) => {
-    const { rows } = await pool.query<ApprovalRow>(
-      `SELECT ${COLS} FROM approvals WHERE requested_by = $1 ORDER BY requested_at DESC, id DESC LIMIT 100`,
-      [req.access!.user.tailscale_login],
+    // 내 정보 화면의 '내가 보낸 승인 요청': 관리 화면과 같은 모양(처리자 이름·대상 고객·거부 사유)으로.
+    // 요청 이력·처리 결과는 늘 남기되, 대상 고객의 지금 이름은 지금 볼 수 있는 고객만(사무직은 지원 중인 고객).
+    const me = req.access!.user;
+    const { rows } = await pool.query<ListRow>(
+      `${listSelect(me.role === "manager")} WHERE a.requested_by = $1 ORDER BY a.requested_at DESC, a.id DESC LIMIT 100`,
+      [me.tailscale_login],
     );
     res.json({ approvals: rows.map(view) });
   });

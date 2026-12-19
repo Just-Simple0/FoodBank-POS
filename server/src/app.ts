@@ -99,7 +99,7 @@ export function createApp(opts: AppOptions) {
   const bigBody = (path: string) => path.startsWith("/api/customers/import") || path.startsWith("/api/products/import");
   app.use((req, res, next) => (bigBody(req.path) ? next() : json(req, res, next)));
 
-  // 서버 PC에서 상태 확인용. 신원 확인 없이 열리지만 아무 정보도 돌려주지 않는다.
+  // 메인 PC에서 상태 확인용. 신원 확인 없이 열리지만 아무 정보도 돌려주지 않는다.
   app.get("/api/health", (_req, res) => {
     res.json({ ok: true });
   });
@@ -174,7 +174,7 @@ export function createApp(opts: AppOptions) {
     }
     if (err instanceof WhoIsUnavailableError) {
       (opts.logError ?? ((e) => console.error(e)))(err);
-      res.status(503).json({ error: "TAILSCALE_UNAVAILABLE", message: "서버 PC의 Tailscale에 연결하지 못했어요." });
+      res.status(503).json({ error: "TAILSCALE_UNAVAILABLE", message: "메인 PC의 Tailscale에 연결하지 못했어요." });
       return;
     }
     if (err?.type === "entity.parse.failed") {

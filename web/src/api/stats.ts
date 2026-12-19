@@ -187,7 +187,10 @@ function applied<T extends object>(r: Maybe202<T>): Applied<T> {
   return { kind: "done", value: r };
 }
 
-export async function editProvision(id: number, body: { version: number; customerId?: number; handledBy?: string }) {
+export async function editProvision(
+  id: number,
+  body: { version: number; customerId?: number; handledBy?: string; confirm?: { lifeloveRepeat: boolean } },
+) {
   return applied(await api.patch<Maybe202<{ provision: { id: number; version: number } }>>(`/api/provisions/${id}`, body));
 }
 export async function deleteProvision(id: number, version: number) {

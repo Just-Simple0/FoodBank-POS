@@ -1,4 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import type { Approval } from "./admin";
 import { api } from "./client";
 
 export type AccessState = "ok" | "pending_user" | "disabled" | "device_limit" | "device_conflict" | "device_blocked";
@@ -67,3 +68,24 @@ export function displayNameOf(me: Me): string {
 }
 
 export const ROLE_LABEL: Record<Role, string> = { staff: "사무직", manager: "관리직" };
+
+// ── 내가 보낸 승인 요청 ──
+
+export const myApprovalsKey = ["me", "approvals"] as const;
+
+/** 내가 보낸 승인 요청(최근 100건). 처리 결과·처리한 사람·거부 사유가 함께 온다. */
+export function useMyApprovals() {
+  return useQuery({
+    queryKey: myApprovalsKey,
+    queryFn: () => api.get<{ approvals: Approval[] }>("/api/me/approvals").then((r) => r.approvals),
+  });
+}
+
+export function useCancelMyApproval() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (id: number) => api.post<{ approval: Approval }>(`/api/me/approvals/${id}/cancel`),
+    // 실패해도 목록을 새로 받는다(그사이 관리직이 처리했을 수 있음).
+    onSettled: () => qc.invalidateQueries({ queryKey: myApprovalsKey }),
+  });
+}

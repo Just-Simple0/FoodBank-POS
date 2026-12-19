@@ -525,6 +525,142 @@ describe("제공 고치기", () => {
   });
 });
 
+describe("제공 고객을 바꿀 때 새 고객의 한도(기능 추가 13)", () => {
+  const approvalCount = async () => (await pool.query("SELECT count(*)::int AS n FROM approvals")).rows[0].n as number;
+
+  it("새 고객이 이 제공의 달에 이미 받아 갔으면 막는다(관리직도, 사무직 요청도). 다른 달은 괜찮다", async () => {
+    const a = await customer("가나다");
+    const b = await customer("라마바");
+    const c2 = await customer("사아자");
+    const id = await prov(a, "2026-10-05T01:00:00Z");
+    await prov(b, "2026-10-20T01:00:00Z");
+    // 지금 달(시계)이 아니라 제공의 달(10월)로 본다
+    const m = await as(manager).patch(`/api/provisions/${id}`, { version: 0, customerId: b });
+    assert.equal(m.status, 409);
+    assert.equal(m.body.error, "MONTHLY_LIMIT");
+    assert.equal(m.body.details.visitDate, "2026-10-20");
+    assert.match(m.body.message, /10월 20일/);
+    const s1 = await as(staff).patch(`/api/provisions/${id}`, { version: 0, customerId: b });
+    assert.equal(s1.body.error, "MONTHLY_LIMIT");
+    assert.equal(await approvalCount(), 0, "막힌 요청은 남기지 않는다");
+    assert.equal(await version(id), 0);
+    assert.deepEqual(await visitDays(a), ["2026-10-05"]);
+
+    // 제공 없이 방문만 남은 날(예전 앱에서 옮긴 방문 등)도 센다
+    await pool.query("INSERT INTO visits(customer_id, visit_date, period_key, source) VALUES ($1, '2026-10-01', '26-27', 'legacy')", [c2]);
+    assert.equal((await as(manager).patch(`/api/provisions/${id}`, { version: 0, customerId: c2 })).body.error, "MONTHLY_LIMIT");
+
+    // 다른 달에만 받은 고객으로는 옮길 수 있다
+    const d = await customer("차카타");
+    await prov(d, "2026-09-30T01:00:00Z");
+    await prov(d, "2026-11-01T01:00:00Z");
+    assert.equal((await as(manager).patch(`/api/provisions/${id}`, { version: 0, customerId: d })).status, 200);
+    assert.deepEqual(await visitDays(d), ["2026-09-30", "2026-10-05", "2026-11-01"]);
+  });
+
+  it("달은 KST로 본다(UTC 9월 30일 밤은 10월 1일 제공)", async () => {
+    const a = await customer("가나다");
+    const id = await prov(a, "2026-09-30T15:30:00Z");
+    const oct = await customer("라마바");
+    await prov(oct, "2026-10-20T01:00:00Z");
+    assert.equal((await as(manager).patch(`/api/provisions/${id}`, { version: 0, customerId: oct })).body.error, "MONTHLY_LIMIT");
+    const sep = await customer("사아자");
+    await prov(sep, "2026-09-15T01:00:00Z");
+    assert.equal((await as(manager).patch(`/api/provisions/${id}`, { version: 0, customerId: sep })).status, 200);
+    assert.deepEqual(await visitDays(sep), ["2026-09-15", "2026-10-01"]);
+  });
+
+  it("고객이 지워진 제공을 옮길 때도 새 고객의 한도를 본다", async () => {
+    const gone = await customer("지운이");
+    const id = await prov(gone, "2026-12-10T01:00:00Z", [["쌀", 1, 1]], { lifelove: true });
+    await deleteCustomer(pool, gone);
+    const b = await customer("라마바");
+    await prov(b, "2026-12-02T01:00:00Z");
+    const v = (await pool.query<{ version: number }>("SELECT version FROM provisions WHERE id = $1", [id])).rows[0]!.version;
+    assert.equal((await as(manager).patch(`/api/provisions/${id}`, { version: v, customerId: b })).body.error, "MONTHLY_LIMIT");
+    const c2 = await customer("사아자");
+    await prov(c2, "2026-11-05T01:00:00Z", [["쌀", 1, 1]], { lifelove: true });
+    assert.equal((await as(manager).patch(`/api/provisions/${id}`, { version: v, customerId: c2 })).body.error, "CONFIRM_REQUIRED");
+    assert.equal((await as(manager).patch(`/api/provisions/${id}`, { version: v, customerId: c2, confirm: { lifeloveRepeat: true } })).status, 200);
+  });
+
+  it("생명사랑 제공을 이 분기에 이미 생명사랑을 받은 고객으로 옮기면 확인을 받는다", async () => {
+    const a = await customer("가나다");
+    const b = await customer("라마바");
+    const id = await prov(a, "2026-12-10T01:00:00Z", [["쌀", 1, 1]], { lifelove: true });
+    await prov(b, "2026-10-05T01:00:00Z", [["쌀", 1, 1]], { lifelove: true });
+    const r = await as(manager).patch(`/api/provisions/${id}`, { version: 0, customerId: b });
+    assert.equal(r.status, 409);
+    assert.equal(r.body.error, "CONFIRM_REQUIRED");
+    assert.deepEqual(r.body.details.lifeloveRepeat, { quarter: "2026-Q4" });
+    assert.deepEqual(r.body.details.violations, []);
+    assert.equal(await version(id), 0);
+    const ok = await as(manager).patch(`/api/provisions/${id}`, { version: 0, customerId: b, confirm: { lifeloveRepeat: true } });
+    assert.equal(ok.status, 200);
+    const log = (await pool.query("SELECT data FROM audit_logs WHERE type = 'provision_update'")).rows[0].data;
+    assert.deepEqual(log, { provisionId: id, version: 1, fromCustomerId: a, toCustomerId: b, lifeloveRepeat: true });
+  });
+
+  it("생명사랑이 아닌 제공, 다른 분기의 생명사랑은 묻지 않는다", async () => {
+    const a = await customer("가나다");
+    const b = await customer("라마바");
+    const plain = await prov(a, "2026-12-10T01:00:00Z");
+    await prov(b, "2026-10-05T01:00:00Z", [["쌀", 1, 1]], { lifelove: true });
+    assert.equal((await as(manager).patch(`/api/provisions/${plain}`, { version: 0, customerId: b })).status, 200);
+    const c2 = await customer("사아자");
+    const life = await prov(c2, "2026-12-11T01:00:00Z", [["쌀", 1, 1]], { lifelove: true });
+    const d = await customer("차카타");
+    await prov(d, "2026-09-05T01:00:00Z", [["쌀", 1, 1]], { lifelove: true }); // 3분기
+    assert.equal((await as(manager).patch(`/api/provisions/${life}`, { version: 0, customerId: d })).status, 200);
+  });
+
+  it("사무직은 요청할 때 확인하고, 확인한 것은 요청에 남아 승인 때 다시 묻지 않는다", async () => {
+    const a = await customer("가나다");
+    const b = await customer("라마바");
+    const id = await prov(a, "2026-12-10T01:00:00Z", [["쌀", 1, 1]], { lifelove: true });
+    await prov(b, "2026-10-05T01:00:00Z", [["쌀", 1, 1]], { lifelove: true });
+    const ask = await as(staff).patch(`/api/provisions/${id}`, { version: 0, customerId: b });
+    assert.equal(ask.body.error, "CONFIRM_REQUIRED");
+    assert.equal(await approvalCount(), 0);
+    const r = await as(staff).patch(`/api/provisions/${id}`, { version: 0, customerId: b, confirm: { lifeloveRepeat: true } });
+    assert.equal(r.status, 202);
+    const mine = (await as(staff).get("/api/me/approvals")).body.approvals[0];
+    assert.deepEqual(mine.payload.confirm, { lifeloveRepeat: true });
+    assert.equal((await as(manager).post(`/api/admin/approvals/${r.body.approval.id}/approve`)).status, 200);
+    assert.equal((await pool.query("SELECT customer_id FROM provisions WHERE id = $1", [id])).rows[0].customer_id, b);
+    // 확인할 것이 없으면 요청에 남기지 않는다
+    const c2 = await customer("사아자");
+    const plain = await prov(c2, "2026-12-11T01:00:00Z");
+    const d = await customer("차카타");
+    const r2 = await as(staff).patch(`/api/provisions/${plain}`, { version: 0, customerId: d, confirm: { lifeloveRepeat: true } });
+    assert.equal(r2.status, 202);
+    const p2 = (await pool.query("SELECT payload FROM approvals WHERE id = $1", [r2.body.approval.id])).rows[0].payload;
+    assert.equal(p2.confirm, undefined);
+  });
+
+  it("요청한 뒤 새 고객에게 그달 제공이나 분기 생명사랑이 생기면 승인해도 반영하지 않는다", async () => {
+    const a = await customer("가나다");
+    const b = await customer("라마바");
+    const id = await prov(a, "2026-12-10T01:00:00Z", [["쌀", 1, 1]], { lifelove: true });
+    const r = await as(staff).patch(`/api/provisions/${id}`, { version: 0, customerId: b });
+    assert.equal(r.status, 202);
+    // 그사이 다른 분기 달(10월)에 생명사랑 → 승인할 때 막고 거절하게 한다
+    const life = await prov(b, "2026-10-05T01:00:00Z", [["쌀", 1, 1]], { lifelove: true });
+    const late = await as(manager).post(`/api/admin/approvals/${r.body.approval.id}/approve`);
+    assert.equal(late.status, 409);
+    assert.equal(late.body.error, "LIFELOVE_REPEAT");
+    assert.match(late.body.message, /거절/);
+    await pool.query("DELETE FROM provisions WHERE id = $1", [life]);
+    // 그사이 같은 달에 제공 → 막는다
+    await prov(b, "2026-12-01T01:00:00Z");
+    const late2 = await as(manager).post(`/api/admin/approvals/${r.body.approval.id}/approve`);
+    assert.equal(late2.body.error, "MONTHLY_LIMIT");
+    assert.match(late2.body.message, /12월 1일.*거절/);
+    assert.equal(await version(id), 0);
+    assert.equal((await pool.query("SELECT status FROM approvals WHERE id = $1", [r.body.approval.id])).rows[0].status, "pending");
+  });
+});
+
 describe("제공 지우기·생명사랑 취소", () => {
   it("관리직이 지우면 품목도 지우고, 그날 마지막 제공이었을 때만 방문을 지운다", async () => {
     const a = await customer("가나다");

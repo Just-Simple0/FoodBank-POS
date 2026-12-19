@@ -15,7 +15,7 @@ afterEach(() => {
 });
 
 type Reply = { status?: number; body?: unknown };
-type Route = (url: URL, init: RequestInit | undefined) => Reply | undefined;
+type Route = (url: URL, init: RequestInit | undefined) => Reply | undefined | Promise<Reply | undefined>;
 
 /** 주소의 경로로 고르는 가짜 응답(검색 조건은 url.searchParams로 본다). */
 function stub(routes: Record<string, Route>) {
@@ -25,7 +25,7 @@ function stub(routes: Record<string, Route>) {
     vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = new URL(String(input), "http://127.0.0.1");
       calls.push({ url, init });
-      const r = routes[`${init?.method ?? "GET"} ${url.pathname}`]?.(url, init);
+      const r = await routes[`${init?.method ?? "GET"} ${url.pathname}`]?.(url, init);
       if (!r) return new Response(JSON.stringify({ error: "NOT_FOUND", message: "없는 주소예요." }), { status: 404 });
       return new Response(r.body === undefined ? "" : JSON.stringify(r.body), { status: r.status ?? 200, headers: { "Content-Type": "application/json" } });
     }),
@@ -169,6 +169,149 @@ describe("물품 제공 내역", () => {
     expect((await screen.findAllByText("제공 내역을 고쳤어요.")).length).toBeGreaterThan(0);
     const call = lastCall(calls, "/api/provisions/7")!;
     expect(JSON.parse(String(call.init!.body))).toEqual({ version: 1, customerId: 9 });
+  });
+
+  it("바꿀 고객이 그 분기에 생명사랑을 받았으면 확인을 받고 다시 보낸다", async () => {
+    const user = userEvent.setup();
+    let patches = 0;
+    const calls = base(me(), {
+      "GET /api/customers/search": () => ({ body: { customers: [{ id: 9, name: "이바다", birth: "1960-03-04", gender: "남", region1: "가동", phone: "01000000001" }] } }),
+      "PATCH /api/provisions/7": () =>
+        patches++ === 0
+          ? { status: 409, body: { error: "CONFIRM_REQUIRED", message: "확인이 필요한 내용이 있어요.", details: { violations: [], lifeloveRepeat: { quarter: "2026-Q4" } } } }
+          : { body: { provision: { id: 7, version: 2 } } },
+    });
+    renderApp("/statistics");
+    await user.click(await screen.findByRole("button", { name: /^김하늘 .+ 제공 내역 고치기$/ }));
+    const dialog = await screen.findByRole("dialog");
+    await user.type(within(dialog).getByRole("textbox", { name: "바꿀 고객" }), "이바");
+    await user.click(within(dialog).getByRole("button", { name: "찾기" }));
+    expect(await within(dialog).findByText("이바다")).toBeInTheDocument();
+    await user.click(within(dialog).getByRole("button", { name: "저장" }));
+    // 새 제공과 같은 확인 창으로 묻고, 처음 초점은 취소에 있다(Enter를 다시 눌러도 바로 확인되지 않게)
+    const ask = await screen.findByRole("alertdialog", { name: "그래도 이 고객으로 옮길까요?" });
+    expect(ask).toHaveTextContent("이 제공의 분기(2026년 4분기)에 이미 생명사랑을 받았어요");
+    await waitFor(() => expect(within(ask).getByRole("button", { name: "취소" })).toHaveFocus());
+    expect(JSON.parse(String(lastCall(calls, "/api/provisions/7")!.init!.body))).toEqual({ version: 1, customerId: 9 });
+    await user.click(within(ask).getByRole("button", { name: "그래도 저장" }));
+    expect((await screen.findAllByText("제공 내역을 고쳤어요.")).length).toBeGreaterThan(0);
+    expect(JSON.parse(String(lastCall(calls, "/api/provisions/7")!.init!.body))).toEqual({ version: 1, customerId: 9, confirm: { lifeloveRepeat: true } });
+  });
+
+  it("사무직도 확인을 받으면 '그래도 승인 요청'으로 보내고, 다른 이유로 막히면 확인 안내를 거둔다", async () => {
+    const user = userEvent.setup();
+    let patches = 0;
+    const calls = base(staffMe(), {
+      "GET /api/customers/search": () => ({ body: { customers: [{ id: 9, name: "이바다", birth: "1960-03-04", gender: "남", region1: "가동", phone: "01000000001" }] } }),
+      "PATCH /api/provisions/7": () =>
+        patches++ === 0
+          ? { status: 409, body: { error: "CONFIRM_REQUIRED", message: "확인이 필요한 내용이 있어요.", details: { violations: [], lifeloveRepeat: { quarter: "2026-Q4" } } } }
+          : { status: 409, body: { error: "MONTHLY_LIMIT", message: "이 제공의 달에 이미 받아 간 고객이에요(12월 3일).", details: { visitDate: "2026-12-03" } } },
+    });
+    renderApp("/statistics");
+    await user.click(await screen.findByRole("button", { name: /^김하늘 .+ 제공 내역 고치기$/ }));
+    const dialog = await screen.findByRole("dialog");
+    await user.type(within(dialog).getByRole("textbox", { name: "바꿀 고객" }), "이바");
+    await user.click(within(dialog).getByRole("button", { name: "찾기" }));
+    await within(dialog).findByText("이바다");
+    await user.click(within(dialog).getByRole("button", { name: "승인 요청" }));
+    const ask = await screen.findByRole("alertdialog", { name: "그래도 이 고객으로 옮길까요?" });
+    await user.click(within(ask).getByRole("button", { name: "그래도 승인 요청" }));
+    expect(JSON.parse(String(lastCall(calls, "/api/provisions/7")!.init!.body))).toEqual({ version: 1, customerId: 9, confirm: { lifeloveRepeat: true } });
+    expect(await within(dialog).findByText(/12월 3일/)).toBeInTheDocument();
+    expect(screen.queryByRole("alertdialog")).toBeNull();
+    expect(within(dialog).getByRole("button", { name: "승인 요청" })).toBeInTheDocument();
+  });
+
+  it("생명사랑 확인 창에서 취소하면 보내지 않고, 다음 저장에 확인을 붙이지 않는다", async () => {
+    const user = userEvent.setup();
+    const calls = base(me(), {
+      "GET /api/customers/search": () => ({ body: { customers: [{ id: 9, name: "이바다", birth: "1960-03-04", gender: "남", region1: "가동", phone: "01000000001" }] } }),
+      "PATCH /api/provisions/7": () => ({
+        status: 409,
+        body: { error: "CONFIRM_REQUIRED", message: "확인이 필요한 내용이 있어요.", details: { violations: [], lifeloveRepeat: { quarter: "2026-Q4" } } },
+      }),
+    });
+    renderApp("/statistics");
+    await user.click(await screen.findByRole("button", { name: /^김하늘 .+ 제공 내역 고치기$/ }));
+    const dialog = await screen.findByRole("dialog", { name: "제공 내역 고치기" });
+    await user.type(within(dialog).getByRole("textbox", { name: "바꿀 고객" }), "이바");
+    await user.click(within(dialog).getByRole("button", { name: "찾기" }));
+    await within(dialog).findByText("이바다");
+    await user.click(within(dialog).getByRole("button", { name: "저장" }));
+    const ask = await screen.findByRole("alertdialog");
+    await user.keyboard("{Enter}"); // 초점이 취소에 있으므로 확인하지 않고 닫힌다
+    await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
+    expect(ask).not.toBeInTheDocument();
+    const patches = calls.filter((c) => c.init?.method === "PATCH");
+    expect(patches).toHaveLength(1);
+    await user.click(within(dialog).getByRole("button", { name: "저장" }));
+    await screen.findByRole("alertdialog");
+    expect(JSON.parse(String(lastCall(calls, "/api/provisions/7")!.init!.body))).toEqual({ version: 1, customerId: 9 });
+  });
+
+  it("저장하는 사이 고객을 다시 고르면 늦게 온 생명사랑 경고를 새 고객에 적용하지 않는다", async () => {
+    const user = userEvent.setup();
+    let release: (() => void) | undefined;
+    const calls = base(me(), {
+      "GET /api/customers/search": (u) => ({
+        body: {
+          customers:
+            u.searchParams.get("q") === "박"
+              ? [{ id: 11, name: "박구름", birth: "1955-05-05", gender: "여", region1: "가동", phone: "01000000002" }]
+              : [{ id: 9, name: "이바다", birth: "1960-03-04", gender: "남", region1: "가동", phone: "01000000001" }],
+        },
+      }),
+      "PATCH /api/provisions/7": () =>
+        release === undefined
+          ? new Promise((resolve) => {
+              release = () =>
+                resolve({ status: 409, body: { error: "CONFIRM_REQUIRED", message: "확인이 필요한 내용이 있어요.", details: { violations: [], lifeloveRepeat: { quarter: "2026-Q4" } } } });
+            })
+          : { body: { provision: { id: 7, version: 2 } } },
+    });
+    renderApp("/statistics");
+    await user.click(await screen.findByRole("button", { name: /^김하늘 .+ 제공 내역 고치기$/ }));
+    const dialog = await screen.findByRole("dialog");
+    const search = within(dialog).getByRole("textbox", { name: "바꿀 고객" });
+    await user.type(search, "이바");
+    await user.click(within(dialog).getByRole("button", { name: "찾기" }));
+    await within(dialog).findByText("이바다");
+    await user.click(within(dialog).getByRole("button", { name: "저장" }));
+    await waitFor(() => expect(release).toBeDefined());
+    // 답이 오기 전에 다른 고객을 고른다
+    await user.clear(search);
+    await user.type(search, "박");
+    await user.click(within(dialog).getByRole("button", { name: "찾기" }));
+    await within(dialog).findByText("박구름");
+    release!();
+    await waitFor(() => expect(within(dialog).getByRole("button", { name: "저장" })).toBeEnabled());
+    expect(within(dialog).queryByText(/이미 생명사랑을 받았어요/)).toBeNull();
+    expect(within(dialog).queryByRole("button", { name: "그래도 저장" })).toBeNull();
+    // 새 고객으로 다시 저장할 때 옛 확인을 붙이지 않는다
+    await user.click(within(dialog).getByRole("button", { name: "저장" }));
+    expect((await screen.findAllByText("제공 내역을 고쳤어요.")).length).toBeGreaterThan(0);
+    expect(JSON.parse(String(lastCall(calls, "/api/provisions/7")!.init!.body))).toEqual({ version: 1, customerId: 11 });
+  });
+
+  it("바꿀 고객이 그달에 이미 받아 갔으면 서버 안내를 보이고 창을 둔다", async () => {
+    const user = userEvent.setup();
+    base(me(), {
+      "GET /api/customers/search": () => ({ body: { customers: [{ id: 9, name: "이바다", birth: "1960-03-04", gender: "남", region1: "가동", phone: "01000000001" }] } }),
+      "PATCH /api/provisions/7": () => ({
+        status: 409,
+        body: { error: "MONTHLY_LIMIT", message: "이 제공의 달에 이미 받아 간 고객이에요(12월 3일).", details: { visitDate: "2026-12-03" } },
+      }),
+    });
+    renderApp("/statistics");
+    await user.click(await screen.findByRole("button", { name: /^김하늘 .+ 제공 내역 고치기$/ }));
+    const dialog = await screen.findByRole("dialog");
+    await user.type(within(dialog).getByRole("textbox", { name: "바꿀 고객" }), "이바");
+    await user.click(within(dialog).getByRole("button", { name: "찾기" }));
+    await within(dialog).findByText("이바다");
+    await user.click(within(dialog).getByRole("button", { name: "저장" }));
+    expect(await within(dialog).findByRole("alert")).toHaveTextContent("12월 3일");
+    expect(within(dialog).getByRole("button", { name: "저장" })).toBeInTheDocument();
   });
 
   it("아무것도 안 바꾸면 보내지 않는다", async () => {

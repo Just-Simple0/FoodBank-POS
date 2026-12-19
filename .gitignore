@@ -26,6 +26,9 @@ export/
 *.key
 *.p12
 *.pfx
+# 예외: HTTPS 시험용 가짜 자체 서명 쌍(main-pc.example.ts.net, server/test/fixtures/README.md)
+!/server/test/fixtures/test-cert.pem
+!/server/test/fixtures/test-key.pem
 *service-account*.json
 *-firebase-adminsdk-*.json
 

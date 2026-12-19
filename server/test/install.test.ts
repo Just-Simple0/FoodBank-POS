@@ -9,11 +9,11 @@ import { ConfigError, loadConfig, parseBackupAt } from "../src/config.js";
 import { APP_SERVICE, PG_SERVICE, serviceInstall, serviceUninstall, winswXml, type ServiceDeps } from "../src/ops/service.js";
 import { APP_DB, APP_ROLE, EXIT_SERVICE_PENDING, runSetup, setupThenService, type SetupDeps } from "../src/ops/setup.js";
 import net from "node:net";
-import { appHosts, dataLayout, generateSecret, globalPaths, listeningOnAny, portInUse, PS_UTF8, renderEnvFile, waitForHealth, type RunOptions, type Runner } from "../src/ops/system.js";
+import { appHosts, dataLayout, FIREWALL_RULE, generateSecret, globalPaths, listeningOnAny, portInUse, PS_UTF8, renderEnvFile, waitForHealth, type RunOptions, type Runner } from "../src/ops/system.js";
 import { fetchLatestVersion, isNewer, parseVersion, restoreSteps, runUpdate, type UpdateDeps } from "../src/ops/update.js";
 
 /**
- * 서버 PC 설치·운영 명령. Windows 명령은 가짜 Runner로 바꿔, 무엇을 어떤 순서로 부르는지와
+ * 메인 PC 설치·운영 명령. Windows 명령은 가짜 Runner로 바꿔, 무엇을 어떤 순서로 부르는지와
  * 실패했을 때 멈추는지·되돌리는지만 본다(Windows CI의 단위 테스트에서도 돈다). 경로·계정은 모두 예시 값.
  */
 
@@ -47,6 +47,8 @@ const label = (c: Call): string => {
   if (s.includes("IsInRole")) return "ps:elevated";
   if (s.includes("/setowner")) return "ps:lockscoop";
   if (s.includes("SetAccessRuleProtection")) return "ps:protect";
+  if (s.includes("New-NetFirewallRule")) return `ps:firewall ${c.opts?.env?.POS_PORT}`;
+  if (s.includes("Remove-NetFirewallRule")) return "ps:firewall-remove";
   if (s.startsWith("scoop ")) return `ps:${s}`;
   if (s.includes("Start-Service")) return `ps:start ${c.opts?.env?.POS_SERVICE}`;
   if (s.includes("Stop-Service")) return `ps:stop ${c.opts?.env?.POS_SERVICE}`;
@@ -297,7 +299,15 @@ describe("pos setup", () => {
     assert.equal(env.DATABASE_URL, `postgres://${APP_ROLE}:${t.provisioned[0]}@127.0.0.1:5432/${APP_DB}`);
     assert.equal(env.BACKUP_DIR, backupDir);
     assert.match(env.BACKUP_PASSWORD ?? "", /^[A-Za-z0-9]{24}$/);
-    assert.equal(env.IDENTITY_MODE, "serve");
+    // 새 설치는 direct 방식: 메인 PC의 tailnet 주소에 HTTPS 443, 127.0.0.1은 상태 확인용.
+    assert.equal(env.IDENTITY_MODE, "direct");
+    assert.equal(env.HOST, "127.0.0.1");
+    assert.equal(env.HTTPS_PORT, "443");
+    assert.equal(loadConfig({ ...env }).identityMode, "direct");
+    const out = t.out.join("\n");
+    assert.match(out, /HTTPS 인증서를 켜세요/);
+    assert.match(out, /사무실 공용 계정/);
+    assert.doesNotMatch(out, /tailscale serve/);
     // 시험 설치 표시는 --test-install로만 남는다.
     assert.equal(env.POS_TEST_INSTALL, undefined);
     assert.ok(loadConfig({ ...env }).backup);
@@ -524,12 +534,45 @@ describe("pos service", () => {
     assert.deepEqual(t.health, ["127.0.0.1:3100"]);
   });
 
-  it("direct 방식(HOST가 tailnet IP)이면 그 주소로 응답을 확인한다", async () => {
+  it("direct 방식이면 응답은 127.0.0.1로 확인하고, Serve 대신 HTTPS 주소를 안내한다", async () => {
+    const t = serviceDeps({});
+    fs.appendFileSync(t.L.envFile, "IDENTITY_MODE=direct\nHTTPS_PORT=8443\n");
+    assert.equal(await serviceInstall(t.deps), 0, t.errs.join("\n"));
+    assert.deepEqual(t.health, ["127.0.0.1:3100"]);
+    const out = t.out.join("\n");
+    assert.match(out, /https:\/\/<이 PC 이름>\.<tailnet>\.ts\.net:8443\//);
+    assert.doesNotMatch(out, /tailscale serve/);
+    // 다른 직원 기기가 닿도록 앱을 시작하기 전에 방화벽을 Tailscale 주소에만 연다.
+    const seq = t.calls.map(label);
+    const fw = seq.indexOf("ps:firewall 8443");
+    assert.ok(fw >= 0 && fw < seq.indexOf(`ps:start ${APP_SERVICE}`), seq.join(" | "));
+    const ps = script(t.calls[fw]!);
+    assert.match(ps, /-RemoteAddress '100\.64\.0\.0\/10'/);
+    assert.match(ps, /-Direction Inbound/);
+    assert.equal(t.calls[fw]!.opts?.env?.POS_RULE, FIREWALL_RULE);
+  });
+
+  it("serve 방식이면 방화벽을 건드리지 않고, 규칙을 못 만들어도 설치는 이어 간다", async () => {
+    const serve = serviceDeps({});
+    assert.equal(await serviceInstall(serve.deps), 0);
+    assert.ok(!serve.calls.map(label).some((s) => s.startsWith("ps:firewall")));
+    const t = serviceDeps({}, (c) => (isPs(c, "New-NetFirewallRule") ? { code: 1 } : undefined));
+    fs.appendFileSync(t.L.envFile, "IDENTITY_MODE=direct\n");
+    assert.equal(await serviceInstall(t.deps), 0, t.errs.join("\n"));
+    assert.match(t.errs.join("\n"), /100\.64\.0\.0\/10/);
+    assert.ok(t.calls.map(label).includes("ps:firewall 443"));
+  });
+
+  it("예전 direct 설정(HOST가 tailnet IP)은 그 주소로 확인하고, 방화벽 규칙 없이 HTTPS로 바꾸는 방법을 알린다", async () => {
     const t = serviceDeps({});
     fs.appendFileSync(t.L.envFile, "IDENTITY_MODE=direct\nHOST=100.64.0.7\n");
     assert.equal(await serviceInstall(t.deps), 0, t.errs.join("\n"));
     assert.deepEqual(t.health, ["100.64.0.7:3100"]);
-    assert.match(t.out.join("\n"), /100\.64\.0\.7:3100/);
+    assert.ok(!t.calls.map(label).some((s) => s.startsWith("ps:firewall")));
+    const out = t.out.join("\n");
+    assert.match(out, /http:\/\/100\.64\.0\.7:3100\//);
+    assert.match(out, /예전 direct 설정을 HTTPS로 바꾸기/);
+    assert.doesNotMatch(out, /tailscale serve/);
   });
 
   it("이미 등록돼 있으면 다시 등록하지 않고 시작만", async () => {
@@ -572,9 +615,41 @@ describe("pos service", () => {
     fs.writeFileSync(path.join(t.L.service, `${APP_SERVICE}.exe`), "exe");
     assert.equal(await serviceUninstall(t.deps), 0);
     const seq = t.calls.map(label).filter((s) => !s.startsWith("ps:state") && s !== "ps:elevated");
-    assert.deepEqual(seq, [`ps:stop ${APP_SERVICE}`, `${APP_SERVICE} uninstall`, `ps:stop ${PG_SERVICE}`, `pg_ctl unregister -N ${PG_SERVICE}`]);
+    // 앱 전용 방화벽 규칙은 방식과 상관없이 마지막에 정리한다(없으면 그냥 넘어감).
+    assert.deepEqual(seq, [`ps:stop ${APP_SERVICE}`, `${APP_SERVICE} uninstall`, `ps:stop ${PG_SERVICE}`, `pg_ctl unregister -N ${PG_SERVICE}`, "ps:firewall-remove"]);
     assert.ok(fs.existsSync(t.L.envFile));
     assert.ok(fs.existsSync(t.L.pgdata));
+  });
+
+  it("direct 방식 등록을 지우면 방화벽 규칙도 지운다", async () => {
+    const t = serviceDeps({ [PG_SERVICE]: "Running", [APP_SERVICE]: "Running" }, (c) => (isPs(c, "Remove-NetFirewallRule") ? { stdout: "removed\r\n" } : undefined));
+    fs.appendFileSync(t.L.envFile, "IDENTITY_MODE=direct\n");
+    fs.mkdirSync(t.L.service, { recursive: true });
+    fs.writeFileSync(path.join(t.L.service, `${APP_SERVICE}.exe`), "exe");
+    assert.equal(await serviceUninstall(t.deps), 0);
+    assert.equal(t.calls.map(label).filter((s) => s.startsWith("ps:firewall")).join(), "ps:firewall-remove");
+    assert.match(t.out.join("\n"), /지움: 방화벽 규칙 FoodBankPOS-HTTPS/);
+  });
+
+  it("HTTPS로 바꿨다가 예전 설정(serve나 tailnet IP의 HTTP)으로 되돌렸어도, 지울 때 남은 방화벽 규칙을 지운다", async () => {
+    for (const extra of ["", "IDENTITY_MODE=direct\nHOST=100.64.0.7\n"]) {
+      const t = serviceDeps({ [PG_SERVICE]: "Running", [APP_SERVICE]: "Running" }, (c) => (isPs(c, "Remove-NetFirewallRule") ? { stdout: "removed" } : undefined));
+      fs.appendFileSync(t.L.envFile, extra);
+      assert.equal(await serviceUninstall(t.deps), 0);
+      const fw = t.calls.find((c) => isPs(c, "Remove-NetFirewallRule"))!;
+      assert.equal(fw.opts?.env?.POS_RULE, FIREWALL_RULE);
+      assert.match(t.out.join("\n"), /지움: 방화벽 규칙/);
+    }
+  });
+
+  it("방화벽 규칙이 원래 없으면 지웠다고 적지 않고, 못 지우면 손으로 지우라고 알린다(등록 지우기는 성공)", async () => {
+    const none = serviceDeps({ [PG_SERVICE]: "Running", [APP_SERVICE]: "Running" }, (c) => (isPs(c, "Remove-NetFirewallRule") ? { stdout: "none" } : undefined));
+    assert.equal(await serviceUninstall(none.deps), 0);
+    assert.doesNotMatch(none.out.join("\n"), /방화벽/);
+    assert.equal(none.errs.length, 0);
+    const fail = serviceDeps({ [PG_SERVICE]: "Running", [APP_SERVICE]: "Running" }, (c) => (isPs(c, "Remove-NetFirewallRule") ? { code: 1 } : undefined));
+    assert.equal(await serviceUninstall(fail.deps), 0);
+    assert.match(fail.errs.join("\n"), /FoodBankPOS-HTTPS/);
   });
 });
 
@@ -701,10 +776,10 @@ describe("pos update", () => {
     assert.match(t.errs.join("\n"), /DB에 연결하지 못했어요/);
   });
 
-  it("direct 방식이면 새 버전 응답도 tailnet 주소로 확인한다", async () => {
-    const t = updateDeps({ host: "100.64.0.7", appState: "Running" });
+  it("새 버전 응답은 설정 파일의 HOST로 확인한다", async () => {
+    const t = updateDeps({ host: "::1", appState: "Running" });
     assert.equal(await runUpdate({ yes: true }, t.deps), 0, t.errs.join("\n"));
-    assert.deepEqual(t.healthHosts, ["100.64.0.7"]);
+    assert.deepEqual(t.healthHosts, ["::1"]);
   });
 
   it("pos start로 직접 띄운 앱이 돌고 있으면 백업·Scoop·마이그레이션을 시작하지 않는다", async () => {
@@ -794,7 +869,7 @@ describe("pos update", () => {
     assert.ok(!t.calls.some((c) => isPs(c, "Stop-Service")));
   });
 
-  it("되살리기 안내: 풀어 낸 파일은 서버 PC 내 문서에, 다 쓰면 지우기", () => {
+  it("되살리기 안내: 풀어 낸 파일은 메인 PC 내 문서에, 다 쓰면 지우기", () => {
     const steps = restoreSteps("E:\\b\\x.posbak", "-h 127.0.0.1 -p 5432 -U pos -d foodbank_pos").join("\n");
     assert.match(steps, /\$env:USERPROFILE\\Documents\\foodbank-restore\.dump/);
     assert.ok(steps.indexOf("Stop-Service") < steps.indexOf("DROP SCHEMA"));
