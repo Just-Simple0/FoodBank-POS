@@ -67,6 +67,9 @@ describe("승인 요청 대상·내용", () => {
     });
     expect(approvalTarget(a)).toMatch(/^김하늘 · 2026\. 12\. 16\. 10:05$/);
     expect(approvalSummary(a)).toBe("고객 → 박구름, 처리자 → kim.manager@example.com");
+    // 새 고객의 분기 생명사랑 중복을 확인하고 보낸 요청은 그렇게 보인다
+    const confirmed = { ...a, payload: { ...a.payload, confirm: { lifeloveRepeat: true } }, changes: { customerId: { from: 3, to: 4 } } };
+    expect(approvalSummary(confirmed)).toBe("고객 → 박구름, 분기 생명사랑 중복 확인함");
   });
 });
 
