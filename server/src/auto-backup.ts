@@ -20,21 +20,21 @@ import { cutoffDay, syncOldBackupsNotice } from "./retention.js";
  * - 앱은 백업 파일을 지우지 않는다. 3년 넘은 파일은 알림(old_backups)만 남긴다.
  */
 
-export type BackupKind = "nightly" | "update" | "manual";
-export type BackupFailReason = "folder_missing" | "dump_unavailable" | "dump_failed" | "write_failed" | "verify_failed" | "timed_out";
+type BackupKind = "nightly" | "update" | "manual";
+type BackupFailReason = "folder_missing" | "dump_unavailable" | "dump_failed" | "write_failed" | "verify_failed" | "timed_out";
 
 /** 백업 한 번의 시간 제한. pg_dump가 멈춰도 잠금을 풀고 실패로 남기도록. */
-export const BACKUP_TIME_LIMIT_MS = 60 * 60_000;
+const BACKUP_TIME_LIMIT_MS = 60 * 60_000;
 
-export interface BackupTarget {
+interface BackupTarget {
   dir: string;
   password: string;
 }
 
 /** 서비스가 멈추며 중간에 그만둔 백업. 실패로 알리지 않고, 다시 켜지면 따라잡는다. */
-export class BackupAbortedError extends Error {}
+class BackupAbortedError extends Error {}
 
-export class BackupRunError extends Error {
+class BackupRunError extends Error {
   constructor(
     readonly reason: BackupFailReason,
     message: string,
@@ -50,7 +50,7 @@ export function autoBackupFileName(kind: BackupKind, now: Date, n = 1): string {
 }
 
 /** 폴더에 아직 없는 이름(같은 분의 수동 백업·업데이트 재시도도 저장되게). 기존 파일은 덮어쓰지 않는다. */
-export function freeBackupFileName(dir: string, kind: BackupKind, now: Date): string {
+function freeBackupFileName(dir: string, kind: BackupKind, now: Date): string {
   for (let n = 1; n < 100; n++) {
     const name = autoBackupFileName(kind, now, n);
     if (!fs.existsSync(path.join(dir, name))) return name;
@@ -76,7 +76,7 @@ const errMessage = (err: unknown) => (err instanceof Error ? err.message : Strin
  * 백업 파일 하나를 쓴다. 이름이 붙은 파일은 다시 풀어 확인까지 끝난 것뿐이다.
  * 실패하면 쓰다 만 파일(.part)을 남기지 않고 BackupRunError.
  */
-export async function writeBackupFile(
+async function writeBackupFile(
   dump: DumpSource,
   target: BackupTarget,
   name: string,
@@ -272,7 +272,7 @@ export async function checkOldBackups(pool: Pool, dir: string, now: Date): Promi
   return count;
 }
 
-export interface ScheduleOptions {
+interface ScheduleOptions {
   pool: Pool;
   dump: DumpSource;
   target: BackupTarget;

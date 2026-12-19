@@ -51,7 +51,7 @@ const nd = (col: string) => `replace(${n(col)}, ':', '')`;
  * 날짜 칸에 쓰는 정리. 화면이 보여 주는 '1950. 1. 2.'처럼 한 자리 월·일도 두 자리로 맞춘다
  * (숫자와 구분 기호만 있고 숫자 묶음이 둘 이상일 때). 시각의 ':'도 뺀다. 나머지는 norm과 같다.
  */
-export function normDate(s: string): string {
+function normDate(s: string): string {
   const groups = s.match(/\d+/g);
   if (!groups || groups.length < 2 || !/^[\d\s.\-/:]+$/.test(s.trim())) return norm(s).replaceAll(":", "");
   return groups.map((g, i) => (i > 0 || g.length !== 4) && g.length === 1 ? `0${g}` : g).join("");
@@ -123,7 +123,7 @@ interface ProvisionListRow {
 }
 
 /** 엑셀에서 제공 한 건이 차지하는 줄: 품목마다 한 줄(없으면 빈 줄 하나)과 소계 줄. */
-export const provisionSheetLines = (rows: { item_count: number }[]) => rows.reduce((n, r) => n + Math.max(r.item_count, 1) + 1, 0);
+const provisionSheetLines = (rows: { item_count: number }[]) => rows.reduce((n, r) => n + Math.max(r.item_count, 1) + 1, 0);
 
 function provisionSql(req: Request, qy: z.infer<typeof provisionQuery>, paged: boolean, max = EXPORT_MAX): { sql: string; params: unknown[] } {
   const params: unknown[] = [qy.from, addDays(qy.to, 1)];

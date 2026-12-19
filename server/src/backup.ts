@@ -13,7 +13,7 @@ import { kstStamp } from "./kst.js";
  * 복원은 메인 PC에서 `pos decrypt-backup`으로 푼 뒤 pg_restore로(앱 화면에 복원 없음).
  */
 
-export const MAGIC = Buffer.from("FBPOSBK1", "ascii");
+const MAGIC = Buffer.from("FBPOSBK1", "ascii");
 const VERSION = 1;
 const HEADER_LEN = 40;
 const TAG_LEN = 16;
@@ -163,7 +163,7 @@ function pgSslFromEnv(mode: string | undefined): unknown {
  * - 나머지(true, 인증서만 준 경우, 기본 해석의 prefer·require·verify-ca·verify-full) → verify-full.
  *   루트 인증서를 주지 않았으면 pg처럼 시스템 인증서 저장소를 쓴다(libpq 16의 sslrootcert=system).
  */
-export function libpqTls(ssl: unknown, rootcert: string | undefined): { mode: string; rootcert?: string } {
+function libpqTls(ssl: unknown, rootcert: string | undefined): { mode: string; rootcert?: string } {
   if (!ssl) return { mode: "disable" };
   const opts = typeof ssl === "object" ? (ssl as { rejectUnauthorized?: unknown; checkServerIdentity?: unknown }) : {};
   if (opts.rejectUnauthorized === false) return { mode: "require", rootcert };

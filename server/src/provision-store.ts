@@ -32,14 +32,14 @@ export interface ProvisionTarget {
 }
 const COLS = "id, customer_id, customer_name, customer_birth::text AS customer_birth, provided_at, handled_by, lifelove, quarter_key, total, version";
 
-export interface CustomerRef {
+interface CustomerRef {
   id: number;
   name: string;
   birth: string | null;
   status: string;
 }
 
-export const provisionNotFound = () => new HttpError(404, "PROVISION_NOT_FOUND", "제공 기록을 찾지 못했어요.");
+const provisionNotFound = () => new HttpError(404, "PROVISION_NOT_FOUND", "제공 기록을 찾지 못했어요.");
 const customerNotFound = () => new HttpError(404, "CUSTOMER_NOT_FOUND", "고객을 찾지 못했어요.");
 export const provisionStale = () => new HttpError(409, "STALE", "그사이 다른 자리에서 이 제공을 바꿨어요. 목록을 새로 불러와 주세요.");
 

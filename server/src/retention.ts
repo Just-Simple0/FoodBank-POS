@@ -11,15 +11,15 @@ import { kstDate, kstDayStart, pad2 } from "./kst.js";
  */
 
 /** 기록 보관 햇수. */
-export const KEEP_YEARS = 3;
+const KEEP_YEARS = 3;
 /** 이 일수보다 오래 안 쓴 기기는 알림. */
-export const IDLE_DEVICE_DAYS = 90;
+const IDLE_DEVICE_DAYS = 90;
 /** 오래된 고객 정리 대상 상태. */
-export const INACTIVE_STATUSES = ["중단", "제외", "사망"] as const;
+const INACTIVE_STATUSES = ["중단", "제외", "사망"] as const;
 /** 한 번에 지울 수 있는 고객 수. */
 export const MAX_CUSTOMER_DELETE = 500;
 /** 오래된 고객 명단에 보이는 최대 수. */
-export const MAX_CUSTOMER_LIST = 2000;
+const MAX_CUSTOMER_LIST = 2000;
 /** 기록 정리 확인 문구(예전 앱과 같음). */
 export const PURGE_PHRASE = "DELETE-DATA";
 
@@ -38,7 +38,7 @@ export function cutoffDay(now: Date): string {
 }
 
 /** 기준일 0시(KST)의 시각. */
-export function cutoffInstant(day: string): Date {
+function cutoffInstant(day: string): Date {
   return kstDayStart(day);
 }
 
@@ -75,7 +75,7 @@ export async function countOldRecords(db: Queryable, day: string): Promise<Recor
   return rows[0]!;
 }
 
-export const totalOf = (c: RecordCounts) => Object.values(c).reduce((s, n) => s + n, 0);
+const totalOf = (c: RecordCounts) => Object.values(c).reduce((s, n) => s + n, 0);
 
 /**
  * 오래된 기록을 한 트랜잭션으로 지운다. 화면이 본 기준일과 지금 기준일이 다르면(자정을 넘김) 다시 보게 한다.
@@ -143,7 +143,7 @@ export async function listOldCustomers(db: Queryable, day: string): Promise<{ to
   };
 }
 
-export async function countOldCustomers(db: Queryable, day: string): Promise<number> {
+async function countOldCustomers(db: Queryable, day: string): Promise<number> {
   const { rows } = await db.query<{ n: number }>(`SELECT count(*)::int AS n ${OLD_CUSTOMER_FROM}`, [day, INACTIVE_STATUSES]);
   return rows[0]!.n;
 }

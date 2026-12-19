@@ -12,9 +12,9 @@ import { dayKey, kstDate, kstStartSql } from "../kst.js";
  * 임박 기준일 카드는 날짜 계산뿐이라 화면이 한다. 날짜는 모두 한국 시간.
  * 숫자는 사람을 드러내지 않으므로 사무직도 모든 고객을 센다(통계 상단 숫자와 같음).
  */
-export const DASHBOARD_DAYS = 10;
-export const TOP_ITEMS = 3;
-export const RECENT_PRODUCTS = 6;
+const DASHBOARD_DAYS = 10;
+const TOP_ITEMS = 3;
+const RECENT_PRODUCTS = 6;
 
 /** 'YYYY-MM-DD' 0시(KST)의 시각 식. */
 const ITEMS_SQL = `SELECT sum(i.quantity) FROM provisions p JOIN provision_items i ON i.provision_id = p.id

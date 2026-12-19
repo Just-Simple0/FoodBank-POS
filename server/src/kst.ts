@@ -4,7 +4,7 @@
  */
 export const KST_OFFSET_MS = 9 * 60 * 60 * 1000;
 
-export interface KstDate {
+interface KstDate {
   year: number;
   /** 1–12 */
   month: number;

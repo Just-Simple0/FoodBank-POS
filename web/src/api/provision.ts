@@ -30,7 +30,7 @@ export interface Product {
   barcode: string | null;
 }
 
-export interface ProvisionItem {
+interface ProvisionItem {
   id: number;
   productId: number | null;
   name: string;
@@ -62,7 +62,7 @@ export interface Confirm {
 
 export const customerSearchKey = (q: string) => ["customers", "search", q] as const;
 export const provisionStatusKey = (id: number) => ["customers", id, "provision-status"] as const;
-export const exchangeableKey = (customerId: number) => ["provisions", "exchangeable", customerId] as const;
+const exchangeableKey = (customerId: number) => ["provisions", "exchangeable", customerId] as const;
 
 export function searchCustomers(q: string) {
   return api.get<{ customers: CustomerHit[] }>(`/api/customers/search?q=${encodeURIComponent(q)}`).then((r) => r.customers);
@@ -148,7 +148,7 @@ export function useExchangeable(customerId: number | null) {
   });
 }
 
-export type ExchangeItem = { productId: number; quantity: number } | { originalItemId: number; quantity: number };
+type ExchangeItem = { productId: number; quantity: number } | { originalItemId: number; quantity: number };
 
 export function useExchange() {
   const qc = useQueryClient();
