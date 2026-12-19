@@ -9,7 +9,7 @@ import { renderApp } from "../../test/render";
 // 모두 지어낸 가짜 데이터.
 afterEach(() => vi.unstubAllGlobals());
 
-const staff = () => me({ user: { id: 2, login: "lee.staff@example.com", displayName: "이사무", role: "staff", status: "active" } });
+const staff = () => me({ user: { id: 2, login: "lee.staff@example.com", displayName: "이사무", role: "staff", status: "active", mainPcOnly: false, pinSet: false } });
 
 const approval = (over: Partial<Approval>): Approval => ({
   id: 11,

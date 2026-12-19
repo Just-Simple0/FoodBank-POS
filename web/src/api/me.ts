@@ -2,7 +2,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import type { Approval } from "./admin";
 import { api } from "./client";
 
-export type AccessState = "ok" | "pending_user" | "disabled" | "device_limit" | "device_conflict" | "device_blocked";
+export type AccessState = "ok" | "pending_user" | "disabled" | "device_limit" | "device_conflict" | "device_blocked" | "pin_required";
 export type Role = "staff" | "manager";
 
 export interface Device {
@@ -21,12 +21,22 @@ export interface Me {
   state: AccessState;
   user: {
     id: number;
-    login: string;
+    /** Tailscale 로그인. 메인 PC 전용 직원은 Tailscale 계정이 없어 null. */
+    login: string | null;
+    /** 관리직이 이름과 임시 PIN으로 만든, 메인 PC에서만 쓰는 직원. */
+    mainPcOnly: boolean;
     displayName: string | null;
     role: Role;
     status: "pending" | "active" | "disabled";
+    /** 관리직에게 PIN을 받았는지(내 정보에서 바꿀 수 있음). */
+    pinSet: boolean;
   };
+  /** ok와 pin_required일 때 이 기기. */
   device: Device | null;
+  /** 공용 계정의 기기(메인 PC)면 true. pin_required면 user는 공용 계정이다. */
+  shared: boolean;
+  /** 메인 PC에서 고른 직원으로 쓰는 중이면 그 세션. */
+  pin: { id: number; mustChange: boolean; idleMs: number } | null;
   maxDevices: number;
   activeDevices?: number;
 }
@@ -64,7 +74,7 @@ export function useRevokeMyDevice() {
 }
 
 export function displayNameOf(me: Me): string {
-  return me.user.displayName?.trim() || me.user.login;
+  return me.user.displayName?.trim() || me.user.login || "이름 없음";
 }
 
 export const ROLE_LABEL: Record<Role, string> = { staff: "사무직", manager: "관리직" };
@@ -88,4 +98,38 @@ export function useCancelMyApproval() {
     // 실패해도 목록을 새로 받는다(그사이 관리직이 처리했을 수 있음).
     onSettled: () => qc.invalidateQueries({ queryKey: myApprovalsKey }),
   });
+}
+
+// ── 메인 PC(공용 계정의 기기): 직원 고르기와 PIN ──
+
+export interface PinStaff {
+  id: number;
+  name: string;
+  role: Role;
+  locked: boolean;
+}
+
+export const pinStaffKey = ["pin", "staff"] as const;
+
+export function usePinStaff(enabled: boolean) {
+  return useQuery({
+    queryKey: pinStaffKey,
+    queryFn: () => api.get<{ staff: PinStaff[] }>("/api/pin/staff").then((r) => r.staff),
+    enabled,
+  });
+}
+
+export const pinLogin = (userId: number, pin: string) => api.post<{ ok: true }>("/api/pin/login", { userId, pin });
+export const pinLock = () => api.post<{ ok: true }>("/api/pin/lock");
+export const pinActivity = () => api.post<{ ok: true }>("/api/pin/activity");
+export const changeMyPin = (current: string, next: string) => api.post<{ ok: true }>("/api/me/pin", { current, next });
+
+/** 같은 숫자 반복이나 이어지는 숫자는 서버도 막는다. 미리 알려 주려고 같은 규칙을 둔다. */
+export function weakPinReason(pin: string): string | null {
+  if (!/^\d{6}$/.test(pin)) return "PIN은 숫자 6자리예요.";
+  const d = [...pin].map(Number);
+  if (d.every((x) => x === d[0])) return "같은 숫자만 쓴 PIN은 쓸 수 없어요.";
+  const steps = d.slice(1).map((x, i) => x - d[i]!);
+  if (steps.every((s) => s === 1) || steps.every((s) => s === -1)) return "123456처럼 이어지는 숫자는 쓸 수 없어요.";
+  return null;
 }

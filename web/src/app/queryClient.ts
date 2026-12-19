@@ -20,6 +20,8 @@ export const ACCESS_CODES = new Set([
   "NOT_TAILNET",
   "NOT_VIA_SERVE",
   "NO_CLIENT_IP",
+  "PIN_REQUIRED",
+  "PIN_CHANGE_REQUIRED",
 ]);
 
 export function createQueryClient() {

@@ -1,5 +1,5 @@
 import type { NextFunction, Request, RequestHandler, Response } from "express";
-import type { AccessState, DeviceRow, UserRow } from "./access.js";
+import { sharedDeviceContext, type AccessState, type DeviceRow, type PinSession, type UserRow } from "./access.js";
 import { HttpError } from "./errors.js";
 
 export interface AccessDeps {
@@ -12,7 +12,7 @@ declare module "express-serve-static-core" {
   interface Request {
     accessState?: AccessState;
     /** requireAccess를 지난 요청에만 있다. */
-    access?: { user: UserRow; device: DeviceRow };
+    access?: { user: UserRow; device: DeviceRow; pin?: PinSession };
   }
 }
 
@@ -22,22 +22,33 @@ const BLOCKED: Record<Exclude<AccessState["state"], "ok">, [number, string]> = {
   device_limit: [403, "등록할 수 있는 기기 수를 넘었어요. 쓰지 않는 기기를 해제하거나 관리직에게 요청하세요."],
   device_conflict: [403, "이 기기는 다른 계정에 등록돼 있어요. 관리직에게 해제를 요청하세요."],
   device_blocked: [403, "관리직이 해제한 기기예요. 다시 쓰려면 관리직에게 허용을 요청하세요."],
+  pin_required: [403, "공용 기기예요. 직원을 고르고 PIN을 넣으세요."],
 };
 
-/** 승인된 계정 + 등록된 기기만 통과. */
-export function requireAccess(deps: AccessDeps): RequestHandler {
+/**
+ * 승인된 계정 + 등록된 기기만 통과.
+ * 공용 기기에서는 고른 직원으로 통과하고, 임시 PIN을 아직 바꾸지 않았으면 allowPinChange인 곳(PIN 바꾸기)만 연다.
+ */
+export function requireAccess(deps: AccessDeps, opts: { allowPinChange?: boolean } = {}): RequestHandler {
   return async (req: Request, _res: Response, next: NextFunction) => {
+    let a: AccessState;
     try {
-      const a = await deps.resolve(req);
+      a = await deps.resolve(req);
       if (a.state !== "ok") {
         const [status, msg] = BLOCKED[a.state];
         throw new HttpError(status, a.state.toUpperCase(), msg);
       }
-      req.access = { user: a.user, device: a.device };
-      next();
+      if (a.pin?.mustChange && !opts.allowPinChange) {
+        throw new HttpError(403, "PIN_CHANGE_REQUIRED", "관리직이 준 임시 PIN이에요. 먼저 내 PIN으로 바꾸세요.");
+      }
     } catch (err) {
       next(err);
+      return;
     }
+    req.access = { user: a.user, device: a.device, pin: a.pin };
+    // 공용 기기에서 고른 직원의 요청이면 감사 기록에 기기와 세션을 함께 남긴다(이 요청을 처리하는 동안).
+    if (a.pin) sharedDeviceContext.run({ deviceId: a.device.id, pinSessionId: a.pin.id }, next);
+    else next();
   };
 }
 

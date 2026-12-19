@@ -1,8 +1,10 @@
 import { NavLink, Outlet } from "react-router";
 import { useOpenNotificationCount } from "../api/admin";
 import { displayNameOf, ROLE_LABEL } from "../api/me";
+import { useState } from "react";
 import { cn } from "../lib/cn";
 import { useActiveMe } from "./Gate";
+import { useLockNow } from "./PinScreens";
 import { NAV } from "./nav";
 
 const itemBase =
@@ -23,6 +25,26 @@ export function AppShell() {
   const isManager = me.user.role === "manager";
   const open = useOpenNotificationCount(isManager);
   const items = NAV.filter((n) => !n.managerOnly || isManager);
+  const lockNow = useLockNow();
+  const [locking, setLocking] = useState(false);
+  // 메인 PC(공용 계정의 기기)에서 고른 직원으로 쓰는 중이면 잠금 버튼. 누르면 직원 고르기로 돌아간다.
+  const lockButton = me.pin && (
+    <button
+      type="button"
+      disabled={locking}
+      onClick={async () => {
+        setLocking(true);
+        try {
+          await lockNow();
+        } finally {
+          setLocking(false);
+        }
+      }}
+      className="h-9 shrink-0 rounded-ctl border border-white/25 px-3 text-sm font-semibold text-white transition-[background-color,transform] duration-150 ease-out hover:bg-white/10 focus-visible:outline-grain active:scale-[0.97] disabled:opacity-60"
+    >
+      잠금
+    </button>
+  );
 
   return (
     <div className="min-h-dvh md:grid md:grid-cols-[13.5rem_1fr]">
@@ -37,9 +59,12 @@ export function AppShell() {
           <p translate="no" className="text-[17px] font-bold tracking-tight text-white">
             FoodBank POS
           </p>
-          <NavLink to="/me" className="max-w-[50%] truncate text-sm font-semibold text-forest-ink/80 hover:text-white md:hidden">
-            {displayNameOf(me)}
-          </NavLink>
+          <div className="flex max-w-[60%] items-center gap-2 md:hidden">
+            <NavLink to="/me" className="min-w-0 truncate text-sm font-semibold text-forest-ink/80 hover:text-white">
+              {displayNameOf(me)}
+            </NavLink>
+            {lockButton}
+          </div>
         </div>
         <nav aria-label="메뉴" className="px-3 pb-3 md:flex-1">
           <ul className="flex gap-1 overflow-x-auto md:flex-col md:overflow-visible">
@@ -65,6 +90,7 @@ export function AppShell() {
             <span className="max-w-full truncate text-white">{displayNameOf(me)}</span>
             <span className="text-[13px] font-medium text-forest-ink/70">{ROLE_LABEL[me.user.role]} · 내 정보</span>
           </NavLink>
+          {lockButton && <div className="mt-2 px-1 [&>button]:w-full">{lockButton}</div>}
         </div>
       </aside>
       <main id="main" tabIndex={-1} className="min-w-0 px-5 py-6 outline-none md:px-10 md:py-9">

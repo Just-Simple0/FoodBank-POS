@@ -113,7 +113,9 @@ export type UserStatus = "pending" | "active" | "disabled";
 
 export interface AdminUser {
   id: number;
-  login: string;
+  /** Tailscale 로그인. 메인 PC 전용 직원은 null. */
+  login: string | null;
+  mainPcOnly: boolean;
   displayName: string | null;
   role: Role;
   status: UserStatus;
@@ -121,6 +123,10 @@ export interface AdminUser {
   createdAt: string;
   lastSeenAt: string | null;
   activeDevices: number;
+  /** 공용 계정(메인 PC의 사무실 계정): 이 계정의 기기에서는 직원을 고르고 PIN을 넣는다. */
+  sharedAccount: boolean;
+  /** 메인 PC에서 고를 때 쓰는 PIN: 받았는지, 임시 PIN인지, 틀려서 잠겼는지. */
+  pin: { set: boolean; mustChange: boolean; locked: boolean };
 }
 
 export function useUsers() {
@@ -141,6 +147,11 @@ export function useUserDevices(id: number | null) {
     enabled: id !== null,
   });
 }
+
+export const giveTempPin = (id: number, pin: string) => api.post<{ ok: true }>(`/api/admin/users/${id}/pin`, { pin });
+export const unlockPin = (id: number) => api.post<{ ok: true }>(`/api/admin/users/${id}/pin/unlock`);
+export const addMainPcUser = (body: { name: string; role: Role; pin: string }) => api.post<{ user: AdminUser }>("/api/admin/users", body);
+export const setSharedAccount = (id: number, shared: boolean) => api.post<{ user: AdminUser }>(`/api/admin/users/${id}/shared`, { shared });
 
 export const revokeDevice = (id: number) => api.post<{ device: Device }>(`/api/admin/devices/${id}/revoke`);
 export const unblockDevice = (id: number) => api.post<{ device: Device }>(`/api/admin/devices/${id}/unblock`);

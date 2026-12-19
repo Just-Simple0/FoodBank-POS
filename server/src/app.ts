@@ -17,6 +17,8 @@ import type { UpdateChecker } from "./update-check.js";
 import { adminApprovalsRouter, myApprovalsRouter } from "./routes/approvals.js";
 import { customersRouter } from "./routes/customers.js";
 import { meRouter } from "./routes/me.js";
+import { pinRouter } from "./routes/pin.js";
+import { resolvePinSession } from "./pin-session.js";
 import { categoryPoliciesRouter, productsRouter } from "./routes/products.js";
 import { provisionsRouter } from "./routes/provisions.js";
 import { dashboardRouter } from "./routes/dashboard.js";
@@ -106,20 +108,25 @@ export function createApp(opts: AppOptions) {
 
   app.use("/api", identityMiddleware({ mode: opts.identityMode, whois: opts.whois, remoteAddressOf: opts.remoteAddressOf }));
 
+  const now = opts.now ?? (() => new Date());
   const deps: AccessDeps = {
     maxDevices: opts.maxDevicesPerUser,
     async resolve(req): Promise<AccessState> {
-      if (!req.accessState) req.accessState = await resolveAccess(opts.pool, req.identity!, opts.maxDevicesPerUser);
+      if (!req.accessState) {
+        const base = await resolveAccess(opts.pool, req.identity!, opts.maxDevicesPerUser);
+        // 공용 계정의 기기(메인 PC)는 공용 계정 자신이 아니라 고른 직원으로 쓴다. 그 계정의 어느 기기든 마찬가지.
+        req.accessState = base.state === "ok" && base.user.shared_account ? await resolvePinSession(opts.pool, req, base, now()) : base;
+      }
       return req.accessState;
     },
   };
 
-  const now = opts.now ?? (() => new Date());
+  app.use("/api/pin", pinRouter(opts.pool, deps, now));
   app.use("/api/me/approvals", myApprovalsRouter(opts.pool, deps));
-  app.use("/api/me", meRouter(opts.pool, deps));
+  app.use("/api/me", meRouter(opts.pool, deps, now));
   app.use("/api/admin/approvals", adminApprovalsRouter(opts.pool, deps, now));
   if (opts.updates) app.use("/api/admin", adminUpdateRouter(opts.pool, deps, opts.updates, now));
-  app.use("/api/admin", adminRouter(opts.pool, deps));
+  app.use("/api/admin", adminRouter(opts.pool, deps, now));
   app.use("/api/admin", adminDataRouter(opts.pool, deps, now, { dump: opts.dump, exportMax: opts.exportMax, backupStallMs: opts.backupStallMs, logError: opts.logError ?? ((e) => console.error(e)) }));
   app.use("/api/customers", customersRouter(opts.pool, deps, now));
   app.use("/api/products", productsRouter(opts.pool, deps));
