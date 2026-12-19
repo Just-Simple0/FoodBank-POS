@@ -93,9 +93,15 @@ pos service install
 1. 관리 콘솔 → DNS에서 MagicDNS와 HTTPS 인증서가 켜져 있는지 봅니다.
 2. `pos.env`(`C:\ProgramData\FoodBankPOS\pos.env`)를 메모장(관리자 권한)으로 열어 `HOST`를 `127.0.0.1`로 바꾸고 `HTTPS_PORT=443`을 넣습니다. 바꾸기 전 줄은 지우지 말고 앞에 `#`을 붙여 남겨 둡니다.
 3. `pos service install`(방화벽 규칙을 만듭니다)과 `Restart-Service FoodBankPOS`를 차례로 실행합니다.
-4. 로그에 `주소:` 줄이 나오면 그 주소로 엽니다. 예전 방식으로 열던 방화벽 규칙(`PORT` 번호를 직접 연 규칙)이 있으면 지웁니다.
+4. 로그에 `주소:` 줄이 나오면 메인 PC와 **다른 직원 기기** 한 대 이상에서 그 주소가 열리는지 확인합니다. 메인 PC에서만 열리는 것으로는 부족합니다(메인 PC 자신은 방화벽을 거치지 않습니다).
+5. 직원 기기에서 열리는 것을 확인한 뒤에만, 예전 방식으로 열던 방화벽 규칙(`PORT` 번호를 직접 연 규칙)을 지웁니다. 지우기 전에 그 규칙의 이름, 포트, 원격 주소 범위를 적어 둡니다(되돌릴 때 같은 범위로 다시 만들기 위해서).
 
-잘 안 되면 2에서 남겨 둔 `HOST` 줄을 되살리고 `HTTPS_PORT` 줄을 지운 뒤 `Restart-Service FoodBankPOS`를 실행하면 전처럼 돌아갑니다. 3에서 만든 방화벽 규칙은 그대로 남으니 `Remove-NetFirewallRule -Name FoodBankPOS-HTTPS`로 지웁니다(`pos service uninstall`도 방식과 상관없이 이 규칙을 지웁니다).
+잘 안 되면 되돌립니다.
+
+- 2에서 남겨 둔 `HOST` 줄을 되살리고 `HTTPS_PORT` 줄을 지운 뒤 `Restart-Service FoodBankPOS`를 실행합니다.
+- 3에서 만든 규칙은 `Remove-NetFirewallRule -Name FoodBankPOS-HTTPS`로 지웁니다(`pos service uninstall`도 방식과 상관없이 이 규칙을 지웁니다).
+- 5에서 예전 규칙을 이미 지웠다면 적어 둔 것과 같은 포트·같은 원격 주소 범위로 다시 만듭니다. 원격 주소는 Tailscale 주소(`100.64.0.0/10`)처럼 처음과 같이 좁게 두고, 모든 주소에 열지 않습니다. 예: `New-NetFirewallRule -DisplayName '<예전 규칙 이름>' -Direction Inbound -Action Allow -Protocol TCP -LocalPort <PORT> -RemoteAddress 100.64.0.0/10`
+- 직원 기기에서 예전 주소(`http://<tailnet IP>:<PORT>/`)가 다시 열리는지 확인합니다.
 
 메인 PC의 브라우저에서 "tailnet에서 이 기기를 찾지 못했어요"가 뜨면 메인 PC가 자기 주소로 들어온 요청을 못 알아본 것이니 개발자에게 알려 주세요.
 
