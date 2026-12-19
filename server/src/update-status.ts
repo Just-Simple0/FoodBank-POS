@@ -8,7 +8,7 @@ import { parseVersion, type UpdateStatus } from "./ops/update.js";
  * 버전·시각·결과·마지막 오류 한 줄만 담는다(경로·비밀값 없음).
  */
 
-export const STATUS_FILE = "status.json";
+const STATUS_FILE = "status.json";
 /** 이보다 오래 queued·running이면 끝나지 않은 채 멈춘 것으로 본다(다시 시작할 수 있게). */
 export const STALE_MS = 2 * 60 * 60_000;
 

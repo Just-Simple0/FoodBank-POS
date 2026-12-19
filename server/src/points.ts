@@ -11,7 +11,7 @@ export function fromTenths(tenths: number): number {
   return tenths / 10;
 }
 
-export interface PolicyItem {
+interface PolicyItem {
   category: string;
   /** 0.1점 정수 */
   priceTenths: number;

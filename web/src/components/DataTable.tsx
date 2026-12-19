@@ -22,9 +22,9 @@ declare module "@tanstack/react-table" {
   }
 }
 
-export const PAGE_SIZE = 50;
+const PAGE_SIZE = 50;
 
-export interface DataTableProps<T> {
+interface DataTableProps<T> {
   /** 화면 읽기 프로그램이 읽을 표 이름. */
   label: string;
   // 열마다 값 타입이 달라 any로 받는다(TanStack Table 권장 방식).
@@ -45,7 +45,7 @@ export interface DataTableProps<T> {
   server?: ServerPaging;
 }
 
-export interface ServerPaging {
+interface ServerPaging {
   total: number;
   /** 0부터. */
   pageIndex: number;

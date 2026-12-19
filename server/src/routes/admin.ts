@@ -15,7 +15,6 @@ const approveBody = z.object({ role: roleSchema });
 const patchBody = z
   .object({ role: roleSchema.optional(), status: z.enum(["active", "disabled"]).optional() })
   .refine((b) => b.role !== undefined || b.status !== undefined, "role 또는 status가 필요해요.");
-const usersQuery = z.object({ status: z.enum(["pending", "active", "disabled"]).optional() });
 const notificationsQuery = z.object({ open: z.enum(["0", "1"]).optional() });
 const pinBody = z.object({ pin: z.string().max(32) });
 const sharedBody = z.object({ shared: z.boolean() });
@@ -86,16 +85,14 @@ export function adminRouter(pool: Pool, deps: AccessDeps, now: () => Date = () =
   r.use(requireAccess(deps), requireManager());
 
   // 옮겨 온 예전 계정은 Tailscale 계정이 없어 접속할 수 없으므로 목록에 넣지 않는다(기록을 잇는 데만 쓴다).
-  r.get("/users", async (req, res) => {
-    const { status } = usersQuery.parse(req.query);
+  r.get("/users", async (_req, res) => {
     const { rows } = await pool.query(
       `SELECT u.id, u.tailscale_login, u.display_name, u.role, u.status, u.main_pc_only, u.shared_account, u.approved_at, u.created_at, u.last_seen_at,
               (SELECT count(*) FROM devices d WHERE d.user_id = u.id AND d.status = 'active') AS active_devices,
               u.pin_hash IS NOT NULL AS has_pin, u.pin_must_change, u.pin_locked_at IS NOT NULL AS pin_locked
          FROM users u
-        WHERE u.tailscale_login IS NOT NULL AND ($1::text IS NULL OR u.status = $1)
+        WHERE u.tailscale_login IS NOT NULL
         ORDER BY u.status = 'pending' DESC, u.created_at`,
-      [status ?? null],
     );
     res.json({ users: rows.map(userView) });
   });

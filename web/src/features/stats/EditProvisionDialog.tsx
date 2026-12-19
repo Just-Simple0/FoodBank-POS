@@ -22,7 +22,7 @@ interface LifeloveAsk {
 }
 
 /** 서버의 분기 키(2026-Q4)를 읽는 말로. */
-export function quarterText(q: string): string {
+function quarterText(q: string): string {
   const m = /^(\d{4})-Q([1-4])$/.exec(q);
   return m ? `${m[1]}년 ${m[2]}분기` : q;
 }

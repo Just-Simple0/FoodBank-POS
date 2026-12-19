@@ -4,7 +4,7 @@ import { PAGE_SIZES, type SearchParams } from "../../api/stats";
 import { cn } from "../../lib/cn";
 import { inputClass } from "../provision/Field";
 
-export const EMPTY_SEARCH: SearchParams = { q: "", field: "", fq: "", exact: false };
+const EMPTY_SEARCH: SearchParams = { q: "", field: "", fq: "", exact: false };
 
 /**
  * 표 하나의 검색·정렬·쪽 상태. 검색어는 잠깐 멈췄을 때 반영한다.
@@ -69,7 +69,7 @@ export function useListState<S extends string>(defaultSort: S, defaultDir: "asc"
   };
 }
 
-export type ListState = ReturnType<typeof useListState>;
+type ListState = ReturnType<typeof useListState>;
 
 /** 통합 검색 + 상세 검색(칸 고르기, 정확히 일치). 칸 목록은 예전 앱의 '목록 선택'과 같다. */
 export function SearchBar({

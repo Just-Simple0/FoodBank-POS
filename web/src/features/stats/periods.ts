@@ -8,7 +8,7 @@ export function addDays(day: string, n: number): string {
 
 const pad = (n: number) => String(n).padStart(2, "0");
 
-export function monthStart(day: string): string {
+function monthStart(day: string): string {
   return `${day.slice(0, 7)}-01`;
 }
 
@@ -27,7 +27,7 @@ export function addMonths(month: string, n: number): string {
   return `${d.getUTCFullYear()}-${pad(d.getUTCMonth() + 1)}`;
 }
 
-export type QuickRange = "today" | "yesterday" | "week" | "month" | "lastMonth";
+type QuickRange = "today" | "yesterday" | "week" | "month" | "lastMonth";
 export const QUICK_RANGES: { id: QuickRange; label: string }[] = [
   { id: "today", label: "오늘" },
   { id: "yesterday", label: "어제" },

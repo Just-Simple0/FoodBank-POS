@@ -5,7 +5,7 @@ import type { CartLine } from "./cart";
  * 고객 이름·연락처는 남기지 않고 고객 번호와 상품 줄만 남긴다. 같은 날, 같은 계정·기기에서만 되살린다.
  * 날짜가 지난 것은 열 때 지운다.
  */
-export interface DraftVisitor {
+interface DraftVisitor {
   customerId: number;
   lifelove: boolean;
   lines: CartLine[];

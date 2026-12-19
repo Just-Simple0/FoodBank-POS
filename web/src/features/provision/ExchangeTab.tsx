@@ -24,7 +24,7 @@ import { useCartShortcuts } from "./useCartShortcuts";
 import { CONFIRM_CHANGED, Warnings, type ServerWarnings } from "./Warnings";
 
 /** 제공 기록의 품목을 장바구니 줄로. 같은 상품이 두 줄이면 합친다. */
-export function linesOf(p: Provision): CartLine[] {
+function linesOf(p: Provision): CartLine[] {
   const out: CartLine[] = [];
   for (const i of p.items) {
     const base = i.productId !== null ? { productId: i.productId } : { productId: null, originalItemId: i.id };

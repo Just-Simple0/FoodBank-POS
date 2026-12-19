@@ -2,7 +2,7 @@ import { Dialog } from "radix-ui";
 import type { ReactNode } from "react";
 import { cn } from "../lib/cn";
 
-export interface ModalProps {
+interface ModalProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   title: string;

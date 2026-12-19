@@ -81,7 +81,7 @@ export const ROLE_LABEL: Record<Role, string> = { staff: "사무직", manager: "
 
 // ── 내가 보낸 승인 요청 ──
 
-export const myApprovalsKey = ["me", "approvals"] as const;
+const myApprovalsKey = ["me", "approvals"] as const;
 
 /** 내가 보낸 승인 요청(최근 100건). 처리 결과·처리한 사람·거부 사유가 함께 온다. */
 export function useMyApprovals() {

@@ -7,7 +7,6 @@ import { promisify } from "node:util";
  * 해시는 DB가 새어도 바로 읽히지 않게 느린 scrypt로 둔다(새 의존성 없이 Node 기본).
  */
 
-export const PIN_LENGTH = 6;
 export const PIN_MAX_FAILS = 5;
 
 const scrypt = promisify(crypto.scrypt) as (pw: string, salt: Buffer, len: number, opts: crypto.ScryptOptions) => Promise<Buffer>;

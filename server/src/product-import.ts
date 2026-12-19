@@ -15,7 +15,7 @@ const cell = z
   .default("");
 
 /** 화면이 엑셀에서 읽어 보내는 한 줄. 글자 그대로 보내고 서버가 정리한다. */
-export const productImportRow = z.object({
+const productImportRow = z.object({
   /** 엑셀의 행 번호(안내용). */
   row: z.number().int().min(1).max(1_000_000),
   name: cell,
@@ -48,7 +48,7 @@ export type ProductImportSummary = z.infer<typeof productSummarySchema>;
 
 type Action = "new" | "update" | "same" | "error";
 
-export interface PlannedProductRow {
+interface PlannedProductRow {
   row: number;
   action: Action;
   productId?: number;
@@ -61,7 +61,7 @@ export interface PlannedProductRow {
   errors: string[];
 }
 
-export interface ProductImportPlan {
+interface ProductImportPlan {
   rows: PlannedProductRow[];
   summary: ProductImportSummary;
 }
@@ -78,7 +78,7 @@ interface Normalized {
 }
 
 /** 이름을 맞춰 볼 때 쓰는 모양: 앞뒤 공백 떼고, 가운데 공백 하나로, 소문자. */
-export const nameKey = (s: string) => tidyName(s).toLowerCase();
+const nameKey = (s: string) => tidyName(s).toLowerCase();
 /** nameKey와 같은 식(SQL). */
 // JS의 nameKey와 같은 공백 목록을 쓴다(DB 로캘에 따라 \s가 달라지지 않게).
 const NAME_KEY_SQL = `lower(${tidyNameSql("name")})`;

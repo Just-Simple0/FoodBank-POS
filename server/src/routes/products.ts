@@ -21,7 +21,7 @@ import {
 } from "../product-import.js";
 import { isEan13 } from "../points.js";
 
-export interface ProductRow {
+interface ProductRow {
   id: number;
   name: string;
   category: string;
@@ -29,9 +29,9 @@ export interface ProductRow {
   barcode: string | null;
 }
 
-export const PRODUCT_COLS = "id, name, category, price, barcode";
+const PRODUCT_COLS = "id, name, category, price, barcode";
 
-export function productView(p: ProductRow) {
+function productView(p: ProductRow) {
   return { id: p.id, name: p.name, category: p.category, price: Number(p.price), barcode: p.barcode };
 }
 
@@ -40,9 +40,9 @@ export function escapeLike(s: string): string {
   return s.replace(/[\\%_]/g, (c) => `\\${c}`);
 }
 
-export const PRODUCT_PAGE_SIZE = 50;
+const PRODUCT_PAGE_SIZE = 50;
 /** 내보내기 한 번에 넣는 최대 줄 수. */
-export const PRODUCT_EXPORT_LIMIT = 20000;
+const PRODUCT_EXPORT_LIMIT = 20000;
 
 const searchQuery = z.object({ q: text().pipe(z.string().trim().min(1).max(50)) });
 const barcodeParam = z.object({ code: z.string() });
@@ -81,7 +81,7 @@ const listQuery = filterQuery.extend({
 const importJson = express.json({ limit: "4mb" });
 const commitBody = productImportBody.extend({ expected: productSummarySchema });
 
-export const productNotFound = () => new HttpError(404, "PRODUCT_NOT_FOUND", "상품을 찾지 못했어요. 그사이 지워졌을 수 있어요.");
+const productNotFound = () => new HttpError(404, "PRODUCT_NOT_FOUND", "상품을 찾지 못했어요. 그사이 지워졌을 수 있어요.");
 const stale = () => new HttpError(409, "STALE", "다른 자리에서 먼저 고쳤어요. 새로 불러온 뒤 다시 하세요.");
 
 /** 다른 상품과 바코드가 겹치는지(바깥 별칭 p). */

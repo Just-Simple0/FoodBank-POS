@@ -67,7 +67,7 @@ export function parseBirth(raw: string, today: string): string | null {
 }
 
 /** 전화번호 칸: 숫자만 남겨 0으로 시작하는 9~11자리인지. 빈 칸은 null. */
-export function parsePhone(raw: string): string | null | undefined {
+function parsePhone(raw: string): string | null | undefined {
   const d = raw.replace(/[\s\-.()]/g, "");
   if (!d) return null;
   return /^0\d{8,10}$/.test(d) ? d : undefined;

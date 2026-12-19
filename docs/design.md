@@ -91,7 +91,7 @@
 | `GET /api/me` | 신원 확인된 모두 | 내 상태(`ok`/`pending_user`/`disabled`/`device_limit`/`device_conflict`/`device_blocked`/`pin_required`), 역할, 지금 기기, 메인 PC에서 고른 직원이면 PIN 세션(`pin`: 번호·임시 PIN 여부·잠기는 시간) |
 | `GET /api/me/devices` | 승인+등록 | 내 기기 목록 |
 | `POST /api/me/devices/:id/revoke` | 승인+등록 | 내 다른 기기 해제(관리직 알림) |
-| `GET /api/admin/users?status=` | 관리직 | 계정 목록 |
+| `GET /api/admin/users` | 관리직 | 계정 목록 |
 | `POST /api/admin/users/:id/approve` `{role}` | 관리직 | 첫 접속 승인 |
 | `PATCH /api/admin/users/:id` `{role?, status?}` | 관리직 | 역할 변경, 사용 중지/재개 |
 | `GET /api/admin/users/:id/devices` | 관리직 | 그 계정의 기기 |

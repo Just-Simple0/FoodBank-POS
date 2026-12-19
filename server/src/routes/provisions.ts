@@ -25,7 +25,7 @@ import { lifeloveInQuarter, monthVisit } from "./customers.js";
 import { loadPolicies } from "./products.js";
 
 /** 교환할 수 있는 기간(제공한 때부터) */
-export const EXCHANGE_DAYS = 50;
+const EXCHANGE_DAYS = 50;
 const LIMIT_TENTHS = POINT_LIMIT * 10;
 
 const MAX_QTY = 999;

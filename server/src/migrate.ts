@@ -9,7 +9,7 @@ export const defaultMigrationsDir = path.resolve(path.dirname(fileURLToPath(impo
 // 여러 프로세스가 동시에 마이그레이션하지 않게 잡는 advisory lock 번호(임의 상수).
 const LOCK_KEY = 4_270_331;
 
-export interface MigrationFile {
+interface MigrationFile {
   version: string;
   file: string;
 }
@@ -37,7 +37,7 @@ async function ensureTable(pool: Queryable): Promise<void> {
   )`);
 }
 
-export async function appliedVersions(pool: Pool): Promise<Set<string>> {
+async function appliedVersions(pool: Pool): Promise<Set<string>> {
   await ensureTable(pool);
   const { rows } = await pool.query<{ version: string }>("SELECT version FROM schema_migrations");
   return new Set(rows.map((r) => r.version));

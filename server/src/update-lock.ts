@@ -18,7 +18,7 @@ import { STALE_MS } from "./update-status.js";
  * 프로세스 번호·시각만 담는다(경로·비밀값 없음).
  */
 
-export const LOCK_FILE = "update.lock";
+const LOCK_FILE = "update.lock";
 export const GUARD_FILE = "update.lock.guard";
 /** libuv(Windows)의 UV_FS_O_EXLOCK: 나눠 쓰기 없이 연다. 열려 있는 동안 다른 열기는 EBUSY. */
 const UV_FS_O_EXLOCK = 0x10000000;
@@ -27,7 +27,7 @@ const GUARD_WAIT_MS = 20;
 /** 반쯤 쓴 잠금 파일을 버려진 것으로 보기까지(쓰는 중인 다른 프로세스를 기다린다). */
 const UNREADABLE_GRACE_MS = 60_000;
 
-export type LockOwner = "screen" | "cli";
+type LockOwner = "screen" | "cli";
 
 export interface LockInfo {
   owner: LockOwner;
@@ -93,7 +93,7 @@ let cachedBoot: { v: string | undefined } | null = null;
  * 부팅 번호. 벽시계로 계산하지 않는다(시계를 고치면 바뀌므로).
  * Windows: 부팅마다 늘어나는 레지스트리 값 BootId. Linux: /proc/sys/kernel/random/boot_id. 모르면 undefined.
  */
-export function bootId(): string | undefined {
+function bootId(): string | undefined {
   if (cachedBoot) return cachedBoot.v;
   let v: string | undefined;
   try {
@@ -114,7 +114,7 @@ export function bootId(): string | undefined {
   return v;
 }
 
-export const defaultLockEnv = (): LockEnv => ({ now: () => new Date(), pid: process.pid, alive: processAlive, boot: bootId });
+const defaultLockEnv = (): LockEnv => ({ now: () => new Date(), pid: process.pid, alive: processAlive, boot: bootId });
 
 /** 잠금을 잡을 때와 지금의 부팅 번호가 둘 다 있고 다르면 PC를 다시 시작한 것. */
 function rebooted(boot: string | undefined, env: LockEnv): boolean {

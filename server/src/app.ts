@@ -26,7 +26,7 @@ import { statsRouter } from "./routes/stats.js";
 import { HolidayCalendar, nagerHolidays, type HolidaySource } from "./holidays.js";
 import { WhoIsUnavailableError, type WhoIs } from "./tailscale/whois.js";
 
-export interface AppOptions {
+interface AppOptions {
   pool: Pool;
   whois: WhoIs;
   identityMode: IdentityMode;

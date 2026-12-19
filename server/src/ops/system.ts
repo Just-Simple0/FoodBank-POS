@@ -368,15 +368,6 @@ export function missingMessage(p: InstallPaths, missing: string[]): string {
   );
 }
 
-/** 전체 설치에 없는 앱 이름들(9단계 이름. Scoop 전체 설치만 본다). */
-export function missingGlobalApps(env: NodeJS.ProcessEnv, apps: AppName[]): AppName[] {
-  return missingApps(scoopInstall(env), apps);
-}
-
-export function missingGlobalMessage(env: NodeJS.ProcessEnv, missing: string[]): string {
-  return missingMessage(scoopInstall(env), missing);
-}
-
 /**
  * 설치 폴더(Scoop 전체 설치 폴더 또는 .exe 설치 폴더)를 SYSTEM·Administrators만 고치고 Users는 읽고 실행만 하게 막는다.
  * %ProgramData% 아래는 기본으로 보통 사용자도 새 파일을 만들 수 있어(DLL을 끼워 넣는 등) 그대로 두면 안 된다.
@@ -410,11 +401,6 @@ foreach ($r in @($check.GetAccessRules($true, $true, [System.Security.Principal.
 export async function lockInstall(run: Runner, p: InstallPaths): Promise<boolean> {
   const r = await powershell(run, LOCK_SCOOP, { POS_TARGET: p.root });
   return r.code === 0;
-}
-
-/** Scoop 전체 설치 폴더를 막는다. 실패하면 false. */
-export async function lockGlobalScoop(run: Runner, env: NodeJS.ProcessEnv): Promise<boolean> {
-  return lockInstall(run, scoopInstall(env));
 }
 
 export function exe(platform: NodeJS.Platform, name: string) {

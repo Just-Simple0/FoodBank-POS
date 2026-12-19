@@ -13,7 +13,7 @@ export class XlsxError extends Error {
 }
 
 /** 올릴 수 있는 파일 크기. 고객 명단은 수천 줄이어도 1MB 안팎이다. */
-export const MAX_XLSX_BYTES = 10 * 1024 * 1024;
+const MAX_XLSX_BYTES = 10 * 1024 * 1024;
 /** 압축을 푼 한 부분의 최대 크기(압축 폭탄 막기). */
 const MAX_PART_BYTES = 60 * 1024 * 1024;
 /** 풀어낸 부분을 모두 합친 크기 한도. */
