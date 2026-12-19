@@ -1,6 +1,7 @@
 import type { Approval, AuditGroup, AuditLog, Notification, RecordCounts, UpdateRun } from "../../api/admin";
 import { ROLE_LABEL } from "../../api/me";
 import { formatCount, formatDateTime, formatDay } from "../../lib/format";
+import { formatPoints } from "../../lib/points";
 
 /** 관리 화면의 글자들. 서버의 영어 이름을 사람이 읽는 말로 바꾼다. */
 
@@ -88,6 +89,7 @@ export const APPROVAL_TYPE_LABEL: Record<string, string> = {
   provision_update: "제공 내역 수정",
   provision_delete: "제공 내역 삭제",
   lifelove_delete: "생명사랑 취소",
+  product_delete: "상품 삭제",
 };
 export const approvalTypeLabel = (type: string) => typeLabel(APPROVAL_TYPE_LABEL, type);
 
@@ -177,6 +179,10 @@ export function approvalTarget(a: Approval): string {
       return p.name ? `${nameBirth(p.name, p.birth)} · 지워짐` : "지워진 고객";
     case "customer_bulk_upload":
       return `${formatCount(Number(p.rowCount) || 0)}줄`;
+    case "product_delete": {
+      // 요청할 때의 상품(이름 · 분류).
+      return [str(p.name), str(p.category)].filter(Boolean).join(" · ") || "-";
+    }
     case "provision_update":
     case "provision_delete":
     case "lifelove_delete": {
@@ -205,6 +211,10 @@ export function approvalSummary(a: Approval): string {
     }
     case "customer_delete":
       return "고객 삭제";
+    case "product_delete": {
+      const price = Number(p.price);
+      return [Number.isFinite(price) ? `${formatPoints(price)}점` : "", str(p.barcode) ? `바코드 ${str(p.barcode)}` : ""].filter(Boolean).join(" · ") || "상품 삭제";
+    }
     case "customer_bulk_upload": {
       const s = obj(p.summary);
       const n = (k: string) => formatCount(Number(s[k]) || 0);

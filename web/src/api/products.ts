@@ -138,8 +138,10 @@ export function updateProduct(id: number, version: string, product: ProductInput
   return api.patch<{ product: Product }>(`/api/products/${id}`, { version, product }).then((r) => r.product);
 }
 
-export function deleteProduct(id: number, version: string) {
-  return api.post<{ deleted: number }>(`/api/products/${id}/delete`, { version });
+/** 관리직은 바로 지우고(done), 사무직은 승인 요청이 된다(requested, 202). */
+export async function deleteProduct(id: number, version: string): Promise<{ kind: "done" } | { kind: "requested"; approvalId: number }> {
+  const r = await api.post<{ deleted: number } | { approval: { id: number } }>(`/api/products/${id}/delete`, { version });
+  return "approval" in r ? { kind: "requested", approvalId: r.approval.id } : { kind: "done" };
 }
 
 export function exportProducts(p: Pick<ProductListParams, "q" | "category" | "uncategorized" | "dup">) {

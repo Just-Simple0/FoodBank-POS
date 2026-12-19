@@ -87,7 +87,9 @@ export type ApprovalPayload =
   // 통계 화면의 제공 기록 고치기·지우기·생명사랑 취소(6단계). summary는 승인 화면에 보일 이름·제공일시.
   | { type: "provision_update"; targetId: number; payload: { version: number; summary: ProvisionSummary }; changes: ProvisionChanges }
   | { type: "provision_delete"; targetId: number; payload: { version: number; summary: ProvisionSummary } }
-  | { type: "lifelove_delete"; targetId: number; payload: { version: number; summary: ProvisionSummary } };
+  | { type: "lifelove_delete"; targetId: number; payload: { version: number; summary: ProvisionSummary } }
+  // 사무직의 상품 지우기(기능 추가 12). 요청할 때의 상품 정보를 승인 화면에 보인다.
+  | { type: "product_delete"; targetId: number; payload: { version: string; name: string; category: string; price: number; barcode: string | null } };
 
 export interface ProvisionSummary {
   customerName: string;
@@ -113,7 +115,7 @@ export async function requestApproval(c: Client, req: ApprovalPayload, requested
   const id = rows[0]!.id;
   // 알림에는 개인정보 없이 번호와 종류만.
   await notify(c, "pending_approval", { approvalId: id, type: req.type });
-  await audit(c, "approval_requested", requestedBy, { approvalId: id, type: req.type, ...("targetId" in req ? { [req.type.startsWith("customer_") ? "customerId" : "provisionId"]: req.targetId } : {}) });
+  await audit(c, "approval_requested", requestedBy, { approvalId: id, type: req.type, ...("targetId" in req ? { [req.type.startsWith("customer_") ? "customerId" : req.type.startsWith("product_") ? "productId" : "provisionId"]: req.targetId } : {}) });
   return id;
 }
 

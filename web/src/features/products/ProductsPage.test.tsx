@@ -193,7 +193,7 @@ describe("상품 목록", () => {
     ]);
   });
 
-  it("사무직은 추가·고치기만 되고 지우기 버튼이 없다", async () => {
+  it("사무직은 추가·고치기는 바로 되고, 지우기는 승인 요청을 보낸다", async () => {
     const user = userEvent.setup();
     const { calls } = routes(
       {
@@ -207,6 +207,7 @@ describe("상품 목록", () => {
     let dialog = await screen.findByRole("dialog", { name: "상품 정보" });
     await within(dialog).findByLabelText("점수");
     expect(within(dialog).queryByRole("button", { name: "상품 지우기" })).not.toBeInTheDocument();
+    expect(within(dialog).getByRole("button", { name: "지우기 승인 요청" })).toBeInTheDocument();
     await user.click(within(dialog).getByRole("button", { name: "취소" }));
     await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
 
@@ -225,6 +226,39 @@ describe("상품 목록", () => {
     await toastShown("상품을 추가했어요.");
     const post = calls.find((c) => c.init?.method === "POST" && c.url === "/api/products")!;
     expect(JSON.parse(String(post.init!.body))).toEqual({ name: "라면", category: "면류", price: 1, barcode: null });
+  });
+
+  it("사무직의 지우기 승인 요청: 확인 뒤 보내고, 이미 기다리는 요청이 있으면 알린다", async () => {
+    const user = userEvent.setup();
+    let posts = 0;
+    const { calls } = routes(
+      {
+        "GET /api/products/1": () => ({ body: { product: prod() } }),
+        "POST /api/products/1/delete": () =>
+          posts++ === 0
+            ? { status: 202, body: { approval: { id: 5 } } }
+            : { status: 409, body: { error: "ALREADY_REQUESTED", message: "이 상품을 지우는 승인 요청이 이미 기다리고 있어요." } },
+      },
+      staffMe(),
+    );
+    renderApp("/products");
+    await user.click(await screen.findByRole("button", { name: "쌀 10kg" }));
+    let dialog = await screen.findByRole("dialog", { name: "상품 정보" });
+    await user.click(await within(dialog).findByRole("button", { name: "지우기 승인 요청" }));
+    let confirm = await screen.findByRole("alertdialog", { name: "쌀 10kg 상품을 지우도록 요청할까요?" });
+    expect(within(confirm).getByText(/관리직이 승인하면 지워져요/)).toBeInTheDocument();
+    await user.click(within(confirm).getByRole("button", { name: "승인 요청" }));
+    await toastShown("승인 요청을 보냈어요. 관리직이 승인하면 지워져요.");
+    expect(JSON.parse(String(calls.find((c) => c.url === "/api/products/1/delete")!.init!.body))).toEqual({ version: "v1" });
+    await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+
+    // 다시 보내면 서버 안내가 확인 창에 보인다
+    await user.click(await screen.findByRole("button", { name: "쌀 10kg" }));
+    dialog = await screen.findByRole("dialog", { name: "상품 정보" });
+    await user.click(await within(dialog).findByRole("button", { name: "지우기 승인 요청" }));
+    confirm = await screen.findByRole("alertdialog", { name: "쌀 10kg 상품을 지우도록 요청할까요?" });
+    await user.click(within(confirm).getByRole("button", { name: "승인 요청" }));
+    expect(await within(confirm).findByText("이 상품을 지우는 승인 요청이 이미 기다리고 있어요.")).toBeInTheDocument();
   });
 
   it("관리직은 확인 뒤 지운다", async () => {
