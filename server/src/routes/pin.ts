@@ -52,6 +52,17 @@ export function pinRouter(pool: Pool, deps: AccessDeps, now: () => Date): Router
         [body.userId],
       );
       const u = rows[0];
+      // 이 기기의 공용 계정이 그사이 사용 중지되거나 공용에서 풀렸으면 세션을 만들지 않는다.
+      // 관리직의 사용 중지·공용 해제는 그 계정 줄을 FOR UPDATE로 잡으므로, 여기서 같은 줄을 FOR SHARE로 잡아 차례를 맞춘다
+      // (그쪽이 먼저면 바뀐 상태를 보고 막고, 이쪽이 먼저면 그쪽이 이 세션까지 끝낸다). 직원 줄 다음에 잡아 잠금 순서를 지킨다.
+      const { rows: owner } = await c.query<{ ok: boolean }>(
+        `SELECT (status = 'active' AND shared_account) AS ok FROM users
+          WHERE id = (SELECT user_id FROM devices WHERE id = $1) FOR SHARE`,
+        [device.id],
+      );
+      if (!owner[0]?.ok) {
+        return { ok: false as const, error: new HttpError(409, "NOT_SHARED", "메인 PC(공용 계정의 기기)가 아니에요.") };
+      }
       if (!u || !u.pin_hash) {
         await verifyPin(body.pin, await dummyPinHash());
         return { ok: false as const, error: new HttpError(404, "STAFF_NOT_FOUND", "고를 수 없는 직원이에요. 목록을 새로 고치세요.") };
