@@ -16,7 +16,7 @@ const sizes: Record<Size, string> = {
   sm: "h-8 px-3 text-sm",
 };
 
-export interface ButtonProps extends ButtonHTMLAttributes<HTMLButtonElement> {
+interface ButtonProps extends ButtonHTMLAttributes<HTMLButtonElement> {
   variant?: Variant;
   size?: Size;
   /** 처리 중. 누를 수 없고 글자 옆에 진행 표시가 붙는다. */

@@ -14,7 +14,7 @@ export interface Overview {
   supportCustomers: number;
 }
 
-export interface MonthDays {
+interface MonthDays {
   month: string;
   days: { day: string; visitors: number }[];
   total: number;
@@ -28,7 +28,7 @@ export interface SearchParams {
   exact: boolean;
 }
 
-export interface PageParams {
+interface PageParams {
   dir: "asc" | "desc";
   page: number;
   pageSize: number;
@@ -80,7 +80,7 @@ interface Paged {
 }
 
 export const PAGE_SIZES = [10, 20, 50, 100] as const;
-export const statsKey = ["stats"] as const;
+const statsKey = ["stats"] as const;
 
 /** 제공을 고치거나 지운 뒤 다시 불러올 것: 통계, 고객(제공 현황), 교환할 제공 목록. */
 export function refreshAfterProvisionChange(qc: QueryClient) {
@@ -128,7 +128,7 @@ export function useMonthDays(month: string | null) {
   });
 }
 
-export interface ProvisionQuery extends SearchParams {
+interface ProvisionQuery extends SearchParams {
   from: string;
   to: string;
   sort: ProvisionSort;
@@ -147,7 +147,7 @@ export function useProvisionList(p: ProvisionQuery & PageParams, enabled = true)
 export const exportProvisions = (p: ProvisionQuery & { dir: "asc" | "desc" }) =>
   api.get<{ provisions: ProvisionRow[] }>(`/api/stats/provisions/export${provisionQs(p)}`).then((r) => r.provisions);
 
-export interface VisitQuery extends SearchParams {
+interface VisitQuery extends SearchParams {
   fy: string;
   sort: VisitSort;
 }
@@ -163,7 +163,7 @@ export function useVisitList(p: VisitQuery & PageParams) {
 export const exportVisits = (p: VisitQuery & { dir: "asc" | "desc" }) =>
   api.get<{ visits: VisitRow[] }>(`/api/stats/visits/export${visitQs(p)}`).then((r) => r.visits);
 
-export interface LifeQuery extends SearchParams {
+interface LifeQuery extends SearchParams {
   quarter: string;
   sort: LifeSort;
 }

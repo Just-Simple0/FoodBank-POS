@@ -59,7 +59,6 @@ export interface Confirm {
   lifeloveRepeat?: boolean;
 }
 
-export const customerSearchKey = (q: string) => ["customers", "search", q] as const;
 export const provisionStatusKey = (id: number) => ["customers", id, "provision-status"] as const;
 export const exchangeableKey = (customerId: number) => ["provisions", "exchangeable", customerId] as const;
 

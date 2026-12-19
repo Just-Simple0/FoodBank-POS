@@ -4,7 +4,7 @@ import { text } from "./text.js";
 /** 고객 상태. 사무직은 '지원'만 본다(설계 3장). */
 export const STATUSES = ["지원", "중단", "제외", "사망"] as const;
 export type CustomerStatus = (typeof STATUSES)[number];
-export const GENDERS = ["남", "여"] as const;
+const GENDERS = ["남", "여"] as const;
 
 /**
  * 이름에서 지우는 글자: 공백류(전각·줄바꿈 없는 공백 포함)와 하이픈.
@@ -66,7 +66,7 @@ export interface CustomerFields {
   note: string;
 }
 export type FieldName = keyof CustomerFields;
-export const FIELD_NAMES: readonly FieldName[] = [
+const FIELD_NAMES: readonly FieldName[] = [
   "name",
   "birth",
   "gender",
@@ -154,7 +154,7 @@ export function parseBirth(raw: string, today: string): string | null {
 }
 
 /** 국내 전화번호(숫자만): 0으로 시작하는 9~11자리. */
-export const isPhoneDigits = (s: string) => /^0\d{8,10}$/.test(s);
+const isPhoneDigits = (s: string) => /^0\d{8,10}$/.test(s);
 const isMobile = (s: string) => /^01[016789]/.test(s);
 
 /**

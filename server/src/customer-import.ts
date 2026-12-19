@@ -42,7 +42,7 @@ const cell = z
   .default("");
 
 /** 화면이 엑셀에서 읽어 보내는 한 줄. 모두 글자 그대로(정리는 서버가 한다). 주민번호는 보내지 않는다. */
-export const importRow = z.object({
+const importRow = z.object({
   /** 엑셀의 행 번호(안내용). */
   row: z.number().int().min(1).max(1_000_000),
   name: cell,
@@ -100,7 +100,7 @@ export function cleanName(s: string): string {
   return tidyName(tidyName(s).replace(/^\d+ ?[.)\-] ?/, ""));
 }
 
-export function normalizeRow(raw: ImportRow, today: string, staff = false): Normalized {
+function normalizeRow(raw: ImportRow, today: string, staff = false): Normalized {
   // 사무직이 올린 파일의 상태·이용자구분·이용자분류 칸은 읽지 않는다.
   const r = staff ? { ...raw, status: "", userType: "", category: "" } : raw;
   const errors: string[] = [];
@@ -171,8 +171,8 @@ export const LABEL: Record<FieldName, string> = {
   note: "비고",
 };
 
-export type RowAction = "new" | "update" | "same" | "error";
-export interface PlannedRow {
+type RowAction = "new" | "update" | "same" | "error";
+interface PlannedRow {
   row: number;
   action: RowAction;
   customerId?: number;
@@ -183,7 +183,7 @@ export interface PlannedRow {
   errors: string[];
   warnings: string[];
 }
-export interface ImportPlan {
+interface ImportPlan {
   rows: PlannedRow[];
   /** version은 확인값(digest)에만 쓰고 화면에는 보내지 않는다. */
   stop: { id: number; name: string; birth: string | null; version: string }[];

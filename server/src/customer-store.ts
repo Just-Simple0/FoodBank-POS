@@ -16,7 +16,7 @@ import type { ProvisionChanges } from "./provision-store.js";
 
 /** 고객 행과 고칠 때 맞춰 볼 판(version). */
 export type CustomerWithVersion = CustomerDbRow & { version: string };
-export const CUSTOMER_SELECT = `${CUSTOMER_COLS}, updated_at::text AS version`;
+const CUSTOMER_SELECT = `${CUSTOMER_COLS}, updated_at::text AS version`;
 
 export const notFound = () => new HttpError(404, "CUSTOMER_NOT_FOUND", "고객을 찾지 못했어요.");
 export const stale = () => new HttpError(409, "STALE", "다른 자리에서 먼저 고쳤어요. 새로 불러온 뒤 다시 하세요.");
@@ -79,7 +79,7 @@ export async function deleteCustomer(db: Queryable, id: number): Promise<void> {
 
 // ── 사무직의 승인 요청 ──────────────────────────────────────────
 
-export type ApprovalPayload =
+type ApprovalPayload =
   | { type: "customer_add"; payload: { customer: CustomerFields; allowDuplicate: boolean } }
   | { type: "customer_update"; targetId: number; payload: { version: string; allowDuplicate: boolean }; changes: Changes }
   | { type: "customer_delete"; targetId: number; payload: { version: string; name: string; birth: string | null } }

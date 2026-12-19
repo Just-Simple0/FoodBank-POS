@@ -20,7 +20,7 @@ export interface Dashboard {
   recentProducts: { id: number; name: string; updatedAt: string }[];
 }
 
-export const dashboardKey = ["dashboard"] as const;
+const dashboardKey = ["dashboard"] as const;
 
 /**
  * 제공·상품 수정·통계 삭제 뒤 첫 화면으로 돌아오면 바로 새 숫자를 받도록 열 때마다 다시 읽는다

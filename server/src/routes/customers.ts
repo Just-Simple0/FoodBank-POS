@@ -35,9 +35,9 @@ import { text } from "../text.js";
 
 export { NAME_NORM_SQL, normalizeName };
 
-export const LIST_PAGE_SIZE = 50;
+const LIST_PAGE_SIZE = 50;
 /** 내보내기 한 번에 넣는 최대 줄 수. */
-export const EXPORT_LIMIT = 20000;
+const EXPORT_LIMIT = 20000;
 const SORTS = { name: 'c.name COLLATE "C"', birth: "c.birth", region1: 'c.region1 COLLATE "C"', lastVisit: "lv.last_visit" } as const;
 
 const listQuery = z.object({

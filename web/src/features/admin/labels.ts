@@ -81,7 +81,7 @@ function typeLabel(map: Readonly<Record<string, string>>, type: string): string 
 
 export const auditTypeLabel = (type: string) => typeLabel(AUDIT_TYPE_LABEL, type);
 
-export const APPROVAL_TYPE_LABEL: Record<string, string> = {
+const APPROVAL_TYPE_LABEL: Record<string, string> = {
   customer_add: "고객 등록",
   customer_update: "고객 수정",
   customer_delete: "고객 삭제",
@@ -344,7 +344,7 @@ const backupFailText = (reason: string) => ownLabel(BACKUP_FAIL_TEXT, reason) ??
 
 export type AdminTab = "users" | "approvals" | "notifications" | "data";
 
-export const NOTIFICATION_LABEL: Record<string, string> = {
+const NOTIFICATION_LABEL: Record<string, string> = {
   pending_user: "승인 대기 계정",
   pending_approval: "승인 요청",
   old_records: "3년 지난 기록",

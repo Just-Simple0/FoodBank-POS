@@ -12,7 +12,7 @@ import { isNewer, type UpdateStatus } from "./ops/update.js";
 /** 화면에서 업데이트하는 방법. screen: 관리직 화면의 버튼(.exe 설치). terminal: 메인 PC에서 pos update(Scoop 설치 등). */
 export type UpdateMode = "screen" | "terminal";
 
-export interface UpdateView {
+interface UpdateView {
   current: string;
   latest: string | null;
   newer: boolean;
@@ -47,8 +47,8 @@ export class UpdateBusyError extends Error {
   }
 }
 
-export const UPDATE_FIRST_MS = 60_000;
-export const UPDATE_EVERY_MS = 24 * 60 * 60_000;
+const UPDATE_FIRST_MS = 60_000;
+const UPDATE_EVERY_MS = 24 * 60 * 60_000;
 
 /** 확인 결과에 맞춰 알림을 고친다. */
 export async function syncUpdateNotice(db: Queryable, current: string, latest: string): Promise<void> {

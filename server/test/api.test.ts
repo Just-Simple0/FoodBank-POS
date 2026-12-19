@@ -182,9 +182,12 @@ describe("첫 접속과 승인", () => {
     const ip = net.addDevice("staff@example.com");
     const first = await as(ip, "staff@example.com").get("/api/me");
 
-    const list = await as(mgr.ip, mgr.login).get("/api/admin/users?status=pending");
+    const list = await as(mgr.ip, mgr.login).get("/api/admin/users");
     assert.equal(list.status, 200);
-    assert.equal(list.body.users.length, 1);
+    assert.deepEqual(
+      list.body.users.filter((u: { status: string }) => u.status === "pending").map((u: { login: string }) => u.login),
+      ["staff@example.com"],
+    );
 
     const ok = await as(mgr.ip, mgr.login).post(`/api/admin/users/${first.body.user.id}/approve`, { role: "staff" });
     assert.equal(ok.status, 200);

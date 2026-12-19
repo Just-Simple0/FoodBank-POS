@@ -4,10 +4,10 @@ import type { Pool, Queryable } from "./db.js";
 import { tokenHash } from "./pin.js";
 
 /** 공용 기기 세션 쿠키. __Host-: HTTPS·이 주소에서만, 다른 하위 주소가 덮어쓸 수 없음. */
-export const PIN_COOKIE = "__Host-pos_pin";
+const PIN_COOKIE = "__Host-pos_pin";
 
 /** 손대지 않으면 잠기는 시간. 관리직은 관리 기능이 열리므로 더 짧게. */
-export const IDLE_MS = { staff: 10 * 60_000, manager: 5 * 60_000 } as const;
+const IDLE_MS = { staff: 10 * 60_000, manager: 5 * 60_000 } as const;
 
 /**
  * 서버가 세션을 끝내기 전에 더 기다리는 시간. 화면은 마지막 입력부터 IDLE_MS를 세고,
@@ -16,7 +16,7 @@ export const IDLE_MS = { staff: 10 * 60_000, manager: 5 * 60_000 } as const;
  */
 export const IDLE_GRACE_MS = 30_000;
 
-export type EndReason = "lock" | "idle" | "replaced" | "pin_reset" | "pin_changed" | "not_shared" | "user_changed";
+type EndReason = "lock" | "idle" | "replaced" | "pin_reset" | "pin_changed" | "not_shared" | "user_changed";
 
 export function readPinCookie(req: Request): string | null {
   const raw = req.headers.cookie;
@@ -35,10 +35,6 @@ export function readPinCookie(req: Request): string | null {
 export function setPinCookie(res: Response, token: string): void {
   // 브라우저를 닫으면 사라지는 쿠키. 자바스크립트로 읽을 수 없고, 다른 사이트에서 온 요청에는 붙지 않는다.
   res.append("Set-Cookie", `${PIN_COOKIE}=${token}; Path=/; Secure; HttpOnly; SameSite=Strict`);
-}
-
-export function clearPinCookie(res: Response): void {
-  res.append("Set-Cookie", `${PIN_COOKIE}=; Path=/; Secure; HttpOnly; SameSite=Strict; Max-Age=0`);
 }
 
 /** 열린 세션을 끝낸다. sharedAccountId: 그 공용 계정의 기기들에서 연 세션 모두. */

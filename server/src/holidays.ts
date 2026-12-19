@@ -29,7 +29,7 @@ export function nagerHolidays(fetchImpl: typeof fetch = fetch, timeoutMs = 5000)
   };
 }
 
-export type HolidayOrigin = "api" | "cache" | "fallback";
+type HolidayOrigin = "api" | "cache" | "fallback";
 
 /** 받지 못했을 때 다시 해 보기까지 기다리는 시간(그동안은 전 목록이나 기본값을 바로 쓴다). */
 const RETRY_MS = 60 * 60 * 1000;

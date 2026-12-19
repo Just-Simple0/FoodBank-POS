@@ -9,7 +9,7 @@ import { inputClass } from "../provision/Field";
 import { smallSelectClass } from "./ui";
 
 /** 임시 PIN 무작위 6자리. 직원이 처음 쓸 때 바꾸므로 쉬운 숫자만 피한다. */
-export function randomPin(): string {
+function randomPin(): string {
   for (;;) {
     const a = new Uint32Array(6);
     crypto.getRandomValues(a);
