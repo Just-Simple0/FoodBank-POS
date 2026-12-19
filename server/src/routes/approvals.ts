@@ -8,7 +8,7 @@ import { HttpError } from "../errors.js";
 import { requireAccess, requireManager, type AccessDeps } from "../gate.js";
 import { dayKey, kstDate } from "../kst.js";
 import { applyProvisionApproval, PROVISION_APPROVAL_TYPES } from "../provision-store.js";
-import { applyProductApproval, PRODUCT_APPROVAL_TYPES } from "./products.js";
+import { applyProductApproval, lockProductDelete, PRODUCT_APPROVAL_TYPES } from "./products.js";
 import { text } from "../text.js";
 
 const idParam = z.object({ id: z.coerce.number().int().positive() });
@@ -95,6 +95,10 @@ export function adminApprovalsRouter(pool: Pool, deps: AccessDeps, now: () => Da
     const { allowDuplicate } = approveBody.parse(req.body);
     const me = req.access!.user;
     const out = await withTx(pool, async (c) => {
+      // 상품 지우기 요청은 승인 요청 줄보다 상품 지우기 잠금을 먼저 잡는다(관리직의 직접 지우기와 같은 순서).
+      const peek = await c.query<{ type: string; target_id: string | null }>("SELECT type, target_id FROM approvals WHERE id = $1", [id]);
+      const p0 = peek.rows[0];
+      if (p0 && (PRODUCT_APPROVAL_TYPES as readonly string[]).includes(p0.type) && p0.target_id !== null) await lockProductDelete(c, Number(p0.target_id));
       const a = await lockPending(c, id);
       let result: Record<string, unknown>;
       if ((CUSTOMER_APPROVAL_TYPES as readonly string[]).includes(a.type)) {

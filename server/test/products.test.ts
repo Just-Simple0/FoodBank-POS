@@ -308,6 +308,49 @@ describe("상품 고치기·지우기", () => {
     assert.equal(await count("SELECT count(*) AS n FROM approvals WHERE type = 'product_delete' AND target_id = $1", [String(id)]), 1);
   });
 
+  it("직접 지우기와 승인이 동시에 와도 오류 없이 한 가지 결과로 남는다", async () => {
+    for (let i = 0; i < 5; i++) {
+      const id = await product(`두유${i}`, 1.5, "음료");
+      const v = await versionOf(id);
+      const req = await as(staff).post(`/api/products/${id}/delete`, { version: v });
+      const aid = req.body.approval.id;
+      const [del, ok] = await Promise.all([
+        as(manager).post(`/api/products/${id}/delete`, { version: v }),
+        as(manager).post(`/api/admin/approvals/${aid}/approve`),
+      ]);
+      assert.ok([del.status, ok.status].every((s) => s < 500), `${del.status} ${ok.status}`);
+      assert.equal(await count("SELECT count(*) AS n FROM products WHERE id = $1", [id]), 0);
+      const a = (await pool.query<{ status: string }>("SELECT status FROM approvals WHERE id = $1", [aid])).rows[0]!;
+      if (ok.status === 200) {
+        // 승인이 먼저: 승인으로 지워졌고 직접 지우기는 없는 상품
+        assert.equal(a.status, "approved");
+        assert.equal(del.status, 404);
+      } else {
+        // 직접 지우기가 먼저: 요청은 거절로 닫혔고 승인은 '이미 처리됨'
+        assert.equal(del.status, 200);
+        assert.equal(a.status, "rejected");
+        assert.equal(ok.body.error, "APPROVAL_DECIDED");
+      }
+      assert.equal(await count("SELECT count(*) AS n FROM notifications WHERE kind = 'pending_approval' AND resolved_at IS NULL"), 0);
+    }
+  });
+
+  it("요청과 직접 지우기가 동시에 와도 지운 상품에 기다리는 요청이 남지 않는다", async () => {
+    for (let i = 0; i < 5; i++) {
+      const id = await product(`라면${i}`, 1, "면류");
+      const v = await versionOf(id);
+      const [req, del] = await Promise.all([
+        as(staff).post(`/api/products/${id}/delete`, { version: v }),
+        as(manager).post(`/api/products/${id}/delete`, { version: v }),
+      ]);
+      assert.equal(del.status, 200);
+      // 요청이 먼저면 202(그 뒤 지우기가 거절로 닫음), 지우기가 먼저면 404
+      assert.ok(req.status === 202 || req.status === 404, String(req.status));
+      assert.equal(await count("SELECT count(*) AS n FROM approvals WHERE target_id = $1 AND status = 'pending'", [String(id)]), 0);
+      assert.equal(await count("SELECT count(*) AS n FROM notifications WHERE kind = 'pending_approval' AND resolved_at IS NULL"), 0);
+    }
+  });
+
   it("거절하거나 취소한 뒤에는 다시 요청할 수 있다", async () => {
     const id = await product("두유", 1.5, "음료");
     const v = await versionOf(id);

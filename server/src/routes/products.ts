@@ -168,6 +168,15 @@ async function rejectPendingDeletes(c: Queryable, productId: number, userId: num
 export const PRODUCT_APPROVAL_TYPES = ["product_delete"] as const;
 
 /**
+ * 상품 지우기의 공통 잠금. 사무직의 지우기 요청, 관리직의 직접 지우기, 지우기 요청 승인이 모두 맨 먼저 잡는다.
+ * 그래서 셋이 같은 상품에 동시에 와도 하나씩 차례로 처리되고, 그 안의 잠금 순서(승인 요청 줄·상품 줄)가 엇갈려도 서로 기다리다 멈추지 않는다.
+ * 같은 트랜잭션에서 다시 잡아도 된다.
+ */
+export async function lockProductDelete(c: Queryable, productId: number) {
+  await c.query("SELECT pg_advisory_xact_lock(hashtext('product-delete:' || $1))", [String(productId)]);
+}
+
+/**
  * 관리직이 사무직의 상품 지우기 요청을 승인할 때. 그사이 상품이 지워졌으면 TARGET_GONE, 고쳐졌으면 STALE로 막는다
  * (고친 상품을 모르고 지우지 않게). 반영과 요청 상태·감사 기록은 승인 라우터가 한 트랜잭션으로 묶는다.
  */
@@ -179,6 +188,7 @@ export async function applyProductApproval(
   if (a.type !== "product_delete") throw new HttpError(400, "UNSUPPORTED_APPROVAL", "이 화면에서 처리할 수 없는 요청이에요.");
   const id = Number(a.target_id);
   const p = a.payload as { version: string };
+  await lockProductDelete(c, id);
   await lockForWrite(c);
   const cur = await lockProduct(c, id);
   if (!cur) throw new HttpError(409, "TARGET_GONE", "요청한 상품이 이미 지워졌어요. 거절해 주세요.");
@@ -383,8 +393,10 @@ export function productsRouter(pool: Pool, deps: AccessDeps): Router {
     const body = deleteBody.parse(req.body);
     const manager = req.access!.user.role === "manager";
     const out = await withTx(pool, async (c) => {
+      // 요청·직접 지우기·승인이 같은 상품에 동시에 와도 차례로(잠근 뒤에 상품이 있는지와 판을 본다).
+      await lockProductDelete(c, id);
       if (!manager) {
-        // 요청만 남기므로 잠그지 않는다. 승인할 때 다시 잠그고 판(version)을 본다.
+        // 요청만 남기므로 상품 줄은 잠그지 않는다. 승인할 때 다시 잠그고 판(version)을 본다.
         const { rows } = await c.query<ProductRow & { version: string }>(
           `SELECT ${PRODUCT_COLS}, updated_at::text AS version FROM products WHERE id = $1`,
           [id],
@@ -392,8 +404,6 @@ export function productsRouter(pool: Pool, deps: AccessDeps): Router {
         const cur = rows[0];
         if (!cur) throw productNotFound();
         if (cur.version !== body.version) throw stale();
-        // 같은 상품의 요청이 동시에 와도 하나만 남게 상품별로 줄을 세운 뒤 기다리는 요청을 본다.
-        await c.query("SELECT pg_advisory_xact_lock(hashtext('product-delete-request:' || $1))", [String(id)]);
         const pending = await c.query("SELECT 1 FROM approvals WHERE type = 'product_delete' AND target_id = $1 AND status = 'pending' LIMIT 1", [String(id)]);
         if (pending.rowCount) throw new HttpError(409, "ALREADY_REQUESTED", "이 상품을 지우는 승인 요청이 이미 기다리고 있어요.");
         const approvalId = await requestApproval(
