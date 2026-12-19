@@ -225,6 +225,8 @@ export interface Approval {
   result: Record<string, unknown> | null;
   /** 고객 고치기·지우기 요청의 지금 고객. 이미 지워졌으면 null. */
   target?: { name: string; birth: string | null } | null;
+  /** 내 요청 목록에서, 대상 고객이 지금 내가 볼 수 없는 고객(사무직에게 비지원)이면 true. 이때 target은 null. */
+  targetHidden?: boolean;
 }
 
 export function useApprovals(status: ApprovalStatus) {

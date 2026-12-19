@@ -162,6 +162,8 @@ export function approvalTarget(a: Approval): string {
     case "customer_update":
     case "customer_delete":
       if (a.target) return nameBirth(a.target.name, a.target.birth);
+      // 사무직이 지금 볼 수 없는 고객(비지원). 지금 이름은 오지 않고, 지우기 요청이면 요청할 때의 이름만 있다.
+      if (a.targetHidden) return p.name ? `${nameBirth(p.name, p.birth)} · 지금 볼 수 없음` : "지금 볼 수 없는 고객";
       // 이미 지워진 고객. 지우기 요청에는 요청할 때의 이름이 남아 있다.
       return p.name ? `${nameBirth(p.name, p.birth)} · 지워짐` : "지워진 고객";
     case "customer_bulk_upload":

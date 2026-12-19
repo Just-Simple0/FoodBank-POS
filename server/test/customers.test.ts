@@ -388,6 +388,54 @@ describe("고객 추가·수정·삭제", () => {
     assert.equal((await as(manager).get("/api/me/approvals")).body.approvals.length, 0);
   });
 
+  it("내 요청 목록은 요청 뒤 비지원으로 바뀐 고객의 지금 이름·생년월일을 보내지 않는다(이력과 결과는 남음)", async () => {
+    const id = await customer({ name: "이구름", birth: "1950-01-02" });
+    const c = (await as(staff).get(`/api/customers/${id}`)).body.customer;
+    const upd = await as(staff).patch(`/api/customers/${id}`, {
+      version: c.version,
+      customer: form({ name: "이구름", birth: "1950-01-02", phonePrimary: "01000000007", region1: "가나동", gender: null, status: "지원", userType: "" }),
+    });
+    assert.equal(upd.status, 202);
+    const del = await as(staff).post(`/api/customers/${id}/delete`, { version: c.version });
+    assert.equal(del.status, 202);
+    await as(manager).post(`/api/admin/approvals/${upd.body.approval.id}/reject`, { note: "확인 필요" });
+
+    // 관리직이 비지원(중단)으로 바꾸면서 이름도 고친다
+    const m = (await as(manager).get(`/api/customers/${id}`)).body.customer;
+    const changed = await as(manager).patch(`/api/customers/${id}`, {
+      version: m.version,
+      customer: form({ ...m, name: "이새이름", birth: "1950-03-04", status: "중단", phoneSecondary: "", note: "" }),
+    });
+    assert.equal(changed.status, 200, JSON.stringify(changed.body));
+
+    const res = await as(staff).get("/api/me/approvals");
+    const mine = res.body.approvals.filter((x: { targetId: number | null }) => x.targetId === id);
+    assert.equal(mine.length, 2);
+    const rejected = mine.find((x: { id: number }) => x.id === upd.body.approval.id);
+    assert.equal(rejected.status, "rejected");
+    assert.equal(rejected.note, "확인 필요");
+    for (const x of mine) {
+      assert.equal(x.target, null);
+      assert.equal(x.targetHidden, true);
+    }
+    // 새 이름·생년월일은 응답 어디에도 없다. 지우기 요청에 남은 요청할 때의 이름은 그대로.
+    const raw = JSON.stringify(res.body);
+    assert.ok(!raw.includes("이새이름") && !raw.includes("1950-03-04"), raw);
+    assert.equal(mine.find((x: { id: number }) => x.id === del.body.approval.id).payload.name, "이구름");
+
+    // 관리직의 승인 화면은 그대로 지금 이름을 본다
+    const queue = (await as(manager).get("/api/admin/approvals")).body.approvals.find((x: { id: number }) => x.id === del.body.approval.id);
+    assert.deepEqual(queue.target, { name: "이새이름", birth: "1950-03-04" });
+    assert.equal(queue.targetHidden, undefined);
+
+    // 다시 지원으로 바뀌면 사무직도 지금 이름을 본다
+    const m2 = (await as(manager).get(`/api/customers/${id}`)).body.customer;
+    await as(manager).patch(`/api/customers/${id}`, { version: m2.version, customer: form({ ...m2, status: "지원", phoneSecondary: "", note: "" }) });
+    const again = (await as(staff).get("/api/me/approvals")).body.approvals.find((x: { id: number }) => x.id === del.body.approval.id);
+    assert.deepEqual(again.target, { name: "이새이름", birth: "1950-03-04" });
+    assert.equal(again.targetHidden, undefined);
+  });
+
   it("지우기: 관리직은 바로(기록은 남음), 사무직은 승인 요청, 취소할 수 있다", async () => {
     const id = await customer();
     await pool.query("INSERT INTO visits(customer_id, visit_date, period_key) VALUES ($1, '2026-11-02', '26-27')", [id]);
