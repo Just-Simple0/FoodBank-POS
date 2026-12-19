@@ -35,7 +35,7 @@
 | HTTPS | 앱이 `tailscale cert`로 받은 인증서로 직접 | Serve가 처리 |
 
 - direct: 앱이 시작할 때 `tailscale status --json`에서 메인 PC의 tailnet 주소와 MagicDNS 이름(`*.ts.net`)을 읽고, `tailscale cert`로 그 이름의 인증서를 데이터 폴더의 `tls\`에 받는다. 관리 콘솔에서 MagicDNS와 HTTPS 인증서를 켜 둬야 한다. 부팅 직후 Tailscale이 아직 안 켜졌거나, 인증서를 못 받았거나 받은 파일을 읽지 못하면(TLS 초기화 실패 포함) 15초마다 다시 보고, 같은 문제는 로그에 한 번만 적는다. 인증서는 하루마다 다시 받아(tailscaled가 만료가 다가올 때만 새로 받는다) 연결을 끊지 않고 바꿔 끼운다.
-- direct의 방화벽: 앱이 SYSTEM 서비스로 tailnet 주소에 포트를 여니 Windows 방화벽이 다른 기기의 연결을 막는다(Serve는 tailscaled가 받아서 필요 없었다). `pos service install`이 들어오는 TCP `HTTPS_PORT`를 원격 주소 `100.64.0.0/10`에서만 허용하는 `FoodBankPOS-HTTPS` 규칙을 만들고(같은 이름은 지우고 다시), `uninstall`이 지운다. 프로그램 경로로 묶지 않는다: Scoop의 `current`는 연결 폴더라 방화벽이 보는 실제 경로와 다를 수 있다. 규칙을 못 만들어도 설치는 이어 가고 손으로 여는 방법을 알린다.
+- direct의 방화벽: 앱이 SYSTEM 서비스로 tailnet 주소에 포트를 여니 Windows 방화벽이 다른 기기의 연결을 막는다(Serve는 tailscaled가 받아서 필요 없었다). `pos service install`이 들어오는 TCP `HTTPS_PORT`를 원격 주소 `100.64.0.0/10`에서만 허용하는 `FoodBankPOS-HTTPS` 규칙을 만들고(같은 이름은 지우고 다시), `uninstall`이 지운다(지금 방식과 상관없이: HTTPS로 바꿨다가 예전 설정으로 되돌려도 규칙이 남지 않게). 프로그램 경로로 묶지 않는다: Scoop의 `current`는 연결 폴더라 방화벽이 보는 실제 경로와 다를 수 있다. 규칙을 못 만들어도 설치는 이어 가고 손으로 여는 방법을 알린다.
 - direct: 127.0.0.1로 온 요청은 신원 헤더가 있어도 `NOT_TAILNET`(403)이다. 메인 PC의 브라우저도 `https://<메인 PC 이름>.<tailnet>.ts.net/`으로 연다. 그러면 소켓 주소가 메인 PC 자신의 tailnet 주소라 메인 PC의 Tailscale 계정으로 잡힌다. 메인 PC의 다른 프로그램도 그 계정 말고 다른 사람으로 행세할 수 없다.
 - direct: 메인 PC의 브라우저가 자기 tailnet 주소로 들어올 때 whois가 메인 PC 자신을 돌려주는지는 실제 메인 PC에서 확인한다(병행 검증 목록).
 - direct: `HOST`는 serve와 같이 127.0.0.1이다(예전 direct 설정만 아래처럼 예외). `pos service`·`pos update`의 응답 확인은 그 주소의 `/api/health`로 한다.

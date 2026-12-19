@@ -95,7 +95,7 @@ pos service install
 3. `pos service install`(방화벽 규칙을 만듭니다)과 `Restart-Service FoodBankPOS`를 차례로 실행합니다.
 4. 로그에 `주소:` 줄이 나오면 그 주소로 엽니다. 예전 방식으로 열던 방화벽 규칙(`PORT` 번호를 직접 연 규칙)이 있으면 지웁니다.
 
-잘 안 되면 2에서 남겨 둔 `HOST` 줄을 되살리고 `HTTPS_PORT` 줄을 지운 뒤 `Restart-Service FoodBankPOS`를 실행하면 전처럼 돌아갑니다.
+잘 안 되면 2에서 남겨 둔 `HOST` 줄을 되살리고 `HTTPS_PORT` 줄을 지운 뒤 `Restart-Service FoodBankPOS`를 실행하면 전처럼 돌아갑니다. 3에서 만든 방화벽 규칙은 그대로 남으니 `Remove-NetFirewallRule -Name FoodBankPOS-HTTPS`로 지웁니다(`pos service uninstall`도 방식과 상관없이 이 규칙을 지웁니다).
 
 메인 PC의 브라우저에서 "tailnet에서 이 기기를 찾지 못했어요"가 뜨면 메인 PC가 자기 주소로 들어온 요청을 못 알아본 것이니 개발자에게 알려 주세요.
 

@@ -268,10 +268,10 @@ export async function serviceUninstall(d: ServiceDeps): Promise<number> {
       ok = false;
     }
   }
-  if (fs.existsSync(L.envFile) && directHttpsPort(L) !== null) {
-    if (await removeTailnetHttps(run)) log(`지움: 방화벽 규칙 ${FIREWALL_RULE}`);
-    else err(`방화벽 규칙(${FIREWALL_RULE})을 지우지 못했어요. Windows 방화벽의 들어오는 규칙에서 지우세요.`);
-  }
+  // 앱 전용 규칙은 지금 방식과 상관없이 있으면 지운다(HTTPS로 바꿨다가 예전 설정으로 되돌렸어도 남지 않게).
+  const fw = await removeTailnetHttps(run);
+  if (fw === "removed") log(`지움: 방화벽 규칙 ${FIREWALL_RULE}`);
+  else if (fw === "failed") err(`방화벽 규칙(${FIREWALL_RULE})을 지우지 못했어요. Windows 방화벽의 들어오는 규칙에서 지우세요.`);
   log(`데이터·설정·백업은 그대로 두었어요: ${L.dir}`);
   return ok ? 0 : 1;
 }

@@ -221,9 +221,19 @@ New-NetFirewallRule -Name $env:POS_RULE -DisplayName 'FoodBank POS (Tailscale HT
   return r.code === 0;
 }
 
-export async function removeTailnetHttps(run: Runner): Promise<boolean> {
-  const r = await powershell(run, "Get-NetFirewallRule -Name $env:POS_RULE -ErrorAction SilentlyContinue | Remove-NetFirewallRule -ErrorAction Stop", { POS_RULE: FIREWALL_RULE });
-  return r.code === 0;
+/**
+ * 앱이 만든 방화벽 규칙을 지운다. 지금 설정이 direct가 아니어도 지운다(HTTPS로 바꿨다가 되돌린 경우 등).
+ * removed: 있어서 지움, none: 원래 없음, failed: 지우지 못함.
+ */
+export async function removeTailnetHttps(run: Runner): Promise<"removed" | "none" | "failed"> {
+  const r = await powershell(
+    run,
+    `$rule = Get-NetFirewallRule -Name $env:POS_RULE -ErrorAction SilentlyContinue
+if ($rule) { $rule | Remove-NetFirewallRule -ErrorAction Stop; 'removed' } else { 'none' }`,
+    { POS_RULE: FIREWALL_RULE },
+  );
+  if (r.code !== 0) return "failed";
+  return r.stdout.trim() === "removed" ? "removed" : "none";
 }
 
 /** 서비스를 시작하고 Running이 될 때까지 기다린다(Start-Service가 기다림). 이미 돌고 있으면 그대로. */

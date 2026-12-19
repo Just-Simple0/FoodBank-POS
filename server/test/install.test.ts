@@ -615,18 +615,41 @@ describe("pos service", () => {
     fs.writeFileSync(path.join(t.L.service, `${APP_SERVICE}.exe`), "exe");
     assert.equal(await serviceUninstall(t.deps), 0);
     const seq = t.calls.map(label).filter((s) => !s.startsWith("ps:state") && s !== "ps:elevated");
-    assert.deepEqual(seq, [`ps:stop ${APP_SERVICE}`, `${APP_SERVICE} uninstall`, `ps:stop ${PG_SERVICE}`, `pg_ctl unregister -N ${PG_SERVICE}`]);
+    // 앱 전용 방화벽 규칙은 방식과 상관없이 마지막에 정리한다(없으면 그냥 넘어감).
+    assert.deepEqual(seq, [`ps:stop ${APP_SERVICE}`, `${APP_SERVICE} uninstall`, `ps:stop ${PG_SERVICE}`, `pg_ctl unregister -N ${PG_SERVICE}`, "ps:firewall-remove"]);
     assert.ok(fs.existsSync(t.L.envFile));
     assert.ok(fs.existsSync(t.L.pgdata));
   });
 
   it("direct 방식 등록을 지우면 방화벽 규칙도 지운다", async () => {
-    const t = serviceDeps({ [PG_SERVICE]: "Running", [APP_SERVICE]: "Running" });
+    const t = serviceDeps({ [PG_SERVICE]: "Running", [APP_SERVICE]: "Running" }, (c) => (isPs(c, "Remove-NetFirewallRule") ? { stdout: "removed\r\n" } : undefined));
     fs.appendFileSync(t.L.envFile, "IDENTITY_MODE=direct\n");
     fs.mkdirSync(t.L.service, { recursive: true });
     fs.writeFileSync(path.join(t.L.service, `${APP_SERVICE}.exe`), "exe");
     assert.equal(await serviceUninstall(t.deps), 0);
     assert.equal(t.calls.map(label).filter((s) => s.startsWith("ps:firewall")).join(), "ps:firewall-remove");
+    assert.match(t.out.join("\n"), /지움: 방화벽 규칙 FoodBankPOS-HTTPS/);
+  });
+
+  it("HTTPS로 바꿨다가 예전 설정(serve나 tailnet IP의 HTTP)으로 되돌렸어도, 지울 때 남은 방화벽 규칙을 지운다", async () => {
+    for (const extra of ["", "IDENTITY_MODE=direct\nHOST=100.64.0.7\n"]) {
+      const t = serviceDeps({ [PG_SERVICE]: "Running", [APP_SERVICE]: "Running" }, (c) => (isPs(c, "Remove-NetFirewallRule") ? { stdout: "removed" } : undefined));
+      fs.appendFileSync(t.L.envFile, extra);
+      assert.equal(await serviceUninstall(t.deps), 0);
+      const fw = t.calls.find((c) => isPs(c, "Remove-NetFirewallRule"))!;
+      assert.equal(fw.opts?.env?.POS_RULE, FIREWALL_RULE);
+      assert.match(t.out.join("\n"), /지움: 방화벽 규칙/);
+    }
+  });
+
+  it("방화벽 규칙이 원래 없으면 지웠다고 적지 않고, 못 지우면 손으로 지우라고 알린다(등록 지우기는 성공)", async () => {
+    const none = serviceDeps({ [PG_SERVICE]: "Running", [APP_SERVICE]: "Running" }, (c) => (isPs(c, "Remove-NetFirewallRule") ? { stdout: "none" } : undefined));
+    assert.equal(await serviceUninstall(none.deps), 0);
+    assert.doesNotMatch(none.out.join("\n"), /방화벽/);
+    assert.equal(none.errs.length, 0);
+    const fail = serviceDeps({ [PG_SERVICE]: "Running", [APP_SERVICE]: "Running" }, (c) => (isPs(c, "Remove-NetFirewallRule") ? { code: 1 } : undefined));
+    assert.equal(await serviceUninstall(fail.deps), 0);
+    assert.match(fail.errs.join("\n"), /FoodBankPOS-HTTPS/);
   });
 });
 
