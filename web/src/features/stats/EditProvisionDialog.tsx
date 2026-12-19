@@ -4,6 +4,7 @@ import { ApiError } from "../../api/client";
 import type { CustomerHit } from "../../api/provision";
 import { editProvision, goneMessage, refreshAfterProvisionChange, type ProvisionRow } from "../../api/stats";
 import { Button } from "../../components/Button";
+import { ConfirmDialog } from "../../components/ConfirmDialog";
 import { Modal } from "../../components/Modal";
 import { toastError, toastSuccess } from "../../components/toast";
 import { formatDateTime, formatDay } from "../../lib/format";
@@ -56,7 +57,8 @@ export function EditProvisionDialog({ target, manager, onClose }: { target: Prov
   }, [target]);
 
   // 고객 찾기 칸이 자체 form이라 바깥은 form으로 감싸지 않는다(form 안에 form은 쓸 수 없다).
-  async function submit() {
+  /** confirmNow: 생명사랑 중복 확인 창에서 '그래도'를 눌러 보낼 때. 경고받은 제공·판·고객이 같을 때만 확인을 붙인다. */
+  async function submit(confirmNow = false) {
     if (!target || saving) return;
     const nextCustomer = picked && picked.id !== target.customerId ? picked.id : undefined;
     const nextHandler = handler.trim() && handler.trim() !== (target.handledBy ?? "") ? handler.trim() : undefined;
@@ -68,6 +70,7 @@ export function EditProvisionDialog({ target, manager, onClose }: { target: Prov
     setError(null);
     try {
       const confirmed =
+        confirmNow &&
         lifeloveAsk !== null &&
         nextCustomer !== undefined &&
         lifeloveAsk.provisionId === target.id &&
@@ -186,11 +189,6 @@ export function EditProvisionDialog({ target, manager, onClose }: { target: Prov
             품목과 수량은 여기서 고칠 수 없어요. 품목을 바꿔야 하면 이 내역을 지운 뒤 다시 등록하세요.
           </p>
 
-          {lifeloveAsk !== null && (
-            <p role="alert" className="rounded-ctl bg-grain px-3 py-2 text-sm font-medium text-grain-ink">
-              바꿀 고객은 이 제공의 분기({quarterText(lifeloveAsk.quarter)})에 이미 생명사랑을 받았어요. 그래도 옮기려면 한 번 더 누르세요.
-            </p>
-          )}
           {error && (
             <p role="alert" className="text-sm font-medium text-danger">
               {error}
@@ -199,11 +197,22 @@ export function EditProvisionDialog({ target, manager, onClose }: { target: Prov
           <div className="flex justify-end gap-2">
             <Button onClick={onClose} disabled={saving}>취소</Button>
             <Button variant="primary" pending={saving} onClick={() => void submit()}>
-              {lifeloveAsk !== null ? (manager ? "그래도 저장" : "그래도 승인 요청") : manager ? "저장" : "승인 요청"}
+              {manager ? "저장" : "승인 요청"}
             </Button>
           </div>
         </div>
       )}
+      {/* 새 제공·교환의 경고와 같은 확인 창: 처음 초점이 취소에 있어 Enter를 다시 눌러도 바로 확인되지 않는다. */}
+      <ConfirmDialog
+        open={lifeloveAsk !== null}
+        onOpenChange={(o) => !o && setLifeloveAsk(null)}
+        title="그래도 이 고객으로 옮길까요?"
+        description={
+          lifeloveAsk ? `바꿀 고객은 이 제공의 분기(${quarterText(lifeloveAsk.quarter)})에 이미 생명사랑을 받았어요.` : ""
+        }
+        confirmLabel={manager ? "그래도 저장" : "그래도 승인 요청"}
+        onConfirm={() => submit(true)}
+      />
     </Modal>
   );
 }
