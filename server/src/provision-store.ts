@@ -2,6 +2,7 @@ import type { Client } from "./db.js";
 import { HttpError } from "./errors.js";
 import { addDays } from "./holidays.js";
 import { dayKey, kstDate, periodKey } from "./kst.js";
+import { lifeloveInQuarter, monthVisit } from "./routes/customers.js";
 
 /**
  * 제공 기록 고치기·지우기·생명사랑 취소(6단계, 통계 화면). 관리직이 바로 할 때와 사무직 요청을 승인할 때가 같은 함수를 쓴다.
@@ -123,6 +124,31 @@ async function dropVisitIfLast(c: Client, customerId: number, providedAt: Date, 
   if (!other.rowCount) await c.query("DELETE FROM visits WHERE customer_id = $1 AND visit_date = $2::date", [customerId, day]);
 }
 
+/**
+ * 제공을 다른 고객으로 옮길 때 새 고객의 한도(기능 추가 13, 예전 앱에는 없던 검사).
+ * - 한 달 한 번: 이 제공의 달(제공일시 기준, KST)에 새 고객의 다른 방문이나 제공이 있으면 막는다(새 제공과 같이 확인으로 넘길 수 없음).
+ * - 분기 생명사랑: 이 제공이 생명사랑이고 새 고객이 같은 분기에 다른 생명사랑 제공을 받았으면, 새 제공처럼 확인을 받는다.
+ * 옮기는 제공은 아직 옛 고객 것이라 새 고객의 기록에 끼지 않는다.
+ */
+export async function checkNewCustomerLimits(
+  c: Client,
+  target: ProvisionTarget,
+  newCustomerId: number,
+  confirmLifelove: boolean,
+): Promise<{ lifeloveRepeat: string | null }> {
+  const visited = await monthVisit(c, newCustomerId, target.provided_at);
+  if (visited) {
+    const [, m, d] = visited.split("-").map(Number);
+    throw new HttpError(409, "MONTHLY_LIMIT", `이 제공의 달에 이미 받아 간 고객이에요(${m}월 ${d}일).`, { visitDate: visited });
+  }
+  const quarter = target.lifelove ? target.quarter_key : null;
+  const repeat = quarter !== null && (await lifeloveInQuarter(c, newCustomerId, quarter)) ? quarter : null;
+  if (repeat !== null && !confirmLifelove) {
+    throw new HttpError(409, "CONFIRM_REQUIRED", "확인이 필요한 내용이 있어요.", { violations: [], lifeloveRepeat: { quarter: repeat } });
+  }
+  return { lifeloveRepeat: repeat };
+}
+
 /** 고객·처리자를 바꾼다. 고객이 바뀌면 제공 당시 이름·생년월일도 새 고객 것으로, 방문 기록도 옮긴다(예전 앱과 같음). */
 export async function applyEdit(
   c: Client,
@@ -131,8 +157,10 @@ export async function applyEdit(
   changes: ProvisionChanges,
   actor: string,
   at: Date,
-): Promise<{ provisionId: number; version: number; fromCustomerId?: number | null; toCustomerId?: number; handledBy?: true }> {
+  opts: { confirmLifelove: boolean },
+): Promise<{ provisionId: number; version: number; fromCustomerId?: number | null; toCustomerId?: number; handledBy?: true; lifeloveRepeat?: true }> {
   const next = changes.customerId ? checkNewCustomer(true, changes.customerId.to, customers) : undefined;
+  const limits = next ? await checkNewCustomerLimits(c, target, next.id, opts.confirmLifelove) : { lifeloveRepeat: null };
   const { rows } = await c.query<{ version: number }>(
     `UPDATE provisions
         SET customer_id = COALESCE($2, customer_id), customer_name = COALESCE($3, customer_name),
@@ -156,6 +184,8 @@ export async function applyEdit(
     version: rows[0]!.version,
     ...(next ? { fromCustomerId: target.customer_id, toCustomerId: next.id } : {}),
     ...(changes.handledBy ? { handledBy: true as const } : {}),
+    // 감사 기록에 '분기 생명사랑 중복을 확인하고 옮김'을 남긴다.
+    ...(limits.lifeloveRepeat !== null ? { lifeloveRepeat: true as const } : {}),
   };
 }
 
@@ -187,7 +217,7 @@ export async function applyProvisionApproval(
   at: Date,
 ): Promise<Record<string, unknown>> {
   const id = Number(a.target_id);
-  const p = a.payload as { version: number };
+  const p = a.payload as { version: number; confirm?: { lifeloveRepeat?: boolean } };
   const changes = (a.changes ?? {}) as ProvisionChanges;
   let loaded;
   try {
@@ -200,7 +230,25 @@ export async function applyProvisionApproval(
   if (target.version !== p.version) throw provisionStale();
   switch (a.type) {
     case "provision_update":
-      return applyEdit(c, target, customers, changes, actor, at);
+      try {
+        // 요청 뒤에 새 고객의 기록이 생겼을 수 있어 승인할 때 다시 본다. 요청할 때 확인받은 생명사랑 중복은 그대로 넘긴다.
+        return await applyEdit(c, target, customers, changes, actor, at, { confirmLifelove: p.confirm?.lifeloveRepeat === true });
+      } catch (err) {
+        // 이 검사보다 먼저 남은 요청은 요청할 때 보지 않았으니 '요청 뒤에 생겼다'고 단정하지 않는다.
+        if (err instanceof HttpError && err.code === "MONTHLY_LIMIT") {
+          throw new HttpError(409, "MONTHLY_LIMIT", `승인하려고 다시 보니, 바꿀 고객은 ${err.message} 거절해 주세요.`, err.details);
+        }
+        if (err instanceof HttpError && err.code === "CONFIRM_REQUIRED") {
+          const q = (err.details?.lifeloveRepeat as { quarter?: string } | undefined)?.quarter ?? "";
+          throw new HttpError(
+            409,
+            "LIFELOVE_REPEAT",
+            `승인하려고 다시 보니, 바꿀 고객이 이 제공의 분기(${q})에 이미 생명사랑을 받았어요. 거절하고, 확인한 뒤 다시 요청하게 해 주세요.`,
+            err.details,
+          );
+        }
+        throw err;
+      }
     case "provision_delete":
       return applyDelete(c, target, at);
     case "lifelove_delete":

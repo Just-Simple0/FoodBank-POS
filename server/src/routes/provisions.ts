@@ -13,6 +13,7 @@ import {
   applyEdit,
   applyLifeloveCancel,
   checkNewCustomer,
+  checkNewCustomerLimits,
   checkVisible,
   loadTarget,
   planChanges,
@@ -76,6 +77,8 @@ const editBody = z.object({
   version: z.number().int().min(0),
   customerId: z.number().int().positive().optional(),
   handledBy: text().pipe(z.string().trim().max(100)).optional(),
+  /** 바꿀 고객이 이 분기에 이미 생명사랑을 받았다는 경고를 화면에서 확인했는지. */
+  confirm: z.object({ lifeloveRepeat: z.boolean().default(false) }).default({}),
 });
 const versionBody = z.object({ version: z.number().int().min(0) });
 
@@ -481,14 +484,26 @@ export function provisionsRouter(pool: Pool, deps: AccessDeps, now: () => Date):
       const changes = planChanges(target, body);
       const next = changes.customerId ? checkNewCustomer(manager, changes.customerId.to, customers) : undefined;
       if (!manager) {
+        // 새 고객의 한 달 한 번·분기 생명사랑은 요청할 때 먼저 보고(바로 알리려고), 승인할 때 다시 본다.
+        const limits = next ? await checkNewCustomerLimits(c, target, next.id, body.confirm.lifeloveRepeat) : { lifeloveRepeat: null };
         const approvalId = await requestApproval(
           c,
-          { type: "provision_update", targetId: id, payload: { version: target.version, summary: summaryOf(target, next?.name) }, changes },
+          {
+            type: "provision_update",
+            targetId: id,
+            payload: {
+              version: target.version,
+              summary: summaryOf(target, next?.name),
+              // 확인받은 경고만 남긴다. 승인하는 관리직 화면에도 보인다.
+              ...(limits.lifeloveRepeat !== null ? { confirm: { lifeloveRepeat: true } } : {}),
+            },
+            changes,
+          },
           me.user.tailscale_login,
         );
         return { status: 202, body: { approval: { id: approvalId } } };
       }
-      const result = await applyEdit(c, target, customers, changes, me.user.tailscale_login, now());
+      const result = await applyEdit(c, target, customers, changes, me.user.tailscale_login, now(), { confirmLifelove: body.confirm.lifeloveRepeat });
       await audit(c, "provision_update", me.user.tailscale_login, result);
       return { status: 200, body: { provision: { id, version: result.version } } };
     });
