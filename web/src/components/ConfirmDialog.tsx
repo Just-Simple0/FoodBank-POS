@@ -66,14 +66,17 @@ export function ConfirmDialog({
               restoreFocus();
             }
           }}
-          className="dialog fixed top-1/2 left-1/2 z-50 w-[min(92vw,26rem)] rounded-panel bg-paper p-6 shadow-[0_12px_40px_-12px_rgb(27_35_30/0.35)]">
-          <AlertDialog.Title className="text-lg font-bold">{title}</AlertDialog.Title>
-          <AlertDialog.Description className="mt-2 text-ink-soft">{description}</AlertDialog.Description>
-          {children && <div className="mt-4">{children}</div>}
-          <p role="alert" className="empty:hidden mt-4 rounded-ctl bg-danger-soft px-3 py-2 text-[15px] font-medium text-danger-strong">
-            {error}
-          </p>
-          <div className="mt-6 flex justify-end gap-2">
+          // 화면이 낮거나 크게 키워도 버튼이 밖으로 밀리지 않게, 창은 화면 높이 안에 두고 본문만 스크롤한다(Modal과 같은 85vh).
+          className="dialog fixed top-1/2 left-1/2 z-50 flex max-h-[85vh] w-[min(92vw,26rem)] flex-col rounded-panel bg-paper p-6 shadow-[0_12px_40px_-12px_rgb(27_35_30/0.35)]">
+          <div className="-mx-1 min-h-0 overflow-y-auto overscroll-contain px-1">
+            <AlertDialog.Title className="text-lg font-bold">{title}</AlertDialog.Title>
+            <AlertDialog.Description className="mt-2 text-ink-soft">{description}</AlertDialog.Description>
+            {children && <div className="mt-4">{children}</div>}
+            <p role="alert" className="empty:hidden mt-4 rounded-ctl bg-danger-soft px-3 py-2 text-[15px] font-medium text-danger-strong">
+              {error}
+            </p>
+          </div>
+          <div className="mt-6 flex shrink-0 justify-end gap-2">
             <AlertDialog.Cancel asChild>
               <Button aria-disabled={pending || undefined} onClick={(e) => pending && e.preventDefault()}>
                 {cancelLabel}
