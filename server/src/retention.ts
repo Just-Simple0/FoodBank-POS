@@ -3,7 +3,7 @@ import { deleteCustomer } from "./customer-store.js";
 import type { Client, Pool, Queryable } from "./db.js";
 import { withTx } from "./db.js";
 import { HttpError } from "./errors.js";
-import { kstDate } from "./kst.js";
+import { kstDate, kstDayStart, pad2 } from "./kst.js";
 
 /**
  * 보관 기간과 정리(설계 4장). 앱은 스스로 지우지 않는다. 지울 때가 되면 알림만 남기고,
@@ -26,8 +26,6 @@ export const PURGE_PHRASE = "DELETE-DATA";
 /** 알림 확인과 정리가 겹치지 않게 잡는 잠금(트랜잭션이 끝나면 풀림). */
 const RETENTION_LOCK = "SELECT pg_advisory_xact_lock(hashtext('retention_checks'))";
 
-const pad = (n: number) => String(n).padStart(2, "0");
-
 /**
  * 기준일: 오늘(KST)에서 3년을 뺀 날('YYYY-MM-DD'). 그날 0시(KST)보다 앞선 기록이 대상이다.
  * 2월 29일은 3년 전에 없으므로 2월 28일로 둔다.
@@ -36,12 +34,12 @@ export function cutoffDay(now: Date): string {
   const t = kstDate(now);
   const year = t.year - KEEP_YEARS;
   const last = new Date(Date.UTC(year, t.month, 0)).getUTCDate();
-  return `${year}-${pad(t.month)}-${pad(Math.min(t.day, last))}`;
+  return `${year}-${pad2(t.month)}-${pad2(Math.min(t.day, last))}`;
 }
 
 /** 기준일 0시(KST)의 시각. */
 export function cutoffInstant(day: string): Date {
-  return new Date(`${day}T00:00:00+09:00`);
+  return kstDayStart(day);
 }
 
 export interface RecordCounts {

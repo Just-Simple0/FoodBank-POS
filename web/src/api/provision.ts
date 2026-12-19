@@ -1,6 +1,7 @@
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import type { CategoryPolicy, Violation } from "../lib/points";
 import { api } from "./client";
+import { createProduct, type ProductInput } from "./products";
 
 /** 가짜 데이터로만 시험한다. 실제 고객 정보는 서버에서만 온다. */
 export interface CustomerHit {
@@ -112,8 +113,7 @@ export function useCategoryPolicies() {
 export function useCreateProduct() {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: (body: { name: string; category: string; price: number; barcode: string | null }) =>
-      api.post<{ product: Product }>("/api/products", body).then((r) => r.product),
+    mutationFn: (body: ProductInput) => createProduct(body),
     onSuccess: () => {
       void qc.invalidateQueries({ queryKey: ["products"] });
     },

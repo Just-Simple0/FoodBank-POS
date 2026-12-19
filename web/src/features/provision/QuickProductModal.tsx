@@ -3,7 +3,7 @@ import { ApiError } from "../../api/client";
 import { useCategories, useCreateProduct, type Product } from "../../api/provision";
 import { Button } from "../../components/Button";
 import { Modal } from "../../components/Modal";
-import { isEan13 } from "../../lib/points";
+import { validateProduct, type ProductErrors } from "../products/validate";
 import { Field, inputClass } from "./Field";
 
 /**
@@ -30,7 +30,7 @@ export function QuickProductModal({
   const [category, setCategory] = useState("");
   const [price, setPrice] = useState("");
   const [barcode, setBarcode] = useState("");
-  const [errors, setErrors] = useState<Record<string, string>>({});
+  const [errors, setErrors] = useState<ProductErrors>({});
   const [formError, setFormError] = useState<string | null>(null);
 
   useEffect(() => {
@@ -45,23 +45,16 @@ export function QuickProductModal({
 
   async function submit(e: FormEvent) {
     e.preventDefault();
-    const errs: Record<string, string> = {};
-    const p = Number(price);
-    if (!name.trim()) errs.name = "상품 이름을 적으세요.";
-    if (price.trim() === "" || !Number.isFinite(p) || p < 0 || !Number.isInteger(p * 2) || p > 999.5) {
-      errs.price = "점수는 0부터 999.5까지 0.5점 단위로 적으세요(예: 1, 1.5).";
-    }
-    const code = barcode.trim();
-    if (code && !isEan13(code)) errs.barcode = "바코드는 13자리 숫자예요. 비워 둘 수도 있어요.";
+    const { input, errors: errs } = validateProduct({ name, category, price, barcode });
     setErrors(errs);
     setFormError(null);
-    if (Object.keys(errs).length) {
+    if (!input) {
       const first = Object.keys(errs)[0];
       document.getElementById(`qp-${first}`)?.focus();
       return;
     }
     try {
-      const product = await create.mutateAsync({ name: name.trim(), category: category.trim(), price: p, barcode: code || null });
+      const product = await create.mutateAsync(input);
       onCreated(product);
       onOpenChange(false);
     } catch (err) {
@@ -100,13 +93,15 @@ export function QuickProductModal({
           />
         </Field>
         <div className="grid grid-cols-2 gap-3">
-          <Field id="qp-category" label="분류" hint="비워 둘 수 있어요">
+          <Field id="qp-category" label="분류" hint="비워 둘 수 있어요" error={errors.category}>
             <input
               id="qp-category"
+              aria-invalid={!!errors.category || undefined}
+              aria-describedby={errors.category ? "qp-category-error" : undefined}
               name="product-category"
               autoComplete="off"
               list={listId}
-              className={inputClass(false)}
+              className={inputClass(!!errors.category)}
               value={category}
               onChange={(e) => setCategory(e.target.value)}
               maxLength={30}

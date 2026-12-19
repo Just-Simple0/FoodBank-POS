@@ -5,7 +5,7 @@ import { readSnapshot as snapshot, type Pool, type Queryable } from "../db.js";
 import { HttpError } from "../errors.js";
 import { requireAccess, type AccessDeps } from "../gate.js";
 import { addDays, businessDays, type HolidayCalendar } from "../holidays.js";
-import { dayKey, kstDate, monthRange } from "../kst.js";
+import { dayKey, kstDate, kstStartSql, monthRange } from "../kst.js";
 import { text } from "../text.js";
 
 /**
@@ -101,7 +101,6 @@ function searchWhere(p: SearchParams, fields: Record<string, SearchField>, param
 
 const isManager = (req: Request) => req.access!.user.role === "manager";
 /** 'YYYY-MM-DD' 0시(KST)의 시각 식. */
-const kstStart = (i: number) => `($${i}::date)::timestamp AT TIME ZONE 'Asia/Seoul'`;
 const dot = (col: string) => `to_char(${col}, 'YYYY.MM.DD')`;
 const tooMany = (max: number, unit: string, hint: string) =>
   new HttpError(413, "TOO_MANY_ROWS", `한 번에 ${max.toLocaleString("ko-KR")}${unit}까지 내려받을 수 있어요. ${hint}`);
@@ -160,7 +159,7 @@ function provisionSql(req: Request, qy: z.infer<typeof provisionQuery>, paged: b
              ${dot("p.customer_birth")} AS birth_text,
              ARRAY(SELECT i.name FROM provision_items i WHERE i.provision_id = p.id ORDER BY i.id) AS item_names
         FROM provisions p ${join}
-       WHERE p.provided_at >= ${kstStart(1)} AND p.provided_at < ${kstStart(2)}
+       WHERE p.provided_at >= ${kstStartSql(1)} AND p.provided_at < ${kstStartSql(2)}
     )
     SELECT b.id, b.customer_id, b.customer_name, b.customer_birth, b.provided_at, b.handled_by, b.total, b.lifelove, b.version,
            cardinality(b.item_names) AS item_count, count(*) OVER () AS total_rows
@@ -320,7 +319,7 @@ async function dayNumbers(db: Queryable, d: string): Promise<{ visitors: number;
   const { rows } = await db.query<{ visitors: number; items: string | null }>(
     `SELECT (SELECT count(*) FROM visits WHERE visit_date = $1::date)::int AS visitors,
             (SELECT sum(i.quantity) FROM provisions p JOIN provision_items i ON i.provision_id = p.id
-              WHERE p.provided_at >= ${kstStart(1)} AND p.provided_at < ${kstStart(2)}) AS items`,
+              WHERE p.provided_at >= ${kstStartSql(1)} AND p.provided_at < ${kstStartSql(2)}) AS items`,
     [d, addDays(d, 1)],
   );
   return { visitors: rows[0]!.visitors, items: Number(rows[0]!.items ?? 0) };

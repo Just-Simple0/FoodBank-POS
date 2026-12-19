@@ -4,8 +4,9 @@ import path from "node:path";
 import { Writable } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import { notify } from "./access.js";
-import { createDecryptor, createEncryptor, DumpFailedError, DumpUnavailableError, type DumpSource } from "./backup.js";
+import { createDecryptor, createEncryptor, DumpFailedError, DumpUnavailableError, posbakFileName, type DumpSource } from "./backup.js";
 import type { Pool } from "./db.js";
+import { KST_OFFSET_MS } from "./kst.js";
 import { cutoffDay, syncOldBackupsNotice } from "./retention.js";
 
 /**
@@ -43,14 +44,9 @@ export class BackupRunError extends Error {
   }
 }
 
-const KST_MS = 9 * 3600_000;
-const pad = (n: number) => String(n).padStart(2, "0");
-
 /** 자동 백업 파일 이름: foodbank-pos-<종류>-YYYYMMDD-HHmm.posbak(한국 시간). 같은 분에 또 받으면 -2, -3…을 붙인다. */
 export function autoBackupFileName(kind: BackupKind, now: Date, n = 1): string {
-  const t = new Date(now.getTime() + KST_MS);
-  const suffix = n > 1 ? `-${n}` : "";
-  return `foodbank-pos-${kind}-${t.getUTCFullYear()}${pad(t.getUTCMonth() + 1)}${pad(t.getUTCDate())}-${pad(t.getUTCHours())}${pad(t.getUTCMinutes())}${suffix}.posbak`;
+  return posbakFileName(kind, now, n);
 }
 
 /** 폴더에 아직 없는 이름(같은 분의 수동 백업·업데이트 재시도도 저장되게). 기존 파일은 덮어쓰지 않는다. */
@@ -247,8 +243,8 @@ async function noteFailure(pool: Pool, kind: BackupKind, reason: BackupFailReaso
 
 /** now 이전(같은 시각 포함) 가장 가까운 예정 시각. at은 한국 시간 하루 중 분. */
 export function lastSlot(now: Date, at: number): Date {
-  const t = new Date(now.getTime() + KST_MS);
-  const todaySlot = Date.UTC(t.getUTCFullYear(), t.getUTCMonth(), t.getUTCDate()) + at * 60_000 - KST_MS;
+  const t = new Date(now.getTime() + KST_OFFSET_MS);
+  const todaySlot = Date.UTC(t.getUTCFullYear(), t.getUTCMonth(), t.getUTCDate()) + at * 60_000 - KST_OFFSET_MS;
   return new Date(todaySlot <= now.getTime() ? todaySlot : todaySlot - 86_400_000);
 }
 

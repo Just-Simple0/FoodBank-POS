@@ -2,7 +2,7 @@ import { Router } from "express";
 import { readSnapshot, type Pool } from "../db.js";
 import { requireAccess, type AccessDeps } from "../gate.js";
 import { addDays, businessDays, recentBusinessDays, type HolidayCalendar } from "../holidays.js";
-import { dayKey, kstDate } from "../kst.js";
+import { dayKey, kstDate, kstStartSql } from "../kst.js";
 
 /**
  * 대시보드(8단계). 예전 앱의 첫 화면 카드 넷 가운데 서버가 세는 셋을 한 번에 준다.
@@ -17,9 +17,8 @@ export const TOP_ITEMS = 3;
 export const RECENT_PRODUCTS = 6;
 
 /** 'YYYY-MM-DD' 0시(KST)의 시각 식. */
-const kstStart = (i: number) => `($${i}::date)::timestamp AT TIME ZONE 'Asia/Seoul'`;
 const ITEMS_SQL = `SELECT sum(i.quantity) FROM provisions p JOIN provision_items i ON i.provision_id = p.id
-                    WHERE p.provided_at >= ${kstStart(1)} AND p.provided_at < ${kstStart(2)}`;
+                    WHERE p.provided_at >= ${kstStartSql(1)} AND p.provided_at < ${kstStartSql(2)}`;
 
 export function dashboardRouter(pool: Pool, deps: AccessDeps, now: () => Date, holidays: HolidayCalendar): Router {
   const r = Router();
@@ -40,7 +39,7 @@ export function dashboardRouter(pool: Pool, deps: AccessDeps, now: () => Date, h
       const totals = async (d: string) => Number((await c.query<{ sum: string | null }>(ITEMS_SQL, [d, addDays(d, 1)])).rows[0]!.sum ?? 0);
       const top = await c.query<{ name: string; qty: string }>(
         `SELECT i.name, sum(i.quantity) AS qty FROM provisions p JOIN provision_items i ON i.provision_id = p.id
-          WHERE p.provided_at >= ${kstStart(1)} AND p.provided_at < ${kstStart(2)}
+          WHERE p.provided_at >= ${kstStartSql(1)} AND p.provided_at < ${kstStartSql(2)}
           GROUP BY i.name ORDER BY sum(i.quantity) DESC, i.name COLLATE "C" LIMIT ${TOP_ITEMS}`,
         [refDay, addDays(refDay, 1)],
       );

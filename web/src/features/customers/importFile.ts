@@ -1,4 +1,5 @@
 import type { ImportRow } from "../../api/customers";
+import { matchAliases, normHeader } from "../../lib/sheetHeader";
 import { readFirstSheet, XlsxError, writeSheet, type SheetRow } from "../../lib/xlsx";
 
 /**
@@ -21,8 +22,6 @@ const ALIASES: Record<Field, string[]> = {
   category: ["이용자분류", "분류", "세대유형"],
   note: ["비고", "메모", "특이사항"],
 };
-
-const normHeader = (s: string) => s.toLowerCase().replace(/[\s()[\]{}\-_:.·/]/g, "");
 
 const isMobileHeader = (h: string) => /휴대|핸드폰|모바일|cell|handphone|^hp|mobile/.test(h) || /^연락처1$/.test(h);
 const isTelHeader = (h: string) => !isMobileHeader(h) && /전화|연락처|자택|tel|phone/.test(h);
@@ -60,18 +59,8 @@ export function findColumns(rows: SheetRow[]): ColumnMap | null {
   for (const r of rows.slice(0, 20)) {
     const heads = r.cells.map(normHeader);
     if (!heads.some((h) => ALIASES.name.includes(h))) continue;
-    const fields: ColumnMap["fields"] = {};
     const used = new Set<number>();
-    for (const f of Object.keys(ALIASES) as Field[]) {
-      for (const alias of ALIASES[f]) {
-        const i = heads.findIndex((h, idx) => h === alias && !used.has(idx));
-        if (i >= 0) {
-          fields[f] = i;
-          used.add(i);
-          break;
-        }
-      }
-    }
+    const fields: ColumnMap["fields"] = matchAliases(heads, ALIASES, used);
     const p2 = heads.findIndex((h, idx) => PHONE2_ALIASES.includes(h) && !used.has(idx));
     if (p2 >= 0) {
       fields.phone2 = p2;

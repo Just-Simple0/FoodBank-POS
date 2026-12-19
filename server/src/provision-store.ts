@@ -1,7 +1,7 @@
 import type { Client } from "./db.js";
 import { HttpError } from "./errors.js";
 import { addDays } from "./holidays.js";
-import { dayKey, kstDate, periodKey } from "./kst.js";
+import { dayKey, kstDate, kstStartSql, periodKey } from "./kst.js";
 import { lifeloveInQuarter, monthVisit } from "./routes/customers.js";
 
 /**
@@ -109,7 +109,6 @@ export function planChanges(target: ProvisionTarget, body: { customerId?: number
   return changes;
 }
 
-const kstStart = (i: number) => `($${i}::date)::timestamp AT TIME ZONE 'Asia/Seoul'`;
 
 /**
  * 그날(KST) 이 고객의 다른 제공이 없으면 방문 기록을 지운다.
@@ -118,7 +117,7 @@ const kstStart = (i: number) => `($${i}::date)::timestamp AT TIME ZONE 'Asia/Seo
 async function dropVisitIfLast(c: Client, customerId: number, providedAt: Date, exceptId: number) {
   const day = dayKey(kstDate(providedAt));
   const other = await c.query(
-    `SELECT 1 FROM provisions WHERE customer_id = $1 AND id <> $2 AND provided_at >= ${kstStart(3)} AND provided_at < ${kstStart(4)} LIMIT 1`,
+    `SELECT 1 FROM provisions WHERE customer_id = $1 AND id <> $2 AND provided_at >= ${kstStartSql(3)} AND provided_at < ${kstStartSql(4)} LIMIT 1`,
     [customerId, exceptId, day, addDays(day, 1)],
   );
   if (!other.rowCount) await c.query("DELETE FROM visits WHERE customer_id = $1 AND visit_date = $2::date", [customerId, day]);

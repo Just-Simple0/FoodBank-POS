@@ -2,6 +2,7 @@ import { spawn } from "node:child_process";
 import { createCipheriv, createDecipheriv, randomBytes, scrypt as scryptCb, type DecipherGCM, type ScryptOptions } from "node:crypto";
 import { Transform, type Readable } from "node:stream";
 import { parse as parseConnectionString } from "pg-connection-string";
+import { kstStamp } from "./kst.js";
 
 /**
  * 백업 내보내기(설계 5장). pg_dump 전체를 내보낼 때 정한 암호로 암호화한 한 파일로 만든다. 암호는 어디에도 남기지 않는다.
@@ -231,9 +232,15 @@ export function pgDumpSource(databaseUrl: string, bin = "pg_dump"): DumpSource {
   };
 }
 
+/**
+ * 백업 파일 이름: foodbank-pos-<종류>-YYYYMMDD-HHmm.posbak(한국 시간). n이 2 이상이면 -n을 붙인다.
+ * 종류: 화면에서 내려받은 전체 백업은 backup, 서버가 저장하는 백업은 nightly·update·manual.
+ */
+export function posbakFileName(kind: string, now: Date, n = 1): string {
+  return `foodbank-pos-${kind}-${kstStamp(now)}${n > 1 ? `-${n}` : ""}.posbak`;
+}
+
 /** 다운로드 파일 이름: foodbank-pos-backup-YYYYMMDD-HHmm.posbak(한국 시간). */
 export function backupFileName(now: Date): string {
-  const t = new Date(now.getTime() + 9 * 3600_000);
-  const p = (n: number) => String(n).padStart(2, "0");
-  return `foodbank-pos-backup-${t.getUTCFullYear()}${p(t.getUTCMonth() + 1)}${p(t.getUTCDate())}-${p(t.getUTCHours())}${p(t.getUTCMinutes())}.posbak`;
+  return posbakFileName("backup", now);
 }
