@@ -259,7 +259,10 @@ export function adminRouter(pool: Pool, deps: AccessDeps, now: () => Date = () =
       const { rows } = await c.query<UserListRow>(
         `UPDATE users SET shared_account = $2, pin_hash = CASE WHEN $2 THEN NULL ELSE pin_hash END,
                 pin_must_change = CASE WHEN $2 THEN false ELSE pin_must_change END
-          WHERE id = $1 RETURNING ${USER_COLS}, approved_at, created_at, last_seen_at`,
+          WHERE id = $1
+          RETURNING ${USER_COLS}, approved_at, created_at, last_seen_at,
+                    (SELECT count(*) FROM devices d WHERE d.user_id = users.id AND d.status = 'active')::int AS active_devices,
+                    pin_hash IS NOT NULL AS has_pin, pin_must_change, pin_locked_at IS NOT NULL AS pin_locked`,
         [id, shared],
       );
       // 공용 계정이 되면 이 계정은 직원으로 고를 수 없으니 받아 둔 PIN도 지운다(해시만 비움).

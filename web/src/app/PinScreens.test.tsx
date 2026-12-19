@@ -331,6 +331,20 @@ describe("잠금", () => {
     expect(calls.filter((c) => c.url === "/api/pin/lock")).toHaveLength(1);
   });
 
+  it("새로 고쳐도 마지막으로 손댄 때부터 센다", async () => {
+    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval", "Date"] });
+    window.localStorage.setItem("pos.pin.activity", `31:${Date.now() - 4 * MIN}`);
+    const { calls } = mockFetch({
+      "GET /api/me": () => ({ body: picked({ pin: { id: 31, mustChange: false, idleMs: 5 * MIN } }) }),
+      "GET /api/pin/staff": () => ({ body: { staff: STAFF } }),
+      "POST /api/pin/lock": () => ({ body: { ok: true } }),
+    });
+    renderApp();
+    await screen.findByRole("navigation", { name: "메뉴" });
+    act(() => vi.advanceTimersByTime(MIN + 10_000));
+    await waitFor(() => expect(calls.filter((c) => c.url === "/api/pin/lock")).toHaveLength(1));
+  });
+
   it("다른 탭에서 쓰는 중이면 이 탭은 혼자 잠그지 않는다", async () => {
     vi.useFakeTimers({ toFake: ["setInterval", "clearInterval", "Date"] });
     const { calls } = mockFetch({

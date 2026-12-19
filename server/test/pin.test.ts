@@ -85,6 +85,9 @@ async function setup() {
   const r = await boss.post(`/api/admin/users/${officeId}/shared`, { shared: true });
   assert.equal(r.status, 200, JSON.stringify(r.body));
   assert.equal(r.body.user.sharedAccount, true);
+  // 목록과 같은 모양으로 돌려준다(PIN 상태와 기기 수 포함)
+  assert.deepEqual(r.body.user.pin, { set: false, mustChange: false, locked: false });
+  assert.equal(r.body.user.activeDevices, 1);
 
   const staffId = await addUser("kim@example.com", "김사무", "staff");
   const managerId = await addUser("lee@example.com", "이관리", "manager");

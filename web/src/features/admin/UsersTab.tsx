@@ -181,9 +181,13 @@ export function UsersTab() {
   }
 
   function bulkRoleApply() {
-    const targets = selfLast(picked.filter((u) => u.role !== bulkRole));
+    // 공용 계정은 사무직으로만 둔다(서버도 막음). 관리직으로 바꿀 때는 빼고, 뺀 것을 알린다.
+    const changing = picked.filter((u) => u.role !== bulkRole);
+    const skipped = bulkRole === "manager" ? changing.filter((u) => u.sharedAccount).length : 0;
+    const targets = selfLast(changing.filter((u) => !(bulkRole === "manager" && u.sharedAccount)));
+    if (skipped > 0) toastInfo(`공용 계정 ${formatCount(skipped)}개는 사무직으로만 둘 수 있어 뺐어요.`);
     if (targets.length === 0) {
-      toastInfo(`고른 계정은 모두 이미 ${ROLE_LABEL[bulkRole]}이에요.`);
+      if (skipped === 0) toastInfo(`고른 계정은 모두 이미 ${ROLE_LABEL[bulkRole]}이에요.`);
       return;
     }
     const done = new Set<AdminUser>();

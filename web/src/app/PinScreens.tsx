@@ -352,7 +352,10 @@ export function PinIdleLock({ sessionId, idleMs }: { sessionId: number; idleMs: 
   lockRef.current = lockNow;
 
   useEffect(() => {
-    let lastInput = Math.max(Date.now(), sharedPinActivity(sessionId));
+    // 새로 고쳤거나 다시 그려져도 마지막 입력부터 센다. 이 세션의 기록이 아직 없으면 지금부터 세고 적어 둔다.
+    const shared = sharedPinActivity(sessionId);
+    let lastInput = shared || Date.now();
+    if (!shared) sharePinActivity(sessionId, lastInput);
     let lastPing = Date.now();
     let lastShare = 0;
     let locked = false;

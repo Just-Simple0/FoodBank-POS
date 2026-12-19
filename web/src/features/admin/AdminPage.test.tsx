@@ -331,6 +331,31 @@ describe("메인 PC와 PIN", () => {
     expect(within(table).queryByRole("button", { name: "사무실 공용에게 임시 PIN 주기" })).toBeNull();
   });
 
+  it("역할을 한꺼번에 관리직으로 바꿀 때 공용 계정은 빼고 알린다", async () => {
+    const u = userEvent.setup();
+    const calls = base({
+      "GET /api/admin/users": () => ({
+        body: {
+          users: [
+            user({ id: 2, displayName: "사무실 공용", login: "office@example.com", role: "staff", sharedAccount: true }),
+            user({ id: 4, displayName: "박사무", login: "park.staff@example.com", role: "staff" }),
+          ],
+        },
+      }),
+      "PATCH /api/admin/users/4": () => ({ body: { user: user({ id: 4, displayName: "박사무", login: "park.staff@example.com", role: "manager" }) } }),
+    });
+    renderApp("/admin");
+    const table = await screen.findByRole("table", { name: "계정 목록" });
+    await u.click(await within(table).findByRole("checkbox", { name: "사무실 공용 고르기" }));
+    await u.click(within(table).getByRole("checkbox", { name: "박사무 고르기" }));
+    const bar = screen.getByRole("region", { name: "고른 계정 한꺼번에 바꾸기" });
+    await u.selectOptions(within(bar).getByLabelText("역할"), "manager");
+    await u.click(within(bar).getByRole("button", { name: "역할 적용" }));
+    expect(await screen.findByText("공용 계정 1개는 사무직으로만 둘 수 있어 뺐어요.")).toBeInTheDocument();
+    await waitFor(() => expect(sent(calls, "PATCH", "/api/admin/users/4")).toEqual([{ role: "manager" }]));
+    expect(sent(calls, "PATCH", "/api/admin/users/2")).toEqual([]);
+  });
+
   it("내 계정과 관리직 계정에는 공용 계정 버튼이 없다", async () => {
     const u = userEvent.setup();
     base({
