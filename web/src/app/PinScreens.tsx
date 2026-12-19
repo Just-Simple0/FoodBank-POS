@@ -75,7 +75,7 @@ export function useLockNow() {
     const sessionId = qc.getQueryData<Me>(meKey)?.pin?.id;
     if (sessionId !== undefined) markPinLocked(sessionId);
     // 실패해도(이미 끝난 세션이거나 연결이 끊김) 화면은 위에서 이미 가렸다. 다음 확인에서 서버가 막는다.
-    // 요청이 끝날 때까지는 다음 직원이 들어가지 못한다(늦게 온 응답이 새 세션 쿠키를 지우지 않게).
+    // 요청이 끝날 때까지 이 탭에서는 다음 로그인을 보내지 않는다(잠금과 로그인의 순서를 지키려고).
     await trackPinLocking(pinLock());
     await qc.invalidateQueries({ queryKey: meKey, exact: true });
   };

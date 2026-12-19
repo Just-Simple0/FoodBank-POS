@@ -262,13 +262,31 @@ describe("공용 계정(메인 PC)", () => {
     const { main, staffId } = await setup();
     await login(main, staffId, "111111", "482913");
     const token = main.cookie;
-    assert.equal((await main.post("/api/pin/lock")).status, 200);
-    assert.equal(main.cookie, null);
-    assert.equal((await main.get("/api/me")).body.state, "pin_required");
-    // 끝난 세션의 쿠키를 다시 써도 들어올 수 없다.
-    main.cookie = token;
+    const lock = await main.post("/api/pin/lock");
+    assert.equal(lock.status, 200);
+    // 쿠키는 지우지 않는다(늦게 온 응답이 다음 직원의 쿠키를 지우지 않게). 끝난 세션의 쿠키로는 들어올 수 없다.
+    assert.equal(lock.headers["set-cookie"], undefined);
+    assert.equal(main.cookie, token);
     assert.equal((await main.get("/api/me")).body.state, "pin_required");
     assert.ok((await pool.query("SELECT 1 FROM audit_logs WHERE type = 'pin_lock'")).rowCount);
+  });
+
+  it("앞 직원의 잠금 요청이 다음 직원이 들어간 뒤에 도착해도 새 세션은 그대로다", async () => {
+    const { main, staffId, managerId } = await setup();
+    await login(main, staffId, "111111", "482913");
+    const first = main.cookie;
+    await login(main, managerId, "222222");
+    const second = main.cookie;
+    // 다른 탭에서 앞 쿠키를 들고 보낸 잠금 요청이 늦게 처리된 경우
+    main.cookie = first;
+    const late = await main.post("/api/pin/lock");
+    assert.equal(late.status, 200);
+    // 브라우저의 지금 쿠키(다음 직원의 것)를 지우라는 응답을 보내지 않는다
+    assert.equal(late.headers["set-cookie"], undefined);
+    main.cookie = second;
+    const me = await main.get("/api/me");
+    assert.equal(me.body.state, "ok");
+    assert.equal(me.body.user.id, managerId);
   });
 
   it("공용 계정으로 새 기기가 들어와도 PIN 없이는 못 쓰고, 메인 PC의 쿠키도 통하지 않는다", async () => {

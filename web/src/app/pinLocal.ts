@@ -5,7 +5,7 @@ import { useSyncExternalStore } from "react";
  * 같은 브라우저의 탭들은 세션 쿠키를 함께 쓰므로, 잠금과 마지막 입력 시각도 탭끼리 함께 본다.
  * - 잠금: 누르는 즉시 이 세션을 가린다. 서버에 닿지 못해 세션이 남아 있어도, 새로 고쳐도, 다른 탭에서도 가린 채로 둔다.
  *   잠근 세션은 하나씩 따로 적어 두어, 다른 직원이 잠가도 앞 잠금이 지워지지 않는다. 새로 들어가면 세션 번호가 바뀌므로 저절로 풀린다.
- * - 잠그는 중: 잠금 요청이 끝나기 전에는 다음 직원이 들어가지 못하게 한다. 늦게 온 잠금 응답이 새 세션의 쿠키를 지우지 않게.
+ * - 잠그는 중: 이 탭에서 보낸 잠금 요청이 끝난 뒤에 다음 로그인을 보낸다(순서를 지키려고. 서버의 잠금은 쿠키를 지우지 않아 다른 탭의 늦은 응답도 새 세션에 닿지 않는다).
  * - 마지막 입력: 한 탭에서 쓰는 동안 다른 탭이 혼자 잠그지 않게 한다.
  * 브라우저 저장소를 쓸 수 없으면 이 탭 안에서만 기억한다.
  */
@@ -15,7 +15,10 @@ const ACTIVITY_KEY = "pos.pin.activity";
 /** 적어 두는 잠근 세션 수. 세션 번호는 늘기만 하므로 오래된 것부터 버린다. */
 const KEEP_LOCKED = 50;
 
-/** 이 탭에서 잠근 세션. 저장소에 쓰지 못해도 이 탭에서는 이것이 저장된 값보다 먼저다(합쳐서 본다). */
+/**
+ * 이 탭이 한 번이라도 잠긴 것으로 본 세션(이 탭에서 잠갔거나 저장소에서 읽음).
+ * 저장소에 쓰지 못하거나 저장소의 기록이 정리돼도, 이 탭에서는 새 세션이 생길 때까지 가린 채로 둔다.
+ */
 const memoryLocked = new Set<string>();
 let memoryActivity: string | null = null;
 let lockingCount = 0;
@@ -52,9 +55,10 @@ function storedLocked(): string[] {
   }
 }
 
-/** 잠근 세션 모두(저장소와 이 탭을 합침). 바뀌었는지 비교할 수 있게 문자열 하나로 돌려준다. */
+/** 잠근 세션 모두(저장소에서 본 것을 이 탭에 더해 둠). 바뀌었는지 비교할 수 있게 문자열 하나로 돌려준다. */
 function lockedSnapshot(): string {
-  return [...new Set([...storedLocked(), ...memoryLocked])].sort().join(",");
+  for (const id of storedLocked()) memoryLocked.add(id);
+  return [...memoryLocked].sort().join(",");
 }
 
 function subscribe(fn: () => void): () => void {

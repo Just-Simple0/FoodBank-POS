@@ -6,7 +6,7 @@ import { withTx } from "../db.js";
 import { HttpError } from "../errors.js";
 import { requireAccess, type AccessDeps } from "../gate.js";
 import { dummyPinHash, newSessionToken, PIN_MAX_FAILS, tokenHash, verifyPin } from "../pin.js";
-import { clearPinCookie, readPinCookie, setPinCookie } from "../pin-session.js";
+import { readPinCookie, setPinCookie } from "../pin-session.js";
 
 const loginBody = z.object({ userId: z.number().int().positive(), pin: z.string().max(32) });
 
@@ -94,6 +94,8 @@ export function pinRouter(pool: Pool, deps: AccessDeps, now: () => Date): Router
   });
 
   // 잠금 버튼, 또는 화면이 손대지 않은 시간을 알아채고 부른다. 쿠키가 없어도 성공으로 본다.
+  // 쿠키는 지우지 않는다. 끝난 세션의 쿠키는 더 통하지 않고(pin-session.ts), 응답이 늦게 도착하면
+  // 그사이 같은 브라우저(다른 탭 포함)에서 들어간 다음 직원의 새 쿠키를 지워 버리기 때문이다.
   r.post("/lock", async (req, res) => {
     const token = readPinCookie(req);
     if (token) {
@@ -110,7 +112,6 @@ export function pinRouter(pool: Pool, deps: AccessDeps, now: () => Date): Router
         if (s) await audit(c, "pin_lock", s.login, { user_id: s.user_id, device_id: s.device_id, pin_session_id: s.id });
       });
     }
-    clearPinCookie(res);
     res.json({ ok: true });
   });
 

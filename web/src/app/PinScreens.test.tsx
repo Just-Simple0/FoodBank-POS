@@ -241,6 +241,27 @@ describe("잠금", () => {
     expect(screen.queryByRole("navigation", { name: "메뉴" })).not.toBeInTheDocument();
   });
 
+  it("다른 탭의 잠금을 한 번 보면, 저장소 기록이 정리돼도 새 세션이 생길 때까지 가린다", async () => {
+    mockFetch({
+      "GET /api/me": () => ({ body: picked() }),
+      "GET /api/pin/staff": () => ({ body: { staff: STAFF } }),
+    });
+    renderApp();
+    await screen.findByRole("navigation", { name: "메뉴" });
+    act(() => {
+      window.localStorage.setItem("pos.pin.locked", JSON.stringify(["31"]));
+      window.dispatchEvent(new StorageEvent("storage", { key: "pos.pin.locked" }));
+    });
+    expect(await screen.findByRole("heading", { name: "누가 쓰나요?" })).toBeInTheDocument();
+    act(() => {
+      window.localStorage.setItem("pos.pin.locked", JSON.stringify(["50", "51"]));
+      window.dispatchEvent(new StorageEvent("storage", { key: "pos.pin.locked" }));
+    });
+    await new Promise((r) => setTimeout(r, 50));
+    expect(screen.getByRole("heading", { name: "누가 쓰나요?" })).toBeInTheDocument();
+    expect(screen.queryByRole("navigation", { name: "메뉴" })).not.toBeInTheDocument();
+  });
+
   it("앞 직원의 잠금 요청이 끝나기 전에는 다음 직원이 들어가지 않는다", async () => {
     const u = userEvent.setup();
     let state = picked();
