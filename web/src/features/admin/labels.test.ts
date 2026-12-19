@@ -45,6 +45,11 @@ describe("승인 요청 대상·내용", () => {
       "김하늘 (1950. 1. 2.) · 지워짐",
     );
     expect(approvalTarget(approval({ type: "customer_update", targetId: 3, payload: {}, target: null }))).toBe("지워진 고객");
+    // 사무직이 지금 볼 수 없는 고객(비지원): 지워졌다고 하지 않고, 지우기 요청은 요청할 때의 이름만
+    expect(approvalTarget(approval({ type: "customer_update", targetId: 3, payload: {}, target: null, targetHidden: true }))).toBe("지금 볼 수 없는 고객");
+    expect(
+      approvalTarget(approval({ type: "customer_delete", targetId: 3, payload: { name: "김하늘", birth: null }, target: null, targetHidden: true })),
+    ).toBe("김하늘 · 지금 볼 수 없음");
   });
 
   it("엑셀 올리기는 줄 수와 요약", () => {
