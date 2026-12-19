@@ -86,6 +86,45 @@ describe("내가 보낸 승인 요청", () => {
     expect(await within(table).findByText(/김관리 · /)).toBeInTheDocument();
   });
 
+  it("상품 지우기 요청도 상품 이름·분류와 결과, 거부 사유를 보인다", async () => {
+    const product = (over: Partial<Approval>) =>
+      approval({
+        type: "product_delete",
+        targetId: 7,
+        payload: { version: "v1", name: "두유", category: "음료", price: 1.5, barcode: "8800000000017" },
+        ...over,
+      });
+    mockFetch({
+      "GET /api/me": () => ({ body: staff() }),
+      "GET /api/me/devices": () => ({ body: { devices: [] } }),
+      "GET /api/me/approvals": () => ({
+        body: {
+          approvals: [
+            product({}),
+            product({
+              id: 12,
+              targetId: 8,
+              status: "rejected",
+              note: "관리직이 상품을 직접 지웠어요.",
+              ...decided,
+              payload: { version: "v2", name: "쌀 10kg", category: "곡물", price: 12, barcode: null },
+            }),
+          ],
+        },
+      }),
+    });
+    renderApp("/me");
+    const table = await screen.findByRole("table", { name: "내가 보낸 승인 요청" });
+    expect(await within(table).findByText("두유 · 음료")).toBeInTheDocument();
+    expect(within(table).getByText("쌀 10kg · 곡물")).toBeInTheDocument();
+    expect(within(table).getAllByText("상품 삭제")).toHaveLength(2);
+    expect(within(table).getByText(/바코드 8800000000017/)).toBeInTheDocument();
+    expect(within(table).getByText("사유: 관리직이 상품을 직접 지웠어요.")).toBeInTheDocument();
+    // 기다리는 요청만 취소할 수 있다
+    expect(within(table).getAllByRole("button", { name: /요청 취소$/ })).toHaveLength(1);
+    expect(within(table).getByRole("button", { name: "상품 삭제(두유 · 음료) 요청 취소" })).toBeInTheDocument();
+  });
+
   it("목록을 못 불러오면 빈 목록처럼 보이지 않게 알린다", async () => {
     mockFetch({
       "GET /api/me": () => ({ body: staff() }),
