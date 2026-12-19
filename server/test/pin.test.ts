@@ -150,7 +150,8 @@ describe("공용 계정(메인 PC)", () => {
     const me = await main.get("/api/me");
     assert.equal(me.body.state, "ok");
     assert.equal(me.body.user.id, staffId);
-    assert.deepEqual(me.body.pin, { mustChange: true, idleMs: 10 * MIN });
+    assert.deepEqual(me.body.pin, { id: me.body.pin.id, mustChange: true, idleMs: 10 * MIN });
+    assert.ok(Number.isInteger(me.body.pin.id));
     assert.equal((await main.get("/api/customers")).body.error, "PIN_CHANGE_REQUIRED");
 
     assert.equal((await main.post("/api/me/pin", { current: "111111", next: "123456" })).body.error, "WEAK_PIN");
@@ -307,6 +308,16 @@ describe("공용 계정(메인 PC)", () => {
     assert.equal((await boss.patch(`/api/admin/users/${staffId}`, { status: "disabled" })).status, 200);
     assert.equal((await main.get("/api/me")).body.state, "pin_required");
     assert.equal((await main.post("/api/pin/login", { userId: staffId, pin: "584920" })).status, 404);
+  });
+
+  it("사용을 멈추는 즉시 세션이 끝나, 메인 PC에서 요청이 오기 전에 다시 사용하게 해도 예전 세션은 살아나지 않는다", async () => {
+    const { boss, main, staffId } = await setup();
+    await login(main, staffId, "111111", "482913");
+    assert.equal((await boss.patch(`/api/admin/users/${staffId}`, { status: "disabled" })).status, 200);
+    const { rows } = await pool.query("SELECT end_reason FROM pin_sessions WHERE user_id = $1", [staffId]);
+    assert.deepEqual(rows.map((r) => r.end_reason), ["user_changed"]);
+    assert.equal((await boss.patch(`/api/admin/users/${staffId}`, { status: "active" })).status, 200);
+    assert.equal((await main.get("/api/me")).body.state, "pin_required");
   });
 
   it("공용 계정을 되돌리면 세션이 끝나고 그 계정으로 돌아간다", async () => {

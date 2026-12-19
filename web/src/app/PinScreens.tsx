@@ -19,6 +19,7 @@ import { Tag } from "../components/Tag";
 import { toastError, toastSuccess } from "../components/toast";
 import { cn } from "../lib/cn";
 import { inputClass } from "../features/provision/Field";
+import { markPinLocked, sharedPinActivity, sharePinActivity } from "./pinLocal";
 import { StateLayout } from "./StateScreen";
 
 /** PIN 입력칸 공통. 숫자 자판, 가려서 보이기, 비밀번호 관리자가 끼어들지 않게. */
@@ -63,14 +64,20 @@ const remainingText = (err: ApiError) => {
   return Number.isFinite(left) && left > 0 ? `PIN이 맞지 않아요. ${left}번 더 틀리면 잠겨요.` : err.message;
 };
 
-/** 화면을 잠그고(세션 끝) 직원 고르기로 돌아간다. 서버에 닿지 못해도 화면은 다시 확인한다. */
+/**
+ * 화면을 잠그고(세션 끝) 직원 고르기로 돌아간다.
+ * 서버에 묻기 전에 먼저 이 세션을 가린다. 서버에 닿지 못하거나 오류가 나도 가린 채로 두어,
+ * 공용 PC에서 앞 직원의 화면이 다시 보이지 않게 한다(새로 들어가면 세션이 바뀌어 풀린다).
+ */
 export function useLockNow() {
   const qc = useQueryClient();
   return async () => {
+    const sessionId = qc.getQueryData<Me>(meKey)?.pin?.id;
+    if (sessionId !== undefined) markPinLocked(sessionId);
     try {
       await pinLock();
     } catch {
-      // 이미 끝난 세션이거나 연결이 끊겼으면 다음 확인에서 서버가 막는다.
+      // 이미 끝난 세션이거나 연결이 끊겼으면 다음 확인에서 서버가 막는다. 화면은 위에서 이미 가렸다.
     }
     await qc.invalidateQueries({ queryKey: meKey, exact: true });
   };
@@ -156,7 +163,8 @@ export function PinPickScreen({ me }: { me: Me }) {
             <Button type="submit" variant="primary" pending={pending}>
               들어가기
             </Button>
-            <Button variant="ghost" onClick={() => choose(null)}>
+            {/* 들어가는 중에는 직원을 바꾸지 못하게 한다(늦게 온 결과가 다른 직원 이름 아래 열리지 않게). */}
+            <Button variant="ghost" disabled={pending} onClick={() => choose(null)}>
               다른 직원 고르기
             </Button>
           </div>
@@ -301,7 +309,11 @@ export function PinChangeScreen({ me }: { me: Me }) {
           pending={locking}
           onClick={async () => {
             setLocking(true);
-            await lockNow();
+            try {
+              await lockNow();
+            } finally {
+              setLocking(false);
+            }
           }}
         >
           잠금(다른 직원 고르기)
@@ -320,28 +332,38 @@ const INPUT_EVENTS = ["pointerdown", "pointermove", "keydown", "wheel", "touchst
 const PING_MS = 30_000;
 const CHECK_MS = 5_000;
 
+/** 다른 탭에 '손댔음'을 적는 최소 간격. 잠금 확인 간격보다 짧게. */
+const SHARE_MS = 1_000;
+
 /**
  * 공용 기기에서 고른 직원으로 쓰는 동안: 손대지 않은 시간이 idleMs를 넘으면 잠근다.
+ * 손댄 시각은 같은 세션을 쓰는 탭끼리 나누므로, 한 탭에서 쓰는 동안 다른 탭이 혼자 잠그지 않는다.
  * 서버도 같은 시간으로 세션을 끝내므로, 이 화면이 멈춰 있어도 다음 요청은 막힌다.
  */
-export function PinIdleLock({ idleMs }: { idleMs: number }) {
+export function PinIdleLock({ sessionId, idleMs }: { sessionId: number; idleMs: number }) {
   const lockNow = useLockNow();
   const lockRef = useRef(lockNow);
   lockRef.current = lockNow;
 
   useEffect(() => {
-    let lastInput = Date.now();
+    let lastInput = Math.max(Date.now(), sharedPinActivity(sessionId));
     let lastPing = Date.now();
+    let lastShare = 0;
     let locked = false;
     const onInput = () => {
       const now = Date.now();
       lastInput = now;
+      if (now - lastShare >= SHARE_MS) {
+        lastShare = now;
+        sharePinActivity(sessionId, now);
+      }
       if (now - lastPing >= PING_MS) {
         lastPing = now;
         pinActivity().catch(() => undefined);
       }
     };
     const check = () => {
+      lastInput = Math.max(lastInput, sharedPinActivity(sessionId));
       if (locked || Date.now() - lastInput < idleMs) return;
       locked = true;
       void lockRef.current();
@@ -357,7 +379,7 @@ export function PinIdleLock({ idleMs }: { idleMs: number }) {
       document.removeEventListener("visibilitychange", onVisible);
       window.clearInterval(timer);
     };
-  }, [idleMs]);
+  }, [sessionId, idleMs]);
 
   return null;
 }

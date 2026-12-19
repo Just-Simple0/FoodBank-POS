@@ -157,6 +157,8 @@ export function adminRouter(pool: Pool, deps: AccessDeps, now: () => Date = () =
         `UPDATE users SET role = $2, status = $3 WHERE id = $1 RETURNING ${USER_COLS}`,
         [id, nextRole, nextStatus],
       );
+      // 사용 중지하면 그 직원이 메인 PC에서 연 세션도 같은 트랜잭션에서 끝낸다(다시 사용하게 해도 예전 세션이 살아나지 않게).
+      if (nextStatus === "disabled" && u.status !== "disabled") await endPinSessions(c, { userId: id }, "user_changed", now());
       await audit(c, "user_updated", actor.tailscale_login, {
         user_id: id,
         role: [u.role, nextRole],

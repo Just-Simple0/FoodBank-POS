@@ -36,7 +36,7 @@ export interface Me {
   /** 공용 계정의 기기(메인 PC)면 true. pin_required면 user는 공용 계정이다. */
   shared: boolean;
   /** 메인 PC에서 고른 직원으로 쓰는 중이면 그 세션. */
-  pin: { mustChange: boolean; idleMs: number } | null;
+  pin: { id: number; mustChange: boolean; idleMs: number } | null;
   maxDevices: number;
   activeDevices?: number;
 }

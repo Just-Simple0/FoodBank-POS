@@ -36,7 +36,8 @@ export function meRouter(pool: Pool, deps: AccessDeps, now: () => Date = () => n
       device: access.state === "ok" || access.state === "pin_required" ? deviceView(access.device) : null,
       // 공용 계정의 기기(메인 PC)면 true. pin_required면 직원 고르기 화면을, ok면 고른 직원의 세션 정보(pin)를 쓴다.
       shared: access.state === "pin_required" || (access.state === "ok" && !!access.pin),
-      pin: access.state === "ok" && access.pin ? { mustChange: access.pin.mustChange, idleMs: access.pin.idleMs } : null,
+      // id: 이 세션의 번호. 화면이 잠금을 탭끼리 나누고, 서버 확인이 실패해도 그 세션을 가린 채로 두는 데 쓴다.
+      pin: access.state === "ok" && access.pin ? { id: access.pin.id, mustChange: access.pin.mustChange, idleMs: access.pin.idleMs } : null,
       maxDevices: deps.maxDevices,
       activeDevices: access.state === "device_limit" ? access.activeDevices : undefined,
     });
