@@ -351,6 +351,32 @@ describe("공용 계정(메인 PC)", () => {
     assert.equal((await main.get("/api/me")).body.state, "pin_required");
   });
 
+  it("직원 로그인과 공용 계정 사용 중지가 겹쳐도 세션이 남지 않는다", async () => {
+    const { main, officeId, staffId } = await setup();
+    await login(main, staffId, "111111", "482913");
+    await main.post("/api/pin/lock");
+    // 관리직의 사용 중지가 공용 계정 줄을 잡은 채 진행되는 동안 직원이 로그인한다
+    const c = await pool.connect();
+    try {
+      await c.query("BEGIN");
+      await c.query("SELECT id FROM users WHERE id = $1 FOR UPDATE", [officeId]);
+      await c.query("UPDATE users SET status = 'disabled' WHERE id = $1", [officeId]);
+      const pending = main.post("/api/pin/login", { userId: staffId, pin: "482913" });
+      await new Promise((r) => setTimeout(r, 300));
+      await c.query(
+        "UPDATE pin_sessions SET ended_at = now(), end_reason = 'user_changed' WHERE ended_at IS NULL AND device_id IN (SELECT id FROM devices WHERE user_id = $1)",
+        [officeId],
+      );
+      await c.query("COMMIT");
+      const res = await pending;
+      assert.notEqual(res.status, 200);
+    } finally {
+      c.release();
+    }
+    const open = await pool.query("SELECT count(*)::int AS n FROM pin_sessions WHERE ended_at IS NULL");
+    assert.equal(open.rows[0].n, 0);
+  });
+
   it("공용 계정을 되돌리면 세션이 끝나고 그 계정으로 돌아간다", async () => {
     const { boss, main, officeId, staffId } = await setup();
     await login(main, staffId, "111111", "482913");
