@@ -6,7 +6,7 @@ import { inputClass } from "../provision/Field";
 import { AUDIT_GROUP_LABEL, auditDetail, auditTypeLabel } from "./labels";
 import { selectClass } from "./ui";
 
-const person = (login: string | null, name: string | null) => (name ?? login ?? "서버 PC");
+const person = (login: string | null, name: string | null) => (name ?? login ?? "메인 PC");
 
 function Row({ l }: { l: AuditLog }) {
   const detail = auditDetail(l);

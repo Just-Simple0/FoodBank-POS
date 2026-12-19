@@ -128,6 +128,24 @@ describe("신원 확인", () => {
     assert.equal(r.body.user.login, "a@example.com");
     assert.equal(r.body.state, "pending_user");
   });
+
+  it("direct 방식은 같은 PC 안(127.0.0.1)에서 온 요청에 신원 헤더가 있어도 믿지 않는다(상태 확인만 열림)", async () => {
+    const ip = net.addDevice("boss@example.com");
+    const direct = createApp({ pool, whois: net, identityMode: "direct", maxDevicesPerUser: 3, remoteAddressOf: () => "127.0.0.1" });
+    const r = await request(direct).get("/api/me").set("X-Forwarded-For", ip).set("Tailscale-User-Login", "boss@example.com");
+    assert.equal(r.status, 403);
+    assert.equal(r.body.error, "NOT_TAILNET");
+    assert.equal((await request(direct).get("/api/health")).status, 200);
+  });
+
+  it("direct 방식은 다른 사람 헤더를 붙여도 소켓 주소의 계정으로 잡힌다", async () => {
+    const shared = net.addDevice("office@example.com");
+    net.addDevice("boss@example.com");
+    const direct = createApp({ pool, whois: net, identityMode: "direct", maxDevicesPerUser: 3, remoteAddressOf: () => shared });
+    const r = await request(direct).get("/api/me").set("Tailscale-User-Login", "boss@example.com");
+    assert.equal(r.status, 200);
+    assert.equal(r.body.user.login, "office@example.com");
+  });
 });
 
 describe("첫 접속과 승인", () => {

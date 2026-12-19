@@ -30,7 +30,7 @@ async function request<T>(method: string, path: string, body?: unknown): Promise
   try {
     res = await fetch(path, init);
   } catch {
-    throw new ApiError(0, NETWORK_ERROR, "서버에 연결하지 못했어요. 서버 PC와 Tailscale이 켜져 있는지 확인하세요.");
+    throw new ApiError(0, NETWORK_ERROR, "서버에 연결하지 못했어요. 메인 PC와 Tailscale이 켜져 있는지 확인하세요.");
   }
 
   const text = await res.text();

@@ -10,7 +10,7 @@ import { Panel } from "./ui";
 
 /**
  * 프로그램 버전과 업데이트(설계 6장 2트랙). 서버가 하루 한 번 새 버전을 확인해 알림을 남기고, 여기서 바로 확인할 수도 있다.
- * 자동으로 업데이트하지 않는다. .exe로 설치한 서버 PC는 이 화면에서 시작하고, Scoop으로 설치했으면 서버 PC에서 pos update를 쓴다.
+ * 자동으로 업데이트하지 않는다. .exe로 설치한 메인 PC는 이 화면에서 시작하고, Scoop으로 설치했으면 메인 PC에서 pos update를 쓴다.
  */
 export function UpdatePanel() {
   const qc = useQueryClient();
@@ -27,7 +27,7 @@ export function UpdatePanel() {
     try {
       const r = await checkUpdate();
       qc.setQueryData(["admin", "update"], r);
-      if (r.checkError) toastError(null, `새 버전을 확인하지 못했어요. 서버 PC의 인터넷 연결을 확인하세요. (${r.checkError})`);
+      if (r.checkError) toastError(null, `새 버전을 확인하지 못했어요. 메인 PC의 인터넷 연결을 확인하세요. (${r.checkError})`);
       else if (r.newer) toastInfo(`새 버전 ${r.latest}이 있어요.`);
       else toastSuccess("최신 버전이에요.");
     } catch (err) {
@@ -119,7 +119,7 @@ function Body({ d, stale, checking, onCheck, onStart }: { d: UpdateInfo; stale: 
       </div>
       {d.newer && d.mode === "terminal" && (
         <p className="text-sm text-ink-soft">
-          이 서버 PC는 Scoop으로 설치해서, 서버 PC의 관리자 권한 PowerShell에서 <code className="rounded bg-husk px-1">pos update</code>로 업데이트해요.
+          이 메인 PC는 Scoop으로 설치해서, 메인 PC의 관리자 권한 PowerShell에서 <code className="rounded bg-husk px-1">pos update</code>로 업데이트해요.
         </p>
       )}
     </div>

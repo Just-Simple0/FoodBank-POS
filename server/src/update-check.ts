@@ -9,7 +9,7 @@ import { isNewer, type UpdateStatus } from "./ops/update.js";
  * - 업데이트는 자동으로 하지 않는다. .exe 설치에서는 관리직이 화면에서 누르면 별도 작업(pos update)이 돈다.
  */
 
-/** 화면에서 업데이트하는 방법. screen: 관리직 화면의 버튼(.exe 설치). terminal: 서버 PC에서 pos update(Scoop 설치 등). */
+/** 화면에서 업데이트하는 방법. screen: 관리직 화면의 버튼(.exe 설치). terminal: 메인 PC에서 pos update(Scoop 설치 등). */
 export type UpdateMode = "screen" | "terminal";
 
 export interface UpdateView {

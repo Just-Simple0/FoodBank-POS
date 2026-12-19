@@ -6,7 +6,7 @@ import path from "node:path";
 import { parseEnv } from "node:util";
 
 /**
- * 서버 PC 설치·운영 명령(pos setup·service·update)이 같이 쓰는 도구. 명령은 모두 인자 배열로 띄우고(셸을 거치지 않음),
+ * 메인 PC 설치·운영 명령(pos setup·service·update)이 같이 쓰는 도구. 명령은 모두 인자 배열로 띄우고(셸을 거치지 않음),
  * 테스트에서는 Runner를 가짜로 바꿔 어떤 명령을 어떤 순서로 부르는지만 확인한다.
  */
 
@@ -200,6 +200,40 @@ export async function serviceState(run: Runner, name: string): Promise<string> {
   );
   if (r.code !== 0) throw new Error(`서비스 상태를 읽지 못했어요(${name}): ${r.stderr.trim()}`);
   return r.stdout.trim() || "Missing";
+}
+
+/** direct 방식 앱이 tailnet 주소에 여는 HTTPS 포트를 Windows 방화벽에서 여는 규칙 이름. */
+export const FIREWALL_RULE = "FoodBankPOS-HTTPS";
+
+/**
+ * Windows 방화벽은 서비스가 여는 포트를 묻지 않고 막는다. HTTPS_PORT로 Tailscale 주소(100.64.0.0/10)에서
+ * 오는 연결만 받게 규칙을 새로 쓴다(같은 이름이 있으면 지우고 다시). 사무실 LAN이나 인터넷 쪽은 열지 않는다.
+ * 프로그램 경로로 묶지 않는다: Scoop의 current는 연결 폴더라 방화벽이 보는 실제 경로와 다를 수 있다.
+ */
+export async function allowTailnetHttps(run: Runner, port: number): Promise<boolean> {
+  const r = await powershell(
+    run,
+    `$ErrorActionPreference = 'Stop'
+Get-NetFirewallRule -Name $env:POS_RULE -ErrorAction SilentlyContinue | Remove-NetFirewallRule
+New-NetFirewallRule -Name $env:POS_RULE -DisplayName 'FoodBank POS (Tailscale HTTPS)' -Direction Inbound -Action Allow -Protocol TCP -LocalPort ([int]$env:POS_PORT) -RemoteAddress '100.64.0.0/10' -Profile Any | Out-Null`,
+    { POS_RULE: FIREWALL_RULE, POS_PORT: String(port) },
+  );
+  return r.code === 0;
+}
+
+/**
+ * 앱이 만든 방화벽 규칙을 지운다. 지금 설정이 direct가 아니어도 지운다(HTTPS로 바꿨다가 되돌린 경우 등).
+ * removed: 있어서 지움, none: 원래 없음, failed: 지우지 못함.
+ */
+export async function removeTailnetHttps(run: Runner): Promise<"removed" | "none" | "failed"> {
+  const r = await powershell(
+    run,
+    `$rule = Get-NetFirewallRule -Name $env:POS_RULE -ErrorAction SilentlyContinue
+if ($rule) { $rule | Remove-NetFirewallRule -ErrorAction Stop; 'removed' } else { 'none' }`,
+    { POS_RULE: FIREWALL_RULE },
+  );
+  if (r.code !== 0) return "failed";
+  return r.stdout.trim() === "removed" ? "removed" : "none";
 }
 
 /** 서비스를 시작하고 Running이 될 때까지 기다린다(Start-Service가 기다림). 이미 돌고 있으면 그대로. */

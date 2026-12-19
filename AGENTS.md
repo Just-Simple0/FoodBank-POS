@@ -18,14 +18,14 @@
 ## 데이터와 보안
 - 실제 고객 데이터를 열거나, 복사하거나, 화면 확인·테스트에 쓰지 않는다. 확인과 테스트는 가짜 데이터만 쓴다.
 - 예전 Firebase 프로젝트에 접속하지 않는다.
-- API와 PostgreSQL은 127.0.0.1에서만 연다. 밖에서는 `tailscale serve`로만 접속한다.
+- PostgreSQL은 127.0.0.1에서만 연다. 앱은 메인 PC의 Tailscale 주소에만 HTTPS로 열고(direct 방식, `tailscale cert`), 127.0.0.1에는 상태 확인만 연다. 0.0.0.0이나 사무실 LAN에 열지 않는다.
 - 앱이 스스로 지우는 기능은 만들지 않는다. 지울 때가 된 것은 관리직 알림 → 관리직이 확인하고 실행.
 - 알림은 앱 안에서만 보인다. 메일·메신저로 개인정보를 보내지 않는다.
 - 백업 내보내기는 관리직만, 관리직이 정한 암호로 암호화한 파일로만 내려준다. 암호는 저장하지 않는다. 앱 화면에는 복원 기능을 두지 않는다.
-- 기기 식별: 접속한 tailnet IP를 `tailscale whois`로 조회해 기기를 찾는다. Serve가 접속 IP를 넘기는지는 `tools/serve-check.mjs`로 사무실 PC에서 확인하고 `IDENTITY_MODE`를 정한다(`docs/design.md` 2장).
+- 기기 식별: 접속한 tailnet IP를 `tailscale whois`로 조회해 기기를 찾는다. 메인 PC는 여러 직원이 쓰므로 신원 헤더를 믿지 않는 direct 방식이 기본이다(`docs/design.md` 2장).
 
 ## Windows 우선
-- 서버 PC와 직원 PC는 모두 Windows다. 스크립트는 Node나 PowerShell로 쓰고, bash 전용 스크립트를 만들지 않는다.
+- 메인 PC와 직원 PC는 모두 Windows다. 스크립트는 Node나 PowerShell로 쓰고, bash 전용 스크립트를 만들지 않는다.
 - 경로는 `path` 모듈로 다루고, 파일 위치는 환경 변수나 설정으로 받는다.
 - 설치는 두 가지다: Scoop(`scoop install`, `scoop update`)과 GitHub Releases의 `.exe` 설치 파일(Inno Setup, `packaging/windows`). 업데이트는 `pos update`(DB 백업 → 새 버전 → 마이그레이션 → 재시작), .exe 설치는 관리직 화면의 업데이트 안내에서도 시작한다. 자동 업데이트는 없다(`docs/design.md` 6장).
 
