@@ -19,7 +19,7 @@ import { Tag } from "../components/Tag";
 import { toastError, toastSuccess } from "../components/toast";
 import { cn } from "../lib/cn";
 import { inputClass } from "../features/provision/Field";
-import { markPinLocked, sharedPinActivity, sharePinActivity } from "./pinLocal";
+import { markPinLocked, pinLockingSettled, sharedPinActivity, sharePinActivity, trackPinLocking, usePinLocking } from "./pinLocal";
 import { StateLayout } from "./StateScreen";
 
 /** PIN 입력칸 공통. 숫자 자판, 가려서 보이기, 비밀번호 관리자가 끼어들지 않게. */
@@ -74,11 +74,9 @@ export function useLockNow() {
   return async () => {
     const sessionId = qc.getQueryData<Me>(meKey)?.pin?.id;
     if (sessionId !== undefined) markPinLocked(sessionId);
-    try {
-      await pinLock();
-    } catch {
-      // 이미 끝난 세션이거나 연결이 끊겼으면 다음 확인에서 서버가 막는다. 화면은 위에서 이미 가렸다.
-    }
+    // 실패해도(이미 끝난 세션이거나 연결이 끊김) 화면은 위에서 이미 가렸다. 다음 확인에서 서버가 막는다.
+    // 요청이 끝날 때까지는 다음 직원이 들어가지 못한다(늦게 온 응답이 새 세션 쿠키를 지우지 않게).
+    await trackPinLocking(pinLock());
     await qc.invalidateQueries({ queryKey: meKey, exact: true });
   };
 }
@@ -94,6 +92,7 @@ export function PinPickScreen({ me }: { me: Me }) {
   const [pin, setPin] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [pending, setPending] = useState(false);
+  const locking = usePinLocking();
   const pinRef = useRef<HTMLInputElement>(null);
   const errorId = useId();
 
@@ -117,6 +116,8 @@ export function PinPickScreen({ me }: { me: Me }) {
     }
     setPending(true);
     try {
+      // 앞 직원의 잠금 요청이 아직 가는 중이면 끝난 뒤에 들어간다.
+      await pinLockingSettled();
       await pinLogin(picked.id, pin);
       await qc.invalidateQueries({ queryKey: meKey, exact: true });
     } catch (err) {
@@ -159,6 +160,11 @@ export function PinPickScreen({ me }: { me: Me }) {
           <p id={errorId} role="alert" aria-live="polite" className={cn("min-h-5 text-sm font-medium text-danger", !error && "sr-only")}>
             {error ?? ""}
           </p>
+          {locking && (
+            <p role="status" className="text-sm text-ink-soft">
+              앞 화면을 잠그는 중이에요. 끝나면 들어가요.
+            </p>
+          )}
           <div className="flex flex-wrap gap-2">
             <Button type="submit" variant="primary" pending={pending}>
               들어가기

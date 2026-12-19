@@ -214,10 +214,67 @@ describe("잠금", () => {
     renderApp();
     await screen.findByRole("navigation", { name: "메뉴" });
     act(() => {
-      window.localStorage.setItem("pos.pin.locked", "31");
-      window.dispatchEvent(new StorageEvent("storage", { key: "pos.pin.locked", newValue: "31" }));
+      window.localStorage.setItem("pos.pin.locked", JSON.stringify(["31"]));
+      window.dispatchEvent(new StorageEvent("storage", { key: "pos.pin.locked" }));
     });
     expect(await screen.findByRole("heading", { name: "누가 쓰나요?" })).toBeInTheDocument();
+  });
+
+  it("다른 세션의 잠금이 저장소 값을 덮어써도, 이 탭에서 잠근 세션은 계속 가린다", async () => {
+    const u = userEvent.setup();
+    mockFetch({
+      "GET /api/me": () => ({ body: picked() }),
+      "GET /api/pin/staff": () => ({ body: { staff: STAFF } }),
+      "POST /api/pin/lock": () => ({ status: 503, body: { error: "DB_UNAVAILABLE", message: "잠시 뒤 다시 해 주세요." } }),
+    });
+    renderApp();
+    await screen.findByRole("navigation", { name: "메뉴" });
+    await u.click(screen.getAllByRole("button", { name: "잠금" })[0]!);
+    expect(await screen.findByRole("heading", { name: "누가 쓰나요?" })).toBeInTheDocument();
+    expect(JSON.parse(window.localStorage.getItem("pos.pin.locked")!)).toEqual(["31"]);
+    act(() => {
+      window.localStorage.setItem("pos.pin.locked", JSON.stringify(["40"]));
+      window.dispatchEvent(new StorageEvent("storage", { key: "pos.pin.locked" }));
+    });
+    await new Promise((r) => setTimeout(r, 50));
+    expect(screen.getByRole("heading", { name: "누가 쓰나요?" })).toBeInTheDocument();
+    expect(screen.queryByRole("navigation", { name: "메뉴" })).not.toBeInTheDocument();
+  });
+
+  it("앞 직원의 잠금 요청이 끝나기 전에는 다음 직원이 들어가지 않는다", async () => {
+    const u = userEvent.setup();
+    let state = picked();
+    let finishLock: (() => void) | null = null;
+    const { calls } = mockFetch({
+      "GET /api/me": () => ({ body: state }),
+      "GET /api/pin/staff": () => ({ body: { staff: STAFF } }),
+      "POST /api/pin/lock": () =>
+        new Promise((resolve) => {
+          finishLock = () => {
+            state = me({ state: "pin_required", user: owner, device: mainPc, shared: true });
+            resolve({ body: { ok: true } });
+          };
+        }),
+      "POST /api/pin/login": () => {
+        state = picked({ user: { id: 3, login: null, mainPcOnly: true, displayName: "박관리", role: "manager", status: "active", pinSet: true }, pin: { id: 32, mustChange: false, idleMs: 5 * MIN } });
+        return { body: { ok: true } };
+      },
+    });
+    renderApp();
+    await screen.findByRole("navigation", { name: "메뉴" });
+    await u.click(screen.getAllByRole("button", { name: "잠금" })[0]!);
+    // 화면은 바로 가린다
+    const list = await screen.findByRole("list", { name: "직원 목록" });
+    await u.click(within(list).getByRole("button", { name: /박관리/ }));
+    expect(screen.getByText("앞 화면을 잠그는 중이에요. 끝나면 들어가요.")).toBeInTheDocument();
+    await u.type(screen.getByLabelText("PIN"), "482913{Enter}");
+    await new Promise((r) => setTimeout(r, 50));
+    expect(calls.filter((c) => c.url === "/api/pin/login")).toHaveLength(0);
+
+    act(() => finishLock!());
+    await waitFor(() => expect(calls.filter((c) => c.url === "/api/pin/login")).toHaveLength(1));
+    const order = calls.filter((c) => c.url.startsWith("/api/pin/l")).map((c) => c.url);
+    expect(order).toEqual(["/api/pin/lock", "/api/pin/login"]);
   });
 
   it("개인 기기에는 잠금 버튼이 없다", async () => {
