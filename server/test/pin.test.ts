@@ -357,11 +357,14 @@ describe("공용 계정(메인 PC)", () => {
     await main.post("/api/pin/lock");
     // 관리직의 사용 중지가 공용 계정 줄을 잡은 채 진행되는 동안 직원이 로그인한다
     const c = await pool.connect();
+    let committed = false;
+    let pending: Promise<unknown> | undefined;
     try {
       await c.query("BEGIN");
       await c.query("SELECT id FROM users WHERE id = $1 FOR UPDATE", [officeId]);
       await c.query("UPDATE users SET status = 'disabled' WHERE id = $1", [officeId]);
-      const pending = main.post("/api/pin/login", { userId: staffId, pin: "482913" });
+      const login = main.post("/api/pin/login", { userId: staffId, pin: "482913" });
+      pending = login.then(() => undefined, () => undefined);
       // 로그인이 공용 계정 줄의 잠금을 기다리기 시작할 때까지 기다린다(시간만 재지 않고 상태로 확인)
       for (let i = 0; ; i++) {
         const w = await pool.query(
@@ -376,10 +379,14 @@ describe("공용 계정(메인 PC)", () => {
         [officeId],
       );
       await c.query("COMMIT");
-      const res = await pending;
+      committed = true;
+      const res = await login;
       assert.equal(res.status, 409);
       assert.equal(res.body.error, "NOT_SHARED");
     } finally {
+      // 중간에 실패해도 열린 트랜잭션을 되돌리고, 기다리던 요청이 끝난 뒤 연결을 돌려준다(다음 테스트가 막히지 않게).
+      if (!committed) await c.query("ROLLBACK").catch(() => undefined);
+      await pending;
       c.release();
     }
     const open = await pool.query("SELECT count(*)::int AS n FROM pin_sessions WHERE ended_at IS NULL");
