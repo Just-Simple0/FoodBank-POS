@@ -93,7 +93,7 @@ export function startDirectHttps(o: DirectHttpsOptions): DirectHttps {
     }
     const ok = await new Promise<boolean>((resolve) => {
       s.once("error", (err: NodeJS.ErrnoException) => {
-        note(`${self.ip}:${o.port}에서 듣지 못했어요(${err.code ?? err.message}). 다른 프로그램이 이 포트를 쓰는지 확인하세요(예전에 켠 tailscale serve라면 tailscale serve reset으로 끄세요).`);
+        note(`${self.ip}:${o.port}에서 듣지 못했어요(${err.code ?? err.message}). 다른 프로그램이 이 포트를 쓰는지 확인하세요(예전에 켠 tailscale serve라면 tailscale serve --https=${o.port} off로 그 포트만 끄세요).`);
         resolve(false);
       });
       s.listen(o.port, o.bindHost ?? self.ip, () => resolve(true));

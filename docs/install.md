@@ -84,7 +84,7 @@ pos service install
 
 1. Tailscale 관리 콘솔 → DNS에서 MagicDNS와 HTTPS 인증서가 켜져 있는지 봅니다.
 2. `pos.env`에서 `IDENTITY_MODE=serve` 줄을 지우고 저장합니다(`HOST`는 `127.0.0.1` 그대로, HTTPS 포트는 따로 적지 않으면 443).
-3. `tailscale serve reset` — Serve가 쓰던 443 포트를 비웁니다.
+3. `tailscale serve status`로 지금 켜 둔 Serve를 보고, POS가 쓰던 443(`https://…ts.net` → `http://127.0.0.1:3000`)만 `tailscale serve --https=443 off`로 끕니다. `tailscale serve reset`은 이 PC의 Serve 설정을 모두 지워 다른 서비스도 끊기니 쓰지 마세요.
 4. `pos service install` — 방화벽 규칙(`FoodBankPOS-HTTPS`)을 만들고 서비스 설정을 새로 씁니다.
 5. `Restart-Service FoodBankPOS`
 6. 로그에 `주소:` 줄이 나오면 메인 PC와 **다른 직원 기기** 한 대 이상에서 그 주소(`https://<메인 PC 이름>.<tailnet 이름>.ts.net/`)가 열리는지 확인합니다. 메인 PC에서만 열리는 것으로는 부족합니다(메인 PC 자신은 방화벽을 거치지 않습니다).
@@ -104,13 +104,14 @@ pos service install
 
 Scoop 설치는 더 이상 쓰지 않습니다. 새 버전은 Scoop으로 받을 수 없고, 설치 파일은 Scoop 설치가 남은 PC에서 멈춥니다. 시험 PC라면 데이터를 백업해 두고 새로 까는 것이 가장 간단합니다. Scoop의 PostgreSQL은 설치 파일의 PostgreSQL 16과 큰 버전이 다를 수 있어, 데이터 폴더를 그대로 넘겨 쓰지 않습니다.
 
-1. 남길 데이터가 있으면 `pos backup`으로 백업하고, 그 파일과 백업 암호(`pos.env`의 `BACKUP_PASSWORD`)를 따로 적어 둡니다.
-2. `pos service uninstall` — 서비스 등록을 지웁니다(데이터는 남김).
-3. `scoop uninstall -g pos`. 이 앱 때문에 깐 `postgresql`, `nodejs-lts`, `winsw`도 다른 곳에 쓰지 않으면 `scoop uninstall -g`로 지웁니다.
-4. `C:\ProgramData\FoodBankPOS` 폴더를 다른 이름으로 바꾸거나 다른 곳으로 옮깁니다(설치 파일이 새 데이터 폴더를 만들 수 있게). 백업 파일이 그 안에 있다면 먼저 꺼내 둡니다.
-5. 위 "설치 파일(.exe)로 설치"대로 새로 깝니다. `tailscale serve`를 켜 두었다면 깔기 전에 `tailscale serve reset`으로 끕니다.
-6. 1에서 받은 백업을 되살리려면 아래 "백업 되살리기"를 따라 합니다(`decrypt-backup`은 1에서 적어 둔 암호를 묻습니다).
-7. 다 됐으면 4에서 옮긴 예전 폴더를 지웁니다.
+1. 아무것도 지우기 전에 `pg_dump --version`으로 Scoop의 PostgreSQL 버전을 봅니다. **17 이상이면 여기서 멈추고 개발자에게 알려 주세요.** 그 버전으로 받은 백업은 새 설치의 PostgreSQL 16으로 되살릴 수 없습니다. 16 이하면 다음으로 갑니다.
+2. 남길 데이터가 있으면 `pos backup`으로 백업하고, 그 파일과 백업 암호(`pos.env`의 `BACKUP_PASSWORD`)를 따로 적어 둡니다.
+3. `pos service uninstall` — 서비스 등록을 지웁니다(데이터는 남김).
+4. `scoop uninstall -g pos`. 이 앱 때문에 깐 `postgresql`, `nodejs-lts`, `winsw`도 다른 곳에 쓰지 않으면 `scoop uninstall -g`로 지웁니다.
+5. `C:\ProgramData\FoodBankPOS` 폴더를 다른 이름으로 바꾸거나 다른 곳으로 옮깁니다(설치 파일이 새 데이터 폴더를 만들 수 있게). 백업 파일이 그 안에 있다면 먼저 꺼내 둡니다.
+6. 위 "설치 파일(.exe)로 설치"대로 새로 깝니다. `tailscale serve`를 켜 두었다면 깔기 전에 위 "serve 설정이 남아 있을 때"의 3처럼 POS가 쓰던 443만 끕니다.
+7. 2에서 받은 백업을 되살리려면 아래 "백업 되살리기"를 따라 합니다(`decrypt-backup`은 2에서 적어 둔 암호를 묻습니다). Scoop 도구는 지웠으니 설치 파일이 둔 도구를 씁니다(그 절의 `$pg`).
+8. 되살린 데이터가 화면에 보이는지 확인한 뒤에 5에서 옮긴 예전 폴더를 지웁니다.
 
 ## 메인 PC를 여러 직원이 쓸 때
 
@@ -161,20 +162,21 @@ pos update             # 업데이트
 앱 화면에는 되살리기가 없습니다. 메인 PC의 관리자 권한 PowerShell에서:
 
 ```powershell
+$pg = "C:\Program Files\FoodBankPOS\pgsql\bin"   # 설치 파일이 둔 PostgreSQL 도구(다른 폴더에 깔았다면 그 폴더\pgsql\bin)
+$dump = "$env:USERPROFILE\Documents\foodbank-restore.dump"
 Stop-Service FoodBankPOS        # 앱만 멈춘다(PostgreSQL은 켜 둔다)
 pos backup                      # 지금 DB도 받아 둔다(되살리기가 틀렸을 때 돌아갈 곳)
-pos decrypt-backup E:\FoodBankPOS-backup\foodbank-pos-nightly-20261217-0200.posbak "$env:USERPROFILE\Documents\foodbank-restore.dump"
-psql -h 127.0.0.1 -p 5432 -U pos -d foodbank_pos -c "DROP SCHEMA public CASCADE; CREATE SCHEMA public;"
-pg_restore --single-transaction --exit-on-error --no-owner -h 127.0.0.1 -p 5432 -U pos -d foodbank_pos "$env:USERPROFILE\Documents\foodbank-restore.dump"
-Start-Service FoodBankPOS
-Remove-Item "$env:USERPROFILE\Documents\foodbank-restore.dump"
+pos decrypt-backup E:\FoodBankPOS-backup\foodbank-pos-nightly-20261217-0200.posbak $dump
+& "$pg\psql.exe" -v ON_ERROR_STOP=1 -h 127.0.0.1 -p 5432 -U pos -d foodbank_pos -c "DROP SCHEMA public CASCADE; CREATE SCHEMA public;"
+& "$pg\pg_restore.exe" --single-transaction --exit-on-error --no-owner -h 127.0.0.1 -p 5432 -U pos -d foodbank_pos $dump
+if ($LASTEXITCODE -eq 0) { Start-Service FoodBankPOS; Remove-Item $dump; "되살렸어요." } else { "되살리지 못했어요. 앱은 멈춘 채로 두고 아래 안내를 보세요." }
 ```
 
 - 풀어 낸 `.dump`는 **암호화되지 않은 파일**입니다. 외장 디스크(권한을 걸 수 없는 exFAT일 수 있음)가 아니라 메인 PC의 내 문서에 풀고, 되살린 뒤 바로 지우세요.
 - `decrypt-backup`은 백업 암호를 묻습니다(자동 백업은 `pos setup`에서 적어 둔 암호, 앱 화면에서 내보낸 백업은 그때 정한 암호).
 - `psql`·`pg_restore`는 `pos` 계정 암호를 묻습니다. `pos.env`의 `DATABASE_URL`에 있습니다(`postgres://pos:<암호>@…`).
 - `DROP SCHEMA`는 지금 DB의 표를 모두 지웁니다. 백업보다 새 버전에서 생긴 표가 남지 않게 하려는 것입니다. 그래서 바로 앞의 `pos backup`을 꼭 하세요.
-- `pg_restore`는 하나라도 실패하면 전부 되돌립니다. 이때는 DB가 빈 상태이니, 앞에서 받은 `pos backup` 파일로 같은 순서를 다시 하세요.
+- `pg_restore`는 하나라도 실패하면 전부 되돌립니다. 이때는 DB가 빈 상태이고, 마지막 줄이 앱을 다시 켜지 않고 `.dump`도 남겨 둡니다. 앞에서 받은 `pos backup` 파일로 같은 순서를 다시 하세요. 그래도 안 되면 앱을 켜지 말고 개발자에게 알려 주세요.
 
 ## 지우기
 

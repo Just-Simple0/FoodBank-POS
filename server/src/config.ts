@@ -70,7 +70,7 @@ export function listenProblem(env: NodeJS.ProcessEnv): string | null {
       "예전 serve 방식 설정(IDENTITY_MODE=serve)이 남아 있어요. 이제는 tailscale serve를 쓰지 않고, 앱이 메인 PC의 Tailscale 주소에 HTTPS를 직접 열어요.",
       "관리자 권한 PowerShell에서 차례로 하세요:",
       "  1. 설정 파일(C:\\ProgramData\\FoodBankPOS\\pos.env)을 관리자 권한 메모장으로 열어 IDENTITY_MODE 줄을 지우고 저장",
-      "  2. tailscale serve reset   (Serve가 쓰던 443 포트를 비움)",
+      "  2. tailscale serve status로 확인한 뒤 tailscale serve --https=443 off   (POS가 쓰던 443만 끔. serve reset은 다른 Serve 설정까지 지워요)",
       "  3. pos service install     (방화벽 규칙을 만들고 서비스 설정을 새로 씀)",
       "  4. Restart-Service FoodBankPOS",
       `자세한 순서는 ${MOVE_GUIDE}에 있어요.`,
