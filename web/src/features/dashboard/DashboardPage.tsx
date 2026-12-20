@@ -18,6 +18,7 @@ import { VisitTrend } from "./VisitTrend";
 /**
  * 첫 화면. 예전 앱의 카드 넷을 옮겼다.
  * 이용 고객 수·오늘 제공된 물품은 통계로, 최근 상품 내역은 상품으로 간다. 임박 기준일은 날짜만 보인다.
+ * 카드 전체를 누를 수 있게 제목의 링크·버튼이 카드를 덮는다. 카드 안에서 따로 누를 것(방문 추이의 그래프·표로 보기)은 덮개 위에 둔다.
  *
  * 날짜 계산기(예전 앱의 '날짜 계산기' 창, ExpiryDialog.tsx)는 쓰임이 드물어 #28에서 주석으로 숨겼다(지우지 않음).
  * 쓰고 있었다면 이 파일에서 "날짜 계산기(#28로 숨김)" 주석이 붙은 곳 다섯 군데를 그대로 따라 하면 살아난다.
@@ -28,7 +29,6 @@ import { VisitTrend } from "./VisitTrend";
  *   5. 맨 아래 <ExpiryDialog …/>의 주석을 푼다.
  * 그리고 DashboardPage.test.tsx의 it.skip("날짜 계산기를 …")을 it으로 바꾼다.
  * 계산기 자체와 그 테스트(ExpiryDialog.test.tsx)는 숨긴 동안에도 그대로 돈다.
- * 카드 전체를 누를 수 있게 제목의 링크·버튼이 카드를 덮는다. 카드 안에서 따로 누를 것(방문 추이의 그래프·표로 보기)은 덮개 위에 둔다.
  */
 export function DashboardPage() {
   const q = useDashboard();
