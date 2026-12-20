@@ -1,13 +1,16 @@
+import { PROVISION_NOTE_MAX } from "../../api/provision";
 import type { CartLine } from "./cart";
 
 /**
  * 대기 중인 고객과 담은 물건을 이 브라우저에 잠깐 남긴다(새로 고침, 실수로 닫음 대비).
- * 고객 이름·연락처는 남기지 않고 고객 번호와 상품 줄만 남긴다. 같은 날, 같은 계정·기기에서만 되살린다.
+ * 고객 이름·연락처는 남기지 않고 고객 번호와 상품 줄, 적던 이번 제공 비고만 남긴다. 같은 날, 같은 계정·기기에서만 되살린다.
  * 날짜가 지난 것은 열 때 지운다.
  */
 interface DraftVisitor {
   customerId: number;
   lifelove: boolean;
+  /** 이번 제공 비고. 이 칸이 없던 때의 임시 저장은 빈 글자로 읽는다. */
+  note: string;
   lines: CartLine[];
 }
 export interface Draft {
@@ -48,6 +51,7 @@ export function loadDraft(key: string, day: string): Draft | null {
       .map((v) => ({
         customerId: v.customerId,
         lifelove: v.lifelove === true,
+        note: typeof v.note === "string" ? v.note.slice(0, PROVISION_NOTE_MAX) : "",
         lines: v.lines.filter(
           (l) =>
             typeof l?.key === "string" &&

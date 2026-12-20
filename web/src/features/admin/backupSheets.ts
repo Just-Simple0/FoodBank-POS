@@ -7,7 +7,8 @@ import { dotted, monthEnd } from "../stats/periods";
 /** 데이터 관리의 엑셀 백업. 칸·시트·파일 이름은 예전 앱과 같다(끝일은 예전과 달리 그날까지 포함). */
 
 export function provisionBackupSheet(rows: ProvisionRow[], from: string, to: string) {
-  const header = ["No.", "제공일시", "이용자명", "생년월일", "품목 및 상세", "총액", "생명사랑", "처리자"];
+  // 비고는 예전 앱에 없던 칸이라 맨 끝에 붙인다(#33).
+  const header = ["No.", "제공일시", "이용자명", "생년월일", "품목 및 상세", "총액", "생명사랑", "처리자", "비고"];
   const body = rows.map((p, i) => [
     i + 1,
     kstDateTime(p.providedAt),
@@ -17,8 +18,9 @@ export function provisionBackupSheet(rows: ProvisionRow[], from: string, to: str
     Math.round(p.total * 10) / 10,
     p.lifelove ? "O" : "-",
     p.handledBy || "-",
+    p.note || "-",
   ]);
-  return { sheetName: "제공내역", header, rows: body, widths: [6, 22, 15, 15, 45, 12, 10, 20], filename: `물품제공내역_${from}_${to}.xlsx` };
+  return { sheetName: "제공내역", header, rows: body, widths: [6, 22, 15, 15, 45, 12, 10, 20, 40], filename: `물품제공내역_${from}_${to}.xlsx` };
 }
 
 export function visitBackupSheet(rows: VisitBackupRow[], from: string, to: string) {

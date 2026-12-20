@@ -48,6 +48,8 @@ export interface ProvisionRow {
   total: number;
   lifelove: boolean;
   version: number;
+  /** 이번 제공 비고. 없으면 빈 글자. */
+  note: string;
   items: { name: string; category: string; price: number; quantity: number }[];
 }
 

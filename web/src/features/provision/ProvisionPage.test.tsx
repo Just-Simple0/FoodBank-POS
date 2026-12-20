@@ -643,6 +643,50 @@ describe("물품 제공", () => {
   });
 });
 
+describe("이번 제공 비고(#33)", () => {
+  const noteBox = () => screen.getByRole("textbox", { name: /이번 제공 비고/ });
+
+  it("적은 비고를 제공과 함께 보내고(앞뒤 빈칸은 지움), 200자까지만 적힌다", async () => {
+    let sent: { note?: string } | undefined;
+    routes({
+      "POST /api/provisions": (init) => {
+        sent = JSON.parse(String(init?.body));
+        return { status: 201, body: { provision: { id: 1, total: 7 } } };
+      },
+    });
+    const user = await addCustomer();
+    await user.type(entry(), "2000000000015{Enter}");
+    await screen.findByRole("table", { name: "담은 물건" });
+    expect(noteBox()).toHaveAttribute("maxLength", "200");
+    expect(noteBox()).toHaveValue("");
+    await user.type(noteBox(), "  쌀은 다음 방문 때 드리기로 함 ");
+    expect(screen.getByText(/\/200자/)).toHaveTextContent("20/200자");
+    // 비고 칸에서 친 숫자는 상품 칸으로 가지 않는다.
+    await user.type(noteBox(), "2");
+    expect(noteBox()).toHaveValue("  쌀은 다음 방문 때 드리기로 함 2");
+    await user.click(screen.getByRole("button", { name: /제공 기록하기/ }));
+    await waitFor(() => expect(sent?.note).toBe("쌀은 다음 방문 때 드리기로 함 2"));
+  });
+
+  it("비워 두면 빈 글자로 보내고, 적던 비고는 새로 고쳐도 남는다", async () => {
+    let sent: { note?: string } | undefined;
+    routes({
+      "POST /api/provisions": (init) => {
+        sent = JSON.parse(String(init?.body));
+        return { status: 201, body: { provision: { id: 1, total: 7 } } };
+      },
+    });
+    const user = await addCustomer();
+    await user.type(entry(), "2000000000015{Enter}");
+    await screen.findByRole("table", { name: "담은 물건" });
+    await user.type(noteBox(), "다음에 두부");
+    expect(localStorage.getItem(draftKey(1, 1, todayKst()))).toContain('"note":"다음에 두부"');
+    await user.clear(noteBox());
+    await user.click(screen.getByRole("button", { name: /제공 기록하기/ }));
+    await waitFor(() => expect(sent?.note).toBe(""));
+  });
+});
+
 describe("물품 교환", () => {
   const provision = (over: Partial<Provision> = {}): Provision => ({
     id: 50,
@@ -655,6 +699,7 @@ describe("물품 교환", () => {
     quarter: "2026-Q4",
     updatedAt: null,
     version: 0,
+    note: "",
     exchanges: 0,
     items: [
       { id: 501, productId: 1, name: "쌀 4kg", category: "곡류", price: 7, quantity: 1 },
@@ -701,6 +746,7 @@ describe("물품 교환", () => {
         { originalItemId: 502, quantity: 1 },
         { productId: 3, quantity: 1 },
       ],
+      note: "",
       confirm: {},
     });
   });
@@ -745,5 +791,54 @@ describe("물품 교환", () => {
     await user.click(within(dialog).getByRole("button", { name: "버리기" }));
     const back = await screen.findByRole("button", { name: /교환하기/ });
     await waitFor(() => expect(back).toHaveFocus());
+  });
+
+  it("목록에 제공 비고가 보이고, 품목은 그대로 두고 비고만 고칠 수 있다", async () => {
+    let sent: unknown;
+    routes({
+      "GET /api/provisions/exchangeable?customerId=7": () => ({ body: { provisions: [provision({ note: "두유 하나 더 원하심" })], days: 50 } }),
+      "POST /api/provisions/50/exchange": (init) => {
+        sent = JSON.parse(String(init?.body));
+        return { body: { provision: provision({ note: "두유 대신 두부로 바꿔 달라고 하심", version: 1 }) } };
+      },
+    });
+    const user = userEvent.setup();
+    renderApp("/provision?tab=exchange");
+    await user.type(await screen.findByRole("textbox", { name: "고객 이름" }), "김하{Enter}");
+    expect(await screen.findByText("두유 하나 더 원하심")).toBeInTheDocument();
+    expect(screen.getByText("제공 비고")).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: /교환하기/ }));
+
+    const box = screen.getByRole("textbox", { name: /이번 제공 비고/ });
+    expect(box).toHaveValue("두유 하나 더 원하심");
+    expect(screen.getByRole("button", { name: /교환 기록하기/ })).toBeDisabled();
+    // 같은 내용(앞뒤 빈칸만 다름)은 바뀐 게 아니다.
+    await user.type(box, " ");
+    expect(screen.getByRole("button", { name: /교환 기록하기/ })).toBeDisabled();
+    await user.clear(box);
+    await user.type(box, "두유 대신 두부로 바꿔 달라고 하심");
+    const save = screen.getByRole("button", { name: /비고 고치기/ });
+    expect(save).toBeEnabled();
+    await user.click(save);
+    const dialog = await screen.findByRole("alertdialog", { name: "이번 제공 비고를 고칠까요?" });
+    expect(dialog).toHaveTextContent("품목은 그대로 두고 비고만 고쳐요.");
+    await user.click(within(dialog).getByRole("button", { name: "비고 고치기" }));
+    expect(await screen.findByText("이번 제공 비고를 고쳤어요.")).toBeInTheDocument();
+    expect(sent).toEqual({
+      version: 0,
+      items: [
+        { productId: 1, quantity: 1 },
+        { originalItemId: 502, quantity: 2 },
+      ],
+      note: "두유 대신 두부로 바꿔 달라고 하심",
+      confirm: {},
+    });
+  });
+
+  it("비고만 고쳐도 목록으로 가기 전에 묻는다", async () => {
+    const user = await openEditor();
+    await user.type(screen.getByRole("textbox", { name: /이번 제공 비고/ }), "고침");
+    await user.click(screen.getByRole("button", { name: "목록으로" }));
+    expect(await screen.findByRole("alertdialog", { name: "바꾼 내용을 버릴까요?" })).toBeInTheDocument();
   });
 });

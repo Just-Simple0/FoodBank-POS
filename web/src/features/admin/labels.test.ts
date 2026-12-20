@@ -103,6 +103,9 @@ describe("감사 로그 내용", () => {
   it("정리·백업·요청", () => {
     expect(auditDetail(log({ type: "records_purged", data: { cutoff: "2023-12-16", provisions: 3, visits: 2, auditLogs: 0 } }))).toBe("2023. 12. 16. 이전 5건");
     expect(auditDetail(log({ type: "backup_exported", data: { size: 3 * 1024 * 1024 } }))).toBe("3MB");
+    expect(auditTypeLabel("provision_note_changed")).toBe("제공 비고 수정");
+    expect(auditDetail(log({ type: "provision_note_changed", data: { provision_id: 3, from: "", to: "쌀은 다음에" } }))).toBe("(비움) → 쌀은 다음에");
+    expect(auditDetail(log({ type: "provision_note_changed", data: { provision_id: 3, from: "쌀은 다음에", to: "" } }))).toBe("쌀은 다음에 → (비움)");
     expect(auditDetail(log({ type: "approval_approved", data: { approvalId: 4, type: "customer_delete" } }))).toBe("고객 삭제 · 요청 4번");
   });
 
@@ -215,6 +218,7 @@ describe("엑셀 백업", () => {
     customerBirth: "1950-01-02",
     providedAt: "2026-12-16T01:05:00.000Z",
     handledBy: null,
+    note: "",
     total: 6.5,
     lifelove: true,
     version: 1,
@@ -228,8 +232,10 @@ describe("엑셀 백업", () => {
     const s = provisionBackupSheet([prov], "2026-03-01", "2027-02-28");
     expect(s.filename).toBe("물품제공내역_2026-03-01_2027-02-28.xlsx");
     expect(s.sheetName).toBe("제공내역");
-    expect(s.header).toEqual(["No.", "제공일시", "이용자명", "생년월일", "품목 및 상세", "총액", "생명사랑", "처리자"]);
-    expect(s.rows).toEqual([[1, "2026.12.16 10:05", "김하늘", "1950.01.02", "쌀 10kg(1), 두부(2)", 6.5, "O", "-"]]);
+    expect(s.header).toEqual(["No.", "제공일시", "이용자명", "생년월일", "품목 및 상세", "총액", "생명사랑", "처리자", "비고"]);
+    expect(s.rows).toEqual([[1, "2026.12.16 10:05", "김하늘", "1950.01.02", "쌀 10kg(1), 두부(2)", 6.5, "O", "-", "-"]]);
+    // 이번 제공 비고(#33)는 맨 끝 칸에.
+    expect(provisionBackupSheet([{ ...prov, note: "쌀은 다음 방문 때 드리기로 함" }], "2026-03-01", "2027-02-28").rows[0]!.at(-1)).toBe("쌀은 다음 방문 때 드리기로 함");
   });
 
   it("방문 기록도", () => {

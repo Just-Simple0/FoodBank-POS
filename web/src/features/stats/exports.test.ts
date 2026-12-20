@@ -12,6 +12,7 @@ const prov: ProvisionRow = {
   customerBirth: "1950-01-02",
   providedAt: "2026-12-15T15:30:00.000Z",
   handledBy: "박도움",
+  note: "",
   total: 6.5,
   lifelove: false,
   version: 1,
@@ -25,11 +26,15 @@ describe("엑셀 내보내기", () => {
   it("제공 내역은 품목마다 한 줄, 끝에 굵은 소계 줄", () => {
     const s = provisionSheet([prov]);
     expect(kstDateTime(prov.providedAt)).toBe("2026.12.16 00:30");
+    expect(s.header.at(-1)).toBe("비고");
     expect(s.rows).toEqual([
-      ["2026.12.16 00:30", "김하늘", "1950.01.02", "쌀 10kg", 1, 5, 5, "박도움"],
-      ["", "", "", "두부", 3, 0.5, 1.5, ""],
-      ["", "", "", "소계", 4, "", 6.5, ""],
+      ["2026.12.16 00:30", "김하늘", "1950.01.02", "쌀 10kg", 1, 5, 5, "박도움", ""],
+      ["", "", "", "두부", 3, 0.5, 1.5, "", ""],
+      ["", "", "", "소계", 4, "", 6.5, "", ""],
     ]);
+    // 이번 제공 비고는 제공의 첫 줄에만.
+    const noted = provisionSheet([{ ...prov, note: "두유 대신 두부로 바꿔 달라고 하심" }]);
+    expect(noted.rows.map((r) => r.at(-1))).toEqual(["두유 대신 두부로 바꿔 달라고 하심", "", ""]);
     expect([...s.boldRows]).toEqual([2]);
     expect(s.filename).toMatch(/^물품제공내역_\d{4}\.\d\d\.\d\d\.xlsx$/);
   });

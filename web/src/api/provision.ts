@@ -39,6 +39,9 @@ interface ProvisionItem {
   quantity: number;
 }
 
+/** 이번 제공 비고의 최대 글자 수(서버 검사와 같다). */
+export const PROVISION_NOTE_MAX = 200;
+
 export interface Provision {
   id: number;
   customerId: number | null;
@@ -50,6 +53,8 @@ export interface Provision {
   quarter: string | null;
   updatedAt: string | null;
   version: number;
+  /** 이번 제공 비고(고객 비고와 따로). 없으면 빈 글자. */
+  note: string;
   exchanges: number;
   items: ProvisionItem[];
 }
@@ -127,6 +132,7 @@ export function useCreateProvision() {
       customerId: number;
       items: { productId: number; quantity: number }[];
       lifelove: boolean;
+      note: string;
       confirm: Confirm;
     }) => api.post<{ provision: Provision }>("/api/provisions", body).then((r) => r.provision),
     onSettled: (_d, _e, vars) => {
@@ -152,9 +158,9 @@ type ExchangeItem = { productId: number; quantity: number } | { originalItemId: 
 export function useExchange() {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: (v: { id: number; customerId: number; version: number; items: ExchangeItem[]; confirm: Confirm }) =>
+    mutationFn: (v: { id: number; customerId: number; version: number; items: ExchangeItem[]; note: string; confirm: Confirm }) =>
       api
-        .post<{ provision: Provision }>(`/api/provisions/${v.id}/exchange`, { version: v.version, items: v.items, confirm: v.confirm })
+        .post<{ provision: Provision }>(`/api/provisions/${v.id}/exchange`, { version: v.version, items: v.items, note: v.note, confirm: v.confirm })
         .then((r) => r.provision),
     onSettled: (_d, _e, v) => {
       void qc.invalidateQueries({ queryKey: exchangeableKey(v.customerId) });
@@ -163,4 +169,9 @@ export function useExchange() {
       void qc.invalidateQueries({ queryKey: ["stats"] });
     },
   });
+}
+
+/** 서버가 저장하는 모양으로 비고를 맞춘다: 줄바꿈·제어 글자는 빈칸, 앞뒤 빈칸은 지움. */
+export function normalizeNote(s: string): string {
+  return s.replace(/[\u0000-\u001f\u007f]+/g, " ").trim();
 }

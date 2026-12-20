@@ -59,6 +59,7 @@ const AUDIT_TYPE_LABEL: Record<string, string> = {
   category_policies_updated: "분류 정책 변경",
   provision_created: "물품 제공",
   provision_exchanged: "교환",
+  provision_note_changed: "제공 비고 수정",
   provision_update: "제공 내역 수정",
   provision_delete: "제공 내역 삭제",
   lifelove_cancel: "생명사랑 취소",
@@ -311,6 +312,8 @@ export function auditDetail(l: AuditLog): string {
     case "approval_rejected":
     case "approval_cancelled":
       return `${approvalTypeLabel(str(d.type))} · 요청 ${str(d.approvalId)}번`;
+    case "provision_note_changed":
+      return `${shown(d.from)} → ${shown(d.to)}`;
     case "customer_update":
       return Array.isArray(d.fields) ? d.fields.map((f) => fieldLabel(str(f))).join(", ") : "";
     case "customer_import":

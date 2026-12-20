@@ -2,6 +2,7 @@ import { useEffect, useMemo, useReducer, useRef, useState } from "react";
 import { useBlocker } from "react-router";
 import { ApiError } from "../../api/client";
 import {
+  normalizeNote,
   useCategoryPolicies,
   useExchange,
   useExchangeable,
@@ -18,6 +19,7 @@ import { categoryViolations, formatPoints, fromTenths, POINT_LIMIT, toTenths, vi
 import { CartTable } from "./CartTable";
 import { cartReducer, cartTotal, emptyCart, lineKey, type CartLine } from "./cart";
 import { CustomerSearch } from "./CustomerSearch";
+import { NoteField } from "./NoteField";
 import { PointsMeter } from "./PointsMeter";
 import { ProductEntry, type ProductEntryHandle } from "./ProductEntry";
 import { useCartShortcuts } from "./useCartShortcuts";
@@ -136,6 +138,11 @@ export function ExchangeTab() {
                         <p className="mt-0.5 truncate text-sm text-mut" title={summary}>
                           {summary}
                         </p>
+                        {p.note && (
+                          <p className="mt-0.5 truncate text-sm" title={p.note}>
+                            <span className="font-semibold text-mut">제공 비고</span> {p.note}
+                          </p>
+                        )}
                       </div>
                       <Button
                         data-provision={p.id}
@@ -210,6 +217,7 @@ function ExchangeEditor({
   const original = useMemo(() => linesOf(provision), [provision]);
   const originalMap = useMemo(() => new Map(original.map((l) => [l.key, { quantity: l.quantity, name: l.name }])), [original]);
   const [cart, dispatch] = useReducer(cartReducer, original, emptyCart);
+  const [note, setNote] = useState(provision.note);
   const entryRef = useRef<ProductEntryHandle>(null);
   const policies = useCategoryPolicies();
   const exchange = useExchange();
@@ -229,30 +237,37 @@ function ExchangeEditor({
   const diff = fromTenths(toTenths(total) - toTenths(from));
   const violations = useMemo(() => categoryViolations(lines, policies.data ?? []), [lines, policies.data]);
   const unchanged = sameLines(original, lines);
+  const nextNote = normalizeNote(note);
+  const noteChanged = nextNote !== provision.note;
+  /** 품목은 그대로 두고 비고만 고친다(교환 기록은 남지 않는다). */
+  const noteOnly = unchanged && noteChanged;
+  const nothing = unchanged && !noteChanged;
 
   useEffect(() => {
-    onDirtyChange(!unchanged);
-  }, [unchanged, onDirtyChange]);
+    onDirtyChange(!nothing);
+  }, [nothing, onDirtyChange]);
 
   const blocked = scanning
     ? "바코드를 찾는 중이에요. 다 담기면 기록할 수 있어요."
     : lines.length === 0
       ? "담은 물건이 없어요. 바꿀 물건을 담으세요."
-      : unchanged
-        ? "바뀐 품목이 없어요."
-        : total < from
-          ? `원래 합계(${formatPoints(from)}점)보다 적을 수 없어요. 물건을 더 담으세요.`
-          : total > POINT_LIMIT
-            ? `합계가 ${POINT_LIMIT}점을 넘어요. 물건을 빼세요.`
-            : null;
+      : nothing
+        ? "바뀐 품목이나 비고가 없어요."
+        : noteOnly
+          ? null
+          : total < from
+            ? `원래 합계(${formatPoints(from)}점)보다 적을 수 없어요. 물건을 더 담으세요.`
+            : total > POINT_LIMIT
+              ? `합계가 ${POINT_LIMIT}점을 넘어요. 물건을 빼세요.`
+              : null;
 
   async function send(confirm: Confirm) {
     const items = lines.map((l) =>
       l.productId !== null ? { productId: l.productId, quantity: l.quantity } : { originalItemId: l.originalItemId!, quantity: l.quantity },
     );
     try {
-      const p = await exchange.mutateAsync({ id: provision.id, customerId, version: provision.version, items, confirm });
-      toastSuccess(`교환을 기록했어요(${formatPoints(from)}점 → ${formatPoints(p.total)}점).`);
+      const p = await exchange.mutateAsync({ id: provision.id, customerId, version: provision.version, items, note: nextNote, confirm });
+      toastSuccess(noteOnly ? "이번 제공 비고를 고쳤어요." : `교환을 기록했어요(${formatPoints(from)}점 → ${formatPoints(p.total)}점).`);
       onDone();
     } catch (err) {
       if (err instanceof ApiError && err.code === "CONFIRM_REQUIRED") {
@@ -329,6 +344,11 @@ function ExchangeEditor({
         />
       </div>
 
+      <div className="mt-4 max-w-xl">
+        <NoteField id={`exchange-note-${provision.id}`} value={note} onChange={setNote} />
+        <p className="mt-1 text-[12.5px] text-mut">비고를 고치면 누가 언제 고쳤는지 기록에 남아요.</p>
+      </div>
+
       <div className="sticky bottom-0 z-10 -mx-5 mt-6 border-t border-line bg-bg px-5 pt-3 pb-4 md:-mx-10 md:px-10">
         <div className="grid gap-3 md:grid-cols-[minmax(0,1fr)_auto] md:items-end md:gap-6">
           <div className="min-w-0">
@@ -355,10 +375,10 @@ function ExchangeEditor({
               disabled={!!blocked}
               onClick={() => setConfirmOpen(true)}
             >
-              교환 기록하기
+              {noteOnly ? "비고 고치기" : "교환 기록하기"}
               <kbd className="hidden rounded border border-on/30 px-1 text-xs font-medium pointer-fine:inline">Ctrl+Enter</kbd>
             </Button>
-            {blocked && (scanning || !unchanged) && <p className="text-sm font-medium text-mut md:text-right">{blocked}</p>}
+            {blocked && (scanning || !nothing) && <p className="text-sm font-medium text-mut md:text-right">{blocked}</p>}
           </div>
         </div>
       </div>
@@ -366,14 +386,21 @@ function ExchangeEditor({
       <ConfirmDialog
         open={confirmOpen}
         onOpenChange={setConfirmOpen}
-        title="교환을 기록할까요?"
+        title={noteOnly ? "이번 제공 비고를 고칠까요?" : "교환을 기록할까요?"}
         description={
-          <span className="num">
-            기존 {formatPoints(from)}점 → 교환 {formatPoints(total)}점 (차액 {diff > 0 ? "+" : ""}
-            {formatPoints(diff)}점)
-          </span>
+          noteOnly ? (
+            "품목은 그대로 두고 비고만 고쳐요."
+          ) : (
+            <>
+              <span className="num">
+                기존 {formatPoints(from)}점 → 교환 {formatPoints(total)}점 (차액 {diff > 0 ? "+" : ""}
+                {formatPoints(diff)}점)
+              </span>
+              {noteChanged && " 이번 제공 비고도 함께 고쳐요."}
+            </>
+          )
         }
-        confirmLabel="교환 기록"
+        confirmLabel={noteOnly ? "비고 고치기" : "교환 기록"}
         onConfirm={() => send({})}
         restoreFocus={focusEntry}
       />
