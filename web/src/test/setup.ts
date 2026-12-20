@@ -6,5 +6,8 @@ import { afterEach } from "vitest";
 // 시험 파일이 sonner를 흉내 낼 수 있게, 알림 모듈은 그 시험이 불러온 것을 늦게 불러 쓴다.
 afterEach(async () => {
   cleanup();
+  // 옆 줄 접힘처럼 브라우저에 기억해 두는 값도 시험마다 비운다.
+  localStorage.clear();
+  (await import("../app/sidebarPref")).resetSidebarMemo();
   (await import("../components/toast")).resetToastsForTest();
 });

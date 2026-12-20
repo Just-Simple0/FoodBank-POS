@@ -29,11 +29,14 @@ export function ProductEditor({
   manager,
   onClose,
   onOpen,
+  restoreFocus,
 }: {
   target: ProductTarget | null;
   manager: boolean;
   onClose: () => void;
   onOpen: (id: number) => void;
+  /** 닫힌 뒤 초점을 둘 곳(전체 찾기에서 열었을 때 원래 칸으로). 지운 뒤에는 상품 검색 칸이 먼저다. */
+  restoreFocus?: () => void;
 }) {
   const qc = useQueryClient();
   const detail = useProduct(target?.kind === "edit" ? target.id : null);
@@ -199,9 +202,11 @@ export function ProductEditor({
           deleted.current
             ? () => {
                 deleted.current = false;
-                document.getElementById("product-q")?.focus();
+                const q = document.getElementById("product-q");
+                if (q) q.focus();
+                else restoreFocus?.();
               }
-            : undefined
+            : restoreFocus
         }
         footer={
           !loading &&

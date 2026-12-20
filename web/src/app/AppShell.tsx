@@ -1,48 +1,147 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { NavLink, Outlet } from "react-router";
 import { useOpenNotificationCount } from "../api/admin";
 import { displayNameOf, ROLE_LABEL } from "../api/me";
 import { Icon, GiftBox } from "../components/Icon";
+import { Kbd } from "../components/Kbd";
 import { cn } from "../lib/cn";
 import { useActiveMe } from "./Gate";
 import { useLockNow } from "./PinScreens";
 import { NAV } from "./nav";
+import { QuickFind } from "./QuickFind";
+import { useSidebarCollapsed } from "./sidebarPref";
 
-/** 옆 줄 너비. 짧은 알림을 본문 가운데에 띄우려고 절반만큼 옮긴다. */
+/** 옆 줄 너비. 열면 이름까지 읽히게 넓게, 접으면 예전의 좁은 줄. */
+const OPEN_WIDTH = 232;
 const RAIL_WIDTH = 84;
-
-const railItem =
-  "relative flex w-16 flex-col items-center gap-1 rounded-[13px] pt-[9px] pb-2 text-[12.5px] leading-none font-semibold text-on-soft transition-colors duration-150 ease-out hover:bg-forest2/60 hover:text-on";
-
-function navClass({ isActive }: { isActive: boolean }) {
-  return cn(railItem, isActive && "bg-forest2 font-extrabold text-on [&_svg]:text-leaf");
-}
+const SIDE_ID = "side-nav";
 
 /** 이름의 첫 글자(옆 줄 맨 아래 동그라미). */
 export function initialOf(name: string): string {
   return [...name.trim()][0]?.toUpperCase() ?? "?";
 }
 
+/** 단축키: 옆 줄 접기·펴기(Ctrl+\, 한국어 자판은 ₩ 자리)와 전체 찾기(Ctrl+K). */
+const isFoldKey = (e: KeyboardEvent) => e.ctrlKey && !e.altKey && !e.shiftKey && !e.metaKey && (e.code === "Backslash" || e.key === "\\");
+const isFindKey = (e: KeyboardEvent) =>
+  (e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey && (e.code === "KeyK" || e.key.toLowerCase() === "k");
+
+/** 다른 창(고치기 창·확인 창)이 떠 있으면 그 위에 찾기를 겹쳐 열지 않는다. */
+const otherDialogOpen = () => document.querySelector('[role="dialog"], [role="alertdialog"]') !== null;
+
+/** 처리할 일 수(관리 옆). 화면 읽기 프로그램에는 "확인 안 한 알림 n건"으로 읽힌다. */
+function Badge({ n, className }: { n: number; className?: string }) {
+  return (
+    <>
+      {" "}
+      <span className={cn("num inline-flex items-center justify-center rounded-full bg-carrot font-extrabold text-ink", className)}>
+        <span className="sr-only">확인 안 한 알림</span>
+        {` ${n > 99 ? "99+" : n}`}
+        <span className="sr-only">건</span>
+      </span>
+    </>
+  );
+}
+
+const toolButton =
+  "inline-flex shrink-0 items-center justify-center rounded-[10px] bg-forest2 text-on-soft transition-colors duration-150 ease-out hover:bg-forest3 hover:text-on disabled:opacity-60";
+const railItem =
+  "flex w-16 flex-col items-center gap-1 rounded-[13px] pt-[9px] pb-2 text-[12.5px] leading-none font-semibold text-on-soft transition-colors duration-150 ease-out hover:bg-forest2/60 hover:text-on";
+
 /**
- * 화면 틀(4판): 왼쪽 좁은 옆 줄(아이콘 + 이름) + 본문. 위에 메뉴를 두지 않아 창구의 담은 물품 표가 한 줄이라도 더 보인다.
- * 관리 메뉴는 책임자만, 옆에 확인 안 한 알림 수. 메인 PC에서 고른 직원으로 쓰는 중이면 잠금 단추.
+ * 화면 틀(4판): 왼쪽 옆 줄 + 본문. 옆 줄은 기본으로 넓게 열고(로고 · 찾기 · 메뉴 · 사용자 줄),
+ * 접으면 예전의 좁은 아이콘 줄이 된다. 접힘은 PC마다 기억한다.
+ * 사용자 줄: 이름(누르면 내 정보) 오른쪽에 잠금(메인 PC에서 고른 직원으로 쓰는 중일 때)과 접기.
  */
 export function AppShell() {
   const me = useActiveMe();
   const isManager = me.user.role === "manager";
   const open = useOpenNotificationCount(isManager);
+  const badge = open.data !== undefined && open.data > 0 ? open.data : 0;
   const items = NAV.filter((n) => !n.managerOnly || isManager);
   const lockNow = useLockNow();
   const [locking, setLocking] = useState(false);
   const name = displayNameOf(me);
+  const role = ROLE_LABEL[me.user.role];
+  const [collapsed, setCollapsed] = useSidebarCollapsed();
+  const width = collapsed ? RAIL_WIDTH : OPEN_WIDTH;
+
+  const [finding, setFinding] = useState(false);
+  const findFrom = useRef<HTMLElement | null>(null);
+  const openFind = () => {
+    const el = document.activeElement;
+    findFrom.current = el instanceof HTMLElement && el !== document.body ? el : null;
+    setFinding(true);
+  };
 
   useEffect(() => {
     const root = document.documentElement;
-    root.style.setProperty("--toast-shift", `${RAIL_WIDTH / 2}px`);
+    // 짧은 알림과 찾기 창을 본문 가운데에 두려고 옆 줄 너비를 알린다.
+    root.style.setProperty("--toast-shift", `${width / 2}px`);
+    root.style.setProperty("--rail-w", `${width}px`);
     return () => {
       root.style.removeProperty("--toast-shift");
+      root.style.removeProperty("--rail-w");
     };
-  }, []);
+  }, [width]);
+
+  const latest = useRef({ collapsed, openFind, finding });
+  useEffect(() => {
+    latest.current = { collapsed, openFind, finding };
+  });
+  useEffect(() => {
+    // 창구 바코드 칸처럼 키를 직접 받는 칸에 초점이 있어도 먼저 받게 잡기 단계에서 듣는다.
+    const onKey = (e: KeyboardEvent) => {
+      if (e.repeat) return;
+      if (isFindKey(e)) {
+        // 크롬의 Ctrl+K(주소창 검색)는 앱 화면 안에서만 막는다.
+        e.preventDefault();
+        if (!latest.current.finding && !otherDialogOpen()) latest.current.openFind();
+      } else if (isFoldKey(e)) {
+        e.preventDefault();
+        setCollapsed(!latest.current.collapsed);
+      }
+    };
+    window.addEventListener("keydown", onKey, true);
+    return () => window.removeEventListener("keydown", onKey, true);
+  }, [setCollapsed]);
+
+  const lock = async () => {
+    setLocking(true);
+    try {
+      await lockNow();
+    } finally {
+      setLocking(false);
+    }
+  };
+
+  const tool = collapsed ? "h-9 w-10" : "size-8.5";
+  const foldLabel = collapsed ? "옆 줄 펴기" : "옆 줄 접기";
+  const foldButton = (
+    <button
+      type="button"
+      aria-label={foldLabel}
+      title={`${foldLabel} (Ctrl+\\)`}
+      aria-expanded={!collapsed}
+      aria-controls={SIDE_ID}
+      aria-keyshortcuts="Control+\"
+      onClick={() => setCollapsed(!collapsed)}
+      className={cn(toolButton, tool)}
+    >
+      <Icon name={collapsed ? "panelOpen" : "panelClose"} size={18} />
+    </button>
+  );
+  // 메인 PC(공용 계정의 기기)에서 고른 직원으로 쓰는 중이면 잠금. 누르면 직원 고르기로 돌아간다.
+  const lockButton = me.pin && (
+    <button type="button" aria-label="잠금" title="잠금" disabled={locking} onClick={lock} className={cn(toolButton, tool)}>
+      <Icon name="lock" size={18} />
+    </button>
+  );
+  const meLabel = (
+    <span className="sr-only">
+      내 정보: {name}, {role}
+    </span>
+  );
 
   return (
     <div className="flex min-h-dvh">
@@ -53,27 +152,72 @@ export function AppShell() {
         본문으로 건너뛰기
       </a>
       <aside
-        style={{ width: RAIL_WIDTH }}
-        className="on-dark sticky top-0 flex h-dvh shrink-0 flex-col items-center gap-1 overflow-y-auto bg-forest pt-3.5 pb-3 text-on"
+        id={SIDE_ID}
+        style={{ width }}
+        className={cn(
+          "on-dark sticky top-0 flex h-dvh shrink-0 flex-col overflow-y-auto bg-forest text-on",
+          collapsed ? "items-center gap-1 pt-3.5 pb-3" : "gap-1.5 px-3 pt-4 pb-3",
+        )}
       >
-        <p translate="no" title="FoodBank POS" className="mb-2.5">
-          <GiftBox size={30} />
-          <span className="sr-only">FoodBank POS</span>
-        </p>
+        {collapsed ? (
+          <p translate="no" title="FoodBank POS" className="mb-1.5">
+            <GiftBox size={30} />
+            <span className="sr-only">FoodBank POS</span>
+          </p>
+        ) : (
+          <p translate="no" className="flex items-center gap-2.5 px-1.5 pb-2 text-[16px] font-extrabold tracking-[-0.02em]">
+            <GiftBox size={30} />
+            FoodBank POS
+          </p>
+        )}
+        {collapsed ? (
+          <>
+            <button type="button" onClick={openFind} aria-keyshortcuts="Control+K" title="찾기 (Ctrl+K)" className={railItem}>
+              <Icon name="search" size={22} />
+              찾기
+            </button>
+            <span aria-hidden className="my-1 h-px w-10 bg-on/15" />
+          </>
+        ) : (
+          <button
+            type="button"
+            onClick={openFind}
+            aria-keyshortcuts="Control+K"
+            className="mb-2 flex h-[42px] shrink-0 items-center gap-[9px] rounded-[11px] bg-forest2 pr-2.5 pl-3 font-semibold text-on-soft transition-colors duration-150 ease-out hover:bg-forest3 hover:text-on"
+          >
+            <Icon name="search" size={18} />
+            찾기
+            <Kbd keys={["Ctrl", "K"]} onDark className="ml-auto" />
+          </button>
+        )}
         <nav aria-label="메뉴">
-          <ul className="flex flex-col gap-1">
+          <ul className={cn("flex flex-col", collapsed ? "gap-1" : "gap-0.5")}>
             {items.map((n) => (
               <li key={n.to}>
-                <NavLink to={n.to} end={n.to === "/"} className={navClass}>
-                  <Icon name={n.icon} size={22} />
+                <NavLink
+                  to={n.to}
+                  end={n.to === "/"}
+                  className={({ isActive }) =>
+                    cn(
+                      "relative",
+                      collapsed
+                        ? railItem
+                        : "flex h-[46px] items-center gap-3 rounded-[12px] px-3 text-[15.5px] font-semibold text-on-soft transition-colors duration-150 ease-out hover:bg-forest2/60 hover:text-on",
+                      isActive && "bg-forest2 font-extrabold text-on [&_svg]:text-leaf",
+                    )
+                  }
+                >
+                  <Icon name={n.icon} size={collapsed ? 22 : 20} />
                   {n.label}
-                  {n.to === "/admin" && open.data !== undefined && open.data > 0 && " "}
-                  {n.to === "/admin" && open.data !== undefined && open.data > 0 && (
-                    <span className="num absolute top-[5px] right-[9px] inline-flex h-[17px] min-w-[17px] items-center justify-center rounded-full bg-carrot px-1 text-[10.5px] font-extrabold text-ink">
-                      <span className="sr-only">확인 안 한 알림</span>
-                      {` ${open.data > 99 ? "99+" : open.data}`}
-                      <span className="sr-only">건</span>
-                    </span>
+                  {n.to === "/admin" && badge > 0 && (
+                    <Badge
+                      n={badge}
+                      className={
+                        collapsed
+                          ? "absolute top-[5px] right-[9px] h-[17px] min-w-[17px] px-1 text-[10.5px]"
+                          : "ml-auto h-5 min-w-5 px-1.5 text-[11.5px]"
+                      }
+                    />
                   )}
                 </NavLink>
               </li>
@@ -81,44 +225,60 @@ export function AppShell() {
           </ul>
         </nav>
         <span className="flex-1" />
-        {/* 메인 PC(공용 계정의 기기)에서 고른 직원으로 쓰는 중이면 잠금. 누르면 직원 고르기로 돌아간다. */}
-        {me.pin && (
-          <button
-            type="button"
-            disabled={locking}
-            onClick={async () => {
-              setLocking(true);
-              try {
-                await lockNow();
-              } finally {
-                setLocking(false);
+        {collapsed ? (
+          <>
+            <div className="mb-1 flex flex-col items-center gap-1.5">
+              {foldButton}
+              {lockButton}
+            </div>
+            <NavLink
+              to="/me"
+              title={`${name} · ${role}`}
+              className={({ isActive }) =>
+                cn(
+                  "mt-1 flex size-8 items-center justify-center rounded-[10px] bg-leaf text-[15px] font-extrabold text-forest",
+                  isActive && "outline-2 outline-offset-3 outline-leaf",
+                )
               }
-            }}
-            className={cn(railItem, "disabled:opacity-60")}
-          >
-            <Icon name="lock" size={20} />
-            잠금
-          </button>
+            >
+              <span aria-hidden>{initialOf(name)}</span>
+              {meLabel}
+            </NavLink>
+          </>
+        ) : (
+          <div className="mt-1.5 flex items-center gap-2 border-t border-on/15 pt-2.5 pl-1">
+            <NavLink
+              to="/me"
+              className={({ isActive }) =>
+                cn(
+                  "flex min-w-0 flex-1 items-center gap-2 rounded-[10px] py-1 pr-1 pl-0.5 transition-colors duration-150 ease-out hover:bg-forest2/60",
+                  isActive && "bg-forest2",
+                )
+              }
+            >
+              <span aria-hidden className="flex size-[30px] shrink-0 items-center justify-center rounded-[10px] bg-leaf text-[15px] font-extrabold text-forest">
+                {initialOf(name)}
+              </span>
+              <span aria-hidden className="flex min-w-0 flex-col leading-tight">
+                <b className="truncate text-[14px]">{name}</b>
+                <small className="truncate text-[12px] tracking-[-0.02em] text-on-soft">
+                  {role}
+                  {me.pin ? " · 메인 PC" : ""}
+                </small>
+              </span>
+              {meLabel}
+            </NavLink>
+            <div className="flex shrink-0 gap-0.5">
+              {lockButton}
+              {foldButton}
+            </div>
+          </div>
         )}
-        <NavLink
-          to="/me"
-          title={`${name} · ${ROLE_LABEL[me.user.role]}`}
-          className={({ isActive }) =>
-            cn(
-              "mt-1.5 flex size-8 items-center justify-center rounded-[10px] bg-leaf text-[15px] font-extrabold text-forest",
-              isActive && "outline-2 outline-offset-3 outline-leaf",
-            )
-          }
-        >
-          <span aria-hidden>{initialOf(name)}</span>
-          <span className="sr-only">
-            내 정보: {name}, {ROLE_LABEL[me.user.role]}
-          </span>
-        </NavLink>
       </aside>
       <main id="main" tabIndex={-1} className="min-w-0 flex-1 px-[22px] py-[18px] outline-none">
         <Outlet />
       </main>
+      <QuickFind open={finding} onOpenChange={setFinding} manager={isManager} returnTo={() => findFrom.current} />
     </div>
   );
 }
