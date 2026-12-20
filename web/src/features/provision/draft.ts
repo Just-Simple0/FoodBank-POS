@@ -1,4 +1,5 @@
 import { PROVISION_NOTE_MAX } from "../../api/provision";
+import { stripRrn } from "../../lib/rrn";
 import type { CartLine } from "./cart";
 
 /**
@@ -51,7 +52,7 @@ export function loadDraft(key: string, day: string): Draft | null {
       .map((v) => ({
         customerId: v.customerId,
         lifelove: v.lifelove === true,
-        note: typeof v.note === "string" ? v.note.slice(0, PROVISION_NOTE_MAX) : "",
+        note: typeof v.note === "string" ? stripRrn(v.note).slice(0, PROVISION_NOTE_MAX) : "",
         lines: v.lines.filter(
           (l) =>
             typeof l?.key === "string" &&
@@ -74,7 +75,8 @@ export function saveDraft(key: string, draft: Draft) {
   if (!s) return;
   try {
     if (draft.visitors.length === 0) s.removeItem(key);
-    else s.setItem(key, JSON.stringify(draft));
+    // 비고에 주민번호 모양이 있으면 그 부분은 이 PC에 남기지 않는다(서버도 받지 않는다).
+    else s.setItem(key, JSON.stringify({ ...draft, visitors: draft.visitors.map((v) => ({ ...v, note: stripRrn(v.note) })) }));
   } catch {
     // 저장 공간이 꽉 찼거나 막혀 있으면 임시 저장 없이 계속한다.
   }

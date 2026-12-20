@@ -414,9 +414,9 @@ describe("이번 제공 비고(#33)", () => {
     assert.equal(empty.body.provision.note, "");
 
     clock = new Date("2027-01-05T01:00:00Z");
-    const r = await provide(c, [{ productId: rice, quantity: 1 }], { note: "  쌀은 다음 방문 때\n드리기로 함  " });
+    const r = await provide(c, [{ productId: rice, quantity: 1 }], { note: "  쌀은 다음 방문 때\n드리기로\u2028함  " });
     assert.equal(r.status, 201);
-    // 앞뒤 빈칸은 지우고 줄바꿈은 빈칸으로 바꿔 한 줄로 둔다.
+    // 앞뒤 빈칸은 지우고 줄바꿈(유니코드 줄 구분자 포함)은 빈칸으로 바꿔 한 줄로 둔다.
     assert.equal(r.body.provision.note, "쌀은 다음 방문 때 드리기로 함");
     assert.equal(await count("SELECT count(*)::int AS n FROM customers WHERE note <> ''"), 0);
     // 감사 기록에는 비고 내용을 남기지 않고 적었는지만.

@@ -1,5 +1,6 @@
 import type { CustomerDetail, CustomerFields, CustomerStatus } from "../../api/customers";
 import { josa } from "../../lib/josa";
+import { hasRrn } from "../../lib/rrn";
 
 /** 입력칸의 글자 그대로. 저장할 때 toFields로 정리한다. */
 export interface CustomerForm {
@@ -96,7 +97,7 @@ export function validate(f: CustomerForm, today: string): { fields?: CustomerFie
   for (const [k, max, label] of limits) if (f[k].trim().length > max) errors[k] = `${josa(label, "은/는")} ${max}자까지 적을 수 있어요.`;
   // 주민번호는 받지 않는다(서버도 막는다).
   for (const k of ["name", "region1", "address", "userType", "category", "note"] as const) {
-    if (!errors[k] && /(?<!\d)(?:\d{6}[ \t]*-?[ \t]*\d{7}(?!\d)|\d{6}[ \t]*-[ \t]*\d[*xX]{6}(?![\d*xX])|\d{12}(?!\d))/.test(f[k])) errors[k] = "주민등록번호는 적지 않아요.";
+    if (!errors[k] && hasRrn(f[k])) errors[k] = "주민등록번호는 적지 않아요.";
   }
   if (Object.keys(errors).length) return { errors };
   return {

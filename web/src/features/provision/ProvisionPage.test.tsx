@@ -685,6 +685,19 @@ describe("이번 제공 비고(#33)", () => {
     await user.click(screen.getByRole("button", { name: /제공 기록하기/ }));
     await waitFor(() => expect(sent?.note).toBe(""));
   });
+
+  it("비고에 주민번호 모양을 적으면 칸 아래에 알리고, 그 부분은 이 PC에 남기지 않는다", async () => {
+    routes({});
+    const user = await addCustomer();
+    await user.type(entry(), "2000000000015{Enter}");
+    await screen.findByRole("table", { name: "담은 물건" });
+    await user.type(noteBox(), "보호자 900101-1234567 연락");
+    expect(screen.getByText("주민등록번호는 적지 않아요.")).toBeInTheDocument();
+    expect(noteBox()).toHaveAttribute("aria-invalid", "true");
+    const saved = localStorage.getItem(draftKey(1, 1, todayKst())) ?? "";
+    expect(saved).toContain('"note":"보호자 연락"');
+    expect(saved).not.toContain("1234567");
+  });
 });
 
 describe("물품 교환", () => {

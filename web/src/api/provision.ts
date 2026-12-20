@@ -173,5 +173,5 @@ export function useExchange() {
 
 /** 서버가 저장하는 모양으로 비고를 맞춘다: 줄바꿈·제어 글자는 빈칸, 앞뒤 빈칸은 지움. */
 export function normalizeNote(s: string): string {
-  return s.replace(/[\u0000-\u001f\u007f]+/g, " ").trim();
+  return s.replace(/[\u0000-\u001f\u007f-\u009f\u2028\u2029]+/g, " ").trim();
 }
