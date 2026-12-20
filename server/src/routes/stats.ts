@@ -118,6 +118,7 @@ interface ProvisionListRow {
   total: string;
   lifelove: boolean;
   version: number;
+  note: string;
   item_count: number;
   total_rows: number;
 }
@@ -153,7 +154,7 @@ function provisionSql(req: Request, qy: z.infer<typeof provisionQuery>, paged: b
   }
   const sql = `
     WITH b AS (
-      SELECT p.id, p.customer_id, p.customer_name, p.customer_birth::text AS customer_birth, p.provided_at, p.handled_by, p.total, p.lifelove, p.version,
+      SELECT p.id, p.customer_id, p.customer_name, p.customer_birth::text AS customer_birth, p.provided_at, p.handled_by, p.total, p.lifelove, p.version, p.note,
              to_char(p.provided_at AT TIME ZONE 'Asia/Seoul', 'YYYY.MM.DD HH24:MI') AS at_text,
              to_char(p.provided_at AT TIME ZONE 'Asia/Seoul', 'YYYY.MM.DD') AS day_text,
              ${dot("p.customer_birth")} AS birth_text,
@@ -161,7 +162,7 @@ function provisionSql(req: Request, qy: z.infer<typeof provisionQuery>, paged: b
         FROM provisions p ${join}
        WHERE p.provided_at >= ${kstStartSql(1)} AND p.provided_at < ${kstStartSql(2)}
     )
-    SELECT b.id, b.customer_id, b.customer_name, b.customer_birth, b.provided_at, b.handled_by, b.total, b.lifelove, b.version,
+    SELECT b.id, b.customer_id, b.customer_name, b.customer_birth, b.provided_at, b.handled_by, b.total, b.lifelove, b.version, b.note,
            cardinality(b.item_names) AS item_count, count(*) OVER () AS total_rows
       FROM b WHERE ${where}
      ORDER BY ${order}
@@ -199,6 +200,7 @@ async function provisionRows(db: Queryable, rows: ProvisionListRow[]) {
     total: Number(r.total),
     lifelove: r.lifelove,
     version: r.version,
+    note: r.note,
     items: items.get(r.id) ?? [],
   }));
 }

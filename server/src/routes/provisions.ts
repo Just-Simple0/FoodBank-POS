@@ -7,6 +7,7 @@ import { HttpError } from "../errors.js";
 import { requireAccess, type AccessDeps } from "../gate.js";
 import { dayKey, kstDate, periodKey, quarterKey } from "../kst.js";
 import { categoryViolations, fromTenths, POINT_LIMIT, toTenths, type Violation } from "../points.js";
+import { hasRrn } from "../customer-data.js";
 import { requestApproval, type ProvisionSummary } from "../customer-store.js";
 import {
   applyDelete,
@@ -48,11 +49,23 @@ function sameViolations(now: readonly Violation[], seen: readonly Violation[]): 
   return a.every((k, i) => k === b[i]);
 }
 
+/** 이번 제공 비고의 최대 글자 수(DB 검사 provisions_note_length와 같다). */
+export const NOTE_MAX = 200;
+/**
+ * 이번 제공 비고(#33). 비워도 된다. 줄바꿈·제어 글자는 빈칸으로 바꿔 한 줄로 둔다(엑셀·표에서 깨지지 않게).
+ * 고객 비고처럼 주민등록번호는 받지 않는다.
+ */
+const note = text()
+  .pipe(z.string().transform((s) => s.replace(/[\u0000-\u001f\u007f]+/g, " ").trim()))
+  .pipe(z.string().max(NOTE_MAX, `비고는 ${NOTE_MAX}자까지 적을 수 있어요.`))
+  .refine((s) => !hasRrn(s), "주민등록번호는 적지 않아요.");
+
 const createBody = z.object({
   requestId: z.string().uuid(),
   customerId: z.number().int().positive(),
   items: z.array(z.object({ productId: z.number().int().positive(), quantity })).min(1).max(200),
   lifelove: z.boolean().default(false),
+  note: note.default(""),
   confirm: confirmSchema,
 });
 
@@ -68,6 +81,8 @@ const exchangeBody = z.object({
     )
     .min(1)
     .max(200),
+  /** 보내면 비고를 이 값으로 고친다(빈 글자는 지우기). 보내지 않으면 그대로. */
+  note: note.optional(),
   confirm: confirmSchema,
 });
 
@@ -172,8 +187,9 @@ interface ProvisionRow {
   updated_at: Date | null;
   updated_by: string | null;
   version: number;
+  note: string;
 }
-const PROVISION_COLS = "id, customer_id, customer_name, total, provided_at, handled_by, lifelove, quarter_key, updated_at, updated_by, version";
+const PROVISION_COLS = "id, customer_id, customer_name, total, provided_at, handled_by, lifelove, quarter_key, updated_at, updated_by, version, note";
 
 interface ItemRow {
   id: number;
@@ -212,6 +228,7 @@ function provisionView(p: ProvisionRow, items: ItemRow[], exchanges = 0) {
     quarter: p.quarter_key,
     updatedAt: p.updated_at?.toISOString() ?? null,
     version: p.version,
+    note: p.note,
     exchanges,
     items: items.map((i) => ({
       id: i.id,
@@ -304,9 +321,9 @@ export function provisionsRouter(pool: Pool, deps: AccessDeps, now: () => Date):
       requireConfirm({ violations, lifeloveRepeat }, body.confirm);
 
       const ins = await c.query<ProvisionRow>(
-        `INSERT INTO provisions(customer_id, customer_name, customer_birth, total, provided_at, handled_by, handled_by_user_id, lifelove, quarter_key, request_id)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10) RETURNING ${PROVISION_COLS}`,
-        [customer.id, customer.name, customer.birth, fromTenths(total), at, me.user.tailscale_login, me.user.id, body.lifelove, quarter, body.requestId],
+        `INSERT INTO provisions(customer_id, customer_name, customer_birth, total, provided_at, handled_by, handled_by_user_id, lifelove, quarter_key, request_id, note)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11) RETURNING ${PROVISION_COLS}`,
+        [customer.id, customer.name, customer.birth, fromTenths(total), at, me.user.tailscale_login, me.user.id, body.lifelove, quarter, body.requestId, body.note],
       );
       const p = ins.rows[0]!;
       await insertItems(c, p.id, lines).catch(productGone);
@@ -323,6 +340,8 @@ export function provisionsRouter(pool: Pool, deps: AccessDeps, now: () => Date):
         total: fromTenths(total),
         lines: lines.length,
         lifelove: body.lifelove,
+        // 비고 내용은 남기지 않고 적었는지만(고칠 때는 전후 값을 따로 남긴다).
+        note: body.note !== "" || undefined,
         confirmed: violations.length > 0 || lifeloveRepeat !== null ? { violations: violations.length, lifelove_repeat: lifeloveRepeat !== null } : undefined,
       });
       const items = await loadItems(c, [p.id]);
@@ -419,44 +438,65 @@ export function provisionsRouter(pool: Pool, deps: AccessDeps, now: () => Date):
 
       const fromTotal = toTenths(p.total);
       const toTotal = sumTenths(toLines);
-      if (sameLines(fromLines, toLines)) throw new HttpError(409, "NO_CHANGE", "바뀐 품목이 없어요.");
-      if (toTotal < fromTotal) {
-        throw new HttpError(409, "BELOW_ORIGINAL", "교환 후 합계가 원래 합계보다 적을 수 없어요.", {
-          original: fromTenths(fromTotal),
-          total: fromTenths(toTotal),
-        });
-      }
-      checkLimit(toTotal);
-      requireConfirm({ violations: categoryViolations(toLines, await loadPolicies(c)), lifeloveRepeat: null }, body.confirm);
+      // 비고는 보냈을 때만 고친다. 품목은 그대로 두고 비고만 고칠 수도 있다(이때는 교환 기록을 남기지 않는다).
+      const nextNote = body.note ?? p.note;
+      const noteChanged = nextNote !== p.note;
+      const itemsChanged = !sameLines(fromLines, toLines);
+      if (!itemsChanged && !noteChanged) throw new HttpError(409, "NO_CHANGE", "바뀐 품목이나 비고가 없어요.");
 
-      await c.query("DELETE FROM provision_items WHERE provision_id = $1", [id]);
-      await insertItems(c, id, toLines).catch(productGone);
-      const upd = await c.query<ProvisionRow>(
-        `UPDATE provisions SET total = $2, updated_at = $3, updated_by = $4, version = version + 1 WHERE id = $1 RETURNING ${PROVISION_COLS}`,
-        [id, fromTenths(toTotal), at, me.user.tailscale_login],
-      );
-      await c.query(
-        `INSERT INTO provision_exchanges(provision_id, at, by, by_user_id, from_items, to_items, from_total, to_total)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`,
-        [
-          id,
-          at,
-          me.user.tailscale_login,
-          me.user.id,
-          JSON.stringify(fromLines.map(lineView)),
-          JSON.stringify(toLines.map(lineView)),
-          fromTenths(fromTotal),
-          fromTenths(toTotal),
-        ],
-      );
-      await audit(c, "provision_exchanged", me.user.tailscale_login, {
-        provision_id: id,
-        from_total: fromTenths(fromTotal),
-        to_total: fromTenths(toTotal),
-      });
+      let upd: ProvisionRow;
+      if (itemsChanged) {
+        if (toTotal < fromTotal) {
+          throw new HttpError(409, "BELOW_ORIGINAL", "교환 후 합계가 원래 합계보다 적을 수 없어요.", {
+            original: fromTenths(fromTotal),
+            total: fromTenths(toTotal),
+          });
+        }
+        checkLimit(toTotal);
+        requireConfirm({ violations: categoryViolations(toLines, await loadPolicies(c)), lifeloveRepeat: null }, body.confirm);
+
+        await c.query("DELETE FROM provision_items WHERE provision_id = $1", [id]);
+        await insertItems(c, id, toLines).catch(productGone);
+        upd = (
+          await c.query<ProvisionRow>(
+            `UPDATE provisions SET total = $2, note = $5, updated_at = $3, updated_by = $4, version = version + 1 WHERE id = $1 RETURNING ${PROVISION_COLS}`,
+            [id, fromTenths(toTotal), at, me.user.tailscale_login, nextNote],
+          )
+        ).rows[0]!;
+        await c.query(
+          `INSERT INTO provision_exchanges(provision_id, at, by, by_user_id, from_items, to_items, from_total, to_total)
+           VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`,
+          [
+            id,
+            at,
+            me.user.tailscale_login,
+            me.user.id,
+            JSON.stringify(fromLines.map(lineView)),
+            JSON.stringify(toLines.map(lineView)),
+            fromTenths(fromTotal),
+            fromTenths(toTotal),
+          ],
+        );
+        await audit(c, "provision_exchanged", me.user.tailscale_login, {
+          provision_id: id,
+          from_total: fromTenths(fromTotal),
+          to_total: fromTenths(toTotal),
+        });
+      } else {
+        upd = (
+          await c.query<ProvisionRow>(
+            `UPDATE provisions SET note = $2, updated_at = $3, updated_by = $4, version = version + 1 WHERE id = $1 RETURNING ${PROVISION_COLS}`,
+            [id, nextNote, at, me.user.tailscale_login],
+          )
+        ).rows[0]!;
+      }
+      if (noteChanged) {
+        // 비고를 고친 기록: 누가(행위자)·언제(시각)와 이전 값·새 값.
+        await audit(c, "provision_note_changed", me.user.tailscale_login, { provision_id: id, from: p.note, to: nextNote });
+      }
       const exch = await c.query<{ n: number }>("SELECT count(*) AS n FROM provision_exchanges WHERE provision_id = $1", [id]);
       const items = await loadItems(c, [id]);
-      return provisionView(upd.rows[0]!, items.get(id) ?? [], exch.rows[0]!.n);
+      return provisionView(upd, items.get(id) ?? [], exch.rows[0]!.n);
     });
     res.json({ provision: out });
   });

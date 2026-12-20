@@ -50,6 +50,16 @@ describe("마이그레이션", () => {
     }
   });
 
+  it("제공 비고 열이 없던 때의 DB(예전 백업을 되살린 것)도 마이그레이션하면 비고가 빈 글자로 채워진다", async () => {
+    // 008 이전 모양으로 되돌린 뒤 옛 제공 기록을 넣는다(가짜 이름).
+    await db.pool.query("ALTER TABLE provisions DROP COLUMN note");
+    await db.pool.query("DELETE FROM schema_migrations WHERE version = '008'");
+    await db.pool.query("INSERT INTO provisions(customer_name, total, provided_at) VALUES ('박구름', 3, now())");
+    assert.deepEqual(await migrate(db.pool), ["008"]);
+    const { rows } = await db.pool.query<{ note: string }>("SELECT note FROM provisions");
+    assert.deepEqual(rows, [{ note: "" }]);
+  });
+
   it("같은 번호의 마이그레이션 파일이 둘이면 거절", () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), "pos-mig-"));
     try {
