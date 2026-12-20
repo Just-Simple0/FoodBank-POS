@@ -1,4 +1,4 @@
-import { keepPreviousData, useQuery } from "@tanstack/react-query";
+import { useQuery } from "@tanstack/react-query";
 import { Dialog } from "radix-ui";
 import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react";
 import { useNavigate } from "react-router";
@@ -20,6 +20,8 @@ import { matchScreens, type Screen } from "./screens";
 const PER_GROUP = 5;
 /** 치는 동안 서버에 묻지 않고 잠깐 멈췄을 때 묻는다. */
 const DEBOUNCE_MS = 150;
+const NONE_C: CustomerView[] = [];
+const NONE_P: Product[] = [];
 const STATUS_TONE: Record<CustomerStatus, TagTone> = { 지원: "green", 중단: "yellow", 제외: "neutral", 사망: "neutral" };
 
 type Item =
@@ -115,8 +117,12 @@ export function QuickFind({
           <Dialog.Overlay className="fixed inset-0 z-40 bg-scrim" />
           <Dialog.Content
             aria-describedby={undefined}
-            style={{ left: "calc(var(--rail-w, 84px) + (100vw - var(--rail-w, 84px)) / 2)" }}
-            className="finder fixed top-[92px] z-50 flex max-h-[min(640px,calc(100dvh-120px))] w-[min(92vw,820px)] flex-col rounded-dialog bg-surface p-2 shadow-dialog focus-visible:outline-none"
+            // 본문(옆 줄 오른쪽) 가운데에, 본문 폭 안에 들어가게. 좁은 창에서는 미리보기를 숨긴다.
+            style={{
+              left: "calc(var(--rail-w, 84px) + (100vw - var(--rail-w, 84px)) / 2)",
+              width: "min(820px, calc(100vw - var(--rail-w, 84px) - 32px))",
+            }}
+            className="finder fixed top-[92px] z-50 flex max-h-[min(640px,calc(100dvh-120px))] flex-col rounded-dialog bg-surface p-2 shadow-dialog focus-visible:outline-none"
             onCloseAutoFocus={(e) => {
               e.preventDefault();
               if (chosen.current) {
@@ -162,22 +168,23 @@ function Finder({ manager, onChoose }: { manager: boolean; onChoose: (item: Item
     queryKey: ["quick-find", "customers", debounced],
     queryFn: () => api.get<CustomerPage>(`/api/customers?q=${encodeURIComponent(debounced)}`),
     enabled: debounced !== "",
-    placeholderData: keepPreviousData,
     staleTime: 10_000,
   });
   const products = useQuery({
     queryKey: ["quick-find", "products", debounced],
     queryFn: () => api.get<{ products: Product[] }>(`/api/products/search?q=${encodeURIComponent(debounced.slice(0, 50))}`),
     enabled: debounced !== "",
-    placeholderData: keepPreviousData,
     staleTime: 10_000,
   });
 
   const screens = useMemo(() => matchScreens(typed, manager), [typed, manager]);
   const showData = typed !== "";
-  const custList = showData ? (customers.data?.customers ?? []) : [];
-  const custTotal = showData ? (customers.data?.total ?? 0) : 0;
-  const prodList = showData ? (products.data?.products ?? []) : [];
+  // 지금 친 글자로 받은 답만 쓴다. 치는 중(디바운스)이거나 앞 글자의 답이면 고를 수 없게 비워 둔다(Enter로 앞 사람 창이 열리지 않게).
+  const custData = asked && customers.isSuccess ? customers.data : undefined;
+  const prodData = asked && products.isSuccess ? products.data : undefined;
+  const custList = custData?.customers ?? NONE_C;
+  const custTotal = custData?.total ?? 0;
+  const prodList = prodData?.products ?? NONE_P;
 
   const groups = useMemo(() => {
     const out: { name: string; count: number | null; items: Item[]; empty?: string; loading?: boolean; failed?: boolean }[] = [];
@@ -186,31 +193,36 @@ function Finder({ manager, onChoose }: { manager: boolean; onChoose: (item: Item
       if (custTotal > PER_GROUP) ci.push({ kind: "more", key: "more-c", what: "customers", label: typed });
       out.push({
         name: "고객",
-        count: customers.data ? custTotal : null,
+        count: custData ? custTotal : null,
         items: ci,
         empty: `‘${typed}’와 맞는 고객이 없어요`,
-        loading: !customers.data && customers.isFetching,
+        loading: !custData && !customers.isError,
         failed: customers.isError,
       });
       const pi: Item[] = prodList.slice(0, PER_GROUP).map((p) => ({ kind: "product", key: `p${p.id}`, product: p }));
       if (prodList.length > PER_GROUP) pi.push({ kind: "more", key: "more-p", what: "products", label: typed });
       out.push({
         name: "상품",
-        count: products.data ? prodList.length : null,
+        count: prodData ? prodList.length : null,
         items: pi,
         empty: "맞는 상품이 없어요",
-        loading: !products.data && products.isFetching,
+        loading: !prodData && !products.isError,
         failed: products.isError,
       });
     }
     out.push({ name: "화면", count: showData ? screens.length : null, items: screens.map((s) => ({ kind: "screen", key: `s${s.to}`, screen: s })) });
     // 결과가 있는 묶음을 먼저, 없는 묶음은 뒤로(순서는 고객 → 상품 → 화면).
     return showData ? [...out.filter((g) => g.items.length), ...out.filter((g) => !g.items.length && g.name !== "화면")] : out;
-  }, [showData, custList, custTotal, prodList, screens, customers.data, customers.isFetching, customers.isError, products.data, products.isFetching, products.isError, typed]);
+  }, [showData, custData, custList, custTotal, prodData, prodList, screens, customers.isError, products.isError, typed]);
 
   const items = useMemo(() => groups.flatMap((g) => g.items), [groups]);
-  const settled = asked && customers.data !== undefined && products.data !== undefined && !customers.isFetching && !products.isFetching;
+  const settled = custData !== undefined && prodData !== undefined;
   const nothing = showData && settled && items.length === 0;
+
+  const pending = showData && !settled && !customers.isError && !products.isError;
+  const [enterWaiting, setEnterWaiting] = useState(false);
+  // 글자를 더 치면 기다리던 Enter는 버린다.
+  useEffect(() => setEnterWaiting(false), [typed]);
 
   const [active, setActive] = useState(0);
   // 결과가 바뀌면 맨 위로.
@@ -232,10 +244,23 @@ function Finder({ manager, onChoose }: { manager: boolean; onChoose: (item: Item
       setActive((activeIndex + d + items.length) % items.length);
     } else if (e.key === "Enter") {
       e.preventDefault();
+      // 찾는 중이면 답이 온 뒤 맨 위 줄을 고른다(앞 검색어의 결과나, 먼저 나온 화면 이름을 고르지 않게).
+      if (pending) {
+        setEnterWaiting(true);
+        return;
+      }
       if (current) onChoose(current);
       else if (nothing) onChoose({ kind: "new-customer" });
     }
   };
+
+  useEffect(() => {
+    if (!enterWaiting || pending) return;
+    setEnterWaiting(false);
+    if (items[0]) onChoose(items[0]);
+    else if (nothing) onChoose({ kind: "new-customer" });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [enterWaiting, pending]);
 
   const preview = current?.kind === "customer" ? current.customer : null;
   const enterLabel = current ? ENTER_LABEL[current.kind] : nothing ? "고객 등록하기" : null;
@@ -316,7 +341,7 @@ function Finder({ manager, onChoose }: { manager: boolean; onChoose: (item: Item
           </div>
         </div>
         {preview && (
-          <aside aria-label="고른 고객" className="flex w-[240px] shrink-0 flex-col gap-1.5 self-start rounded-[12px] bg-surface2 px-4 py-3.5 text-[14px] text-ink2">
+          <aside aria-label="고른 고객" className="hidden w-[240px] shrink-0 flex-col gap-1.5 self-start min-[1000px]:flex rounded-[12px] bg-surface2 px-4 py-3.5 text-[14px] text-ink2">
             <b className="text-[16px] text-forest">{preview.name}</b>
             <span>{[preview.gender, preview.region1, preview.address].filter(Boolean).join(" · ") || "주소 없음"}</span>
             <span className="text-mut">최근 방문 {preview.lastVisit ? formatDay(preview.lastVisit) : "기록 없음"}</span>

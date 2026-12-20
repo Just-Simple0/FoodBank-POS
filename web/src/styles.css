@@ -340,6 +340,13 @@
 .finder {
   transform: translateX(-50%);
 }
+/* 본문이 아주 좁으면(옆 줄을 편 작은 창) 옆 줄 위까지 써서 화면 안에 다 들어오게. */
+@media (max-width: 720px) {
+  .finder {
+    left: 50% !important;
+    width: calc(100vw - 32px) !important;
+  }
+}
 .dialog[data-state="open"] {
   animation: dialog-in 200ms var(--ease-out-quick);
 }

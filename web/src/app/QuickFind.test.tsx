@@ -103,6 +103,39 @@ describe("전체 찾기(Ctrl+K)", () => {
     await waitFor(() => expect(link).toHaveFocus());
   });
 
+  it("검색어를 바꾼 직후에는 앞 검색어의 결과를 고르지 않는다", async () => {
+    let release: () => void = () => {};
+    const slow = new Promise<void>((r) => (release = r));
+    mockFetch({
+      "GET /api/me": () => ({ body: staff() }),
+      "GET /api/customers?q=%EB%B0%95%EA%B5%AC": () => ({ body: page([cust()]) }),
+      "GET /api/products/search?q=%EB%B0%95%EA%B5%AC": () => ({ body: { products: [] } }),
+      "GET /api/customers?q=%EA%B9%80%EB%B0%94": async () => {
+        await slow;
+        return { body: page([cust({ id: 3, name: "김바다", note: "" })]) };
+      },
+      "GET /api/products/search?q=%EA%B9%80%EB%B0%94": () => ({ body: { products: [] } }),
+      "GET /api/customers/1": () => ({ body: { customer: { ...cust(), version: "v1" } } }),
+      "GET /api/customers/3": () => ({ body: { customer: { ...cust({ id: 3, name: "김바다", note: "" }), version: "v1" } } }),
+    });
+    renderApp();
+    await screen.findByRole("navigation", { name: "메뉴" });
+    ctrlK();
+    const input = await finder();
+    await userEvent.type(input, "박구");
+    await waitFor(() => expect(options()[0]).toContain("박구름"));
+    await userEvent.clear(input);
+    await userEvent.type(input, "김바");
+    // 앞 결과는 바로 사라지고, 찾는 동안 누른 Enter는 앞 사람 창을 열지 않고 답을 기다린다.
+    expect(options().some((t) => t?.includes("박구름"))).toBe(false);
+    expect(screen.queryByRole("complementary", { name: "고른 고객" })).not.toBeInTheDocument();
+    await userEvent.keyboard("{Enter}");
+    expect(screen.queryByRole("dialog", { name: "고객 정보" })).not.toBeInTheDocument();
+    release();
+    const dialog = await screen.findByRole("dialog", { name: "고객 정보" });
+    await waitFor(() => expect(within(dialog).getByLabelText(/이름/)).toHaveValue("김바다"));
+  });
+
   it("바코드로 상품을 찾아 Enter로 상품 정보 창을 연다", async () => {
     const product = { id: 5, name: "두유 190ml", category: "음료", price: 1.5, barcode: "8801234567890" };
     mockFetch({
