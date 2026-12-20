@@ -19,7 +19,6 @@ import { toastError, toastSuccess } from "../../components/toast";
 import { cn } from "../../lib/cn";
 import { formatDateTime, formatDay, formatMonthDay, formatPhone, todayKst } from "../../lib/format";
 import { categoryViolations, formatPoints, POINT_LIMIT, violationText, type Violation } from "../../lib/points";
-import { uuid } from "../../lib/uuid";
 import { CartTable } from "./CartTable";
 import { cartCount, cartReducer, cartTotal, emptyCart, type Cart, type CartAction } from "./cart";
 import { CustomerSearch, type CustomerSearchHandle } from "./CustomerSearch";
@@ -363,7 +362,7 @@ function VisitorPanel({
 
   async function send(payload: Payload, confirm: Confirm) {
     // 같은 내용을 다시 보내면(응답을 못 받음 등) 같은 요청 번호를 써서 두 번 기록되지 않게.
-    if (!request.current || request.current.sig !== payload.sig) request.current = { id: uuid(), sig: payload.sig };
+    if (!request.current || request.current.sig !== payload.sig) request.current = { id: crypto.randomUUID(), sig: payload.sig };
     const p = await create.mutateAsync({
       requestId: request.current.id,
       customerId: visitor.customerId,
