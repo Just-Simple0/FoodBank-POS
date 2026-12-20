@@ -115,7 +115,7 @@ Scoop 설치는 더 이상 쓰지 않습니다. 새 버전은 Scoop으로 받을
 3. `pos service uninstall` — 서비스 등록을 지웁니다(데이터는 남김).
 4. `scoop uninstall -g pos`. 이 앱 때문에 깐 `postgresql`, `nodejs-lts`, `winsw`도 다른 곳에 쓰지 않으면 `scoop uninstall -g`로 지웁니다.
 5. `C:\ProgramData\FoodBankPOS` 폴더를 다른 이름으로 바꾸거나 다른 곳으로 옮깁니다(설치 파일이 새 데이터 폴더를 만들 수 있게). 백업 파일이 그 안에 있다면 먼저 꺼내 둡니다.
-6. 위 "설치 파일(.exe)로 설치"대로 새로 깝니다. `tailscale serve`를 켜 두었다면 깔기 전에 위 "serve 설정이 남아 있을 때"의 3처럼 POS가 쓰던 경로만 끕니다(443에 다른 경로가 남으면 `HTTPS_PORT`도 바꿉니다).
+6. `tailscale serve`를 켜 두었다면 깔기 전에 위 "serve 설정이 남아 있을 때"의 3처럼 POS가 쓰던 경로만 끕니다. 그다음 위 "설치 파일(.exe)로 설치"대로 새로 깝니다. `tailscale serve status`에 443을 쓰는 다른 경로가 남아 있었다면, 새 설치가 만든 `C:\ProgramData\FoodBankPOS\pos.env`에 `HTTPS_PORT=8443`을 적고 `pos service install`(방화벽 규칙을 새 포트로) → `Restart-Service FoodBankPOS`를 한 뒤, 다른 직원 기기에서 `https://<메인 PC 이름>.<tailnet 이름>.ts.net:8443/`이 열리는지 확인합니다(5에서 옮긴 예전 설정 파일에 적은 포트는 새 설치에 넘어가지 않습니다).
 7. 2에서 받은 백업을 되살리려면 아래 "백업 되살리기"를 따라 합니다(`decrypt-backup`은 2에서 적어 둔 암호를 묻습니다). Scoop 도구는 지웠으니 설치 파일이 둔 도구를 씁니다(그 절의 `$pg`).
 8. 되살린 데이터가 화면에 보이는지 확인한 뒤에 5에서 옮긴 예전 폴더를 지웁니다.
 
@@ -167,24 +167,32 @@ pos update             # 업데이트
 
 앱 화면에는 되살리기가 없습니다. 메인 PC의 관리자 권한 PowerShell에서:
 
-아래 블록은 `& {`부터 `}`까지 한 번에 붙여 넣습니다. 한 단계라도 실패하면 거기서 멈추고, DB는 그 단계 전 그대로입니다. 되살릴 백업 파일 경로만 바꾸세요.
+아래 블록은 `& {`부터 `}`까지 한 번에 붙여 넣습니다. 쓸 도구와 파일을 먼저 확인하고, 앱이 멈춘 것을 확인한 뒤에만 DB를 건드립니다. 한 단계라도 실패하면 거기서 멈추고, DB는 그 단계 전 그대로입니다. 되살릴 백업 파일 경로만 바꾸세요.
 
 ```powershell
 & {
+  $ErrorActionPreference = "Stop"   # 한 단계라도 오류가 나면 그 자리에서 멈춘다
   $pg = "C:\Program Files\FoodBankPOS\pgsql\bin"   # 설치 파일이 둔 PostgreSQL 도구(다른 폴더에 깔았다면 그 폴더\pgsql\bin)
   $backup = "E:\FoodBankPOS-backup\foodbank-pos-nightly-20261217-0200.posbak"
   $dump = "$env:USERPROFILE\Documents\foodbank-restore.dump"
+  # DB를 건드리기 전에 쓸 도구와 파일이 모두 있는지 본다(pos가 없다고 나오면 새 PowerShell 창을 관리자 권한으로 열고 다시).
+  $pos = (Get-Command pos).Source
+  foreach ($f in "$pg\psql.exe", "$pg\pg_restore.exe", $backup) { if (-not (Test-Path $f)) { throw "$f 파일이 없어요. 경로를 확인하세요. DB는 그대로예요." } }
   if (Test-Path $dump) { throw "$dump 파일이 이미 있어요. 예전에 풀어 둔 파일이니 지우거나 옮긴 뒤 다시 하세요." }
   Stop-Service FoodBankPOS        # 앱만 멈춘다(PostgreSQL은 켜 둔다)
-  pos backup                      # 지금 DB도 받아 둔다(되살리기가 틀렸을 때 돌아갈 곳)
+  (Get-Service FoodBankPOS).WaitForStatus("Stopped", "00:00:30")
+  & $pos backup                   # 지금 DB도 받아 둔다(되살리기가 틀렸을 때 돌아갈 곳)
   if ($LASTEXITCODE -ne 0) { throw "지금 DB를 백업하지 못해 멈췄어요. DB는 그대로예요." }
-  pos decrypt-backup $backup $dump
+  & $pos decrypt-backup $backup $dump
   if ($LASTEXITCODE -ne 0) { throw "백업 파일을 풀지 못해 멈췄어요. DB는 그대로예요." }
+  & "$pg\pg_restore.exe" --list $dump > $null
+  if ($LASTEXITCODE -ne 0) { throw "풀어 낸 파일을 읽을 수 없어 멈췄어요. DB는 그대로예요." }
   & "$pg\psql.exe" -v ON_ERROR_STOP=1 -h 127.0.0.1 -p 5432 -U pos -d foodbank_pos -c "DROP SCHEMA public CASCADE; CREATE SCHEMA public;"
   if ($LASTEXITCODE -ne 0) { throw "지금 DB를 비우지 못해 멈췄어요." }
   & "$pg\pg_restore.exe" --single-transaction --exit-on-error --no-owner -h 127.0.0.1 -p 5432 -U pos -d foodbank_pos $dump
   if ($LASTEXITCODE -ne 0) { throw "되살리지 못했어요. 앱은 멈춘 채로 두고 아래 안내를 보세요." }
   Start-Service FoodBankPOS
+  (Get-Service FoodBankPOS).WaitForStatus("Running", "00:00:30")
   Remove-Item $dump
   "되살렸어요."
 }
@@ -194,7 +202,8 @@ pos update             # 업데이트
 - `decrypt-backup`은 백업 암호를 묻습니다(자동 백업은 `pos setup`에서 적어 둔 암호, 앱 화면에서 내보낸 백업은 그때 정한 암호).
 - `psql`·`pg_restore`는 `pos` 계정 암호를 묻습니다. `pos.env`의 `DATABASE_URL`에 있습니다(`postgres://pos:<암호>@…`).
 - `DROP SCHEMA`는 지금 DB의 표를 모두 지웁니다. 백업보다 새 버전에서 생긴 표가 남지 않게 하려는 것입니다. 그래서 바로 앞의 `pos backup`을 꼭 하세요.
-- `pg_restore`는 하나라도 실패하면 전부 되돌립니다. 이때는 DB가 빈 상태이고, 블록이 앱을 다시 켜지 않고 `.dump`도 남겨 둡니다. 다시 하기 전에 그 `.dump`를 지우세요. 앞에서 받은 `pos backup` 파일로 같은 순서를 다시 하세요. 그래도 안 되면 앱을 켜지 말고 개발자에게 알려 주세요.
+- `pg_restore`는 하나라도 실패하면 전부 되돌립니다. 이때는 DB가 빈 상태이고, 블록은 앱을 다시 켜지 않고 `.dump`도 남겨 둡니다. 그 `.dump`를 지운 뒤 앞에서 받은 `pos backup` 파일로 같은 순서를 다시 하세요. 그래도 안 되면 앱을 켜지 말고 개발자에게 알려 주세요.
+- 되살리기는 됐는데 앱이 30초 안에 켜지지 않으면 `.dump`를 남기고 "되살렸어요"를 보이지 않습니다. 로그(`C:\ProgramData\FoodBankPOS\logs`)를 보고 개발자에게 알려 주세요.
 
 ## 지우기
 
