@@ -1,44 +1,175 @@
-@import "@fontsource-variable/suit/index.css";
+@import "./fonts/asta-sans/index.css";
 @import "tailwindcss";
 
 /*
- * 잎초록·쌀알: 회백색 바탕, 짙은 초록 강조, 노란 상태 표시.
- * 색은 여기서만 정한다. 화면에서는 bg-leaf, text-ink 같은 이름만 쓴다.
+ * 색 묶음(토큰). 4판 공통 조각(디자인 저장소 src/v4/k4.js)과 같은 이름·값이다.
+ * 화면의 모든 색은 이 이름으로만 쓴다(bg-surface, text-mut, border-line …). 색 값을 화면 코드에 바로 적지 않는다.
+ * 다크 모드는 나중 일(#42): 같은 이름에 값만 다른 묶음을 하나 더 두면 된다.
  */
+:root {
+  /* 면 */
+  --bg: #f3f6ee; /* 앱 바탕 */
+  --band: #e4eedc; /* 띠 · 머리 줄 바탕 */
+  --surface: #ffffff; /* 카드 · 판 · 표 */
+  --surface2: #f4f7f1; /* 판 안의 옅은 상자, 표 머리 */
+  --surface3: #fafbf8; /* 아주 옅은 줄 바탕 */
+  --fill: #eef3ea; /* 입력 칸 */
+  --fillh: #e6ede1; /* 입력 칸에 마우스 */
+  --chip: #ecefe8; /* 기본 꼬리표 · 조각 */
+  --btn: #ecedea; /* 보조 단추 */
+  --btnh: #e2e4df; /* 보조 단추에 마우스 */
+  --btnp: #d7dad3; /* 보조 단추 누름 */
+  --off: #f5f6f4; /* 못 누르는 단추, 표 줄에 마우스 */
+  /* 선 */
+  --line: #dce3d5; /* 테두리 · 나눔 줄 */
+  --line2: #edf1e9; /* 옅은 나눔 줄 */
+  --line3: #c9d3c2; /* 진한 테두리 · 키 모양 */
+  /* 글자 */
+  --ink: #1b1f1a; /* 본문 */
+  --ink2: #30362e; /* 본문 중 조금 옅게 */
+  --mut: #5f625c; /* 설명 · 머리글 */
+  --mut2: #8c9188; /* 덜 중요한 숫자 · 날짜 */
+  --ph: #686d64; /* 칸 안 자리표시 */
+  --under: #7a8673; /* 칸 밑줄 */
+  --dis: #a2a69e; /* 못 누르는 글자 */
+  --dis2: #c3c9be; /* 고를 수 없는 날짜 */
+  --on: #ffffff; /* 진한 바탕 위 글자 */
+  --on-soft: rgba(255, 255, 255, 0.74); /* 진한 바탕 위 옅은 글자 */
+  --on-line: rgba(255, 255, 255, 0.4); /* 진한 바탕 위 키 테두리 */
+  /* 브랜드 */
+  --forest: #163d20; /* 주 단추 · 옆 줄 · 제목 */
+  --forest2: #21512c; /* 옆 줄 고른 메뉴 */
+  --forest3: #0f2e17; /* 주 단추에 마우스 */
+  --forest4: #0a2311; /* 주 단추 누름 */
+  --pine: #237a33; /* 초점 · 선택 · 켜짐 */
+  --leaf: #40ad49; /* 지금 메뉴 표시, 진한 바탕 위 초점 */
+  --mint: #e7f4e5; /* 고른 줄 · 좋은 상태 */
+  --mint2: #eef7e6; /* 바꿀 값 · 승인 상자 */
+  --sprout: #eef5c7; /* 기간 칠하기 · 고른 줄 */
+  --logo-line: #9db394; /* 빈 상태 로고 선 */
+  /* 상태 */
+  --carrot: #f7941c; /* 처리할 일 수 · 주의 */
+  --carrotbg: #ffebd3; /* 주의 꼬리표 바탕 */
+  --carrotink: #8a4a00; /* 주의 꼬리표 글자 */
+  --yolk: #ffdd00; /* 노란 강조 */
+  --warnbg: #fff3b0; /* 경고 띠 바탕 */
+  --warnbg2: #fff8db; /* 옅은 경고 · 대기 */
+  --warn: #6b5300; /* 경고 글자 */
+  --warn2: #4a3a00; /* 경고 진한 글자 */
+  --red: #b33a12; /* 오류 · 지우기 */
+  --red2: #8a3b24; /* 오류 설명 글자 */
+  --redbg: #fde6dc; /* 오류 바탕 */
+  --redbg2: #fdf1ee; /* 옅은 오류 바탕 */
+  --redh: #f9d3c3; /* 지우기 단추에 마우스 */
+  --redline: #f3b9a3; /* 오류 테두리 */
+  --info: #2b59c3; /* 설계서 번호 표시 */
+  /* 분류(창구 점수 상자·분류 꼬리표). 화면은 창구·상품 탭 PR에서 쓴다. */
+  --cat-grain: #ffdd00;
+  --cat-drink: #40ad49;
+  --cat-can: #f7941c;
+  --cat-noodle: #9bc53d;
+  --cat-fresh: #2e8a3c;
+  --cat-daily: #f6ab00;
+  --cat-none: #c9d2c2;
+  --print-ink: #111111; /* 바코드 인쇄 미리보기 막대(종이라 다크 모드에서도 그대로) */
+  /* 그림자 */
+  --shadow: rgba(20, 40, 20, 0.06); /* 카드 */
+  --shadow2: rgba(20, 40, 20, 0.12); /* 떠 있는 조각 */
+  --shadow3: rgba(10, 30, 14, 0.14); /* 화면 틀 · 펼친 목록 */
+  --shadow4: rgba(10, 30, 14, 0.24); /* 가운데 창 · 알림 */
+  --scrim: rgba(22, 61, 32, 0.32); /* 창 뒤 가림막 */
+  --glow: rgba(64, 173, 73, 0.22); /* 초점 번짐 */
+  /*
+   * 4판 묶음에 없는 앱 쪽 이름. 기록 탭의 늘고 줄어듦(예전 앱처럼 늘면 빨강, 줄면 파랑, 글자로도 '증가·감소').
+   * 기록 탭 PR에서 다시 본다.
+   */
+  --rise: var(--red);
+  --fall: #1d4e89;
+}
+
 @theme {
-  --font-sans: "SUIT Variable", "Malgun Gothic", "Apple SD Gothic Neo", system-ui, sans-serif;
+  /* 기본 색 이름(red-500 같은)은 지우고 위의 토큰만 쓴다. */
+  --color-*: initial;
+  --font-sans: "Asta Sans Variable", "Malgun Gothic", "Apple SD Gothic Neo", system-ui, sans-serif;
 
-  --color-rice: #f4f6f1; /* 바탕 */
-  --color-paper: #ffffff; /* 표·카드 면 */
-  --color-husk: #e9ede6; /* 머리줄, 눌린 면 */
-  --color-line: #d9dfd5; /* 선 */
-  --color-track: #c9d2c3; /* 점수 막대의 빈 칸 */
-  --color-ink: #1b231e; /* 본문 */
-  --color-ink-soft: #4f5b53; /* 보조 글 */
-  --color-ink-faint: #6b766e; /* 흐린 글(4.5:1 이상) */
+  /* 둥글기(4판): 키 6 · 꼬리표 7 · 작은 단추 9 · 단추·칸 11 · 안내 12 · 알림 13 · 큰 단추 14 · 판·표 16 · 창 18 */
+  --radius-key: 6px;
+  --radius-tag: 7px;
+  --radius-ctl-sm: 9px;
+  --radius-ctl: 11px;
+  --radius-note: 12px;
+  --radius-toast: 13px;
+  --radius-ctl-lg: 14px;
+  --radius-panel: 16px;
+  --radius-dialog: 18px;
 
-  --color-leaf: #1e6a44; /* 강조 */
-  --color-leaf-strong: #154f32; /* 강조 눌림 */
-  --color-leaf-soft: #e1eee5; /* 강조 옅은 면 */
+  /* 그림자: 판은 아주 옅게, 떠 있는 것만 진하게. */
+  --shadow-card: 0 1px 2px var(--shadow);
+  --shadow-float: 0 14px 34px var(--shadow3), 0 0 0 1px var(--line);
+  --shadow-toast: 0 12px 32px var(--shadow4);
+  --shadow-dialog: 0 24px 60px var(--shadow4);
 
-  --color-forest: #163d29; /* 왼쪽 메뉴 바탕 */
-  --color-forest-ink: #e8efe9; /* 왼쪽 메뉴 글 */
-
-  --color-grain: #fbf0c4; /* 노란 상태 표시 면 */
-  --color-grain-ink: #6a5210; /* 노란 상태 표시 글 */
-
-  --color-danger: #a8321f;
-  --color-danger-strong: #86271a;
-  --color-danger-soft: #f8e5e0;
-
-  /* 통계의 늘고 줄어듦(예전 앱처럼 늘면 빨강, 줄면 파랑). 글자로도 '증가·감소'를 함께 쓴다. */
-  --color-rise: #b0321f;
-  --color-fall: #1d4e89;
-
-  --radius-ctl: 6px;
-  --radius-panel: 10px;
+  /* 간격은 Tailwind 기본(4px 단위, p-3.5 = 14px처럼 반 칸까지)으로 4판 값(4·6·8·10·12·14·16·18·20·22·24)을 그대로 쓴다. */
 
   --ease-out-quick: cubic-bezier(0.23, 1, 0.32, 1);
+}
+
+@theme inline {
+  --color-bg: var(--bg);
+  --color-band: var(--band);
+  --color-surface: var(--surface);
+  --color-surface2: var(--surface2);
+  --color-surface3: var(--surface3);
+  --color-fill: var(--fill);
+  --color-fillh: var(--fillh);
+  --color-chip: var(--chip);
+  --color-btn: var(--btn);
+  --color-btnh: var(--btnh);
+  --color-btnp: var(--btnp);
+  --color-off: var(--off);
+  --color-line: var(--line);
+  --color-line2: var(--line2);
+  --color-line3: var(--line3);
+  --color-ink: var(--ink);
+  --color-ink2: var(--ink2);
+  --color-mut: var(--mut);
+  --color-mut2: var(--mut2);
+  --color-ph: var(--ph);
+  --color-under: var(--under);
+  --color-dis: var(--dis);
+  --color-dis2: var(--dis2);
+  --color-on: var(--on);
+  --color-on-soft: var(--on-soft);
+  --color-on-line: var(--on-line);
+  --color-forest: var(--forest);
+  --color-forest2: var(--forest2);
+  --color-forest3: var(--forest3);
+  --color-forest4: var(--forest4);
+  --color-pine: var(--pine);
+  --color-leaf: var(--leaf);
+  --color-mint: var(--mint);
+  --color-mint2: var(--mint2);
+  --color-sprout: var(--sprout);
+  --color-logo-line: var(--logo-line);
+  --color-carrot: var(--carrot);
+  --color-carrotbg: var(--carrotbg);
+  --color-carrotink: var(--carrotink);
+  --color-yolk: var(--yolk);
+  --color-warnbg: var(--warnbg);
+  --color-warnbg2: var(--warnbg2);
+  --color-warn: var(--warn);
+  --color-warn2: var(--warn2);
+  --color-red: var(--red);
+  --color-red2: var(--red2);
+  --color-redbg: var(--redbg);
+  --color-redbg2: var(--redbg2);
+  --color-redh: var(--redh);
+  --color-redline: var(--redline);
+  --color-info: var(--info);
+  --color-scrim: var(--scrim);
+  --color-glow: var(--glow);
+  --color-rise: var(--rise);
+  --color-fall: var(--fall);
 }
 
 @layer base {
@@ -46,16 +177,30 @@
     -webkit-text-size-adjust: 100%;
   }
   body {
-    @apply bg-rice text-ink font-sans antialiased;
+    @apply bg-bg text-ink font-sans antialiased;
     font-size: 15px;
-    line-height: 1.55;
+    line-height: 1.5;
+    /* 숫자는 모두 자리를 맞춘다(표·점수가 흔들리지 않게). */
+    font-feature-settings: "tnum";
     /* 한국어는 단어 단위로 줄을 바꾼다. */
     word-break: keep-all;
     overflow-wrap: anywhere;
   }
+  /*
+   * 키보드 초점은 어디서나 이 한 가지이고, 한 번에 하나만 보인다.
+   * 입력 칸은 이 테두리 대신 칸 둘레 솔색 띠(field 클래스)로 보여 주고, 진한 옆 줄 위에서는 잎색으로 바꿔 잘 보이게 한다(on-dark).
+   */
   :focus-visible {
-    outline: 2px solid var(--color-leaf);
+    outline: 2.5px solid var(--pine);
     outline-offset: 2px;
+  }
+  input[type="checkbox"],
+  input[type="radio"] {
+    accent-color: var(--pine);
+  }
+  ::placeholder {
+    color: var(--ph);
+    opacity: 1;
   }
   button {
     cursor: pointer;
@@ -68,14 +213,63 @@
   button:disabled {
     cursor: not-allowed;
   }
+  kbd {
+    font-family: inherit;
+  }
 }
 
-/* 숫자는 자릿수를 맞춘다(표, 개수, 날짜). */
+/* 숫자는 자릿수를 맞춘다(표, 개수, 날짜). body에도 켜 두었지만, 글꼴 설정을 덮는 곳에서 다시 켠다. */
 @utility num {
   font-variant-numeric: tabular-nums;
 }
 
-/* 카드 전체를 누를 수 있게: 제목의 링크·버튼이 가장 가까운 relative 상자(카드)를 덮는다. 초점 표시도 카드 둘레에. */
+/*
+ * 시안의 <br> 줄바꿈을 그대로: 문자열 안의 \n에서 줄을 바꾸고, 낱말은 가운데서 끊지 않는다.
+ * 문구는 "첫 줄\n둘째 줄"처럼 쓰고 이 클래스를 붙인다.
+ */
+@utility keep-lines {
+  white-space: pre-line;
+  word-break: keep-all;
+}
+
+/* 입력 칸(4판): 옅은 초록 채움, 선 없음. 커서가 들어가면 흰 바탕에 솔색 띠. 초점 표시는 이 띠 하나뿐. */
+@utility field {
+  min-width: 0;
+  border-radius: var(--radius-ctl);
+  background-color: var(--fillh);
+  color: var(--ink);
+  transition:
+    background-color 150ms var(--ease-out-quick),
+    box-shadow 150ms var(--ease-out-quick);
+  &:focus,
+  &:focus-visible {
+    outline: none;
+    background-color: var(--surface);
+    box-shadow:
+      0 0 0 2px var(--pine),
+      0 0 0 5px var(--glow);
+  }
+  &[aria-invalid="true"],
+  &.is-invalid {
+    background-color: var(--redbg2);
+    box-shadow: inset 0 0 0 1.5px var(--red);
+  }
+  &[aria-invalid="true"]:focus,
+  &.is-invalid:focus {
+    background-color: var(--surface);
+    box-shadow:
+      0 0 0 2px var(--red),
+      0 0 0 5px var(--redbg);
+  }
+  &:disabled {
+    background-color: var(--bg);
+    color: var(--mut2);
+    box-shadow: none;
+    cursor: not-allowed;
+  }
+}
+
+/* 카드 전체를 누를 수 있게: 제목의 링크·버튼이 가장 가까운 relative 상자(카드)를 덮는다. 초점 표시도 카드 둘레에(같은 모양). */
 @utility stretch {
   &::after {
     content: "";
@@ -87,8 +281,15 @@
     outline: none;
   }
   &:focus-visible::after {
-    outline: 2px solid var(--color-leaf);
+    outline: 2.5px solid var(--pine);
     outline-offset: 2px;
+  }
+}
+
+/* 진한 옆 줄 위에서는 초점 색만 잎색으로(솔색은 숲색 바탕에서 잘 안 보인다). 모양은 같다. */
+@utility on-dark {
+  & :focus-visible {
+    outline-color: var(--leaf);
   }
 }
 
@@ -105,7 +306,7 @@
   }
 }
 
-/* 모달: 아래에서 살짝 올라오며 나타난다. 닫힐 때는 더 빠르게. */
+/* 모달: 살짝 떠오르며 나타난다. 닫힐 때는 더 빠르게. 움직임 줄이기면 서서히 나타나기만. */
 @keyframes overlay-in {
   from {
     opacity: 0;

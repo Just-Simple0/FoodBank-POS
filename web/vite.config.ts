@@ -17,6 +17,8 @@ export default defineConfig({
     outDir: "dist",
     // 화면 코드 안에 원본 위치를 넣지 않는다.
     sourcemap: false,
+    // 글꼴은 작은 조각도 파일로 둔다. CSP가 font-src 'self'라 data: 주소로 넣은 글꼴은 막힌다.
+    assetsInlineLimit: (file) => (file.endsWith(".woff2") ? false : undefined),
   },
   test: {
     environment: "jsdom",
