@@ -138,7 +138,7 @@ describe("loadConfig", () => {
     assert.throws(() => loadConfig({ ...base, IDENTITY_MODE: "serve" }), (e: unknown) => {
       assert.ok(e instanceof ConfigError);
       assert.match(e.message, /IDENTITY_MODE 줄을 지우고/);
-      assert.match(e.message, /tailscale serve --https=443 off/);
+      assert.match(e.message, /tailscale serve --https=443 --set-path=\/ off/);
       assert.match(e.message, /pos service install/);
       assert.match(e.message, /예전 설정에서 옮기기/);
       return true;
