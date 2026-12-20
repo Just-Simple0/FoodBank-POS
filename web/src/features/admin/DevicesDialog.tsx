@@ -9,12 +9,13 @@ import { Modal } from "../../components/Modal";
 import { Tag } from "../../components/Tag";
 import { toastError, toastSuccess } from "../../components/toast";
 import { formatDateTime } from "../../lib/format";
+import { josa } from "../../lib/josa";
 
 function DeviceStatus({ d }: { d: Device }) {
-  if (d.current) return <Tag tone="leaf">지금 쓰는 기기</Tag>;
+  if (d.current) return <Tag tone="green">지금 쓰는 기기</Tag>;
   if (d.status === "active") return <Tag>등록됨</Tag>;
-  if (d.status === "pending") return <Tag tone="grain">등록 대기</Tag>;
-  if (d.blocked) return <Tag tone="danger">막아 둠</Tag>;
+  if (d.status === "pending") return <Tag tone="yellow">등록 대기</Tag>;
+  if (d.blocked) return <Tag tone="red">막아 둠</Tag>;
   return <Tag>해제됨</Tag>;
 }
 
@@ -38,7 +39,7 @@ export function DevicesDialog({ user: picked, open, onOpenChange }: { user: Admi
     setBusy(d.id);
     try {
       await unblockDevice(d.id);
-      toastSuccess(`${d.name}을(를) 다시 허용했어요. 다음에 접속할 때 자리가 있으면 등록돼요.`);
+      toastSuccess(`${josa(d.name, "을/를")} 다시 허용했어요. 다음에 접속할 때 자리가 있으면 등록돼요.`);
     } catch (err) {
       toastError(err);
     } finally {
@@ -56,7 +57,7 @@ export function DevicesDialog({ user: picked, open, onOpenChange }: { user: Admi
         {user.id !== me.user.id && user.status === "active" && (
           <section aria-label="공용 계정" className="mb-4 rounded-panel border border-line px-4 py-3">
             <div className="flex flex-wrap items-center gap-3">
-              <p className="min-w-0 flex-1 text-[14px] text-ink-soft">
+              <p className="min-w-0 flex-1 text-[14px] text-mut">
                 {user.sharedAccount
                   ? "공용 계정이에요. 이 계정으로 들어온 기기에서는 직원을 고르고 PIN을 넣어야 쓸 수 있어요."
                   : "메인 PC에 로그인한 사무실 계정이면 공용 계정으로 정하세요. 그 뒤로 이 계정의 기기에서는 직원을 고르고 PIN을 넣어야 써요."}
@@ -67,26 +68,26 @@ export function DevicesDialog({ user: picked, open, onOpenChange }: { user: Admi
                 </Button>
               )}
             </div>
-            {!user.sharedAccount && user.role !== "staff" && <p className="mt-1 text-[13px] text-ink-faint">관리직 계정은 공용 계정이 될 수 없어요. 먼저 사무직으로 바꾸세요.</p>}
+            {!user.sharedAccount && user.role !== "staff" && <p className="mt-1 text-[13px] text-mut">책임자 계정은 공용 계정이 될 수 없어요. 먼저 담당자로 바꾸세요.</p>}
           </section>
         )}
         {devices.isPending ? (
-          <p className="text-ink-soft">불러오는 중…</p>
+          <p className="text-mut">불러오는 중…</p>
         ) : devices.isError ? (
-          <p role="alert" className="text-danger">
+          <p role="alert" className="text-red">
             기기 목록을 불러오지 못했어요. 잠시 뒤 다시 열어 보세요.
           </p>
         ) : devices.data.length === 0 ? (
-          <p className="text-ink-soft">아직 접속한 기기가 없어요.</p>
+          <p className="text-mut">아직 접속한 기기가 없어요.</p>
         ) : (
           <ul className="divide-y divide-line rounded-panel border border-line">
             {devices.data.map((d) => (
-              <li key={d.id} id={`device-${d.id}`} tabIndex={-1} className="outline-none focus-visible:ring-2 focus-visible:ring-leaf flex flex-wrap items-center gap-x-3 gap-y-1 px-4 py-3">
+              <li key={d.id} id={`device-${d.id}`} tabIndex={-1} className="flex flex-wrap items-center gap-x-3 gap-y-1 px-4 py-3">
                 <div className="min-w-0 flex-1">
                   <p translate="no" className="font-semibold break-all">
                     {d.name}
                   </p>
-                  <p className="num text-[13px] text-ink-soft">
+                  <p className="num text-[13px] text-mut">
                     {d.os || "-"} · 마지막 접속 {formatDateTime(d.lastSeen)}
                   </p>
                 </div>
@@ -94,7 +95,7 @@ export function DevicesDialog({ user: picked, open, onOpenChange }: { user: Admi
                 {!d.current && d.status !== "revoked" && (
                   <Button
                     size="sm"
-                    variant="ghost"
+                    variant="quiet"
                     aria-label={`${d.name} 해제`}
                     onClick={() => {
                       setTarget(d);
@@ -107,7 +108,7 @@ export function DevicesDialog({ user: picked, open, onOpenChange }: { user: Admi
                 {d.blocked && (
                   <Button
                     size="sm"
-                    variant="ghost"
+                    variant="quiet"
                     aria-label={`${d.name} 다시 허용`}
                     pending={busy === d.id}
                     disabled={busy !== null && busy !== d.id}
@@ -124,18 +125,18 @@ export function DevicesDialog({ user: picked, open, onOpenChange }: { user: Admi
       <ConfirmDialog
         open={shareOpen}
         onOpenChange={setShareOpen}
-        title={user.sharedAccount ? `${name}의 공용 계정을 해제할까요?` : `${name}을(를) 공용 계정으로 정할까요?`}
+        title={user.sharedAccount ? `${name}의 공용 계정을 해제할까요?` : `${josa(name, "을/를")} 공용 계정으로 정할까요?`}
         description={
           user.sharedAccount
-            ? `이 계정의 기기에서 직원이 고른 화면은 모두 잠기고, 다시 ${name}(으)로 들어가요.`
-            : `여러 직원이 함께 쓰는 메인 PC의 계정에 써요. 이 계정으로 들어온 기기는 모두 ${name}(으)로 쓰이지 않고, 직원을 고르고 PIN을 넣어야 해요. 기록은 고른 직원으로 남아요.`
+            ? `이 계정의 기기에서 직원이 고른 화면은 모두 잠기고, 다시 ${josa(name, "(으)로")} 들어가요.`
+            : `여러 직원이 함께 쓰는 메인 PC의 계정에 써요. 이 계정으로 들어온 기기는 모두 ${josa(name, "(으)로")} 쓰이지 않고, 직원을 고르고 PIN을 넣어야 해요. 기록은 고른 직원으로 남아요.`
         }
         confirmLabel={user.sharedAccount ? "공용 계정 해제" : "공용 계정으로 정하기"}
         onConfirm={async () => {
           const next = !user.sharedAccount;
           try {
             await setSharedAccount(user.id, next);
-            toastSuccess(next ? `${name}을(를) 공용 계정으로 정했어요.` : `${name}의 공용 계정을 해제했어요.`);
+            toastSuccess(next ? `${josa(name, "을/를")} 공용 계정으로 정했어요.` : `${name}의 공용 계정을 해제했어요.`);
           } finally {
             await refresh();
           }
@@ -152,7 +153,7 @@ export function DevicesDialog({ user: picked, open, onOpenChange }: { user: Admi
           onConfirm={async () => {
             try {
               await revokeDevice(target.id);
-              toastSuccess(`${target.name}을(를) 해제했어요.`);
+              toastSuccess(`${josa(target.name, "을/를")} 해제했어요.`);
             } finally {
               await refresh();
             }

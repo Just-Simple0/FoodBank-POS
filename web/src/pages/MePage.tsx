@@ -16,10 +16,10 @@ import { formatDateTime } from "../lib/format";
 const col = createColumnHelper<Device>();
 
 function DeviceStatus({ d }: { d: Device }) {
-  if (d.current) return <Tag tone="leaf">지금 쓰는 기기</Tag>;
+  if (d.current) return <Tag tone="green">지금 쓰는 기기</Tag>;
   if (d.status === "active") return <Tag>등록됨</Tag>;
-  if (d.status === "pending") return <Tag tone="grain">등록 대기</Tag>;
-  if (d.blocked) return <Tag tone="danger">관리직이 해제</Tag>;
+  if (d.status === "pending") return <Tag tone="yellow">등록 대기</Tag>;
+  if (d.blocked) return <Tag tone="red">책임자가 해제</Tag>;
   return <Tag>해제됨</Tag>;
 }
 
@@ -61,7 +61,7 @@ export function MePage() {
           return (
             <Button
               size="sm"
-              variant="ghost"
+              variant="quiet"
               onClick={() => {
                 setTarget(d);
                 setConfirmOpen(true);
@@ -84,20 +84,20 @@ export function MePage() {
       <PageHeader title="내 정보" />
 
       <Section title="계정">
-        <dl className="grid max-w-xl grid-cols-[7rem_1fr] gap-x-4 gap-y-2.5 rounded-panel border border-line bg-paper px-5 py-4">
-          <dt className="text-ink-soft">이름</dt>
+        <dl className="grid max-w-xl grid-cols-[7rem_1fr] gap-x-4 gap-y-2.5 rounded-panel border border-line bg-surface px-5 py-4">
+          <dt className="text-mut">이름</dt>
           <dd className="font-semibold">{displayNameOf(me)}</dd>
-          <dt className="text-ink-soft">Tailscale 계정</dt>
+          <dt className="text-mut">Tailscale 계정</dt>
           {me.user.mainPcOnly ? (
-            <dd className="text-ink-soft">없음 · 메인 PC에서만 쓰는 계정</dd>
+            <dd className="text-mut">없음 · 메인 PC에서만 쓰는 계정</dd>
           ) : (
             <dd translate="no" className="break-all">
               {me.user.login}
             </dd>
           )}
-          <dt className="text-ink-soft">역할</dt>
+          <dt className="text-mut">역할</dt>
           <dd>{ROLE_LABEL[me.user.role]}</dd>
-          <dt className="text-ink-soft">지금 기기</dt>
+          <dt className="text-mut">지금 기기</dt>
           <dd translate="no" className="break-all">
             {me.device.name}
           </dd>
@@ -106,7 +106,7 @@ export function MePage() {
 
       {me.user.pinSet && (
         <Section title="PIN" description="메인 PC에서 나를 고른 뒤 넣는 숫자 6자리예요. 다른 사람이 알게 됐으면 바꾸세요.">
-          <div className="rounded-panel border border-line bg-paper px-5 py-4">
+          <div className="rounded-panel border border-line bg-surface px-5 py-4">
             <PinChangeForm />
           </div>
         </Section>
@@ -118,12 +118,12 @@ export function MePage() {
         description={
           activeCount === undefined
             ? `기기는 ${me.maxDevices}대까지 등록돼요.`
-            : `기기는 ${me.maxDevices}대까지 등록돼요. 지금 ${activeCount}대가 등록돼 있어요. 쓰지 않는 기기를 해제하면 관리직에게 알림이 가요.`
+            : `기기는 ${me.maxDevices}대까지 등록돼요. 지금 ${activeCount}대가 등록돼 있어요. 쓰지 않는 기기를 해제하면 책임자에게 알림이 가요.`
         }
       >
         {devices.isError ? (
-          <div className="rounded-panel border border-line bg-paper px-5 py-8 text-center">
-            <p className="text-ink-soft">{devices.error instanceof ApiError ? devices.error.message : "기기 목록을 불러오지 못했어요."}</p>
+          <div className="rounded-panel border border-line bg-surface px-5 py-8 text-center">
+            <p className="text-mut">{devices.error instanceof ApiError ? devices.error.message : "기기 목록을 불러오지 못했어요."}</p>
             <Button className="mt-3" size="sm" onClick={() => void devices.refetch()} pending={devices.isFetching}>
               다시 불러오기
             </Button>
@@ -144,7 +144,7 @@ export function MePage() {
 
       <Section
         title="내가 보낸 승인 요청"
-        description="최근 100건까지 보여요. 관리직이 승인하거나 거부하면 결과가 여기에 나와요. 아직 처리되지 않은 요청은 취소할 수 있어요."
+        description="최근 100건까지 보여요. 책임자가 승인하거나 거부하면 결과가 여기에 나와요. 아직 처리되지 않은 요청은 취소할 수 있어요."
       >
         <MyApprovals />
       </Section>
@@ -153,7 +153,7 @@ export function MePage() {
         open={confirmOpen}
         onOpenChange={setConfirmOpen}
         title={target ? `${target.name} 기기를 해제할까요?` : ""}
-        description="해제한 기기로는 이 앱에 들어올 수 없어요. 그 기기로 다시 접속하면 자리가 있을 때 다시 등록돼요. 관리직에게 알림이 가요."
+        description="해제한 기기로는 이 앱에 들어올 수 없어요. 그 기기로 다시 접속하면 자리가 있을 때 다시 등록돼요. 책임자에게 알림이 가요."
         confirmLabel="기기 해제"
         destructive
         onConfirm={async () => {

@@ -50,7 +50,7 @@ function routes(extra: Parameters<typeof mockFetch>[0] = {}, who = me()) {
 }
 
 describe("고객 목록", () => {
-  it("관리직은 상태·이용자구분까지 보고, 상태로 거르면 주소와 요청이 바뀐다", async () => {
+  it("책임자는 상태·이용자구분까지 보고, 상태로 거르면 주소와 요청이 바뀐다", async () => {
     const user = userEvent.setup();
     const { calls } = routes({
       "GET /api/customers?status=%EC%A4%91%EB%8B%A8": () => ({ body: page([cust({ id: 8, name: "이바다", status: "중단" })]) }),
@@ -68,7 +68,7 @@ describe("고객 목록", () => {
     expect(calls.some((c) => c.url === "/api/customers?status=%EC%A4%91%EB%8B%A8")).toBe(true);
   });
 
-  it("사무직은 상태 거르기와 숨기는 칸이 없다", async () => {
+  it("담당자는 상태 거르기와 숨기는 칸이 없다", async () => {
     routes({ "GET /api/customers": () => ({ body: page([cust({ status: undefined, userType: undefined, category: undefined })]) }) }, staffMe());
     renderApp("/customers");
     const table = await screen.findByRole("table", { name: "고객 목록" });
@@ -88,7 +88,8 @@ describe("고객 목록", () => {
     });
     const { router } = renderApp("/customers");
     await screen.findByText("가0");
-    expect(screen.getByText(/1 \/ 3쪽/)).toBeInTheDocument();
+    expect(screen.getByRole("navigation", { name: "쪽 이동" })).toHaveTextContent("모두 120명 중 1–50");
+    expect(screen.getByRole("button", { name: "1쪽" })).toHaveAttribute("aria-current", "page");
 
     await user.click(screen.getByRole("button", { name: "2쪽" }));
     expect(await screen.findByText("둘째쪽")).toBeInTheDocument();
@@ -127,7 +128,7 @@ describe("내보내기", () => {
 });
 
 describe("고객 추가·고치기", () => {
-  it("생년월일을 확인하고, 관리직은 바로 추가한다", async () => {
+  it("생년월일을 확인하고, 책임자는 바로 추가한다", async () => {
     const user = userEvent.setup();
     const { calls } = routes({ "POST /api/customers": () => ({ status: 201, body: { customer: { id: 9 } } }) });
     renderApp("/customers");
@@ -247,7 +248,7 @@ describe("고객 추가·고치기", () => {
     expect(posts.map((p) => p.customer.phonePrimary)).toEqual([null, null]);
   });
 
-  it("사무직의 고치기는 승인 요청이 되고, 그사이 바뀌었으면 새로 불러오게 한다", async () => {
+  it("담당자의 고치기는 승인 요청이 되고, 그사이 바뀌었으면 새로 불러오게 한다", async () => {
     const user = userEvent.setup();
     let version = "v1";
     let n = 0;
@@ -282,7 +283,7 @@ describe("고객 추가·고치기", () => {
     await user.clear(within(dialog).getByLabelText("행정구역"));
     await user.type(within(dialog).getByLabelText("행정구역"), "새동");
     await user.click(within(dialog).getByRole("button", { name: "승인 요청" }));
-    await toastShown("승인 요청을 보냈어요. 관리직이 승인하면 반영돼요.");
+    await toastShown("승인 요청을 보냈어요. 책임자가 승인하면 반영돼요.");
     const patches = calls.filter((c) => c.init?.method === "PATCH").map((c) => JSON.parse(String(c.init!.body)));
     expect(patches.map((p) => [p.version, p.customer.region1])).toEqual([
       ["v1", "새동"],
@@ -404,7 +405,7 @@ describe("고객 추가·고치기", () => {
     expect(screen.getByRole("dialog", { name: "고객 정보" })).toBeInTheDocument();
   });
 
-  it("관리직은 확인 뒤 지운다", async () => {
+  it("책임자는 확인 뒤 지운다", async () => {
     const user = userEvent.setup();
     const { calls } = routes({
       "GET /api/customers/7": () => ({ body: { customer: detail() } }),

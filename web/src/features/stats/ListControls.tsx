@@ -2,7 +2,7 @@ import type { SortingState } from "@tanstack/react-table";
 import { useEffect, useId, useRef, useState, type ReactNode, type Ref } from "react";
 import { PAGE_SIZES, type SearchParams } from "../../api/stats";
 import { cn } from "../../lib/cn";
-import { inputClass } from "../provision/Field";
+import { inputClass } from "../../components/Field";
 
 const EMPTY_SEARCH: SearchParams = { q: "", field: "", fq: "", exact: false };
 
@@ -121,17 +121,17 @@ export function SearchBar({
           }}
           className={cn(
             "h-10 rounded-ctl border px-3 text-[15px] font-semibold transition-[background-color,color,border-color] duration-150 ease-out",
-            detail ? "border-leaf bg-leaf-soft text-leaf-strong" : "border-line bg-paper text-ink-soft hover:bg-husk hover:text-ink",
+            detail ? "border-pine bg-mint text-forest" : "border-line bg-surface text-mut hover:bg-chip hover:text-ink",
           )}
         >
           상세 검색
         </button>
-        <label className="flex items-center gap-2 text-sm text-ink-soft">
+        <label className="flex items-center gap-2 text-sm text-mut">
           <span className="sr-only">한 쪽에 보일 줄 수</span>
           <select
             value={state.pageSize}
             onChange={(e) => state.setPageSize(Number(e.target.value))}
-            className="h-10 rounded-ctl border border-line bg-paper px-2 text-[15px] text-ink hover:border-ink-faint"
+            className="h-10 rounded-ctl border border-line bg-surface px-2 text-[15px] text-ink hover:border-mut"
           >
             {PAGE_SIZES.map((n) => (
               <option key={n} value={n}>
@@ -143,7 +143,7 @@ export function SearchBar({
         {trailing}
       </div>
       {detail && (
-        <div id={`${id}-detail`} className="flex flex-wrap items-center gap-3 rounded-panel border border-line bg-paper p-3">
+        <div id={`${id}-detail`} className="flex flex-wrap items-center gap-3 rounded-panel border border-line bg-surface p-3">
           <label htmlFor={`${id}-field`} className="text-sm font-semibold">
             찾을 칸
           </label>
@@ -152,7 +152,7 @@ export function SearchBar({
             id={`${id}-field`}
             value={draft.field}
             onChange={(e) => setDraft({ field: e.target.value })}
-            className="h-10 rounded-ctl border border-line bg-paper px-2 text-[15px] text-ink hover:border-ink-faint"
+            className="h-10 rounded-ctl border border-line bg-surface px-2 text-[15px] text-ink hover:border-mut"
           >
             <option value="">목록 선택</option>
             {fields.map((f) => (
@@ -174,11 +174,11 @@ export function SearchBar({
               placeholder={draft.field ? "찾을 말…" : "먼저 칸을 고르세요"}
               value={draft.fq}
               onChange={(e) => setDraft({ fq: e.target.value })}
-              className={inputClass(false, "disabled:bg-husk disabled:text-ink-faint")}
+              className={inputClass(false, "disabled:bg-chip disabled:text-mut")}
             />
           </div>
           <label className="flex min-h-10 cursor-pointer items-center gap-2 text-[15px]">
-            <input type="checkbox" checked={draft.exact} onChange={(e) => setDraft({ exact: e.target.checked })} className="size-4 accent-leaf" />
+            <input type="checkbox" checked={draft.exact} onChange={(e) => setDraft({ exact: e.target.checked })} className="size-4 accent-pine" />
             정확히 일치
           </label>
         </div>
@@ -197,7 +197,6 @@ export function FilterRow({ children, actions }: { children: ReactNode; actions?
   );
 }
 
-export const selectClass = "h-10 rounded-ctl border border-line bg-paper px-2 text-[15px] text-ink hover:border-ink-faint";
 
 /** 보던 쪽이 없어지면(지운 뒤 등) 마지막 쪽으로. */
 export function useClampPage(data: { total: number; pageSize: number } | undefined, page: number, setPage: (n: number) => void) {

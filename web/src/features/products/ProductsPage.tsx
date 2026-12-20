@@ -1,16 +1,10 @@
 import { Tabs } from "radix-ui";
 import { PageHeader } from "../../components/PageHeader";
+import { PageTab, PageTabList } from "../../components/PageTabs";
 import { useActiveMe } from "../../app/Gate";
-import { cn } from "../../lib/cn";
 import { useSearchParams } from "react-router";
 import { PoliciesTab } from "./PoliciesTab";
 import { ProductListTab } from "./ProductListTab";
-
-const tabClass = cn(
-  "relative h-10 px-1 text-[15px] font-semibold text-ink-soft transition-colors duration-150 ease-out hover:text-ink",
-  "data-[state=active]:text-ink data-[state=active]:after:absolute data-[state=active]:after:inset-x-0 data-[state=active]:after:-bottom-px",
-  "data-[state=active]:after:h-[3px] data-[state=active]:after:rounded-full data-[state=active]:after:bg-leaf",
-);
 
 /** 상품 / 분류 정책. 탭은 주소(?tab=policies)에 남는다. */
 export function ProductsPage() {
@@ -29,15 +23,11 @@ export function ProductsPage() {
       }} activationMode="manual">
       <PageHeader
         title={tab === "policies" ? "분류 정책" : "상품"}
-        actions={
-          <Tabs.List aria-label="상품 또는 분류 정책" className="flex gap-6">
-            <Tabs.Trigger value="list" className={tabClass}>
-              상품
-            </Tabs.Trigger>
-            <Tabs.Trigger value="policies" className={tabClass}>
-              분류 정책
-            </Tabs.Trigger>
-          </Tabs.List>
+        tabs={
+          <PageTabList aria-label="상품 또는 분류 정책">
+            <PageTab value="list">상품</PageTab>
+            <PageTab value="policies">분류 정책</PageTab>
+          </PageTabList>
         }
       />
       <Tabs.Content value="list" tabIndex={-1} className="outline-none">

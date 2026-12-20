@@ -38,7 +38,7 @@ describe("엑셀 내보내기", () => {
     expect(visitSheet([{ key: "l1", customerId: null, name: null, birth: null, dates: ["2026-12-01", "2026-11-03"] }]).rows).toEqual([["-", "", "2026.12.01, 2026.11.03"]]);
   });
 
-  it("생명사랑은 사무직에게 이용자구분·분류 칸이 없다", () => {
+  it("생명사랑은 담당자에게 이용자구분·분류 칸이 없다", () => {
     const row: LifeRow = { id: 1, customerId: 3, name: "김하늘", birth: "1950-01-02", gender: "여", providedAt: prov.providedAt, version: 1, userType: "독거노인", category: "기초수급" };
     expect(lifeSheet([row], false).header).toEqual(["성명", "생년월일", "성별"]);
     expect(lifeSheet([row], false).rows[0]).toEqual(["김하늘", "1950.01.02", "여"]);

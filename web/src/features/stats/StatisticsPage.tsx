@@ -2,17 +2,11 @@ import { Tabs } from "radix-ui";
 import { useSearchParams } from "react-router";
 import { useActiveMe } from "../../app/Gate";
 import { PageHeader } from "../../components/PageHeader";
-import { cn } from "../../lib/cn";
+import { PageTab, PageTabList } from "../../components/PageTabs";
 import { LifeloveTab } from "./LifeloveTab";
 import { ProvisionsTab } from "./ProvisionsTab";
 import { StatCards } from "./StatCards";
 import { VisitsTab } from "./VisitsTab";
-
-const tabClass = cn(
-  "relative h-11 px-1 text-[15px] font-semibold text-ink-soft transition-colors duration-150 ease-out hover:text-ink",
-  "data-[state=active]:text-ink data-[state=active]:after:absolute data-[state=active]:after:inset-x-0 data-[state=active]:after:-bottom-px",
-  "data-[state=active]:after:h-[3px] data-[state=active]:after:rounded-full data-[state=active]:after:bg-leaf",
-);
 
 const TABS = [
   { id: "provisions", label: "물품 제공 내역" },
@@ -35,9 +29,9 @@ export function StatisticsPage() {
   return (
     <>
       <PageHeader
-        title="통계 및 제공 이력"
+        title="기록"
         description={
-          manager ? "일별·월별 현황을 보고 내역을 엑셀로 내려받아요." : "일별·월별 현황을 보고 내역을 엑셀로 내려받아요. 지원 중인 고객의 내역만 보이고, 고치기·지우기는 관리직 승인 뒤 반영돼요."
+          manager ? "일별·월별 현황을 보고 내역을 엑셀로 내려받아요." : "일별·월별 현황을 보고 내역을 엑셀로 내려받아요. 지원 중인 고객의 내역만 보이고, 고치기·지우기는 책임자 승인 뒤 반영돼요."
         }
       />
       <StatCards />
@@ -51,13 +45,14 @@ export function StatisticsPage() {
         }}
         activationMode="manual"
       >
-        <Tabs.List aria-label="통계 표 고르기" className="mb-5 flex gap-6 border-b border-line">
+        {/* 위의 숫자 카드 아래에 표를 고르는 탭. 기록 탭 PR에서 제목 줄로 옮긴다. */}
+        <PageTabList aria-label="통계 표 고르기" className="mb-5 border-b border-line">
           {TABS.map((t) => (
-            <Tabs.Trigger key={t.id} value={t.id} className={tabClass}>
+            <PageTab key={t.id} value={t.id}>
               {t.label}
-            </Tabs.Trigger>
+            </PageTab>
           ))}
-        </Tabs.List>
+        </PageTabList>
         <Tabs.Content value="provisions" tabIndex={-1} className="outline-none">
           <ProvisionsTab manager={manager} />
         </Tabs.Content>

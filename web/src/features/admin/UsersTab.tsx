@@ -10,27 +10,28 @@ import { DataTable } from "../../components/DataTable";
 import { Tag } from "../../components/Tag";
 import { toastError, toastInfo, toastSuccess } from "../../components/toast";
 import { formatCount, formatDateTime } from "../../lib/format";
-import { inputClass } from "../provision/Field";
+import { inputClass, selectClass, smallSelectClass } from "../../components/Field";
 import { AuditLogSection } from "./AuditLogSection";
 import { DevicesDialog } from "./DevicesDialog";
 import { AddMainPcUserDialog, TempPinDialog } from "./PinDialogs";
 import { USER_STATUS_LABEL } from "./labels";
-import { LoadError, runEach, selectClass, smallSelectClass, type Ask } from "./ui";
+import { LoadError, runEach, type Ask } from "./ui";
+import { josa } from "../../lib/josa";
 
 const nameOf = (u: AdminUser) => u.displayName?.trim() || u.login || "이름 없음";
 
 /** 메인 PC에서 고를 때 쓰는 PIN의 상태. */
 function PinTag({ u }: { u: AdminUser }) {
-  if (u.pin.locked) return <Tag tone="danger">잠김</Tag>;
-  if (u.pin.mustChange) return <Tag tone="grain">임시 PIN</Tag>;
+  if (u.pin.locked) return <Tag tone="red">잠김</Tag>;
+  if (u.pin.mustChange) return <Tag tone="yellow">임시 PIN</Tag>;
   if (u.pin.set) return <Tag>있음</Tag>;
-  return <span className="text-ink-faint">없음</span>;
+  return <span className="text-mut">없음</span>;
 }
 
 function StatusTag({ u }: { u: AdminUser }) {
-  if (u.status === "pending") return <Tag tone="grain">{USER_STATUS_LABEL.pending}</Tag>;
-  if (u.status === "disabled") return <Tag tone="danger">{USER_STATUS_LABEL.disabled}</Tag>;
-  return <Tag tone="leaf">{USER_STATUS_LABEL.active}</Tag>;
+  if (u.status === "pending") return <Tag tone="yellow">{USER_STATUS_LABEL.pending}</Tag>;
+  if (u.status === "disabled") return <Tag tone="red">{USER_STATUS_LABEL.disabled}</Tag>;
+  return <Tag tone="green">{USER_STATUS_LABEL.active}</Tag>;
 }
 
 type RoleFilter = "" | Role;
@@ -104,7 +105,7 @@ export function UsersTab() {
       act(`${u.id}:role`, [u], async () => {
         await updateUser(u.id, { role: next });
         setRoleDraft(({ [u.id]: _, ...rest }) => rest);
-        toastSuccess(`${nameOf(u)}의 역할을 ${ROLE_LABEL[next]}으로 바꿨어요.`);
+        toastSuccess(`${nameOf(u)}의 역할을 ${josa(ROLE_LABEL[next], "(으)로")} 바꿨어요.`);
       });
     if (u.id === me.user.id && next !== "manager") {
       confirm({ title: "본인 역할 바꾸기", description: selfWarning, confirmLabel: "본인 역할 바꾸기", destructive: true, run });
@@ -116,7 +117,7 @@ export function UsersTab() {
     act(`${u.id}:approve`, [u], async () => {
       await approveUser(u.id, r);
       setRoleDraft(({ [u.id]: _, ...rest }) => rest);
-      toastSuccess(`${nameOf(u)}을(를) ${ROLE_LABEL[r]}으로 승인했어요.`);
+      toastSuccess(`${josa(nameOf(u), "을/를")} ${josa(ROLE_LABEL[r], "(으)로")} 승인했어요.`);
     }).catch((err) => toastError(err));
   }
 
@@ -145,30 +146,30 @@ export function UsersTab() {
       run: () =>
         act(bulk ? "bulk:status" : `${one!.id}:status`, targets, async () => {
           const n = await runEach(targets, (u) => updateUser(u.id, { status: next }), nameOf, "명", done);
-          toastSuccess(one ? `${nameOf(one)}을(를) ${verb}했어요.` : `${formatCount(n)}명을 ${verb}했어요.`);
+          toastSuccess(one ? `${josa(nameOf(one), "을/를")} ${verb}했어요.` : `${formatCount(n)}명을 ${verb}했어요.`);
           if (bulk) setSelected(new Set());
         }),
     });
   }
 
   function bulkRoleApply() {
-    // 공용 계정은 사무직으로만 둔다(서버도 막음). 관리직으로 바꿀 때는 빼고, 뺀 것을 알린다.
+    // 공용 계정은 담당자로만 둔다(서버도 막음). 책임자로 바꿀 때는 빼고, 뺀 것을 알린다.
     const changing = picked.filter((u) => u.role !== bulkRole);
     const skipped = bulkRole === "manager" ? changing.filter((u) => u.sharedAccount).length : 0;
     const targets = selfLast(changing.filter((u) => !(bulkRole === "manager" && u.sharedAccount)));
-    if (skipped > 0) toastInfo(`공용 계정 ${formatCount(skipped)}개는 사무직으로만 둘 수 있어 뺐어요.`);
+    if (skipped > 0) toastInfo(`공용 계정 ${formatCount(skipped)}개는 담당자로만 둘 수 있어 뺐어요.`);
     if (targets.length === 0) {
-      if (skipped === 0) toastInfo(`고른 계정은 모두 이미 ${ROLE_LABEL[bulkRole]}이에요.`);
+      if (skipped === 0) toastInfo(`고른 계정은 모두 이미 ${josa(ROLE_LABEL[bulkRole], "이에요/예요")}.`);
       return;
     }
     const done = new Set<AdminUser>();
     const run = () =>
       act("bulk:role", targets, async () => {
         const n = await runEach(targets, (u) => updateUser(u.id, { role: bulkRole }), nameOf, "명", done);
-        toastSuccess(`${formatCount(n)}명의 역할을 ${ROLE_LABEL[bulkRole]}으로 바꿨어요.`);
+        toastSuccess(`${formatCount(n)}명의 역할을 ${josa(ROLE_LABEL[bulkRole], "(으)로")} 바꿨어요.`);
         setSelected(new Set());
       });
-    // 예전 앱처럼 역할 일괄 변경은 바로 한다. 본인이 관리직에서 내려가는 경우만 묻는다.
+    // 예전 앱처럼 역할 일괄 변경은 바로 한다. 본인이 책임자에서 내려가는 경우만 묻는다.
     if (bulkRole === "staff" && targets.some((u) => u.id === me.user.id)) {
       confirm({
         title: `${formatCount(targets.length)}명 역할 변경 (본인 포함)`,
@@ -209,7 +210,7 @@ export function UsersTab() {
         <input
           type="checkbox"
           aria-label="보이는 계정 모두 고르기"
-          className="size-4 accent-leaf"
+          className="size-4 accent-pine"
           checked={allPicked}
           disabled={selectable.length === 0}
           onChange={(e) => setSelected(e.target.checked ? new Set([...selected, ...selectable.map((u) => u.id)]) : new Set())}
@@ -220,7 +221,7 @@ export function UsersTab() {
           <input
             type="checkbox"
             aria-label={`${nameOf(row.original)} 고르기`}
-            className="size-4 accent-leaf"
+            className="size-4 accent-pine"
             checked={selected.has(row.original.id)}
             onChange={(e) => toggle(row.original.id, e.target.checked)}
           />
@@ -234,18 +235,18 @@ export function UsersTab() {
         <div className="min-w-0">
           <p className="truncate font-semibold">
             {nameOf(row.original)}
-            {row.original.id === me.user.id && <span className="ml-1.5 text-[13px] font-medium text-ink-soft">(나)</span>}
+            {row.original.id === me.user.id && <span className="ml-1.5 text-[13px] font-medium text-mut">(나)</span>}
             {row.original.sharedAccount && (
               <span className="ml-1.5 align-middle">
-                <Tag tone="grain">공용 계정</Tag>
+                <Tag tone="yellow">공용 계정</Tag>
               </span>
             )}
           </p>
           {row.original.mainPcOnly ? (
-            <p className="truncate text-[13px] text-ink-soft">메인 PC 전용</p>
+            <p className="truncate text-[13px] text-mut">메인 PC 전용</p>
           ) : (
             row.original.displayName && (
-              <p translate="no" className="truncate text-[13px] text-ink-soft">
+              <p translate="no" className="truncate text-[13px] text-mut">
                 {row.original.login}
               </p>
             )
@@ -266,7 +267,7 @@ export function UsersTab() {
               aria-label={`${nameOf(u)} 역할`}
               className={smallSelectClass}
               value={draft}
-              // 공용 계정은 사무직으로만 둔다(관리 기능은 메인 PC에서 고른 관리직에게 열림).
+              // 공용 계정은 담당자로만 둔다(관리 기능은 메인 PC에서 고른 책임자에게 열림).
               disabled={busy !== null || u.sharedAccount}
               onChange={(e) => setRoleDraft((d) => ({ ...d, [u.id]: e.target.value as Role }))}
             >
@@ -296,11 +297,11 @@ export function UsersTab() {
       meta: { align: "right" },
       cell: ({ row }) =>
         row.original.mainPcOnly ? (
-          <span className="text-ink-faint">-</span>
+          <span className="text-mut">-</span>
         ) : (
         <Button
           size="sm"
-          variant="ghost"
+          variant="quiet"
           aria-label={`${nameOf(row.original)} 기기 보기 (등록 ${row.original.activeDevices}대)`}
           onClick={() => {
             setDevicesOf(row.original);
@@ -318,14 +319,14 @@ export function UsersTab() {
       cell: ({ row }) => {
         const u = row.original;
         // 공용 계정은 직원으로 고르지 않으므로 PIN이 없다.
-        if (u.sharedAccount) return <span className="text-ink-faint">-</span>;
+        if (u.sharedAccount) return <span className="text-mut">-</span>;
         return (
           <div className="flex items-center gap-1.5">
             <PinTag u={u} />
             {u.status === "active" && (
               <Button
                 size="sm"
-                variant="ghost"
+                variant="quiet"
                 disabled={busy !== null}
                 aria-label={`${nameOf(u)}에게 임시 PIN 주기`}
                 onClick={() => {
@@ -337,7 +338,7 @@ export function UsersTab() {
               </Button>
             )}
             {u.pin.locked && (
-              <Button size="sm" variant="ghost" pending={busy === `${u.id}:unlock`} disabled={busy !== null && busy !== `${u.id}:unlock`} onClick={() => unlock(u)}>
+              <Button size="sm" variant="quiet" pending={busy === `${u.id}:unlock`} disabled={busy !== null && busy !== `${u.id}:unlock`} onClick={() => unlock(u)}>
                 잠금 풀기
               </Button>
             )}
@@ -361,7 +362,7 @@ export function UsersTab() {
         if (u.status === "pending") return null;
         const next = u.status === "active" ? "disabled" : "active";
         return (
-          <Button size="sm" variant="ghost" disabled={busy !== null} onClick={() => changeStatus([u], next, false)}>
+          <Button size="sm" variant="quiet" disabled={busy !== null} onClick={() => changeStatus([u], next, false)}>
             {next === "disabled" ? "사용 중지" : "사용 재개"}
           </Button>
         );
@@ -408,7 +409,7 @@ export function UsersTab() {
       </div>
 
       {picked.length > 0 && (
-        <div role="region" aria-label="고른 계정 한꺼번에 바꾸기" className="mb-3 flex flex-wrap items-center gap-2 rounded-panel border border-leaf/40 bg-leaf-soft/50 px-4 py-2.5">
+        <div role="region" aria-label="고른 계정 한꺼번에 바꾸기" className="mb-3 flex flex-wrap items-center gap-2 rounded-panel border border-pine/40 bg-mint/50 px-4 py-2.5">
           <p className="mr-auto font-semibold">
             <span className="num">{formatCount(picked.length)}</span>명 고름
           </p>
@@ -430,7 +431,7 @@ export function UsersTab() {
           </Button>
           <Button
             size="sm"
-            variant="ghost"
+            variant="quiet"
             onClick={() => {
               setSelected(new Set());
               focusSearch();

@@ -1,4 +1,4 @@
-import { render, screen, within } from "@testing-library/react";
+import { render, screen, waitFor, within } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
 import { ConfirmDialog } from "./ConfirmDialog";
 
@@ -17,5 +17,23 @@ describe("ConfirmDialog", () => {
     // 확인·취소 버튼은 스크롤 영역 밖에 있다
     expect(scroller!.contains(within(dialog).getByRole("button", { name: "거부" }))).toBe(false);
     expect(scroller!.contains(within(dialog).getByRole("button", { name: "취소" }))).toBe(false);
+  });
+
+  it("처음 초점은 취소(Esc 꼬리표). 되돌릴 수 있는 일만 실행 단추에 두고 Enter 꼬리표를 붙인다", async () => {
+    const { rerender } = render(
+      <ConfirmDialog open onOpenChange={() => undefined} title="지울까요?" description="되돌릴 수 없어요." confirmLabel="지우기" destructive onConfirm={() => undefined} />,
+    );
+    const cancel = screen.getByRole("button", { name: "취소" });
+    await waitFor(() => expect(cancel).toHaveFocus());
+    expect(cancel).toHaveAttribute("aria-keyshortcuts", "Escape");
+    expect(screen.getByRole("button", { name: "지우기" })).not.toHaveAttribute("aria-keyshortcuts");
+
+    rerender(<ConfirmDialog open={false} onOpenChange={() => undefined} title="지울까요?" description="" confirmLabel="지우기" onConfirm={() => undefined} />);
+    rerender(
+      <ConfirmDialog open onOpenChange={() => undefined} title="대기에서 뺄까요?" description="다시 넣으면 처음부터 담아요." confirmLabel="대기에서 빼기" initialFocus="confirm" onConfirm={() => undefined} />,
+    );
+    const confirm = await screen.findByRole("button", { name: "대기에서 빼기" });
+    await waitFor(() => expect(confirm).toHaveFocus());
+    expect(confirm).toHaveAttribute("aria-keyshortcuts", "Enter");
   });
 });

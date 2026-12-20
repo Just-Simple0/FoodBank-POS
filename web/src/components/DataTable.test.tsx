@@ -1,5 +1,5 @@
 import { createColumnHelper } from "@tanstack/react-table";
-import { render, screen, within } from "@testing-library/react";
+import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it } from "vitest";
 import { DataTable, pageWindow } from "./DataTable";
@@ -14,17 +14,29 @@ function bodyRows() {
   return within(tbody!).getAllByRole("row");
 }
 
+const current = () => screen.getByRole("navigation", { name: "쪽 이동" }).querySelector('[aria-current="page"]');
+
 describe("DataTable", () => {
-  it("50행씩 보여 주고 전체 건수와 쪽 수를 표시한다", async () => {
+  it("50행씩 보여 주고 전체 건수와 지금 보이는 범위, 쪽 수를 표시한다", async () => {
     render(<DataTable label="표" columns={columns} data={rows} />);
     expect(bodyRows()).toHaveLength(50);
-    expect(screen.getByText(/1 \/ 3쪽/)).toBeInTheDocument();
+    const nav = screen.getByRole("navigation", { name: "쪽 이동" });
+    expect(nav).toHaveTextContent("모두 120건 중 1–50 · 한 쪽에 50건");
+    expect(nav).toHaveTextContent("3쪽");
     expect(screen.getByText("120")).toBeInTheDocument();
+    expect(current()).toHaveAccessibleName("1쪽");
+    expect(screen.getByRole("button", { name: "맨 처음" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "이전 쪽" })).toBeDisabled();
 
     await userEvent.click(screen.getByRole("button", { name: "3쪽" }));
     expect(bodyRows()).toHaveLength(20);
     expect(screen.getByRole("button", { name: "3쪽" })).toHaveAttribute("aria-current", "page");
-    expect(screen.getByRole("button", { name: "다음" })).toBeDisabled();
+    expect(nav).toHaveTextContent("101–120");
+    expect(screen.getByRole("button", { name: "다음 쪽" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "맨 끝" })).toBeDisabled();
+
+    await userEvent.click(screen.getByRole("button", { name: "맨 처음" }));
+    expect(current()).toHaveAccessibleName("1쪽");
   });
 
   it("머리를 누르면 ▲ 오름차순, 다시 누르면 ▼ 내림차순이고 첫 쪽으로 돌아간다", async () => {
@@ -35,7 +47,7 @@ describe("DataTable", () => {
     await userEvent.click(within(header).getByRole("button"));
     expect(header).toHaveAttribute("aria-sort", "ascending");
     expect(within(header).getByText("▲")).toBeInTheDocument();
-    expect(screen.getByText(/1 \/ 3쪽/)).toBeInTheDocument();
+    expect(current()).toHaveAccessibleName("1쪽");
 
     await userEvent.click(within(header).getByRole("button"));
     expect(header).toHaveAttribute("aria-sort", "descending");
@@ -46,30 +58,38 @@ describe("DataTable", () => {
     const { rerender } = render(<DataTable label="표" columns={columns} data={rows} pageResetKey="a" />);
     await userEvent.click(screen.getByRole("button", { name: "3쪽" }));
     rerender(<DataTable label="표" columns={columns} data={[...rows]} pageResetKey="a" />);
-    expect(screen.getByText(/3 \/ 3쪽/)).toBeInTheDocument();
+    expect(current()).toHaveAccessibleName("3쪽");
 
     rerender(<DataTable label="표" columns={columns} data={rows.slice(0, 60)} pageResetKey="a" />);
-    expect(await screen.findByText(/2 \/ 2쪽/)).toBeInTheDocument();
+    await waitFor(() => expect(current()).toHaveAccessibleName("2쪽"));
     expect(bodyRows()).toHaveLength(10);
 
     rerender(<DataTable label="표" columns={columns} data={rows.slice(0, 60)} pageResetKey="b" />);
-    expect(screen.getByText(/1 \/ 2쪽/)).toBeInTheDocument();
+    expect(current()).toHaveAccessibleName("1쪽");
   });
 
-  it("빈 표와 불러오는 중", () => {
+  it("빈 표는 빈 상태 조각을, 불러오는 중에는 빈 줄 자리를 보여 준다", () => {
     const { rerender } = render(<DataTable label="표" columns={columns} data={[]} empty="고객이 없어요." />);
     expect(screen.getByText("고객이 없어요.")).toBeInTheDocument();
-    expect(screen.getByText(/1 \/ 1쪽/)).toBeInTheDocument();
+    expect(screen.getByRole("navigation", { name: "쪽 이동" })).toHaveTextContent("모두 0건");
+    expect(screen.queryByRole("button", { name: "1쪽" })).not.toBeInTheDocument();
     rerender(<DataTable label="표" columns={columns} data={undefined} loading />);
     expect(screen.getByRole("table")).toHaveAttribute("aria-busy", "true");
     expect(screen.queryByRole("navigation", { name: "쪽 이동" })).not.toBeInTheDocument();
   });
 
-  it("쪽 번호는 처음·끝과 지금 쪽 앞뒤를 보여 준다", () => {
+  it("쪽 번호는 지금 쪽을 가운데 둔 다섯 개까지", () => {
     expect(pageWindow(0, 3)).toEqual([0, 1, 2]);
-    expect(pageWindow(0, 20)).toEqual([0, 1, 2, null, 19]);
-    expect(pageWindow(10, 20)).toEqual([0, null, 8, 9, 10, 11, 12, null, 19]);
-    expect(pageWindow(3, 20)).toEqual([0, 1, 2, 3, 4, 5, null, 19]);
-    expect(pageWindow(19, 20)).toEqual([0, null, 17, 18, 19]);
+    expect(pageWindow(0, 20)).toEqual([0, 1, 2, 3, 4]);
+    expect(pageWindow(10, 20)).toEqual([8, 9, 10, 11, 12]);
+    expect(pageWindow(1, 20)).toEqual([0, 1, 2, 3, 4]);
+    expect(pageWindow(19, 20)).toEqual([15, 16, 17, 18, 19]);
+  });
+
+  it("고른 줄은 aria-selected로 알린다", () => {
+    render(<DataTable label="표" columns={columns} data={rows.slice(0, 3)} isSelected={(r) => r.id === 2} />);
+    const [first, second] = bodyRows();
+    expect(first).toHaveAttribute("aria-selected", "false");
+    expect(second).toHaveAttribute("aria-selected", "true");
   });
 });

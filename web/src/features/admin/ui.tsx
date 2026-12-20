@@ -1,20 +1,17 @@
 import type { ReactNode } from "react";
 import { ApiError } from "../../api/client";
-import { Button } from "../../components/Button";
+import { ErrorBox } from "../../components/ErrorBox";
 import { cn } from "../../lib/cn";
+import { josa } from "../../lib/josa";
 
 /** 관리 화면에서 같이 쓰는 작은 조각. */
 
-export const selectClass = (extra?: string) =>
-  cn("h-10 rounded-ctl border border-line bg-paper px-2 text-[15px] text-ink hover:border-ink-faint", extra);
-
-export const smallSelectClass = "h-8 rounded-ctl border border-line bg-paper px-1.5 text-sm text-ink hover:border-ink-faint";
 
 export function Panel({ title, description, children, tone }: { title: string; description?: ReactNode; children: ReactNode; tone?: "danger" }) {
   return (
-    <section className={cn("rounded-panel border bg-paper p-5", tone === "danger" ? "border-danger/40" : "border-line")}>
-      <h2 className="text-[17px] font-bold">{title}</h2>
-      {description && <p className="mt-1 text-sm text-ink-soft">{description}</p>}
+    <section className={cn("rounded-panel bg-surface px-[22px] py-5 shadow-card", tone === "danger" && "shadow-[inset_0_0_0_1.5px_var(--redline)]")}>
+      <h2 className={cn("text-[17px] font-extrabold", tone === "danger" ? "text-red" : "text-forest")}>{title}</h2>
+      {description && <p className="keep-lines mt-1 text-[13.5px] text-mut">{description}</p>}
       <div className="mt-4">{children}</div>
     </section>
   );
@@ -46,16 +43,9 @@ export async function runEach<T>(
   return done.size;
 }
 
-/** 목록을 처음부터 못 불러왔을 때. 빈 목록처럼 보이지 않게 따로 알린다. */
+/** 목록을 처음부터 못 불러왔을 때. 빈 목록처럼 보이지 않게 빨간 상자로 따로 알린다(4판 공통 조각). */
 export function LoadError({ what, onRetry, retrying }: { what: string; onRetry: () => void; retrying: boolean }) {
-  return (
-    <div role="alert" className="rounded-panel border border-danger/40 bg-paper px-5 py-8 text-center">
-      <p className="font-medium text-danger">{what}을(를) 불러오지 못했어요.</p>
-      <Button size="sm" className="mt-3" pending={retrying} onClick={onRetry}>
-        다시 불러오기
-      </Button>
-    </div>
-  );
+  return <ErrorBox title={`${josa(what, "을/를")} 불러오지 못했어요`} onRetry={onRetry} retrying={retrying} />;
 }
 
 /** 확인 창 하나로 여러 일을 묻기 위한 상태. */

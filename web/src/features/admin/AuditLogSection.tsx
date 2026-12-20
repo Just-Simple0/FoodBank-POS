@@ -2,9 +2,8 @@ import { useState, type FormEvent } from "react";
 import { AUDIT_GROUPS, useAuditLogs, type AuditGroup, type AuditLog, type AuditQuery, type AuditWho } from "../../api/admin";
 import { Button } from "../../components/Button";
 import { formatDateTime } from "../../lib/format";
-import { inputClass } from "../provision/Field";
+import { inputClass, selectClass } from "../../components/Field";
 import { AUDIT_GROUP_LABEL, auditDetail, auditTypeLabel } from "./labels";
-import { selectClass } from "./ui";
 
 const person = (login: string | null, name: string | null) => (name ?? login ?? "메인 PC");
 /** 풍선 도움말에 보일 로그인. 메인 PC 전용 직원의 안쪽 이름(main-pc:번호)은 보이지 않는다. */
@@ -14,7 +13,7 @@ function Row({ l }: { l: AuditLog }) {
   // 메인 PC(공용 계정의 기기)에서 고른 직원으로 한 일이면 그렇다고 덧붙인다.
   const detail = [auditDetail(l), l.data?.shared_device_id !== undefined && l.type !== "pin_login" ? "메인 PC에서" : ""].filter(Boolean).join(" · ");
   return (
-    <tr className="border-b border-line last:border-0 hover:bg-rice">
+    <tr className="border-b border-line last:border-0 hover:bg-bg">
       <td className="num h-11 px-4 py-1.5 whitespace-nowrap">{formatDateTime(l.at)}</td>
       <td className="px-4 py-1.5">
         <span className="block max-w-48 truncate" title={loginTitle(l.actor)}>
@@ -27,7 +26,7 @@ function Row({ l }: { l: AuditLog }) {
           {l.target ? person(l.target.login, l.target.name) : "-"}
         </span>
       </td>
-      <td className="px-4 py-1.5 text-ink-soft">
+      <td className="px-4 py-1.5 text-mut">
         <span className="line-clamp-2 break-words">{detail || "-"}</span>
       </td>
     </tr>
@@ -49,7 +48,7 @@ export function AuditLogSection() {
   return (
     <section className="mt-10">
       <h2 className="text-[17px] font-bold">감사 로그</h2>
-      <p className="mt-1 text-sm text-ink-soft">누가 언제 무엇을 했는지 남겨 둔 기록이에요. 3년이 지나면 데이터 관리에서 정리할 수 있어요.</p>
+      <p className="mt-1 text-sm text-mut">누가 언제 무엇을 했는지 남겨 둔 기록이에요. 3년이 지나면 데이터 관리에서 정리할 수 있어요.</p>
       <form onSubmit={submit} className="mt-3 mb-3 flex flex-wrap items-center gap-3" role="search" aria-label="감사 로그 찾기">
         <label htmlFor="audit-group" className="sr-only">
           종류
@@ -87,11 +86,11 @@ export function AuditLogSection() {
         <Button type="submit">조회</Button>
       </form>
 
-      <div className="overflow-hidden rounded-panel border border-line bg-paper">
+      <div className="overflow-hidden rounded-panel border border-line bg-surface">
         <div className="overflow-x-auto">
           <table className="w-full border-collapse text-[15px]" aria-label="감사 로그" aria-busy={logs.isFetching || undefined}>
             <thead>
-              <tr className="border-b border-line bg-husk/60 text-left text-ink-soft">
+              <tr className="border-b border-line bg-chip/60 text-left text-mut">
                 {["시각", "행위자", "종류", "대상", "내용"].map((h) => (
                   <th key={h} scope="col" className="h-11 px-4 font-semibold whitespace-nowrap">
                     {h}
@@ -102,19 +101,19 @@ export function AuditLogSection() {
             <tbody>
               {logs.isPending ? (
                 <tr>
-                  <td colSpan={5} className="px-4 py-12 text-center text-ink-soft">
+                  <td colSpan={5} className="px-4 py-12 text-center text-mut">
                     불러오는 중…
                   </td>
                 </tr>
               ) : logs.isError && rows.length === 0 ? (
                 <tr>
-                  <td colSpan={5} className="px-4 py-12 text-center text-danger">
+                  <td colSpan={5} className="px-4 py-12 text-center text-red">
                     감사 로그를 불러오지 못했어요. 잠시 뒤 다시 조회하세요.
                   </td>
                 </tr>
               ) : rows.length === 0 ? (
                 <tr>
-                  <td colSpan={5} className="px-4 py-12 text-center text-ink-soft">
+                  <td colSpan={5} className="px-4 py-12 text-center text-mut">
                     조건에 맞는 기록이 없어요.
                   </td>
                 </tr>
@@ -125,7 +124,7 @@ export function AuditLogSection() {
           </table>
         </div>
         {logs.isFetchNextPageError && (
-          <p role="alert" className="border-t border-line px-4 py-2.5 text-center text-sm font-medium text-danger">
+          <p role="alert" className="border-t border-line px-4 py-2.5 text-center text-sm font-medium text-red">
             더 불러오지 못했어요. 잠시 뒤 다시 눌러 보세요.
           </p>
         )}
@@ -134,7 +133,7 @@ export function AuditLogSection() {
             {/* 조건을 바꿔 새 목록을 받는 동안에는 예전 목록 뒤를 이어 받지 않는다. */}
             <Button
               size="sm"
-              variant="ghost"
+              variant="quiet"
               pending={logs.isFetchingNextPage}
               disabled={logs.isPlaceholderData}
               onClick={() => void logs.fetchNextPage()}

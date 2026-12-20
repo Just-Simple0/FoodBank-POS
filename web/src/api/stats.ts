@@ -54,7 +54,7 @@ export interface ProvisionRow {
 export interface VisitRow {
   key: string;
   customerId: number | null;
-  /** 지워진 고객이면 null(관리직만 본다). */
+  /** 지워진 고객이면 null(책임자만 본다). */
   name: string | null;
   birth: string | null;
   dates: string[];
@@ -68,7 +68,7 @@ export interface LifeRow {
   birth: string | null;
   gender: string | null;
   version: number;
-  /** 관리직에게만 온다. */
+  /** 책임자에게만 온다. */
   userType?: string;
   category?: string;
 }
@@ -179,7 +179,7 @@ export function useLifeList(p: LifeQuery & PageParams) {
 export const exportLife = (p: LifeQuery & { dir: "asc" | "desc" }) =>
   api.get<{ lifelove: LifeRow[] }>(`/api/stats/lifelove/export${lifeQs(p)}`).then((r) => r.lifelove);
 
-// ── 고치기·지우기(사무직은 승인 요청, 202) ──
+// ── 고치기·지우기(담당자는 승인 요청, 202) ──
 
 type Maybe202<T> = T | { approval: { id: number } };
 function applied<T extends object>(r: Maybe202<T>): Applied<T> {

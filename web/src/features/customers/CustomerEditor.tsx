@@ -15,22 +15,23 @@ import {
 import { Button } from "../../components/Button";
 import { ConfirmDialog } from "../../components/ConfirmDialog";
 import { Modal } from "../../components/Modal";
+import { Note } from "../../components/Note";
 import { toastSuccess } from "../../components/toast";
 import { formatDay, todayKst } from "../../lib/format";
-import { Field, inputClass } from "../provision/Field";
+import { Field, inputClass } from "../../components/Field";
 import { Choice } from "./Choice";
 import { emptyForm, formOf, validate, type CustomerForm, type FormErrors } from "./form";
 
 export type EditorTarget = { kind: "new" } | { kind: "edit"; id: number };
 
-const REQUESTED = "승인 요청을 보냈어요. 관리직이 승인하면 반영돼요.";
+const REQUESTED = "승인 요청을 보냈어요. 책임자가 승인하면 반영돼요.";
 
 type Problem =
   | { kind: "duplicate"; ids: number[]; fields: CustomerFields }
   | { kind: "stale" }
   | { kind: "error"; message: string };
 
-/** 고객 추가·고치기 창. 사무직이 저장하면 승인 요청이 된다. */
+/** 고객 추가·고치기 창. 담당자가 저장하면 승인 요청이 된다. */
 export function CustomerEditor({
   target,
   manager,
@@ -186,7 +187,7 @@ export function CustomerEditor({
         open={open}
         onOpenChange={(o) => !o && requestClose()}
         title={title}
-        description={manager ? undefined : "저장하면 관리직에게 승인 요청이 가요."}
+        description={manager ? undefined : "저장하면 책임자에게 승인 요청이 가요."}
         className="w-[min(94vw,42rem)]"
         initialFocus={() => nameRef.current}
         footer={
@@ -195,7 +196,7 @@ export function CustomerEditor({
             <div className="flex w-full flex-wrap items-center justify-between gap-2">
               <div>
                 {!isNew && (
-                  <Button variant="ghost" className="text-danger hover:bg-danger-soft hover:text-danger-strong" disabled={reloadPending} onClick={() => setConfirmDelete(true)}>
+                  <Button variant="quiet" className="text-red hover:bg-redbg hover:text-red2" disabled={reloadPending} onClick={() => setConfirmDelete(true)}>
                     {manager ? "고객 지우기" : "삭제 요청"}
                   </Button>
                 )}
@@ -211,13 +212,13 @@ export function CustomerEditor({
         }
       >
         {loading ? (
-          <p role="status" className="py-10 text-center text-ink-soft">
+          <p role="status" className="py-10 text-center text-mut">
             불러오는 중…
           </p>
         ) : loadFailed ? (
-          <p role="alert" className="rounded-ctl bg-danger-soft px-3 py-2 font-medium text-danger-strong">
+          <Note tone="red" role="alert">
             {detail.error instanceof ApiError ? detail.error.message : "고객 정보를 불러오지 못했어요."}
-          </p>
+          </Note>
         ) : (
           <form
             noValidate
@@ -317,7 +318,7 @@ export function CustomerEditor({
               </Field>
             </div>
             {!isNew && detail.data && (
-              <p className="text-sm text-ink-soft sm:col-span-2">최근 방문: {detail.data.lastVisit ? formatDay(detail.data.lastVisit) : "기록 없음"}</p>
+              <p className="text-sm text-mut sm:col-span-2">최근 방문: {detail.data.lastVisit ? formatDay(detail.data.lastVisit) : "기록 없음"}</p>
             )}
             </fieldset>
             {/* Enter로 저장 */}
@@ -345,7 +346,7 @@ export function CustomerEditor({
           description={
             manager
               ? "고객 정보만 지워지고 제공·방문 기록은 남아요. 지운 고객은 되돌릴 수 없어요."
-              : "관리직이 승인하면 고객 정보가 지워져요. 제공·방문 기록은 남아요."
+              : "책임자가 승인하면 고객 정보가 지워져요. 제공·방문 기록은 남아요."
           }
           confirmLabel={manager ? "고객 지우기" : "삭제 요청"}
           destructive
@@ -419,7 +420,7 @@ function ProblemBox({
   return (
     <div role="alert" className="empty:hidden sm:col-span-2">
       {problem?.kind === "duplicate" && (
-        <div className="rounded-ctl border border-grain-ink/25 bg-grain px-4 py-3 text-grain-ink">
+        <div className="rounded-ctl border border-warn/25 bg-warnbg px-4 py-3 text-warn">
           <p className="font-semibold">이름과 생년월일이 같은 고객이 이미 있어요.</p>
           <p className="mt-1 text-sm">같은 분이면 있는 고객을 고쳐 주세요. 다른 분이 맞으면 그대로 저장할 수 있어요.</p>
           <div className="mt-3 flex flex-wrap gap-2">
@@ -435,7 +436,7 @@ function ProblemBox({
         </div>
       )}
       {problem?.kind === "stale" && (
-        <div className="rounded-ctl bg-danger-soft px-4 py-3 text-danger-strong">
+        <div className="rounded-ctl bg-redbg px-4 py-3 text-red2">
           <p className="font-semibold">다른 자리에서 이 고객을 먼저 고쳤어요.</p>
           <p className="mt-1 text-sm">새 정보를 불러온 뒤 다시 고쳐 주세요. 지금 적은 내용은 사라져요.</p>
           <Button size="sm" className="mt-3" pending={reloading} onClick={onReload}>
@@ -443,7 +444,7 @@ function ProblemBox({
           </Button>
         </div>
       )}
-      {problem?.kind === "error" && <p className="rounded-ctl bg-danger-soft px-3 py-2 font-medium text-danger-strong">{problem.message}</p>}
+      {problem?.kind === "error" && <p className="rounded-ctl bg-redbg px-3 py-2 font-medium text-red2">{problem.message}</p>}
     </div>
   );
 }

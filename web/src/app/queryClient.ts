@@ -3,7 +3,7 @@ import { ApiError, shouldRetry } from "../api/client";
 import { meKey } from "../api/me";
 
 /**
- * 쓰는 중에 계정·기기 상태나 역할이 바뀌거나(관리직이 해제 등), 기기가 Tailscale에서 막히면(태그가 붙음, tailnet에서 빠짐 등) API가 이 코드로 막는다.
+ * 쓰는 중에 계정·기기 상태나 역할이 바뀌거나(책임자가 해제 등), 기기가 Tailscale에서 막히면(태그가 붙음, tailnet에서 빠짐 등) API가 이 코드로 막는다.
  * 그러면 내 상태를 다시 받아 안내 화면으로 바꾼다.
  */
 const ACCESS_CODES = new Set([

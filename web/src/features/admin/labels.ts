@@ -2,6 +2,7 @@ import type { Approval, AuditGroup, AuditLog, Notification, RecordCounts, Update
 import { ROLE_LABEL } from "../../api/me";
 import { formatCount, formatDateTime, formatDay } from "../../lib/format";
 import { formatPoints } from "../../lib/points";
+import { josa } from "../../lib/josa";
 
 /** 관리 화면의 글자들. 서버의 영어 이름을 사람이 읽는 말로 바꾼다. */
 
@@ -32,7 +33,7 @@ const AUDIT_TYPE_LABEL: Record<string, string> = {
   device_registered: "기기 등록",
   device_revoked: "기기 해제",
   device_unblocked: "기기 다시 허용",
-  manager_created_cli: "관리직 계정 만들기(메인 PC)",
+  manager_created_cli: "책임자 계정 만들기(메인 PC)",
   user_created_main_pc: "메인 PC 전용 직원 추가",
   account_shared: "공용 계정 설정",
   pin_login: "메인 PC 들어감",
@@ -94,9 +95,9 @@ const APPROVAL_TYPE_LABEL: Record<string, string> = {
 export const approvalTypeLabel = (type: string) => typeLabel(APPROVAL_TYPE_LABEL, type);
 
 /** 유형 표의 색: 등록은 초록, 지우기는 빨강, 나머지는 기본(예전 앱과 같은 구분). */
-export function approvalTone(type: string): "leaf" | "danger" | "neutral" {
-  if (type.endsWith("_add")) return "leaf";
-  if (type.endsWith("_delete")) return "danger";
+export function approvalTone(type: string): "green" | "red" | "neutral" {
+  if (type.endsWith("_add")) return "green";
+  if (type.endsWith("_delete")) return "red";
   return "neutral";
 }
 
@@ -173,7 +174,7 @@ export function approvalTarget(a: Approval): string {
     case "customer_update":
     case "customer_delete":
       if (a.target) return nameBirth(a.target.name, a.target.birth);
-      // 사무직이 지금 볼 수 없는 고객(비지원). 지금 이름은 오지 않고, 지우기 요청이면 요청할 때의 이름만 있다.
+      // 담당자가 지금 볼 수 없는 고객(비지원). 지금 이름은 오지 않고, 지우기 요청이면 요청할 때의 이름만 있다.
       if (a.targetHidden) return p.name ? `${nameBirth(p.name, p.birth)} · 지금 볼 수 없음` : "지금 볼 수 없는 고객";
       // 이미 지워진 고객. 지우기 요청에는 요청할 때의 이름이 남아 있다.
       return p.name ? `${nameBirth(p.name, p.birth)} · 지워짐` : "지워진 고객";
@@ -298,7 +299,7 @@ export function auditDetail(l: AuditLog): string {
       return parts.join(", ");
     }
     case "device_revoked":
-      return d.by === "self" ? "본인이 해제" : "관리직이 해제";
+      return d.by === "self" ? "본인이 해제" : "책임자가 해제";
     case "user_created_main_pc":
       return `역할: ${roleName(d.role)}`;
     case "account_shared":
@@ -366,7 +367,7 @@ export function notificationText(n: Notification, userName: (id: number) => stri
   const who = (v: unknown) => userName(Number(v)) ?? "어떤 계정";
   switch (n.kind) {
     case "pending_user":
-      return { text: `${who(d.user_id)}이(가) 처음 접속해 승인을 기다려요.`, tab: "users" };
+      return { text: `${josa(who(d.user_id), "이/가")} 처음 접속해 승인을 기다려요.`, tab: "users" };
     case "pending_approval":
       return { text: `${approvalTypeLabel(str(d.type))} 승인 요청이 왔어요.`, tab: "approvals" };
     case "old_records": {
@@ -378,11 +379,11 @@ export function notificationText(n: Notification, userName: (id: number) => stri
     case "pin_locked":
       return { text: `${who(d.user_id)}의 PIN이 5번 틀려 잠겼어요. 본인이 맞으면 잠금을 풀거나 임시 PIN을 주세요.`, tab: "users" };
     case "idle_device":
-      return { text: `${who(d.userId)}의 기기 ${str(d.nodeName)}을(를) 90일 넘게 쓰지 않았어요. 필요 없으면 해제하세요.`, tab: "users" };
+      return { text: `${who(d.userId)}의 기기 ${josa(str(d.nodeName), "을/를")} 90일 넘게 쓰지 않았어요. 필요 없으면 해제하세요.`, tab: "users" };
     case "device_self_revoked":
-      return { text: `${who(d.user_id)}이(가) 기기 ${str(d.node_name)}을(를) 직접 해제했어요.`, tab: "users" };
+      return { text: `${josa(who(d.user_id), "이/가")} 기기 ${josa(str(d.node_name), "을/를")} 직접 해제했어요.`, tab: "users" };
     case "backup_exported":
-      return { text: `${who(d.userId)}이(가) 전체 백업 파일${typeof d.size === "number" ? `(${formatBytes(d.size)})` : ""}을 내려받았어요.`, tab: null };
+      return { text: `${josa(who(d.userId), "이/가")} 전체 백업 파일${typeof d.size === "number" ? `(${formatBytes(d.size)})` : ""}을 내려받았어요.`, tab: null };
     case "backup_failed": {
       const failures = Number(d.failures) || 1;
       const when = str(d.at) ? formatDateTime(str(d.at)) : "";
@@ -397,7 +398,7 @@ export function notificationText(n: Notification, userName: (id: number) => stri
       };
     case "update_available":
       return {
-        text: `새 버전 ${str(d.version)}이 나왔어요(지금 ${str(d.current)}). 이 화면 위의 프로그램 버전에서 업데이트할 수 있어요.`,
+        text: `새 버전 ${josa(str(d.version), "이/가")} 나왔어요(지금 ${str(d.current)}). 이 화면 위의 프로그램 버전에서 업데이트할 수 있어요.`,
         tab: null,
       };
     case "update_failed": {
@@ -413,6 +414,6 @@ export function notificationText(n: Notification, userName: (id: number) => stri
 export function updateRunText(run: UpdateRun, current: string): string {
   const when = run.finishedAt ? `${formatDateTime(run.finishedAt)} ` : "";
   if (run.ok) return run.from !== run.to && current === run.to ? `${when}${run.from} → ${run.to} 업데이트를 마쳤어요.` : `${when}확인해 보니 업데이트할 새 버전이 없었어요.`;
-  return `${when}${run.from} → ${run.to} 업데이트를 하지 못했어요${run.message ? `: ${run.message}` : "."} 지금 버전은 ${current}이에요.`;
+  return `${when}${run.from} → ${run.to} 업데이트를 하지 못했어요${run.message ? `: ${run.message}` : "."} 지금 버전은 ${josa(current, "이에요/예요")}.`;
 }
 

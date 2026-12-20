@@ -11,6 +11,8 @@ import {
 import { useEffect, useState, type ReactNode } from "react";
 import { cn } from "../lib/cn";
 import { formatCount } from "../lib/format";
+import { IconButton } from "./Button";
+import { EmptyState } from "./EmptyState";
 
 declare module "@tanstack/react-table" {
   // eslint-disable-next-line @typescript-eslint/no-unused-vars
@@ -37,8 +39,13 @@ interface DataTableProps<T> {
   loading?: boolean;
   /** 이미 보이는 내용을 새로 받는 중. 내용은 그대로 두고 위에 얇은 진행 표시만. */
   refreshing?: boolean;
+  /** 비었을 때. 글이면 빈 상태 조각(선물 상자 + 한 줄)으로 보여 준다. */
   empty?: ReactNode;
   pageSize?: number;
+  /** 건수 단위(아래 줄 "모두 312개 중 …"). */
+  unit?: string;
+  /** 고른 줄(옅은 연두 바탕). */
+  isSelected?: (row: T) => boolean;
   /** 이 값이 바뀌면 첫 쪽으로(예: 새 검색어). 같은 조건으로 다시 받을 때는 보던 쪽을 지킨다. */
   pageResetKey?: unknown;
   /** 서버가 정렬하고 쪽을 나눌 때. data는 지금 쪽의 줄만, total은 전체 건수. */
@@ -66,6 +73,8 @@ export function DataTable<T>({
   refreshing = false,
   empty = "표시할 내용이 없어요.",
   pageSize = PAGE_SIZE,
+  unit = "건",
+  isSelected,
   pageResetKey,
   server,
 }: DataTableProps<T>) {
@@ -126,17 +135,17 @@ export function DataTable<T>({
   const colCount = table.getVisibleLeafColumns().length;
 
   return (
-    <div className="overflow-hidden rounded-panel border border-line bg-paper">
+    <div className="overflow-hidden rounded-panel bg-surface shadow-card">
       <div className="relative overflow-x-auto">
         {refreshing && !loading && (
-          <div role="status" aria-label="새로 불러오는 중" className="absolute inset-x-0 top-0 z-10 h-0.5 overflow-hidden bg-leaf-soft">
-            <div className="progress-bar h-full w-1/3 animate-[progress_1.1s_linear_infinite] bg-leaf" />
+          <div role="status" aria-label="새로 불러오는 중" className="absolute inset-x-0 top-0 z-10 h-0.5 overflow-hidden bg-mint">
+            <div className="progress-bar h-full w-1/3 animate-[progress_1.1s_linear_infinite] bg-forest" />
           </div>
         )}
-        <table className="w-full border-collapse text-[15px]" aria-label={label} aria-busy={loading || refreshing || undefined}>
+        <table className="w-full border-collapse text-[14.5px]" aria-label={label} aria-busy={loading || refreshing || undefined}>
           <thead>
             {table.getHeaderGroups().map((hg) => (
-              <tr key={hg.id} className="border-b border-line bg-husk/60">
+              <tr key={hg.id} className="bg-surface2">
                 {hg.headers.map((h) => {
                   const meta = h.column.columnDef.meta;
                   const align = alignClass[meta?.align ?? "left"];
@@ -148,19 +157,26 @@ export function DataTable<T>({
                       key={h.id}
                       scope="col"
                       aria-sort={sorted === "asc" ? "ascending" : sorted === "desc" ? "descending" : canSort ? "none" : undefined}
-                      className={cn("h-11 px-4 font-semibold whitespace-nowrap text-ink-soft", align, meta?.className)}
+                      className={cn("h-[42px] px-4 text-[13px] font-bold whitespace-nowrap", sorted ? "text-forest" : "text-mut", align, meta?.className)}
                     >
                       {canSort ? (
                         <button
                           type="button"
                           onClick={h.column.getToggleSortingHandler()}
                           className={cn(
-                            "-mx-1.5 inline-flex items-center gap-1 rounded px-1.5 py-0.5 hover:bg-husk hover:text-ink",
+                            "group -mx-1.5 inline-flex items-center gap-1 rounded-key px-1.5 py-0.5 font-bold hover:bg-fill hover:text-forest",
                             meta?.align === "right" && "flex-row-reverse",
                           )}
                         >
                           <span>{content}</span>
-                          <span aria-hidden className={cn("text-[11px]", sorted ? "text-leaf" : "text-ink-faint/50")}>
+                          {/* 정렬한 열만 ▲·▼. 정렬하지 않은 열은 마우스·초점이 갈 때만 흐리게 보여 누를 수 있다고 알린다. */}
+                          <span
+                            aria-hidden
+                            className={cn(
+                              "text-[11px]",
+                              sorted ? "text-forest" : "text-mut opacity-0 group-hover:opacity-60 group-focus-visible:opacity-60",
+                            )}
+                          >
                             {sorted === "asc" ? "▲" : sorted === "desc" ? "▼" : "▲▼"}
                           </span>
                         </button>
@@ -176,25 +192,25 @@ export function DataTable<T>({
           <tbody>
             {loading ? (
               Array.from({ length: 5 }, (_, i) => (
-                <tr key={i} className="border-b border-line last:border-0">
-                  <td colSpan={colCount} className="h-11 px-4">
-                    <span className="block h-3 w-2/3 animate-pulse rounded bg-husk" />
+                <tr key={i}>
+                  <td colSpan={colCount} className="h-[50px] border-t border-line2 px-4">
+                    <span className="block h-3 w-2/3 animate-pulse rounded-key bg-fillh" />
                   </td>
                 </tr>
               ))
             ) : table.getRowModel().rows.length === 0 ? (
               <tr>
-                <td colSpan={colCount} className="px-4 py-12 text-center text-ink-soft">
-                  {empty}
+                <td colSpan={colCount} className="border-t border-line2 px-4 text-center text-mut">
+                  {typeof empty === "string" ? <EmptyState title={empty} /> : <div className="py-12">{empty}</div>}
                 </td>
               </tr>
             ) : (
               table.getRowModel().rows.map((row) => (
-                <tr key={row.id} className="border-b border-line last:border-0 hover:bg-rice">
+                <tr key={row.id} className={cn(isSelected?.(row.original) ? "bg-sprout" : "hover:bg-off")} aria-selected={isSelected ? isSelected(row.original) : undefined}>
                   {row.getVisibleCells().map((cell) => {
                     const meta = cell.column.columnDef.meta;
                     return (
-                      <td key={cell.id} className={cn("h-11 px-4 py-1.5", alignClass[meta?.align ?? "left"], meta?.className)}>
+                      <td key={cell.id} className={cn("h-[50px] border-t border-line2 px-4 py-1.5", alignClass[meta?.align ?? "left"], meta?.className)}>
                         {flexRender(cell.column.columnDef.cell, cell.getContext())}
                       </td>
                     );
@@ -209,6 +225,8 @@ export function DataTable<T>({
         total={total}
         pageIndex={pageIndex}
         pageCount={pageCount}
+        pageSize={pageSize}
+        unit={unit}
         onPage={(i) => table.setPageIndex(i)}
         hidden={loading}
       />
@@ -216,73 +234,70 @@ export function DataTable<T>({
   );
 }
 
-/** 보여 줄 쪽 번호. 처음·끝은 늘 보이고, 지금 쪽 앞뒤 2쪽씩. 사이가 비면 null(…). */
-export function pageWindow(pageIndex: number, pageCount: number): (number | null)[] {
-  if (pageCount <= 7) return Array.from({ length: pageCount }, (_, i) => i);
-  const set = new Set<number>([0, pageCount - 1]);
-  for (let i = pageIndex - 2; i <= pageIndex + 2; i++) if (i >= 0 && i < pageCount) set.add(i);
-  const sorted = [...set].sort((a, b) => a - b);
-  const out: (number | null)[] = [];
-  sorted.forEach((n, i) => {
-    const prev = sorted[i - 1];
-    if (prev !== undefined && n - prev > 1) out.push(prev + 2 === n ? prev + 1 : null);
-    out.push(n);
-  });
-  return out;
+/** 보여 줄 쪽 번호: 지금 쪽을 가운데 둔 많아야 size개(처음·끝은 맨 처음·맨 끝 단추로 간다). */
+export function pageWindow(pageIndex: number, pageCount: number, size = 5): number[] {
+  const n = Math.min(size, pageCount);
+  const start = Math.max(0, Math.min(pageIndex - Math.floor(n / 2), pageCount - n));
+  return Array.from({ length: n }, (_, i) => start + i);
 }
 
 function Pager({
   total,
   pageIndex,
   pageCount,
+  pageSize,
+  unit,
   onPage,
   hidden,
 }: {
   total: number;
   pageIndex: number;
   pageCount: number;
+  pageSize: number;
+  unit: string;
   onPage: (i: number) => void;
   hidden: boolean;
 }) {
   if (hidden) return null;
-  const pages = pageWindow(pageIndex, pageCount);
-  const btn = "num h-8 min-w-8 rounded-ctl px-2 text-sm font-semibold disabled:text-ink-faint/60";
+  const from = total === 0 ? 0 : pageIndex * pageSize + 1;
+  const to = Math.min(total, (pageIndex + 1) * pageSize);
+  const first = pageIndex === 0;
+  const last = pageIndex >= pageCount - 1;
   return (
-    <nav aria-label="쪽 이동" className="flex flex-wrap items-center justify-between gap-3 border-t border-line px-4 py-2.5">
-      <p className="num text-sm text-ink-soft">
-        총 <strong className="font-semibold text-ink">{formatCount(total)}</strong>건 · {pageIndex + 1} / {pageCount}쪽
+    <nav aria-label="쪽 이동" className="flex flex-wrap items-center justify-between gap-3 border-t border-line py-2 pr-3 pl-4 text-[13.5px]">
+      <p className="num text-mut">
+        모두 <strong className="font-semibold text-ink">{formatCount(total)}</strong>
+        {unit}
+        {total > pageSize && (
+          <>
+            {" "}
+            중 {formatCount(from)}–{formatCount(to)} · 한 쪽에 {formatCount(pageSize)}
+            {unit}
+          </>
+        )}
       </p>
       {pageCount > 1 && (
-        <div className="flex items-center gap-1">
-          <button type="button" className={cn(btn, "hover:bg-husk")} disabled={pageIndex === 0} onClick={() => onPage(pageIndex - 1)}>
-            이전
-          </button>
-          {pages.map((p, i) =>
-            p === null ? (
-              <span key={`gap-${i}`} aria-hidden className="px-1 text-ink-faint">
-                …
-              </span>
-            ) : (
-              <button
-                key={p}
-                type="button"
-                aria-label={`${p + 1}쪽`}
-                aria-current={p === pageIndex ? "page" : undefined}
-                className={cn(btn, p === pageIndex ? "bg-leaf text-white" : "hover:bg-husk")}
-                onClick={() => onPage(p)}
-              >
-                {p + 1}
-              </button>
-            ),
-          )}
-          <button
-            type="button"
-            className={cn(btn, "hover:bg-husk")}
-            disabled={pageIndex >= pageCount - 1}
-            onClick={() => onPage(pageIndex + 1)}
-          >
-            다음
-          </button>
+        <div className="flex items-center gap-0.5">
+          <IconButton icon="first" label="맨 처음" disabled={first} onClick={() => onPage(0)} />
+          <IconButton icon="left" label="이전 쪽" disabled={first} onClick={() => onPage(pageIndex - 1)} />
+          {pageWindow(pageIndex, pageCount).map((p) => (
+            <button
+              key={p}
+              type="button"
+              aria-label={`${p + 1}쪽`}
+              aria-current={p === pageIndex ? "page" : undefined}
+              className={cn(
+                "num inline-flex h-[34px] min-w-[34px] items-center justify-center rounded-ctl-sm px-1.5 transition-colors duration-150 ease-out",
+                p === pageIndex ? "bg-forest font-extrabold text-on" : "font-semibold text-mut hover:bg-fill hover:text-forest",
+              )}
+              onClick={() => onPage(p)}
+            >
+              {p + 1}
+            </button>
+          ))}
+          <IconButton icon="right" label="다음 쪽" disabled={last} onClick={() => onPage(pageIndex + 1)} />
+          <IconButton icon="last" label="맨 끝" disabled={last} onClick={() => onPage(pageCount - 1)} />
+          <span className="num ml-2.5 text-mut">{formatCount(pageCount)}쪽</span>
         </div>
       )}
     </nav>

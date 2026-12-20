@@ -1,7 +1,9 @@
 import { AlertDialog } from "radix-ui";
-import { useEffect, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { ApiError } from "../api/client";
+import { cn } from "../lib/cn";
 import { Button } from "./Button";
+import { dialogBodyClass, dialogClass, dialogFooterClass, dialogTitleClass, overlayClass } from "./Modal";
 
 interface ConfirmDialogProps {
   open: boolean;
@@ -11,7 +13,13 @@ interface ConfirmDialogProps {
   /** 확인 버튼 글자. 하는 일을 그대로 쓴다(예: "기기 해제"). */
   confirmLabel: string;
   cancelLabel?: string;
+  /** 되돌릴 수 없는 일(지우기·정리). 제목과 확인 단추가 빨갛다. */
   destructive?: boolean;
+  /**
+   * 처음 초점. 기본은 취소(Enter를 한 번 더 눌러도 바로 실행되지 않게). "confirm"이면 실행 단추에 두고 Enter 꼬리표를 붙인다
+   * (시안의 '대기에서 빼기'처럼 되돌릴 수 있는 일에만).
+   */
+  initialFocus?: "cancel" | "confirm";
   /** 던지면 창을 열어 둔 채 창 안에 오류 안내를 띄운다(서버가 준 문구). */
   onConfirm: () => Promise<unknown> | void;
   /** 닫힌 뒤 초점을 둘 곳. 없으면 연 버튼으로 돌아간다. 연 버튼이 사라지는 경우에 쓴다. */
@@ -20,7 +28,7 @@ interface ConfirmDialogProps {
   children?: ReactNode;
 }
 
-/** 되돌리기 어려운 일 앞에서 한 번 더 묻는 창. 처음 초점은 취소 버튼에 둔다. */
+/** 한 번 더 묻는 가운데 창(4판). Esc로 닫힌다. 실행 단추는 읽는 끝인 오른쪽에. */
 export function ConfirmDialog({
   open,
   onOpenChange,
@@ -29,12 +37,15 @@ export function ConfirmDialog({
   confirmLabel,
   cancelLabel = "취소",
   destructive = false,
+  initialFocus = "cancel",
   onConfirm,
   restoreFocus,
   children,
 }: ConfirmDialogProps) {
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const confirmRef = useRef<HTMLButtonElement>(null);
+  const confirmFirst = initialFocus === "confirm" && !destructive;
 
   useEffect(() => {
     if (open) setError(null);
@@ -58,8 +69,14 @@ export function ConfirmDialog({
   return (
     <AlertDialog.Root open={open} onOpenChange={(o) => !pending && onOpenChange(o)}>
       <AlertDialog.Portal>
-        <AlertDialog.Overlay className="overlay fixed inset-0 z-40 bg-ink/35" />
+        <AlertDialog.Overlay className={overlayClass} />
         <AlertDialog.Content
+          onOpenAutoFocus={(e) => {
+            if (confirmFirst && confirmRef.current) {
+              e.preventDefault();
+              confirmRef.current.focus();
+            }
+          }}
           onCloseAutoFocus={(e) => {
             if (restoreFocus) {
               e.preventDefault();
@@ -67,22 +84,31 @@ export function ConfirmDialog({
             }
           }}
           // 화면이 낮거나 크게 키워도 버튼이 밖으로 밀리지 않게, 창은 화면 높이 안에 두고 본문만 스크롤한다(Modal과 같은 85vh).
-          className="dialog fixed top-1/2 left-1/2 z-50 flex max-h-[85vh] w-[min(92vw,26rem)] flex-col rounded-panel bg-paper p-6 shadow-[0_12px_40px_-12px_rgb(27_35_30/0.35)]">
-          <div className="-mx-1 min-h-0 overflow-y-auto overscroll-contain px-1">
-            <AlertDialog.Title className="text-lg font-bold">{title}</AlertDialog.Title>
-            <AlertDialog.Description className="mt-2 text-ink-soft">{description}</AlertDialog.Description>
+          className={cn(dialogClass, "w-[min(92vw,27.5rem)]")}
+        >
+          <div className="shrink-0 px-6 pt-5 pb-1">
+            <AlertDialog.Title className={cn(dialogTitleClass, destructive ? "text-red" : "text-forest")}>{title}</AlertDialog.Title>
+          </div>
+          <div className={dialogBodyClass}>
+            <AlertDialog.Description>{description}</AlertDialog.Description>
             {children && <div className="mt-4">{children}</div>}
-            <p role="alert" className="empty:hidden mt-4 rounded-ctl bg-danger-soft px-3 py-2 text-[15px] font-medium text-danger-strong">
+            <p role="alert" className="mt-4 rounded-note bg-redbg px-3.5 py-2.5 text-[14px] font-semibold text-red empty:hidden">
               {error}
             </p>
           </div>
-          <div className="mt-6 flex shrink-0 justify-end gap-2">
+          <div className={dialogFooterClass}>
             <AlertDialog.Cancel asChild>
-              <Button aria-disabled={pending || undefined} onClick={(e) => pending && e.preventDefault()}>
+              <Button keys={["Esc"]} aria-disabled={pending || undefined} onClick={(e) => pending && e.preventDefault()}>
                 {cancelLabel}
               </Button>
             </AlertDialog.Cancel>
-            <Button variant={destructive ? "danger" : "primary"} pending={pending} onClick={confirm}>
+            <Button
+              ref={confirmRef}
+              variant={destructive ? "danger" : "primary"}
+              keys={confirmFirst ? ["Enter"] : undefined}
+              pending={pending}
+              onClick={confirm}
+            >
               {confirmLabel}
             </Button>
           </div>

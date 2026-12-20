@@ -4,10 +4,10 @@ import { useCategories, useCreateProduct, type Product } from "../../api/provisi
 import { Button } from "../../components/Button";
 import { Modal } from "../../components/Modal";
 import { validateProduct, type ProductErrors } from "../products/validate";
-import { Field, inputClass } from "./Field";
+import { Field, inputClass } from "../../components/Field";
 
 /**
- * 처음 보는 바코드나 없는 이름을 제공 화면에서 바로 등록한다(사무직도 됨, 예전 앱과 같음).
+ * 처음 보는 바코드나 없는 이름을 제공 화면에서 바로 등록한다(담당자도 됨, 예전 앱과 같음).
  * 단가는 0.5점 단위.
  */
 export function QuickProductModal({
@@ -140,7 +140,7 @@ export function QuickProductModal({
             onChange={(e) => setBarcode(e.target.value.replace(/\D/g, "").slice(0, 13))}
           />
         </Field>
-        <p role="alert" className="empty:hidden rounded-ctl bg-danger-soft px-3 py-2 text-[15px] font-medium text-danger-strong">
+        <p role="alert" className="empty:hidden rounded-ctl bg-redbg px-3 py-2 text-[15px] font-medium text-red2">
           {formError}
         </p>
         <div className="flex justify-end gap-2">

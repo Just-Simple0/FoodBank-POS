@@ -675,7 +675,7 @@ describe("물품 교환", () => {
     });
     const user = userEvent.setup();
     renderApp("/provision?tab=exchange");
-    expect(await screen.findByRole("heading", { name: "물품 교환" })).toBeInTheDocument();
+    expect(await screen.findByRole("tab", { name: "물품 교환", selected: true })).toBeInTheDocument();
     await user.type(screen.getByRole("textbox", { name: "고객 이름" }), "김하{Enter}");
     await user.click(await screen.findByRole("button", { name: /교환하기/ }));
 
@@ -735,10 +735,10 @@ describe("물품 교환", () => {
     await user.click(within(dialog).getByRole("button", { name: "계속 고치기" }));
     expect(screen.getByRole("heading", { name: /제공 교환/ })).toBeInTheDocument();
 
-    await user.click(screen.getByRole("tab", { name: "제공" }));
+    await user.click(screen.getByRole("tab", { name: "물품 제공" }));
     dialog = await screen.findByRole("alertdialog", { name: "바꾼 내용을 버릴까요?" });
     await user.click(within(dialog).getByRole("button", { name: "계속 고치기" }));
-    expect(screen.getByRole("heading", { name: "물품 교환" })).toBeInTheDocument();
+    expect(screen.getByRole("tab", { name: "물품 교환", selected: true })).toBeInTheDocument();
 
     await user.click(screen.getByRole("button", { name: "목록으로" }));
     dialog = await screen.findByRole("alertdialog", { name: "바꾼 내용을 버릴까요?" });

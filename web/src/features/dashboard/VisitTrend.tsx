@@ -13,7 +13,7 @@ export interface VisitPoint {
  */
 export function VisitTrend({ data }: { data: VisitPoint[] }) {
   if (data.length === 0 || data.every((p) => p.visitors === 0)) {
-    return <p className="rounded-ctl bg-husk/60 px-4 py-6 text-center text-sm text-ink-soft">표시할 방문 기록이 없어요.</p>;
+    return <p className="rounded-ctl bg-chip/60 px-4 py-6 text-center text-sm text-mut">표시할 방문 기록이 없어요.</p>;
   }
   return (
     <figure>
@@ -22,10 +22,10 @@ export function VisitTrend({ data }: { data: VisitPoint[] }) {
       </Suspense>
       {/* 그래프는 마우스로만 숫자가 보이니, 키보드·화면 읽기 프로그램으로도 같은 숫자를 볼 수 있게 표를 펼친다. */}
       <details className="mt-1 text-sm">
-        <summary className="w-fit cursor-pointer rounded-ctl font-semibold text-leaf">표로 보기</summary>
+        <summary className="w-fit cursor-pointer rounded-ctl font-semibold text-pine">표로 보기</summary>
         <table className="mt-2 w-full">
           <caption className="sr-only">최근 영업일 방문 인원</caption>
-          <thead className="text-ink-soft">
+          <thead className="text-mut">
             <tr>
               <th scope="col" className="py-1 text-left font-medium">
                 날짜

@@ -5,7 +5,7 @@ import { Spinner } from "../../components/Button";
 import { cn } from "../../lib/cn";
 import { formatPoints } from "../../lib/points";
 import { MAX_QTY } from "./cart";
-import { inputClass } from "./Field";
+import { inputClass } from "../../components/Field";
 import { QuickProductModal } from "./QuickProductModal";
 import { useScanBurst } from "./scanBurst";
 
@@ -278,7 +278,7 @@ export const ProductEntry = forwardRef<
               setActive(-1);
             }}
           />
-          {(busy || searching) && <Spinner className="absolute top-1/2 right-3.5 -translate-y-1/2 text-ink-faint" />}
+          {(busy || searching) && <Spinner className="absolute top-1/2 right-3.5 -translate-y-1/2 text-mut" />}
         </div>
         <div className="w-24 shrink-0">
           <label htmlFor={`${listId}-qty`} className="sr-only">
@@ -316,7 +316,7 @@ export const ProductEntry = forwardRef<
                 }
               }}
             />
-            <span aria-hidden className="pointer-events-none absolute top-1/2 right-3 -translate-y-1/2 text-sm text-ink-faint">
+            <span aria-hidden className="pointer-events-none absolute top-1/2 right-3 -translate-y-1/2 text-sm text-mut">
               개
             </span>
           </div>
@@ -329,7 +329,7 @@ export const ProductEntry = forwardRef<
         aria-busy={!fresh || undefined}
         hidden={!showList}
         className={cn(
-          "absolute inset-x-0 top-full z-20 mt-1 max-h-80 overflow-y-auto overscroll-contain rounded-panel border border-line bg-paper py-1 shadow-[0_10px_30px_-12px_rgb(27_35_30/0.3)]",
+          "absolute inset-x-0 top-full z-20 mt-1 max-h-80 overflow-y-auto overscroll-contain rounded-ctl-lg bg-surface p-1.5 shadow-float",
           "transition-opacity duration-150 ease-out",
           !fresh && "opacity-60",
         )}
@@ -353,30 +353,30 @@ export const ProductEntry = forwardRef<
               add(p, q);
             }}
             onMouseMove={() => fresh && setActive(i)}
-            className={cn("flex items-center gap-3 px-3 py-2", fresh && "cursor-pointer", fresh && i === active && "bg-leaf-soft")}
+            className={cn("flex items-center gap-3 px-3 py-2", fresh && "cursor-pointer", fresh && i === active && "bg-mint")}
           >
             <span className="line-clamp-2 min-w-0 flex-1 font-semibold break-words">{p.name}</span>
-            {p.category && <span className="shrink-0 text-sm text-ink-soft">{p.category}</span>}
+            {p.category && <span className="shrink-0 text-sm text-mut">{p.category}</span>}
             <span className="num w-14 shrink-0 text-right font-semibold">{formatPoints(p.price)}점</span>
           </li>
         ))}
       </ul>
       <div id={msgId} aria-live="polite">
-        {busy && <p className="num mt-2 text-sm text-ink-soft">바코드 찾는 중… {pending.join(", ")}</p>}
-        {waiting && <p className="mt-2 text-sm text-ink-soft">찾는 중이에요. 결과가 오면 이어서 담을게요…</p>}
-        {failed && <p className="mt-2 text-sm font-medium text-danger">상품을 찾지 못했어요. 연결을 확인하고 Enter를 다시 누르세요.</p>}
+        {busy && <p className="num mt-2 text-sm text-mut">바코드 찾는 중… {pending.join(", ")}</p>}
+        {waiting && <p className="mt-2 text-sm text-mut">찾는 중이에요. 결과가 오면 이어서 담을게요…</p>}
+        {failed && <p className="mt-2 text-sm font-medium text-red">상품을 찾지 못했어요. 연결을 확인하고 Enter를 다시 누르세요.</p>}
         {message && (
           <p
             className={cn(
               "mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-sm font-medium",
-              message.tone === "error" ? "text-danger" : message.tone === "done" ? "text-leaf-strong" : "text-ink-soft",
+              message.tone === "error" ? "text-red" : message.tone === "done" ? "text-forest" : "text-mut",
             )}
           >
             {message.text}
             {message.create && (
               <button
                 type="button"
-                className="font-semibold text-leaf underline underline-offset-2 hover:text-leaf-strong"
+                className="font-semibold text-pine underline underline-offset-2 hover:text-forest"
                 onClick={() => openCreate({ ...message.create!, quantity: readQty(qty) ?? 1 })}
               >
                 새 상품으로 등록

@@ -65,7 +65,7 @@ describe("내가 보낸 승인 요청", () => {
     expect(within(table).queryByRole("button", { name: /요청 취소$/ })).not.toBeInTheDocument();
   });
 
-  it("그사이 관리직이 처리했으면 창을 닫고 알린다", async () => {
+  it("그사이 책임자가 처리했으면 창을 닫고 알린다", async () => {
     const u = userEvent.setup();
     let rows = [approval({})];
     mockFetch({
@@ -81,7 +81,7 @@ describe("내가 보낸 승인 요청", () => {
     const table = await screen.findByRole("table", { name: "내가 보낸 승인 요청" });
     await u.click(await within(table).findByRole("button", { name: /요청 취소$/ }));
     await u.click(within(await screen.findByRole("alertdialog")).getByRole("button", { name: "요청 취소" }));
-    expect(await screen.findByText("관리직이 이미 처리한 요청이에요. 목록에서 결과를 확인하세요.")).toBeInTheDocument();
+    expect(await screen.findByText("책임자가 이미 처리한 요청이에요. 목록에서 결과를 확인하세요.")).toBeInTheDocument();
     await waitFor(() => expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument());
     expect(await within(table).findByText(/김관리 · /)).toBeInTheDocument();
   });
@@ -105,7 +105,7 @@ describe("내가 보낸 승인 요청", () => {
               id: 12,
               targetId: 8,
               status: "rejected",
-              note: "관리직이 상품을 직접 지웠어요.",
+              note: "책임자가 상품을 직접 지웠어요.",
               ...decided,
               payload: { version: "v2", name: "쌀 10kg", category: "곡물", price: 12, barcode: null },
             }),
@@ -119,7 +119,7 @@ describe("내가 보낸 승인 요청", () => {
     expect(within(table).getByText("쌀 10kg · 곡물")).toBeInTheDocument();
     expect(within(table).getAllByText("상품 삭제")).toHaveLength(2);
     expect(within(table).getByText(/바코드 8800000000017/)).toBeInTheDocument();
-    expect(within(table).getByText("사유: 관리직이 상품을 직접 지웠어요.")).toBeInTheDocument();
+    expect(within(table).getByText("사유: 책임자가 상품을 직접 지웠어요.")).toBeInTheDocument();
     // 기다리는 요청만 취소할 수 있다
     expect(within(table).getAllByRole("button", { name: /요청 취소$/ })).toHaveLength(1);
     expect(within(table).getByRole("button", { name: "상품 삭제(두유 · 음료) 요청 취소" })).toBeInTheDocument();
@@ -132,7 +132,7 @@ describe("내가 보낸 승인 요청", () => {
       "GET /api/me/approvals": () => ({ status: 503, body: { error: "DB_UNAVAILABLE", message: "잠시 뒤 다시 해 주세요." } }),
     });
     renderApp("/me");
-    expect(await screen.findByText("승인 요청을(를) 불러오지 못했어요.")).toBeInTheDocument();
+    expect(await screen.findByText("승인 요청을 불러오지 못했어요")).toBeInTheDocument();
     expect(screen.queryByText("보낸 승인 요청이 없어요.")).not.toBeInTheDocument();
   });
 });

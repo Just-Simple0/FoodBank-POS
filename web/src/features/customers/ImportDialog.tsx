@@ -12,7 +12,7 @@ import {
 } from "../../api/customers";
 import { Button } from "../../components/Button";
 import { Modal } from "../../components/Modal";
-import { Tag } from "../../components/Tag";
+import { Tag, type TagTone } from "../../components/Tag";
 import { toastSuccess } from "../../components/toast";
 import { cn } from "../../lib/cn";
 import { formatCount, formatDay, formatPhone } from "../../lib/format";
@@ -108,7 +108,7 @@ export function ImportDialog({ open, onOpenChange, manager }: { open: boolean; o
       const r = await commitImport(step.parsed.rows, step.mode, step.preview.summary);
       if (!current()) return;
       void qc.invalidateQueries({ queryKey: customersKey });
-      if (r.kind === "requested") toastSuccess("승인 요청을 보냈어요. 관리직이 승인하면 반영돼요.");
+      if (r.kind === "requested") toastSuccess("승인 요청을 보냈어요. 책임자가 승인하면 반영돼요.");
       else {
         const { created, updated, stopped } = r.value.result;
         toastSuccess(`새 고객 ${formatCount(created)}명, 고친 고객 ${formatCount(updated)}명${stopped ? `, 중단 ${formatCount(stopped)}명` : ""}을 반영했어요.`);
@@ -161,15 +161,15 @@ export function ImportDialog({ open, onOpenChange, manager }: { open: boolean; o
         )
       }
     >
-      <p role="alert" className="empty:hidden mb-4 rounded-ctl bg-danger-soft px-3 py-2 font-medium text-danger-strong">
+      <p role="alert" className="empty:hidden mb-4 rounded-ctl bg-redbg px-3 py-2 font-medium text-red2">
         {error}
       </p>
 
       {step.kind === "pick" ? (
         <div className="grid gap-5">
-          <p className="text-ink-soft">
+          <p className="text-mut">
             첫 시트의 고객 명단을 읽어요. 이름·생년월일이 같은 고객은 있던 고객으로 보고 빈 칸이 아닌 값만 고쳐요.
-            {manager ? "" : " 올리면 관리직에게 승인 요청이 가요."}
+            {manager ? "" : " 올리면 책임자에게 승인 요청이 가요."}
           </p>
           {manager && (
             // 읽는 중에는 고르지 못하게 한다(미리 보기는 읽기 시작할 때 고른 방식으로 만든다).
@@ -181,13 +181,13 @@ export function ImportDialog({ open, onOpenChange, manager }: { open: boolean; o
                     key={m}
                     className={cn(
                       "flex cursor-pointer gap-3 rounded-ctl border px-3.5 py-3 transition-[border-color,background-color] duration-150 ease-out",
-                      mode === m ? "border-leaf bg-leaf-soft/60" : "border-line hover:border-ink-faint",
+                      mode === m ? "border-pine bg-mint/60" : "border-line hover:border-mut",
                     )}
                   >
-                    <input type="radio" name="import-mode" value={m} checked={mode === m} onChange={() => setMode(m)} className="mt-1 accent-leaf" />
+                    <input type="radio" name="import-mode" value={m} checked={mode === m} onChange={() => setMode(m)} className="mt-1 accent-pine" />
                     <span>
                       <span className="block font-semibold">{MODE_LABEL[m].title}</span>
-                      <span className="block text-sm text-ink-soft">{MODE_LABEL[m].desc}</span>
+                      <span className="block text-sm text-mut">{MODE_LABEL[m].desc}</span>
                     </span>
                   </label>
                 ))}
@@ -210,7 +210,7 @@ export function ImportDialog({ open, onOpenChange, manager }: { open: boolean; o
               엑셀 파일 고르기
             </Button>
             <Button
-              variant="ghost"
+              variant="quiet"
               onClick={async () => {
                 try {
                   const [{ templateFile }, { downloadBytes }] = await Promise.all([loadImportFile(), import("../../lib/xlsx")]);
@@ -223,7 +223,7 @@ export function ImportDialog({ open, onOpenChange, manager }: { open: boolean; o
               빈 양식 내려받기
             </Button>
           </div>
-          <p className="text-sm text-ink-soft">
+          <p className="text-sm text-mut">
             주민번호 칸이 있으면 이 PC에서 생년월일·성별만 읽고, 주민번호는 서버로 보내지도 저장하지도 않아요. .xlsx 파일만 돼요.
           </p>
         </div>
@@ -238,15 +238,15 @@ function Preview({ step, manager, blocked }: { step: Extract<Step, { kind: "prev
   const { preview, parsed } = step;
   const s = preview.summary;
   const byRow = new Map(parsed.rows.map((r) => [r.row, r]));
-  const groups: { key: "error" | "new" | "update"; title: string; tone: "danger" | "leaf" | "grain" }[] = [
-    { key: "error", title: "오류(올리지 않아요)", tone: "danger" },
-    { key: "new", title: "새 고객", tone: "leaf" },
-    { key: "update", title: "고칠 고객", tone: "grain" },
+  const groups: { key: "error" | "new" | "update"; title: string; tone: TagTone }[] = [
+    { key: "error", title: "오류(올리지 않아요)", tone: "red" },
+    { key: "new", title: "새 고객", tone: "green" },
+    { key: "update", title: "고칠 고객", tone: "yellow" },
   ];
   return (
     <div className="grid gap-5">
       <div>
-        <p className="text-sm text-ink-soft">
+        <p className="text-sm text-mut">
           <span translate="no">{step.file}</span> · {formatCount(s.total)}줄 · {MODE_LABEL[step.mode].title}
           {parsed.fromRrn > 0 && ` · ${formatCount(parsed.fromRrn)}줄은 주민번호로 생년월일·성별을 채움`}
         </p>
@@ -259,12 +259,12 @@ function Preview({ step, manager, blocked }: { step: Extract<Step, { kind: "prev
         </dl>
       </div>
       {blocked && (
-        <p className="rounded-ctl bg-danger-soft px-3 py-2 font-medium text-danger-strong">
+        <p className="rounded-ctl bg-redbg px-3 py-2 font-medium text-red2">
           오류 줄이 있으면 명단에 없는 고객을 중단할 수 없어요. 파일을 고친 뒤 다시 올려 주세요.
         </p>
       )}
       {s.new + s.update + s.stop === 0 && s.error === 0 && (
-        <p className="rounded-ctl bg-husk px-3 py-2 font-medium text-ink-soft">새로 넣거나 고칠 고객이 없어요.</p>
+        <p className="rounded-ctl bg-chip px-3 py-2 font-medium text-mut">새로 넣거나 고칠 고객이 없어요.</p>
       )}
 
       {groups.map((g) => {
@@ -277,18 +277,18 @@ function Preview({ step, manager, blocked }: { step: Extract<Step, { kind: "prev
             </h3>
             <div className="max-h-72 overflow-auto rounded-ctl border border-line">
               <table className="w-full border-collapse text-[14px]" aria-label={g.title}>
-                <thead className="sticky top-0 bg-husk">
+                <thead className="sticky top-0 bg-chip">
                   <tr>
-                    <th scope="col" className="num w-14 px-3 py-2 text-right font-semibold text-ink-soft">
+                    <th scope="col" className="num w-14 px-3 py-2 text-right font-semibold text-mut">
                       행
                     </th>
-                    <th scope="col" className="px-3 py-2 text-left font-semibold text-ink-soft">
+                    <th scope="col" className="px-3 py-2 text-left font-semibold text-mut">
                       이름
                     </th>
-                    <th scope="col" className="px-3 py-2 text-left font-semibold text-ink-soft">
+                    <th scope="col" className="px-3 py-2 text-left font-semibold text-mut">
                       생년월일
                     </th>
-                    <th scope="col" className="px-3 py-2 text-left font-semibold text-ink-soft">
+                    <th scope="col" className="px-3 py-2 text-left font-semibold text-mut">
                       {g.key === "error" ? "고칠 점" : g.key === "new" ? "넣을 내용" : "바뀌는 내용"}
                     </th>
                   </tr>
@@ -298,12 +298,12 @@ function Preview({ step, manager, blocked }: { step: Extract<Step, { kind: "prev
                     const src = byRow.get(r.row);
                     return (
                       <tr key={r.row} className="border-t border-line align-top">
-                        <td className="num px-3 py-2 text-right text-ink-soft">{r.row}</td>
+                        <td className="num px-3 py-2 text-right text-mut">{r.row}</td>
                         <td className="px-3 py-2 font-semibold break-words">{r.values.name ?? src?.name ?? ""}</td>
                         <td className="num px-3 py-2 whitespace-nowrap">{r.values.birth ? formatDay(r.values.birth) : (src?.birth ?? "")}</td>
                         <td className="px-3 py-2">
                           {g.key === "error" ? (
-                            <ul className="text-danger-strong">
+                            <ul className="text-red2">
                               {r.errors.map((e) => (
                                 <li key={e}>{e}</li>
                               ))}
@@ -311,14 +311,14 @@ function Preview({ step, manager, blocked }: { step: Extract<Step, { kind: "prev
                           ) : (
                             <Values values={r.values} src={src} isNew={g.key === "new"} manager={manager} />
                           )}
-                          {r.warnings.length > 0 && <p className="mt-0.5 text-sm text-grain-ink">{r.warnings.join(" ")}</p>}
+                          {r.warnings.length > 0 && <p className="mt-0.5 text-sm text-warn">{r.warnings.join(" ")}</p>}
                         </td>
                       </tr>
                     );
                   })}
                 </tbody>
               </table>
-              {rows.length > 500 && <p className="border-t border-line px-3 py-2 text-sm text-ink-soft">처음 500줄만 보여요.</p>}
+              {rows.length > 500 && <p className="border-t border-line px-3 py-2 text-sm text-mut">처음 500줄만 보여요.</p>}
             </div>
           </section>
         );
@@ -327,13 +327,13 @@ function Preview({ step, manager, blocked }: { step: Extract<Step, { kind: "prev
       {preview.stop.length > 0 && (
         <section>
           <h3 className="mb-2 flex items-center gap-2 font-bold">
-            중단될 고객 <Tag tone="danger">{formatCount(preview.stop.length)}</Tag>
+            중단될 고객 <Tag tone="red">{formatCount(preview.stop.length)}</Tag>
           </h3>
-          <p className="mb-2 text-sm text-ink-soft">파일에 없는 지원 고객이에요. 반영하면 상태가 중단으로 바뀌어요.</p>
+          <p className="mb-2 text-sm text-mut">파일에 없는 지원 고객이에요. 반영하면 상태가 중단으로 바뀌어요.</p>
           <ul className="max-h-48 overflow-auto rounded-ctl border border-line px-3 py-2 text-[14px] sm:columns-3">
             {preview.stop.map((c) => (
               <li key={c.id} className="break-inside-avoid py-0.5">
-                {c.name} <span className="num text-ink-soft">{formatDay(c.birth)}</span>
+                {c.name} <span className="num text-mut">{formatDay(c.birth)}</span>
               </li>
             ))}
           </ul>
@@ -345,9 +345,9 @@ function Preview({ step, manager, blocked }: { step: Extract<Step, { kind: "prev
 
 function Count({ label, value, danger = false }: { label: string; value: number; danger?: boolean }) {
   return (
-    <div className={cn("rounded-ctl border px-3 py-2", danger ? "border-danger/30 bg-danger-soft" : "border-line bg-rice")}>
-      <dt className="text-sm text-ink-soft">{label}</dt>
-      <dd className={cn("num text-xl font-bold", danger && "text-danger-strong")}>{formatCount(value)}</dd>
+    <div className={cn("rounded-ctl border px-3 py-2", danger ? "border-red/30 bg-redbg" : "border-line bg-bg")}>
+      <dt className="text-sm text-mut">{label}</dt>
+      <dd className={cn("num text-xl font-bold", danger && "text-red2")}>{formatCount(value)}</dd>
     </div>
   );
 }
@@ -366,13 +366,13 @@ function Values({ values, isNew, manager }: { values: Partial<CustomerFields>; s
     if (isNew && k === "status" && values[k] === "지원" && !manager) return false;
     return true;
   });
-  if (keys.length === 0) return <span className="text-ink-soft">{isNew ? "이름·생년월일만" : "-"}</span>;
+  if (keys.length === 0) return <span className="text-mut">{isNew ? "이름·생년월일만" : "-"}</span>;
   return (
     <span className="break-words">
       {keys.map((k, i) => (
         <span key={k}>
-          {i > 0 && <span className="text-ink-faint"> · </span>}
-          <span className="text-ink-soft">{FIELD_LABEL[k]}</span> {show(k, values[k])}
+          {i > 0 && <span className="text-mut"> · </span>}
+          <span className="text-mut">{FIELD_LABEL[k]}</span> {show(k, values[k])}
         </span>
       ))}
     </span>

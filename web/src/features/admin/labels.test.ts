@@ -45,7 +45,7 @@ describe("승인 요청 대상·내용", () => {
       "김하늘 (1950. 1. 2.) · 지워짐",
     );
     expect(approvalTarget(approval({ type: "customer_update", targetId: 3, payload: {}, target: null }))).toBe("지워진 고객");
-    // 사무직이 지금 볼 수 없는 고객(비지원): 지워졌다고 하지 않고, 지우기 요청은 요청할 때의 이름만
+    // 담당자가 지금 볼 수 없는 고객(비지원): 지워졌다고 하지 않고, 지우기 요청은 요청할 때의 이름만
     expect(approvalTarget(approval({ type: "customer_update", targetId: 3, payload: {}, target: null, targetHidden: true }))).toBe("지금 볼 수 없는 고객");
     expect(
       approvalTarget(approval({ type: "customer_delete", targetId: 3, payload: { name: "김하늘", birth: null }, target: null, targetHidden: true })),
@@ -96,7 +96,7 @@ const log = (over: Partial<AuditLog>): AuditLog => ({
 
 describe("감사 로그 내용", () => {
   it("계정 변경은 바뀐 것만", () => {
-    expect(auditDetail(log({ data: { user_id: 2, role: ["staff", "manager"], status: ["active", "active"] } }))).toBe("역할 사무직 → 관리직");
+    expect(auditDetail(log({ data: { user_id: 2, role: ["staff", "manager"], status: ["active", "active"] } }))).toBe("역할 담당자 → 책임자");
     expect(auditDetail(log({ data: { user_id: 2, role: ["staff", "staff"], status: ["active", "disabled"] } }))).toBe("사용 중 → 사용 중지");
   });
 
@@ -158,7 +158,7 @@ describe("알림 내용", () => {
   const n = (kind: string, detail: Record<string, unknown>): Notification => ({ id: 1, kind, detail, createdAt: "2026-12-16T01:00:00.000Z", resolvedBy: null, resolvedAt: null });
   const name = (id: number) => (id === 2 ? "이사무" : null);
   it("어느 탭에서 처리할지 함께", () => {
-    expect(notificationText(n("pending_user", { user_id: 2 }), name)).toEqual({ text: "이사무이(가) 처음 접속해 승인을 기다려요.", tab: "users" });
+    expect(notificationText(n("pending_user", { user_id: 2 }), name)).toEqual({ text: "이사무가 처음 접속해 승인을 기다려요.", tab: "users" });
     expect(notificationText(n("pending_approval", { approvalId: 1, type: "customer_add" }), name).tab).toBe("approvals");
     expect(notificationText(n("old_records", { cutoff: "2023-12-16", provisions: 4, visits: 6 }), name)).toEqual({
       text: "2023. 12. 16. 이전 기록 10건을 정리할 수 있어요.",

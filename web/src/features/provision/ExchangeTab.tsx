@@ -101,23 +101,23 @@ export function ExchangeTab() {
 
       {customer && !selected && (
         <section aria-labelledby="ex-list">
-          <h2 id="ex-list" ref={listHeading} tabIndex={-1} className="text-[17px] font-bold outline-none focus-visible:ring-2 focus-visible:ring-leaf/40 rounded-sm">
+          <h2 id="ex-list" ref={listHeading} tabIndex={-1} className="rounded-key text-[17px] font-bold">
             {customer.name}
-            <span className="num ml-2 text-[15px] font-medium text-ink-soft">{formatDay(customer.birth)}</span>
+            <span className="num ml-2 text-[15px] font-medium text-mut">{formatDay(customer.birth)}</span>
           </h2>
-          <p className="mt-1 text-sm text-ink-soft">최근 {list.data?.days ?? 50}일 안에 받은 것만 교환할 수 있어요.</p>
+          <p className="mt-1 text-sm text-mut">최근 {list.data?.days ?? 50}일 안에 받은 것만 교환할 수 있어요.</p>
           <div className="mt-3">
             {list.isPending ? (
-              <p className="text-ink-soft">불러오는 중…</p>
+              <p className="text-mut">불러오는 중…</p>
             ) : list.isError ? (
-              <div role="alert" className="flex flex-wrap items-center gap-3 rounded-ctl bg-danger-soft px-3 py-2 text-[15px] font-medium text-danger-strong">
+              <div role="alert" className="flex flex-wrap items-center gap-3 rounded-ctl bg-redbg px-3 py-2 text-[15px] font-medium text-red2">
                 목록을 불러오지 못했어요.
                 <Button size="sm" onClick={() => void list.refetch()} pending={list.isFetching}>
                   다시 불러오기
                 </Button>
               </div>
             ) : list.data.provisions.length === 0 ? (
-              <div className="rounded-panel border border-dashed border-line bg-paper/60 px-6 py-10 text-center text-ink-soft">
+              <div className="rounded-panel border border-dashed border-line bg-surface/60 px-6 py-10 text-center text-mut">
                 최근 {list.data.days}일 안에 받은 기록이 없어 교환할 수 없어요.
               </div>
             ) : (
@@ -125,15 +125,15 @@ export function ExchangeTab() {
                 {list.data.provisions.map((p) => {
                   const summary = p.items.map((i) => `${i.name} ${i.quantity}`).join(", ");
                   return (
-                    <li key={p.id} className="flex flex-wrap items-center gap-x-6 gap-y-2 rounded-panel border border-line bg-paper px-4 py-3">
+                    <li key={p.id} className="flex flex-wrap items-center gap-x-6 gap-y-2 rounded-panel border border-line bg-surface px-4 py-3">
                       <div className="min-w-0 flex-1">
                         <p className="num font-semibold">
                           {formatDateTime(p.providedAt)}
-                          <span className="ml-2 text-ink-soft">{formatPoints(p.total)}점</span>
-                          {p.lifelove && <span className="ml-2 text-sm font-medium text-leaf-strong">생명사랑</span>}
-                          {p.exchanges > 0 && <span className="ml-2 text-sm font-medium text-grain-ink">교환 {p.exchanges}번</span>}
+                          <span className="ml-2 text-mut">{formatPoints(p.total)}점</span>
+                          {p.lifelove && <span className="ml-2 text-sm font-medium text-forest">생명사랑</span>}
+                          {p.exchanges > 0 && <span className="ml-2 text-sm font-medium text-warn">교환 {p.exchanges}번</span>}
                         </p>
-                        <p className="mt-0.5 truncate text-sm text-ink-soft" title={summary}>
+                        <p className="mt-0.5 truncate text-sm text-mut" title={summary}>
                           {summary}
                         </p>
                       </div>
@@ -298,9 +298,9 @@ function ExchangeEditor({
       <div className="flex flex-wrap items-center justify-between gap-3">
         <h2 id="ex-edit" className="text-[17px] font-bold">
           <span className="num">{formatDateTime(provision.providedAt)}</span> 제공 교환
-          <span className="num ml-2 font-semibold text-ink-soft">원래 {formatPoints(from)}점</span>
+          <span className="num ml-2 font-semibold text-mut">원래 {formatPoints(from)}점</span>
         </h2>
-        <Button size="sm" variant="ghost" onClick={onBack}>
+        <Button size="sm" variant="quiet" onClick={onBack}>
           목록으로
         </Button>
       </div>
@@ -308,13 +308,13 @@ function ExchangeEditor({
         <ProductEntry ref={entryRef} onAdd={add} onBusyChange={setScanning} />
       </div>
       <div className="mt-4 flex items-center justify-end gap-1">
-        <Button size="sm" variant="ghost" onClick={() => dispatch({ type: "undo" })} disabled={!cart.past.length}>
+        <Button size="sm" variant="quiet" onClick={() => dispatch({ type: "undo" })} disabled={!cart.past.length}>
           되돌리기
         </Button>
-        <Button size="sm" variant="ghost" onClick={() => dispatch({ type: "redo" })} disabled={!cart.future.length}>
+        <Button size="sm" variant="quiet" onClick={() => dispatch({ type: "redo" })} disabled={!cart.future.length}>
           다시 하기
         </Button>
-        <Button size="sm" variant="ghost" onClick={() => dispatch({ type: "reset", lines: original })} disabled={unchanged}>
+        <Button size="sm" variant="quiet" onClick={() => dispatch({ type: "reset", lines: original })} disabled={unchanged}>
           원래대로
         </Button>
       </div>
@@ -329,18 +329,18 @@ function ExchangeEditor({
         />
       </div>
 
-      <div className="sticky bottom-0 z-10 -mx-5 mt-6 border-t border-line bg-rice px-5 pt-3 pb-4 md:-mx-10 md:px-10">
+      <div className="sticky bottom-0 z-10 -mx-5 mt-6 border-t border-line bg-bg px-5 pt-3 pb-4 md:-mx-10 md:px-10">
         <div className="grid gap-3 md:grid-cols-[minmax(0,1fr)_auto] md:items-end md:gap-6">
           <div className="min-w-0">
             <PointsMeter total={total} floor={from} label="교환 후 합계 점수" />
-            <p className="num mt-2 text-sm font-semibold text-ink-soft">
+            <p className="num mt-2 text-sm font-semibold text-mut">
               원래 {formatPoints(from)}점 → 교환 {formatPoints(total)}점 (차액 {diff > 0 ? "+" : ""}
               {formatPoints(diff)}점)
             </p>
             {violations.length > 0 && (
               <ul aria-label="분류 한도를 넘은 것" className="mt-2 flex flex-wrap gap-1.5">
                 {violations.map((v) => (
-                  <li key={`${v.category}:${v.mode === "price" ? v.price : ""}`} className="rounded-full bg-grain px-2.5 py-0.5 text-[13px] font-semibold text-grain-ink">
+                  <li key={`${v.category}:${v.mode === "price" ? v.price : ""}`} className="rounded-full bg-warnbg px-2.5 py-0.5 text-[13px] font-semibold text-warn">
                     {violationText(v)}
                   </li>
                 ))}
@@ -356,9 +356,9 @@ function ExchangeEditor({
               onClick={() => setConfirmOpen(true)}
             >
               교환 기록하기
-              <kbd className="hidden rounded border border-white/30 px-1 text-xs font-medium pointer-fine:inline">Ctrl+Enter</kbd>
+              <kbd className="hidden rounded border border-on/30 px-1 text-xs font-medium pointer-fine:inline">Ctrl+Enter</kbd>
             </Button>
-            {blocked && (scanning || !unchanged) && <p className="text-sm font-medium text-ink-soft md:text-right">{blocked}</p>}
+            {blocked && (scanning || !unchanged) && <p className="text-sm font-medium text-mut md:text-right">{blocked}</p>}
           </div>
         </div>
       </div>

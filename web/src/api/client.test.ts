@@ -20,10 +20,10 @@ describe("api", () => {
   });
 
   it("서버 오류는 code와 안내 문구를 담은 ApiError", async () => {
-    mockFetch({ "GET /api/x": () => ({ status: 403, body: { error: "MANAGER_ONLY", message: "관리직만 할 수 있어요." } }) });
+    mockFetch({ "GET /api/x": () => ({ status: 403, body: { error: "MANAGER_ONLY", message: "책임자만 할 수 있어요." } }) });
     const err = await api.get("/api/x").catch((e: unknown) => e);
     expect(err).toBeInstanceOf(ApiError);
-    expect(err).toMatchObject({ status: 403, code: "MANAGER_ONLY", message: "관리직만 할 수 있어요." });
+    expect(err).toMatchObject({ status: 403, code: "MANAGER_ONLY", message: "책임자만 할 수 있어요." });
   });
 
   it("JSON이 아닌 오류 응답도 처리한다", async () => {

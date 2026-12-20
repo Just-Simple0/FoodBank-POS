@@ -9,9 +9,9 @@ import { DataTable } from "../../components/DataTable";
 import { Tag } from "../../components/Tag";
 import { toastSuccess } from "../../components/toast";
 import { formatCount, formatDateTime } from "../../lib/format";
-import { inputClass } from "../provision/Field";
+import { inputClass, selectClass } from "../../components/Field";
 import { APPROVAL_STATUS_LABEL, approvalChanges, approvalResultPerson, approvalSummary, approvalTarget, approvalTone, approvalTypeLabel } from "./labels";
-import { LoadError, runEach, selectClass, type Ask } from "./ui";
+import { LoadError, runEach, type Ask } from "./ui";
 
 const requester = (a: Approval) => a.requestedByName ?? a.requestedBy;
 /** 승인 확인 창 글. 고객 고치기는 바뀌는 칸을 모두 보인다. */
@@ -21,7 +21,7 @@ function ApproveDescription({ a }: { a: Approval }) {
     <>
       {label(a)} 요청을 승인할까요? 바로 반영돼요.
       {changes.length > 0 && (
-        <span className="mt-2 block max-h-48 overflow-y-auto rounded-ctl bg-husk/60 px-3 py-2 text-sm" tabIndex={0} aria-label="바뀌는 내용">
+        <span className="mt-2 block max-h-48 overflow-y-auto rounded-ctl bg-chip/60 px-3 py-2 text-sm" tabIndex={0} aria-label="바뀌는 내용">
           {changes.map((c) => (
             <span key={c} className="block break-words">
               {c}
@@ -38,7 +38,7 @@ function BulkChanges({ targets }: { targets: readonly Approval[] }) {
   const withChanges = targets.map((a) => ({ a, changes: approvalChanges(a) })).filter((x) => x.changes.length > 0);
   if (withChanges.length === 0) return null;
   return (
-    <span className="mt-2 block max-h-64 overflow-y-auto rounded-ctl bg-husk/60 px-3 py-2 text-sm" tabIndex={0} aria-label="바뀌는 내용">
+    <span className="mt-2 block max-h-64 overflow-y-auto rounded-ctl bg-chip/60 px-3 py-2 text-sm" tabIndex={0} aria-label="바뀌는 내용">
       {withChanges.map(({ a, changes }) => (
         <span key={a.id} className="mb-2 block last:mb-0">
           <span className="block font-semibold">{label(a)}</span>
@@ -58,7 +58,7 @@ function RejectNote({ value, onChange }: { value: string; onChange: (v: string) 
   return (
     <>
       <label htmlFor="reject-note" className="block text-sm font-semibold">
-        거부 사유 <span className="font-normal text-ink-soft">(적지 않아도 돼요)</span>
+        거부 사유 <span className="font-normal text-mut">(적지 않아도 돼요)</span>
       </label>
       <textarea
         id="reject-note"
@@ -71,7 +71,7 @@ function RejectNote({ value, onChange }: { value: string; onChange: (v: string) 
         aria-describedby="reject-note-hint"
         className={inputClass(false, "mt-1.5 h-auto min-h-16 w-full py-2")}
       />
-      <p id="reject-note-hint" className="mt-1 text-sm text-ink-soft">
+      <p id="reject-note-hint" className="mt-1 text-sm text-mut">
         요청한 사람이 내 정보 화면에서 봐요. <span className="num">{value.length}</span>/{REJECT_NOTE_MAX}자
       </p>
     </>
@@ -89,7 +89,7 @@ function Truncated({ text, title }: { text: string; title?: string }) {
 }
 
 /**
- * 사무직이 보낸 승인 요청(예전 앱의 승인 요청 탭). 승인하면 바로 반영된다.
+ * 담당자가 보낸 승인 요청(예전 앱의 승인 요청 탭). 승인하면 바로 반영된다.
  * 거부할 때 사유를 적을 수 있고(고르지 않아도 됨), 요청한 사람이 내 정보에서 본다.
  * 처리한 요청도 지우지 않고 남겨 두어 상태를 바꿔 볼 수 있다.
  */
@@ -231,7 +231,7 @@ export function ApprovalsTab() {
               <input
                 type="checkbox"
                 aria-label="요청 모두 고르기"
-                className="size-4 accent-leaf"
+                className="size-4 accent-pine"
                 checked={allPicked}
                 disabled={rows.length === 0}
                 onChange={(e) => setSelected(e.target.checked ? new Set(rows.map((a) => a.id)) : new Set())}
@@ -241,7 +241,7 @@ export function ApprovalsTab() {
               <input
                 type="checkbox"
                 aria-label={`${label(row.original)} 고르기`}
-                className="size-4 accent-leaf"
+                className="size-4 accent-pine"
                 checked={selected.has(row.original.id)}
                 onChange={(e) => toggle(row.original.id, e.target.checked)}
               />
@@ -310,8 +310,8 @@ export function ApprovalsTab() {
             const a = row.original;
             return (
               <div className="flex items-center gap-2 whitespace-nowrap">
-                <Tag tone={a.status === "approved" ? "leaf" : a.status === "rejected" ? "danger" : "neutral"}>{APPROVAL_STATUS_LABEL[a.status]}</Tag>
-                <span className="num text-sm text-ink-soft">
+                <Tag tone={a.status === "approved" ? "green" : a.status === "rejected" ? "red" : "neutral"}>{APPROVAL_STATUS_LABEL[a.status]}</Tag>
+                <span className="num text-sm text-mut">
                   {a.decidedByName ?? a.decidedBy ?? "-"} · {formatDateTime(a.decidedAt)}
                 </span>
                 {a.note && <Truncated text={`사유: ${a.note}`} />}
@@ -342,7 +342,7 @@ export function ApprovalsTab() {
             </option>
           ))}
         </select>
-        <Button size="sm" variant="ghost" pending={list.isFetching && !list.isPending} onClick={() => void list.refetch()}>
+        <Button size="sm" variant="quiet" pending={list.isFetching && !list.isPending} onClick={() => void list.refetch()}>
           새로 고침
         </Button>
         {picked.length > 0 && (
@@ -373,7 +373,7 @@ export function ApprovalsTab() {
         empty={pending ? "기다리는 승인 요청이 없어요." : `${APPROVAL_STATUS_LABEL[status]}된 요청이 없어요.`}
       />
       )}
-      {!pending && <p className="mt-2 text-sm text-ink-soft">최근 200건까지 보여요.</p>}
+      {!pending && <p className="mt-2 text-sm text-mut">최근 200건까지 보여요.</p>}
       {ask && (
         <ConfirmDialog
           open={askOpen}

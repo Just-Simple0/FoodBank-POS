@@ -6,7 +6,7 @@ import { Tag } from "../../components/Tag";
 import { toastError } from "../../components/toast";
 import { formatDateTime } from "../../lib/format";
 import { notificationLabel, notificationText, type AdminTab } from "./labels";
-import { selectClass } from "./ui";
+import { selectClass } from "../../components/Field";
 import { UpdatePanel } from "./UpdatePanel";
 
 const TAB_LABEL: Record<AdminTab, string> = { users: "사용자 관리로", approvals: "승인 요청으로", notifications: "", data: "데이터 관리로" };
@@ -57,15 +57,15 @@ export function NotificationsTab({ onGo }: { onGo: (tab: AdminTab) => void }) {
         </select>
       </div>
       {list.isPending ? (
-        <p className="text-ink-soft">불러오는 중…</p>
+        <p className="text-mut">불러오는 중…</p>
       ) : list.isError ? (
-        <p role="alert" className="text-danger">
+        <p role="alert" className="text-red">
           알림을 불러오지 못했어요. 잠시 뒤 다시 열어 보세요.
         </p>
       ) : rows.length === 0 ? (
-        <p className="rounded-panel border border-line bg-paper px-5 py-10 text-center text-ink-soft">{open ? "확인할 알림이 없어요." : "알림이 없어요."}</p>
+        <p className="rounded-panel border border-line bg-surface px-5 py-10 text-center text-mut">{open ? "확인할 알림이 없어요." : "알림이 없어요."}</p>
       ) : (
-        <ul className="divide-y divide-line rounded-panel border border-line bg-paper" aria-busy={list.isFetching || undefined}>
+        <ul className="divide-y divide-line rounded-panel border border-line bg-surface" aria-busy={list.isFetching || undefined}>
           {rows.map((n) => {
             const { text, tab } = notificationText(n, userName);
             return (
@@ -73,14 +73,14 @@ export function NotificationsTab({ onGo }: { onGo: (tab: AdminTab) => void }) {
                 <div className="min-w-0 flex-1 basis-72">
                   <p className="flex flex-wrap items-center gap-2">
                     <span className="font-semibold">{notificationLabel(n.kind)}</span>
-                    <span className="num text-sm text-ink-soft">{formatDateTime(n.createdAt)}</span>
+                    <span className="num text-sm text-mut">{formatDateTime(n.createdAt)}</span>
                     {n.resolvedAt && <Tag>확인함</Tag>}
                   </p>
-                  {text && <p className="mt-0.5 break-words text-ink-soft">{text}</p>}
+                  {text && <p className="mt-0.5 break-words text-mut">{text}</p>}
                 </div>
                 <div className="flex gap-1">
                   {tab && (
-                    <Button size="sm" variant="ghost" onClick={() => onGo(tab)}>
+                    <Button size="sm" variant="quiet" onClick={() => onGo(tab)}>
                       {TAB_LABEL[tab]}
                     </Button>
                   )}

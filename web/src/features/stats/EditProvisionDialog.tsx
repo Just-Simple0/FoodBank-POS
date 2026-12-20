@@ -9,10 +9,11 @@ import { Modal } from "../../components/Modal";
 import { toastError, toastSuccess } from "../../components/toast";
 import { formatDateTime, formatDay } from "../../lib/format";
 import { CustomerSearch } from "../provision/CustomerSearch";
-import { inputClass } from "../provision/Field";
+import { inputClass } from "../../components/Field";
+import { Note } from "../../components/Note";
 
-/** 사무직 요청을 보낸 뒤 알림(고치기·지우기·생명사랑 취소 공통). */
-export const REQUESTED = "승인 요청을 보냈어요. 관리직이 승인하면 반영돼요.";
+/** 담당자 요청을 보낸 뒤 알림(고치기·지우기·생명사랑 취소 공통). */
+export const REQUESTED = "승인 요청을 보냈어요. 책임자가 승인하면 반영돼요.";
 
 interface LifeloveAsk {
   provisionId: number;
@@ -29,7 +30,7 @@ function quarterText(q: string): string {
 
 /**
  * 제공 내역 고치기(예전 앱과 같음): 고객과 처리자만. 제공일시·품목은 고칠 수 없다.
- * 사무직이 저장하면 승인 요청이 된다.
+ * 담당자가 저장하면 승인 요청이 된다.
  * 고객을 바꾸면 서버가 새 고객의 한도를 본다(기능 추가 13): 그달에 이미 받아 갔으면 막고,
  * 생명사랑 제공인데 새 고객이 그 분기에 생명사랑을 받았으면 한 번 더 확인받는다.
  */
@@ -114,21 +115,21 @@ export function EditProvisionDialog({ target, manager, onClose }: { target: Prov
       // 저장하는 동안은 닫지 않는다(늦게 온 답이 다음에 연 창을 닫지 않게).
       onOpenChange={(o) => !o && !saving && onClose()}
       title="제공 내역 고치기"
-      description={manager ? undefined : "저장하면 관리직에게 승인 요청이 가요."}
+      description={manager ? undefined : "저장하면 책임자에게 승인 요청이 가요."}
       className="w-[min(92vw,32rem)]"
     >
       {target && (
         <div className="space-y-5">
           <dl className="grid grid-cols-[6rem_1fr] gap-x-3 gap-y-1.5 text-[15px]">
-            <dt className="text-ink-soft">제공일시</dt>
+            <dt className="text-mut">제공일시</dt>
             <dd className="num">{formatDateTime(target.providedAt)}</dd>
-            <dt className="text-ink-soft">지금 고객</dt>
+            <dt className="text-mut">지금 고객</dt>
             <dd>
               <span className="font-semibold">{target.customerName}</span>
-              <span className="num ml-2 text-ink-soft">{formatDay(target.customerBirth)}</span>
+              <span className="num ml-2 text-mut">{formatDay(target.customerBirth)}</span>
             </dd>
           </dl>
-          <p className="text-sm text-ink-faint">제공일시는 고칠 수 없어요.</p>
+          <p className="text-sm text-mut">제공일시는 고칠 수 없어요.</p>
 
           <div>
             <CustomerSearch
@@ -143,11 +144,11 @@ export function EditProvisionDialog({ target, manager, onClose }: { target: Prov
               <p className="mt-2 flex items-center gap-2 text-[15px]" aria-live="polite">
                 <span>
                   바꿀 고객: <span className="font-semibold">{picked.name}</span>
-                  <span className="num ml-2 text-ink-soft">{formatDay(picked.birth)}</span>
+                  <span className="num ml-2 text-mut">{formatDay(picked.birth)}</span>
                 </span>
                 <Button
                   size="sm"
-                  variant="ghost"
+                  variant="quiet"
                   onClick={() => {
                     setPicked(null);
                     setLifeloveAsk(null);
@@ -157,7 +158,7 @@ export function EditProvisionDialog({ target, manager, onClose }: { target: Prov
                 </Button>
               </p>
             )}
-            <p className="mt-1.5 text-sm text-ink-faint">
+            <p className="mt-1.5 text-sm text-mut">
               지원 중인 고객만 찾을 수 있어요. 고객을 바꾸면 방문 기록도 새 고객으로 옮겨 가요. 이 제공의 달에 이미 받아 간 고객으로는 바꿀 수 없어요.
             </p>
           </div>
@@ -185,12 +186,12 @@ export function EditProvisionDialog({ target, manager, onClose }: { target: Prov
             />
           </div>
 
-          <p className="rounded-ctl bg-grain px-3 py-2 text-sm text-grain-ink">
+          <Note tone="yellow">
             품목과 수량은 여기서 고칠 수 없어요. 품목을 바꿔야 하면 이 내역을 지운 뒤 다시 등록하세요.
-          </p>
+          </Note>
 
           {error && (
-            <p role="alert" className="text-sm font-medium text-danger">
+            <p role="alert" className="text-sm font-medium text-red">
               {error}
             </p>
           )}

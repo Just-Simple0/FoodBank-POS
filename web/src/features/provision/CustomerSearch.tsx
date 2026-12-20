@@ -5,7 +5,8 @@ import { Button } from "../../components/Button";
 import { Modal } from "../../components/Modal";
 import { formatDay, formatPhone } from "../../lib/format";
 import { cn } from "../../lib/cn";
-import { inputClass } from "./Field";
+import { inputClass } from "../../components/Field";
+import { josa } from "../../lib/josa";
 
 export interface CustomerSearchHandle {
   focus: () => void;
@@ -53,7 +54,7 @@ export const CustomerSearch = forwardRef<
       // 찾는 사이 이름을 고쳤으면 옛 결과는 버린다(다른 고객이 대기에 들어가지 않게).
       if (inputRef.current?.value.trim() !== term) return;
       if (hits.length === 0) {
-        setMessage({ text: `‘${term}’(으)로 시작하는 지원 중인 고객이 없어요. 이름을 다시 확인하세요.` });
+        setMessage({ text: `${josa(`‘${term}’`, "(으)로")} 시작하는 지원 중인 고객이 없어요. 이름을 다시 확인하세요.` });
       } else if (hits.length === 1) {
         await pick(hits[0]!, term);
       } else {
@@ -121,7 +122,7 @@ export const CustomerSearch = forwardRef<
       <p
         id={`${id}-msg`}
         aria-live="polite"
-        className={cn("text-sm font-medium [&:not(:empty)]:mt-2", message?.error ? "text-danger" : "text-ink-soft")}
+        className={cn("text-sm font-medium [&:not(:empty)]:mt-2", message?.error ? "text-red" : "text-mut")}
       >
         {message?.text}
       </p>
@@ -156,20 +157,20 @@ export const CustomerSearch = forwardRef<
                 type="button"
                 onClick={() => void pick(c)}
                 disabled={busy}
-                className="grid w-full grid-cols-[minmax(0,1fr)_auto] items-baseline gap-x-4 gap-y-0.5 rounded-ctl px-3 py-2.5 text-left transition-colors duration-150 ease-out hover:bg-leaf-soft focus-visible:bg-leaf-soft"
+                className="grid w-full grid-cols-[minmax(0,1fr)_auto] items-baseline gap-x-4 gap-y-0.5 rounded-ctl px-3 py-2.5 text-left transition-colors duration-150 ease-out hover:bg-mint focus-visible:bg-mint"
               >
                 <span className="truncate font-semibold">
                   {c.name}
-                  {c.gender && <span className="ml-1.5 text-sm font-medium text-ink-soft">{c.gender}</span>}
+                  {c.gender && <span className="ml-1.5 text-sm font-medium text-mut">{c.gender}</span>}
                 </span>
-                <span className="num text-sm text-ink-soft">{formatDay(c.birth)}</span>
-                <span className="truncate text-sm text-ink-soft">{c.region1 || "-"}</span>
-                <span className="num text-sm text-ink-soft">{formatPhone(c.phone)}</span>
+                <span className="num text-sm text-mut">{formatDay(c.birth)}</span>
+                <span className="truncate text-sm text-mut">{c.region1 || "-"}</span>
+                <span className="num text-sm text-mut">{formatPhone(c.phone)}</span>
               </button>
             </li>
           ))}
         </ul>
-        {choices?.length === 20 && <p className="mt-3 text-sm text-ink-soft">20명까지만 보여요. 이름을 더 적어 좁히세요.</p>}
+        {choices?.length === 20 && <p className="mt-3 text-sm text-mut">20명까지만 보여요. 이름을 더 적어 좁히세요.</p>}
       </Modal>
     </>
   );

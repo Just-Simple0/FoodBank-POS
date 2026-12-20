@@ -20,14 +20,14 @@ export function Choice<T extends string>({
   return (
     <fieldset className="min-w-0">
       <legend className="mb-1.5 text-sm font-semibold">{label}</legend>
-      <div className="inline-flex rounded-ctl border border-line bg-paper p-0.5">
+      <div className="inline-flex rounded-ctl border border-line bg-surface p-0.5">
         {options.map((o) => (
           <label
             key={o.value}
             className={cn(
               "relative flex h-8 cursor-pointer items-center rounded-[4px] px-3 text-[15px] font-semibold select-none",
-              "transition-[background-color,color] duration-150 ease-out has-focus-visible:outline-2 has-focus-visible:outline-offset-1 has-focus-visible:outline-leaf",
-              value === o.value ? "bg-leaf text-white" : "text-ink-soft hover:bg-husk hover:text-ink",
+              "transition-[background-color,color] duration-150 ease-out has-focus-visible:outline-[2.5px] has-focus-visible:outline-offset-2 has-focus-visible:outline-pine",
+              value === o.value ? "bg-forest text-on" : "text-mut hover:bg-chip hover:text-ink",
             )}
           >
             <input

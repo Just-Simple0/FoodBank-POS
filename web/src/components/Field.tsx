@@ -1,0 +1,52 @@
+import type { ReactNode } from "react";
+import { cn } from "../lib/cn";
+import { Icon } from "./Icon";
+
+/**
+ * 입력 칸 모양(4판): 옅은 초록 채움만 두고 선은 긋지 않는다. 커서가 들어가면 흰 바탕에 솔색 띠(styles.css의 field).
+ * invalid면 옅은 빨간 바탕과 빨간 테두리. 칸에 aria-invalid를 함께 달면 화면 읽기 프로그램도 알 수 있다.
+ */
+export function inputClass(invalid: boolean, extra?: string) {
+  return cn("field w-full", defaults(extra, "h-11.5", "px-3.5", /(^|\s)px-/), invalid && "is-invalid", extra);
+}
+
+/** 고르는 칸. 입력 칸과 같은 식구(화살표는 브라우저 것). */
+export function selectClass(extra?: string) {
+  return cn("field", defaults(extra, "h-11.5", "pr-2 pl-3", /(^|\s)(px|pl|pr)-/), extra);
+}
+
+/**
+ * 기본 높이·옆 여백·글자 크기. extra가 같은 것을 정하면(예: h-12, px-2, text-base) 기본값은 넣지 않는다(pr·pl 하나만은 덮어써진다).
+ * 같은 속성의 클래스 둘이 붙으면 CSS 순서로 정해져 extra가 지는 일이 있어서다.
+ */
+function defaults(extra: string | undefined, height: string, padding: string, paddingRe: RegExp) {
+  const has = (re: RegExp) => !!extra && re.test(extra);
+  return cn(
+    !has(/(^|\s)(h|size)-/) && height,
+    !has(paddingRe) && padding,
+    !has(/(^|\s)text-(xs|sm|base|lg|xl|\[\d)/) && "text-[15px]",
+  );
+}
+
+/** 표 줄 안처럼 좁은 곳의 고르는 칸. */
+export const smallSelectClass = "field h-8.5 rounded-ctl-sm pr-1 pl-2 text-[13.5px]";
+
+/** 이름표 + 입력 칸 + 오류. 오류는 칸 바로 아래에 빨간 글로, 고칠 방법을 적는다. */
+export function Field({ id, label, hint, error, children }: { id: string; label: string; hint?: string; error?: string; children: ReactNode }) {
+  return (
+    <div className="flex min-w-0 flex-col gap-1.5">
+      <label htmlFor={id} className="flex items-baseline gap-1.5 text-[13.5px] font-bold">
+        {label}
+        {hint && " "}
+        {hint && <span className="text-[12.5px] font-medium text-mut">{hint}</span>}
+      </label>
+      {children}
+      {error && (
+        <p id={`${id}-error`} className="flex items-center gap-[5px] text-[12.5px] font-semibold text-red">
+          <Icon name="alert" size={14} />
+          {error}
+        </p>
+      )}
+    </div>
+  );
+}

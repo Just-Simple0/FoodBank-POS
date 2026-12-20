@@ -60,7 +60,7 @@ const dash = (over: Partial<Dashboard> = {}): Dashboard => ({
   ...over,
 });
 
-describe("대시보드", () => {
+describe("오늘 화면", () => {
   it("이용 고객 수·제공 물품·최근 상품을 보여 주고, 카드를 누르면 그 화면으로 간다", async () => {
     const user = userEvent.setup();
     const calls = stub(() => ({ body: dash() }));
@@ -112,7 +112,7 @@ describe("대시보드", () => {
     stub(() => (fail ? { status: 500, body: { error: "INTERNAL", message: "x" } } : { body: dash({ holidaysUnknown: true }) }));
     renderApp("/");
     const alert = await screen.findByRole("alert");
-    expect(alert).toHaveTextContent("대시보드 숫자를 불러오지 못했어요.");
+    expect(alert).toHaveTextContent("오늘 숫자를 불러오지 못했어요");
     fail = false;
     await user.click(within(alert).getByRole("button", { name: "다시 불러오기" }));
     expect(await screen.findByText(/공휴일 목록을 받아오지 못해/)).toBeInTheDocument();
