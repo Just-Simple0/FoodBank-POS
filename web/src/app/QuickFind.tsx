@@ -227,9 +227,8 @@ function Finder({ manager, onChoose }: { manager: boolean; onChoose: (item: Item
 
   /** 아직 답을 기다리는 검색이 있다(한쪽이 먼저 실패해도 다른 쪽을 기다린다). */
   const pending = showData && !settled && !failed;
-  const [enterWaiting, setEnterWaiting] = useState(false);
-  // 글자를 더 치면 기다리던 Enter는 버린다.
-  useEffect(() => setEnterWaiting(false), [typed]);
+  /** 찾는 중에 Enter를 누른 검색어. 답이 오면 그 검색어가 아직 칸에 있을 때만 맨 위 줄을 고른다. */
+  const [enterWaiting, setEnterWaiting] = useState<string | null>(null);
 
   const [active, setActive] = useState(0);
   // 결과가 바뀌면 맨 위로.
@@ -253,7 +252,7 @@ function Finder({ manager, onChoose }: { manager: boolean; onChoose: (item: Item
       e.preventDefault();
       // 찾는 중이면 답이 온 뒤 맨 위 줄을 고른다(앞 검색어의 결과나, 먼저 나온 화면 이름을 고르지 않게).
       if (pending) {
-        setEnterWaiting(true);
+        setEnterWaiting(typed);
         return;
       }
       if (current) onChoose(current);
@@ -262,14 +261,20 @@ function Finder({ manager, onChoose }: { manager: boolean; onChoose: (item: Item
   };
 
   useEffect(() => {
-    if (!enterWaiting || pending) return;
-    setEnterWaiting(false);
+    if (enterWaiting === null) return;
+    // 글자를 바꾸거나 지웠으면 기다리던 Enter는 버린다(지운 뒤 빈 칸의 첫 줄 '오늘'로 가지 않게).
+    if (enterWaiting !== typed) {
+      setEnterWaiting(null);
+      return;
+    }
+    if (pending) return;
+    setEnterWaiting(null);
     // 한쪽이라도 실패했으면 무엇이 맨 위였을지 알 수 없으니 저절로 고르지 않는다. 보이는 목록에서 다시 고르면 된다.
     if (failed) return;
     if (items[0]) onChoose(items[0]);
     else if (nothing) onChoose({ kind: "new-customer" });
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [enterWaiting, pending]);
+  }, [enterWaiting, pending, typed]);
 
   const preview = current?.kind === "customer" ? current.customer : null;
   const enterLabel = current ? ENTER_LABEL[current.kind] : nothing ? "고객 등록하기" : null;

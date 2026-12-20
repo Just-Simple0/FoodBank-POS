@@ -162,6 +162,31 @@ describe("전체 찾기(Ctrl+K)", () => {
     expect(screen.getByRole("dialog", { name: "전체 찾기" }).querySelector(".animate-spin")).toBeNull();
   });
 
+  it("찾는 중에 Enter를 누르고 글자를 지우면 기다리던 Enter는 버린다", async () => {
+    let release: () => void = () => {};
+    const slow = new Promise<void>((r) => (release = r));
+    mockFetch({
+      "GET /api/me": () => ({ body: staff() }),
+      "GET /api/customers?q=%EB%B0%95%EA%B5%AC": async () => {
+        await slow;
+        return { body: page([cust()]) };
+      },
+      "GET /api/products/search?q=%EB%B0%95%EA%B5%AC": () => ({ body: { products: [] } }),
+    });
+    const { router } = renderApp("/customers?q=x");
+    await screen.findByRole("navigation", { name: "메뉴" });
+    ctrlK();
+    const input = await finder();
+    await userEvent.type(input, "박구");
+    await userEvent.keyboard("{Enter}");
+    await userEvent.clear(input);
+    release();
+    await new Promise((r) => setTimeout(r, 50));
+    expect(router.state.location.pathname + router.state.location.search).toBe("/customers?q=x");
+    expect(screen.getByRole("combobox", { name: "고객 · 상품 · 화면 찾기" })).toBeInTheDocument();
+    expect(screen.queryByRole("dialog", { name: "고객 정보" })).not.toBeInTheDocument();
+  });
+
   it("바코드로 상품을 찾아 Enter로 상품 정보 창을 연다", async () => {
     const product = { id: 5, name: "두유 190ml", category: "음료", price: 1.5, barcode: "8801234567890" };
     mockFetch({
