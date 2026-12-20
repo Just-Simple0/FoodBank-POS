@@ -18,7 +18,6 @@ export type LegacyDoc = Record<string, unknown> & { _id: string };
 /** 가져오기가 읽는 컬렉션 파일. */
 export const IMPORTED_FILES = [
   "users",
-  "users__logins",
   "products",
   "stats",
   "customers",
@@ -30,6 +29,11 @@ export const IMPORTED_FILES = [
 ] as const;
 /** 읽지만 옮기지 않는 파일(계산용 캐시, 처리 화면이 없던 요청). 개수만 보고서에 남긴다. */
 export const SKIPPED_FILES = ["stats_daily", "meta", "adminCounters", "deletionRequests", "sales"] as const;
+/**
+ * 예전 내보내기 도구가 만들던 파일(예전 앱의 로그인 기록, users/{uid}/logins). 지금 도구는 만들지 않는다.
+ * 그 전에 내보낸 폴더에 있으면 개수만 보고서에 남기고 옮기지 않는다. 없어도 된다.
+ */
+export const OLD_EXPORT_FILES = ["users__logins"] as const;
 
 /** manifest.json의 파일별 건수. 내보내기 도구는 모든 파일을 다 쓴 뒤 마지막에 manifest를 쓴다. */
 function manifestCounts(dir: string): Record<string, number> {
@@ -105,9 +109,17 @@ export function readCollection(dir: string, name: string): LegacyDoc[] {
   return out;
 }
 
+/**
+ * 이번 내보내기의 manifest에 적힌 파일만 읽고, 없으면 null(OLD_EXPORT_FILES처럼 없어도 되는 파일).
+ * manifest에 적힌 파일은 건수 검사를 거쳤다. 폴더에 남은 다른 내보내기의 파일은 세지도 읽지도 않는다.
+ */
+export function readListedCollection(dir: string, name: string): LegacyDoc[] | null {
+  return Object.hasOwn(manifestCounts(dir), name) ? readCollection(dir, name) : null;
+}
+
 /** 폴더에 있는 .jsonl 중 가져오기가 모르는 이름(새로 생긴 컬렉션일 수 있다). */
 export function unknownFiles(dir: string): string[] {
-  const known = new Set<string>([...IMPORTED_FILES, ...SKIPPED_FILES]);
+  const known = new Set<string>([...IMPORTED_FILES, ...SKIPPED_FILES, ...OLD_EXPORT_FILES]);
   return fs
     .readdirSync(dir)
     .filter((f) => f.endsWith(".jsonl"))
@@ -300,8 +312,6 @@ export class Report {
 export const ISSUE_TEXT: Record<string, string> = {
   "users.same_uid_skipped": "같은 uid의 예전 계정 문서가 둘 이상(처음 것만 넣음, 파일 줄 번호)",
   "users.same_email": "같은 이메일을 쓰는 예전 계정이 둘 이상(모두 넣고, 이메일로 찾을 때는 처음 계정)",
-  "login_events.no_time_skipped": "시각이 없는 로그인 기록(넣지 않음)",
-  "login_events.no_user": "주인 계정을 찾을 수 없는 로그인 기록(계정 없이 넣음, 파일 줄 번호)",
   "products.bad_price_skipped": "가격을 읽을 수 없거나 0~999.5 밖인 상품(넣지 않음, 파일 줄 번호)",
   "products.no_name": "이름이 빈 상품",
   "products.price_not_half_point": "가격이 0.5 단위가 아닌 상품(소수 첫째 자리까지 넣음)",

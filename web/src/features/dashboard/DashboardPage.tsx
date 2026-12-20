@@ -1,5 +1,7 @@
 import type { ReactNode } from "react";
-import { useId, useRef, useState } from "react";
+import { useId } from "react";
+// 날짜 계산기(#28로 숨김): 살릴 때 위 줄을 지우고 아래 줄의 주석을 푼다.
+// import { useId, useRef, useState } from "react";
 import { Link } from "react-router";
 import { useDashboard } from "../../api/dashboard";
 import { Button } from "../../components/Button";
@@ -8,19 +10,33 @@ import { cn } from "../../lib/cn";
 import { formatCount, formatDay, todayKst } from "../../lib/format";
 import { Change } from "../stats/StatCards";
 import { addDays, dayWithWeekday } from "../stats/periods";
-import { ExpiryDialog, SNACK_DRINK_DAYS, FOOD_DAILY_DAYS } from "./ExpiryDialog";
+import { SNACK_DRINK_DAYS, FOOD_DAILY_DAYS } from "./ExpiryDialog";
+// 날짜 계산기(#28로 숨김): 살릴 때 위 줄을 지우고 아래 줄의 주석을 푼다.
+// import { ExpiryDialog, SNACK_DRINK_DAYS, FOOD_DAILY_DAYS } from "./ExpiryDialog";
 import { VisitTrend } from "./VisitTrend";
 
 /**
  * 첫 화면. 예전 앱의 카드 넷을 옮겼다.
- * 이용 고객 수·오늘 제공된 물품은 통계로, 최근 상품 내역은 상품으로 가고, 임박 기준일은 날짜 계산기를 연다.
+ * 이용 고객 수·오늘 제공된 물품은 통계로, 최근 상품 내역은 상품으로 간다. 임박 기준일은 날짜만 보인다.
  * 카드 전체를 누를 수 있게 제목의 링크·버튼이 카드를 덮는다. 카드 안에서 따로 누를 것(방문 추이의 그래프·표로 보기)은 덮개 위에 둔다.
+ *
+ * 날짜 계산기(예전 앱의 '날짜 계산기' 창, ExpiryDialog.tsx)는 쓰임이 드물어 #28에서 주석으로 숨겼다(지우지 않음).
+ * 쓰고 있었다면 이 파일에서 "날짜 계산기(#28로 숨김)" 주석이 붙은 곳 다섯 군데를 그대로 따라 하면 살아난다.
+ *   1. 맨 위 import 두 줄: 지금 줄을 지우고 주석의 줄(useRef·useState, ExpiryDialog)을 푼다.
+ *   2. 이 함수 첫머리의 expiryOpen·expiryButton 두 줄의 주석을 푼다.
+ *   3. 임박 기준일 카드: title="임박 기준일"을 지우고 주석의 title(누르면 계산기를 여는 버튼)을 푼다.
+ *   4. 같은 카드의 안내 문장 끝에 주석의 "누르면 다른 날로 계산할 수 있어요."를 되붙인다.
+ *   5. 맨 아래 <ExpiryDialog …/>의 주석을 푼다.
+ * 그리고 DashboardPage.test.tsx에서 두 곳을 고친다: it.skip("날짜 계산기를 …")을 it으로 바꾸고,
+ * "임박 기준일 … 숨겨 둔다" 테스트의 마지막 줄(카드에 버튼이 없다는 검사)을 지운다.
+ * 계산기 자체와 그 테스트(ExpiryDialog.test.tsx)는 숨긴 동안에도 그대로 돈다.
  */
 export function DashboardPage() {
   const q = useDashboard();
   const d = q.data;
-  const [expiryOpen, setExpiryOpen] = useState(false);
-  const expiryButton = useRef<HTMLButtonElement>(null);
+  // 날짜 계산기(#28로 숨김): 살릴 때 아래 두 줄의 주석을 푼다.
+  // const [expiryOpen, setExpiryOpen] = useState(false);
+  // const expiryButton = useRef<HTMLButtonElement>(null);
   const today = todayKst();
 
   return (
@@ -85,11 +101,13 @@ export function DashboardPage() {
         </Card>
 
         <Card
-          title={
-            <button ref={expiryButton} type="button" className="stretch text-left" onClick={() => setExpiryOpen(true)} aria-haspopup="dialog">
-              임박 기준일
-            </button>
-          }
+          title="임박 기준일"
+          // 날짜 계산기(#28로 숨김): 살릴 때 위 title을 지우고 아래 title의 주석을 푼다.
+          // title={
+          //   <button ref={expiryButton} type="button" className="stretch text-left" onClick={() => setExpiryOpen(true)} aria-haspopup="dialog">
+          //     임박 기준일
+          //   </button>
+          // }
         >
           <dl className="grid grid-cols-[auto_1fr] items-baseline gap-x-4 gap-y-2.5">
             <dt className="text-sm text-ink-soft">오늘</dt>
@@ -100,7 +118,8 @@ export function DashboardPage() {
             <dd className="num text-lg font-bold">{formatDay(addDays(today, FOOD_DAILY_DAYS))}</dd>
           </dl>
           <p className="mt-3 text-sm text-ink-faint">
-            오늘에서 {SNACK_DRINK_DAYS}일, {FOOD_DAILY_DAYS}일 뒤예요. 누르면 다른 날로 계산할 수 있어요.
+            오늘에서 {SNACK_DRINK_DAYS}일, {FOOD_DAILY_DAYS}일 뒤예요.
+            {/* 날짜 계산기(#28로 숨김): 살릴 때 위 문장 끝에 " 누르면 다른 날로 계산할 수 있어요."를 되붙인다. */}
           </p>
         </Card>
       </div>
@@ -110,8 +129,8 @@ export function DashboardPage() {
           {d.holidaysUnknown && " 공휴일 목록을 받아오지 못해 이번에는 주말과 근로자의 날만 건너뛰었어요."}
         </p>
       )}
-      {/* 닫으면 연 버튼으로 초점을 돌려준다(Radix Trigger가 아니라 직접 맞춘다). */}
-      <ExpiryDialog open={expiryOpen} onOpenChange={setExpiryOpen} restoreFocus={() => expiryButton.current?.focus()} />
+      {/* 날짜 계산기(#28로 숨김): 살릴 때 아래 줄의 주석을 푼다. 닫으면 연 버튼으로 초점을 돌려준다(Radix Trigger가 아니라 직접 맞춘다). */}
+      {/* <ExpiryDialog open={expiryOpen} onOpenChange={setExpiryOpen} restoreFocus={() => expiryButton.current?.focus()} /> */}
     </>
   );
 }

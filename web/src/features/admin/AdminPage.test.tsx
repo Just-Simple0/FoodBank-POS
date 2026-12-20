@@ -86,7 +86,6 @@ const log = (id: number, over: Partial<AuditLog> = {}): AuditLog => ({
 });
 
 const zeroCounts = { provisions: 0, visits: 0, approvals: 0, auditLogs: 0, loginEvents: 0, notifications: 0, deletedRequests: 0 };
-const counters = { rolesChanged: 0, usersDisabled: 0, devicesRevoked: 0, usersApproved: 0 };
 
 function base(extra: Record<string, Route> = {}) {
   return stub({
@@ -94,7 +93,6 @@ function base(extra: Record<string, Route> = {}) {
     "GET /api/admin/notifications": () => ({ body: { notifications: [] } }),
     "GET /api/admin/summary": () => ({ body: { pendingUsers: 1, pendingApprovals: 2, openNotifications: 120 } }),
     "GET /api/admin/users": () => ({ body: { users: USERS } }),
-    "GET /api/admin/counters": () => ({ body: { today: { ...counters, rolesChanged: 2 }, week: { ...counters, usersApproved: 5 } } }),
     "GET /api/admin/audit-logs": () => ({ body: { logs: [], next: null } }),
     "GET /api/admin/approvals": () => ({ body: { approvals: [] } }),
     "GET /api/admin/cleanup/records": () => ({ body: { cutoff: "2023-12-16", counts: zeroCounts, phrase: "DELETE-DATA" } }),
@@ -135,12 +133,10 @@ describe("관리 화면 탭", () => {
 });
 
 describe("사용자 관리", () => {
-  it("변동 카드와 계정 목록, 승인 대기 계정은 고른 역할로 승인한다", async () => {
+  it("계정 목록, 승인 대기 계정은 고른 역할로 승인한다", async () => {
     const u = userEvent.setup();
     const calls = base({ "POST /api/admin/users/4/approve": () => ({ body: { user: user({ id: 4, status: "active" }) } }) });
     renderApp("/admin");
-    const today = await screen.findByRole("heading", { name: "오늘 변동" });
-    await waitFor(() => expect(within(today.parentElement!).getByText("역할 변경").nextSibling).toHaveTextContent("2"));
     const table = await screen.findByRole("table", { name: "계정 목록" });
     expect(await within(table).findByText("(나)")).toBeInTheDocument();
     // 승인 대기 계정은 고를 수 없다

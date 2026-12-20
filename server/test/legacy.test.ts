@@ -8,8 +8,7 @@ import request from "supertest";
 import { createApp } from "../src/app.js";
 import type { Pool } from "../src/db.js";
 import { ISSUE_TEXT, issueLine, LegacyImportError, legacyDay, readCollection, when } from "../src/legacy/data.js";
-import { demoBarcode, demoExport, writeDemoExport } from "../src/legacy/demo.js";
-import { isDemoExport, isFakeExport, writeFakeExport } from "../src/legacy/fake.js";
+import { demoBarcode, demoExport, isDemoExport, isFakeExport, writeDemoExport, writeFakeExport } from "../src/legacy/fake.js";
 import { importLegacy, type LegacyImportResult } from "../src/legacy/import.js";
 import { demoConfirmProblem, demoInstallProblem, practiceProblem, testInstallMarked } from "../src/legacy/practice.js";
 import { isEan13 } from "../src/points.js";
@@ -127,7 +126,9 @@ describe("가짜 내보내기로 옮기고 맞춰 보기", () => {
     assert.equal(c.provisions, 18);
     assert.deepEqual(result.issues["provisions.item_sum_too_big_skipped"]?.samples, ["provisions:18"]);
     assert.equal(c.users, 4);
-    assert.equal(c.login_events, 4);
+    // 예전 로그인 기록은 옮기지 않고 개수만 남긴다(예전 도구로 내보낸 폴더에만 있다).
+    assert.equal(c.login_events, undefined);
+    assert.equal(c["not_imported.users__logins"], 5);
     assert.equal(c.approvals, 2);
     assert.deepEqual(result.unknownFiles, ["newCollection"]);
     assert.equal(result.issues["provisions.no_time_skipped"]?.count, 1);
@@ -138,19 +139,18 @@ describe("가짜 내보내기로 옮기고 맞춰 보기", () => {
     for (const k of Object.keys(ISSUE_TEXT)) assert.ok(guide.includes(`| \`${k}\` |`), `안내서에 없음: ${k}`);
   });
 
-  it("같은 uid 계정은 하나만, 로그인 기록은 계정 문서 이름으로 잇는다", async () => {
+  it("같은 uid 계정은 하나만 넣고, 예전 로그인 기록은 옮기지 않는다", async () => {
     assert.deepEqual(result.issues["users.same_uid_skipped"]?.samples, ["users:5"]);
-    const { rows } = await pool.query<{ legacy_uid: string; display_name: string; logins: number }>(
-      `SELECT u.legacy_uid, u.display_name, (SELECT count(*)::int FROM login_events l WHERE l.user_id = u.id) AS logins
-         FROM users u WHERE legacy_uid IS NOT NULL ORDER BY legacy_uid`,
+    const { rows } = await pool.query<{ legacy_uid: string; display_name: string }>(
+      "SELECT legacy_uid, display_name FROM users WHERE legacy_uid IS NOT NULL ORDER BY legacy_uid",
     );
     assert.deepEqual(rows, [
-      { legacy_uid: "uidBoss", display_name: "관리 나", logins: 1 },
-      { legacy_uid: "uidMgr", display_name: "관리 라", logins: 1 },
-      { legacy_uid: "uidNew", display_name: "신규 다", logins: 0 },
-      { legacy_uid: "uidStaff", display_name: "직원 가", logins: 1 },
+      { legacy_uid: "uidBoss", display_name: "관리 나" },
+      { legacy_uid: "uidMgr", display_name: "관리 라" },
+      { legacy_uid: "uidNew", display_name: "신규 다" },
+      { legacy_uid: "uidStaff", display_name: "직원 가" },
     ]);
-    assert.deepEqual(result.issues["login_events.no_user"]?.samples, ["users__logins:5"]);
+    assert.equal((await pool.query("SELECT count(*)::int AS n FROM login_events")).rows[0].n, 0);
   });
 
   it("DB 칸을 넘는 수량·점수는 고치고 알린다", async () => {
@@ -263,6 +263,29 @@ describe("가짜 내보내기로 옮기고 맞춰 보기", () => {
   });
 });
 
+describe("예전 내보내기의 로그인 기록 파일", () => {
+  let db: Awaited<ReturnType<typeof createTestDb>>;
+  before(async () => {
+    db = await createTestDb();
+  });
+  after(async () => {
+    await db.drop();
+  });
+
+  it("이번 manifest에 없는 남은 파일은 세지도 읽지도 않는다(깨져 있어도 옮긴다)", async () => {
+    const dir = fakeDir();
+    const file = path.join(dir, "manifest.json");
+    const m = JSON.parse(fs.readFileSync(file, "utf8"));
+    delete m.counts.users__logins;
+    fs.writeFileSync(file, JSON.stringify(m));
+    fs.appendFileSync(path.join(dir, "users__logins.jsonl"), "깨진 줄\n");
+    const result = await importLegacy(db.pool, dir, NOW);
+    assert.equal(result.counts["not_imported.users__logins"], undefined);
+    assert.ok(!result.unknownFiles.includes("users__logins"));
+    assert.equal(result.counts.customers, 31);
+  });
+});
+
 describe("옮기다 멈추면 아무것도 남기지 않는다", () => {
   let db: Awaited<ReturnType<typeof createTestDb>>;
   before(async () => {
@@ -289,7 +312,7 @@ describe("옮기다 멈추면 아무것도 남기지 않는다", () => {
     fs.appendFileSync(path.join(dir, "customers.jsonl"), line + "\n");
     syncManifest(dir);
     await assert.rejects(importLegacy(db.pool, dir, NOW));
-    for (const t of ["users", "login_events", "customers", "products", "category_policies"]) {
+    for (const t of ["users", "customers", "products", "category_policies"]) {
       assert.equal((await db.pool.query(`SELECT count(*)::int AS n FROM ${t}`)).rows[0].n, 0, t);
     }
     // 되돌린 뒤에는 그대로 다시 옮길 수 있다.
@@ -394,6 +417,9 @@ describe("시험용 합성 데이터", () => {
 
   it("옮겨도 '확인할 것'이 없고, 확인 도구가 모두 맞다고 한다", async () => {
     assert.deepEqual(result.issues, {});
+    // 지금 내보내기 도구처럼 로그인 기록 파일이 없어도 옮긴다.
+    assert.equal(fs.existsSync(path.join(dir, "users__logins.jsonl")), false);
+    assert.equal(result.counts["not_imported.users__logins"], undefined);
     assert.equal(result.counts.customers, 150);
     const checks = await verifyLegacy(db.pool, dir, { sample: 30, now: NOW });
     assert.deepEqual(checks.filter((c) => !c.ok && !c.info).map((c) => c.name), []);

@@ -20,7 +20,10 @@ export function encode(v) {
   return o;
 }
 
-/** 내보내는 컬렉션. auth_links(소셜 로그인 연결)는 새 앱에서 쓰지 않아 내보내지 않는다. */
+/**
+ * 내보내는 컬렉션. auth_links(소셜 로그인 연결)와 users/{uid}/logins(로그인 기록 하위 컬렉션)는
+ * 새 앱에서 쓰지 않아 내보내지 않는다.
+ */
 export const COLLECTIONS = [
   "customers",
   "provisions",
@@ -39,9 +42,6 @@ export const COLLECTIONS = [
 ];
 /** 알지만 내보내지 않는 컬렉션. */
 export const NOT_EXPORTED = ["auth_links"];
-/** 하위 컬렉션: users/{uid}/logins → users__logins.jsonl */
-export const SUBCOLLECTIONS = [{ parent: "users", name: "logins" }];
-
 /** Firestore에 있는 최상위 컬렉션 중 이 도구가 모르는 이름(새로 생긴 것일 수 있다). */
 export function unknownCollections(names) {
   const known = new Set([...COLLECTIONS, ...NOT_EXPORTED]);

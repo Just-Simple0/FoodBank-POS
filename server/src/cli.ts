@@ -25,8 +25,7 @@ import { UpdateBusyError, UpdateChecker, type UpdateControl } from "./update-che
 import { acquireUpdateLock, updateLocked } from "./update-lock.js";
 import { readStatus, writeStatus } from "./update-status.js";
 import { checkExportDir, issueLine, LegacyImportError } from "./legacy/data.js";
-import { writeDemoExport } from "./legacy/demo.js";
-import { isDemoExport, isFakeExport, writeFakeExport } from "./legacy/fake.js";
+import { isDemoExport, isFakeExport, writeDemoExport, writeFakeExport } from "./legacy/fake.js";
 import { demoConfirmProblem, demoInstallProblem, installedDatabaseUrl, practiceProblem, testInstallMarked } from "./legacy/practice.js";
 import { importLegacy } from "./legacy/import.js";
 import { verifyLegacy } from "./legacy/verify.js";

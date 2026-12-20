@@ -156,20 +156,6 @@ export const setSharedAccount = (id: number, shared: boolean) => api.post<{ user
 export const revokeDevice = (id: number) => api.post<{ device: Device }>(`/api/admin/devices/${id}/revoke`);
 export const unblockDevice = (id: number) => api.post<{ device: Device }>(`/api/admin/devices/${id}/unblock`);
 
-export interface CounterSet {
-  rolesChanged: number;
-  usersDisabled: number;
-  devicesRevoked: number;
-  usersApproved: number;
-}
-
-export function useCounters() {
-  return useQuery({
-    queryKey: [...adminKey, "counters"],
-    queryFn: () => api.get<{ today: CounterSet; week: CounterSet }>("/api/admin/counters"),
-  });
-}
-
 // ── 감사 로그 ──
 
 export const AUDIT_GROUPS = ["all", "accounts", "approvals", "customers", "products", "provisions", "data"] as const;

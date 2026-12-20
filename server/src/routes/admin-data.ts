@@ -15,7 +15,6 @@ import type { Pool } from "../db.js";
 import { readSnapshot } from "../db.js";
 import { HttpError } from "../errors.js";
 import { requireAccess, requireManager, type AccessDeps } from "../gate.js";
-import { dayKey, kstDate } from "../kst.js";
 import {
   countOldRecords,
   cutoffDay,
@@ -79,7 +78,7 @@ export interface AdminDataOptions {
 }
 
 /**
- * 관리 화면(7단계): 탭 배지, 변동 카드, 감사 로그, 방문 기록 백업, 오래된 기록·고객 정리, 백업 내보내기.
+ * 관리 화면(7단계): 탭 배지, 감사 로그, 방문 기록 백업, 오래된 기록·고객 정리, 백업 내보내기.
  * 관리직만.
  */
 export function adminDataRouter(pool: Pool, deps: AccessDeps, now: () => Date, opts: AdminDataOptions = {}): Router {
@@ -96,25 +95,6 @@ export function adminDataRouter(pool: Pool, deps: AccessDeps, now: () => Date, o
     );
     const s = rows[0]!;
     res.json({ pendingUsers: s.users, pendingApprovals: s.approvals, openNotifications: s.notifications });
-  });
-
-  // "오늘 변동"·"최근 7일 변동" 카드. 예전 앱의 역할·비활성·초기화·삭제 중 이 앱에 있는 것과 기기 해제·계정 승인.
-  r.get("/counters", async (_req, res) => {
-    const today = dayKey(kstDate(now()));
-    const todayStart = new Date(`${today}T00:00:00+09:00`);
-    const weekStart = new Date(todayStart.getTime() - 6 * 86_400_000);
-    const count = (since: string) => `
-      count(*) FILTER (WHERE created_at >= ${since} AND type = 'user_updated' AND data->'role'->>0 IS DISTINCT FROM data->'role'->>1)::int AS "${since === "$1" ? "t" : "w"}_roles",
-      count(*) FILTER (WHERE created_at >= ${since} AND type = 'user_updated' AND data->'status'->>1 = 'disabled' AND data->'status'->>0 IS DISTINCT FROM 'disabled')::int AS "${since === "$1" ? "t" : "w"}_disabled",
-      count(*) FILTER (WHERE created_at >= ${since} AND type = 'device_revoked')::int AS "${since === "$1" ? "t" : "w"}_devices",
-      count(*) FILTER (WHERE created_at >= ${since} AND type = 'user_approved')::int AS "${since === "$1" ? "t" : "w"}_approved"`;
-    const { rows } = await pool.query<Record<string, number>>(
-      `SELECT ${count("$1")}, ${count("$2")} FROM audit_logs WHERE created_at >= $2`,
-      [todayStart, weekStart],
-    );
-    const x = rows[0]!;
-    const pick = (p: string) => ({ rolesChanged: x[`${p}_roles`]!, usersDisabled: x[`${p}_disabled`]!, devicesRevoked: x[`${p}_devices`]!, usersApproved: x[`${p}_approved`]! });
-    res.json({ today: pick("t"), week: pick("w") });
   });
 
   // 감사 로그. 최근 것부터 50개씩, before로 더 보기.
