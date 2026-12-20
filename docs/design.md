@@ -39,7 +39,7 @@
 - 127.0.0.1로 온 요청은 신원 헤더가 있어도 `NOT_TAILNET`(403)이다. 메인 PC의 브라우저도 `https://<메인 PC 이름>.<tailnet>.ts.net/`으로 연다. 그러면 소켓 주소가 메인 PC 자신의 tailnet 주소라 메인 PC의 Tailscale 계정으로 잡힌다. 메인 PC의 다른 프로그램도 그 계정 말고 다른 사람으로 행세할 수 없다.
 - 메인 PC의 브라우저가 자기 tailnet 주소로 들어올 때 whois가 메인 PC 자신을 돌려주는지는 실제 메인 PC에서 확인한다(병행 검증 목록).
 - `HOST`는 127.0.0.1(루프백)만 받는다. `pos service`·`pos update`의 응답 확인은 그 주소의 `/api/health`로 한다.
-- 예전 설치의 설정 파일에 남은 것은 받지 않고, 앱 시작·`pos` 명령·`pos service install`이 무엇을 고칠지 알리고 멈춘다: `IDENTITY_MODE=serve`(그 줄을 지우고 `tailscale serve --https=443 off`로 443만 끔 → `pos service install` → 다시 시작), `HOST`에 tailnet IP를 적은 예전 direct 설정(HTTP로 듣던 것, `HOST`를 127.0.0.1로). 순서는 install.md의 "예전 설정에서 옮기기". #14부터 `pos setup`이 쓰던 `IDENTITY_MODE=direct`는 그대로 받고, 새 설치는 이 줄을 쓰지 않는다.
+- 예전 설치의 설정 파일에 남은 것은 받지 않고, 앱 시작·`pos` 명령·`pos service install`이 무엇을 고칠지 알리고 멈춘다: `IDENTITY_MODE=serve`(그 줄을 지우고 `tailscale serve --https=443 --set-path=/ off`로 POS 경로만 끔 → `pos service install` → 다시 시작), `HOST`에 tailnet IP를 적은 예전 direct 설정(HTTP로 듣던 것, `HOST`를 127.0.0.1로). 순서는 install.md의 "예전 설정에서 옮기기". #14부터 `pos setup`이 쓰던 `IDENTITY_MODE=direct`는 그대로 받고, 새 설치는 이 줄을 쓰지 않는다.
 - 시험(`server/test`)과 데모 서버는 `createApp`의 `remoteAddressOf`로 소켓 주소 자리에 가짜 기기 주소를 넣는다. 실제 앱은 이 값을 넣지 않는다.
 
 ### 메인 PC를 여러 사람이 쓸 때

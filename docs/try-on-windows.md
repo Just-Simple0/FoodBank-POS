@@ -43,7 +43,7 @@ gh run download <실행 번호> -R Just-Simple0/FoodBank-POS --pattern "FoodBank
 pos service status
 ```
 
-앱이 이 PC의 Tailscale 주소에 HTTPS를 직접 엽니다. `https://<이 PC 이름>.<tailnet 이름>.ts.net/`을 이 PC나 같은 Tailscale에 로그인한 휴대폰의 브라우저에서 엽니다(이 PC 이름은 Tailscale 창이나 관리 콘솔의 Machines에 나옵니다). 처음 접속하면 기기가 자동으로 등록됩니다. 열리지 않으면 Tailscale 관리 콘솔 → DNS에서 MagicDNS와 HTTPS 인증서가 켜져 있는지, `C:\ProgramData\FoodBankPOS\logs`의 앱 로그에 "HTTPS를 아직 열지 못했어요" 줄이 있는지 보세요. 예전에 `tailscale serve`를 켜 둔 PC라면 `tailscale serve --https=443 off`로 그 포트만 먼저 끕니다(같은 443 포트를 씁니다).
+앱이 이 PC의 Tailscale 주소에 HTTPS를 직접 엽니다. `https://<이 PC 이름>.<tailnet 이름>.ts.net/`을 이 PC나 같은 Tailscale에 로그인한 휴대폰의 브라우저에서 엽니다(이 PC 이름은 Tailscale 창이나 관리 콘솔의 Machines에 나옵니다). 처음 접속하면 기기가 자동으로 등록됩니다. 열리지 않으면 Tailscale 관리 콘솔 → DNS에서 MagicDNS와 HTTPS 인증서가 켜져 있는지, `C:\ProgramData\FoodBankPOS\logs`의 앱 로그에 "HTTPS를 아직 열지 못했어요" 줄이 있는지 보세요. 예전에 `tailscale serve`를 켜 둔 PC라면 `tailscale serve --https=443 --set-path=/ off`로 POS가 쓰던 경로만 먼저 끕니다(같은 443 포트를 씁니다. 443에 다른 Serve 경로가 남으면 `HTTPS_PORT`를 다른 포트로 바꿉니다).
 
 처음 설정이 "포트를 이미 쓰고 있어요"로 멈췄다면 아무것도 만들지 않은 채 멈춘 것입니다. 관리자 권한 PowerShell에서 `pos setup --service --test-install --pg-port 5433`처럼 다른 포트로 다시 합니다(앱 상태 확인 포트는 `--port 3001`). `--test-install`을 빼면 실제 설치로 만들어져 합성 데이터를 넣을 수 없습니다. 설정은 끝나고 서비스 등록만 안 됐다면 마법사가 그렇게 알려 주니 `pos service install`만 하면 됩니다(시험 표시는 이미 설정 파일에 있어요). 설정 파일을 쓴 뒤 DB 준비에서 멈췄다면 창의 안내대로 폴더를 치운 뒤 처음부터 다시 합니다.
 
