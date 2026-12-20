@@ -318,7 +318,7 @@ const POLICIES: Record<string, { mode: string; limit: number; active?: boolean }
 };
 
 const STAFF = [
-  { uid: "demoManager", email: "manager.demo@example.com", name: "시험 관리직", role: "admin" },
+  { uid: "demoManager", email: "manager.demo@example.com", name: "시험 책임자", role: "admin" },
   { uid: "demoStaff1", email: "staff1.demo@example.com", name: "시험 직원1", role: "user" },
   { uid: "demoStaff2", email: "staff2.demo@example.com", name: "시험 직원2", role: "user" },
   { uid: "demoStaff3", email: "staff3.demo@example.com", name: "시험 직원3", role: "user" },

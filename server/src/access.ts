@@ -13,7 +13,7 @@ export interface UserRow {
   display_name: string;
   role: Role;
   status: UserStatus;
-  /** 메인 PC 전용 직원: Tailscale 계정 없이 관리직이 이름과 임시 PIN으로 만든 계정. tailscale_login은 'main-pc:<id>'. */
+  /** 메인 PC 전용 직원: Tailscale 계정 없이 책임자가 이름과 임시 PIN으로 만든 계정. tailscale_login은 'main-pc:<id>'. */
   main_pc_only: boolean;
   /** 공용 계정(메인 PC의 사무실 계정): 이 계정의 기기는 모두 직원을 고르고 PIN을 넣어야 쓴다. */
   shared_account: boolean;
@@ -36,7 +36,7 @@ export interface DeviceRow {
 /** 공용 기기에서 고른 직원으로 쓰는 중이면 그 세션. */
 export interface PinSession {
   id: number;
-  /** 관리직이 준 임시 PIN이라 바꾸기 전에는 PIN 바꾸기만 할 수 있다. */
+  /** 책임자가 준 임시 PIN이라 바꾸기 전에는 PIN 바꾸기만 할 수 있다. */
   mustChange: boolean;
   /** 손대지 않으면 잠기는 시간(역할마다 다름). */
   idleMs: number;
@@ -45,11 +45,11 @@ export interface PinSession {
 /**
  * 요청 하나의 접근 상태.
  * - ok: 승인된 계정 + 등록된 기기
- * - pending_user: 관리직 승인 대기
+ * - pending_user: 책임자 승인 대기
  * - disabled: 사용 중지된 계정
  * - device_limit: 등록 기기가 이미 최대(기존 기기를 해제해야 함)
- * - device_conflict: 이 기기가 다른 계정에 등록돼 있음(관리직이 해제해야 함)
- * - device_blocked: 관리직이 해제한 기기(관리직이 다시 허용해야 함)
+ * - device_conflict: 이 기기가 다른 계정에 등록돼 있음(책임자가 해제해야 함)
+ * - device_blocked: 책임자가 해제한 기기(책임자가 다시 허용해야 함)
  * - pin_required: 공용 계정의 기기(메인 PC)인데 아직 직원을 고르지 않았거나 세션이 끝남. user는 공용 계정
  * 메인 PC에서 직원을 고른 뒤의 ok는 user가 고른 직원이고 pin이 있다.
  */
@@ -123,7 +123,7 @@ async function liveDeviceForNode(c: Client, nodeId: string): Promise<DeviceRow |
   return rows[0];
 }
 
-/** 관리직이 해제해 막아 둔 노드인지. 다시 허용하기 전까지 자동 등록하지 않는다. */
+/** 책임자가 해제해 막아 둔 노드인지. 다시 허용하기 전까지 자동 등록하지 않는다. */
 async function isBlockedNode(c: Queryable, nodeId: string): Promise<boolean> {
   const { rows } = await c.query("SELECT 1 FROM devices WHERE node_id = $1 AND blocked LIMIT 1", [nodeId]);
   return rows.length > 0;
@@ -139,7 +139,7 @@ async function countActive(c: Queryable, userId: number): Promise<number> {
 
 /**
  * 계정·기기 상태를 확인하고 필요하면 등록한다.
- * 처음 보는 계정은 승인 대기로 만들고 관리직 알림을 남긴다.
+ * 처음 보는 계정은 승인 대기로 만들고 책임자 알림을 남긴다.
  * 승인된 계정의 새 기기는 최대 대수까지 자동 등록한다.
  * 이 함수는 어떤 행도 지우지 않는다.
  */

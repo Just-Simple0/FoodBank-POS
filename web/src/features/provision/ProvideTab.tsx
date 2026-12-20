@@ -156,10 +156,10 @@ export function ProvideTab() {
 
   return (
     <div className="grid gap-6 xl:grid-cols-[17rem_minmax(0,1fr)] xl:items-start">
-      <section aria-labelledby="queue-title" className="rounded-panel border border-line bg-paper p-4 xl:sticky xl:top-6">
+      <section aria-labelledby="queue-title" className="rounded-panel border border-line bg-surface p-4 xl:sticky xl:top-6">
         <h2 id="queue-title" className="text-[17px] font-bold">
           대기 중인 고객
-          <span className="num ml-1.5 text-ink-soft">{queue.visitors.length}</span>
+          <span className="num ml-1.5 text-mut">{queue.visitors.length}</span>
         </h2>
         <div className="mt-3">
           <CustomerSearch ref={searchRef} onPick={addVisitor} buttonLabel="추가" focusAfterPick={focusEntry} />
@@ -183,7 +183,7 @@ export function ProvideTab() {
             ))}
           </ul>
         ) : (
-          <p className="mt-3 text-sm text-ink-soft">고객 이름을 찾아 넣으면 고객마다 따로 담을 수 있어요.</p>
+          <p className="mt-3 text-sm text-mut">고객 이름을 찾아 넣으면 고객마다 따로 담을 수 있어요.</p>
         )}
       </section>
 
@@ -204,7 +204,7 @@ export function ProvideTab() {
           }}
         />
       ) : (
-        <div className="rounded-panel border border-dashed border-line bg-paper/60 px-6 py-16 text-center text-ink-soft">
+        <div className="rounded-panel border border-dashed border-line bg-surface/60 px-6 py-16 text-center text-mut">
           고객 이름을 찾아 대기에 넣으세요.
         </div>
       )}
@@ -235,7 +235,7 @@ function QueueItem({
     <li
       className={cn(
         "group flex items-center rounded-ctl transition-colors duration-150 ease-out",
-        selected ? "bg-leaf-soft" : "hover:bg-husk",
+        selected ? "bg-mint" : "hover:bg-chip",
       )}
     >
       <button
@@ -246,19 +246,19 @@ function QueueItem({
         className="flex min-w-0 flex-1 flex-col items-start px-3 py-2 text-left"
       >
         <span className="flex w-full min-w-0 items-center gap-2">
-          <span className={cn("truncate font-semibold", selected && "text-leaf-strong")}>{name}</span>
+          <span className={cn("truncate font-semibold", selected && "text-forest")}>{name}</span>
           {status.data?.visitedThisMonth && (
-            <span className="shrink-0 rounded-full bg-danger-soft px-1.5 text-xs font-semibold text-danger-strong">이번 달 받음</span>
+            <span className="shrink-0 rounded-full bg-redbg px-1.5 text-xs font-semibold text-red2">이번 달 받음</span>
           )}
         </span>
-        <span className="num text-[13px] text-ink-soft">
+        <span className="num text-[13px] text-mut">
           {status.data ? formatDay(status.data.customer.birth) : ""}
           {count > 0 && ` · ${count}개 ${formatPoints(cartTotal(visitor.cart.lines))}점`}
         </span>
       </button>
       <Button
         size="sm"
-        variant="ghost"
+        variant="quiet"
         className="mr-1 w-8 px-0"
         aria-label={`${status.data?.customer.name ?? "고객"} 대기에서 빼기`}
         disabled={removeLocked}
@@ -457,7 +457,7 @@ function VisitorPanel({
         <div className="min-w-0">
           <h2 className="truncate text-[22px] leading-tight font-bold">{s?.customer.name ?? (status.isError ? "고객 정보 없음" : "불러오는 중…")}</h2>
           {s && (
-            <p className="num mt-1 text-ink-soft">
+            <p className="num mt-1 text-mut">
               {formatDay(s.customer.birth)}
               {s.customer.gender && ` · ${s.customer.gender}`} · {formatPhone(s.customer.phone)}
               {s.customer.region1 && ` · ${s.customer.region1}`}
@@ -465,13 +465,13 @@ function VisitorPanel({
           )}
         </div>
         {s?.lastProvision && (
-          <p className="num text-sm text-ink-soft">
+          <p className="num text-sm text-mut">
             지난 제공 {formatDateTime(s.lastProvision.providedAt)} · {formatPoints(s.lastProvision.total)}점
           </p>
         )}
       </div>
       {status.isError && !s && (
-        <div role="alert" className="mt-3 flex flex-wrap items-center gap-x-3 gap-y-2 rounded-ctl bg-danger-soft px-3 py-2 font-medium text-danger-strong">
+        <div role="alert" className="mt-3 flex flex-wrap items-center gap-x-3 gap-y-2 rounded-ctl bg-redbg px-3 py-2 font-medium text-red2">
           고객 정보를 불러오지 못했어요.
           <Button size="sm" onClick={() => void status.refetch()} pending={status.isFetching}>
             다시 불러오기
@@ -479,18 +479,18 @@ function VisitorPanel({
         </div>
       )}
       {s && s.customer.status !== "지원" && (
-        <p role="alert" className="mt-3 rounded-ctl bg-danger-soft px-3 py-2 font-medium text-danger-strong">
+        <p role="alert" className="mt-3 rounded-ctl bg-redbg px-3 py-2 font-medium text-red2">
           지금 {s.customer.status} 상태인 고객이에요. 지원 중인 고객에게만 제공할 수 있어요.
         </p>
       )}
-      {s?.customer.note && <p className="mt-3 rounded-ctl bg-husk px-3 py-2 text-sm whitespace-pre-line">{s.customer.note}</p>}
+      {s?.customer.note && <p className="mt-3 rounded-ctl bg-chip px-3 py-2 text-sm whitespace-pre-line">{s.customer.note}</p>}
       {unanswered ? (
-        <p role="alert" className="mt-3 rounded-ctl bg-grain px-3 py-2 font-medium text-grain-ink">
+        <p role="alert" className="mt-3 rounded-ctl bg-warnbg px-3 py-2 font-medium text-warn">
           방금 보낸 기록의 답을 받지 못했어요. 제공 기록하기를 다시 누르면 같은 기록인지 확인해요(두 번 기록되지 않아요).
         </p>
       ) : (
         s?.visitedThisMonth && (
-          <p role="alert" className="mt-3 rounded-ctl bg-danger-soft px-3 py-2 font-medium text-danger-strong">
+          <p role="alert" className="mt-3 rounded-ctl bg-redbg px-3 py-2 font-medium text-red2">
             이번 달 {formatMonthDay(s.visitedThisMonth)}에 이미 받아 갔어요. 한 달에 한 번만 제공할 수 있어요.
           </p>
         )
@@ -504,16 +504,16 @@ function VisitorPanel({
 
         <div className="mt-4 flex items-center justify-between gap-2">
           <h3 className="text-[15px] font-bold">
-            담은 물건 <span className="num font-semibold text-ink-soft">{cartCount(lines)}개</span>
+            담은 물건 <span className="num font-semibold text-mut">{cartCount(lines)}개</span>
           </h3>
           <div className="flex gap-1">
-            <Button size="sm" variant="ghost" onClick={() => edit({ type: "undo" })} disabled={!visitor.cart.past.length}>
+            <Button size="sm" variant="quiet" onClick={() => edit({ type: "undo" })} disabled={!visitor.cart.past.length}>
               되돌리기
             </Button>
-            <Button size="sm" variant="ghost" onClick={() => edit({ type: "redo" })} disabled={!visitor.cart.future.length}>
+            <Button size="sm" variant="quiet" onClick={() => edit({ type: "redo" })} disabled={!visitor.cart.future.length}>
               다시 하기
             </Button>
-            <Button size="sm" variant="ghost" onClick={() => edit({ type: "clear" })} disabled={!lines.length}>
+            <Button size="sm" variant="quiet" onClick={() => edit({ type: "clear" })} disabled={!lines.length}>
               모두 비우기
             </Button>
           </div>
@@ -522,14 +522,14 @@ function VisitorPanel({
           <CartTable lines={lines} dispatch={edit} onBarcode={(code) => entryRef.current?.scan(code)} onEmpty={focusEntry} />
         </div>
 
-        <div className="sticky bottom-0 z-10 -mx-5 mt-6 border-t border-line bg-rice px-5 pt-3 pb-4 md:-mx-10 md:px-10 xl:mx-0 xl:px-0">
+        <div className="sticky bottom-0 z-10 -mx-5 mt-6 border-t border-line bg-bg px-5 pt-3 pb-4 md:-mx-10 md:px-10 xl:mx-0 xl:px-0">
           <div className="grid gap-3 md:grid-cols-[minmax(0,1fr)_auto] md:items-end md:gap-6">
             <div className="min-w-0">
               <PointsMeter total={total} />
               {violations.length > 0 && (
                 <ul aria-label="분류 한도를 넘은 것" className="mt-3 flex flex-wrap gap-1.5">
                   {violations.map((v) => (
-                    <li key={`${v.category}:${v.mode === "price" ? v.price : ""}`} className="rounded-full bg-grain px-2.5 py-0.5 text-[13px] font-semibold text-grain-ink">
+                    <li key={`${v.category}:${v.mode === "price" ? v.price : ""}`} className="rounded-full bg-warnbg px-2.5 py-0.5 text-[13px] font-semibold text-warn">
                       {violationText(v)}
                     </li>
                   ))}
@@ -542,21 +542,21 @@ function VisitorPanel({
                   <input
                     type="checkbox"
                     name="lifelove"
-                    className="size-4.5 accent-leaf"
+                    className="size-4.5 accent-pine"
                     checked={visitor.lifelove}
                     onChange={(e) => !lockedRef.current && setLifelove(e.target.checked)}
                   />
                   생명사랑
                   {s?.lifeloveThisQuarter && (
-                    <span className="text-sm font-medium text-grain-ink">이번 분기에 이미 받음</span>
+                    <span className="text-sm font-medium text-warn">이번 분기에 이미 받음</span>
                   )}
                 </label>
                 <Button variant="primary" className="h-12 px-6 text-base" onClick={() => void submit()} pending={create.isPending} disabled={!!blocked}>
                   제공 기록하기
-                  <kbd className="hidden rounded border border-white/30 px-1 text-xs font-medium pointer-fine:inline">Ctrl+Enter</kbd>
+                  <kbd className="hidden rounded border border-on/30 px-1 text-xs font-medium pointer-fine:inline">Ctrl+Enter</kbd>
                 </Button>
               </div>
-              {blocked && lines.length > 0 && <p className="text-sm font-medium text-ink-soft md:text-right">{blocked}</p>}
+              {blocked && lines.length > 0 && <p className="text-sm font-medium text-mut md:text-right">{blocked}</p>}
             </div>
           </div>
         </div>

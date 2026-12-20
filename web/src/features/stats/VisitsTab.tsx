@@ -6,8 +6,10 @@ import { DataTable } from "../../components/DataTable";
 import { toastError, toastInfo } from "../../components/toast";
 import { formatDay } from "../../lib/format";
 import { download, visitSheet } from "./exports";
-import { FilterRow, SearchBar, selectClass, useClampPage, useListState } from "./ListControls";
+import { selectClass } from "../../components/Field";
+import { FilterRow, SearchBar, useClampPage, useListState } from "./ListControls";
 import { dotted, fiscalLabel, fiscalYears } from "./periods";
+import { ErrorBox } from "../../components/ErrorBox";
 
 const FIELDS = [
   { id: "name", label: "고객명" },
@@ -37,7 +39,7 @@ export function VisitsTab() {
         cell: ({ row }) => (
           <ul className="flex flex-wrap gap-1.5" aria-label={`방문 ${row.original.dates.length}번`}>
             {row.original.dates.map((d) => (
-              <li key={d} className="num rounded-full bg-husk px-2 py-0.5 text-[13px] font-semibold text-ink-soft">
+              <li key={d} className="num rounded-full bg-chip px-2 py-0.5 text-[13px] font-semibold text-mut">
                 {dotted(d)}
               </li>
             ))}
@@ -83,7 +85,7 @@ export function VisitsTab() {
               setFy(e.target.value);
               s.resetSearch();
             }}
-            className={selectClass}
+            className={selectClass()}
           >
             {years.map((y) => (
               <option key={y} value={y}>
@@ -97,12 +99,7 @@ export function VisitsTab() {
       <SearchBar state={s} fields={FIELDS} placeholder="고객명, 생년월일, 방문일…" />
 
       {list.isError ? (
-        <div role="alert" className="rounded-panel border border-line bg-paper px-6 py-10 text-center">
-          <p className="font-semibold">방문 기록을 불러오지 못했어요.</p>
-          <Button className="mt-4" onClick={() => void list.refetch()}>
-            다시 불러오기
-          </Button>
-        </div>
+        <ErrorBox title="방문 기록을 불러오지 못했어요" onRetry={() => void list.refetch()} retrying={list.isFetching} />
       ) : (
         <DataTable
           label="이용자별 방문 일자"
@@ -115,7 +112,7 @@ export function VisitsTab() {
           empty={
             <span>
               조건에 맞는 방문 기록이 없어요.
-              <span className="mt-1 block text-sm text-ink-faint">{filtered ? "검색어를 바꾸거나 회계연도를 다시 골라 보세요." : "회계연도를 다시 골라 보세요."}</span>
+              <span className="mt-1 block text-sm text-mut">{filtered ? "검색어를 바꾸거나 회계연도를 다시 골라 보세요." : "회계연도를 다시 골라 보세요."}</span>
             </span>
           }
           server={{ total: data?.total ?? 0, pageIndex: s.page - 1, onPageChange: (i) => s.setPage(i + 1), sorting: s.sorting, onSortingChange: s.onSortingChange }}

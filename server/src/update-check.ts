@@ -3,13 +3,13 @@ import { notify } from "./access.js";
 import { isNewer, type UpdateStatus } from "./ops/update.js";
 
 /**
- * 관리직 화면 업데이트 안내(설계 6장).
- * - 하루 한 번 GitHub Releases의 최신 버전을 확인해, 새 버전이 있으면 관리직 알림(update_available)을 남긴다.
- *   열린 알림이 있으면 새로 쌓지 않고 버전만 고친다. 관리직이 닫은 버전은 다시 알리지 않는다. 그 버전 이상이 깔리면 닫는다.
- * - 업데이트는 자동으로 하지 않는다. .exe 설치에서는 관리직이 화면에서 누르면 별도 작업(pos update)이 돈다.
+ * 책임자 화면 업데이트 안내(설계 6장).
+ * - 하루 한 번 GitHub Releases의 최신 버전을 확인해, 새 버전이 있으면 책임자 알림(update_available)을 남긴다.
+ *   열린 알림이 있으면 새로 쌓지 않고 버전만 고친다. 책임자가 닫은 버전은 다시 알리지 않는다. 그 버전 이상이 깔리면 닫는다.
+ * - 업데이트는 자동으로 하지 않는다. .exe 설치에서는 책임자가 화면에서 누르면 별도 작업(pos update)이 돈다.
  */
 
-/** 화면에서 업데이트할 수 있는지. screen: 관리직 화면의 버튼(.exe로 설치한 메인 PC). unavailable: 설치 파일로 깐 곳이 아님(개발 PC 등). */
+/** 화면에서 업데이트할 수 있는지. screen: 책임자 화면의 버튼(.exe로 설치한 메인 PC). unavailable: 설치 파일로 깐 곳이 아님(개발 PC 등). */
 export type UpdateMode = "screen" | "unavailable";
 
 interface UpdateView {
@@ -35,7 +35,7 @@ export interface UpdateControl {
   readStatus: () => UpdateStatus | null;
   /** 화면·터미널 공통 업데이트 잠금을 누가 잡고 있는지(터미널의 pos update 포함). */
   busy: () => boolean;
-  /** 업데이트 작업을 띄운다(관리직 화면에서 누름). 잠금을 잡고 queued를 남긴 뒤 띄운다. 잠금을 못 잡으면 UpdateBusyError, 그 밖의 실패도 예외. */
+  /** 업데이트 작업을 띄운다(책임자 화면에서 누름). 잠금을 잡고 queued를 남긴 뒤 띄운다. 잠금을 못 잡으면 UpdateBusyError, 그 밖의 실패도 예외. */
   launch: (to: string) => Promise<void>;
 }
 
@@ -53,7 +53,7 @@ const UPDATE_EVERY_MS = 24 * 60 * 60_000;
 /** 확인 결과에 맞춰 알림을 고친다. */
 export async function syncUpdateNotice(db: Queryable, current: string, latest: string): Promise<void> {
   if (!isNewer(latest, current)) {
-    // 그 버전 이상이 깔렸으면 열린 안내를 닫는다(관리직이 누른 것이 아니라 resolved_by는 비워 둔다).
+    // 그 버전 이상이 깔렸으면 열린 안내를 닫는다(책임자가 누른 것이 아니라 resolved_by는 비워 둔다).
     const { rows } = await db.query<{ id: number; version: string | null }>(
       "SELECT id, detail->>'version' AS version FROM notifications WHERE kind = 'update_available' AND resolved_at IS NULL",
     );

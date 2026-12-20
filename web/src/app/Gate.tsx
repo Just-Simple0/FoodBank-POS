@@ -58,7 +58,7 @@ export function Gate({ children }: { children: ReactNode }) {
 
 function Checking() {
   return (
-    <div className="flex min-h-dvh items-center justify-center text-ink-soft" role="status">
+    <div className="flex min-h-dvh items-center justify-center text-mut" role="status">
       <Spinner className="mr-2" />
       <span>접속한 기기를 확인하고 있어요…</span>
     </div>

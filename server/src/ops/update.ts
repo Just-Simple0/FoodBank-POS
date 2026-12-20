@@ -67,13 +67,13 @@ export const installerName = (version: string) => `FoodBankPOS-Setup-${version}.
 export interface UpdateOptions {
   check?: boolean;
   yes?: boolean;
-  /** 관리직 화면에서 띄운 업데이트의 목표 버전. 바꾸기 전에 끝나도(이미 최신, 권한 없음 등) 결과를 남긴다. */
+  /** 책임자 화면에서 띄운 업데이트의 목표 버전. 바꾸기 전에 끝나도(이미 최신, 권한 없음 등) 결과를 남긴다. */
   queuedTo?: string;
 }
 
-/** 업데이트 진행 상황(관리직 화면이 읽는다). 경로·비밀값은 넣지 않는다. */
+/** 업데이트 진행 상황(책임자 화면이 읽는다). 경로·비밀값은 넣지 않는다. */
 export interface UpdateStatus {
-  /** queued: 관리직 화면에서 눌러 업데이트 작업을 띄움. running: pos update가 바꾸는 중. done: 끝남. */
+  /** queued: 책임자 화면에서 눌러 업데이트 작업을 띄움. running: pos update가 바꾸는 중. done: 끝남. */
   state: "queued" | "running" | "done";
   from: string;
   to: string;
@@ -218,7 +218,7 @@ export async function runUpdate(o: UpdateOptions, d: UpdateDeps): Promise<number
 export function busyMessage(holder: LockInfo | null): string {
   const what =
     holder?.owner === "screen"
-      ? "관리직 화면에서 띄운 업데이트가 이미 진행 중이에요."
+      ? "책임자 화면에서 띄운 업데이트가 이미 진행 중이에요."
       : holder?.owner === "cli"
         ? `다른 pos update가 이미 진행 중이에요(프로세스 ${holder.pid}).`
         : "다른 업데이트가 진행 중인 것 같아요(잠금 파일을 읽지 못했어요).";

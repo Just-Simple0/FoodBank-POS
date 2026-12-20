@@ -5,7 +5,7 @@ import path from "node:path";
 import { STALE_MS } from "./update-status.js";
 
 /**
- * 업데이트 잠금(%ProgramData%\FoodBankPOS\updates\update.lock). 관리직 화면과 터미널의 pos update가 같이 쓴다.
+ * 업데이트 잠금(%ProgramData%\FoodBankPOS\updates\update.lock). 책임자 화면과 터미널의 pos update가 같이 쓴다.
  * - 화면에서 누르면 앱이 owner "screen"으로 잡고 업데이트 작업을 띄운다. 작업(pos update --from-screen)이 그 잠금을 넘겨받는다.
  * - 터미널의 pos update는 owner "cli"로 잡는다. 누가 잡고 있으면 아무것도 받거나 바꾸지 않고 그만둔다.
  * 파일 만들기(wx)가 한 번에 하나만 성공하므로, 두 프로세스가 같은 때 시작해도 하나만 진행한다.

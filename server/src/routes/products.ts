@@ -147,14 +147,14 @@ async function deleteLocked(c: Queryable, cur: ProductRow, actor: string, extra:
 }
 
 /**
- * 관리직이 상품을 직접 지우면 그 상품의 기다리는 지우기 요청은 더 할 일이 없으니 거절로 닫는다(알림도 닫고 감사 기록).
- * 요청한 사무직은 내 정보의 '내가 보낸 승인 요청'에서 거부 사유로 본다.
+ * 책임자가 상품을 직접 지우면 그 상품의 기다리는 지우기 요청은 더 할 일이 없으니 거절로 닫는다(알림도 닫고 감사 기록).
+ * 요청한 담당자는 내 정보의 '내가 보낸 승인 요청'에서 거부 사유로 본다.
  */
 async function rejectPendingDeletes(c: Queryable, productId: number, userId: number, actor: string) {
   const { rows } = await c.query<{ id: number }>(
     `UPDATE approvals SET status = 'rejected', decided_by = $2, decided_at = now(), decision_note = $3
       WHERE type = 'product_delete' AND target_id = $1 AND status = 'pending' RETURNING id`,
-    [String(productId), actor, "관리직이 상품을 직접 지웠어요."],
+    [String(productId), actor, "책임자가 상품을 직접 지웠어요."],
   );
   for (const r of rows) {
     await c.query(
@@ -168,7 +168,7 @@ async function rejectPendingDeletes(c: Queryable, productId: number, userId: num
 export const PRODUCT_APPROVAL_TYPES = ["product_delete"] as const;
 
 /**
- * 상품 지우기의 공통 잠금. 사무직의 지우기 요청, 관리직의 직접 지우기, 지우기 요청 승인이 모두 맨 먼저 잡는다.
+ * 상품 지우기의 공통 잠금. 담당자의 지우기 요청, 책임자의 직접 지우기, 지우기 요청 승인이 모두 맨 먼저 잡는다.
  * 그래서 셋이 같은 상품에 동시에 와도 하나씩 차례로 처리되고, 그 안의 잠금 순서(승인 요청 줄·상품 줄)가 엇갈려도 서로 기다리다 멈추지 않는다.
  * 같은 트랜잭션에서 다시 잡아도 된다.
  */
@@ -177,7 +177,7 @@ export async function lockProductDelete(c: Queryable, productId: number) {
 }
 
 /**
- * 관리직이 사무직의 상품 지우기 요청을 승인할 때. 그사이 상품이 지워졌으면 TARGET_GONE, 고쳐졌으면 STALE로 막는다
+ * 책임자가 담당자의 상품 지우기 요청을 승인할 때. 그사이 상품이 지워졌으면 TARGET_GONE, 고쳐졌으면 STALE로 막는다
  * (고친 상품을 모르고 지우지 않게). 반영과 요청 상태·감사 기록은 승인 라우터가 한 트랜잭션으로 묶는다.
  */
 export async function applyProductApproval(
@@ -294,7 +294,7 @@ export function productsRouter(pool: Pool, deps: AccessDeps): Router {
     res.json(productPlanView(await planProductImport(pool, body.rows)));
   });
 
-  // 엑셀 올리기 반영(사무직도 됨, 예전 앱과 같음). 미리 본 결과(expected)와 지금 결과가 다르면 다시 보게 한다.
+  // 엑셀 올리기 반영(담당자도 됨, 예전 앱과 같음). 미리 본 결과(expected)와 지금 결과가 다르면 다시 보게 한다.
   r.post("/import", importJson, async (req, res) => {
     const body = commitBody.parse(req.body);
     const result = await withTx(pool, async (c) => {
@@ -318,7 +318,7 @@ export function productsRouter(pool: Pool, deps: AccessDeps): Router {
     res.json({ result });
   });
 
-  // 상품 등록은 사무직도 승인 없이 할 수 있다(예전 앱과 같음). 제공 화면에서 처음 보는 바코드를 바로 등록할 때도 쓴다.
+  // 상품 등록은 담당자도 승인 없이 할 수 있다(예전 앱과 같음). 제공 화면에서 처음 보는 바코드를 바로 등록할 때도 쓴다.
   r.post("/", async (req, res) => {
     const body = productInput.parse(req.body);
     const product = await withTx(pool, async (c) => {
@@ -348,7 +348,7 @@ export function productsRouter(pool: Pool, deps: AccessDeps): Router {
     res.json({ product: listView(rows[0]) });
   });
 
-  // 고치기(사무직도 됨). 불러온 뒤 다른 자리에서 고쳤으면(version) 막는다.
+  // 고치기(담당자도 됨). 불러온 뒤 다른 자리에서 고쳤으면(version) 막는다.
   // 바코드를 그대로 두면 옛 데이터의 겹친 바코드여도 고칠 수 있다. 다른 바코드로 바꿀 때만 겹침을 막는다.
   r.patch("/:id", async (req, res) => {
     const { id } = idParam.parse(req.params);
@@ -386,7 +386,7 @@ export function productsRouter(pool: Pool, deps: AccessDeps): Router {
     res.json({ product: productView(product) });
   });
 
-  // 지우기: 관리직은 바로, 사무직은 승인 요청(예전 앱에 없던 것, 기능 추가 12).
+  // 지우기: 책임자는 바로, 담당자는 승인 요청(예전 앱에 없던 것, 기능 추가 12).
   // 지난 제공 기록은 상품 이름·분류·점수를 따로 갖고 있어 그대로 남는다.
   r.post("/:id/delete", async (req, res) => {
     const { id } = idParam.parse(req.params);
@@ -494,7 +494,7 @@ export function categoryPoliciesRouter(pool: Pool, deps: AccessDeps): Router {
     res.json(await policyBoard(pool));
   });
 
-  // 정책 전체를 한 번에 저장한다(사무직도 됨, 예전 앱과 같음). 목록에서 뺀 분류의 정책은 지운다.
+  // 정책 전체를 한 번에 저장한다(담당자도 됨, 예전 앱과 같음). 목록에서 뺀 분류의 정책은 지운다.
   // 불러온 뒤 다른 자리에서 저장했으면(version) 막는다.
   r.put("/", async (req, res) => {
     const body = policiesBody.parse(req.body);

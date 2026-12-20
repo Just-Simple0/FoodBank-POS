@@ -14,9 +14,9 @@ import { LoadError } from "../admin/ui";
 
 const label = (a: Approval) => `${approvalTypeLabel(a.type)}(${approvalTarget(a)})`;
 const STATUS_TONE = {
-  pending: "grain",
-  approved: "leaf",
-  rejected: "danger",
+  pending: "yellow",
+  approved: "green",
+  rejected: "red",
   cancelled: "neutral",
 } as const;
 
@@ -77,7 +77,7 @@ export function MyApprovals() {
               <span className="flex items-center gap-2 whitespace-nowrap">
                 <Tag tone={STATUS_TONE[a.status]}>{APPROVAL_STATUS_LABEL[a.status]}</Tag>
                 {a.status !== "pending" && (
-                  <span className="num text-sm text-ink-soft">
+                  <span className="num text-sm text-mut">
                     {a.status === "cancelled" ? "내가 취소" : (a.decidedByName ?? a.decidedBy ?? "-")} · {formatDateTime(a.decidedAt)}
                   </span>
                 )}
@@ -98,7 +98,7 @@ export function MyApprovals() {
           return (
             <Button
               size="sm"
-              variant="ghost"
+              variant="quiet"
               onClick={() => {
                 setTarget(a);
                 setOpen(true);
@@ -133,7 +133,7 @@ export function MyApprovals() {
         open={open}
         onOpenChange={setOpen}
         title={target ? `${label(target)} 요청을 취소할까요?` : ""}
-        description="취소한 요청은 관리직의 승인 대기 목록에서 빠지고 반영되지 않아요."
+        description="취소한 요청은 책임자의 승인 대기 목록에서 빠지고 반영되지 않아요."
         confirmLabel="요청 취소"
         cancelLabel="닫기"
         destructive
@@ -143,9 +143,9 @@ export function MyApprovals() {
             await cancel.mutateAsync(target.id);
             toastSuccess("요청을 취소했어요.");
           } catch (err) {
-            // 그사이 관리직이 처리했으면 목록이 새로 바뀌니 창을 닫고 알려 준다.
+            // 그사이 책임자가 처리했으면 목록이 새로 바뀌니 창을 닫고 알려 준다.
             if (err instanceof ApiError && err.code === "APPROVAL_DECIDED") {
-              toastSuccess("관리직이 이미 처리한 요청이에요. 목록에서 결과를 확인하세요.");
+              toastSuccess("책임자가 이미 처리한 요청이에요. 목록에서 결과를 확인하세요.");
               return;
             }
             throw err;

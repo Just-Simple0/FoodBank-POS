@@ -1,0 +1,67 @@
+import { beforeEach, describe, expect, it, vi } from "vitest";
+
+const calls = vi.hoisted(() => ({ shown: [] as { kind: string; id: string; opts: Record<string, unknown> }[], dismissed: [] as string[] }));
+vi.mock("sonner", () => {
+  const make = (kind: string) => (_msg: string, opts: Record<string, unknown> & { id: string }) => {
+    calls.shown.push({ kind, id: opts.id, opts });
+    return opts.id;
+  };
+  return { toast: { success: make("success"), info: make("info"), error: make("error"), dismiss: (id: string) => calls.dismissed.push(id) } };
+});
+
+import { MAX_TOASTS, resetToastsForTest, toastError, toastInfo, toastSuccess } from "./toast";
+
+describe("짧은 알림", () => {
+  beforeEach(() => {
+    calls.shown.length = 0;
+    calls.dismissed.length = 0;
+    resetToastsForTest();
+  });
+
+  it("한 번에 3개까지. 4번째가 오면 가장 오래된 잘 됐다는 알림부터 뺀다", () => {
+    expect(MAX_TOASTS).toBe(3);
+    toastError(new Error("x"));
+    toastSuccess("첫째");
+    toastInfo("둘째");
+    expect(calls.dismissed).toEqual([]);
+    toastSuccess("넷째");
+    // 오류(맨 먼저 온 것)는 남기고, 그다음으로 오래된 잘 됐다는 알림을 뺀다
+    expect(calls.dismissed).toEqual([calls.shown[1]!.id]);
+  });
+
+  it("모두 오류면 가장 오래된 오류를 뺀다", () => {
+    toastError(new Error("a"));
+    toastError(new Error("b"));
+    toastError(new Error("c"));
+    toastError(new Error("d"));
+    expect(calls.dismissed).toEqual([calls.shown[0]!.id]);
+  });
+
+  it("닫지 않은 오류 3개가 있으면 잘 됐다는 알림·안내는 띄우지 않고 오류를 그대로 둔다", () => {
+    toastError(new Error("a"));
+    toastError(new Error("b"));
+    toastError(new Error("c"));
+    toastSuccess("됐어요");
+    toastInfo("할 일이 없었어요");
+    expect(calls.dismissed).toEqual([]);
+    expect(calls.shown.map((t) => t.kind)).toEqual(["error", "error", "error"]);
+  });
+
+  it("잘 됐다는 알림은 3초 뒤 사라지고, 오류는 닫을 때까지 남으며 닫기 단추가 있다", () => {
+    toastSuccess("됐어요");
+    toastError(new Error("안 됐어요"));
+    expect(calls.shown[0]!.opts.duration).toBe(3000);
+    expect(calls.shown[1]!.opts).toMatchObject({ duration: Infinity, closeButton: true });
+  });
+
+  it("닫히거나 저절로 사라진 알림은 세지 않는다", () => {
+    toastSuccess("1");
+    toastSuccess("2");
+    toastSuccess("3");
+    (calls.shown[0]!.opts.onAutoClose as () => void)();
+    (calls.shown[1]!.opts.onDismiss as () => void)();
+    toastSuccess("4");
+    toastSuccess("5");
+    expect(calls.dismissed).toEqual([]);
+  });
+});

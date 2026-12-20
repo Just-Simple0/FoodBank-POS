@@ -425,7 +425,7 @@ describe("시험용 합성 데이터", () => {
     assert.deepEqual(checks.filter((c) => !c.ok && !c.info).map((c) => c.name), []);
   });
 
-  it("넣은 뒤 관리직이 주요 화면을 열 수 있다", async () => {
+  it("넣은 뒤 책임자가 주요 화면을 열 수 있다", async () => {
     const net = new FakeTailnet();
     const app = createApp({ pool: db.pool, whois: net, remoteAddressOf: peerFromHeader, maxDevicesPerUser: 3, logError: () => undefined, now: () => NOW, holidays: async () => [] });
     const ip = net.addDevice("manager@example.com");

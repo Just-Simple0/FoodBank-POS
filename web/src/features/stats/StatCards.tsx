@@ -5,6 +5,7 @@ import { Modal } from "../../components/Modal";
 import { cn } from "../../lib/cn";
 import { formatCount, todayKst } from "../../lib/format";
 import { addMonths, dayWithWeekday } from "./periods";
+import { ErrorBox } from "../../components/ErrorBox";
 
 /** 앞 영업일과 견준 변화. 예전 앱과 같이 백분율은 소수 한 자리, 앞 값이 0이면 0%. */
 export function changeOf(now: number, prev: number): { kind: "up" | "down" | "same"; diff: number; pct: string } {
@@ -15,7 +16,7 @@ export function changeOf(now: number, prev: number): { kind: "up" | "down" | "sa
 
 export function Change({ now, prev, unit }: { now: number; prev: number; unit: string }) {
   const c = changeOf(now, prev);
-  if (c.kind === "same") return <p className="mt-1 text-sm text-ink-soft">변동 없음</p>;
+  if (c.kind === "same") return <p className="mt-1 text-sm text-mut">변동 없음</p>;
   return (
     <p className={cn("num mt-1 text-sm font-semibold", c.kind === "up" ? "text-rise" : "text-fall")}>
       <span aria-hidden="true">{c.kind === "up" ? "▲" : "▼"} </span>
@@ -27,17 +28,17 @@ export function Change({ now, prev, unit }: { now: number; prev: number; unit: s
 
 function Card({ label, value, unit, children }: { label: string; value: number | undefined; unit: string; children?: ReactNode }) {
   return (
-    <section className="rounded-panel border border-line bg-paper px-5 py-4" aria-label={label} aria-busy={value === undefined}>
-      <h2 className="text-sm font-semibold text-ink-soft">{label}</h2>
+    <section className="rounded-panel border border-line bg-surface px-5 py-4" aria-label={label} aria-busy={value === undefined}>
+      <h2 className="text-sm font-semibold text-mut">{label}</h2>
       <p className="num mt-1 text-[30px] leading-tight font-bold tracking-tight">
         {value === undefined ? (
-          <span className="inline-block h-8 w-20 animate-pulse rounded bg-husk align-middle">
+          <span className="inline-block h-8 w-20 animate-pulse rounded bg-chip align-middle">
             <span className="sr-only">불러오는 중…</span>
           </span>
         ) : (
           formatCount(value)
         )}
-        {value !== undefined && <span className="ml-1 text-lg font-semibold text-ink-soft">{unit}</span>}
+        {value !== undefined && <span className="ml-1 text-lg font-semibold text-mut">{unit}</span>}
       </p>
       {children}
     </section>
@@ -52,12 +53,7 @@ export function StatCards() {
 
   if (ov.isError) {
     return (
-      <div role="alert" className="mb-8 rounded-panel border border-line bg-paper px-6 py-6 text-center">
-        <p className="font-semibold">통계 숫자를 불러오지 못했어요.</p>
-        <Button className="mt-3" onClick={() => void ov.refetch()}>
-          다시 불러오기
-        </Button>
-      </div>
+      <ErrorBox className="mb-8" title="통계 숫자를 불러오지 못했어요" onRetry={() => void ov.refetch()} retrying={ov.isFetching} />
     );
   }
 
@@ -74,8 +70,8 @@ export function StatCards() {
         <Card label={d ? `월간 방문 인원 (${Number(d.month.month.slice(5))}월)` : "월간 방문 인원"} value={d?.month.visitors} unit="명">
           {d && (
             <div className="mt-1 flex items-center justify-between gap-2">
-              <p className="num text-sm text-ink-soft">방문률 {rate}%</p>
-              <Button size="sm" variant="ghost" onClick={() => setMonth(d.month.month)}>
+              <p className="num text-sm text-mut">방문률 {rate}%</p>
+              <Button size="sm" variant="quiet" onClick={() => setMonth(d.month.month)}>
                 날짜별 보기
               </Button>
             </div>
@@ -83,7 +79,7 @@ export function StatCards() {
         </Card>
       </div>
       {d && (
-        <p className="mt-2 text-sm text-ink-faint">
+        <p className="mt-2 text-sm text-mut">
           기준일 {dayWithWeekday(d.refDay)}, 견준 날 {dayWithWeekday(d.prevDay)}. 주말·공휴일은 건너뛰어요.
           {d.holidaysUnknown && " 공휴일 목록을 받아오지 못해 이번에는 주말과 근로자의 날만 건너뛰었어요."}
         </p>
@@ -108,32 +104,32 @@ function MonthModal({ month, onMonthChange }: { month: string | null; onMonthCha
     >
       {month && (
         <div className="mb-3 flex items-center justify-between">
-          <Button size="sm" variant="ghost" onClick={() => onMonthChange(addMonths(month, -1))}>
+          <Button size="sm" variant="quiet" onClick={() => onMonthChange(addMonths(month, -1))}>
             ‹ 이전 달
           </Button>
           <p className="num font-bold" aria-live="polite">
             {month.slice(0, 4)}년 {Number(month.slice(5))}월
           </p>
-          <Button size="sm" variant="ghost" disabled={month >= thisMonth} onClick={() => onMonthChange(addMonths(month, 1))}>
+          <Button size="sm" variant="quiet" disabled={month >= thisMonth} onClick={() => onMonthChange(addMonths(month, 1))}>
             다음 달 ›
           </Button>
         </div>
       )}
       {q.isError ? (
         <div role="alert" className="py-6 text-center">
-          <p className="text-ink-soft">날짜별 방문을 불러오지 못했어요.</p>
+          <p className="text-mut">날짜별 방문을 불러오지 못했어요.</p>
           <Button className="mt-3" size="sm" onClick={() => void q.refetch()}>
             다시 불러오기
           </Button>
         </div>
       ) : q.isPending ? (
-        <p className="py-6 text-center text-ink-soft" aria-live="polite">
+        <p className="py-6 text-center text-mut" aria-live="polite">
           불러오는 중…
         </p>
       ) : (
         <table className={cn("w-full text-[15px]", q.isFetching && "opacity-60")}>
           <thead>
-            <tr className="border-b border-line text-left text-sm text-ink-soft">
+            <tr className="border-b border-line text-left text-sm text-mut">
               <th scope="col" className="py-2 font-semibold">
                 일자
               </th>
@@ -146,7 +142,7 @@ function MonthModal({ month, onMonthChange }: { month: string | null; onMonthCha
             {(shown?.days ?? []).map((r) => (
               <tr key={r.day} className="border-b border-line/60">
                 <td className="num py-1.5">{dayWithWeekday(r.day)}</td>
-                <td className={cn("num py-1.5 text-right", r.visitors === 0 && "text-ink-faint")}>{formatCount(r.visitors)}명</td>
+                <td className={cn("num py-1.5 text-right", r.visitors === 0 && "text-mut")}>{formatCount(r.visitors)}명</td>
               </tr>
             ))}
           </tbody>

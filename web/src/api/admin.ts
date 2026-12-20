@@ -2,7 +2,7 @@ import { keepPreviousData, useInfiniteQuery, useQuery, type QueryClient } from "
 import { ApiError, api } from "./client";
 import type { Device, Role } from "./me";
 
-/** 관리 화면(7단계). 관리직만 쓴다. 가짜 데이터로만 시험한다. */
+/** 관리 화면(7단계). 책임자만 쓴다. 가짜 데이터로만 시험한다. */
 
 export const adminKey = ["admin"] as const;
 
@@ -102,7 +102,7 @@ export function useSummary() {
   return useQuery(summaryQuery);
 }
 
-/** 관리직 메뉴 옆에 띄울 확인 안 한 알림 수. 관리 화면 탭 배지와 같은 값을 1분마다, 창으로 돌아올 때마다 다시 센다. */
+/** 책임자 메뉴 옆에 띄울 확인 안 한 알림 수. 관리 화면 탭 배지와 같은 값을 1분마다, 창으로 돌아올 때마다 다시 센다. */
 export function useOpenNotificationCount(enabled: boolean) {
   return useQuery({ ...summaryQuery, select: (s: Summary) => s.openNotifications, enabled });
 }
@@ -222,7 +222,7 @@ export interface Approval {
   result: Record<string, unknown> | null;
   /** 고객 고치기·지우기 요청의 지금 고객. 이미 지워졌으면 null. */
   target?: { name: string; birth: string | null } | null;
-  /** 내 요청 목록에서, 대상 고객이 지금 내가 볼 수 없는 고객(사무직에게 비지원)이면 true. 이때 target은 null. */
+  /** 내 요청 목록에서, 대상 고객이 지금 내가 볼 수 없는 고객(담당자에게 비지원)이면 true. 이때 target은 null. */
   targetHidden?: boolean;
 }
 

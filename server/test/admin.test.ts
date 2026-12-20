@@ -101,7 +101,7 @@ async function prov(customerId: number, at: string) {
 const count = async (table: string) => (await pool.query<{ n: number }>(`SELECT count(*)::int AS n FROM ${table}`)).rows[0]!.n;
 
 describe("관리 화면 권한", () => {
-  it("사무직은 관리 API를 못 쓴다", async () => {
+  it("담당자는 관리 API를 못 쓴다", async () => {
     for (const p of ["/api/admin/summary", "/api/admin/audit-logs", "/api/admin/cleanup/records", "/api/admin/cleanup/customers"]) {
       assert.equal((await as(staff).get(p)).status, 403, p);
     }
@@ -377,7 +377,7 @@ describe("오래된 비활성 고객", () => {
     assert.deepEqual(vb.body.visits, [{ day: "2022-05-01", customerId: null, customerRef: String(a), name: null }]);
   });
 
-  it("값이 틀리면 400, 기준일이 바뀌었으면 409, 사무직은 403", async () => {
+  it("값이 틀리면 400, 기준일이 바뀌었으면 409, 담당자는 403", async () => {
     assert.equal((await as(staff).post("/api/admin/cleanup/customers", { cutoff: "2023-12-16", customers: [{ id: 1, version: "x" }] })).status, 403);
     assert.equal((await as(manager).post("/api/admin/cleanup/customers", { cutoff: "2023-12-16", customers: [] })).status, 400);
     assert.equal((await as(manager).post("/api/admin/cleanup/customers", { cutoff: "2023-12-16", ids: [1] })).status, 400);

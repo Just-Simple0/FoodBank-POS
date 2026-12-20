@@ -145,7 +145,7 @@ describe("상품 목록", () => {
 });
 
 describe("상품 고치기·지우기", () => {
-  it("사무직도 고친다. 이름·분류의 공백을 정리하고 감사 기록에 바뀐 칸을 남긴다", async () => {
+  it("담당자도 고친다. 이름·분류의 공백을 정리하고 감사 기록에 바뀐 칸을 남긴다", async () => {
     const id = await product("두유", 1.5, "음료", B1);
     const v = await versionOf(id);
     const r = await as(staff).patch(`/api/products/${id}`, {
@@ -218,7 +218,7 @@ describe("상품 고치기·지우기", () => {
     assert.equal(long.status, 400);
   });
 
-  it("관리직은 바로 지운다. 지난 제공 기록의 품목은 이름·점수로 남는다", async () => {
+  it("책임자는 바로 지운다. 지난 제공 기록의 품목은 이름·점수로 남는다", async () => {
     const id = await product("두유", 1.5, "음료", B1);
     const { rows: pv } = await pool.query<{ id: number }>("INSERT INTO provisions(customer_name, total, provided_at) VALUES ('가짜', 1.5, now()) RETURNING id");
     await pool.query("INSERT INTO provision_items(provision_id, product_id, name, category, price, quantity) VALUES ($1, $2, '두유', '음료', 1.5, 1)", [pv[0]!.id, id]);
@@ -234,7 +234,7 @@ describe("상품 고치기·지우기", () => {
     assert.equal((await as(manager).post(`/api/products/${id}/delete`, { version: v })).status, 404);
   });
 
-  it("사무직의 지우기는 승인 요청. 관리직이 승인하면 지워지고, 요청은 내 정보에서 보인다", async () => {
+  it("담당자의 지우기는 승인 요청. 책임자가 승인하면 지워지고, 요청은 내 정보에서 보인다", async () => {
     const id = await product("두유", 1.5, "음료", B1);
     const v = await versionOf(id);
     assert.equal((await as(staff).post(`/api/products/${id}/delete`, { version: "x" })).body.error, "STALE");
@@ -284,20 +284,20 @@ describe("상품 고치기·지우기", () => {
     assert.equal((await as(staff).post(`/api/products/${id}/delete`, { version: "x" })).status, 404);
   });
 
-  it("관리직이 직접 지우면 그 상품의 기다리는 지우기 요청은 거절로 닫히고 알림도 닫힌다", async () => {
+  it("책임자가 직접 지우면 그 상품의 기다리는 지우기 요청은 거절로 닫히고 알림도 닫힌다", async () => {
     const id = await product("두유", 1.5, "음료");
     const other = await product("라면", 1, "면류");
     const r = await as(staff).post(`/api/products/${id}/delete`, { version: await versionOf(id) });
     const keep = await as(staff).post(`/api/products/${other}/delete`, { version: await versionOf(other) });
     assert.equal((await as(manager).post(`/api/products/${id}/delete`, { version: await versionOf(id) })).status, 200);
     const a = (await pool.query("SELECT status, decided_by, decision_note FROM approvals WHERE id = $1", [r.body.approval.id])).rows[0];
-    assert.deepEqual(a, { status: "rejected", decided_by: manager.login, decision_note: "관리직이 상품을 직접 지웠어요." });
+    assert.deepEqual(a, { status: "rejected", decided_by: manager.login, decision_note: "책임자가 상품을 직접 지웠어요." });
     assert.equal((await pool.query("SELECT status FROM approvals WHERE id = $1", [keep.body.approval.id])).rows[0].status, "pending", "다른 상품 요청은 그대로");
     assert.equal(await count("SELECT count(*) AS n FROM notifications WHERE kind = 'pending_approval' AND resolved_at IS NULL"), 1);
     const log = (await pool.query("SELECT actor, data FROM audit_logs WHERE type = 'approval_rejected'")).rows[0];
     assert.deepEqual(log, { actor: manager.login, data: { approvalId: Number(r.body.approval.id), type: "product_delete", reason: "product_deleted" } });
     const mine = (await as(staff).get("/api/me/approvals")).body.approvals.find((x: { id: number }) => x.id === r.body.approval.id);
-    assert.equal(mine.note, "관리직이 상품을 직접 지웠어요.");
+    assert.equal(mine.note, "책임자가 상품을 직접 지웠어요.");
   });
 
   it("같은 상품의 지우기 요청이 동시에 와도 하나만 남는다", async () => {
@@ -498,7 +498,7 @@ describe("상품 엑셀 올리기", () => {
 });
 
 describe("분류 정책", () => {
-  it("상품 분류와 정책을 함께 보여 주고, 한 번에 저장한다(사무직도)", async () => {
+  it("상품 분류와 정책을 함께 보여 주고, 한 번에 저장한다(담당자도)", async () => {
     await product("라면", 1, "라면");
     await product("사리", 0.5, "라면");
     await product("두유", 1, "음료");

@@ -184,7 +184,7 @@ describe("정리 함수", () => {
 });
 
 describe("고객 목록", () => {
-  it("사무직은 지원 고객만, 숨기는 칸 없이 본다", async () => {
+  it("담당자는 지원 고객만, 숨기는 칸 없이 본다", async () => {
     await customer({ name: "김하늘", user_type: "차상위계층" });
     await customer({ name: "김바다", status: "중단", birth: "1950-01-01" });
     const s = await as(staff).get("/api/customers").query({ status: "중단" });
@@ -252,7 +252,7 @@ describe("고객 목록", () => {
     );
   });
 
-  it("사무직은 지원이 아닌 고객을 한 명 보기로도 볼 수 없다", async () => {
+  it("담당자는 지원이 아닌 고객을 한 명 보기로도 볼 수 없다", async () => {
     const id = await customer({ status: "제외" });
     assert.equal((await as(staff).get(`/api/customers/${id}`)).status, 404);
     const m = await as(manager).get(`/api/customers/${id}`);
@@ -263,7 +263,7 @@ describe("고객 목록", () => {
 });
 
 describe("고객 추가·수정·삭제", () => {
-  it("관리직은 바로 추가하고, 이름·생년월일이 같으면 확인을 받는다", async () => {
+  it("책임자는 바로 추가하고, 이름·생년월일이 같으면 확인을 받는다", async () => {
     const r = await as(manager).post("/api/customers", { customer: form() });
     assert.equal(r.status, 201);
     const c = (await as(manager).get(`/api/customers/${r.body.customer.id}`)).body.customer;
@@ -286,7 +286,7 @@ describe("고객 추가·수정·삭제", () => {
     assert.equal((await as(manager).post("/api/customers", { customer: form({ name: " " }) })).status, 400);
   });
 
-  it("사무직의 추가는 승인 요청이 되고, 숨긴 칸은 쓰지 않는다. 승인하면 들어간다", async () => {
+  it("담당자의 추가는 승인 요청이 되고, 숨긴 칸은 쓰지 않는다. 승인하면 들어간다", async () => {
     const r = await as(staff).post("/api/customers", { customer: form({ status: "사망", userType: "차상위계층" }) });
     assert.equal(r.status, 202);
     assert.equal(await count("SELECT count(*) AS n FROM customers"), 0);
@@ -297,7 +297,7 @@ describe("고객 추가·수정·삭제", () => {
     assert.equal(mine.body.approvals[0].payload.customer.status, "지원");
     assert.equal(mine.body.approvals[0].payload.customer.userType, "");
 
-    // 사무직은 승인할 수 없다
+    // 담당자는 승인할 수 없다
     assert.equal((await as(staff).post(`/api/admin/approvals/${r.body.approval.id}/approve`)).status, 403);
     const ok = await as(manager).post(`/api/admin/approvals/${r.body.approval.id}/approve`);
     assert.equal(ok.status, 200);
@@ -308,7 +308,7 @@ describe("고객 추가·수정·삭제", () => {
     assert.equal((await as(manager).post(`/api/admin/approvals/${r.body.approval.id}/approve`)).status, 409);
   });
 
-  it("사무직의 중복 확인은 지원 고객만 보고, 승인 때 다시 본다", async () => {
+  it("담당자의 중복 확인은 지원 고객만 보고, 승인 때 다시 본다", async () => {
     await customer({ name: "박구름", birth: "1950-07-01", status: "중단" });
     const r = await as(staff).post("/api/customers", { customer: form() });
     assert.equal(r.status, 202);
@@ -320,7 +320,7 @@ describe("고객 추가·수정·삭제", () => {
     assert.equal(await count("SELECT count(*) AS n FROM customers"), 2);
   });
 
-  it("사무직이 '그대로 요청'해도 승인 때는 지원이 아닌 고객과 다시 비교한다", async () => {
+  it("담당자가 '그대로 요청'해도 승인 때는 지원이 아닌 고객과 다시 비교한다", async () => {
     await customer({ name: "박구름", birth: "1950-07-01", status: "지원" });
     await customer({ name: "박 구름", birth: "1950-07-01", status: "제외" });
     const r = await as(staff).post("/api/customers", { customer: form(), allowDuplicate: true });
@@ -359,7 +359,7 @@ describe("고객 추가·수정·삭제", () => {
     assert.equal((await as(manager).patch(`/api/customers/${id}`, { version: now.version, customer: edit })).body.error, "NO_CHANGES");
   });
 
-  it("사무직의 수정은 승인 요청. 숨긴 칸은 바꾸지 못하고, 그사이 고쳐졌으면 승인 때 막는다", async () => {
+  it("담당자의 수정은 승인 요청. 숨긴 칸은 바꾸지 못하고, 그사이 고쳐졌으면 승인 때 막는다", async () => {
     const id = await customer({ user_type: "차상위계층" });
     const c = (await as(staff).get(`/api/customers/${id}`)).body.customer;
     const edit = form({ name: "김하늘", birth: "1948-03-12", phonePrimary: "01000000009", region1: "가나동", gender: null, status: "사망", userType: "" });
@@ -368,7 +368,7 @@ describe("고객 추가·수정·삭제", () => {
     const a = await pool.query<{ changes: Record<string, unknown> }>("SELECT changes FROM approvals WHERE id = $1", [r.body.approval.id]);
     assert.deepEqual(Object.keys(a.rows[0]!.changes), ["phonePrimary"]);
 
-    // 관리직이 먼저 고치면 요청은 반영되지 않는다
+    // 책임자가 먼저 고치면 요청은 반영되지 않는다
     const m = (await as(manager).get(`/api/customers/${id}`)).body.customer;
     await as(manager).patch(`/api/customers/${id}`, { version: m.version, customer: { ...form({ ...m, phoneSecondary: "", note: "메모" }) } });
     const late = await as(manager).post(`/api/admin/approvals/${r.body.approval.id}/approve`);
@@ -400,7 +400,7 @@ describe("고객 추가·수정·삭제", () => {
     assert.equal(del.status, 202);
     await as(manager).post(`/api/admin/approvals/${upd.body.approval.id}/reject`, { note: "확인 필요" });
 
-    // 관리직이 비지원(중단)으로 바꾸면서 이름도 고친다
+    // 책임자가 비지원(중단)으로 바꾸면서 이름도 고친다
     const m = (await as(manager).get(`/api/customers/${id}`)).body.customer;
     const changed = await as(manager).patch(`/api/customers/${id}`, {
       version: m.version,
@@ -423,12 +423,12 @@ describe("고객 추가·수정·삭제", () => {
     assert.ok(!raw.includes("이새이름") && !raw.includes("1950-03-04"), raw);
     assert.equal(mine.find((x: { id: number }) => x.id === del.body.approval.id).payload.name, "이구름");
 
-    // 관리직의 승인 화면은 그대로 지금 이름을 본다
+    // 책임자의 승인 화면은 그대로 지금 이름을 본다
     const queue = (await as(manager).get("/api/admin/approvals")).body.approvals.find((x: { id: number }) => x.id === del.body.approval.id);
     assert.deepEqual(queue.target, { name: "이새이름", birth: "1950-03-04" });
     assert.equal(queue.targetHidden, undefined);
 
-    // 다시 지원으로 바뀌면 사무직도 지금 이름을 본다
+    // 다시 지원으로 바뀌면 담당자도 지금 이름을 본다
     const m2 = (await as(manager).get(`/api/customers/${id}`)).body.customer;
     await as(manager).patch(`/api/customers/${id}`, { version: m2.version, customer: form({ ...m2, status: "지원", phoneSecondary: "", note: "" }) });
     const again = (await as(staff).get("/api/me/approvals")).body.approvals.find((x: { id: number }) => x.id === del.body.approval.id);
@@ -436,7 +436,7 @@ describe("고객 추가·수정·삭제", () => {
     assert.equal(again.targetHidden, undefined);
   });
 
-  it("지우기: 관리직은 바로(기록은 남음), 사무직은 승인 요청, 취소할 수 있다", async () => {
+  it("지우기: 책임자는 바로(기록은 남음), 담당자는 승인 요청, 취소할 수 있다", async () => {
     const id = await customer();
     await pool.query("INSERT INTO visits(customer_id, visit_date, period_key) VALUES ($1, '2026-11-02', '26-27')", [id]);
     const v = (await as(staff).get(`/api/customers/${id}`)).body.customer.version;
@@ -650,7 +650,7 @@ describe("엑셀 올리기", () => {
     assert.match(p.body.rows[0].errors[0], /여럿/);
   });
 
-  it("사무직: 상태·구분 칸은 읽지 않고, 지원이 아닌 고객과 겹치면 오류, 올리기는 승인 요청", async () => {
+  it("담당자: 상태·구분 칸은 읽지 않고, 지원이 아닌 고객과 겹치면 오류, 올리기는 승인 요청", async () => {
     await customer({ name: "박구름", birth: "1950-07-01", region1: "다라동", phone_primary: "01000000002", user_type: "" });
     await customer({ name: "최별", birth: "1952-01-01", status: "중단" });
     const rows = [
@@ -664,7 +664,7 @@ describe("엑셀 올리기", () => {
     assert.equal(p.body.rows[1].action, "new");
     assert.equal(p.body.rows[1].values.status, undefined);
     assert.match(p.body.rows[2].errors[0], /지원 중이 아닌/);
-    // 상태를 한꺼번에 바꾸는 방식은 관리직만
+    // 상태를 한꺼번에 바꾸는 방식은 책임자만
     assert.equal((await as(staff).post("/api/customers/import/preview", { rows, mode: "all-support" })).status, 403);
 
     const r = await as(staff).post("/api/customers/import", { rows, mode: "file", expected: p.body.summary });
@@ -702,7 +702,7 @@ describe("엑셀 올리기", () => {
 });
 
 describe("내보내기", () => {
-  it("사무직은 숨긴 칸 없이, 감사 기록에는 건수만", async () => {
+  it("담당자는 숨긴 칸 없이, 감사 기록에는 건수만", async () => {
     await customer({ name: "김하늘", user_type: "차상위계층" });
     await customer({ name: "이바다", birth: "1951-01-01", status: "중단" });
     const s = await as(staff).get("/api/customers/export");

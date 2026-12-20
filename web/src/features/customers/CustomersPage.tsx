@@ -6,16 +6,17 @@ import { useActiveMe } from "../../app/Gate";
 import { Button } from "../../components/Button";
 import { DataTable } from "../../components/DataTable";
 import { PageHeader } from "../../components/PageHeader";
-import { Tag } from "../../components/Tag";
+import { Tag, type TagTone } from "../../components/Tag";
 import { toastError } from "../../components/toast";
 import { cn } from "../../lib/cn";
 import { formatDay, formatPhone, todayKst } from "../../lib/format";
-import { inputClass } from "../provision/Field";
+import { inputClass } from "../../components/Field";
 import { CustomerEditor, type EditorTarget } from "./CustomerEditor";
 import { ImportDialog } from "./ImportDialog";
+import { ErrorBox } from "../../components/ErrorBox";
 
 const SORTS: SortKey[] = ["name", "birth", "region1", "lastVisit"];
-const STATUS_TONE: Record<CustomerStatus, "leaf" | "neutral" | "grain" | "danger"> = { 지원: "leaf", 중단: "grain", 제외: "neutral", 사망: "neutral" };
+const STATUS_TONE: Record<CustomerStatus, TagTone> = { 지원: "green", 중단: "yellow", 제외: "neutral", 사망: "neutral" };
 
 /** 주소의 검색 조건을 읽는다. 잘못된 값은 기본값으로. */
 function readParams(sp: URLSearchParams, manager: boolean): ListParams {
@@ -96,7 +97,7 @@ export function CustomersPage() {
           <button
             type="button"
             onClick={() => setEditor({ kind: "edit", id: row.original.id })}
-            className="max-w-48 truncate text-left font-semibold text-ink underline-offset-4 hover:text-leaf hover:underline"
+            className="max-w-48 truncate text-left font-semibold text-ink underline-offset-4 hover:text-pine hover:underline"
           >
             {row.original.name}
           </button>
@@ -109,7 +110,7 @@ export function CustomersPage() {
         cell: ({ row }) => (
           <span className="num whitespace-nowrap">
             {formatDay(row.original.birth)}
-            {row.original.gender && <span className="ml-1.5 text-ink-soft">{row.original.gender}</span>}
+            {row.original.gender && <span className="ml-1.5 text-mut">{row.original.gender}</span>}
           </span>
         ),
       },
@@ -143,7 +144,7 @@ export function CustomersPage() {
         header: "비고",
         enableSorting: false,
         meta: { className: "max-md:hidden" },
-        cell: ({ row }) => <span className="block max-w-56 truncate text-ink-soft" title={row.original.note || undefined}>{row.original.note}</span>,
+        cell: ({ row }) => <span className="block max-w-56 truncate text-mut" title={row.original.note || undefined}>{row.original.note}</span>,
       },
       {
         id: "lastVisit",
@@ -199,7 +200,7 @@ export function CustomersPage() {
     <>
       <PageHeader
         title="고객"
-        description={manager ? undefined : "지원 중인 고객만 보여요. 추가·고치기·지우기는 관리직 승인 뒤 반영돼요."}
+        description={manager ? undefined : "지원 중인 고객만 보여요. 추가·고치기·지우기는 책임자 승인 뒤 반영돼요."}
         actions={
           <>
             <Button onClick={() => setImporting(true)}>엑셀 올리기</Button>
@@ -230,7 +231,7 @@ export function CustomersPage() {
           />
         </div>
         {manager && (
-          <div role="group" aria-label="상태로 거르기" className="inline-flex rounded-ctl border border-line bg-paper p-0.5">
+          <div role="group" aria-label="상태로 거르기" className="inline-flex rounded-ctl border border-line bg-surface p-0.5">
             {(["", ...STATUSES] as const).map((s) => (
               <button
                 key={s || "all"}
@@ -239,7 +240,7 @@ export function CustomersPage() {
                 onClick={() => update({ status: s })}
                 className={cn(
                   "h-9 rounded-[4px] px-3 text-[15px] font-semibold transition-[background-color,color] duration-150 ease-out",
-                  params.status === s ? "bg-leaf text-white" : "text-ink-soft hover:bg-husk hover:text-ink",
+                  params.status === s ? "bg-forest text-on" : "text-mut hover:bg-chip hover:text-ink",
                 )}
               >
                 {s || "전체"}
@@ -250,15 +251,11 @@ export function CustomersPage() {
       </div>
 
       {list.isError ? (
-        <div role="alert" className="rounded-panel border border-line bg-paper px-6 py-10 text-center">
-          <p className="font-semibold">고객 목록을 불러오지 못했어요.</p>
-          <Button className="mt-4" onClick={() => void list.refetch()}>
-            다시 불러오기
-          </Button>
-        </div>
+        <ErrorBox title="고객 목록을 불러오지 못했어요" onRetry={() => void list.refetch()} retrying={list.isFetching} />
       ) : (
         <DataTable
           label="고객 목록"
+          unit="명"
           columns={columns}
           data={data?.customers}
           getRowId={(c) => String(c.id)}
@@ -271,7 +268,7 @@ export function CustomersPage() {
             ) : (
               <span>
                 아직 고객이 없어요.{" "}
-                <button type="button" className="font-semibold text-leaf underline underline-offset-4" onClick={() => setImporting(true)}>
+                <button type="button" className="font-semibold text-pine underline underline-offset-4" onClick={() => setImporting(true)}>
                   엑셀로 올리기
                 </button>
               </span>

@@ -77,7 +77,7 @@ export async function deleteCustomer(db: Queryable, id: number): Promise<void> {
   await db.query("DELETE FROM customers WHERE id = $1", [id]);
 }
 
-// ── 사무직의 승인 요청 ──────────────────────────────────────────
+// ── 담당자의 승인 요청 ──────────────────────────────────────────
 
 type ApprovalPayload =
   | { type: "customer_add"; payload: { customer: CustomerFields; allowDuplicate: boolean } }
@@ -88,7 +88,7 @@ type ApprovalPayload =
   | { type: "provision_update"; targetId: number; payload: { version: number; summary: ProvisionSummary }; changes: ProvisionChanges }
   | { type: "provision_delete"; targetId: number; payload: { version: number; summary: ProvisionSummary } }
   | { type: "lifelove_delete"; targetId: number; payload: { version: number; summary: ProvisionSummary } }
-  // 사무직의 상품 지우기(기능 추가 12). 요청할 때의 상품 정보를 승인 화면에 보인다.
+  // 담당자의 상품 지우기(기능 추가 12). 요청할 때의 상품 정보를 승인 화면에 보인다.
   | { type: "product_delete"; targetId: number; payload: { version: string; name: string; category: string; price: number; barcode: string | null } };
 
 export interface ProvisionSummary {
@@ -100,7 +100,7 @@ export interface ProvisionSummary {
 
 export const CUSTOMER_APPROVAL_TYPES = ["customer_add", "customer_update", "customer_delete", "customer_bulk_upload"] as const;
 
-/** 승인 요청을 남기고 관리직에게 알린다. */
+/** 승인 요청을 남기고 책임자에게 알린다. */
 export async function requestApproval(c: Client, req: ApprovalPayload, requestedBy: string): Promise<number> {
   const { rows } = await c.query<{ id: number }>(
     "INSERT INTO approvals(type, target_id, payload, changes, requested_by) VALUES ($1, $2, $3, $4, $5) RETURNING id",
@@ -136,12 +136,12 @@ export interface ApprovalRow {
 
 /**
  * 승인한 요청을 실제로 반영한다(요청을 잠근 트랜잭션 안에서).
- * 요청 뒤 고객이 바뀌었거나 지워졌으면 반영하지 않고 까닭을 돌려준다. 관리직은 거절하고 다시 요청받으면 된다.
+ * 요청 뒤 고객이 바뀌었거나 지워졌으면 반영하지 않고 까닭을 돌려준다. 책임자는 거절하고 다시 요청받으면 된다.
  */
 export async function applyApproval(c: Client, a: ApprovalRow, actor: string, today: string, allowDuplicate: boolean): Promise<Record<string, unknown>> {
   switch (a.type) {
     case "customer_add": {
-      // 사무직의 allowDuplicate는 사무직이 본 '지원' 고객에 대한 것이라, 승인할 때는 모든 고객과 다시 비교한다.
+      // 담당자의 allowDuplicate는 담당자가 본 '지원' 고객에 대한 것이라, 승인할 때는 모든 고객과 다시 비교한다.
       const p = a.payload as { customer: CustomerFields };
       if (!allowDuplicate) {
         const dups = await findDuplicates(c, p.customer.name, p.customer.birth);
@@ -178,7 +178,7 @@ export async function applyApproval(c: Client, a: ApprovalRow, actor: string, to
     case "customer_bulk_upload": {
       const p = a.payload as { rows: ImportRow[]; mode: ImportMode; summary: ImportSummary };
       await c.query("LOCK TABLE customers IN SHARE ROW EXCLUSIVE MODE");
-      // 여러 줄 올리기는 사무직만 승인 요청을 하므로 사무직 규칙으로 다시 계획한다.
+      // 여러 줄 올리기는 담당자만 승인 요청을 하므로 담당자 규칙으로 다시 계획한다.
       const plan = await planImport(c, p.rows, p.mode, today, { staff: true });
       if (!sameSummary(plan.summary, p.summary)) {
         throw new HttpError(409, "PREVIEW_STALE", "요청한 뒤 고객 정보가 바뀌어 결과가 달라졌어요. 거절하고 다시 올려 달라고 하세요.", { summary: plan.summary });

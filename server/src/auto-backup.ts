@@ -15,7 +15,7 @@ import { cutoffDay, syncOldBackupsNotice } from "./retention.js";
  * - 백업 내보내기와 같은 암호화 파일(FBPOSBK1)을 BACKUP_DIR(보통 외장 디스크)에 쓴다. 암호는 설정 파일의 BACKUP_PASSWORD.
  *   메인 PC 밖으로 나가는 것은 암호화된 파일뿐이고, 풀 때는 `pos decrypt-backup`.
  * - 다 쓴 파일은 처음부터 끝까지 다시 풀어 보아(버리면서) 정말 되살릴 수 있는지 확인한 뒤에만 이름을 붙인다.
- * - 폴더(디스크)가 없거나 실패하면 관리직 알림(backup_failed). 폴더를 대신 만들지 않는다: 디스크가 빠진 자리에
+ * - 폴더(디스크)가 없거나 실패하면 책임자 알림(backup_failed). 폴더를 대신 만들지 않는다: 디스크가 빠진 자리에
  *   다른 디스크가 같은 글자로 잡혔을 때 엉뚱한 곳에 쌓이지 않게.
  * - 앱은 백업 파일을 지우지 않는다. 3년 넘은 파일은 알림(old_backups)만 남긴다.
  */
@@ -183,7 +183,7 @@ export type BackupResult =
 const BACKUP_LOCK = 4_270_332;
 
 /**
- * 백업 한 번. backup_runs에 결과(이름·크기·이유)를 남기고, notifyOnFail이면 실패를 관리직 알림으로 남긴다.
+ * 백업 한 번. backup_runs에 결과(이름·크기·이유)를 남기고, notifyOnFail이면 실패를 책임자 알림으로 남긴다.
  * 이미 다른 백업이 돌고 있으면 기다리지 않고 busy.
  */
 export async function runBackup(
@@ -225,8 +225,8 @@ export async function runBackup(
 }
 
 /**
- * 실패 알림. 관리직이 확인하지 않은 실패 알림이 있으면 새로 쌓지 않고 마지막 실패와 횟수만 고친다.
- * 다음 밤에 성공해도 닫지 않는다(실패했던 밤이 있었다는 것을 관리직이 보고 확인하도록).
+ * 실패 알림. 책임자가 확인하지 않은 실패 알림이 있으면 새로 쌓지 않고 마지막 실패와 횟수만 고친다.
+ * 다음 밤에 성공해도 닫지 않는다(실패했던 밤이 있었다는 것을 책임자가 보고 확인하도록).
  * 내용에는 종류·이유·시각·횟수만(경로·오류 원문 없음).
  */
 async function noteFailure(pool: Pool, kind: BackupKind, reason: BackupFailReason, now: Date) {

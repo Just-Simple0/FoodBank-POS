@@ -69,9 +69,9 @@ async function addUser(login: string, name: string, role: "staff" | "manager") {
   return rows[0]!.id;
 }
 
-/** 관리직 개인 기기, 공용 계정(관리직이 정함)이 로그인한 메인 PC, PIN을 받은 사무직·관리직. */
+/** 책임자 개인 기기, 공용 계정(책임자가 정함)이 로그인한 메인 PC, PIN을 받은 담당자·책임자. */
 async function setup() {
-  await addUser("boss@example.com", "관리직", "manager");
+  await addUser("boss@example.com", "책임자", "manager");
   const bossIp = net.addDevice("boss@example.com");
   const boss = browser(bossIp);
   assert.equal((await boss.get("/api/me")).body.state, "ok");
@@ -179,7 +179,7 @@ describe("공용 계정(메인 PC)", () => {
     assert.equal(typeof rows[1]!.data.pin_session_id, "number");
   });
 
-  it("5번 틀리면 잠기고, 관리직이 풀면 다시 고를 수 있다", async () => {
+  it("5번 틀리면 잠기고, 책임자가 풀면 다시 고를 수 있다", async () => {
     const { boss, main, staffId } = await setup();
     for (let i = 1; i <= 4; i++) {
       const r = await main.post("/api/pin/login", { userId: staffId, pin: "999999" });
@@ -225,7 +225,7 @@ describe("공용 계정(메인 PC)", () => {
     }
   });
 
-  it("관리직을 고르면 관리 기능이 열리고, 5분 손대지 않으면 잠긴다", async () => {
+  it("책임자를 고르면 관리 기능이 열리고, 5분 손대지 않으면 잠긴다", async () => {
     const { main, managerId } = await setup();
     await login(main, managerId, "222222", "482913");
     assert.equal((await main.get("/api/me")).body.pin.idleMs, 5 * MIN);
@@ -244,7 +244,7 @@ describe("공용 계정(메인 PC)", () => {
     assert.deepEqual(rows.map((r) => r.end_reason), ["idle"]);
   });
 
-  it("사무직은 10분, 화면을 만지면(activity) 그만큼 다시 늘어난다", async () => {
+  it("담당자는 10분, 화면을 만지면(activity) 그만큼 다시 늘어난다", async () => {
     const { main, staffId } = await setup();
     await login(main, staffId, "111111", "482913");
     clock += 9 * MIN;
@@ -255,7 +255,7 @@ describe("공용 계정(메인 PC)", () => {
     assert.equal((await main.get("/api/me")).body.state, "pin_required");
   });
 
-  it("사무직으로 고르면 관리 기능은 열리지 않는다", async () => {
+  it("담당자로 고르면 관리 기능은 열리지 않는다", async () => {
     const { main, staffId } = await setup();
     await login(main, staffId, "111111", "482913");
     assert.equal((await main.get("/api/admin/users")).body.error, "MANAGER_ONLY");
@@ -320,7 +320,7 @@ describe("공용 계정(메인 PC)", () => {
     ]);
   });
 
-  it("관리직이 임시 PIN을 다시 주거나 사용을 멈추면 열려 있던 세션이 끝난다", async () => {
+  it("책임자가 임시 PIN을 다시 주거나 사용을 멈추면 열려 있던 세션이 끝난다", async () => {
     const { boss, main, staffId } = await setup();
     await login(main, staffId, "111111", "482913");
     assert.equal((await boss.post(`/api/admin/users/${staffId}/pin`, { pin: "333333" })).status, 200);
@@ -355,7 +355,7 @@ describe("공용 계정(메인 PC)", () => {
     const { main, officeId, staffId } = await setup();
     await login(main, staffId, "111111", "482913");
     await main.post("/api/pin/lock");
-    // 관리직의 사용 중지가 공용 계정 줄을 잡은 채 진행되는 동안 직원이 로그인한다
+    // 책임자의 사용 중지가 공용 계정 줄을 잡은 채 진행되는 동안 직원이 로그인한다
     const c = await pool.connect();
     let committed = false;
     let pending: Promise<unknown> | undefined;
@@ -418,7 +418,7 @@ describe("공용 계정(메인 PC)", () => {
     assert.equal((await nopin.post("/api/me/pin", { current: "111111", next: "482913" })).body.error, "NO_PIN");
   });
 
-  it("내 계정·관리직·메인 PC 전용 직원은 공용 계정이 될 수 없고, 공용 계정은 관리직이나 PIN을 받을 수 없다", async () => {
+  it("내 계정·책임자·메인 PC 전용 직원은 공용 계정이 될 수 없고, 공용 계정은 책임자나 PIN을 받을 수 없다", async () => {
     const { boss, officeId, managerId } = await setup();
     const bossId = (await boss.get("/api/me")).body.user.id;
     const shared = (id: number) => boss.post(`/api/admin/users/${id}/shared`, { shared: true });
@@ -444,7 +444,7 @@ describe("공용 계정(메인 PC)", () => {
     assert.equal(rows[0].pin_hash, null);
   });
 
-  it("임시 PIN은 숫자 6자리만, 사무직은 줄 수 없다", async () => {
+  it("임시 PIN은 숫자 6자리만, 담당자는 줄 수 없다", async () => {
     const { boss, main, staffId, managerId } = await setup();
     assert.equal((await boss.post(`/api/admin/users/${staffId}/pin`, { pin: "12345" })).body.error, "BAD_PIN");
     await login(main, staffId, "111111", "482913");
@@ -453,7 +453,7 @@ describe("공용 계정(메인 PC)", () => {
 });
 
 describe("메인 PC 전용 직원", () => {
-  it("관리직이 이름과 임시 PIN으로 만들면 메인 PC에서 그 이름으로 일한다", async () => {
+  it("책임자가 이름과 임시 PIN으로 만들면 메인 PC에서 그 이름으로 일한다", async () => {
     const { boss, main } = await setup();
     const r = await boss.post("/api/admin/users", { name: "  박  전용 ", role: "staff", pin: "333333" });
     assert.equal(r.status, 201, JSON.stringify(r.body));
@@ -487,7 +487,7 @@ describe("메인 PC 전용 직원", () => {
     assert.equal(changed.actorName, "박 전용");
   });
 
-  it("관리직으로 만들면 메인 PC에서 관리 기능이 열린다", async () => {
+  it("책임자로 만들면 메인 PC에서 관리 기능이 열린다", async () => {
     const { boss, main } = await setup();
     const { body } = await boss.post("/api/admin/users", { name: "최관리", role: "manager", pin: "444444" });
     await login(main, body.user.id, "444444", "593024");
@@ -495,7 +495,7 @@ describe("메인 PC 전용 직원", () => {
     assert.equal((await main.get("/api/me")).body.pin.idleMs, 5 * MIN);
   });
 
-  it("이름이 겹치거나 PIN이 6자리가 아니면 만들지 않고, 사무직은 만들 수 없다", async () => {
+  it("이름이 겹치거나 PIN이 6자리가 아니면 만들지 않고, 담당자는 만들 수 없다", async () => {
     const { boss, main, staffId } = await setup();
     assert.equal((await boss.post("/api/admin/users", { name: "김사무", role: "staff", pin: "333333" })).body.error, "NAME_TAKEN");
     assert.equal((await boss.post("/api/admin/users", { name: "박전용", role: "staff", pin: "3333" })).body.error, "BAD_PIN");

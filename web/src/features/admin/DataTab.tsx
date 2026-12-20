@@ -18,12 +18,13 @@ import { ConfirmDialog } from "../../components/ConfirmDialog";
 import { DataTable } from "../../components/DataTable";
 import { toastError, toastInfo, toastSuccess } from "../../components/toast";
 import { formatCount, formatDay, todayKst } from "../../lib/format";
-import { Field, inputClass } from "../provision/Field";
+import { Field, inputClass } from "../../components/Field";
 import { download } from "../stats/exports";
 import { QUICK_RANGES, quickRange } from "../stats/periods";
 import { defaultBackupRange, lastYearRange, provisionBackupSheet, visitBackupSheet } from "./backupSheets";
 import { formatBytes, RECORD_LABEL, sumCounts } from "./labels";
 import { Panel } from "./ui";
+import { josa } from "../../lib/josa";
 
 /** 예전 앱의 데이터 관리 탭: 기간 엑셀 백업, 그리고 오래된 데이터 정리. 전체 백업 파일은 새로 더했다. */
 export function DataTab() {
@@ -75,7 +76,7 @@ function ExcelBackup() {
     <Panel title="기간 엑셀 백업" description="고른 기간의 물품 제공 내역과 방문 기록을 엑셀로 내려받아요. 끝일도 포함해요.">
       <div className="flex flex-wrap gap-1.5" role="group" aria-label="기간 바로 고르기">
         {presets.map((p) => (
-          <Button key={p.label} size="sm" variant="ghost" onClick={() => setRange(p.get())}>
+          <Button key={p.label} size="sm" variant="quiet" onClick={() => setRange(p.get())}>
             {p.label}
           </Button>
         ))}
@@ -115,7 +116,7 @@ function ExcelBackup() {
         </div>
       </div>
       {reversed && (
-        <p role="alert" className="mt-2 text-sm font-medium text-danger">
+        <p role="alert" className="mt-2 text-sm font-medium text-red">
           시작일과 끝일을 확인하세요. 시작일이 끝일보다 늦을 수 없어요.
         </p>
       )}
@@ -204,10 +205,10 @@ function FullBackup() {
           백업 파일 내려받기
         </Button>
       </form>
-      <ul className="mt-4 list-disc space-y-1 pl-5 text-sm text-ink-soft">
+      <ul className="mt-4 list-disc space-y-1 pl-5 text-sm text-mut">
         <li>암호를 잊으면 아무도 파일을 열 수 없어요. 암호는 파일과 따로 보관하세요.</li>
         <li>
-          되살릴 때는 메인 PC에서 <code translate="no" className="rounded bg-husk px-1">pos decrypt-backup 파일이름</code>으로 풀고, 풀어 낸 파일을 pg_restore로 되살려요.
+          되살릴 때는 메인 PC에서 <code translate="no" className="rounded bg-chip px-1">pos decrypt-backup 파일이름</code>으로 풀고, 풀어 낸 파일을 pg_restore로 되살려요.
         </li>
         <li>데이터가 많으면 만드는 데 몇 분 걸릴 수 있어요. 그동안 이 화면을 닫지 마세요. 받는 동안에는 암호를 바꿀 수 없어요(처음 적은 암호로 잠가요).</li>
       </ul>
@@ -237,14 +238,14 @@ function OldRecords() {
     >
       {!data ? (
         q.isError ? (
-          <p role="alert" className="text-danger">
+          <p role="alert" className="text-red">
             정리할 기록을 세지 못했어요. 잠시 뒤 다시 열어 보세요.
           </p>
         ) : (
-          <p className="text-ink-soft">세는 중…</p>
+          <p className="text-mut">세는 중…</p>
         )
       ) : total === 0 ? (
-        <p id="old-records-status" tabIndex={-1} className="text-ink-soft outline-none">
+        <p id="old-records-status" tabIndex={-1} className="text-mut outline-none">
           {formatDay(data.cutoff)} 이전 기록이 없어 정리할 것이 없어요.
         </p>
       ) : (
@@ -257,12 +258,12 @@ function OldRecords() {
               .filter((k) => data.counts[k] > 0)
               .map((k) => (
                 <div key={k} className="flex justify-between gap-3">
-                  <dt className="text-ink-soft">{RECORD_LABEL[k]}</dt>
+                  <dt className="text-mut">{RECORD_LABEL[k]}</dt>
                   <dd className="num font-semibold">{formatCount(data.counts[k])}건</dd>
                 </div>
               ))}
           </dl>
-          <p className="mt-4 text-sm font-semibold text-danger-strong">지운 기록은 되돌릴 수 없어요. 먼저 엑셀 백업이나 전체 백업 파일을 받아 두세요.</p>
+          <p className="mt-4 text-sm font-semibold text-red2">지운 기록은 되돌릴 수 없어요. 먼저 엑셀 백업이나 전체 백업 파일을 받아 두세요.</p>
           <div className="mt-3 flex flex-wrap items-end gap-3">
             <div className="w-64">
               <Field id="purge-phrase" label={`확인 문구 ${data.phrase} 입력`}>
@@ -355,7 +356,7 @@ function OldCustomers() {
         <input
           type="checkbox"
           aria-label={rows.length > MAX_PICK ? `목록 앞 ${MAX_PICK}명 고르기` : "고객 모두 고르기"}
-          className="size-4 accent-leaf"
+          className="size-4 accent-pine"
           checked={allPicked}
           disabled={rows.length === 0}
           onChange={(e) => setSelected(e.target.checked ? new Map(rows.slice(0, MAX_PICK).map((c) => [c.id, c.version])) : new Map())}
@@ -365,7 +366,7 @@ function OldCustomers() {
         <input
           type="checkbox"
           aria-label={`${row.original.name} 고르기`}
-          className="size-4 accent-leaf"
+          className="size-4 accent-pine"
           checked={isPicked(row.original)}
           disabled={!isPicked(row.original) && picked.length >= MAX_PICK}
           onChange={(e) =>
@@ -400,14 +401,14 @@ function OldCustomers() {
     >
       {!data ? (
         q.isError ? (
-          <p role="alert" className="text-danger">
+          <p role="alert" className="text-red">
             고객 목록을 불러오지 못했어요. 잠시 뒤 다시 열어 보세요.
           </p>
         ) : (
-          <p className="text-ink-soft">불러오는 중…</p>
+          <p className="text-mut">불러오는 중…</p>
         )
       ) : data.total === 0 ? (
-        <p id="old-customers-status" tabIndex={-1} className="text-ink-soft outline-none">
+        <p id="old-customers-status" tabIndex={-1} className="text-mut outline-none">
           정리할 고객이 없어요.
         </p>
       ) : (
@@ -415,9 +416,9 @@ function OldCustomers() {
           <div className="mb-3 flex flex-wrap items-center gap-3">
             <p id="old-customers-status" tabIndex={-1} className="mr-auto outline-none">
               <strong className="num">{formatCount(data.total)}</strong>명
-              {data.total > rows.length && <span className="text-ink-soft"> (먼저 {formatCount(rows.length)}명만 보여요)</span>}
+              {data.total > rows.length && <span className="text-mut"> (먼저 {formatCount(rows.length)}명만 보여요)</span>}
               {dropped > 0 && (
-                <span role="status" className="block text-sm text-danger">
+                <span role="status" className="block text-sm text-red">
                   고른 뒤 정보가 바뀌었거나 명단에서 빠진 {formatCount(dropped)}명은 고르기를 풀었어요. 다시 확인하고 고르세요.
                 </span>
               )}
@@ -440,7 +441,7 @@ function OldCustomers() {
             open={open}
             onOpenChange={setOpen}
             title="고객 삭제"
-            description={asked ? `${namesOf(asked.customers)}을(를) 지워요. 되돌릴 수 없어요.` : ""}
+            description={asked ? `${josa(namesOf(asked.customers), "을/를")} 지워요. 되돌릴 수 없어요.` : ""}
             confirmLabel="삭제"
             destructive
             onConfirm={async () => {

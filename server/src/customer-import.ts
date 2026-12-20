@@ -101,7 +101,7 @@ export function cleanName(s: string): string {
 }
 
 function normalizeRow(raw: ImportRow, today: string, staff = false): Normalized {
-  // 사무직이 올린 파일의 상태·이용자구분·이용자분류 칸은 읽지 않는다.
+  // 담당자가 올린 파일의 상태·이용자구분·이용자분류 칸은 읽지 않는다.
   const r = staff ? { ...raw, status: "", userType: "", category: "" } : raw;
   const errors: string[] = [];
   const warnings: string[] = [];
@@ -202,8 +202,8 @@ export async function planImport(
   opts: { staff?: boolean } = {},
 ): Promise<ImportPlan> {
   const staff = opts.staff === true;
-  // 사무직은 한 명씩 고칠 때처럼 상태·이용자구분·이용자분류를 정하지 못한다. 명단에 없는 고객 중단도 관리직만.
-  if (staff && mode !== "file") throw new HttpError(403, "MANAGER_ONLY", "상태를 한꺼번에 바꾸는 올리기는 관리직만 할 수 있어요.");
+  // 담당자는 한 명씩 고칠 때처럼 상태·이용자구분·이용자분류를 정하지 못한다. 명단에 없는 고객 중단도 책임자만.
+  if (staff && mode !== "file") throw new HttpError(403, "MANAGER_ONLY", "상태를 한꺼번에 바꾸는 올리기는 책임자만 할 수 있어요.");
   const norm = rows.map((r) => normalizeRow(r, today, staff));
   const keys = [...new Set(norm.map((n) => n.key).filter(Boolean))];
   const names = keys.map((k) => k.split("|")[0]!);
@@ -235,8 +235,8 @@ export async function planImport(
     for (const c of existing) matched.add(c.id);
     if (existing.length > 1) base.errors.push("같은 이름·생년월일 고객이 여럿이라 누구인지 알 수 없어요. 고객 화면에서 직접 고치세요.");
     else if (staff && existing.length === 1 && existing[0]!.status !== "지원") {
-      // 사무직이 볼 수 없는 고객이다. 새로 넣으면 같은 사람이 둘이 되니 관리직에게 넘긴다.
-      base.errors.push("지원 중이 아닌 고객과 이름·생년월일이 같아요. 관리직에게 확인을 받으세요.");
+      // 담당자가 볼 수 없는 고객이다. 새로 넣으면 같은 사람이 둘이 되니 책임자에게 넘긴다.
+      base.errors.push("지원 중이 아닌 고객과 이름·생년월일이 같아요. 책임자에게 확인을 받으세요.");
     }
     if (base.errors.length > 0) return { ...base, action: "error" as const, values: {} };
 
@@ -301,13 +301,13 @@ export async function planImport(
   };
 }
 
-/** 화면에 보여 줄 계획. 사무직에게는 숨기는 칸의 값을 뺀다. */
+/** 화면에 보여 줄 계획. 담당자에게는 숨기는 칸의 값을 뺀다. */
 export function planView(plan: ImportPlan, manager: boolean) {
   return {
     summary: plan.summary,
     rows: plan.rows.map((r) => {
       const values = { ...r.values };
-      // 사무직 계획에는 숨기는 칸의 바뀜이 없다(planImport가 뺀다). 새 고객의 기본값도 보이지 않게 뺀다.
+      // 담당자 계획에는 숨기는 칸의 바뀜이 없다(planImport가 뺀다). 새 고객의 기본값도 보이지 않게 뺀다.
       if (!manager) for (const k of MANAGER_ONLY_FIELDS) delete values[k];
       return { row: r.row, action: r.action, customerId: r.customerId, values, errors: r.errors, warnings: r.warnings };
     }),

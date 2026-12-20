@@ -8,8 +8,9 @@ import { ConfirmDialog } from "../../components/ConfirmDialog";
 import { Modal } from "../../components/Modal";
 import { toastSuccess } from "../../components/toast";
 import { formatDateTime } from "../../lib/format";
-import { Field, inputClass } from "../provision/Field";
+import { Field, inputClass } from "../../components/Field";
 import { PRICE_HINT, validateProduct, type ProductErrors as Errors, type ProductForm as Form } from "./validate";
+import { Note } from "../../components/Note";
 
 export type ProductTarget = { kind: "new" } | { kind: "edit"; id: number };
 
@@ -20,8 +21,8 @@ const emptyForm = (): Form => ({ name: "", category: "", price: "", barcode: "" 
 const formOf = (p: ProductView): Form => ({ name: p.name, category: p.category, price: String(p.price), barcode: p.barcode ?? "" });
 
 /**
- * 상품 추가·고치기 창. 사무직도 추가·고치기는 바로 된다(예전 앱과 같음).
- * 지우기는 관리직은 바로, 사무직은 승인 요청(기능 추가 12).
+ * 상품 추가·고치기 창. 담당자도 추가·고치기는 바로 된다(예전 앱과 같음).
+ * 지우기는 책임자는 바로, 담당자는 승인 요청(기능 추가 12).
  */
 export function ProductEditor({
   target,
@@ -208,7 +209,7 @@ export function ProductEditor({
             <div className="flex w-full flex-wrap items-center justify-between gap-2">
               <div>
                 {!isNew && (
-                  <Button variant="ghost" className="text-danger hover:bg-danger-soft hover:text-danger-strong" disabled={reloadPending} onClick={() => setConfirmDelete(true)}>
+                  <Button variant="quiet" className="text-red hover:bg-redbg hover:text-red2" disabled={reloadPending} onClick={() => setConfirmDelete(true)}>
                     {manager ? "상품 지우기" : "지우기 승인 요청"}
                   </Button>
                 )}
@@ -224,11 +225,11 @@ export function ProductEditor({
         }
       >
         {loading ? (
-          <p role="status" className="py-10 text-center text-ink-soft">
+          <p role="status" className="py-10 text-center text-mut">
             불러오는 중…
           </p>
         ) : loadFailed ? (
-          <div role="alert" className="rounded-ctl bg-danger-soft px-4 py-3 text-danger-strong">
+          <div role="alert" className="rounded-ctl bg-redbg px-4 py-3 text-red2">
             <p className="font-medium">{detail.error instanceof ApiError ? detail.error.message : "상품 정보를 불러오지 못했어요."}</p>
             <Button size="sm" className="mt-3" onClick={() => void detail.refetch()}>
               다시 불러오기
@@ -296,7 +297,7 @@ export function ProductEditor({
               </Field>
             </div>
             {errors.price && (
-              <p id="product-price-hint" className="-mt-2 text-sm text-ink-soft">
+              <p id="product-price-hint" className="-mt-2 text-sm text-mut">
                 {PRICE_HINT}
               </p>
             )}
@@ -324,11 +325,11 @@ export function ProductEditor({
               />
             </Field>
             {!isNew && detail.data?.duplicateBarcode && (
-              <p className="rounded-ctl bg-grain px-3 py-2 text-sm text-grain-ink">
+              <Note tone="yellow">
                 이 바코드를 쓰는 상품이 또 있어요(옛 데이터). 바코드를 찍으면 어느 상품이 담길지 알 수 없으니, 하나만 남기고 정리해 주세요.
-              </p>
+              </Note>
             )}
-            {!isNew && detail.data && <p className="text-sm text-ink-soft">등록: {formatDateTime(detail.data.createdAt)}</p>}
+            {!isNew && detail.data && <p className="text-sm text-mut">등록: {formatDateTime(detail.data.createdAt)}</p>}
             </fieldset>
             <button type="submit" hidden tabIndex={-1} aria-hidden />
           </form>
@@ -354,14 +355,14 @@ export function ProductEditor({
           description={
             manager
               ? "상품만 지워지고 이미 남은 제공 기록은 그대로예요. 지운 상품은 되돌릴 수 없어요."
-              : "관리직이 승인하면 지워져요. 이미 남은 제공 기록은 그대로예요."
+              : "책임자가 승인하면 지워져요. 이미 남은 제공 기록은 그대로예요."
           }
           confirmLabel={manager ? "상품 지우기" : "승인 요청"}
           destructive={manager}
           onConfirm={async () => {
             const r = await deleteProduct(target.id, base?.version ?? detail.data!.version);
             if (r.kind === "requested") {
-              finish("승인 요청을 보냈어요. 관리직이 승인하면 지워져요.");
+              finish("승인 요청을 보냈어요. 책임자가 승인하면 지워져요.");
               return;
             }
             deleted.current = true;
@@ -387,7 +388,7 @@ function ProblemBox({
   return (
     <div role="alert" className="empty:hidden">
       {problem?.kind === "barcode" && (
-        <div className="rounded-ctl border border-grain-ink/25 bg-grain px-4 py-3 text-grain-ink">
+        <div className="rounded-ctl border border-warn/25 bg-warnbg px-4 py-3 text-warn">
           <p className="font-semibold">
             이 바코드는 <span className="break-words">{problem.other.name}</span> 상품이 쓰고 있어요.
           </p>
@@ -398,7 +399,7 @@ function ProblemBox({
         </div>
       )}
       {problem?.kind === "stale" && (
-        <div className="rounded-ctl bg-danger-soft px-4 py-3 text-danger-strong">
+        <div className="rounded-ctl bg-redbg px-4 py-3 text-red2">
           <p className="font-semibold">다른 자리에서 이 상품을 먼저 고쳤어요.</p>
           <p className="mt-1 text-sm">새 정보를 불러온 뒤 다시 고쳐 주세요. 지금 적은 내용은 사라져요.</p>
           <Button size="sm" className="mt-3" pending={reloading} onClick={onReload}>
@@ -406,7 +407,7 @@ function ProblemBox({
           </Button>
         </div>
       )}
-      {problem?.kind === "error" && <p className="rounded-ctl bg-danger-soft px-3 py-2 font-medium text-danger-strong">{problem.message}</p>}
+      {problem?.kind === "error" && <p className="rounded-ctl bg-redbg px-3 py-2 font-medium text-red2">{problem.message}</p>}
     </div>
   );
 }

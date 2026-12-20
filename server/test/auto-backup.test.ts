@@ -109,7 +109,7 @@ describe("백업 한 번", () => {
     // 내용에 경로를 남기지 않는다.
     assert.ok(!JSON.stringify(n[0]!.detail).includes(missing));
 
-    // 다음 성공은 알림을 닫지 않는다(관리직이 보고 닫는다).
+    // 다음 성공은 알림을 닫지 않는다(책임자가 보고 닫는다).
     const ok = await runBackup(pool, fakeDump([Buffer.from("x")]), { dir, password: PASSWORD }, "nightly", at("2026-12-17T17:00:00Z"), { notifyOnFail: true });
     assert.ok(ok.ok);
     n = await notices("backup_failed");

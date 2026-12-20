@@ -42,5 +42,6 @@ export const routes = [
 ];
 
 export function createRouter() {
-  return createBrowserRouter(routes);
+  // 보통은 "/"(앱 서버가 바로 내보냄). 시안 비교용 정적 사본처럼 하위 경로에 둘 때는 vite --base가 정한 값을 따른다.
+  return createBrowserRouter(routes, { basename: import.meta.env.BASE_URL });
 }

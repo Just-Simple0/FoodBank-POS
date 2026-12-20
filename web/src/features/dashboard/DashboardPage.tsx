@@ -4,7 +4,7 @@ import { useId } from "react";
 // import { useId, useRef, useState } from "react";
 import { Link } from "react-router";
 import { useDashboard } from "../../api/dashboard";
-import { Button } from "../../components/Button";
+import { ErrorBox } from "../../components/ErrorBox";
 import { PageHeader } from "../../components/PageHeader";
 import { cn } from "../../lib/cn";
 import { formatCount, formatDay, todayKst } from "../../lib/format";
@@ -41,14 +41,9 @@ export function DashboardPage() {
 
   return (
     <>
-      <PageHeader title="대시보드" />
+      <PageHeader title="오늘" />
       {q.isError && (
-        <div role="alert" className="mb-4 rounded-panel border border-line bg-paper px-6 py-5 text-center">
-          <p className="font-semibold">대시보드 숫자를 불러오지 못했어요.</p>
-          <Button className="mt-3" onClick={() => void q.refetch()} pending={q.isFetching}>
-            다시 불러오기
-          </Button>
-        </div>
+        <ErrorBox className="mb-4" title="오늘 숫자를 불러오지 못했어요" onRetry={() => void q.refetch()} retrying={q.isFetching} />
       )}
       <div className="grid gap-4 md:grid-cols-2">
         <Card title={<Link to="/statistics" className="stretch">이용 고객 수</Link>} busy={q.isPending}>
@@ -69,13 +64,13 @@ export function DashboardPage() {
             ) : (
               <ol aria-label="많이 나간 품목" className="space-y-2">
                 {d.topItems.map((t, i) => (
-                  <li key={t.name} className="flex items-center justify-between gap-3 rounded-ctl bg-husk/60 px-3 py-2">
+                  <li key={t.name} className="flex items-center justify-between gap-3 rounded-ctl bg-chip/60 px-3 py-2">
                     <span className="flex min-w-0 items-center gap-2">
                       <span aria-hidden="true">{MEDALS[i]}</span>
                       <span className="sr-only">{i + 1}위</span>
                       <span className="truncate font-semibold">{t.name}</span>
                     </span>
-                    <span className="num shrink-0 font-semibold text-leaf">{formatCount(t.qty)}개</span>
+                    <span className="num shrink-0 font-semibold text-pine">{formatCount(t.qty)}개</span>
                   </li>
                 ))}
               </ol>
@@ -91,9 +86,9 @@ export function DashboardPage() {
           ) : (
             <ul aria-label="최근 추가·수정된 상품" className="space-y-2">
               {d.recentProducts.map((p) => (
-                <li key={p.id} className="flex items-center justify-between gap-3 rounded-ctl bg-husk/60 px-3 py-2">
+                <li key={p.id} className="flex items-center justify-between gap-3 rounded-ctl bg-chip/60 px-3 py-2">
                   <span className="truncate font-medium">{p.name}</span>
-                  <span className="num shrink-0 text-sm text-ink-soft">{formatDay(todayKst(new Date(p.updatedAt)))}</span>
+                  <span className="num shrink-0 text-sm text-mut">{formatDay(todayKst(new Date(p.updatedAt)))}</span>
                 </li>
               ))}
             </ul>
@@ -110,21 +105,21 @@ export function DashboardPage() {
           // }
         >
           <dl className="grid grid-cols-[auto_1fr] items-baseline gap-x-4 gap-y-2.5">
-            <dt className="text-sm text-ink-soft">오늘</dt>
+            <dt className="text-sm text-mut">오늘</dt>
             <dd className="num text-lg font-bold">{formatDay(today)}</dd>
-            <dt className="text-sm text-ink-soft">제과류 / 음료수</dt>
+            <dt className="text-sm text-mut">제과류 / 음료수</dt>
             <dd className="num text-lg font-bold">{formatDay(addDays(today, SNACK_DRINK_DAYS))}</dd>
-            <dt className="text-sm text-ink-soft">식료품 / 생필품</dt>
+            <dt className="text-sm text-mut">식료품 / 생필품</dt>
             <dd className="num text-lg font-bold">{formatDay(addDays(today, FOOD_DAILY_DAYS))}</dd>
           </dl>
-          <p className="mt-3 text-sm text-ink-faint">
+          <p className="mt-3 text-sm text-mut">
             오늘에서 {SNACK_DRINK_DAYS}일, {FOOD_DAILY_DAYS}일 뒤예요.
             {/* 날짜 계산기(#28로 숨김): 살릴 때 위 문장 끝에 " 누르면 다른 날로 계산할 수 있어요."를 되붙인다. */}
           </p>
         </Card>
       </div>
       {d && (
-        <p className="mt-3 text-sm text-ink-faint">
+        <p className="mt-3 text-sm text-mut">
           기준일 {dayWithWeekday(d.refDay)}, 견준 날 {dayWithWeekday(d.prevDay)}. 주말·공휴일은 건너뛰어요.
           {d.holidaysUnknown && " 공휴일 목록을 받아오지 못해 이번에는 주말과 근로자의 날만 건너뛰었어요."}
         </p>
@@ -144,9 +139,9 @@ function Card({ title, busy, children }: { title: ReactNode; busy?: boolean; chi
       aria-labelledby={id}
       aria-busy={busy || undefined}
       className={cn(
-        "relative rounded-panel border border-line bg-paper px-5 py-4",
+        "relative rounded-panel border border-line bg-surface px-5 py-4",
         "transition-[border-color] duration-150 ease-out",
-        "[@media(hover:hover)_and_(pointer:fine)]:hover:border-ink-faint",
+        "[@media(hover:hover)_and_(pointer:fine)]:hover:border-mut",
       )}
     >
       <h2 id={id} className="text-[17px] font-bold">
@@ -161,9 +156,9 @@ function Big({ value, unit, prefix }: { value: number | undefined; unit: string;
   if (value === undefined) return <Skeleton className="h-9 w-28" label />;
   return (
     <p className="num text-[30px] leading-tight font-bold tracking-tight">
-      {prefix && <span className="mr-1 text-lg font-semibold text-ink-soft">{prefix}</span>}
+      {prefix && <span className="mr-1 text-lg font-semibold text-mut">{prefix}</span>}
       {formatCount(value)}
-      <span className="ml-1 text-lg font-semibold text-ink-soft">{unit}</span>
+      <span className="ml-1 text-lg font-semibold text-mut">{unit}</span>
     </p>
   );
 }
@@ -171,7 +166,7 @@ function Big({ value, unit, prefix }: { value: number | undefined; unit: string;
 function Versus({ now, prev, unit }: { now: number; prev: number; unit: string }) {
   return (
     <div className="flex items-baseline gap-2">
-      <span className="text-sm text-ink-faint">이전 대비</span>
+      <span className="text-sm text-mut">이전 대비</span>
       <Change now={now} prev={prev} unit={unit} />
     </div>
   );
@@ -179,10 +174,10 @@ function Versus({ now, prev, unit }: { now: number; prev: number; unit: string }
 
 function Skeleton({ className, label }: { className?: string; label?: boolean }) {
   return (
-    <div className={cn("animate-pulse rounded bg-husk", className)}>{label && <span className="sr-only">불러오는 중…</span>}</div>
+    <div className={cn("animate-pulse rounded bg-chip", className)}>{label && <span className="sr-only">불러오는 중…</span>}</div>
   );
 }
 
 function Empty({ children }: { children: ReactNode }) {
-  return <p className="rounded-ctl bg-husk/60 px-4 py-6 text-center text-sm text-ink-soft">{children}</p>;
+  return <p className="rounded-ctl bg-chip/60 px-4 py-6 text-center text-sm text-mut">{children}</p>;
 }

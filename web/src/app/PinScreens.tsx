@@ -18,7 +18,7 @@ import { Button } from "../components/Button";
 import { Tag } from "../components/Tag";
 import { toastError, toastSuccess } from "../components/toast";
 import { cn } from "../lib/cn";
-import { inputClass } from "../features/provision/Field";
+import { inputClass } from "../components/Field";
 import { markPinLocked, pinLockingSettled, sharedPinActivity, sharePinActivity, trackPinLocking, usePinLocking } from "./pinLocal";
 import { StateLayout } from "./StateScreen";
 
@@ -83,7 +83,7 @@ export function useLockNow() {
 
 /**
  * 메인 PC(공용 계정의 기기): 누가 쓰는지 고르고 PIN을 넣는다.
- * 고를 수 있는 사람은 관리직에게 PIN을 받은 사용 중 계정이다. 5번 틀리면 그 직원은 관리직이 풀 때까지 잠긴다.
+ * 고를 수 있는 사람은 책임자에게 PIN을 받은 사용 중 계정이다. 5번 틀리면 그 직원은 책임자가 풀 때까지 잠긴다.
  */
 export function PinPickScreen({ me }: { me: Me }) {
   const qc = useQueryClient();
@@ -137,14 +137,14 @@ export function PinPickScreen({ me }: { me: Me }) {
   const list = staff.data ?? [];
   return (
     <StateLayout
-      tag={<Tag tone="leaf">메인 PC</Tag>}
+      tag={<Tag tone="green">메인 PC</Tag>}
       title={picked ? `${picked.name}님, PIN을 넣으세요` : "누가 쓰나요?"}
       footer={
         <>
           이 기기는 여러 직원이 함께 쓰는 공용 기기예요. 다 쓰면 <span className="font-semibold text-ink">잠금</span>을 누르세요. 한동안 손대지 않아도
           저절로 잠겨요.
           {me.device && (
-            <span translate="no" className="mt-1 block break-all text-ink-faint">
+            <span translate="no" className="mt-1 block break-all text-mut">
               {me.device.name}
             </span>
           )}
@@ -157,11 +157,11 @@ export function PinPickScreen({ me }: { me: Me }) {
             PIN
           </label>
           <PinInput id="pin-login" value={pin} onChange={setPin} invalid={!!error} describedBy={error ? errorId : undefined} inputRef={pinRef} />
-          <p id={errorId} role="alert" aria-live="polite" className={cn("min-h-5 text-sm font-medium text-danger", !error && "sr-only")}>
+          <p id={errorId} role="alert" aria-live="polite" className={cn("min-h-5 text-sm font-medium text-red", !error && "sr-only")}>
             {error ?? ""}
           </p>
           {locking && (
-            <p role="status" className="text-sm text-ink-soft">
+            <p role="status" className="text-sm text-mut">
               앞 화면을 잠그는 중이에요. 끝나면 들어가요.
             </p>
           )}
@@ -170,11 +170,11 @@ export function PinPickScreen({ me }: { me: Me }) {
               들어가기
             </Button>
             {/* 들어가는 중에는 직원을 바꾸지 못하게 한다(늦게 온 결과가 다른 직원 이름 아래 열리지 않게). */}
-            <Button variant="ghost" disabled={pending} onClick={() => choose(null)}>
+            <Button variant="quiet" disabled={pending} onClick={() => choose(null)}>
               다른 직원 고르기
             </Button>
           </div>
-          <p className="text-sm">PIN을 잊었거나 잠겼으면 관리직에게 임시 PIN을 달라고 하세요.</p>
+          <p className="text-sm">PIN을 잊었거나 잠겼으면 책임자에게 임시 PIN을 달라고 하세요.</p>
         </form>
       ) : staff.isPending ? (
         <p role="status">직원 목록을 불러오는 중…</p>
@@ -186,7 +186,7 @@ export function PinPickScreen({ me }: { me: Me }) {
           </Button>
         </>
       ) : list.length === 0 ? (
-        <p>아직 PIN을 받은 직원이 없어요. 관리직이 자기 기기에서 관리 → 사용자 관리로 가서 직원에게 임시 PIN을 주세요.</p>
+        <p>아직 PIN을 받은 직원이 없어요. 책임자가 자기 기기에서 관리 → 사용자 관리로 가서 직원에게 임시 PIN을 주세요.</p>
       ) : (
         <ul className="grid gap-2 sm:grid-cols-2" aria-label="직원 목록">
           {list.map((s) => (
@@ -196,14 +196,14 @@ export function PinPickScreen({ me }: { me: Me }) {
                 disabled={s.locked}
                 onClick={() => choose(s)}
                 className={cn(
-                  "flex w-full items-center justify-between gap-3 rounded-ctl border border-line bg-paper px-4 py-3 text-left",
+                  "flex w-full items-center justify-between gap-3 rounded-ctl border border-line bg-surface px-4 py-3 text-left",
                   "transition-[background-color,border-color,transform] duration-150 ease-out active:scale-[0.98]",
-                  "hover:border-leaf hover:bg-leaf-soft/40 focus-visible:outline-2 focus-visible:outline-leaf",
-                  "disabled:cursor-not-allowed disabled:opacity-60 disabled:hover:border-line disabled:hover:bg-paper disabled:active:scale-100",
+                  "hover:border-pine hover:bg-mint/40",
+                  "disabled:cursor-not-allowed disabled:opacity-60 disabled:hover:border-line disabled:hover:bg-surface disabled:active:scale-100",
                 )}
               >
                 <span className="min-w-0 truncate text-[16px] font-semibold text-ink">{s.name}</span>
-                {s.locked ? <Tag tone="danger">잠김</Tag> : <Tag tone={s.role === "manager" ? "grain" : "neutral"}>{ROLE_LABEL[s.role]}</Tag>}
+                {s.locked ? <Tag tone="red">잠김</Tag> : <Tag tone={s.role === "manager" ? "dark" : "neutral"}>{ROLE_LABEL[s.role]}</Tag>}
               </button>
             </li>
           ))}
@@ -236,7 +236,7 @@ export function PinChangeForm({ forced = false }: { forced?: boolean }) {
   async function submit(e: FormEvent) {
     e.preventDefault();
     const found: typeof errors = {};
-    if (!/^\d{6}$/.test(current)) found.current = forced ? "관리직에게 받은 임시 PIN을 넣으세요." : "지금 PIN을 넣으세요.";
+    if (!/^\d{6}$/.test(current)) found.current = forced ? "책임자에게 받은 임시 PIN을 넣으세요." : "지금 PIN을 넣으세요.";
     const weak = weakPinReason(next);
     if (weak) found.next = weak;
     else if (next === current) found.next = "지금 PIN과 다른 숫자로 정하세요.";
@@ -281,7 +281,7 @@ export function PinChangeForm({ forced = false }: { forced?: boolean }) {
         inputRef={refs[k]}
       />
       {errors[k] && (
-        <p id={`${ids[k]}-error`} className="mt-1.5 text-sm font-medium text-danger">
+        <p id={`${ids[k]}-error`} className="mt-1.5 text-sm font-medium text-red">
           {errors[k]}
         </p>
       )}
@@ -293,7 +293,7 @@ export function PinChangeForm({ forced = false }: { forced?: boolean }) {
       {field("current", forced ? "받은 임시 PIN" : "지금 PIN", current, setCurrent)}
       {field("next", "새 PIN", next, setNext)}
       {field("again", "새 PIN 한 번 더", again, setAgain)}
-      <p className="text-sm text-ink-soft">같은 숫자만 쓰거나 123456처럼 이어지는 숫자는 쓸 수 없어요.</p>
+      <p className="text-sm text-mut">같은 숫자만 쓰거나 123456처럼 이어지는 숫자는 쓸 수 없어요.</p>
       <Button type="submit" variant="primary" pending={pending}>
         PIN 바꾸기
       </Button>
@@ -307,11 +307,11 @@ export function PinChangeScreen({ me }: { me: Me }) {
   const [locking, setLocking] = useState(false);
   return (
     <StateLayout
-      tag={<Tag tone="grain">임시 PIN</Tag>}
+      tag={<Tag tone="yellow">임시 PIN</Tag>}
       title={`${me.user.displayName?.trim() || "직원"}님, 내 PIN을 정하세요`}
       footer={
         <Button
-          variant="ghost"
+          variant="quiet"
           pending={locking}
           onClick={async () => {
             setLocking(true);
@@ -326,7 +326,7 @@ export function PinChangeScreen({ me }: { me: Me }) {
         </Button>
       }
     >
-      <p>관리직이 준 임시 PIN으로 들어왔어요. 나만 아는 숫자 6자리로 바꿔야 쓸 수 있어요.</p>
+      <p>책임자가 준 임시 PIN으로 들어왔어요. 나만 아는 숫자 6자리로 바꿔야 쓸 수 있어요.</p>
       <PinChangeForm forced />
     </StateLayout>
   );

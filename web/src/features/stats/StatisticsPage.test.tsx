@@ -153,7 +153,7 @@ describe("물품 제공 내역", () => {
     await waitFor(() => expect(lastCall(calls, "/api/stats/provisions")!.url.searchParams.get("sort")).toBe("name"));
   });
 
-  it("관리직이 고객을 바꿔 고치면 불러온 판으로 바로 저장한다", async () => {
+  it("책임자가 고객을 바꿔 고치면 불러온 판으로 바로 저장한다", async () => {
     const user = userEvent.setup();
     const calls = base(me(), {
       "GET /api/customers/search": () => ({ body: { customers: [{ id: 9, name: "이바다", birth: "1960-03-04", gender: "남", region1: "가동", phone: "01000000001" }] } }),
@@ -198,7 +198,7 @@ describe("물품 제공 내역", () => {
     expect(JSON.parse(String(lastCall(calls, "/api/provisions/7")!.init!.body))).toEqual({ version: 1, customerId: 9, confirm: { lifeloveRepeat: true } });
   });
 
-  it("사무직도 확인을 받으면 '그래도 승인 요청'으로 보내고, 다른 이유로 막히면 확인 안내를 거둔다", async () => {
+  it("담당자도 확인을 받으면 '그래도 승인 요청'으로 보내고, 다른 이유로 막히면 확인 안내를 거둔다", async () => {
     const user = userEvent.setup();
     let patches = 0;
     const calls = base(staffMe(), {
@@ -325,7 +325,7 @@ describe("물품 제공 내역", () => {
     expect(calls.some((c) => c.init?.method === "PATCH")).toBe(false);
   });
 
-  it("사무직은 처리자를 고쳐도 승인 요청으로 보낸다", async () => {
+  it("담당자는 처리자를 고쳐도 승인 요청으로 보낸다", async () => {
     const user = userEvent.setup();
     const calls = base(staffMe(), { "PATCH /api/provisions/7": () => ({ status: 202, body: { approval: { id: 4 } } }) });
     renderApp("/statistics");
@@ -372,7 +372,7 @@ describe("물품 제공 내역", () => {
     expect(count()).toBe(before);
   });
 
-  it("지우기는 한 번 더 묻고, 사무직은 삭제 요청이 된다", async () => {
+  it("지우기는 한 번 더 묻고, 담당자는 삭제 요청이 된다", async () => {
     const user = userEvent.setup();
     const calls = base(staffMe(), { "POST /api/provisions/7/delete": () => ({ status: 202, body: { approval: { id: 5 } } }) });
     renderApp("/statistics");
@@ -396,7 +396,7 @@ describe("다른 탭", () => {
     expect(lastCall(calls, "/api/stats/visits")!.url.searchParams.get("fy")).toMatch(/^\d\d-\d\d$/);
   });
 
-  it("사무직에게는 이용자구분·분류를 보이지 않는다", async () => {
+  it("담당자에게는 이용자구분·분류를 보이지 않는다", async () => {
     base(staffMe(), { "GET /api/stats/lifelove": () => ({ body: { lifelove: [life()], total: 1, page: 1, pageSize: 20 } }) });
     renderApp("/statistics?tab=lifelove");
     const table = await screen.findByRole("table", { name: "생명사랑 제공 현황" });
@@ -404,7 +404,7 @@ describe("다른 탭", () => {
     expect(within(table).queryByText("이용자구분")).toBeNull();
   });
 
-  it("관리직은 생명사랑 표시를 바로 뗀다", async () => {
+  it("책임자는 생명사랑 표시를 바로 뗀다", async () => {
     const user = userEvent.setup();
     const calls = base(me(), { "POST /api/provisions/7/lifelove-cancel": () => ({ body: { provision: { id: 7, version: 2 } } }) });
     renderApp("/statistics?tab=lifelove");

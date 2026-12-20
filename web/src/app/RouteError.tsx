@@ -8,7 +8,7 @@ export function RouteError() {
   if (!isRouteErrorResponse(err)) console.error(err);
   return (
     <StateLayout title="화면을 그리다 문제가 생겼어요">
-      <p>새로 고치면 대부분 해결돼요. 계속되면 관리직에게 어떤 화면에서 무엇을 눌렀는지 알려 주세요.</p>
+      <p>새로 고치면 대부분 해결돼요. 계속되면 책임자에게 어떤 화면에서 무엇을 눌렀는지 알려 주세요.</p>
       <Button className="mt-2" variant="primary" onClick={() => window.location.reload()}>
         새로 고침
       </Button>

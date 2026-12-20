@@ -12,11 +12,11 @@ export function PointsMeter({ total, floor, label = "합계 점수" }: { total: 
   return (
     <div className="min-w-0">
       <div className="flex items-baseline gap-2">
-        <span className={cn("num text-[34px] leading-none font-bold tracking-tight", over ? "text-danger" : "text-ink")}>
+        <span className={cn("num text-[34px] leading-none font-bold tracking-tight", over ? "text-red" : "text-ink")}>
           {formatPoints(total)}
         </span>
-        <span className="num text-[15px] font-semibold text-ink-soft">/ {POINT_LIMIT}점</span>
-        <span className={cn("num ml-auto text-sm font-semibold", over ? "text-danger" : "text-ink-soft")}>
+        <span className="num text-[15px] font-semibold text-mut">/ {POINT_LIMIT}점</span>
+        <span className={cn("num ml-auto text-sm font-semibold", over ? "text-red" : "text-mut")}>
           {over ? `${formatPoints(-remaining)}점 넘음` : `남은 점수 ${formatPoints(remaining)}점`}
         </span>
       </div>
@@ -40,10 +40,10 @@ export function PointsMeter({ total, floor, label = "합계 점수" }: { total: 
           const mark = floor !== undefined && floor > i && floor <= i + 1 ? floor - i : null;
           return (
             <span key={i} className={cn("relative flex-1", i % 5 === 4 && i < POINT_LIMIT - 1 && "mr-1.5")}>
-              <span className="absolute inset-0 overflow-hidden rounded-[3px] bg-track">
+              <span className="absolute inset-0 overflow-hidden rounded-[3px] bg-fillh">
                 {fill > 0 && (
                   <span
-                    className={cn("absolute inset-y-0 left-0", over ? "bg-danger" : below ? "bg-grain-ink" : "bg-leaf")}
+                    className={cn("absolute inset-y-0 left-0", over ? "bg-red" : below ? "bg-warn" : "bg-forest")}
                     style={{ width: `${fill * 100}%` }}
                   />
                 )}

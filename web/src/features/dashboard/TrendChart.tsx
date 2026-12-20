@@ -15,25 +15,25 @@ export default function TrendChart({ data }: { data: VisitPoint[] }) {
         <AreaChart data={data} accessibilityLayer={false} margin={{ top: 8, right: 8, bottom: 8, left: 8 }}>
           <defs>
             <linearGradient id="visit-fill" x1="0" y1="0" x2="0" y2="1">
-              <stop offset="0%" stopColor="var(--color-leaf)" stopOpacity={0.22} />
-              <stop offset="100%" stopColor="var(--color-leaf)" stopOpacity={0.02} />
+              <stop offset="0%" stopColor="var(--pine)" stopOpacity={0.22} />
+              <stop offset="100%" stopColor="var(--pine)" stopOpacity={0.02} />
             </linearGradient>
           </defs>
           <XAxis dataKey="day" hide />
           <YAxis hide domain={[0, "dataMax"]} allowDecimals={false} />
           <Tooltip
-            cursor={{ stroke: "var(--color-line)", strokeWidth: 1 }}
+            cursor={{ stroke: "var(--line)", strokeWidth: 1 }}
             isAnimationActive={false}
             content={TrendTip}
           />
           <Area
             type="monotone"
             dataKey="visitors"
-            stroke="var(--color-leaf)"
+            stroke="var(--pine)"
             strokeWidth={2}
             fill="url(#visit-fill)"
             dot={false}
-            activeDot={{ r: 4, fill: "var(--color-leaf)", stroke: "var(--color-paper)", strokeWidth: 2 }}
+            activeDot={{ r: 4, fill: "var(--pine)", stroke: "var(--surface)", strokeWidth: 2 }}
             isAnimationActive={false}
           />
         </AreaChart>
@@ -46,8 +46,8 @@ export function TrendTip({ active, payload }: { active?: boolean; payload?: read
   const p = payload?.[0]?.payload as VisitPoint | undefined;
   if (!active || !p) return null;
   return (
-    <div className="rounded-ctl border border-line bg-paper px-3 py-2 text-sm shadow-sm">
-      <div className="text-ink-soft">{dayWithWeekday(p.day)}</div>
+    <div className="rounded-ctl border border-line bg-surface px-3 py-2 text-sm shadow-sm">
+      <div className="text-mut">{dayWithWeekday(p.day)}</div>
       <div className="num font-semibold">{formatCount(p.visitors)}명</div>
     </div>
   );

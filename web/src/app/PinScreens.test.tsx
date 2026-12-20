@@ -99,7 +99,7 @@ describe("직원 고르기", () => {
     expect(await screen.findByRole("navigation", { name: "메뉴" })).toBeInTheDocument();
   });
 
-  it("PIN을 받은 직원이 없으면 관리직이 할 일을 알려 준다", async () => {
+  it("PIN을 받은 직원이 없으면 책임자가 할 일을 알려 준다", async () => {
     mockFetch({
       "GET /api/me": () => ({ body: me({ state: "pin_required", user: owner, device: mainPc, shared: true }) }),
       "GET /api/pin/staff": () => ({ body: { staff: [] } }),

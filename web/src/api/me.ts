@@ -23,12 +23,12 @@ export interface Me {
     id: number;
     /** Tailscale 로그인. 메인 PC 전용 직원은 Tailscale 계정이 없어 null. */
     login: string | null;
-    /** 관리직이 이름과 임시 PIN으로 만든, 메인 PC에서만 쓰는 직원. */
+    /** 책임자가 이름과 임시 PIN으로 만든, 메인 PC에서만 쓰는 직원. */
     mainPcOnly: boolean;
     displayName: string | null;
     role: Role;
     status: "pending" | "active" | "disabled";
-    /** 관리직에게 PIN을 받았는지(내 정보에서 바꿀 수 있음). */
+    /** 책임자에게 PIN을 받았는지(내 정보에서 바꿀 수 있음). */
     pinSet: boolean;
   };
   /** ok와 pin_required일 때 이 기기. */
@@ -49,7 +49,7 @@ export function useMe() {
     queryFn: () => api.get<Me>("/api/me"),
     // 승인을 기다리는 동안은 30초마다 다시 확인해, 승인되면 화면이 저절로 바뀐다.
     // 쓰는 중에도 1분마다, 그리고 창으로 돌아올 때마다 확인한다. 기기의 Tailscale 로그인이 바뀌거나
-    // 관리직이 기기를 해제했는데 아무것도 누르지 않으면 앞사람 정보가 화면에 남기 때문이다.
+    // 책임자가 기기를 해제했는데 아무것도 누르지 않으면 앞사람 정보가 화면에 남기 때문이다.
     refetchInterval: (q) => (q.state.data && q.state.data.state !== "ok" ? 30_000 : 60_000),
     refetchOnWindowFocus: "always",
   });
@@ -77,7 +77,7 @@ export function displayNameOf(me: Me): string {
   return me.user.displayName?.trim() || me.user.login || "이름 없음";
 }
 
-export const ROLE_LABEL: Record<Role, string> = { staff: "사무직", manager: "관리직" };
+export const ROLE_LABEL: Record<Role, string> = { staff: "담당자", manager: "책임자" };
 
 // ── 내가 보낸 승인 요청 ──
 
@@ -95,7 +95,7 @@ export function useCancelMyApproval() {
   const qc = useQueryClient();
   return useMutation({
     mutationFn: (id: number) => api.post<{ approval: Approval }>(`/api/me/approvals/${id}/cancel`),
-    // 실패해도 목록을 새로 받는다(그사이 관리직이 처리했을 수 있음).
+    // 실패해도 목록을 새로 받는다(그사이 책임자가 처리했을 수 있음).
     onSettled: () => qc.invalidateQueries({ queryKey: myApprovalsKey }),
   });
 }

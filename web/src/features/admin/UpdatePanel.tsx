@@ -7,6 +7,8 @@ import { toastError, toastInfo, toastSuccess } from "../../components/toast";
 import { formatDateTime } from "../../lib/format";
 import { updateRunText } from "./labels";
 import { Panel } from "./ui";
+import { josa } from "../../lib/josa";
+import { Note } from "../../components/Note";
 
 /**
  * 프로그램 버전과 업데이트(설계 6장). 서버가 하루 한 번 새 버전을 확인해 알림을 남기고, 여기서 바로 확인할 수도 있다.
@@ -28,7 +30,7 @@ export function UpdatePanel() {
       const r = await checkUpdate();
       qc.setQueryData(["admin", "update"], r);
       if (r.checkError) toastError(null, `새 버전을 확인하지 못했어요. 메인 PC의 인터넷 연결을 확인하세요. (${r.checkError})`);
-      else if (r.newer) toastInfo(`새 버전 ${r.latest}이 있어요.`);
+      else if (r.newer) toastInfo(`새 버전 ${josa(r.latest ?? "", "이/가")} 있어요.`);
       else toastSuccess("최신 버전이에요.");
     } catch (err) {
       toastError(err);
@@ -47,7 +49,7 @@ export function UpdatePanel() {
   return (
     <Panel title="프로그램 버전" description="새 버전은 서버가 하루 한 번 확인해 알려 줘요. 자동으로 바꾸지는 않아요.">
       {info.isError && !d ? (
-        <p role="alert" className="text-danger">
+        <p role="alert" className="text-red">
           버전 정보를 불러오지 못했어요. 잠시 뒤 다시 열어 보세요.
         </p>
       ) : d ? (
@@ -57,7 +59,7 @@ export function UpdatePanel() {
         <ConfirmDialog
           open={confirm}
           onOpenChange={setConfirm}
-          title={`${d.latest ?? "새 버전"}으로 업데이트할까요?`}
+          title={`${josa(d.latest ?? "새 버전", "(으)로")} 업데이트할까요?`}
           description={
             <>
               업데이트하는 동안(보통 몇 분) 모든 PC에서 앱을 쓸 수 없어요. 손님 응대가 없을 때 하세요.
@@ -78,47 +80,47 @@ function Body({ d, stale, checking, onCheck, onStart }: { d: UpdateInfo; stale: 
   return (
     <div className="space-y-3" aria-live="polite">
       <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1 text-[15px]">
-        <dt className="text-ink-soft">지금 버전</dt>
+        <dt className="text-mut">지금 버전</dt>
         <dd className="num font-semibold">{d.current}</dd>
-        <dt className="text-ink-soft">최신 버전</dt>
+        <dt className="text-mut">최신 버전</dt>
         <dd className="num">
           {d.latest ? (
             <>
               <span className="font-semibold">{d.latest}</span>
-              {d.newer ? <span className="ml-2 font-semibold text-leaf">새 버전 있음</span> : <span className="ml-2 text-ink-soft">최신이에요</span>}
+              {d.newer ? <span className="ml-2 font-semibold text-pine">새 버전 있음</span> : <span className="ml-2 text-mut">최신이에요</span>}
             </>
           ) : (
-            <span className="text-ink-soft">{d.checkError ? "확인하지 못했어요" : "아직 확인 안 함"}</span>
+            <span className="text-mut">{d.checkError ? "확인하지 못했어요" : "아직 확인 안 함"}</span>
           )}
-          {d.checkedAt && <span className="ml-2 text-sm text-ink-soft">({formatDateTime(d.checkedAt)} 확인)</span>}
+          {d.checkedAt && <span className="ml-2 text-sm text-mut">({formatDateTime(d.checkedAt)} 확인)</span>}
         </dd>
       </dl>
 
       {d.running ? (
-        <p className="rounded-ctl bg-grain px-3 py-2 font-medium text-grain-ink">
-          {run?.to ?? "새 버전"}으로 업데이트하는 중이에요. 앱이 잠깐 멈췄다가 다시 켜지면 결과가 여기 보여요.
+        <Note tone="yellow">
+          {josa(run?.to ?? "새 버전", "(으)로")} 업데이트하는 중이에요. 앱이 잠깐 멈췄다가 다시 켜지면 결과가 여기 보여요.
           {stale && " (지금은 서버가 멈춰 있어요. 잠시만 기다리세요.)"}
-        </p>
+        </Note>
       ) : (
         run && run.state === "done" && (
-          <p className={run.ok ? "text-ink-soft" : "font-medium text-danger"} role={run.ok ? undefined : "alert"}>
+          <p className={run.ok ? "text-mut" : "font-medium text-red"} role={run.ok ? undefined : "alert"}>
             {updateRunText(run, d.current)}
           </p>
         )
       )}
 
       <div className="flex flex-wrap gap-2">
-        <Button size="sm" variant="ghost" pending={checking} disabled={d.running} onClick={onCheck}>
+        <Button size="sm" variant="quiet" pending={checking} disabled={d.running} onClick={onCheck}>
           지금 확인
         </Button>
         {d.newer && d.mode === "screen" && (
           <Button size="sm" disabled={d.running || checking} onClick={onStart}>
-            {d.latest}으로 업데이트
+            {josa(d.latest ?? "새 버전", "(으)로")} 업데이트
           </Button>
         )}
       </div>
       {d.newer && d.mode === "unavailable" && (
-        <p className="text-sm text-ink-soft">이 PC는 설치 파일(.exe)로 깐 메인 PC가 아니라서 여기서 업데이트할 수 없어요.</p>
+        <p className="text-sm text-mut">이 PC는 설치 파일(.exe)로 깐 메인 PC가 아니라서 여기서 업데이트할 수 없어요.</p>
       )}
     </div>
   );

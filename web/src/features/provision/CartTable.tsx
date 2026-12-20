@@ -42,14 +42,14 @@ export function CartTable({
 
   if (lines.length === 0 && removed.length === 0) {
     return (
-      <div className="rounded-panel border border-dashed border-line bg-paper/60 px-6 py-10 text-center text-ink-soft">{emptyText}</div>
+      <div className="rounded-panel border border-dashed border-line bg-surface/60 px-6 py-10 text-center text-mut">{emptyText}</div>
     );
   }
   return (
-    <div ref={tableRef} className="overflow-x-auto rounded-panel border border-line bg-paper">
+    <div ref={tableRef} className="overflow-x-auto rounded-panel border border-line bg-surface">
       <table className="w-full min-w-[28rem] text-left">
         <caption className="sr-only">담은 물건</caption>
-        <thead className="bg-husk text-sm text-ink-soft">
+        <thead className="bg-chip text-sm text-mut">
           <tr>
             <th scope="col" className="px-4 py-2.5 font-semibold">
               상품
@@ -83,7 +83,7 @@ export function CartTable({
                     {isNew && <Mark tone="leaf">새로 담음</Mark>}
                     {changed && <Mark tone="grain">원래 {was}개</Mark>}
                   </div>
-                  {l.category && <div className="truncate text-[13px] text-ink-soft">{l.category}</div>}
+                  {l.category && <div className="truncate text-[13px] text-mut">{l.category}</div>}
                 </td>
                 <td className="num px-3 py-2 text-right">{formatPoints(l.price)}</td>
                 <td className="px-3 py-2">
@@ -91,7 +91,7 @@ export function CartTable({
                 </td>
                 <td className="num px-3 py-2 text-right font-semibold">{formatPoints(fromTenths(toTenths(l.price) * l.quantity))}</td>
                 <td className="px-2 py-2 text-right">
-                  <Button size="sm" variant="ghost" className={iconButton} data-remove={l.key} aria-label={`${l.name} 빼기`} onClick={() => remove(i)}>
+                  <Button size="sm" variant="quiet" className={iconButton} data-remove={l.key} aria-label={`${l.name} 빼기`} onClick={() => remove(i)}>
                     <span aria-hidden className="text-lg leading-none">
                       ×
                     </span>
@@ -101,7 +101,7 @@ export function CartTable({
             );
           })}
           {removed.map(([k, o]) => (
-            <tr key={k} className="border-t border-line text-ink-faint">
+            <tr key={k} className="border-t border-line text-mut">
               <td colSpan={5} className="px-4 py-2 text-sm">
                 <span className="line-through">{o.name}</span> 원래 {o.quantity}개, 뺌
               </td>
@@ -118,7 +118,7 @@ function Mark({ tone, children }: { tone: "leaf" | "grain"; children: ReactNode 
     <span
       className={cn(
         "inline-flex h-5 shrink-0 items-center rounded-full px-2 text-xs font-semibold",
-        tone === "leaf" ? "bg-leaf-soft text-leaf-strong" : "bg-grain text-grain-ink",
+        tone === "leaf" ? "bg-mint text-forest" : "bg-warnbg text-warn",
       )}
     >
       {children}
@@ -184,8 +184,8 @@ function QtyStepper({ line, dispatch, onBarcode }: { line: CartLine; dispatch: D
           aria-label={`${line.name} 수량`}
           aria-invalid={!!error || undefined}
           className={cn(
-            "num h-8 w-14 rounded-ctl border bg-paper text-center focus-visible:border-leaf pointer-coarse:h-11",
-            error ? "border-danger" : "border-line",
+            "num h-8 w-14 rounded-ctl border bg-surface text-center pointer-coarse:h-11",
+            error ? "border-red" : "border-line",
           )}
           value={draft}
           onChange={(e) => {
@@ -213,7 +213,7 @@ function QtyStepper({ line, dispatch, onBarcode }: { line: CartLine; dispatch: D
           <span aria-hidden>+</span>
         </Button>
       </div>
-      <p aria-live="polite" className="text-xs font-medium text-danger">
+      <p aria-live="polite" className="text-xs font-medium text-red">
         {error}
       </p>
     </div>

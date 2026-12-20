@@ -5,8 +5,8 @@ import { ROLE_LABEL, type Role } from "../../api/me";
 import { Button } from "../../components/Button";
 import { Modal } from "../../components/Modal";
 import { toastError, toastSuccess } from "../../components/toast";
-import { inputClass } from "../provision/Field";
-import { smallSelectClass } from "./ui";
+import { inputClass, smallSelectClass } from "../../components/Field";
+import { josa } from "../../lib/josa";
 
 /** 임시 PIN 무작위 6자리. 직원이 처음 쓸 때 바꾸므로 쉬운 숫자만 피한다. */
 function randomPin(): string {
@@ -46,11 +46,11 @@ function TempPinField({ id, value, onChange, error, inputRef }: { id: string; va
         <Button onClick={() => onChange(randomPin())}>무작위로</Button>
       </div>
       {error ? (
-        <p id={`${id}-error`} className="mt-1.5 text-sm font-medium text-danger">
+        <p id={`${id}-error`} className="mt-1.5 text-sm font-medium text-red">
           {error}
         </p>
       ) : (
-        <p id={`${id}-hint`} className="mt-1.5 text-sm text-ink-soft">
+        <p id={`${id}-hint`} className="mt-1.5 text-sm text-mut">
           직원에게 직접 알려 주세요. 처음 쓸 때 자기 PIN으로 바꿔요.
         </p>
       )}
@@ -168,7 +168,7 @@ export function AddMainPcUserDialog({ open, onOpenChange, onDone }: { open: bool
     setPending(true);
     try {
       await addMainPcUser({ name: trimmed, role, pin });
-      toastSuccess(`${trimmed}을(를) ${ROLE_LABEL[role]}으로 추가했어요. 임시 PIN을 직원에게 알려 주세요.`);
+      toastSuccess(`${josa(trimmed, "을/를")} ${josa(ROLE_LABEL[role], "(으)로")} 추가했어요. 임시 PIN을 직원에게 알려 주세요.`);
       reset();
       onOpenChange(false);
     } catch (err) {
@@ -211,7 +211,7 @@ export function AddMainPcUserDialog({ open, onOpenChange, onDone }: { open: bool
             className={inputClass(!!errors.name)}
           />
           {errors.name && (
-            <p id={`${nameId}-error`} className="mt-1.5 text-sm font-medium text-danger">
+            <p id={`${nameId}-error`} className="mt-1.5 text-sm font-medium text-red">
               {errors.name}
             </p>
           )}

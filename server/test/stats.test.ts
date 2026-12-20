@@ -242,7 +242,7 @@ describe("통계 숫자", () => {
 });
 
 describe("제공 내역", () => {
-  it("KST 기간으로 고르고, 사무직은 지원 중인 고객 것만 본다", async () => {
+  it("KST 기간으로 고르고, 담당자는 지원 중인 고객 것만 본다", async () => {
     const a = await customer("가나다");
     const s = await customer("사아자", { status: "중단" });
     await prov(a, "2026-12-14T15:00:00Z", [["쌀", 1.5, 2], ["김", 0.5, 1]]); // KST 12-15 00:00
@@ -370,7 +370,7 @@ describe("제공 내역", () => {
 });
 
 describe("방문 일자", () => {
-  it("회계연도의 고객별 방문 일자, 지워진 고객은 이름 없이(관리직만)", async () => {
+  it("회계연도의 고객별 방문 일자, 지워진 고객은 이름 없이(책임자만)", async () => {
     const a = await customer("가나다");
     const s = await customer("사아자", { status: "중단" });
     const gone = await customer("지울고객");
@@ -412,7 +412,7 @@ describe("지워진 고객의 방문", () => {
 });
 
 describe("생명사랑", () => {
-  it("분기의 생명사랑 제공. 이용자구분·분류는 관리직만", async () => {
+  it("분기의 생명사랑 제공. 이용자구분·분류는 책임자만", async () => {
     const a = await customer("가나다", { gender: "여", userType: "기초", category: "독거" });
     const b = await customer("라마바");
     const p1 = await prov(a, "2026-10-05T01:00:00Z", [["쌀", 1, 1]], { lifelove: true });
@@ -423,13 +423,13 @@ describe("생명사랑", () => {
     const mg = await as(manager).get("/api/stats/lifelove", { quarter: "2026-Q4" });
     assert.equal(mg.body.lifelove[0].userType, "기초");
     assert.equal(mg.body.lifelove[0].category, "독거");
-    // 사무직은 숨긴 칸으로 찾을 수 없다
+    // 담당자는 숨긴 칸으로 찾을 수 없다
     assert.equal((await as(staff).get("/api/stats/lifelove", { quarter: "2026-Q4", field: "category", fq: "독거" })).body.total, 1);
     assert.equal((await as(staff).get("/api/stats/lifelove", { quarter: "2026-Q4", q: "독거" })).body.total, 0);
     assert.equal((await as(manager).get("/api/stats/lifelove", { quarter: "2026-Q4", q: "독거" })).body.total, 1);
   });
 
-  it("사무직의 내려받기에도 지원 고객만, 숨긴 칸 없이", async () => {
+  it("담당자의 내려받기에도 지원 고객만, 숨긴 칸 없이", async () => {
     const a = await customer("가나다", { userType: "기초", category: "독거" });
     const s2 = await customer("사아자", { status: "중단" });
     await prov(a, "2026-10-05T01:00:00Z", [["쌀", 1, 1]], { lifelove: true });
@@ -444,7 +444,7 @@ describe("생명사랑", () => {
 });
 
 describe("제공 고치기", () => {
-  it("관리직이 고객을 바꾸면 당시 이름·생년월일과 방문 기록이 옮겨 간다", async () => {
+  it("책임자가 고객을 바꾸면 당시 이름·생년월일과 방문 기록이 옮겨 간다", async () => {
     const a = await customer("가나다");
     const b = await customer("라마바", { birth: "1970-07-07" });
     const id = await prov(a, "2026-12-10T01:00:00Z");
@@ -473,20 +473,20 @@ describe("제공 고치기", () => {
     assert.deepEqual(await visitDays(b), ["2026-12-10"]);
   });
 
-  it("지원 중이 아닌 고객으로는 바꿀 수 없다. 사무직에게는 없는 고객처럼", async () => {
+  it("지원 중이 아닌 고객으로는 바꿀 수 없다. 담당자에게는 없는 고객처럼", async () => {
     const a = await customer("가나다");
     const s = await customer("사아자", { status: "중단" });
     const id = await prov(a, "2026-12-10T01:00:00Z");
     assert.equal((await as(manager).patch(`/api/provisions/${id}`, { version: 0, customerId: s })).body.error, "CUSTOMER_NOT_SUPPORTED");
     assert.equal((await as(staff).patch(`/api/provisions/${id}`, { version: 0, customerId: s })).body.error, "CUSTOMER_NOT_FOUND");
     assert.equal((await as(manager).patch(`/api/provisions/${id}`, { version: 0, customerId: 9999 })).status, 404);
-    // 지원 중이 아닌 고객의 기록은 사무직에게 없는 것처럼
+    // 지원 중이 아닌 고객의 기록은 담당자에게 없는 것처럼
     const sid = await prov(s, "2026-12-10T01:00:00Z");
     assert.equal((await as(staff).patch(`/api/provisions/${sid}`, { version: 0, handledBy: "x" })).body.error, "PROVISION_NOT_FOUND");
     assert.equal((await as(staff).post(`/api/provisions/${sid}/delete`, { version: 0 })).body.error, "PROVISION_NOT_FOUND");
   });
 
-  it("사무직은 승인 요청을 남기고, 관리직이 승인하면 반영된다", async () => {
+  it("담당자는 승인 요청을 남기고, 책임자가 승인하면 반영된다", async () => {
     const a = await customer("가나다");
     const b = await customer("라마바");
     const id = await prov(a, "2026-12-10T01:00:00Z");
@@ -528,7 +528,7 @@ describe("제공 고치기", () => {
 describe("제공 고객을 바꿀 때 새 고객의 한도(기능 추가 13)", () => {
   const approvalCount = async () => (await pool.query("SELECT count(*)::int AS n FROM approvals")).rows[0].n as number;
 
-  it("새 고객이 이 제공의 달에 이미 받아 갔으면 막는다(관리직도, 사무직 요청도). 다른 달은 괜찮다", async () => {
+  it("새 고객이 이 제공의 달에 이미 받아 갔으면 막는다(책임자도, 담당자 요청도). 다른 달은 괜찮다", async () => {
     const a = await customer("가나다");
     const b = await customer("라마바");
     const c2 = await customer("사아자");
@@ -614,7 +614,7 @@ describe("제공 고객을 바꿀 때 새 고객의 한도(기능 추가 13)", (
     assert.equal((await as(manager).patch(`/api/provisions/${life}`, { version: 0, customerId: d })).status, 200);
   });
 
-  it("사무직은 요청할 때 확인하고, 확인한 것은 요청에 남아 승인 때 다시 묻지 않는다", async () => {
+  it("담당자는 요청할 때 확인하고, 확인한 것은 요청에 남아 승인 때 다시 묻지 않는다", async () => {
     const a = await customer("가나다");
     const b = await customer("라마바");
     const id = await prov(a, "2026-12-10T01:00:00Z", [["쌀", 1, 1]], { lifelove: true });
@@ -662,7 +662,7 @@ describe("제공 고객을 바꿀 때 새 고객의 한도(기능 추가 13)", (
 });
 
 describe("제공 지우기·생명사랑 취소", () => {
-  it("관리직이 지우면 품목도 지우고, 그날 마지막 제공이었을 때만 방문을 지운다", async () => {
+  it("책임자가 지우면 품목도 지우고, 그날 마지막 제공이었을 때만 방문을 지운다", async () => {
     const a = await customer("가나다");
     const p1 = await prov(a, "2026-12-10T01:00:00Z", [["쌀", 1, 2]]);
     const p2 = await prov(a, "2026-12-10T03:00:00Z");
@@ -676,7 +676,7 @@ describe("제공 지우기·생명사랑 취소", () => {
     assert.deepEqual(log, { provisionId: p1, customerId: a, total: 2 });
   });
 
-  it("사무직에게 지원 중이 아닌 고객의 제공은 없는 것처럼", async () => {
+  it("담당자에게 지원 중이 아닌 고객의 제공은 없는 것처럼", async () => {
     const s2 = await customer("사아자", { status: "중단" });
     const id = await prov(s2, "2026-12-10T01:00:00Z", [["쌀", 1, 1]], { lifelove: true });
     assert.equal((await as(staff).post(`/api/provisions/${id}/delete`, { version: 0 })).status, 404);
@@ -685,7 +685,7 @@ describe("제공 지우기·생명사랑 취소", () => {
     assert.equal((await pool.query("SELECT count(*)::int AS n FROM approvals")).rows[0].n, 0);
   });
 
-  it("사무직의 지우기는 승인 요청", async () => {
+  it("담당자의 지우기는 승인 요청", async () => {
     const a = await customer("가나다");
     const id = await prov(a, "2026-12-10T01:00:00Z");
     const r = await as(staff).post(`/api/provisions/${id}/delete`, { version: 0 });
@@ -695,7 +695,7 @@ describe("제공 지우기·생명사랑 취소", () => {
     assert.deepEqual(await visitDays(a), []);
   });
 
-  it("생명사랑 표시만 떼고 기록은 남긴다. 사무직은 승인 요청", async () => {
+  it("생명사랑 표시만 떼고 기록은 남긴다. 담당자는 승인 요청", async () => {
     const a = await customer("가나다");
     const id = await prov(a, "2026-12-10T01:00:00Z", [["쌀", 1, 1]], { lifelove: true });
     const plain = await prov(a, "2026-12-11T01:00:00Z");

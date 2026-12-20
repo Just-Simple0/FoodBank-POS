@@ -8,11 +8,12 @@ import { DataTable } from "../../components/DataTable";
 import { toastError, toastInfo, toastSuccess } from "../../components/toast";
 import { cn } from "../../lib/cn";
 import { formatCount, formatDateTime, formatDay, todayKst } from "../../lib/format";
-import { inputClass } from "../provision/Field";
+import { inputClass } from "../../components/Field";
 import { EditProvisionDialog, REQUESTED } from "./EditProvisionDialog";
 import { download, provisionSheet } from "./exports";
 import { FilterRow, SearchBar, useClampPage, useListState } from "./ListControls";
 import { QUICK_RANGES, quickRange } from "./periods";
+import { ErrorBox } from "../../components/ErrorBox";
 
 
 const FIELDS = [
@@ -35,7 +36,7 @@ function Lines({ row, pick, total, align = "left" }: { row: ProvisionRow; pick: 
         </li>
       ))}
       {row.items.length > 1 && (
-        <li className="border-t border-line pt-0.5 font-semibold">{total ?? <span className="text-ink-faint">소계</span>}</li>
+        <li className="border-t border-line pt-0.5 font-semibold">{total ?? <span className="text-mut">소계</span>}</li>
       )}
     </ul>
   );
@@ -86,7 +87,7 @@ export function ProvisionsTab({ manager }: { manager: boolean }) {
         cell: ({ row }) => (
           <span className="flex items-center gap-1.5 font-semibold">
             <span className="max-w-32 truncate">{row.original.customerName}</span>
-            {row.original.lifelove && <span className="rounded-full bg-leaf-soft px-1.5 text-xs font-semibold text-leaf-strong">생명사랑</span>}
+            {row.original.lifelove && <span className="rounded-full bg-mint px-1.5 text-xs font-semibold text-forest">생명사랑</span>}
           </span>
         ),
       },
@@ -142,13 +143,13 @@ export function ProvisionsTab({ manager }: { manager: boolean }) {
         meta: { align: "center" },
         cell: ({ row }) => (
           <div className="flex justify-center gap-1">
-            <Button size="sm" variant="ghost" onClick={() => setEditing(row.original)} aria-label={`${row.original.customerName} ${formatDateTime(row.original.providedAt)} 제공 내역 고치기`}>
+            <Button size="sm" variant="quiet" onClick={() => setEditing(row.original)} aria-label={`${row.original.customerName} ${formatDateTime(row.original.providedAt)} 제공 내역 고치기`}>
               고치기
             </Button>
             <Button
               size="sm"
-              variant="ghost"
-              className="text-danger hover:text-danger-strong"
+              variant="quiet"
+              className="text-red hover:text-red2"
               onClick={() => {
                 setDeleting(row.original);
                 setDeleteOpen(true);
@@ -231,7 +232,7 @@ export function ProvisionsTab({ manager }: { manager: boolean }) {
                 onClick={() => changeRange(v)}
                 className={cn(
                   "h-10 rounded-ctl px-3 text-[15px] font-semibold transition-[background-color,color] duration-150 ease-out",
-                  on ? "bg-leaf text-white" : "text-ink-soft hover:bg-husk hover:text-ink",
+                  on ? "bg-forest text-on" : "text-mut hover:bg-chip hover:text-ink",
                 )}
               >
                 {r.label}
@@ -241,7 +242,7 @@ export function ProvisionsTab({ manager }: { manager: boolean }) {
         </div>
       </FilterRow>
       {rangeInvalid && (
-        <p role="alert" className="mb-3 text-sm font-medium text-danger">
+        <p role="alert" className="mb-3 text-sm font-medium text-red">
           시작일이 끝일보다 늦어요. 기간을 다시 고르세요.
         </p>
       )}
@@ -249,12 +250,7 @@ export function ProvisionsTab({ manager }: { manager: boolean }) {
       <SearchBar state={s} fields={FIELDS} placeholder="고객명, 생년월일, 품목, 처리자…" inputRef={searchRef} />
 
       {list.isError && !rangeInvalid ? (
-        <div role="alert" className="rounded-panel border border-line bg-paper px-6 py-10 text-center">
-          <p className="font-semibold">제공 내역을 불러오지 못했어요.</p>
-          <Button className="mt-4" onClick={() => void list.refetch()}>
-            다시 불러오기
-          </Button>
-        </div>
+        <ErrorBox title="제공 내역을 불러오지 못했어요" onRetry={() => void list.refetch()} retrying={list.isFetching} />
       ) : (
         <DataTable
           label="물품 제공 내역"
@@ -267,7 +263,7 @@ export function ProvisionsTab({ manager }: { manager: boolean }) {
           empty={
             <span>
               조건에 맞는 제공 내역이 없어요.
-              <span className="mt-1 block text-sm text-ink-faint">{filtered ? "검색어를 바꾸거나 기간을 다시 골라 보세요." : "기간을 다시 골라 보세요."}</span>
+              <span className="mt-1 block text-sm text-mut">{filtered ? "검색어를 바꾸거나 기간을 다시 골라 보세요." : "기간을 다시 골라 보세요."}</span>
             </span>
           }
           server={{
@@ -289,7 +285,7 @@ export function ProvisionsTab({ manager }: { manager: boolean }) {
           description={
             <>
               {deleting.customerName}, {formatDateTime(deleting.providedAt)} 제공 내역이에요.{" "}
-              {manager ? "지우면 되돌릴 수 없어요. 그날 이 고객의 다른 제공이 없으면 방문 기록도 함께 지워져요." : "관리직이 승인하면 지워져요."}
+              {manager ? "지우면 되돌릴 수 없어요. 그날 이 고객의 다른 제공이 없으면 방문 기록도 함께 지워져요." : "책임자가 승인하면 지워져요."}
             </>
           }
           confirmLabel={manager ? "제공 내역 지우기" : "삭제 요청"}

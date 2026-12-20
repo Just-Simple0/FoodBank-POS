@@ -1,4 +1,5 @@
 import { strToU8, unzipSync, zipSync, type Unzipped } from "fflate";
+import { josa } from "./josa";
 
 /**
  * 엑셀(.xlsx) 첫 시트를 읽고, 간단한 표를 써 내는 작은 도구.
@@ -31,7 +32,7 @@ export interface SheetRow {
 const NS_ALL = "*";
 
 function parseXml(bytes: Uint8Array | undefined, what: string): Document {
-  if (!bytes) throw new XlsxError(`엑셀 파일 안에 ${what}이(가) 없어요.`);
+  if (!bytes) throw new XlsxError(`엑셀 파일 안에 ${josa(what, "이/가")} 없어요.`);
   const doc = new DOMParser().parseFromString(new TextDecoder().decode(bytes), "application/xml");
   if (doc.getElementsByTagName("parsererror").length > 0) throw new XlsxError("엑셀 파일을 읽지 못했어요. 엑셀에서 다시 저장해 보세요.");
   return doc;

@@ -8,7 +8,7 @@ import { syncUpdateNotice, UpdateBusyError, UpdateChecker, type UpdateControl, t
 import { createTestDb } from "./helpers/db.js";
 import { FakeTailnet, PEER_HEADER, peerFromHeader } from "./helpers/fake.js";
 
-// 관리직 화면 업데이트 안내. 계정은 모두 가짜(example.com, 100.64.0.0/10), 버전 확인·업데이트 작업도 가짜.
+// 책임자 화면 업데이트 안내. 계정은 모두 가짜(example.com, 100.64.0.0/10), 버전 확인·업데이트 작업도 가짜.
 let db: Awaited<ReturnType<typeof createTestDb>>;
 let pool: Pool;
 
@@ -72,7 +72,7 @@ describe("새 버전 알림", () => {
     assert.equal(rows[0]!.detail.version, "0.3.0");
   });
 
-  it("관리직이 닫은 버전은 다시 알리지 않고, 그보다 새 버전은 알린다", async () => {
+  it("책임자가 닫은 버전은 다시 알리지 않고, 그보다 새 버전은 알린다", async () => {
     await syncUpdateNotice(pool, "0.1.0", "0.2.0");
     await pool.query("UPDATE notifications SET resolved_at = now()");
     await syncUpdateNotice(pool, "0.1.0", "0.2.0");
@@ -114,7 +114,7 @@ describe("새 버전 알림", () => {
   });
 });
 
-describe("관리직 화면 업데이트 API", () => {
+describe("책임자 화면 업데이트 API", () => {
   let net: FakeTailnet;
   let app: ReturnType<typeof createApp>;
   let clock: Date;
@@ -155,7 +155,7 @@ describe("관리직 화면 업데이트 API", () => {
     manager = await makeUser("manager@example.com", "manager");
   });
 
-  it("관리직만 본다", async () => {
+  it("책임자만 본다", async () => {
     assert.equal((await as(staff).get("/api/admin/update")).status, 403);
     assert.equal((await as(staff).post("/api/admin/update")).status, 403);
     const r = await as(manager).get("/api/admin/update");

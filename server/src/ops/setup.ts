@@ -26,7 +26,7 @@ import {
  * 1. %ProgramData%\FoodBankPOS를 만들고 관리자·SYSTEM·설치한 사람만 쓰게 막는다(설치한 사람은 끝나면 뺀다).
  * 2. 그 안 pgdata에 PostgreSQL 데이터 폴더를 새로 만든다(127.0.0.1만, 암호 접속). 설치 폴더 밖이라 다시 깔아도 남는다.
  * 3. 앱 전용 계정 pos와 DB foodbank_pos를 만들고, 설정 파일 pos.env를 쓴다.
- * 4. 마이그레이션, 첫 관리직 계정. 임시로 띄운 PostgreSQL은 끝나면 멈춘다(서비스 등록은 `pos service install`).
+ * 4. 마이그레이션, 첫 책임자 계정. 임시로 띄운 PostgreSQL은 끝나면 멈춘다(서비스 등록은 `pos service install`).
  *
  * 이미 설정 파일이나 데이터 폴더가 있으면 아무것도 바꾸지 않고 멈춘다(지금 데이터를 덮어쓰지 않게).
  */
@@ -34,7 +34,7 @@ import {
 export const APP_ROLE = "pos";
 export const APP_DB = "foodbank_pos";
 /**
- * pos setup --service에서 설정(설정 파일·DB·첫 관리직)은 끝났고 서비스 등록만 실패했을 때의 종료 코드.
+ * pos setup --service에서 설정(설정 파일·DB·첫 책임자)은 끝났고 서비스 등록만 실패했을 때의 종료 코드.
  * 이때는 pos setup을 다시 할 수 없고(설정 파일이 있으면 거절) pos service install만 하면 된다.
  * .exe 설치 마법사가 이 값으로 다시 할 명령을 고른다.
  */
@@ -76,7 +76,7 @@ export interface SetupDeps {
   portInUse: (port: number) => Promise<boolean>;
   /** DB 계정과 DB를 만든다. */
   provision: (superUrl: string, spec: ProvisionSpec) => Promise<void>;
-  /** 마이그레이션과 첫 관리직 계정. */
+  /** 마이그레이션과 첫 책임자 계정. */
   prepareApp: (appUrl: string, manager: { login: string; name: string }) => Promise<void>;
   now: () => Date;
   /** .exe 설치 폴더. 설치 파일로 깐 곳이 아니면 null(아무것도 하지 않고 멈춘다). */
@@ -126,7 +126,7 @@ export async function runSetup(o: SetupOptions, d: SetupDeps): Promise<number> {
   const L = dataLayout(d.env);
   if (fs.existsSync(L.envFile)) {
     err(`이미 설정돼 있어요: ${L.envFile}`);
-    err("구조 변경만 적용하려면 pos migrate, 관리직 계정을 더 만들려면 pos create-manager를 쓰세요.");
+    err("구조 변경만 적용하려면 pos migrate, 책임자 계정을 더 만들려면 pos create-manager를 쓰세요.");
     return 1;
   }
   if (fs.existsSync(L.pgdata) && fs.readdirSync(L.pgdata).length > 0) {
@@ -172,11 +172,11 @@ export async function runSetup(o: SetupOptions, d: SetupDeps): Promise<number> {
   }
   const bin = g.pgBin;
 
-  // 첫 관리직 계정
+  // 첫 책임자 계정
   let login = o.manager ? normalizeLogin(o.manager) : "";
-  if (!login && d.ask) login = normalizeLogin(await d.ask("첫 관리직의 Tailscale 로그인 계정(예: manager@example.com): "));
+  if (!login && d.ask) login = normalizeLogin(await d.ask("첫 책임자의 Tailscale 로그인 계정(예: manager@example.com): "));
   if (!login) {
-    err("첫 관리직 계정을 정하세요: pos setup --manager <Tailscale 로그인 계정> [--name <이름>]");
+    err("첫 책임자 계정을 정하세요: pos setup --manager <Tailscale 로그인 계정> [--name <이름>]");
     return 2;
   }
   let name = o.name?.trim() ?? "";
@@ -324,7 +324,7 @@ export async function runSetup(o: SetupOptions, d: SetupDeps): Promise<number> {
   log(`  설정 파일: ${L.envFile}`);
   log(`  데이터 폴더: ${L.pgdata}`);
   log(`  백업 폴더: ${backupDir}${backupDir === L.backups ? " (메인 PC 안이에요. 외장 디스크로 옮기는 것을 권해요)" : ""}`);
-  log(`  첫 관리직: ${login}`);
+  log(`  첫 책임자: ${login}`);
   if (o.testInstall) log("  시험 설치예요. 시험용 합성 데이터를 넣을 수 있어요(docs/try-on-windows.md).");
   log("");
   log("──────────────────────────────────────────────");
@@ -341,7 +341,7 @@ export async function runSetup(o: SetupOptions, d: SetupDeps): Promise<number> {
   log("다음 순서:");
   log("  1. Tailscale 관리 콘솔 → DNS에서 MagicDNS와 HTTPS 인증서를 켜세요(한 번만).");
   log("  2. pos service install        (이 관리자 PowerShell에서)");
-  log("  3. 이 PC의 Tailscale이 관리직 계정이 아니라 사무실 공용 계정으로 로그인돼 있는지 확인하세요.");
+  log("  3. 이 PC의 Tailscale이 책임자 계정이 아니라 사무실 공용 계정으로 로그인돼 있는지 확인하세요.");
   return 0;
 }
 

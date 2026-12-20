@@ -10,7 +10,8 @@ import { toastSuccess } from "../../components/toast";
 import { cn } from "../../lib/cn";
 import { formatCount } from "../../lib/format";
 import type { CategoryPolicy } from "../../lib/points";
-import { inputClass } from "../provision/Field";
+import { inputClass } from "../../components/Field";
+import { ErrorBox } from "../../components/ErrorBox";
 
 type Mode = CategoryPolicy["mode"];
 interface Row {
@@ -36,7 +37,7 @@ const limitError = (r: Row) => {
 };
 
 /**
- * 분류마다 한 번에 줄 수 있는 개수. 예전 앱처럼 사무직도 고칠 수 있고, 누가 바꿨는지 기록이 남는다.
+ * 분류마다 한 번에 줄 수 있는 개수. 예전 앱처럼 담당자도 고칠 수 있고, 누가 바꿨는지 기록이 남는다.
  * 고친 내용은 저장을 누를 때 한꺼번에 반영한다.
  */
 export function PoliciesTab() {
@@ -175,52 +176,47 @@ export function PoliciesTab() {
 
   if (board.isPending) {
     return (
-      <p role="status" className="py-10 text-center text-ink-soft">
+      <p role="status" className="py-10 text-center text-mut">
         불러오는 중…
       </p>
     );
   }
   if (board.isError) {
     return (
-      <div role="alert" className="rounded-panel border border-line bg-paper px-6 py-10 text-center">
-        <p className="font-semibold">분류 정책을 불러오지 못했어요.</p>
-        <Button className="mt-4" onClick={() => void board.refetch()}>
-          다시 불러오기
-        </Button>
-      </div>
+      <ErrorBox title="분류 정책을 불러오지 못했어요" onRetry={() => void board.refetch()} retrying={board.isFetching} />
     );
   }
 
   return (
     <>
-      <p ref={introRef} tabIndex={-1} className="mb-4 max-w-3xl text-ink-soft outline-none">
+      <p ref={introRef} tabIndex={-1} className="mb-4 max-w-3xl text-mut outline-none">
         켜 둔 분류는 한 번 제공할 때 한도를 넘기면 제공 화면에서 알려 줘요. <b className="font-semibold text-ink">분류당</b>은 그 분류를 모두 합쳐서,{" "}
         <b className="font-semibold text-ink">점수당</b>은 그 분류에서 점수가 같은 상품끼리 세요.
       </p>
 
       {categories.length === 0 ? (
-        <p className="rounded-panel border border-line bg-paper px-6 py-10 text-center text-ink-soft">
+        <p className="rounded-panel border border-line bg-surface px-6 py-10 text-center text-mut">
           분류가 있는 상품이 아직 없어요. 상품에 분류를 적으면 여기에 보여요.
         </p>
       ) : (
         // 아래 고정 줄이 맨 아래 줄의 칸을 가리지 않게, 칸으로 옮겨 갈 때 그만큼 띄운다.
-        <div className="overflow-x-auto rounded-panel border border-line bg-paper [&_button]:scroll-mb-28 [&_input]:scroll-mb-28">
+        <div className="overflow-x-auto rounded-panel border border-line bg-surface [&_button]:scroll-mb-28 [&_input]:scroll-mb-28">
           <table className="w-full border-collapse text-[15px]" aria-label="분류 정책">
-            <thead className="bg-husk text-sm">
+            <thead className="bg-chip text-sm">
               <tr>
-                <th scope="col" className="px-4 py-2.5 text-left font-semibold text-ink-soft">
+                <th scope="col" className="px-4 py-2.5 text-left font-semibold text-mut">
                   분류
                 </th>
-                <th scope="col" className="px-3 py-2.5 text-right font-semibold text-ink-soft">
+                <th scope="col" className="px-3 py-2.5 text-right font-semibold text-mut">
                   상품
                 </th>
-                <th scope="col" className="px-3 py-2.5 text-left font-semibold text-ink-soft">
+                <th scope="col" className="px-3 py-2.5 text-left font-semibold text-mut">
                   사용
                 </th>
-                <th scope="col" className="px-3 py-2.5 text-left font-semibold text-ink-soft">
+                <th scope="col" className="px-3 py-2.5 text-left font-semibold text-mut">
                   세는 방법
                 </th>
-                <th scope="col" className="px-3 py-2.5 text-left font-semibold text-ink-soft">
+                <th scope="col" className="px-3 py-2.5 text-left font-semibold text-mut">
                   한 번에
                 </th>
                 <th scope="col" className="px-3 py-2.5">
@@ -237,14 +233,14 @@ export function PoliciesTab() {
                 const err = showErrors && row.active && !removed ? limitError(row) : null;
                 const id = `policy-${encodeURIComponent(c.category)}`;
                 return (
-                  <tr key={c.category} className={cn("border-t border-line", isChanged && "bg-leaf-soft/40", removed && "text-ink-faint")}>
+                  <tr key={c.category} className={cn("border-t border-line", isChanged && "bg-mint/40", removed && "text-mut")}>
                     <th scope="row" className="px-4 py-2.5 text-left font-semibold">
                       <span className={cn("inline-flex flex-wrap items-center gap-2 break-all", removed && "line-through")}>
                         {c.category}
-                        {c.products === 0 && !removed && <Tag tone="grain">상품 없음</Tag>}
+                        {c.products === 0 && !removed && <Tag tone="yellow">상품 없음</Tag>}
                       </span>
                     </th>
-                    <td className="num px-3 py-2.5 text-right text-ink-soft">{formatCount(c.products)}</td>
+                    <td className="num px-3 py-2.5 text-right text-mut">{formatCount(c.products)}</td>
                     {removed ? (
                       <td colSpan={3} className="px-3 py-2.5 text-sm">
                         저장하면 이 정책을 빼요.
@@ -264,24 +260,24 @@ export function PoliciesTab() {
                             <span
                               aria-hidden
                               className={cn(
-                                "relative h-6 w-10 rounded-full transition-[background-color] duration-150 ease-out peer-focus-visible:outline-2 peer-focus-visible:outline-offset-2 peer-focus-visible:outline-leaf",
-                                "after:absolute after:top-0.5 after:left-0.5 after:size-5 after:rounded-full after:bg-white after:shadow-sm after:transition-transform after:duration-150 after:ease-out",
-                                row.active ? "bg-leaf after:translate-x-4" : "bg-ink-faint",
+                                "relative h-6 w-10 rounded-full transition-[background-color] duration-150 ease-out peer-focus-visible:outline-[2.5px] peer-focus-visible:outline-offset-2 peer-focus-visible:outline-pine",
+                                "after:absolute after:top-0.5 after:left-0.5 after:size-5 after:rounded-full after:bg-on after:shadow-sm after:transition-transform after:duration-150 after:ease-out",
+                                row.active ? "bg-forest after:translate-x-4" : "bg-mut",
                               )}
                             />
                             <span className="text-sm font-semibold">{row.active ? "켬" : "끔"}</span>
                           </label>
                         </td>
                         <td className="px-3 py-2.5">
-                          <div role="radiogroup" aria-label={`${c.category} 세는 방법`} className="inline-flex rounded-ctl border border-line bg-paper p-0.5">
+                          <div role="radiogroup" aria-label={`${c.category} 세는 방법`} className="inline-flex rounded-ctl border border-line bg-surface p-0.5">
                             {MODES.map((m) => (
                               <label
                                 key={m.value}
                                 className={cn(
                                   "relative flex h-8 items-center rounded-[4px] px-3 text-sm font-semibold select-none",
-                                  "transition-[background-color,color] duration-150 ease-out has-focus-visible:outline-2 has-focus-visible:outline-offset-1 has-focus-visible:outline-leaf",
+                                  "transition-[background-color,color] duration-150 ease-out has-focus-visible:outline-[2.5px] has-focus-visible:outline-offset-2 has-focus-visible:outline-pine",
                                   !row.active ? "cursor-default opacity-55" : "cursor-pointer",
-                                  row.mode === m.value ? "bg-leaf text-white" : row.active ? "text-ink-soft hover:bg-husk hover:text-ink" : "text-ink-soft",
+                                  row.mode === m.value ? "bg-forest text-on" : row.active ? "text-mut hover:bg-chip hover:text-ink" : "text-mut",
                                 )}
                               >
                                 <input
@@ -315,7 +311,7 @@ export function PoliciesTab() {
                             <span className={cn("text-sm whitespace-nowrap", !row.active && "opacity-55")}>개까지</span>
                           </div>
                           {err && (
-                            <p id={`${id}-error`} className="mt-1 text-sm font-medium text-danger">
+                            <p id={`${id}-error`} className="mt-1 text-sm font-medium text-red">
                               {err}
                             </p>
                           )}
@@ -324,13 +320,13 @@ export function PoliciesTab() {
                     )}
                     <td className="px-3 py-2.5 text-right">
                       {removed ? (
-                        <Button size="sm" variant="ghost" onClick={() => remove(c.category, false)}>
+                        <Button size="sm" variant="quiet" onClick={() => remove(c.category, false)}>
                           되돌리기
                         </Button>
                       ) : (
                         c.products === 0 &&
                         c.policy !== null && (
-                          <Button size="sm" variant="ghost" onClick={() => remove(c.category, true)} aria-label={`${c.category} 정책 빼기`}>
+                          <Button size="sm" variant="quiet" onClick={() => remove(c.category, true)} aria-label={`${c.category} 정책 빼기`}>
                             빼기
                           </Button>
                         )
@@ -345,23 +341,23 @@ export function PoliciesTab() {
       )}
 
       {(dirty || problem) && (
-        <div className="sticky bottom-0 z-10 -mx-5 mt-6 border-t border-line bg-rice px-5 pt-3 pb-4 md:-mx-10 md:px-10">
+        <div className="sticky bottom-0 z-10 -mx-5 mt-6 border-t border-line bg-bg px-5 pt-3 pb-4 md:-mx-10 md:px-10">
           <div role="alert" className="empty:hidden mb-3">
             {(problem?.kind === "stale" || outdated) && (
-              <div className="flex flex-wrap items-center justify-between gap-3 rounded-ctl bg-danger-soft px-4 py-3 text-danger-strong">
+              <div className="flex flex-wrap items-center justify-between gap-3 rounded-ctl bg-redbg px-4 py-3 text-red2">
                 <p className="font-semibold">다른 자리에서 분류 정책을 먼저 바꿨어요. 새로 불러온 뒤 다시 고쳐 주세요. 지금 고친 내용은 사라져요.</p>
                 <Button size="sm" onClick={() => void reload()}>
                   새로 불러오기
                 </Button>
               </div>
             )}
-            {problem?.kind === "error" && <p className="rounded-ctl bg-danger-soft px-3 py-2 font-medium text-danger-strong">{problem.message}</p>}
+            {problem?.kind === "error" && <p className="rounded-ctl bg-redbg px-3 py-2 font-medium text-red2">{problem.message}</p>}
           </div>
           {dirty && (
             <div className="flex flex-wrap items-center justify-between gap-3">
               <p className="font-semibold">
                 고친 분류 <span className="num">{formatCount(changed.length)}</span>개
-                {showErrors && invalid && <span className="ml-2 text-sm font-medium text-danger">한도를 1부터 {LIMIT_MAX}까지 적어 주세요.</span>}
+                {showErrors && invalid && <span className="ml-2 text-sm font-medium text-red">한도를 1부터 {LIMIT_MAX}까지 적어 주세요.</span>}
               </p>
               <div className="flex gap-2">
                 <Button onClick={() => setConfirmCancel(true)} disabled={pending}>

@@ -12,11 +12,11 @@ const staff = () => me({ user: { id: 2, login: "lee.staff@example.com", displayN
 
 describe("접속 상태별 화면", () => {
   it.each([
-    ["pending_user", "관리직 승인을 기다리고 있어요"],
+    ["pending_user", "책임자 승인을 기다리고 있어요"],
     ["disabled", "사용이 중지된 계정이에요"],
     ["device_limit", "이 기기는 아직 등록되지 않았어요"],
     ["device_conflict", "이 기기는 다른 계정에 등록돼 있어요"],
-    ["device_blocked", "관리직이 해제한 기기예요"],
+    ["device_blocked", "책임자가 해제한 기기예요"],
   ] as const)("%s", async (state, title) => {
     mockFetch({ "GET /api/me": () => ({ body: me({ state, device: null, activeDevices: 3 }) }) });
     renderApp();
@@ -41,7 +41,7 @@ describe("접속 상태별 화면", () => {
 });
 
 describe("메뉴와 역할", () => {
-  it("관리직은 관리 메뉴와 확인 안 한 알림 수를 본다", async () => {
+  it("책임자는 관리 메뉴와 확인 안 한 알림 수를 본다", async () => {
     mockFetch({
       "GET /api/me": () => ({ body: me() }),
       "GET /api/admin/summary": () => ({ body: { pendingUsers: 0, pendingApprovals: 0, openNotifications: 2 } }),
@@ -52,10 +52,23 @@ describe("메뉴와 역할", () => {
     await waitFor(() => expect(admin).toHaveAccessibleName("관리 확인 안 한 알림 2건"));
   });
 
-  it("사무직에게는 관리 메뉴가 없고, 주소로 들어가도 막힌다", async () => {
+  it("옆 줄 메뉴는 오늘·창구·고객·상품·기록 순서이고, 맨 아래 동그라미가 내 정보로 간다", async () => {
+    mockFetch({ "GET /api/me": () => ({ body: staff() }) });
+    renderApp();
+    const nav = await screen.findByRole("navigation", { name: "메뉴" });
+    expect(within(nav).getAllByRole("link").map((a) => a.textContent)).toEqual(["오늘", "창구", "고객", "상품", "기록"]);
+    expect(await screen.findByRole("heading", { level: 1, name: "오늘" })).toBeInTheDocument();
+    expect(document.title).toBe("오늘 · FoodBank POS");
+    expect(document.body).not.toHaveTextContent("대시보드");
+    const meLink = screen.getByRole("link", { name: /^내 정보:/ });
+    expect(meLink).toHaveAccessibleName(expect.stringContaining("담당자"));
+    expect(meLink).toHaveAttribute("href", "/me");
+  });
+
+  it("담당자에게는 관리 메뉴가 없고, 주소로 들어가도 막힌다", async () => {
     const { calls } = mockFetch({ "GET /api/me": () => ({ body: staff() }) });
     renderApp("/admin");
-    expect(await screen.findByRole("heading", { name: "관리직만 볼 수 있어요" })).toBeInTheDocument();
+    expect(await screen.findByRole("heading", { name: "책임자만 볼 수 있어요" })).toBeInTheDocument();
     const nav = screen.getByRole("navigation", { name: "메뉴" });
     expect(within(nav).queryByRole("link", { name: /관리/ })).not.toBeInTheDocument();
     expect(calls.some((c) => c.url.startsWith("/api/admin"))).toBe(false);
@@ -121,7 +134,7 @@ describe("메뉴와 역할", () => {
     blocked = true;
     focusManager.setFocused(false);
     focusManager.setFocused(true);
-    expect(await screen.findByRole("heading", { name: "관리직이 해제한 기기예요" })).toBeInTheDocument();
+    expect(await screen.findByRole("heading", { name: "책임자가 해제한 기기예요" })).toBeInTheDocument();
     focusManager.setFocused(undefined);
   });
 
@@ -134,7 +147,7 @@ describe("메뉴와 역할", () => {
     await waitFor(() => expect(document.title).toBe("내 정보 · FoodBank POS"));
     blocked = true;
     await qc.refetchQueries({ queryKey: ["me"], exact: true });
-    await waitFor(() => expect(document.title).toBe("관리직이 해제한 기기예요 · FoodBank POS"));
+    await waitFor(() => expect(document.title).toBe("책임자가 해제한 기기예요 · FoodBank POS"));
   });
 
   it("다시 확인하다 서버에 잠깐 닿지 못하면 이전 화면을 그대로 둔다", async () => {
@@ -155,11 +168,11 @@ describe("메뉴와 역할", () => {
       "GET /api/me": () => ({ body: blocked ? me({ state: "device_blocked", device: null }) : staff() }),
       "GET /api/me/devices": () => {
         blocked = true;
-        return { status: 403, body: { error: "DEVICE_BLOCKED", message: "관리직이 해제한 기기예요." } };
+        return { status: 403, body: { error: "DEVICE_BLOCKED", message: "책임자가 해제한 기기예요." } };
       },
     });
     renderApp("/me");
-    expect(await screen.findByRole("heading", { name: "관리직이 해제한 기기예요" })).toBeInTheDocument();
+    expect(await screen.findByRole("heading", { name: "책임자가 해제한 기기예요" })).toBeInTheDocument();
   });
 });
 

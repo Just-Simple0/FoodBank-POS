@@ -261,10 +261,13 @@ if (check) {
       cwd: path.join(tmp, "server", "dist"),
       env,
     });
-    for (const need of ["server/migrations/001_init.sql", "web/dist/index.html", "pos.cmd"]) {
+    for (const need of ["server/migrations/001_init.sql", "web/dist/index.html", "web/dist/licenses/asta-sans-OFL.txt", "pos.cmd"]) {
       if (!fs.existsSync(path.join(tmp, ...need.split("/")))) fail(`풀어 보니 ${need}가 없어요.`);
     }
-    console.log(`확인: 풀어서 pos version = ${got}, 서버 패키지 불러오기 됨`);
+    // 사무실 PC는 인터넷이 없을 수 있어 글꼴 파일이 묶음 안에 있어야 한다(화면은 글꼴을 밖에서 받지 않는다).
+    const fonts = fs.readdirSync(path.join(tmp, "web", "dist", "assets")).filter((n) => n.endsWith(".woff2"));
+    if (fonts.length === 0) fail("풀어 보니 글꼴 파일(web/dist/assets/*.woff2)이 없어요.");
+    console.log(`확인: 풀어서 pos version = ${got}, 서버 패키지 불러오기 됨, 글꼴 파일 ${fonts.length}개`);
   } finally {
     fs.rmSync(tmp, { recursive: true, force: true });
   }

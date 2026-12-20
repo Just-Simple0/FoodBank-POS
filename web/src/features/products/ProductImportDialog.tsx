@@ -4,7 +4,7 @@ import { ApiError } from "../../api/client";
 import { commitProductImport, MAX_PRODUCT_IMPORT_ROWS, policyBoardKey, previewProductImport, productsKey, type ProductImportPreview, type ProductInput } from "../../api/products";
 import { Button } from "../../components/Button";
 import { Modal } from "../../components/Modal";
-import { Tag } from "../../components/Tag";
+import { Tag, type TagTone } from "../../components/Tag";
 import { toastSuccess } from "../../components/toast";
 import { cn } from "../../lib/cn";
 import { formatCount } from "../../lib/format";
@@ -138,13 +138,13 @@ export function ProductImportDialog({ open, onOpenChange }: { open: boolean; onO
         )
       }
     >
-      <p ref={errorRef} role="alert" className="empty:hidden mb-4 rounded-ctl bg-danger-soft px-3 py-2 font-medium text-danger-strong">
+      <p ref={errorRef} role="alert" className="empty:hidden mb-4 rounded-ctl bg-redbg px-3 py-2 font-medium text-red2">
         {error}
       </p>
 
       {step.kind === "pick" ? (
         <div className="grid gap-5">
-          <p className="text-ink-soft">
+          <p className="text-mut">
             첫 시트의 상품 목록을 읽어요. 바코드가 같은 상품은 있던 상품으로 보고 파일대로 고쳐요. 바코드가 없는 줄은 이름이 같은 상품(바코드 없는 것)을
             고쳐요. 오류가 있는 줄은 빼고 올려요.
           </p>
@@ -164,7 +164,7 @@ export function ProductImportDialog({ open, onOpenChange }: { open: boolean; onO
               엑셀 파일 고르기
             </Button>
             <Button
-              variant="ghost"
+              variant="quiet"
               onClick={async () => {
                 try {
                   const [{ templateFile }, { downloadBytes }] = await Promise.all([loadImportFile(), import("../../lib/xlsx")]);
@@ -177,7 +177,7 @@ export function ProductImportDialog({ open, onOpenChange }: { open: boolean; onO
               빈 양식 내려받기
             </Button>
           </div>
-          <p className="text-sm text-ink-soft">
+          <p className="text-sm text-mut">
             칸 이름은 상품명·분류·점수·바코드예요. 분류 칸이 없으면 있던 분류를 그대로 두고, 점수 칸이 비면 있던 점수를 그대로 둬요. 내보낸 파일을 고쳐서
             다시 올려도 돼요. .xlsx 파일만 돼요.
           </p>
@@ -193,15 +193,15 @@ function Preview({ step }: { step: Extract<Step, { kind: "preview" }> }) {
   const { preview, parsed } = step;
   const s = preview.summary;
   const byRow = new Map(parsed.rows.map((r) => [r.row, r]));
-  const groups: { key: "error" | "new" | "update"; title: string; tone: "danger" | "leaf" | "grain" }[] = [
-    { key: "error", title: "오류(올리지 않아요)", tone: "danger" },
-    { key: "new", title: "새 상품", tone: "leaf" },
-    { key: "update", title: "고칠 상품", tone: "grain" },
+  const groups: { key: "error" | "new" | "update"; title: string; tone: TagTone }[] = [
+    { key: "error", title: "오류(올리지 않아요)", tone: "red" },
+    { key: "new", title: "새 상품", tone: "green" },
+    { key: "update", title: "고칠 상품", tone: "yellow" },
   ];
   return (
     <div className="grid gap-5">
       <div>
-        <p className="text-sm text-ink-soft">
+        <p className="text-sm text-mut">
           <span translate="no">{step.file}</span> · {formatCount(s.total)}줄
           {parsed.columns.fields.category === undefined && " · 분류 칸 없음(있던 분류 그대로)"}
         </p>
@@ -213,7 +213,7 @@ function Preview({ step }: { step: Extract<Step, { kind: "preview" }> }) {
         </dl>
       </div>
       {s.new + s.update === 0 && s.error === 0 && (
-        <p className="rounded-ctl bg-husk px-3 py-2 font-medium text-ink-soft">새로 넣거나 고칠 상품이 없어요.</p>
+        <p className="rounded-ctl bg-chip px-3 py-2 font-medium text-mut">새로 넣거나 고칠 상품이 없어요.</p>
       )}
 
       {groups.map((g) => {
@@ -226,15 +226,15 @@ function Preview({ step }: { step: Extract<Step, { kind: "preview" }> }) {
             </h3>
             <div className="max-h-72 overflow-auto rounded-ctl border border-line">
               <table className="w-full border-collapse text-[14px]" aria-label={g.title}>
-                <thead className="sticky top-0 bg-husk">
+                <thead className="sticky top-0 bg-chip">
                   <tr>
-                    <th scope="col" className="num w-14 px-3 py-2 text-right font-semibold text-ink-soft">
+                    <th scope="col" className="num w-14 px-3 py-2 text-right font-semibold text-mut">
                       행
                     </th>
-                    <th scope="col" className="px-3 py-2 text-left font-semibold text-ink-soft">
+                    <th scope="col" className="px-3 py-2 text-left font-semibold text-mut">
                       상품 이름
                     </th>
-                    <th scope="col" className="px-3 py-2 text-left font-semibold text-ink-soft">
+                    <th scope="col" className="px-3 py-2 text-left font-semibold text-mut">
                       {g.key === "error" ? "고칠 점" : g.key === "new" ? "넣을 내용" : "바뀌는 내용"}
                     </th>
                   </tr>
@@ -245,11 +245,11 @@ function Preview({ step }: { step: Extract<Step, { kind: "preview" }> }) {
                     const name = r.before?.name ?? r.values.name ?? src?.name ?? "";
                     return (
                       <tr key={r.row} className="border-t border-line align-top">
-                        <td className="num px-3 py-2 text-right text-ink-soft">{r.row}</td>
-                        <td className="px-3 py-2 font-semibold break-words">{name || <span className="text-ink-faint">(이름 없음)</span>}</td>
+                        <td className="num px-3 py-2 text-right text-mut">{r.row}</td>
+                        <td className="px-3 py-2 font-semibold break-words">{name || <span className="text-mut">(이름 없음)</span>}</td>
                         <td className="px-3 py-2">
                           {g.key === "error" ? (
-                            <ul className="text-danger-strong">
+                            <ul className="text-red2">
                               {r.errors.map((e) => (
                                 <li key={e}>{e}</li>
                               ))}
@@ -263,7 +263,7 @@ function Preview({ step }: { step: Extract<Step, { kind: "preview" }> }) {
                   })}
                 </tbody>
               </table>
-              {rows.length > 500 && <p className="border-t border-line px-3 py-2 text-sm text-ink-soft">처음 500줄만 보여요.</p>}
+              {rows.length > 500 && <p className="border-t border-line px-3 py-2 text-sm text-mut">처음 500줄만 보여요.</p>}
             </div>
           </section>
         );
@@ -274,9 +274,9 @@ function Preview({ step }: { step: Extract<Step, { kind: "preview" }> }) {
 
 function Count({ label, value, danger = false }: { label: string; value: number; danger?: boolean }) {
   return (
-    <div className={cn("rounded-ctl border px-3 py-2", danger ? "border-danger/30 bg-danger-soft" : "border-line bg-rice")}>
-      <dt className="text-sm text-ink-soft">{label}</dt>
-      <dd className={cn("num text-xl font-bold", danger && "text-danger-strong")}>{formatCount(value)}</dd>
+    <div className={cn("rounded-ctl border px-3 py-2", danger ? "border-red/30 bg-redbg" : "border-line bg-bg")}>
+      <dt className="text-sm text-mut">{label}</dt>
+      <dd className={cn("num text-xl font-bold", danger && "text-red2")}>{formatCount(value)}</dd>
     </div>
   );
 }
@@ -294,12 +294,12 @@ function Values({ values, before, isNew }: { values: Partial<ProductInput>; befo
     <span className="break-words">
       {keys.map((k, i) => (
         <span key={k}>
-          {i > 0 && <span className="text-ink-faint"> · </span>}
-          <span className="text-ink-soft">{LABEL[k]}</span>{" "}
+          {i > 0 && <span className="text-mut"> · </span>}
+          <span className="text-mut">{LABEL[k]}</span>{" "}
           {!isNew && before && k in before ? (
             <>
               <span className="sr-only">지금 </span>
-              <span className="text-ink-soft line-through decoration-ink-faint">{show(k, before[k])}</span>
+              <span className="text-mut line-through decoration-mut">{show(k, before[k])}</span>
               <span aria-hidden> → </span>
               <span className="sr-only">, 새 값 </span>
               {show(k, values[k])}

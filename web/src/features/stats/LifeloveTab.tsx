@@ -8,11 +8,13 @@ import { DataTable } from "../../components/DataTable";
 import { toastError, toastInfo, toastSuccess } from "../../components/toast";
 import { formatDateTime, formatDay } from "../../lib/format";
 import { download, lifeSheet } from "./exports";
-import { FilterRow, SearchBar, selectClass, useClampPage, useListState } from "./ListControls";
+import { selectClass } from "../../components/Field";
+import { FilterRow, SearchBar, useClampPage, useListState } from "./ListControls";
 import { currentQuarter } from "./periods";
 import { REQUESTED } from "./EditProvisionDialog";
+import { ErrorBox } from "../../components/ErrorBox";
 
-/** 생명사랑 제공 현황(분기별). 이용자구분·분류는 관리직만 본다. */
+/** 생명사랑 제공 현황(분기별). 이용자구분·분류는 책임자만 본다. */
 export function LifeloveTab({ manager }: { manager: boolean }) {
   const qc = useQueryClient();
   const now = useMemo(() => currentQuarter(), []);
@@ -53,7 +55,7 @@ export function LifeloveTab({ manager }: { manager: boolean }) {
         cell: ({ row }) => (
           <span className="block">
             <span className="block max-w-36 truncate font-semibold">{row.original.name}</span>
-            <span className="num block text-sm text-ink-faint">{formatDateTime(row.original.providedAt)}</span>
+            <span className="num block text-sm text-mut">{formatDateTime(row.original.providedAt)}</span>
           </span>
         ),
       },
@@ -71,7 +73,7 @@ export function LifeloveTab({ manager }: { manager: boolean }) {
       enableSorting: false,
       meta: { align: "center" },
       cell: ({ row }) => (
-        <Button size="sm" variant="ghost" className="text-danger hover:text-danger-strong" onClick={() => {
+        <Button size="sm" variant="quiet" className="text-red hover:text-red2" onClick={() => {
             setCancelling(row.original);
             setCancelOpen(true);
           }}
@@ -120,7 +122,7 @@ export function LifeloveTab({ manager }: { manager: boolean }) {
               setYear(Number(e.target.value));
               s.resetSearch();
             }}
-            className={selectClass}
+            className={selectClass()}
           >
             {years.map((y) => (
               <option key={y} value={y}>
@@ -140,7 +142,7 @@ export function LifeloveTab({ manager }: { manager: boolean }) {
               setQ(Number(e.target.value));
               s.resetSearch();
             }}
-            className={selectClass}
+            className={selectClass()}
           >
             {[1, 2, 3, 4].map((n) => (
               <option key={n} value={n}>
@@ -154,12 +156,7 @@ export function LifeloveTab({ manager }: { manager: boolean }) {
       <SearchBar state={s} fields={fields} placeholder={manager ? "성명, 생년월일, 성별, 이용자구분·분류…" : "성명, 생년월일, 성별…"} inputRef={searchRef} />
 
       {list.isError ? (
-        <div role="alert" className="rounded-panel border border-line bg-paper px-6 py-10 text-center">
-          <p className="font-semibold">생명사랑 내역을 불러오지 못했어요.</p>
-          <Button className="mt-4" onClick={() => void list.refetch()}>
-            다시 불러오기
-          </Button>
-        </div>
+        <ErrorBox title="생명사랑 내역을 불러오지 못했어요" onRetry={() => void list.refetch()} retrying={list.isFetching} />
       ) : (
         <DataTable
           label="생명사랑 제공 현황"
@@ -172,7 +169,7 @@ export function LifeloveTab({ manager }: { manager: boolean }) {
           empty={
             <span>
               생명사랑 제공 내역이 없어요.
-              <span className="mt-1 block text-sm text-ink-faint">{filtered ? "검색어를 바꾸거나 분기를 다시 골라 보세요." : "분기를 다시 골라 보세요."}</span>
+              <span className="mt-1 block text-sm text-mut">{filtered ? "검색어를 바꾸거나 분기를 다시 골라 보세요." : "분기를 다시 골라 보세요."}</span>
             </span>
           }
           server={{ total: data?.total ?? 0, pageIndex: s.page - 1, onPageChange: (i) => s.setPage(i + 1), sorting: s.sorting, onSortingChange: s.onSortingChange }}
@@ -187,7 +184,7 @@ export function LifeloveTab({ manager }: { manager: boolean }) {
           description={
             <>
               {cancelling.name}, {formatDateTime(cancelling.providedAt)} 제공이에요.{" "}
-              {manager ? "생명사랑 표시만 떼고 제공 내역은 그대로 남아요." : "관리직이 승인하면 생명사랑 표시가 떼어지고, 제공 내역은 그대로 남아요."}
+              {manager ? "생명사랑 표시만 떼고 제공 내역은 그대로 남아요." : "책임자가 승인하면 생명사랑 표시가 떼어지고, 제공 내역은 그대로 남아요."}
             </>
           }
           confirmLabel={manager ? "생명사랑 내역 지우기" : "삭제 요청"}

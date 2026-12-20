@@ -1,22 +1,40 @@
 import { Toaster as Sonner } from "sonner";
+import { Icon } from "./Icon";
+import { MAX_TOASTS } from "./toast";
 
-/** 화면 아래 가운데에 짧은 결과 안내. 오류는 닫을 때까지 남는다(toastError). */
+/**
+ * 짧은 알림 자리: 화면 위쪽 가운데(창구는 서서 쓰는 자리라 아래쪽은 잘 안 보인다는 현장 의견).
+ * 옆 줄이 있는 화면에서는 본문 가운데에 오도록 AppShell이 --toast-shift를 정한다.
+ * 잘 됐다는 알림은 숲색, 오류는 빨강. 오류만 닫기 단추가 있다.
+ */
 export function Toaster() {
   return (
     <Sonner
-      position="bottom-center"
-      gap={8}
-      offset={20}
+      position="top-center"
+      visibleToasts={MAX_TOASTS}
+      expand
+      gap={10}
+      offset={{ top: 14 }}
       containerAriaLabel="알림"
+      style={{ left: "calc(50% + var(--toast-shift, 0px))" }}
+      icons={{
+        success: <Icon name="check" />,
+        info: <Icon name="info" />,
+        error: <Icon name="alert" />,
+        close: <Icon name="x" />,
+      }}
       toastOptions={{
         unstyled: true,
+        closeButtonAriaLabel: "닫기",
         classNames: {
           toast:
-            "flex w-[min(92vw,24rem)] items-start gap-3 rounded-panel bg-ink px-4 py-3 text-[15px] text-white shadow-[0_8px_24px_-8px_rgb(27_35_30/0.45)]",
-          title: "font-semibold",
-          description: "text-white/80",
-          error: "!bg-danger-strong",
-          closeButton: "!static order-last ml-auto !border-0 !bg-transparent !text-white/80",
+            "flex w-max max-w-[min(92vw,40rem)] items-center gap-2.5 rounded-toast bg-forest py-[11px] pr-[18px] pl-4 text-[15px] font-semibold text-on shadow-toast",
+          icon: "flex shrink-0 items-center",
+          title: "keep-lines",
+          description: "text-on-soft",
+          error: "!bg-red !pr-3",
+          closeButton:
+            "!static order-last ml-1 inline-flex !size-7 shrink-0 items-center justify-center rounded-ctl-sm !border-0 !bg-transparent !text-on hover:!bg-on/15 !transform-none",
         },
       }}
     />

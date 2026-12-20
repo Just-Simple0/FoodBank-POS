@@ -6,7 +6,7 @@ import { powershell, type Runner } from "./system.js";
 import type { UpdateStatus } from "./update.js";
 
 /**
- * 관리직 화면에서 누른 업데이트를 앱과 떨어진 작업으로 띄운다.
+ * 책임자 화면에서 누른 업데이트를 앱과 떨어진 작업으로 띄운다.
  * 업데이트는 앱 서비스를 멈추므로(WinSW가 앱이 띄운 프로그램까지 끈다) 앱의 자식 프로그램으로 돌릴 수 없다.
  * 그래서 Windows 작업 스케줄러에 SYSTEM 작업을 등록해 바로 시작한다. 앱 서비스도 SYSTEM으로 돌므로 등록할 수 있다.
  * 작업은 정해진 명령(pos update --yes --from-screen)만 돈다. 경로는 환경 변수로 넘겨 스크립트에 끼워 넣지 않는다.

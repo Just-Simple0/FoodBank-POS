@@ -2,7 +2,7 @@ import { useEffect, useId, useState } from "react";
 import { Button } from "../../components/Button";
 import { Modal } from "../../components/Modal";
 import { formatDay, todayKst } from "../../lib/format";
-import { inputClass } from "../provision/Field";
+import { inputClass } from "../../components/Field";
 import { addDays } from "../stats/periods";
 
 /** 임박 기준일(예전 앱과 같음): 제과류·음료수는 20일, 식료품·생필품은 30일 뒤. */
@@ -71,7 +71,7 @@ export function ExpiryDialog({
           aria-invalid={!ok || undefined}
         />
         <Button
-          variant="ghost"
+          variant="quiet"
           onClick={() => {
             setBase(todayKst());
             setCustom(null);
@@ -121,7 +121,7 @@ export function ExpiryDialog({
           </div>
           <Button type="submit">계산</Button>
         </form>
-        <p id={`${id}-custom`} aria-live="polite" className={custom?.ok === false ? "mt-2 text-sm text-danger" : "num mt-2 font-bold"}>
+        <p id={`${id}-custom`} aria-live="polite" className={custom?.ok === false ? "mt-2 text-sm text-red" : "num mt-2 font-bold"}>
           {custom === null ? "" : custom.ok ? formatDay(custom.day) : custom.error}
         </p>
       </details>
@@ -131,8 +131,8 @@ export function ExpiryDialog({
 
 function Result({ label, day }: { label: string; day: string | null }) {
   return (
-    <div className="rounded-ctl bg-husk/60 px-4 py-3">
-      <dt className="text-sm text-ink-soft">{label}</dt>
+    <div className="rounded-ctl bg-chip/60 px-4 py-3">
+      <dt className="text-sm text-mut">{label}</dt>
       <dd className="num mt-1 text-lg font-bold">{day ? formatDay(day) : "-"}</dd>
     </div>
   );

@@ -12,7 +12,7 @@ import { text } from "../text.js";
  * 통계(6단계). 예전 앱의 통계 화면과 같은 숫자·표를 낸다.
  * - 상단 숫자: 기준일(오늘 또는 바로 앞 영업일)의 방문 인원·제공 수량과 그 앞 영업일 비교, 그 달 방문 인원, 방문률.
  * - 표: 기간별 제공 내역, 회계연도별 고객 방문 일자, 분기별 생명사랑 제공.
- * 사무직은 지원 중인 고객의 기록만 본다(설계 3장). 합계 숫자는 사람을 드러내지 않으므로 모두 센다.
+ * 담당자는 지원 중인 고객의 기록만 본다(설계 3장). 합계 숫자는 사람을 드러내지 않으므로 모두 센다.
  */
 
 const day = z.string().regex(/^\d{4}-\d{2}-\d{2}$/).refine((s) => !Number.isNaN(Date.parse(`${s}T00:00:00Z`)) && new Date(`${s}T00:00:00Z`).toISOString().startsWith(s), "날짜가 잘못됐어요.");
@@ -216,7 +216,7 @@ interface VisitRow {
 
 function visitSql(req: Request, qy: z.infer<typeof visitQuery>, paged: boolean, max = EXPORT_MAX) {
   const params: unknown[] = [qy.fy];
-  // 지워진 고객의 방문은 이름 없이(예전 앱의 '-') 지우기 전 고객 번호(옮겨 온 기록은 예전 앱 고객 번호)별로 묶는다. 사무직에게는 보이지 않는다.
+  // 지워진 고객의 방문은 이름 없이(예전 앱의 '-') 지우기 전 고객 번호(옮겨 온 기록은 예전 앱 고객 번호)별로 묶는다. 담당자에게는 보이지 않는다.
   const join = isManager(req) ? "LEFT JOIN customers c ON c.id = v.customer_id" : "JOIN customers c ON c.id = v.customer_id AND c.status = '지원'";
   const where = searchWhere(qy, { name: { expr: "g.name" }, birth: { expr: "g.birth_text", date: true }, dates: { expr: "g.date_texts", array: true, date: true } }, params);
   const order = {
@@ -268,7 +268,7 @@ function lifeSql(req: Request, qy: z.infer<typeof lifeQuery>, paged: boolean, ma
   const manager = isManager(req);
   const params: unknown[] = [qy.quarter];
   const join = manager ? "LEFT JOIN customers c ON c.id = p.customer_id" : "JOIN customers c ON c.id = p.customer_id AND c.status = '지원'";
-  // 사무직은 이용자구분·분류를 보지 않는다(설계 3장). 검색에서도 뺀다.
+  // 담당자는 이용자구분·분류를 보지 않는다(설계 3장). 검색에서도 뺀다.
   const fields: Record<string, SearchField> = { name: { expr: "l.name" }, birth: { expr: "l.birth_text", date: true }, gender: { expr: "l.gender" } };
   if (manager) Object.assign(fields, { userType: { expr: "l.user_type" }, category: { expr: "l.category" } });
   const where = searchWhere(qy, fields, params);

@@ -20,7 +20,7 @@ export interface CustomerFields {
   note: string;
 }
 
-/** 사무직에게는 status·userType·category가 오지 않는다. */
+/** 담당자에게는 status·userType·category가 오지 않는다. */
 export type CustomerView = Omit<CustomerFields, "status" | "userType" | "category"> &
   Partial<Pick<CustomerFields, "status" | "userType" | "category">> & {
     id: number;
@@ -33,7 +33,7 @@ export type SortKey = "name" | "birth" | "region1" | "lastVisit";
 
 export interface ListParams {
   q: string;
-  /** "" = 모든 상태(관리직만). 사무직은 서버가 지원으로 고정한다. */
+  /** "" = 모든 상태(책임자만). 담당자는 서버가 지원으로 고정한다. */
   status: CustomerStatus | "";
   sort: SortKey;
   dir: "asc" | "desc";
@@ -131,7 +131,7 @@ export function useCustomer(id: number | null) {
   });
 }
 
-/** 202는 사무직의 승인 요청. */
+/** 202는 담당자의 승인 요청. */
 type Maybe202<T> = T | { approval: { id: number } };
 function applied<T extends object>(r: Maybe202<T>): Applied<T> {
   if ("approval" in r) return { kind: "requested", approvalId: r.approval.id };
