@@ -7,10 +7,10 @@ import { Readable, Writable } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import { describe, it } from "node:test";
 import { backupFileName, createDecryptor, createEncryptor, pgDumpEnv } from "../src/backup.js";
-import { ConfigError, isLocalDatabaseUrl, loadConfig } from "../src/config.js";
+import { ConfigError, isLocalDatabaseUrl, listenProblem, loadConfig } from "../src/config.js";
 import { cutoffDay } from "../src/retention.js";
 import { clientTailnetIp } from "../src/identity.js";
-import { isAllowedHost, isLoopback, isTailnetIp, lastForwardedFor, normalizeIp } from "../src/net.js";
+import { isAllowedHost, isLoopback, isTailnetIp, normalizeIp } from "../src/net.js";
 import { createPrivateDir, PrivateFileError, psEnv, publishNoOverwrite, sealPrivateFile } from "../src/private-file.js";
 import { isNoMatch, parseWhoIs } from "../src/tailscale/whois.js";
 
@@ -33,12 +33,9 @@ describe("net", () => {
     assert.equal(isLoopback("100.64.0.1"), false);
   });
 
-  it("X-Forwarded-For는 마지막 항목만 쓴다", () => {
-    assert.equal(lastForwardedFor("100.64.0.9, 100.64.0.2"), "100.64.0.2");
-    assert.equal(lastForwardedFor(["100.64.0.9", "100.64.0.3"]), "100.64.0.3");
-    assert.equal(lastForwardedFor(" "), null);
-    assert.equal(lastForwardedFor(undefined), null);
+  it("대괄호·IPv4-mapped 주소를 고친다", () => {
     assert.equal(normalizeIp("[fd7a:115c:a1e0::5]"), "fd7a:115c:a1e0::5");
+    assert.equal(normalizeIp("::ffff:100.64.0.5"), "100.64.0.5");
   });
 
   it("Host는 IP, localhost, MagicDNS 이름, *.ts.net, 정한 이름만 받는다", () => {
@@ -53,18 +50,12 @@ describe("net", () => {
 });
 
 describe("clientTailnetIp", () => {
-  it("serve: Serve(127.0.0.1)를 거친 요청의 X-Forwarded-For를 쓴다", () => {
-    assert.equal(clientTailnetIp("serve", "::ffff:127.0.0.1", "100.64.0.7"), "100.64.0.7");
-  });
-  it("serve: 직접 들어온 요청은 거절", () => {
-    assert.throws(() => clientTailnetIp("serve", "100.64.0.7", "100.64.0.7"), { code: "NOT_VIA_SERVE" });
-  });
-  it("serve: 주소가 안 오면 NO_CLIENT_IP", () => {
-    assert.throws(() => clientTailnetIp("serve", "127.0.0.1", undefined), { code: "NO_CLIENT_IP" });
-  });
-  it("direct: 소켓 주소가 tailnet이어야 한다", () => {
-    assert.equal(clientTailnetIp("direct", "100.64.0.8", "100.64.0.99"), "100.64.0.8");
-    assert.throws(() => clientTailnetIp("direct", "192.0.2.1", undefined), { code: "NOT_TAILNET" });
+  it("소켓 주소가 tailnet이어야 한다", () => {
+    assert.equal(clientTailnetIp("100.64.0.8"), "100.64.0.8");
+    assert.equal(clientTailnetIp("::ffff:100.64.0.8"), "100.64.0.8");
+    assert.throws(() => clientTailnetIp("192.0.2.1"), { code: "NOT_TAILNET" });
+    assert.throws(() => clientTailnetIp("127.0.0.1"), { code: "NOT_TAILNET" });
+    assert.throws(() => clientTailnetIp(undefined), { code: "NOT_TAILNET" });
   });
 });
 
@@ -110,11 +101,11 @@ describe("parseWhoIs", () => {
 
 describe("loadConfig", () => {
   const base = { DATABASE_URL: "postgres://pos:secret@127.0.0.1:5432/pos" };
-  it("기본값: serve, 127.0.0.1:3000, 기기 3대", () => {
+  it("기본값: 127.0.0.1:3000(상태 확인), HTTPS 443, 기기 3대", () => {
     const c = loadConfig({ ...base });
-    assert.equal(c.identityMode, "serve");
     assert.equal(c.host, "127.0.0.1");
     assert.equal(c.port, 3000);
+    assert.equal(c.httpsPort, 443);
     assert.equal(c.maxDevicesPerUser, 3);
     assert.deepEqual(c.publicHosts, []);
     assert.equal(c.pgDumpBin, "pg_dump");
@@ -133,25 +124,29 @@ describe("loadConfig", () => {
     assert.equal(isLocalDatabaseUrl("postgres:///pos"), false);
     assert.equal(isLocalDatabaseUrl("postgres://u@127.0.0.1/pos?hostaddr=192.0.2.5"), false);
   });
-  it("serve 방식은 밖으로 열 수 없다", () => {
+  it("HOST는 127.0.0.1만, tailnet 쪽은 HTTPS_PORT로 따로 연다", () => {
+    assert.equal(loadConfig({ ...base, HTTPS_PORT: "8443" }).httpsPort, 8443);
     assert.throws(() => loadConfig({ ...base, HOST: "0.0.0.0" }), ConfigError);
+    assert.throws(() => loadConfig({ ...base, HOST: "192.0.2.7" }), ConfigError);
+    assert.throws(() => loadConfig({ ...base, HTTPS_PORT: "0" }), ConfigError);
   });
-  it("direct 방식도 HOST는 127.0.0.1이고, tailnet 쪽은 HTTPS_PORT(기본 443)로 따로 연다", () => {
-    const c = loadConfig({ ...base, IDENTITY_MODE: "direct" });
-    assert.equal(c.host, "127.0.0.1");
-    assert.equal(c.httpsPort, 443);
-    assert.equal(loadConfig({ ...base, IDENTITY_MODE: "direct", HTTPS_PORT: "8443" }).httpsPort, 8443);
-    assert.equal(c.directHttp, false);
-    assert.throws(() => loadConfig({ ...base, IDENTITY_MODE: "direct", HOST: "0.0.0.0" }), ConfigError);
-    assert.throws(() => loadConfig({ ...base, IDENTITY_MODE: "direct", HOST: "192.0.2.7" }), ConfigError);
-    assert.throws(() => loadConfig({ ...base, IDENTITY_MODE: "direct", HTTPS_PORT: "0" }), ConfigError);
-    assert.throws(() => loadConfig({ ...base, IDENTITY_MODE: "proxy" }), ConfigError);
+  it("#14부터 pos setup이 쓰던 IDENTITY_MODE=direct는 그대로 받고, 다른 값은 거절한다", () => {
+    assert.equal(loadConfig({ ...base, IDENTITY_MODE: "direct" }).httpsPort, 443);
+    assert.throws(() => loadConfig({ ...base, IDENTITY_MODE: "proxy" }), /IDENTITY_MODE 값이 올바르지 않아요/);
   });
-  it("예전 direct 설정(HOST가 tailnet IP)은 업데이트 뒤에도 전처럼 그 주소의 HTTP로 돈다", () => {
-    const c = loadConfig({ ...base, IDENTITY_MODE: "direct", HOST: "100.64.0.1" });
-    assert.equal(c.host, "100.64.0.1");
-    assert.equal(c.directHttp, true);
-    // serve 방식에서는 여전히 밖으로 열 수 없다.
+  it("예전 serve 설정이 남아 있으면 무엇을 고칠지 알리고 멈춘다", () => {
+    assert.throws(() => loadConfig({ ...base, IDENTITY_MODE: "serve" }), (e: unknown) => {
+      assert.ok(e instanceof ConfigError);
+      assert.match(e.message, /IDENTITY_MODE 줄을 지우고/);
+      assert.match(e.message, /tailscale serve --https=443 --set-path=\/ off/);
+      assert.match(e.message, /pos service install/);
+      assert.match(e.message, /예전 설정에서 옮기기/);
+      return true;
+    });
+    assert.equal(listenProblem({ IDENTITY_MODE: " serve " }), listenProblem({ IDENTITY_MODE: "serve" }));
+  });
+  it("예전 direct 설정(HOST가 tailnet IP, HTTP)은 받지 않고 옮기는 방법을 알린다", () => {
+    assert.throws(() => loadConfig({ ...base, IDENTITY_MODE: "direct", HOST: "100.64.0.1" }), /예전 설정에서 옮기기/);
     assert.throws(() => loadConfig({ ...base, HOST: "100.64.0.1" }), ConfigError);
   });
 });

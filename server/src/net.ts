@@ -39,21 +39,6 @@ function expandIpv6(ip: string): string {
 }
 
 /**
- * X-Forwarded-For에서 프록시(Serve)가 마지막에 붙인 주소를 꺼낸다.
- * 앞쪽 항목은 클라이언트가 마음대로 넣을 수 있으므로 믿지 않는다.
- */
-export function lastForwardedFor(header: string | string[] | undefined): string | null {
-  if (header === undefined) return null;
-  const joined = Array.isArray(header) ? header.join(",") : header;
-  const parts = joined
-    .split(",")
-    .map((p) => p.trim())
-    .filter(Boolean);
-  const last = parts.at(-1);
-  return last ? normalizeIp(last) : null;
-}
-
-/**
  * 요청의 Host가 이 앱을 부르는 이름인지. DNS 리바인딩(남의 도메인을 127.0.0.1로 돌려 브라우저로 부르는 공격)을 막는다.
  * 허용: IP 주소, localhost, 점 없는 MagicDNS 이름, *.ts.net, 따로 정한 이름(PUBLIC_HOST).
  */

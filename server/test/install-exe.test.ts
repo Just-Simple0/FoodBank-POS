@@ -8,16 +8,16 @@ import { pathToFileURL } from "node:url";
 import { afterEach, beforeEach, describe, it } from "node:test";
 import { ConfigError, loadConfig } from "../src/config.js";
 import { downloadInstaller, parseSha256File, pruneInstallers } from "../src/ops/installer-download.js";
-import { APP_SERVICE, PG_SERVICE, serviceInstall, type ServiceDeps } from "../src/ops/service.js";
+import { APP_SERVICE, PG_SERVICE } from "../src/ops/service.js";
 import { runSetup, type SetupDeps } from "../src/ops/setup.js";
-import { dataLayout, exeInstall, installPaths, LAYOUT_MARKER, PS_UTF8, scoopInstall, type InstallPaths, type RunOptions, type Runner } from "../src/ops/system.js";
+import { exeInstall, installPaths, LAYOUT_MARKER, PS_UTF8, type InstallPaths, type RunOptions, type Runner } from "../src/ops/system.js";
 import { copyRunnerNode, finishQueued, withQueuedCleanup, launchUpdateTask, pruneRunnerDirs, RUN_DIR_KEEP_MS, RUNNER_NODE, samePath, UPDATE_TASK, updateLogName } from "../src/ops/update-launch.js";
 import { INSTALLER_ARGS, installerName, runUpdate, type UpdateDeps, type UpdateStatus } from "../src/ops/update.js";
 import { acquireUpdateLock, GUARD_FILE, lockPath, parseBootId, takeGuard, tasklistIsPos, updateLocked, type LockEnv } from "../src/update-lock.js";
 import { inProgress, readStatus, STALE_MS, statusPath, writeStatus } from "../src/update-status.js";
 
 /**
- * .exe 설치(2트랙). Windows 명령은 가짜 Runner로 바꿔 순서와 실패 처리만 본다. 경로·계정·주소는 모두 예시 값.
+ * .exe 설치. Windows 명령은 가짜 Runner로 바꿔 순서와 실패 처리만 본다. 경로·계정·주소는 모두 예시 값.
  */
 
 type Call = { cmd: string; args: string[]; opts?: RunOptions };
@@ -42,7 +42,6 @@ const label = (c: Call): string => {
   if (s.includes("IsInRole")) return "ps:elevated";
   if (s.includes("/setowner")) return "ps:lock";
   if (s.includes("SetAccessRuleProtection")) return "ps:protect";
-  if (s.startsWith("scoop ")) return `ps:${s}`;
   if (s.includes("Start-Service")) return `ps:start ${c.opts?.env?.POS_SERVICE}`;
   if (s.includes("Stop-Service")) return `ps:stop ${c.opts?.env?.POS_SERVICE}`;
   if (s.includes("Get-Service")) return `ps:state ${c.opts?.env?.POS_SERVICE}`;
@@ -84,23 +83,24 @@ describe("설치 방식 알아보기", () => {
   it("설치 폴더에 표시 파일이 있고 cli.js가 app 아래면 .exe 설치", () => {
     const root = path.join(tmp, "FoodBankPOS");
     const g = fakeExeInstall(root);
-    const p = installPaths({}, g.cli);
-    assert.equal(p.kind, "exe");
+    const p = installPaths(g.cli);
+    assert.ok(p);
     assert.equal(p.root, root);
     assert.equal(p.node, path.join(root, "node", "node.exe"));
     assert.equal(p.pgBin, path.join(root, "pgsql", "bin"));
     assert.equal(p.updates, path.join(root, "updates"));
   });
 
-  it("표시 파일이 없거나 다른 값이면 Scoop 전체 설치로 본다", () => {
+  it("표시 파일이 없거나 다른 값이거나 cli.js가 app 아래가 아니면 설치 파일로 깐 곳이 아니다(null)", () => {
     const root = path.join(tmp, "FoodBankPOS");
     const g = fakeExeInstall(root);
+    assert.equal(installPaths(path.join(root, "app", "server", "src", "cli.js")), null);
     fs.writeFileSync(path.join(root, LAYOUT_MARKER), JSON.stringify({ kind: "other" }));
-    assert.equal(installPaths({ SCOOP_GLOBAL: path.join(tmp, "sg") }, g.cli).kind, "scoop");
+    assert.equal(installPaths(g.cli), null);
     fs.writeFileSync(path.join(root, LAYOUT_MARKER), "깨진 파일");
-    assert.equal(installPaths({}, g.cli).kind, "scoop");
+    assert.equal(installPaths(g.cli), null);
     fs.rmSync(path.join(root, LAYOUT_MARKER));
-    assert.equal(installPaths({}, g.cli).kind, "scoop");
+    assert.equal(installPaths(g.cli), null);
   });
 
   it("Windows 경로는 Windows 방식으로 잇는다", () => {
@@ -115,40 +115,7 @@ describe("설치 방식 알아보기", () => {
   });
 });
 
-describe(".exe 설치에서 pos setup·service", () => {
-  it("setup: 설치 폴더를 막고, 설치 폴더의 PostgreSQL을 쓰며, Scoop hold는 하지 않는다", async () => {
-    const g = fakeExeInstall(path.join(tmp, "FoodBankPOS"));
-    const out: string[] = [];
-    const errs: string[] = [];
-    const fake = fakeRunner((c) => {
-      if (isPs(c, "IsInRole")) return { stdout: "True" };
-      if (base(c.cmd) === "initdb") {
-        const d = c.args[c.args.indexOf("-D") + 1]!;
-        fs.mkdirSync(d, { recursive: true });
-        fs.writeFileSync(path.join(d, "postgresql.conf"), "# fake\n");
-        fs.writeFileSync(path.join(d, "PG_VERSION"), "16\n");
-      }
-    });
-    const deps: SetupDeps = {
-      run: fake.run,
-      log: (m) => out.push(m),
-      err: (m) => errs.push(m),
-      platform: "win32",
-      env: { POS_DATA_DIR: path.join(tmp, "data") },
-      ask: null,
-      portInUse: async () => false,
-      provision: async () => undefined,
-      prepareApp: async () => undefined,
-      now: () => new Date("2026-12-17T00:00:00Z"),
-      install: g,
-    };
-    assert.equal(await runSetup({ manager: "manager@example.com", name: "관리 예시", backupDir: path.join(tmp, "backup") }, deps), 0, errs.join("\n"));
-    const seq = fake.calls.map((c) => label(c).split(" ").slice(0, 2).join(" "));
-    assert.deepEqual(seq, ["ps:elevated", "ps:lock", "ps:protect", "initdb -D", "pg_ctl start", "pg_ctl stop", "ps:protect"]);
-    assert.equal(fake.calls[1]!.opts?.env?.POS_TARGET, g.root);
-    assert.equal(fake.calls[3]!.cmd, path.join(g.pgBin, "initdb.exe"));
-  });
-
+describe(".exe 설치에서 pos setup", () => {
   it("setup: 설치 폴더에 PostgreSQL이 없으면 설치 파일을 다시 실행하라고 한다", async () => {
     const g = fakeExeInstall(path.join(tmp, "FoodBankPOS"), "0.1.0", ["node", "app", "winsw"]);
     const errs: string[] = [];
@@ -169,36 +136,6 @@ describe(".exe 설치에서 pos setup·service", () => {
     assert.equal(await runSetup({ manager: "manager@example.com", backupDir: path.join(tmp, "backup") }, deps), 1);
     assert.match(errs.join("\n"), /설치 파일을 다시 받아 실행하세요/);
     assert.ok(!fs.existsSync(path.join(tmp, "data")));
-  });
-
-  it("service install: 설치 폴더의 WinSW·Node·PostgreSQL로 등록한다", async () => {
-    const g = fakeExeInstall(path.join(tmp, "FoodBankPOS"));
-    const L = dataLayout({ POS_DATA_DIR: path.join(tmp, "data") });
-    fs.mkdirSync(L.pgdata, { recursive: true });
-    fs.writeFileSync(path.join(L.pgdata, "PG_VERSION"), "16\n");
-    fs.writeFileSync(L.envFile, "DATABASE_URL=postgres://pos:x@127.0.0.1:5432/pos\nPORT=3100\n");
-    const states: Record<string, string> = {};
-    const errs: string[] = [];
-    const fake = fakeRunner((c) => {
-      if (isPs(c, "IsInRole")) return { stdout: "True" };
-      if (isPs(c, "Get-Service")) return { stdout: states[c.opts!.env!.POS_SERVICE!] ?? "Missing" };
-      if (isPs(c, "Start-Service")) states[c.opts!.env!.POS_SERVICE!] = "Running";
-    });
-    const deps: ServiceDeps = {
-      run: fake.run,
-      log: () => undefined,
-      err: (m) => errs.push(m),
-      platform: "win32",
-      env: { POS_DATA_DIR: L.dir },
-      waitForHealth: async () => true,
-      install: g,
-    };
-    assert.equal(await serviceInstall(deps), 0, errs.join("\n"));
-    assert.equal(fake.calls.find((c) => base(c.cmd) === "pg_ctl")!.cmd, path.join(g.pgBin, "pg_ctl.exe"));
-    const xml = fs.readFileSync(path.join(L.service, `${APP_SERVICE}.xml`), "utf8");
-    assert.ok(xml.includes(`<executable>${g.node}</executable>`));
-    assert.ok(xml.includes(`"${g.cli}" start`));
-    assert.equal(fake.calls.find((c) => isPs(c, "/setowner"))!.opts?.env?.POS_TARGET, g.root);
   });
 });
 
@@ -260,7 +197,6 @@ describe(".exe 설치에서 pos update", () => {
       ask: null,
       backup: async () => ({ ok: true, file: "E:\\backup\\foodbank-pos-update-20261217-1000.posbak", size: 10 }),
       port: 3000,
-      env: {},
       envFile: "C:\\ProgramData\\FoodBankPOS\\pos.env",
       restoreArgs: "-h 127.0.0.1 -p 5432 -U pos -d foodbank_pos",
       host: "127.0.0.1",
@@ -803,10 +739,6 @@ describe("설정: UPDATE_CHECK", () => {
     assert.equal(loadConfig({ ...env, UPDATE_CHECK: "OFF" }).updateCheck, false);
     assert.equal(loadConfig({ ...env, UPDATE_CHECK: " on " }).updateCheck, true);
     assert.throws(() => loadConfig({ ...env, UPDATE_CHECK: "maybe" }), ConfigError);
-  });
-
-  it("Scoop 설치 경로는 그대로", () => {
-    assert.equal(scoopInstall({ SCOOP_GLOBAL: path.join(tmp, "sg") }).kind, "scoop");
   });
 });
 

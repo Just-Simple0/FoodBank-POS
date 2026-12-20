@@ -6,7 +6,7 @@ import type { Pool } from "../src/db.js";
 import { hashPin, verifyPin, weakPinReason } from "../src/pin.js";
 import { IDLE_GRACE_MS } from "../src/pin-session.js";
 import { createTestDb } from "./helpers/db.js";
-import { FakeTailnet } from "./helpers/fake.js";
+import { FakeTailnet, PEER_HEADER, peerFromHeader } from "./helpers/fake.js";
 
 // 메인 PC(공용 계정의 기기)에서 직원 고르기 + PIN. 모든 계정·기기는 가짜(example.com, 100.64.0.0/10)다.
 let db: Awaited<ReturnType<typeof createTestDb>>;
@@ -30,15 +30,15 @@ beforeEach(async () => {
   await pool.query("TRUNCATE notifications, audit_logs, pin_sessions, devices, login_events, users RESTART IDENTITY CASCADE");
   net = new FakeTailnet();
   clock = START;
-  app = createApp({ pool, whois: net, identityMode: "serve", maxDevicesPerUser: 3, logError: () => undefined, now: () => new Date(clock) });
+  app = createApp({ pool, whois: net, remoteAddressOf: peerFromHeader, maxDevicesPerUser: 3, logError: () => undefined, now: () => new Date(clock) });
 });
 
-/** Serve를 거쳐 온 것처럼, 쿠키를 들고 요청하는 브라우저 하나. */
-function browser(ip: string, login: string) {
+/** 그 tailnet 주소의 기기에서, 쿠키를 들고 요청하는 브라우저 하나. */
+function browser(ip: string) {
   let cookie: string | null = null;
   const agent = request(app);
   const wrap = (r: request.Test) => {
-    r.set("X-Forwarded-For", ip).set("Tailscale-User-Login", login);
+    r.set(PEER_HEADER, ip);
     if (cookie) r.set("Cookie", cookie);
     return r.then((res) => {
       for (const c of (res.headers["set-cookie"] as unknown as string[] | undefined) ?? []) {
@@ -73,12 +73,12 @@ async function addUser(login: string, name: string, role: "staff" | "manager") {
 async function setup() {
   await addUser("boss@example.com", "관리직", "manager");
   const bossIp = net.addDevice("boss@example.com");
-  const boss = browser(bossIp, "boss@example.com");
+  const boss = browser(bossIp);
   assert.equal((await boss.get("/api/me")).body.state, "ok");
 
   const officeId = await addUser("office@example.com", "사무실 공용", "staff");
   const mainIp = net.addDevice("office@example.com");
-  const main = browser(mainIp, "office@example.com");
+  const main = browser(mainIp);
   const before = await main.get("/api/me");
   assert.equal(before.body.state, "ok");
   const mainDeviceId = before.body.device.id as number;
@@ -297,7 +297,7 @@ describe("공용 계정(메인 PC)", () => {
     await login(main, staffId, "111111", "482913");
     // Tailscale을 다시 깔았거나 다른 PC에서 같은 공용 계정으로 들어온 경우.
     const otherIp = net.addDevice("office@example.com");
-    const other = browser(otherIp, "office@example.com");
+    const other = browser(otherIp);
     const fresh = await other.get("/api/me");
     assert.equal(fresh.body.state, "pin_required");
     assert.equal((await other.get("/api/customers")).body.error, "PIN_REQUIRED");
@@ -406,7 +406,7 @@ describe("공용 계정(메인 PC)", () => {
 
   it("내 PIN 바꾸기는 개인 기기에서도 되고, 지금 PIN을 틀리면 같은 횟수로 센다", async () => {
     const { staffId } = await setup();
-    const kim = browser(net.addDevice("kim@example.com"), "kim@example.com");
+    const kim = browser(net.addDevice("kim@example.com"));
     assert.equal((await kim.get("/api/me")).body.state, "ok");
     const wrong = await kim.post("/api/me/pin", { current: "000001", next: "482913" });
     assert.equal(wrong.status, 401);
@@ -414,7 +414,7 @@ describe("공용 계정(메인 PC)", () => {
     assert.equal((await kim.post("/api/me/pin", { current: "111111", next: "482913" })).status, 200);
     const { rows } = await pool.query("SELECT pin_must_change, pin_failed FROM users WHERE id = $1", [staffId]);
     assert.deepEqual(rows[0], { pin_must_change: false, pin_failed: 0 });
-    const nopin = browser(net.addDevice("nopin@example.com"), "nopin@example.com");
+    const nopin = browser(net.addDevice("nopin@example.com"));
     assert.equal((await nopin.post("/api/me/pin", { current: "111111", next: "482913" })).body.error, "NO_PIN");
   });
 
@@ -508,7 +508,7 @@ describe("메인 PC 전용 직원", () => {
   });
 
   it("':'가 든 Tailscale 로그인은 받지 않고, 'main-pc:'는 전용 직원에게만 쓴다", async () => {
-    const odd = browser(net.addDevice("main-pc:1"), "main-pc:1");
+    const odd = browser(net.addDevice("main-pc:1"));
     const r = await odd.get("/api/me");
     assert.equal(r.status, 403);
     assert.equal(r.body.error, "BAD_LOGIN");

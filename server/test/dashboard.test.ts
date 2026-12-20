@@ -6,7 +6,7 @@ import type { Pool } from "../src/db.js";
 import { HolidayCalendar, recentBusinessDays } from "../src/holidays.js";
 import { dayKey, kstDate, periodKey, quarterKey } from "../src/kst.js";
 import { createTestDb } from "./helpers/db.js";
-import { FakeTailnet } from "./helpers/fake.js";
+import { FakeTailnet, PEER_HEADER, peerFromHeader } from "./helpers/fake.js";
 
 // 고객·계정·상품은 모두 가짜다(지어낸 이름, example.com, 100.64.0.0/10).
 let db: Awaited<ReturnType<typeof createTestDb>>;
@@ -37,7 +37,7 @@ beforeEach(async () => {
   app = createApp({
     pool,
     whois: net,
-    identityMode: "serve",
+    remoteAddressOf: peerFromHeader,
     maxDevicesPerUser: 3,
     logError: () => undefined,
     now: () => clock,
@@ -47,7 +47,7 @@ beforeEach(async () => {
 });
 
 function get(u: { ip: string; login: string }, p: string) {
-  return request(app).get(p).set("X-Forwarded-For", u.ip).set("Tailscale-User-Login", u.login);
+  return request(app).get(p).set(PEER_HEADER, u.ip);
 }
 
 async function makeUser(login: string, role: "staff" | "manager") {
@@ -172,7 +172,7 @@ describe("대시보드", () => {
   });
 
   it("승인·등록된 기기만", async () => {
-    const r = await request(app).get("/api/dashboard").set("X-Forwarded-For", "100.64.9.9").set("Tailscale-User-Login", "nobody@example.com");
+    const r = await request(app).get("/api/dashboard").set(PEER_HEADER, "100.64.9.9");
     assert.notEqual(r.status, 200);
     assert.equal(r.body.visits, undefined);
   });

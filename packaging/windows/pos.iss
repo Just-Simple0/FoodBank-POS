@@ -1,4 +1,4 @@
-﻿; FoodBank POS .exe 설치 파일(2트랙, 설계 6장). tools/release/installer.mjs가 /DAppVersion, /DStageDir을 넘겨 만든다.
+﻿; FoodBank POS .exe 설치 파일(설계 6장). tools/release/installer.mjs가 /DAppVersion, /DStageDir을 넘겨 만든다.
 ;
 ; 처음 설치: 파일을 깔고, 마법사에서 받은 첫 관리직·백업 폴더로 pos setup --service를 보이는 창에서 돌린다
 ;            (백업 암호는 그 창에만 보이고 어디에도 저장하지 않는다).
@@ -127,8 +127,8 @@ begin
   end
   else if DirExists(ExpandConstant('{commonappdata}\scoop\apps\pos')) then
   begin
-    SuppressibleMsgBox('이 PC에는 Scoop으로 설치한 FoodBank POS가 있어요. 한 PC에는 한 가지 방법으로만 설치하세요.' + #13#10#13#10 +
-      '업데이트는 관리자 권한 PowerShell에서 pos update로 하세요.', mbInformation, MB_OK, IDOK);
+    SuppressibleMsgBox('이 PC에는 예전 방식(Scoop)으로 설치한 FoodBank POS가 있어요. Scoop 설치는 더 이상 쓰지 않아요.' + #13#10#13#10 +
+      'docs/install.md의 "예전 설정에서 옮기기"를 따라 Scoop 설치를 정리한 뒤 이 설치 파일을 다시 실행하세요.', mbInformation, MB_OK, IDOK);
     Result := False;
   end
   else

@@ -68,14 +68,14 @@ describe("메뉴와 역할", () => {
     expect(document.title).toBe("내 정보 · FoodBank POS");
   });
 
-  it("쓰는 중에 기기의 Tailscale 로그인이 바뀌면 이전 사람 화면을 두지 않는다", async () => {
+  it("쓰는 중에 기기가 Tailscale에서 막히면 이전 사람 화면을 두지 않는다", async () => {
     let changed = false;
     mockFetch({
       "GET /api/me": () =>
-        changed ? { status: 403, body: { error: "IDENTITY_MISMATCH", message: "로그인 계정과 기기 주인이 달라요." } } : { body: staff() },
+        changed ? { status: 403, body: { error: "TAGGED_DEVICE", message: "태그가 붙은 기기에서는 쓸 수 없어요." } } : { body: staff() },
       "GET /api/me/devices": () => {
         changed = true;
-        return { status: 403, body: { error: "IDENTITY_MISMATCH", message: "로그인 계정과 기기 주인이 달라요." } };
+        return { status: 403, body: { error: "TAGGED_DEVICE", message: "태그가 붙은 기기에서는 쓸 수 없어요." } };
       },
     });
     renderApp("/me");
@@ -88,7 +88,7 @@ describe("메뉴와 역할", () => {
     const { calls } = mockFetch({
       "GET /api/me": () =>
         who === "error"
-          ? { status: 403, body: { error: "IDENTITY_MISMATCH", message: "로그인 계정과 기기 주인이 달라요." } }
+          ? { status: 403, body: { error: "TAGGED_DEVICE", message: "태그가 붙은 기기에서는 쓸 수 없어요." } }
           : { body: who === "staff" ? staff() : me({ device: device({ id: 7, name: "manager-laptop" }) }) },
       "GET /api/me/devices": () => ({
         body: { devices: who === "staff" ? [device({ id: 1, name: "staff-old-phone" })] : [device({ id: 7, name: "manager-laptop" })] },

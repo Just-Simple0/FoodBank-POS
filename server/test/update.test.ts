@@ -6,7 +6,7 @@ import type { Pool } from "../src/db.js";
 import type { UpdateStatus } from "../src/ops/update.js";
 import { syncUpdateNotice, UpdateBusyError, UpdateChecker, type UpdateControl, type UpdateMode } from "../src/update-check.js";
 import { createTestDb } from "./helpers/db.js";
-import { FakeTailnet } from "./helpers/fake.js";
+import { FakeTailnet, PEER_HEADER, peerFromHeader } from "./helpers/fake.js";
 
 // 관리직 화면 업데이트 안내. 계정은 모두 가짜(example.com, 100.64.0.0/10), 버전 확인·업데이트 작업도 가짜.
 let db: Awaited<ReturnType<typeof createTestDb>>;
@@ -122,16 +122,16 @@ describe("관리직 화면 업데이트 API", () => {
   let staff: { ip: string; login: string };
   let manager: { ip: string; login: string };
 
-  function as(u: { ip: string; login: string }) {
+  function as(u: { ip: string }) {
     const agent = request(app);
-    const wrap = (r: request.Test) => r.set("X-Forwarded-For", u.ip).set("Tailscale-User-Login", u.login);
+    const wrap = (r: request.Test) => r.set(PEER_HEADER, u.ip);
     return { get: (p: string) => wrap(agent.get(p)), post: (p: string) => wrap(agent.post(p)).send({}) };
   }
 
   async function makeUser(login: string, role: "staff" | "manager") {
     await pool.query("INSERT INTO users(tailscale_login, display_name, role, status, approved_at) VALUES ($1, $2, $3, 'active', now())", [login, "예시", role]);
     const ip = net.addDevice(login);
-    assert.equal((await as({ ip, login }).get("/api/me")).body.state, "ok");
+    assert.equal((await as({ ip }).get("/api/me")).body.state, "ok");
     return { ip, login };
   }
 
@@ -143,7 +143,7 @@ describe("관리직 화면 업데이트 API", () => {
     app = createApp({
       pool,
       whois: net,
-      identityMode: "serve",
+      remoteAddressOf: peerFromHeader,
       maxDevicesPerUser: 3,
       logError: (e) => {
         if (process.env.SHOW_ERRORS) console.error(e);
@@ -194,11 +194,11 @@ describe("관리직 화면 업데이트 API", () => {
     assert.equal(r.status, 202, JSON.stringify(r.body));
   });
 
-  it("Scoop 설치(터미널 방식)는 화면에서 띄우지 않는다", async () => {
-    control.mode = "terminal";
+  it("설치 파일로 깐 메인 PC가 아니면 화면에서 띄우지 않는다", async () => {
+    control.mode = "unavailable";
     const r = await as(manager).post("/api/admin/update");
     assert.equal(r.status, 409);
-    assert.equal(r.body.error, "UPDATE_TERMINAL");
+    assert.equal(r.body.error, "UPDATE_UNAVAILABLE");
     assert.deepEqual(control.launched, []);
   });
 

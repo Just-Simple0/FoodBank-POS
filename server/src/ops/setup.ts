@@ -12,9 +12,8 @@ import {
   missingMessage,
   powershell,
   PROTECT_DIR,
+  notInstalledMessage,
   renderEnvFile,
-  scoop,
-  scoopInstall,
   type InstallPaths,
   type Layout,
   type Runner,
@@ -23,9 +22,9 @@ import {
 /**
  * `pos setup`(설계 6장): 메인 PC에 처음 한 번.
  *
- * 0. 설치 폴더(Scoop 전체 설치 또는 .exe 설치 폴더)를 관리자만 고칠 수 있게 막는다(서비스가 SYSTEM으로 그 프로그램을 돌린다).
+ * 0. .exe 설치 폴더를 관리자만 고칠 수 있게 막는다(서비스가 SYSTEM으로 그 프로그램을 돌린다).
  * 1. %ProgramData%\FoodBankPOS를 만들고 관리자·SYSTEM·설치한 사람만 쓰게 막는다(설치한 사람은 끝나면 뺀다).
- * 2. 그 안 pgdata에 PostgreSQL 데이터 폴더를 새로 만든다(127.0.0.1만, 암호 접속). Scoop 폴더 밖이라 다시 깔아도 남는다.
+ * 2. 그 안 pgdata에 PostgreSQL 데이터 폴더를 새로 만든다(127.0.0.1만, 암호 접속). 설치 폴더 밖이라 다시 깔아도 남는다.
  * 3. 앱 전용 계정 pos와 DB foodbank_pos를 만들고, 설정 파일 pos.env를 쓴다.
  * 4. 마이그레이션, 첫 관리직 계정. 임시로 띄운 PostgreSQL은 끝나면 멈춘다(서비스 등록은 `pos service install`).
  *
@@ -80,8 +79,8 @@ export interface SetupDeps {
   /** 마이그레이션과 첫 관리직 계정. */
   prepareApp: (appUrl: string, manager: { login: string; name: string }) => Promise<void>;
   now: () => Date;
-  /** 프로그램 위치. 없으면 Scoop 전체 설치. */
-  install?: InstallPaths;
+  /** .exe 설치 폴더. 설치 파일로 깐 곳이 아니면 null(아무것도 하지 않고 멈춘다). */
+  install: InstallPaths | null;
 }
 
 export interface ProvisionSpec {
@@ -161,8 +160,12 @@ export async function runSetup(o: SetupOptions, d: SetupDeps): Promise<number> {
   }
 
   // 서비스(SYSTEM)가 쓸 프로그램은 관리자만 고칠 수 있는 설치 폴더에서만.
-  const g = d.install ?? scoopInstall(d.env);
-  const missing = missingApps(g, ["postgresql", "nodejs-lts", "pos"]);
+  const g = d.install;
+  if (!g) {
+    err(notInstalledMessage("pos setup"));
+    return 1;
+  }
+  const missing = missingApps(g, ["postgresql", "node", "pos"]);
   if (missing.length) {
     err(missingMessage(g, missing));
     return 1;
@@ -197,9 +200,8 @@ export async function runSetup(o: SetupOptions, d: SetupDeps): Promise<number> {
       { comment: `FoodBank POS 설정(pos setup, ${d.now().toISOString().slice(0, 10)}). 이 폴더는 관리자 권한과 SYSTEM만 읽을 수 있어요.` },
       { comment: "암호가 들어 있으니 복사해 두거나 다른 곳에 올리지 마세요." },
       { key: "DATABASE_URL", value: appUrl },
-      { comment: "direct: 메인 PC의 tailnet 주소에 HTTPS(HTTPS_PORT)를 열고, 접속한 기기를 Tailscale로 확인해요." },
+      { comment: "앱은 메인 PC의 tailnet 주소에 HTTPS(HTTPS_PORT)를 열고, 접속한 기기를 Tailscale로 확인해요." },
       { comment: "127.0.0.1:PORT는 상태 확인용이에요(그 밖의 요청은 받지 않아요)." },
-      { key: "IDENTITY_MODE", value: "direct" },
       { key: "HOST", value: "127.0.0.1" },
       { key: "PORT", value: String(appPort) },
       { key: "HTTPS_PORT", value: "443" },
@@ -316,13 +318,6 @@ export async function runSetup(o: SetupOptions, d: SetupDeps): Promise<number> {
   // 실패하면 성공으로 끝내지 않는다(설치한 계정이 pos.env의 비밀값과 서비스 파일을 계속 고칠 수 있음).
   // 백업 암호는 그래도 아래에서 보여 준다. pos service install이 등록 전에 다시 막아 보고, 안 되면 등록하지 않는다.
   const relocked = relock.code === 0;
-
-  // 큰 버전이 바뀌면 데이터 폴더를 그대로 못 쓰므로 PostgreSQL은 scoop update에서 빼 둔다.
-  // (.exe 설치는 설치 파일이 PostgreSQL 16을 고정해 넣는다.)
-  if (g.kind === "scoop") {
-    const held = await scoop(run, ["hold", "postgresql", "--global"]);
-    if (held.code !== 0) err("주의: scoop hold postgresql --global에 실패했어요. scoop update로 PostgreSQL 큰 버전이 바뀌지 않게 직접 해 두세요.");
-  }
 
   log("");
   log("설치 준비가 끝났어요.");

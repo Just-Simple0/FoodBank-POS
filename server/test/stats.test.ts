@@ -8,7 +8,7 @@ import type { Pool } from "../src/db.js";
 import { businessDays, HolidayCalendar, nagerHolidays } from "../src/holidays.js";
 import { dayKey, kstDate, periodKey, quarterKey } from "../src/kst.js";
 import { createTestDb } from "./helpers/db.js";
-import { FakeTailnet } from "./helpers/fake.js";
+import { FakeTailnet, PEER_HEADER, peerFromHeader } from "./helpers/fake.js";
 
 // 고객·계정은 모두 가짜다(지어낸 이름, example.com, 100.64.0.0/10).
 let db: Awaited<ReturnType<typeof createTestDb>>;
@@ -40,7 +40,7 @@ beforeEach(async () => {
   app = createApp({
     pool,
     whois: net,
-    identityMode: "serve",
+    remoteAddressOf: peerFromHeader,
     maxDevicesPerUser: 3,
     logError: () => undefined,
     now: () => clock,
@@ -50,9 +50,9 @@ beforeEach(async () => {
   manager = await makeUser("manager@example.com", "manager");
 });
 
-function as(u: { ip: string; login: string }) {
+function as(u: { ip: string }) {
   const agent = request(app);
-  const wrap = (r: request.Test) => r.set("X-Forwarded-For", u.ip).set("Tailscale-User-Login", u.login);
+  const wrap = (r: request.Test) => r.set(PEER_HEADER, u.ip);
   return {
     get: (p: string, q: object = {}) => wrap(agent.get(p)).query(q),
     post: (p: string, body?: object) => wrap(agent.post(p)).send(body ?? {}),
@@ -63,7 +63,7 @@ function as(u: { ip: string; login: string }) {
 async function makeUser(login: string, role: "staff" | "manager") {
   await pool.query("INSERT INTO users(tailscale_login, display_name, role, status, approved_at) VALUES ($1, 'Test', $2, 'active', now())", [login, role]);
   const ip = net.addDevice(login);
-  const me = await as({ ip, login }).get("/api/me");
+  const me = await as({ ip }).get("/api/me");
   assert.equal(me.body.state, "ok");
   return { ip, login };
 }
@@ -313,7 +313,7 @@ describe("제공 내역", () => {
     app = createApp({
       pool,
       whois: net,
-      identityMode: "serve",
+      remoteAddressOf: peerFromHeader,
       maxDevicesPerUser: 3,
       logError: () => undefined,
       now: () => clock,

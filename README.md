@@ -18,7 +18,7 @@
 - 6단계: 통계(오늘·이번 달 카드, 물품 제공 내역, 이용자별 방문 일자, 생명사랑 현황)와 엑셀 내려받기
 - 7단계: 관리 화면(승인 요청, 사용자·기기, 감사 기록, 알림, 오래된 기록·고객 정리, 백업 내보내기)
 - 8단계: 대시보드, 내 정보
-- 9단계: 메인 PC 설치·운영(Scoop, `pos setup`, `pos service`, 매일 밤 백업, `pos update`). 설치 방법은 [`docs/install.md`](docs/install.md)
+- 9단계: 메인 PC 설치·운영(`pos setup`, `pos service`, 매일 밤 백업, `pos update`). 설치 방법은 [`docs/install.md`](docs/install.md)
 - 10단계: 예전 앱 데이터 옮기기 도구(`pos import-legacy`, `pos verify-legacy`, 연습용 `pos legacy-fake`). 순서는 [`docs/migration.md`](docs/migration.md)
 - 11단계: `.exe` 설치 파일(GitHub Releases)과 관리직 화면의 업데이트 안내
 
@@ -56,22 +56,13 @@ $env:TEST_DATABASE_URL = "postgres://postgres:암호@127.0.0.1:5432/postgres"
 npm test
 ```
 
-## Tailscale Serve 시험
-
-새 설치는 direct 방식(앱이 메인 PC의 Tailscale 주소에 HTTPS를 직접 엶)이라 이 시험이 필요 없습니다. 관리직만 쓰는 메인 PC에서 serve 방식(`IDENTITY_MODE=serve`)을 쓰려 할 때, Serve가 접속한 기기의 주소를 앱에 넘겨주는지 확인합니다(`docs/design.md` 2장).
-
-```powershell
-node tools/serve-check.mjs          # 창 1
-tailscale serve 3999                # 창 2, 나온 https 주소를 다른 기기 브라우저에서 열기
-```
-
 ## `pos` 명령
 
 | 명령 | 하는 일 |
 |---|---|
 | `pos setup` | 메인 PC 처음 설치: 데이터 폴더·DB·설정 파일·첫 관리직 계정(`--test-install`: 개발자가 확인해 보는 시험 설치로 표시) |
 | `pos service install\|status\|uninstall` | PostgreSQL과 앱을 Windows 서비스로 등록·상태 보기·등록 지우기 |
-| `pos update [--check]` | 새 버전 확인 → 앱 멈춤 → 백업 → `scoop update pos --global` → DB 구조 변경 → 다시 시작 |
+| `pos update [--check]` | 새 버전 확인 → 설치 파일 받기 → 앱 멈춤 → 백업 → 새 버전 설치 파일 실행 → DB 구조 변경 → 다시 시작 |
 | `pos backup` | 지금 바로 백업(매일 밤 백업과 같은 폴더·암호) |
 | `pos start` | API 서버 시작(DB 변경이 남아 있으면 시작하지 않음), 매일 밤 백업 예약 |
 | `pos migrate` | DB 구조 변경 적용 |
@@ -82,7 +73,7 @@ tailscale serve 3999                # 창 2, 나온 https 주소를 다른 기�
 | `pos verify-legacy <내보낸 폴더>` | 옮긴 데이터를 내보낸 파일과 맞춰 보기 |
 | `pos legacy-fake <폴더> [--demo]` | 연습용 가짜 내보내기 폴더 만들기(`--demo`: 화면을 두루 볼 시험용 합성 데이터, [`docs/try-on-windows.md`](docs/try-on-windows.md)) |
 
-메인 PC 설치·백업 되살리기·업데이트는 [`docs/install.md`](docs/install.md)에 있습니다. GitHub Releases의 `.exe` 설치 파일로 깔거나 Scoop으로 깔 수 있습니다.
+메인 PC 설치·백업 되살리기·업데이트는 [`docs/install.md`](docs/install.md)에 있습니다. GitHub Releases의 `.exe` 설치 파일로 깝니다.
 
 ## 데이터 원칙
 

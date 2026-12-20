@@ -640,10 +640,10 @@ describe("프로그램 버전", () => {
     expect(screen.getByRole("button", { name: "0.2.0으로 업데이트" })).toBeDisabled();
   });
 
-  it("Scoop으로 설치한 서버는 pos update를 안내하고 버튼을 두지 않는다", async () => {
-    base({ "GET /api/admin/update": () => ({ body: info({ mode: "terminal" }) }) });
+  it("설치 파일로 깐 메인 PC가 아니면 안내만 하고 버튼을 두지 않는다", async () => {
+    base({ "GET /api/admin/update": () => ({ body: info({ mode: "unavailable" }) }) });
     renderApp("/admin?tab=notifications");
-    expect(await screen.findByText(/Scoop으로 설치해서/)).toBeInTheDocument();
+    expect(await screen.findByText(/설치 파일\(\.exe\)로 깐 메인 PC가 아니라서/)).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "0.2.0으로 업데이트" })).not.toBeInTheDocument();
   });
 

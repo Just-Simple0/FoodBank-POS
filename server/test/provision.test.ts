@@ -8,7 +8,7 @@ import type { Pool } from "../src/db.js";
 import { dayKey, kstDate, monthRange, periodKey, quarterKey } from "../src/kst.js";
 import { categoryViolations, isEan13 } from "../src/points.js";
 import { createTestDb } from "./helpers/db.js";
-import { FakeTailnet } from "./helpers/fake.js";
+import { FakeTailnet, PEER_HEADER, peerFromHeader } from "./helpers/fake.js";
 
 // 고객·상품·계정은 모두 가짜다(이름은 지어낸 것, example.com, 100.64.0.0/10).
 let db: Awaited<ReturnType<typeof createTestDb>>;
@@ -34,19 +34,19 @@ beforeEach(async () => {
   net = new FakeTailnet();
   // 2026-12-16 10:00 KST
   clock = new Date("2026-12-16T01:00:00Z");
-  app = createApp({ pool, whois: net, identityMode: "serve", maxDevicesPerUser: 3, logError: () => undefined, now: () => clock });
+  app = createApp({ pool, whois: net, remoteAddressOf: peerFromHeader, maxDevicesPerUser: 3, logError: () => undefined, now: () => clock });
   staff = await makeUser("staff@example.com", "staff");
 });
 
-function as(ip: string, login: string) {
+function as(ip: string) {
   const agent = request(app);
-  const wrap = (r: request.Test) => r.set("X-Forwarded-For", ip).set("Tailscale-User-Login", login);
+  const wrap = (r: request.Test) => r.set(PEER_HEADER, ip);
   return {
     get: (p: string) => wrap(agent.get(p)),
     post: (p: string, body?: object) => wrap(agent.post(p)).send(body ?? {}),
   };
 }
-const api = () => as(staff.ip, staff.login);
+const api = () => as(staff.ip);
 
 async function makeUser(login: string, role: "staff" | "manager") {
   await pool.query(
@@ -54,7 +54,7 @@ async function makeUser(login: string, role: "staff" | "manager") {
     [login, role],
   );
   const ip = net.addDevice(login);
-  const me = await as(ip, login).get("/api/me");
+  const me = await as(ip).get("/api/me");
   assert.equal(me.body.state, "ok");
   return { ip, login };
 }
@@ -147,7 +147,7 @@ describe("고객 찾기", () => {
 
   it("승인 안 된 사람은 찾을 수 없다", async () => {
     const ip = net.addDevice("new@example.com");
-    const r = await as(ip, "new@example.com").get("/api/customers/search").query({ q: "김" });
+    const r = await as(ip).get("/api/customers/search").query({ q: "김" });
     assert.equal(r.status, 403);
   });
 
@@ -170,7 +170,7 @@ describe("고객 찾기", () => {
     const stopped = await customer("박중단", "중단");
     assert.equal((await api().get(`/api/customers/${stopped}/provision-status`)).status, 404);
     const mgr = await makeUser("mgr@example.com", "manager");
-    const m = await as(mgr.ip, mgr.login).get(`/api/customers/${stopped}/provision-status`);
+    const m = await as(mgr.ip).get(`/api/customers/${stopped}/provision-status`);
     assert.equal(m.status, 200);
     assert.equal(m.body.customer.status, "중단");
   });
@@ -281,7 +281,7 @@ describe("물품 제공", () => {
     assert.equal(r.body.error, "CUSTOMER_NOT_FOUND");
     assert.doesNotMatch(r.body.message, /중단/);
     const mgr = await makeUser("boss@example.com", "manager");
-    const m = await as(mgr.ip, mgr.login).post("/api/provisions", { requestId: randomUUID(), customerId: stopped, items: [{ productId: p, quantity: 1 }] });
+    const m = await as(mgr.ip).post("/api/provisions", { requestId: randomUUID(), customerId: stopped, items: [{ productId: p, quantity: 1 }] });
     assert.equal(m.body.error, "CUSTOMER_NOT_SUPPORTED");
     const c = await customer("바");
     const gone = await provide(c, [{ productId: 9999, quantity: 1 }]);
@@ -359,7 +359,7 @@ describe("물품 제공", () => {
     assert.equal(again.body.provision, undefined);
     // 관리직은 처음 기록을 그대로 받는다.
     const mgr = await makeUser("boss@example.com", "manager");
-    const m = await as(mgr.ip, mgr.login).post("/api/provisions", body);
+    const m = await as(mgr.ip).post("/api/provisions", body);
     assert.equal(m.status, 200);
     assert.equal(await count("SELECT count(*) AS n FROM provisions"), 1);
   });
@@ -408,7 +408,7 @@ describe("물품 제공", () => {
 describe("지운 제공의 요청 번호", () => {
   it("지운 제공을 같은 요청 번호로 다시 보내도 되살리지 않는다(직접 지우기·승인 뒤 지우기)", async () => {
     const mgr = await makeUser("boss@example.com", "manager");
-    const boss = as(mgr.ip, mgr.login);
+    const boss = as(mgr.ip);
     const p = await product("쌀", 5);
     for (const viaApproval of [false, true]) {
       const c = await customer(viaApproval ? "승인" : "직접");
@@ -643,7 +643,7 @@ describe("교환", () => {
     const orphan = await api().post(`/api/provisions/${prov.id}/exchange`, { version: prov.version, items: [{ productId: rice, quantity: 3 }] });
     assert.equal(orphan.status, 404);
     const mgr = await makeUser("boss@example.com", "manager");
-    const m = await as(mgr.ip, mgr.login).post(`/api/provisions/${prov.id}/exchange`, { version: prov.version, items: [{ productId: rice, quantity: 3 }] });
+    const m = await as(mgr.ip).post(`/api/provisions/${prov.id}/exchange`, { version: prov.version, items: [{ productId: rice, quantity: 3 }] });
     assert.equal(m.status, 200);
   });
 

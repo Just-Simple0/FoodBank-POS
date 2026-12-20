@@ -52,8 +52,8 @@ export interface UpdateInfo {
   newer: boolean;
   checkedAt: string | null;
   checkError: string | null;
-  /** screen: 이 화면에서 업데이트(.exe 설치). terminal: 메인 PC에서 pos update(Scoop 설치). */
-  mode: "screen" | "terminal";
+  /** screen: 이 화면에서 업데이트(.exe로 설치한 메인 PC). unavailable: 설치 파일로 깐 곳이 아님(개발 PC 등). */
+  mode: "screen" | "unavailable";
   run: UpdateRun | null;
   running: boolean;
 }

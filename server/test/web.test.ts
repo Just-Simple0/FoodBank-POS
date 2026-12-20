@@ -19,7 +19,7 @@ before(() => {
   fs.writeFileSync(path.join(dir, "index.html"), "<!doctype html><title>POS</title>");
   fs.writeFileSync(path.join(dir, "assets", "index-abc123.js"), "console.log(1)");
   fs.writeFileSync(path.join(dir, "favicon.svg"), "<svg xmlns='http://www.w3.org/2000/svg'/>");
-  app = createApp({ pool: {} as Pool, whois: noWhois, identityMode: "serve", maxDevicesPerUser: 3, webDir: dir, logError: () => undefined });
+  app = createApp({ pool: {} as Pool, whois: noWhois, maxDevicesPerUser: 3, webDir: dir, logError: () => undefined });
 });
 after(() => fs.rmSync(dir, { recursive: true, force: true }));
 
@@ -86,12 +86,12 @@ describe("화면 파일", () => {
     const dotted = path.join(dir, ".hidden", "dist");
     fs.mkdirSync(dotted, { recursive: true });
     fs.copyFileSync(path.join(dir, "index.html"), path.join(dotted, "index.html"));
-    const a = createApp({ pool: {} as Pool, whois: noWhois, identityMode: "serve", maxDevicesPerUser: 3, webDir: dotted });
+    const a = createApp({ pool: {} as Pool, whois: noWhois, maxDevicesPerUser: 3, webDir: dotted });
     const r = await request(a).get("/me").set("Accept", "text/html");
     assert.equal(r.status, 200);
     assert.match(r.text, /<title>POS/);
 
-    const rel = createApp({ pool: {} as Pool, whois: noWhois, identityMode: "serve", maxDevicesPerUser: 3, webDir: path.relative(process.cwd(), dir) });
+    const rel = createApp({ pool: {} as Pool, whois: noWhois, maxDevicesPerUser: 3, webDir: path.relative(process.cwd(), dir) });
     const r2 = await request(rel).get("/me").set("Accept", "text/html");
     assert.equal(r2.status, 200);
   });
@@ -99,7 +99,7 @@ describe("화면 파일", () => {
   it("업데이트 중 index.html이 잠깐 없으면 503", async () => {
     const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "pos-web-"));
     fs.writeFileSync(path.join(tmp, "index.html"), "x");
-    const a = createApp({ pool: {} as Pool, whois: noWhois, identityMode: "serve", maxDevicesPerUser: 3, webDir: tmp });
+    const a = createApp({ pool: {} as Pool, whois: noWhois, maxDevicesPerUser: 3, webDir: tmp });
     fs.rmSync(path.join(tmp, "index.html"));
     const r = await request(a).get("/me").set("Accept", "text/html");
     assert.equal(r.status, 503);
@@ -107,7 +107,7 @@ describe("화면 파일", () => {
   });
 
   it("web 폴더가 없으면 화면 없이 API만", async () => {
-    const bare = createApp({ pool: {} as Pool, whois: noWhois, identityMode: "serve", maxDevicesPerUser: 3, webDir: path.join(dir, "none") });
+    const bare = createApp({ pool: {} as Pool, whois: noWhois, maxDevicesPerUser: 3, webDir: path.join(dir, "none") });
     const r = await request(bare).get("/").set("Accept", "text/html");
     assert.equal(r.status, 404);
   });

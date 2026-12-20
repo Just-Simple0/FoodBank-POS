@@ -32,14 +32,14 @@ import { importLegacy } from "./legacy/import.js";
 import { verifyLegacy } from "./legacy/verify.js";
 import { createPrivateDir, PrivateFileError, publishNoOverwrite, sealPrivateFile } from "./private-file.js";
 import { runRetentionChecks } from "./retention.js";
-import { directUrl, startDirectHttps, type DirectHttps } from "./tailscale/https.js";
+import { directUrl, startDirectHttps } from "./tailscale/https.js";
 import { cliExec } from "./tailscale/self.js";
 import { cliWhoIs, WhoIsUnavailableError } from "./tailscale/whois.js";
 
 const cliFile = fileURLToPath(import.meta.url);
 const here = path.dirname(cliFile);
-/** 프로그램 위치(Scoop 전체 설치 또는 .exe 설치). 지금 도는 cli.js의 위치로 정한다. */
-const install = (): InstallPaths => installPaths(process.env, cliFile);
+/** .exe 설치 폴더. 지금 도는 cli.js의 위치로 정한다(설치 파일로 깐 곳이 아니면 null). */
+const install = (): InstallPaths | null => installPaths(cliFile);
 /** server/dist(또는 src)에서 본 web/dist. */
 const defaultWebDir = path.resolve(here, "..", "..", "web", "dist");
 
@@ -61,7 +61,7 @@ const HELP = `pos <명령>
                                 (--service: 끝나면 이어서 서비스 등록, --test-install: 개발자 확인용 시험 설치로 표시)
   service install|status|uninstall
                                 PostgreSQL과 앱을 Windows 서비스로 등록·상태 보기·등록 지우기
-  update [--check] [--yes]      새 버전 확인 → 백업 → 새 버전 설치(scoop update pos 또는 설치 파일) → 구조 변경 → 다시 시작
+  update [--check] [--yes]      새 버전 확인 → 백업 → 새 버전 설치 파일 실행 → 구조 변경 → 다시 시작
   backup                        지금 바로 백업(자동 백업과 같은 폴더·암호)
 
 앱
@@ -449,7 +449,7 @@ async function legacyCommand(
 
 /**
  * pos start가 관리직 화면에 넘기는 업데이트 도구.
- * .exe 설치(Windows)는 화면에서 업데이트를 띄울 수 있고, 그 밖(Scoop 설치 등)은 메인 PC에서 pos update로 하라고 안내한다.
+ * .exe로 설치한 메인 PC(Windows)에서만 화면에서 업데이트를 띄울 수 있다. 그 밖(개발 PC 등)은 버튼 대신 안내만 보인다.
  */
 function updateControl(): UpdateControl {
   const g = install();
@@ -457,11 +457,12 @@ function updateControl(): UpdateControl {
   const current = appVersion();
   return {
     current,
-    mode: process.platform === "win32" && g.kind === "exe" ? "screen" : "terminal",
+    mode: process.platform === "win32" && g ? "screen" : "unavailable",
     latest: () => fetchLatestVersion(fetch, process.env.POS_RELEASES_URL?.trim() || DEFAULT_RELEASES_URL),
     readStatus: () => readStatus(L.updates),
     busy: () => updateLocked(L.updates),
     launch: async (to) => {
+      if (!g) throw new Error("설치 파일로 깐 메인 PC가 아니에요.");
       // 화면·터미널 공통 잠금을 먼저 잡는다. 띄운 작업(pos update --from-screen)이 넘겨받는다.
       const lock = acquireUpdateLock(L.updates, "screen");
       if (!lock.ok) throw new UpdateBusyError();
@@ -488,7 +489,7 @@ async function main(argv: string[]): Promise<number> {
   const [cmd = "help", ...rest] = argv;
   const major = Number(process.versions.node.split(".")[0]);
   if (!(major >= 22) || typeof process.loadEnvFile !== "function") {
-    console.error(`Node.js ${process.versions.node}은(는) 너무 오래됐어요. 22 이상이 필요해요(scoop install nodejs-lts).`);
+    console.error(`Node.js ${process.versions.node}은(는) 너무 오래됐어요. 22 이상이 필요해요.`);
     return 1;
   }
   if (cmd === "help" || cmd === "--help" || cmd === "-h") {
@@ -666,7 +667,7 @@ async function main(argv: string[]): Promise<number> {
       });
       const g = install();
       const L = dataLayout();
-      if (g.kind === "exe") pruneRunnerDirs(g.updates, path.dirname(process.execPath));
+      if (g) pruneRunnerDirs(g.updates, path.dirname(process.execPath));
       // 관리직 화면에서 띄운 업데이트(창이 없는 SYSTEM 작업): 출력은 logs\update-<시각>.log에.
       let out = log;
       let outErr = errLog;
@@ -710,17 +711,16 @@ async function main(argv: string[]): Promise<number> {
             ask: values["from-screen"] ? null : lineAsker(),
             backup: target ? () => runBackup(pool, dump, target, "update", new Date()) : null,
             port: config.port,
-            env: process.env,
             envFile: path.resolve(envFile),
             restoreArgs: restoreArgs(config.databaseUrl),
             host: config.host,
             waitForHealth: (port, host) => waitForHealth(port, 90_000, fetch, host),
             appListening: (port) => listeningOnAny(port, appHosts(config.host)),
             install: g,
-            runningInstallNode: samePath(process.execPath, g.node),
+            runningInstallNode: g ? samePath(process.execPath, g.node) : false,
             acquireLock: () => acquireUpdateLock(L.updates, "cli", { adopt: !!values["from-screen"] }),
             dbReady: () => waitForDb(pool),
-            fetchInstaller: (v) => downloadInstaller(v, { dir: g.updates, base: process.env.POS_DOWNLOAD_BASE?.trim() || undefined }),
+            fetchInstaller: (v, dir) => downloadInstaller(v, { dir, base: process.env.POS_DOWNLOAD_BASE?.trim() || undefined }),
             onStatus: (st) => {
               last = st;
               if (!writeStatus(L.updates, st)) outErr(`업데이트 상태 파일을 쓰지 못했어요: ${L.updates}`);
@@ -728,7 +728,7 @@ async function main(argv: string[]): Promise<number> {
           },
         );
         const done = last as UpdateStatus | null;
-        if (done?.state === "done" && done.ok && g.kind === "exe") pruneInstallers(g.updates, [done.from, done.to]);
+        if (done?.state === "done" && done.ok && g) pruneInstallers(g.updates, [done.from, done.to]);
         // 실패는 관리직 알림으로도 남긴다(화면에서 띄운 업데이트는 창이 없어서).
         if (done?.state === "done" && done.ok === false) {
           await notify(pool, "update_failed", { from: done.from, to: done.to, at: done.finishedAt ?? new Date().toISOString() }).catch((e: Error) =>
@@ -775,7 +775,6 @@ async function main(argv: string[]): Promise<number> {
         pool,
         updates,
         whois: cliWhoIs(config.tailscaleBin),
-        identityMode: config.identityMode,
         maxDevicesPerUser: config.maxDevicesPerUser,
         publicHosts: config.publicHosts,
         webDir: config.webDir ?? defaultWebDir,
@@ -789,31 +788,22 @@ async function main(argv: string[]): Promise<number> {
         return null;
       });
       if (!server) return 1;
-      console.log(`POS API: http://${config.host}:${config.port} (신원 확인: ${config.identityMode})`);
-      // direct 방식: 메인 PC의 tailnet 주소에 HTTPS를 연다. 127.0.0.1 쪽은 상태 확인용으로만 남는다(그 밖은 403).
-      // 예전 direct 설정(HOST가 tailnet IP)은 전처럼 그 주소의 HTTP로만 돌고, HTTPS로 바꾸는 방법만 알린다.
-      let directHttps: DirectHttps | null = null;
-      if (config.directHttp) {
-        console.error(
-          `예전 direct 설정이라 ${config.host}:${config.port}에서 HTTP로 돌아요. HTTPS로 바꾸려면 docs/install.md의 "예전 direct 설정을 HTTPS로 바꾸기"를 따라 하세요.`,
-        );
-      } else if (config.identityMode === "direct") {
-        const https = startDirectHttps({
-          handler: app,
-          exec: cliExec(config.tailscaleBin),
-          dir: path.join(dataLayout().dir, "tls"),
-          port: config.httpsPort,
-          log: (m) => console.error(m),
-        });
-        directHttps = https;
-        // ready는 그만둘 때 말고는 끝나지 않는다(읽기·TLS 오류도 다시 시도). 그래도 예상 못 한 오류로 프로세스가 죽지 않게 적어만 둔다.
-        void https.ready.then(
-          (self) => {
-            if (self) console.log(`주소: ${directUrl(self, config.httpsPort)} (HTTPS, ${self.ip}:${config.httpsPort})`);
-          },
-          (e: Error) => console.error(`HTTPS를 열지 못했어요: ${e.message}`),
-        );
-      }
+      console.log(`POS API: http://${config.host}:${config.port} (상태 확인용)`);
+      // 메인 PC의 tailnet 주소에 HTTPS를 연다. 127.0.0.1 쪽은 상태 확인용으로만 남는다(그 밖은 403).
+      const directHttps = startDirectHttps({
+        handler: app,
+        exec: cliExec(config.tailscaleBin),
+        dir: path.join(dataLayout().dir, "tls"),
+        port: config.httpsPort,
+        log: (m) => console.error(m),
+      });
+      // ready는 그만둘 때 말고는 끝나지 않는다(읽기·TLS 오류도 다시 시도). 그래도 예상 못 한 오류로 프로세스가 죽지 않게 적어만 둔다.
+      void directHttps.ready.then(
+        (self) => {
+          if (self) console.log(`주소: ${directUrl(self, config.httpsPort)} (HTTPS, ${self.ip}:${config.httpsPort})`);
+        },
+        (e: Error) => console.error(`HTTPS를 열지 못했어요: ${e.message}`),
+      );
       // 지울 때가 된 기록·고객, 오래 안 쓴 기기를 알림으로만 알린다(설계 4장).
       const check = () => runRetentionChecks(pool, new Date()).catch((e: Error) => console.error("정리 알림 확인 실패:", e.message));
       const first = setTimeout(check, RETENTION_FIRST_MS);
@@ -833,7 +823,7 @@ async function main(argv: string[]): Promise<number> {
           clearInterval(every);
           stopUpdateCheck?.();
           // 도는 백업을 그만두게 하고(쓰다 만 파일은 지움) 끝난 뒤에 연결을 닫는다.
-          void Promise.all([schedule?.stop(), directHttps?.stop()]).finally(() => server.close(() => resolve()));
+          void Promise.all([schedule?.stop(), directHttps.stop()]).finally(() => server.close(() => resolve()));
         };
         process.once("SIGINT", stop);
         process.once("SIGTERM", stop);

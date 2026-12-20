@@ -1,26 +1,15 @@
 import path from "node:path";
 import { parse as parseConnectionString } from "pg-connection-string";
 import { MIN_PASSWORD } from "./backup.js";
-import { isLoopback, isTailnetIp } from "./net.js";
-
-export type IdentityMode = "serve" | "direct";
+import { isLoopback } from "./net.js";
 
 export interface Config {
   databaseUrl: string;
-  /**
-   * API가 듣는 주소. 보통 127.0.0.1(serve 방식은 Serve가, direct 방식은 상태 확인과 운영 도구가 이 주소로 부른다).
-   * 예전 direct 설정(HOST가 tailnet IP)만 그 주소에서 HTTP로 듣는다(directHttp).
-   */
+  /** 상태 확인용 HTTP 주소(127.0.0.1). 상태 확인과 운영 도구(pos service·update)만 이 주소로 부른다. */
   host: string;
   port: number;
-  /** direct 방식에서 메인 PC의 tailnet 주소에 여는 HTTPS 포트. */
+  /** 메인 PC의 tailnet 주소에 여는 HTTPS 포트. 직원 기기와 메인 PC의 브라우저는 모두 이쪽으로 들어온다. */
   httpsPort: number;
-  /**
-   * 예전 direct 설정: HOST가 tailnet IP라 앱이 그 주소에서 HTTP로 바로 듣는다(HTTPS는 열지 않음).
-   * 업데이트해도 전처럼 돌게 받아 두고, 시작할 때 HTTPS로 바꾸는 방법을 알린다(docs/install.md).
-   */
-  directHttp: boolean;
-  identityMode: IdentityMode;
   /** tailscale CLI 경로. Windows 기본 설치는 PATH에 tailscale.exe가 들어간다. */
   tailscaleBin: string;
   maxDevicesPerUser: number;
@@ -65,6 +54,37 @@ export function isLocalDatabaseUrl(url: string): boolean {
   return host === "localhost" || host === "127.0.0.1" || host === "::1" || host === "[::1]" || host.startsWith("/");
 }
 
+/** 옮기는 방법을 적은 곳(docs/install.md의 절 이름). */
+const MOVE_GUIDE = 'docs/install.md의 "예전 설정에서 옮기기"';
+
+/**
+ * 듣는 방식 설정이 지금 앱과 맞지 않으면 무엇을 고칠지 알려 주는 안내, 맞으면 null.
+ * 앱은 메인 PC의 tailnet 주소에 HTTPS를 직접 열고(HTTPS_PORT), HOST(127.0.0.1)에는 상태 확인만 연다.
+ * 예전 설치의 설정 파일에 남은 serve 방식(tailscale serve가 신원 헤더를 넘김)과 예전 direct 설정(HOST에 tailnet IP, HTTP)은 받지 않는다.
+ * pos service install도 등록하기 전에 이것으로 설정 파일을 본다.
+ */
+export function listenProblem(env: NodeJS.ProcessEnv): string | null {
+  const mode = env.IDENTITY_MODE?.trim();
+  if (mode === "serve") {
+    return [
+      "예전 serve 방식 설정(IDENTITY_MODE=serve)이 남아 있어요. 이제는 tailscale serve를 쓰지 않고, 앱이 메인 PC의 Tailscale 주소에 HTTPS를 직접 열어요.",
+      "관리자 권한 PowerShell에서 차례로 하세요:",
+      "  1. 설정 파일(C:\\ProgramData\\FoodBankPOS\\pos.env)을 관리자 권한 메모장으로 열어 IDENTITY_MODE 줄을 지우고 저장",
+      "  2. tailscale serve status로 확인한 뒤 tailscale serve --https=443 --set-path=/ off   (POS가 쓰던 경로만 끔. serve reset이나 --set-path 없는 off는 다른 서비스까지 끊어요. 443에 다른 경로가 남으면 pos.env에 HTTPS_PORT=8443처럼 다른 포트를 적으세요)",
+      "  3. pos service install     (방화벽 규칙을 만들고 서비스 설정을 새로 씀)",
+      "  4. Restart-Service FoodBankPOS",
+      `자세한 순서는 ${MOVE_GUIDE}에 있어요.`,
+    ].join("\n");
+  }
+  // 새 설치는 이 줄을 쓰지 않는다. #14부터 pos setup이 쓰던 direct 값만 그대로 받는다.
+  if (mode && mode !== "direct") return "IDENTITY_MODE 값이 올바르지 않아요. 이 줄은 지우세요(앱은 Tailscale 주소에 HTTPS로만 열어요).";
+  const host = (env.HOST ?? "127.0.0.1").trim();
+  if (!isLoopback(host)) {
+    return `HOST는 127.0.0.1로 두세요. 앱은 메인 PC의 Tailscale 주소에 HTTPS(HTTPS_PORT)를 따로 열어요. 예전 direct 설정(HOST에 Tailscale 주소)이면 ${MOVE_GUIDE}를 따라 하세요.`;
+  }
+  return null;
+}
+
 export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
   const databaseUrl = env.DATABASE_URL ?? "";
   if (!databaseUrl) throw new ConfigError("DATABASE_URL을 정하세요. 예: postgres://pos:암호@127.0.0.1:5432/pos");
@@ -72,20 +92,9 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     throw new ConfigError("DATABASE_URL은 이 PC의 PostgreSQL(127.0.0.1)만 가리킬 수 있어요.");
   }
 
-  const modeRaw = (env.IDENTITY_MODE ?? "serve").trim();
-  if (modeRaw !== "serve" && modeRaw !== "direct") {
-    throw new ConfigError("IDENTITY_MODE는 serve 또는 direct만 쓸 수 있어요.");
-  }
-  const identityMode: IdentityMode = modeRaw;
-
+  const listen = listenProblem(env);
+  if (listen) throw new ConfigError(listen);
   const host = (env.HOST ?? "127.0.0.1").trim();
-  // serve: Serve 신원 헤더는 Serve를 거쳐 온 요청에만 믿을 수 있다.
-  // direct: tailnet 쪽은 앱이 HTTPS로 따로 연다(HTTPS_PORT). 이 주소는 상태 확인용이라 밖에 열 이유가 없다.
-  // 다만 예전 direct 설정(HOST가 tailnet IP)은 업데이트 뒤에도 전처럼 그 주소에서 HTTP로 돌게 둔다.
-  const directHttp = identityMode === "direct" && isTailnetIp(host);
-  if (!isLoopback(host) && !directHttp) {
-    throw new ConfigError("HOST는 127.0.0.1로 두세요. direct 방식은 메인 PC의 tailnet 주소에 HTTPS(HTTPS_PORT)를 따로 열어요.");
-  }
 
   const port = Number(env.PORT ?? "3000");
   if (!Number.isInteger(port) || port < 1 || port > 65535) throw new ConfigError("PORT가 올바르지 않아요.");
@@ -107,8 +116,6 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     host,
     port,
     httpsPort,
-    directHttp,
-    identityMode,
     tailscaleBin: (env.TAILSCALE_BIN ?? "tailscale").trim() || "tailscale",
     pgDumpBin: (env.PG_DUMP_BIN ?? "pg_dump").trim() || "pg_dump",
     maxDevicesPerUser,

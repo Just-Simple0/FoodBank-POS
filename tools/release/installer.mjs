@@ -1,4 +1,4 @@
-// .exe 설치 파일 만들기(2트랙, 설계 6장). Windows에서만 돈다(Inno Setup과 Windows의 tar.exe를 쓴다).
+// .exe 설치 파일 만들기(설계 6장). Windows에서만 돈다(Inno Setup과 Windows의 tar.exe를 쓴다).
 //
 //   npm run build                         ← 먼저 server/dist, web/dist를 만든다
 //   node tools/release/installer.mjs      ← release/FoodBankPOS-Setup-<버전>.exe 와 .sha256

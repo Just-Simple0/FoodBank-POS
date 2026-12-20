@@ -9,8 +9,8 @@ import { updateRunText } from "./labels";
 import { Panel } from "./ui";
 
 /**
- * 프로그램 버전과 업데이트(설계 6장 2트랙). 서버가 하루 한 번 새 버전을 확인해 알림을 남기고, 여기서 바로 확인할 수도 있다.
- * 자동으로 업데이트하지 않는다. .exe로 설치한 메인 PC는 이 화면에서 시작하고, Scoop으로 설치했으면 메인 PC에서 pos update를 쓴다.
+ * 프로그램 버전과 업데이트(설계 6장). 서버가 하루 한 번 새 버전을 확인해 알림을 남기고, 여기서 바로 확인할 수도 있다.
+ * 자동으로 업데이트하지 않는다. .exe로 설치한 메인 PC는 이 화면에서 시작한다. 설치 파일로 깐 곳이 아니면(개발 PC 등) 안내만 보인다.
  */
 export function UpdatePanel() {
   const qc = useQueryClient();
@@ -117,10 +117,8 @@ function Body({ d, stale, checking, onCheck, onStart }: { d: UpdateInfo; stale: 
           </Button>
         )}
       </div>
-      {d.newer && d.mode === "terminal" && (
-        <p className="text-sm text-ink-soft">
-          이 메인 PC는 Scoop으로 설치해서, 메인 PC의 관리자 권한 PowerShell에서 <code className="rounded bg-husk px-1">pos update</code>로 업데이트해요.
-        </p>
+      {d.newer && d.mode === "unavailable" && (
+        <p className="text-sm text-ink-soft">이 PC는 설치 파일(.exe)로 깐 메인 PC가 아니라서 여기서 업데이트할 수 없어요.</p>
       )}
     </div>
   );

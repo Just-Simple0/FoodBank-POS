@@ -3,7 +3,7 @@ import { ApiError, shouldRetry } from "../api/client";
 import { meKey } from "../api/me";
 
 /**
- * 쓰는 중에 계정·기기 상태나 역할이 바뀌거나(관리직이 해제 등), 기기의 Tailscale 로그인이 바뀌면 API가 이 코드로 막는다.
+ * 쓰는 중에 계정·기기 상태나 역할이 바뀌거나(관리직이 해제 등), 기기가 Tailscale에서 막히면(태그가 붙음, tailnet에서 빠짐 등) API가 이 코드로 막는다.
  * 그러면 내 상태를 다시 받아 안내 화면으로 바꾼다.
  */
 const ACCESS_CODES = new Set([
@@ -13,13 +13,9 @@ const ACCESS_CODES = new Set([
   "DEVICE_CONFLICT",
   "DEVICE_BLOCKED",
   "MANAGER_ONLY",
-  "IDENTITY_MISMATCH",
   "TAGGED_DEVICE",
-  "NO_IDENTITY",
   "UNKNOWN_DEVICE",
   "NOT_TAILNET",
-  "NOT_VIA_SERVE",
-  "NO_CLIENT_IP",
   "PIN_REQUIRED",
   "PIN_CHANGE_REQUIRED",
 ]);

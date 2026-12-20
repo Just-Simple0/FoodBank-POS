@@ -6,7 +6,7 @@ import { extractPhones, hasRrn, NAME_NORM_SQL, normalizeName, parseBirth, parseG
 import { cleanName, MAX_IMPORT_ROWS, type ImportRow } from "../src/customer-import.js";
 import type { Pool } from "../src/db.js";
 import { createTestDb } from "./helpers/db.js";
-import { FakeTailnet } from "./helpers/fake.js";
+import { FakeTailnet, PEER_HEADER, peerFromHeader } from "./helpers/fake.js";
 
 // 고객·계정은 모두 가짜다(지어낸 이름, example.com, 100.64.0.0/10, 0100000000x 번호).
 let db: Awaited<ReturnType<typeof createTestDb>>;
@@ -32,14 +32,14 @@ beforeEach(async () => {
   net = new FakeTailnet();
   // 2026-12-16 10:00 KST
   const clock = new Date("2026-12-16T01:00:00Z");
-  app = createApp({ pool, whois: net, identityMode: "serve", maxDevicesPerUser: 3, logError: () => undefined, now: () => clock });
+  app = createApp({ pool, whois: net, remoteAddressOf: peerFromHeader, maxDevicesPerUser: 3, logError: () => undefined, now: () => clock });
   staff = await makeUser("staff@example.com", "staff");
   manager = await makeUser("boss@example.com", "manager");
 });
 
-function as(who: { ip: string; login: string }) {
+function as(who: { ip: string }) {
   const agent = request(app);
-  const wrap = (r: request.Test) => r.set("X-Forwarded-For", who.ip).set("Tailscale-User-Login", who.login);
+  const wrap = (r: request.Test) => r.set(PEER_HEADER, who.ip);
   return {
     get: (p: string) => wrap(agent.get(p)),
     post: (p: string, body?: object) => wrap(agent.post(p)).send(body ?? {}),
@@ -50,7 +50,7 @@ function as(who: { ip: string; login: string }) {
 async function makeUser(login: string, role: "staff" | "manager") {
   await pool.query("INSERT INTO users(tailscale_login, display_name, role, status, approved_at) VALUES ($1, 'Test', $2, 'active', now())", [login, role]);
   const ip = net.addDevice(login);
-  const me = await as({ ip, login }).get("/api/me");
+  const me = await as({ ip }).get("/api/me");
   assert.equal(me.body.state, "ok");
   return { ip, login };
 }
@@ -696,7 +696,7 @@ describe("엑셀 올리기", () => {
 
   it("승인되지 않은 신원은 큰 본문을 읽기 전에 막는다", async () => {
     const big = Array.from({ length: 3000 }, (_, i) => row({ row: i + 2, note: "비고".repeat(100) }));
-    const r = await request(app).post("/api/customers/import/preview").set("X-Forwarded-For", "100.64.9.9").set("Tailscale-User-Login", "x@example.com").send({ rows: big, mode: "file" });
+    const r = await request(app).post("/api/customers/import/preview").set(PEER_HEADER, "100.64.9.9").send({ rows: big, mode: "file" });
     assert.ok(r.status === 401 || r.status === 403, `status ${r.status}`);
   });
 });

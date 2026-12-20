@@ -9,7 +9,7 @@ export interface WhoIsResult {
   nodeName: string;
   os: string;
   tags: string[];
-  /** Tailscale 로그인 계정(Serve의 Tailscale-User-Login과 같은 값). */
+  /** Tailscale 로그인 계정. */
   login: string;
   displayName: string;
 }

@@ -225,7 +225,9 @@ outer.get("/__demo/as/:who", (req, res) => {
   res.cookie("demo_as", who, { httpOnly: true, sameSite: "strict" }).redirect("/");
 });
 
-// tailscale serve가 붙여 주는 헤더를 흉내 낸다. 아직 고르지 않았으면 고르는 쪽으로.
+// 고른 사람의 기기에서 접속한 것처럼, 그 기기의 tailnet 주소를 소켓 주소 대신 넘긴다(실제 앱과 같은 direct 방식).
+// 아직 고르지 않았으면 고르는 쪽으로.
+const demoPeer = new WeakMap<express.Request, string>();
 outer.use((req, res, next) => {
   const who = /(?:^|;\s*)demo_as=([a-z]+)/.exec(req.headers.cookie ?? "")?.[1];
   const persona = who ? personas[who] : undefined;
@@ -234,9 +236,7 @@ outer.use((req, res, next) => {
     else res.redirect("/__demo");
     return;
   }
-  const n = nodes[persona.node]!;
-  req.headers["x-forwarded-for"] = n.ip;
-  req.headers["tailscale-user-login"] = n.login;
+  demoPeer.set(req, nodes[persona.node]!.ip);
   next();
 });
 
@@ -244,7 +244,7 @@ outer.use(
   createApp({
     pool: db.pool,
     whois,
-    identityMode: "serve",
+    remoteAddressOf: (req) => demoPeer.get(req),
     maxDevicesPerUser: 3,
     webDir,
     logError: (err) => console.error(err),
