@@ -269,7 +269,7 @@ describe("pos setup", () => {
     assert.ok(t.out.some((l) => l.includes("시험 설치")));
   });
 
-  it("설치 폴더 막기 → 폴더 권한 → initdb → 임시 시작 → DB·설정 파일 → 마이그레이션·관리직 → 멈춤", async () => {
+  it("설치 폴더 막기 → 폴더 권한 → initdb → 임시 시작 → DB·설정 파일 → 마이그레이션·책임자 → 멈춤", async () => {
     const backupDir = path.join(tmp, "ext-backup");
     const t = setupDeps();
     const code = await runSetup({ manager: "Manager@Example.com", name: "관리 예시", backupDir }, t.deps);
@@ -332,7 +332,7 @@ describe("pos setup", () => {
     assert.ok(!t2.calls.some((c) => base(c.cmd) === "initdb"));
   });
 
-  it("관리자 권한이 아니거나, 포트를 쓰고 있거나, 관리직 계정이 없으면 시작하지 않는다", async () => {
+  it("관리자 권한이 아니거나, 포트를 쓰고 있거나, 책임자 계정이 없으면 시작하지 않는다", async () => {
     const notAdmin = setupDeps({}, (c) => (isPs(c, "IsInRole") ? { stdout: "False" } : undefined));
     assert.equal(await runSetup({ manager: "m@example.com" }, notAdmin.deps), 1);
     assert.equal(notAdmin.calls.length, 1);

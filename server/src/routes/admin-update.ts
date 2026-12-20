@@ -7,7 +7,7 @@ import { UpdateBusyError, UpdateChecker } from "../update-check.js";
 import { inProgress } from "../update-status.js";
 
 /**
- * 관리직 화면 업데이트 안내(설계 6장). 관리직만.
+ * 책임자 화면 업데이트 안내(설계 6장). 책임자만.
  * - GET  /update        지금 버전, 마지막으로 확인한 최신 버전, 마지막 업데이트 결과
  * - POST /update/check  지금 확인
  * - POST /update        업데이트 시작(.exe로 설치한 메인 PC만). 별도 작업이 백업 → 새 버전 → 구조 변경 → 다시 시작을 하고, 앱은 잠깐 멈춘다.
@@ -32,7 +32,7 @@ export function adminUpdateRouter(pool: Pool, deps: AccessDeps, checker: UpdateC
     if (c.mode !== "screen") {
       throw new HttpError(409, "UPDATE_UNAVAILABLE", "이 PC는 설치 파일(.exe)로 깐 메인 PC가 아니라서 화면에서 업데이트할 수 없어요.");
     }
-    const busy = () => new HttpError(409, "UPDATE_RUNNING", "업데이트가 이미 진행 중이에요(관리직 화면이나 메인 PC의 pos update).");
+    const busy = () => new HttpError(409, "UPDATE_RUNNING", "업데이트가 이미 진행 중이에요(책임자 화면이나 메인 PC의 pos update).");
     if (inProgress(c.readStatus(), now()) || c.busy()) throw busy();
     // 눌렀을 때의 최신 버전으로 판단한다(하루 전 확인 결과에 기대지 않게).
     await checker.check();

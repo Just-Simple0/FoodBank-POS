@@ -47,7 +47,7 @@ interface AppOptions {
   dump?: DumpSource;
   /** 백업 내려받기가 이만큼 멈추면 끊는다(시험용). */
   backupStallMs?: number;
-  /** 관리직 화면 업데이트 안내(pos start가 넣는다). 없으면 /api/admin/update는 없음(404). */
+  /** 책임자 화면 업데이트 안내(pos start가 넣는다). 없으면 /api/admin/update는 없음(404). */
   updates?: UpdateChecker;
 }
 

@@ -53,7 +53,7 @@ export function pinRouter(pool: Pool, deps: AccessDeps, now: () => Date): Router
       );
       const u = rows[0];
       // 이 기기의 공용 계정이 그사이 사용 중지되거나 공용에서 풀렸으면 세션을 만들지 않는다.
-      // 관리직의 사용 중지·공용 해제는 그 계정 줄을 FOR UPDATE로 잡으므로, 여기서 같은 줄을 FOR SHARE로 잡아 차례를 맞춘다
+      // 책임자의 사용 중지·공용 해제는 그 계정 줄을 FOR UPDATE로 잡으므로, 여기서 같은 줄을 FOR SHARE로 잡아 차례를 맞춘다
       // (그쪽이 먼저면 바뀐 상태를 보고 막고, 이쪽이 먼저면 그쪽이 이 세션까지 끝낸다). 직원 줄 다음에 잡아 잠금 순서를 지킨다.
       const { rows: owner } = await c.query<{ ok: boolean }>(
         `SELECT (status = 'active' AND shared_account) AS ok FROM users
@@ -68,7 +68,7 @@ export function pinRouter(pool: Pool, deps: AccessDeps, now: () => Date): Router
         return { ok: false as const, error: new HttpError(404, "STAFF_NOT_FOUND", "고를 수 없는 직원이에요. 목록을 새로 고치세요.") };
       }
       if (u.pin_locked_at) {
-        return { ok: false as const, error: new HttpError(423, "PIN_LOCKED", "PIN을 여러 번 틀려 잠겼어요. 관리직에게 풀어 달라고 하세요.") };
+        return { ok: false as const, error: new HttpError(423, "PIN_LOCKED", "PIN을 여러 번 틀려 잠겼어요. 책임자에게 풀어 달라고 하세요.") };
       }
       if (!(await verifyPin(body.pin, u.pin_hash))) {
         const failed = u.pin_failed + 1;
@@ -79,7 +79,7 @@ export function pinRouter(pool: Pool, deps: AccessDeps, now: () => Date): Router
         if (locked) {
           await audit(c, "pin_locked", null, { user_id: u.id, device_id: device.id });
           await notify(c, "pin_locked", { user_id: u.id, device_id: device.id });
-          return { ok: false as const, error: new HttpError(423, "PIN_LOCKED", "PIN을 여러 번 틀려 잠겼어요. 관리직에게 풀어 달라고 하세요.") };
+          return { ok: false as const, error: new HttpError(423, "PIN_LOCKED", "PIN을 여러 번 틀려 잠겼어요. 책임자에게 풀어 달라고 하세요.") };
         }
         return {
           ok: false as const,

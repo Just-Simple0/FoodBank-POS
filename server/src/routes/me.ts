@@ -19,7 +19,7 @@ export function meRouter(pool: Pool, deps: AccessDeps, now: () => Date = () => n
   r.get("/", async (req, res) => {
     const access = await deps.resolve(req);
     const { user } = access;
-    // 내 정보의 PIN 바꾸기를 보일지(관리직에게 PIN을 받은 계정만).
+    // 내 정보의 PIN 바꾸기를 보일지(책임자에게 PIN을 받은 계정만).
     const pinSet =
       access.state === "ok" ? (await pool.query<{ set: boolean }>("SELECT pin_hash IS NOT NULL AS set FROM users WHERE id = $1", [user.id])).rows[0]?.set === true : false;
     res.json({
@@ -86,8 +86,8 @@ export function meRouter(pool: Pool, deps: AccessDeps, now: () => Date = () => n
       "SELECT pin_hash IS NOT NULL AS has, pin_locked_at IS NOT NULL AS locked FROM users WHERE id = $1",
       [me.user.id],
     );
-    if (!pre[0]?.has) throw new HttpError(409, "NO_PIN", "아직 PIN이 없어요. 관리직에게 임시 PIN을 받으세요.");
-    if (pre[0].locked) throw new HttpError(423, "PIN_LOCKED", "PIN을 여러 번 틀려 잠겼어요. 관리직에게 풀어 달라고 하세요.");
+    if (!pre[0]?.has) throw new HttpError(409, "NO_PIN", "아직 PIN이 없어요. 책임자에게 임시 PIN을 받으세요.");
+    if (pre[0].locked) throw new HttpError(423, "PIN_LOCKED", "PIN을 여러 번 틀려 잠겼어요. 책임자에게 풀어 달라고 하세요.");
     const nextHash = await hashPin(body.next);
     const outcome = await withTx(pool, async (c) => {
       const { rows } = await c.query<{ pin_hash: string | null; pin_failed: number; pin_locked_at: Date | null }>(
@@ -95,8 +95,8 @@ export function meRouter(pool: Pool, deps: AccessDeps, now: () => Date = () => n
         [me.user.id],
       );
       const u = rows[0]!;
-      if (!u.pin_hash) return new HttpError(409, "NO_PIN", "아직 PIN이 없어요. 관리직에게 임시 PIN을 받으세요.");
-      if (u.pin_locked_at) return new HttpError(423, "PIN_LOCKED", "PIN을 여러 번 틀려 잠겼어요. 관리직에게 풀어 달라고 하세요.");
+      if (!u.pin_hash) return new HttpError(409, "NO_PIN", "아직 PIN이 없어요. 책임자에게 임시 PIN을 받으세요.");
+      if (u.pin_locked_at) return new HttpError(423, "PIN_LOCKED", "PIN을 여러 번 틀려 잠겼어요. 책임자에게 풀어 달라고 하세요.");
       if (!(await verifyPin(body.current, u.pin_hash))) {
         // 지금 PIN을 틀린 것도 직원 고르기와 같은 횟수로 센다(여기서 맞혀 보지 못하게).
         const failed = u.pin_failed + 1;
@@ -107,7 +107,7 @@ export function meRouter(pool: Pool, deps: AccessDeps, now: () => Date = () => n
           await audit(c, "pin_locked", me.user.tailscale_login, { user_id: me.user.id, device_id: me.device.id });
           await notify(c, "pin_locked", { user_id: me.user.id, device_id: me.device.id });
           await endPinSessions(c, { userId: me.user.id }, "user_changed", at);
-          return new HttpError(423, "PIN_LOCKED", "PIN을 여러 번 틀려 잠겼어요. 관리직에게 풀어 달라고 하세요.");
+          return new HttpError(423, "PIN_LOCKED", "PIN을 여러 번 틀려 잠겼어요. 책임자에게 풀어 달라고 하세요.");
         }
         return new HttpError(401, "WRONG_PIN", `지금 PIN이 맞지 않아요. ${PIN_MAX_FAILS - failed}번 더 틀리면 잠겨요.`, { remaining: PIN_MAX_FAILS - failed });
       }

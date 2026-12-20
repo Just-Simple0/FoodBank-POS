@@ -62,8 +62,8 @@ async function lockUser(c: Client, id: number): Promise<UserRow> {
 }
 
 /**
- * 사용 중인 관리직 행을 id 순서로 모두 잠근다.
- * 계정 변경은 항상 이것부터 해서, 두 관리직이 동시에 서로를 내려도 잠금 순서가 엇갈리지 않게 한다.
+ * 사용 중인 책임자 행을 id 순서로 모두 잠근다.
+ * 계정 변경은 항상 이것부터 해서, 두 책임자가 동시에 서로를 내려도 잠금 순서가 엇갈리지 않게 한다.
  */
 async function lockActiveManagers(c: Client): Promise<number[]> {
   const { rows } = await c.query<{ id: number }>(
@@ -143,12 +143,12 @@ export function adminRouter(pool: Pool, deps: AccessDeps, now: () => Date = () =
       if (u.status === "pending") throw new HttpError(409, "PENDING_USER", "승인 대기 계정은 먼저 승인하세요.");
       const nextRole = body.role ?? u.role;
       if (u.shared_account && nextRole !== "staff") {
-        throw new HttpError(409, "SHARED_ACCOUNT", "공용 계정은 사무직이어야 해요. 관리 기능은 메인 PC에서 고른 관리직에게 열려요.");
+        throw new HttpError(409, "SHARED_ACCOUNT", "공용 계정은 담당자여야 해요. 관리 기능은 메인 PC에서 고른 책임자에게 열려요.");
       }
       const nextStatus = body.status ?? u.status;
       const losesManager = u.role === "manager" && u.status === "active" && (nextRole !== "manager" || nextStatus !== "active");
       if (losesManager && managers.every((m) => m === id)) {
-        throw new HttpError(409, "LAST_MANAGER", "관리직이 최소 한 명은 있어야 해요.");
+        throw new HttpError(409, "LAST_MANAGER", "책임자가 최소 한 명은 있어야 해요.");
       }
       const { rows } = await c.query<UserRow>(
         `UPDATE users SET role = $2, status = $3 WHERE id = $1 RETURNING ${USER_COLS}`,
@@ -182,7 +182,7 @@ export function adminRouter(pool: Pool, deps: AccessDeps, now: () => Date = () =
     const hash = await hashPin(body.pin);
     const user = await withTx(pool, async (c) => {
       // 같은 이름이 둘이면 직원 고르기 화면에서 헷갈린다. 사용 중이거나 승인 대기인 계정과 겹치면 막는다.
-      // 두 관리직이 같은 이름을 동시에 넣는 것은 이름별 잠금으로 막는다.
+      // 두 책임자가 같은 이름을 동시에 넣는 것은 이름별 잠금으로 막는다.
       await c.query("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))", [`main-pc-user:${name.toLowerCase()}`]);
       const { rows: same } = await c.query(
         `SELECT 1 FROM users WHERE tailscale_login IS NOT NULL AND status <> 'disabled' AND lower(display_name) = lower($1)`,
@@ -243,7 +243,7 @@ export function adminRouter(pool: Pool, deps: AccessDeps, now: () => Date = () =
   });
 
   // 공용 계정(메인 PC의 사무실 Tailscale 계정)으로 정하거나 되돌린다.
-  // 공용 계정의 기기는 모두 계정 자신이 아니라 고른 직원으로 쓴다. 사용 중인 사무직 계정만 되고, 내 계정은 안 된다.
+  // 공용 계정의 기기는 모두 계정 자신이 아니라 고른 직원으로 쓴다. 사용 중인 담당자 계정만 되고, 내 계정은 안 된다.
   r.post("/users/:id/shared", async (req, res) => {
     const { id } = idParam.parse(req.params);
     const { shared } = sharedBody.parse(req.body);
@@ -256,7 +256,7 @@ export function adminRouter(pool: Pool, deps: AccessDeps, now: () => Date = () =
       if (shared) {
         if (u.main_pc_only) throw new HttpError(409, "MAIN_PC_ONLY", "메인 PC 전용 직원은 공용 계정이 될 수 없어요.");
         if (u.status !== "active") throw new HttpError(409, "NOT_ACTIVE", "사용 중인 계정만 공용 계정으로 정할 수 있어요.");
-        if (u.role !== "staff") throw new HttpError(409, "NOT_STAFF", "관리직 계정은 공용 계정으로 정할 수 없어요. 먼저 사무직으로 바꾸세요.");
+        if (u.role !== "staff") throw new HttpError(409, "NOT_STAFF", "책임자 계정은 공용 계정으로 정할 수 없어요. 먼저 담당자로 바꾸세요.");
       }
       const { rows } = await c.query<UserListRow>(
         `UPDATE users SET shared_account = $2, pin_hash = CASE WHEN $2 THEN NULL ELSE pin_hash END,
@@ -286,7 +286,7 @@ export function adminRouter(pool: Pool, deps: AccessDeps, now: () => Date = () =
     res.json({ devices: rows.map((d) => deviceView(d, req.access!.device.id)) });
   });
 
-  // 관리직의 기기 해제. 행은 지우지 않고 revoked로 남기며, 그 기기는 다시 허용하기 전까지 자동 등록되지 않는다
+  // 책임자의 기기 해제. 행은 지우지 않고 revoked로 남기며, 그 기기는 다시 허용하기 전까지 자동 등록되지 않는다
   // (잃어버린 기기를 막는 용도). 본인이 해제한 기기와 다른 점.
   r.post("/devices/:id/revoke", async (req, res) => {
     const { id } = idParam.parse(req.params);
@@ -306,7 +306,7 @@ export function adminRouter(pool: Pool, deps: AccessDeps, now: () => Date = () =
     res.json({ device: deviceView(device) });
   });
 
-  // 관리직이 막아 둔 기기를 다시 허용한다. 해제 기록은 그대로 두고, 다음 접속 때 자리가 있으면 새로 등록된다.
+  // 책임자가 막아 둔 기기를 다시 허용한다. 해제 기록은 그대로 두고, 다음 접속 때 자리가 있으면 새로 등록된다.
   r.post("/devices/:id/unblock", async (req, res) => {
     const { id } = idParam.parse(req.params);
     const actor = req.access!;

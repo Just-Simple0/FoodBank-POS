@@ -42,7 +42,7 @@ const SORTS = { name: 'c.name COLLATE "C"', birth: "c.birth", region1: 'c.region
 
 const listQuery = z.object({
   q: text().pipe(z.string().trim().max(60)).default(""),
-  /** 관리직만. 빈 값은 모든 상태. 사무직은 늘 '지원'. */
+  /** 책임자만. 빈 값은 모든 상태. 담당자는 늘 '지원'. */
   status: z.enum(["", ...STATUSES]).default(""),
   sort: z.enum(["name", "birth", "region1", "lastVisit"]).default("name"),
   dir: z.enum(["asc", "desc"]).default("asc"),
@@ -127,7 +127,7 @@ export function customersRouter(pool: Pool, deps: AccessDeps, now: () => Date): 
       [id],
     );
     const c = rows[0];
-    // 사무직은 지원 중인 고객만 본다(설계 3장).
+    // 담당자는 지원 중인 고객만 본다(설계 3장).
     if (!c || (c.status !== "지원" && req.access!.user.role !== "manager")) {
       throw new HttpError(404, "CUSTOMER_NOT_FOUND", "고객을 찾지 못했어요.");
     }
@@ -143,7 +143,7 @@ export function customersRouter(pool: Pool, deps: AccessDeps, now: () => Date): 
     ]);
     const lastRow = last.rows[0];
     res.json({
-      // 이용자구분·분류는 사무직에게 숨기는 열이라 여기서는 내보내지 않는다.
+      // 이용자구분·분류는 담당자에게 숨기는 열이라 여기서는 내보내지 않는다.
       customer: { ...searchView(c), status: c.status, note: c.note },
       visitedThisMonth: visitedOn,
       lifeloveThisQuarter: lifelove,
@@ -170,7 +170,7 @@ export function customersRouter(pool: Pool, deps: AccessDeps, now: () => Date): 
     res.json({ customers: rows.map((c) => listView(c, manager(req))), total, page: qy.page, pageSize: LIST_PAGE_SIZE });
   });
 
-  // 엑셀 내보내기용 전체 목록(화면이 파일을 만든다). 사무직은 숨기는 칸 없이. 감사 기록에는 건수만.
+  // 엑셀 내보내기용 전체 목록(화면이 파일을 만든다). 담당자는 숨기는 칸 없이. 감사 기록에는 건수만.
   r.get("/export", async (req, res) => {
     const qy = listQuery.parse(req.query);
     const { where, params } = listFilter(qy.q, manager(req) ? qy.status : "지원", manager(req));
@@ -190,7 +190,7 @@ export function customersRouter(pool: Pool, deps: AccessDeps, now: () => Date): 
     res.json(planView(plan, manager(req)));
   });
 
-  // 엑셀 올리기 반영. 미리 본 결과(expected)와 지금 결과가 다르면 다시 보게 한다. 사무직은 승인 요청으로.
+  // 엑셀 올리기 반영. 미리 본 결과(expected)와 지금 결과가 다르면 다시 보게 한다. 담당자는 승인 요청으로.
   r.post("/import", importJson, async (req, res) => {
     const body = commitBody.parse(req.body);
     const out = await withTx(pool, async (c) => {
@@ -222,7 +222,7 @@ export function customersRouter(pool: Pool, deps: AccessDeps, now: () => Date): 
     res.json({ customer: detailView(c, manager(req)) });
   });
 
-  // 한 명 추가. 이름·생년월일이 같은 고객이 있으면 확인을 받는다. 사무직은 승인 요청으로.
+  // 한 명 추가. 이름·생년월일이 같은 고객이 있으면 확인을 받는다. 담당자는 승인 요청으로.
   r.post("/", async (req, res) => {
     const body = createBody(today).parse(req.body);
     const v: CustomerFields = manager(req) ? body.customer : { ...body.customer, status: "지원", userType: "", category: "" };
@@ -242,7 +242,7 @@ export function customersRouter(pool: Pool, deps: AccessDeps, now: () => Date): 
     res.status(out.status).json(out.body);
   });
 
-  // 고치기. 불러온 뒤 다른 자리에서 고쳤으면(version) 막는다. 사무직은 숨긴 칸을 바꿀 수 없고, 승인 요청으로.
+  // 고치기. 불러온 뒤 다른 자리에서 고쳤으면(version) 막는다. 담당자는 숨긴 칸을 바꿀 수 없고, 승인 요청으로.
   r.patch("/:id", async (req, res) => {
     const { id } = idParam.parse(req.params);
     const body = updateBody(today).parse(req.body);
@@ -251,7 +251,7 @@ export function customersRouter(pool: Pool, deps: AccessDeps, now: () => Date): 
       if (!cur || (!manager(req) && cur.status !== "지원")) throw notFound();
       if (cur.version !== body.version) throw stale();
       const before = fieldsOf(cur);
-      // 사무직이 보낸 숨긴 칸 값은 쓰지 않는다.
+      // 담당자가 보낸 숨긴 칸 값은 쓰지 않는다.
       const after: CustomerFields = manager(req)
         ? body.customer
         : { ...body.customer, status: before.status, userType: before.userType, category: before.category };
@@ -276,7 +276,7 @@ export function customersRouter(pool: Pool, deps: AccessDeps, now: () => Date): 
     res.status(out.status).json(out.body);
   });
 
-  // 지우기. 관리직은 바로, 사무직은 승인 요청. 제공·방문 기록은 남는다.
+  // 지우기. 책임자는 바로, 담당자는 승인 요청. 제공·방문 기록은 남는다.
   r.post("/:id/delete", async (req, res) => {
     const { id } = idParam.parse(req.params);
     const body = deleteBody.parse(req.body);
@@ -328,7 +328,7 @@ async function countList(db: Queryable, where: string, params: unknown[]): Promi
   return rows[0]?.n ?? 0;
 }
 
-/** 검색 조건. 낱말마다 이름·행정구역·주소·비고(관리직은 구분·분류도)에 들어 있거나, 숫자면 전화·생년월일에 들어 있어야 한다. */
+/** 검색 조건. 낱말마다 이름·행정구역·주소·비고(책임자는 구분·분류도)에 들어 있거나, 숫자면 전화·생년월일에 들어 있어야 한다. */
 function listFilter(q: string, status: string, isManager: boolean): { where: string; params: unknown[] } {
   const params: unknown[] = [];
   const conds: string[] = [];

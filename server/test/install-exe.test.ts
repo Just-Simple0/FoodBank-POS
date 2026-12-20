@@ -332,7 +332,7 @@ describe(".exe 설치에서 pos update", () => {
     assert.deepEqual(t.fetched, []);
     assert.deepEqual(t.calls, []);
     assert.deepEqual(t.statuses, []);
-    assert.match(t.errs.join("\n"), /관리직 화면에서 띄운 업데이트가 이미 진행 중/);
+    assert.match(t.errs.join("\n"), /책임자 화면에서 띄운 업데이트가 이미 진행 중/);
     // 남의 잠금은 그대로.
     assert.ok(updateLocked(dir));
   });

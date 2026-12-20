@@ -1,6 +1,6 @@
 ﻿; FoodBank POS .exe 설치 파일(설계 6장). tools/release/installer.mjs가 /DAppVersion, /DStageDir을 넘겨 만든다.
 ;
-; 처음 설치: 파일을 깔고, 마법사에서 받은 첫 관리직·백업 폴더로 pos setup --service를 보이는 창에서 돌린다
+; 처음 설치: 파일을 깔고, 마법사에서 받은 첫 책임자·백업 폴더로 pos setup --service를 보이는 창에서 돌린다
 ;            (백업 암호는 그 창에만 보이고 어디에도 저장하지 않는다).
 ; 업데이트:  pos update가 /VERYSILENT /SUPPRESSMSGBOXES /NORESTART /UPDATER=1로 조용히 실행한다. 파일만 바꾼다.
 ; 다시 설치: 지운 뒤(데이터는 남음) 다시 깔면 파일을 깔고 서비스만 다시 등록한다.
@@ -121,7 +121,7 @@ begin
   else if FileExists(ExpandConstant('{autopf}\FoodBankPOS\install-layout.json')) then
   begin
     SuppressibleMsgBox('FoodBank POS가 이미 설치돼 있어요.' + #13#10#13#10 +
-      '업데이트는 관리직 화면(관리 → 알림)의 프로그램 버전에서 하거나, 관리자 권한 PowerShell에서 pos update로 하세요.',
+      '업데이트는 책임자 화면(관리 → 알림)의 프로그램 버전에서 하거나, 관리자 권한 PowerShell에서 pos update로 하세요.',
       mbInformation, MB_OK, IDOK);
     Result := False;
   end
@@ -141,7 +141,7 @@ begin
     exit;
   if IsTestInstall then
     WizardForm.Caption := WizardForm.Caption + ' (시험 설치)';
-  ManagerPage := CreateInputQueryPage(wpSelectTasks, '첫 관리직', '이 앱을 처음 관리할 사람',
+  ManagerPage := CreateInputQueryPage(wpSelectTasks, '첫 책임자', '이 앱을 처음 관리할 사람',
     '그 사람이 Tailscale에 로그인하는 계정을 적으세요. 이 계정으로 접속하면 관리 화면을 쓸 수 있어요. 다른 직원은 나중에 관리 화면에서 승인해요.');
   ManagerPage.Add('Tailscale 로그인 계정(예: manager@example.com):', False);
   ManagerPage.Add('이름(비워도 돼요):', False);

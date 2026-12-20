@@ -241,7 +241,7 @@ async function insertItems(c: Client, provisionId: number, lines: readonly Line[
 
 type Access = { user: UserRow };
 const isManager = (a: Access) => a.user.role === "manager";
-/** 사무직은 지원 중인 고객만 본다(설계 3장). 고객이 지워졌으면(없음) 관리직만. */
+/** 담당자는 지원 중인 고객만 본다(설계 3장). 고객이 지워졌으면(없음) 책임자만. */
 const visibleTo = (a: Access, status: string | undefined) => isManager(a) || status === "지원";
 const notFound = () => new HttpError(404, "CUSTOMER_NOT_FOUND", "고객을 찾지 못했어요.");
 
@@ -270,7 +270,7 @@ export function provisionsRouter(pool: Pool, deps: AccessDeps, now: () => Date):
       );
       const customer = cust.rows[0];
       if (!customer) throw notFound();
-      // 사무직에게는 지원 중이 아닌 고객이 있는지도 모르게 한다(설계 3장). 다시 보낸 요청이어도 먼저 본다.
+      // 담당자에게는 지원 중이 아닌 고객이 있는지도 모르게 한다(설계 3장). 다시 보낸 요청이어도 먼저 본다.
       if (customer.status !== "지원" && !isManager(me)) throw notFound();
 
       // 같은 요청이 다시 온 것(두 번 누름, 응답을 못 받아 다시 보냄)이면 처음 기록을 돌려준다.
@@ -285,7 +285,7 @@ export function provisionsRouter(pool: Pool, deps: AccessDeps, now: () => Date):
       if (gone.rowCount) throw new HttpError(409, "REQUEST_DELETED", "이 제공은 기록된 뒤 다른 자리에서 지워졌어요. 통계에서 제공 내역을 확인해 주세요.");
 
       if (customer.status !== "지원") {
-        // 여기까지 오면 관리직이다. 관리직에게만 상태를 알린다.
+        // 여기까지 오면 책임자다. 책임자에게만 상태를 알린다.
         throw new HttpError(409, "CUSTOMER_NOT_SUPPORTED", `지원 중인 고객이 아니에요(${customer.status}).`);
       }
 
@@ -461,7 +461,7 @@ export function provisionsRouter(pool: Pool, deps: AccessDeps, now: () => Date):
     res.json({ provision: out });
   });
 
-  // ── 통계 화면의 고치기·지우기(6단계). 관리직은 바로, 사무직은 승인 요청(예전 앱과 같음). ──
+  // ── 통계 화면의 고치기·지우기(6단계). 책임자는 바로, 담당자는 승인 요청(예전 앱과 같음). ──
 
   /** 승인 화면에 보일 요약(이름·제공일시). 감사 기록에는 남기지 않는다. */
   const summaryOf = (t: ProvisionTarget, newName?: string): ProvisionSummary => ({
@@ -477,7 +477,7 @@ export function provisionsRouter(pool: Pool, deps: AccessDeps, now: () => Date):
     const me = req.access!;
     const manager = isManager(me);
     const out = await withTx(pool, async (c) => {
-      // 사무직은 요청만 남기므로 잠그지 않는다(실제 반영은 승인할 때 다시 확인).
+      // 담당자는 요청만 남기므로 잠그지 않는다(실제 반영은 승인할 때 다시 확인).
       const { target, customers } = await loadTarget(c, id, { newCustomerId: body.customerId, lock: manager });
       checkVisible(manager, target, customers);
       if (target.version !== body.version) throw provisionStale();
@@ -494,7 +494,7 @@ export function provisionsRouter(pool: Pool, deps: AccessDeps, now: () => Date):
             payload: {
               version: target.version,
               summary: summaryOf(target, next?.name),
-              // 확인받은 경고만 남긴다. 승인하는 관리직 화면에도 보인다.
+              // 확인받은 경고만 남긴다. 승인하는 책임자 화면에도 보인다.
               ...(limits.lifeloveRepeat !== null ? { confirm: { lifeloveRepeat: true } } : {}),
             },
             changes,

@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { text } from "./text.js";
 
-/** 고객 상태. 사무직은 '지원'만 본다(설계 3장). */
+/** 고객 상태. 담당자는 '지원'만 본다(설계 3장). */
 export const STATUSES = ["지원", "중단", "제외", "사망"] as const;
 export type CustomerStatus = (typeof STATUSES)[number];
 const GENDERS = ["남", "여"] as const;
@@ -46,7 +46,7 @@ export function stripRrn(s: string): string {
   return s.replace(new RegExp(RRN_SOURCE, "g"), "").trim();
 }
 
-/** 사무직에게 숨기는 칸(상태·이용자구분·이용자분류). */
+/** 담당자에게 숨기는 칸(상태·이용자구분·이용자분류). */
 export const MANAGER_ONLY_FIELDS = ["status", "userType", "category"] as const;
 
 /** 고객 한 명의 값(화면·API에서 쓰는 이름). */
@@ -251,7 +251,7 @@ export function diffFields(before: CustomerFields, after: Partial<CustomerFields
   return out;
 }
 
-/** 사무직에게 보일 값. 숨기는 칸을 뺀다. */
+/** 담당자에게 보일 값. 숨기는 칸을 뺀다. */
 export function visibleFields<T extends Partial<Record<FieldName, unknown>>>(v: T, manager: boolean): T {
   if (manager) return v;
   const copy = { ...v };

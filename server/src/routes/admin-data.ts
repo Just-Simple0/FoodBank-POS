@@ -79,7 +79,7 @@ export interface AdminDataOptions {
 
 /**
  * 관리 화면(7단계): 탭 배지, 감사 로그, 방문 기록 백업, 오래된 기록·고객 정리, 백업 내보내기.
- * 관리직만.
+ * 책임자만.
  */
 export function adminDataRouter(pool: Pool, deps: AccessDeps, now: () => Date, opts: AdminDataOptions = {}): Router {
   const r = Router();

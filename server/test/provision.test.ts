@@ -166,7 +166,7 @@ describe("고객 찾기", () => {
     assert.equal(s.body.lastProvision.total, 5);
     assert.equal((await api().get("/api/customers/9999/provision-status")).status, 404);
     assert.equal("category" in s.body.customer, false);
-    // 사무직에게 지원 중이 아닌 고객은 없는 것과 같다. 관리직은 본다.
+    // 담당자에게 지원 중이 아닌 고객은 없는 것과 같다. 책임자는 본다.
     const stopped = await customer("박중단", "중단");
     assert.equal((await api().get(`/api/customers/${stopped}/provision-status`)).status, 404);
     const mgr = await makeUser("mgr@example.com", "manager");
@@ -193,7 +193,7 @@ describe("상품", () => {
     assert.deepEqual(cats.body.categories, ["라면", "음료"]);
   });
 
-  it("사무직도 상품을 바로 등록한다. 단가는 0.5점 단위, 바코드는 EAN-13, 중복 바코드는 409", async () => {
+  it("담당자도 상품을 바로 등록한다. 단가는 0.5점 단위, 바코드는 EAN-13, 중복 바코드는 409", async () => {
     const ok = await api().post("/api/products", { name: "참치캔", category: "통조림", price: 2.5, barcode: "2000000099026" });
     assert.equal(ok.status, 201);
     assert.equal(ok.body.product.price, 2.5);
@@ -275,7 +275,7 @@ describe("물품 제공", () => {
   it("지원 중이 아닌 고객, 없는 상품은 막는다", async () => {
     const stopped = await customer("마", "중단");
     const p = await product("쌀", 5);
-    // 사무직에게는 지원 중이 아닌 고객이 있는지도, 상태도 알리지 않는다.
+    // 담당자에게는 지원 중이 아닌 고객이 있는지도, 상태도 알리지 않는다.
     const r = await provide(stopped, [{ productId: 9999, quantity: 1 }]);
     assert.equal(r.status, 404);
     assert.equal(r.body.error, "CUSTOMER_NOT_FOUND");
@@ -346,7 +346,7 @@ describe("물품 제공", () => {
     assert.equal(reused.body.error, "REQUEST_REUSED");
   });
 
-  it("다시 보낸 요청이어도 지원 중이 아닌 고객의 기록은 사무직에게 돌려주지 않는다", async () => {
+  it("다시 보낸 요청이어도 지원 중이 아닌 고객의 기록은 담당자에게 돌려주지 않는다", async () => {
     const c = await customer("타");
     const p = await product("쌀", 5);
     const body = { requestId: randomUUID(), customerId: c, items: [{ productId: p, quantity: 1 }] };
@@ -357,7 +357,7 @@ describe("물품 제공", () => {
     assert.equal(again.status, 404);
     assert.equal(again.body.error, "CUSTOMER_NOT_FOUND");
     assert.equal(again.body.provision, undefined);
-    // 관리직은 처음 기록을 그대로 받는다.
+    // 책임자는 처음 기록을 그대로 받는다.
     const mgr = await makeUser("boss@example.com", "manager");
     const m = await as(mgr.ip).post("/api/provisions", body);
     assert.equal(m.status, 200);
@@ -631,14 +631,14 @@ describe("교환", () => {
     assert.equal(await count("SELECT count(*) AS n FROM provision_items WHERE provision_id = $1", [prov.id]), 2);
   });
 
-  it("사무직은 지원 중이 아닌 고객의 제공을 보거나 교환할 수 없다(관리직은 된다)", async () => {
+  it("담당자는 지원 중이 아닌 고객의 제공을 보거나 교환할 수 없다(책임자는 된다)", async () => {
     const { c, rice, prov } = await setup();
     await pool.query("UPDATE customers SET status = '중단' WHERE id = $1", [c]);
     const list = await api().get("/api/provisions/exchangeable").query({ customerId: c });
     assert.equal(list.status, 404);
     const ex = await api().post(`/api/provisions/${prov.id}/exchange`, { version: prov.version, items: [{ productId: rice, quantity: 3 }] });
     assert.equal(ex.status, 404);
-    // 고객 기록이 지워진 제공도 사무직은 못 건드린다.
+    // 고객 기록이 지워진 제공도 담당자는 못 건드린다.
     await pool.query("UPDATE provisions SET customer_id = NULL WHERE id = $1", [prov.id]);
     const orphan = await api().post(`/api/provisions/${prov.id}/exchange`, { version: prov.version, items: [{ productId: rice, quantity: 3 }] });
     assert.equal(orphan.status, 404);

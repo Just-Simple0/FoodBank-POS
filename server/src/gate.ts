@@ -17,11 +17,11 @@ declare module "express-serve-static-core" {
 }
 
 const BLOCKED: Record<Exclude<AccessState["state"], "ok">, [number, string]> = {
-  pending_user: [403, "관리직 승인을 기다리고 있어요."],
-  disabled: [403, "사용이 중지된 계정이에요. 관리직에게 문의하세요."],
-  device_limit: [403, "등록할 수 있는 기기 수를 넘었어요. 쓰지 않는 기기를 해제하거나 관리직에게 요청하세요."],
-  device_conflict: [403, "이 기기는 다른 계정에 등록돼 있어요. 관리직에게 해제를 요청하세요."],
-  device_blocked: [403, "관리직이 해제한 기기예요. 다시 쓰려면 관리직에게 허용을 요청하세요."],
+  pending_user: [403, "책임자 승인을 기다리고 있어요."],
+  disabled: [403, "사용이 중지된 계정이에요. 책임자에게 문의하세요."],
+  device_limit: [403, "등록할 수 있는 기기 수를 넘었어요. 쓰지 않는 기기를 해제하거나 책임자에게 요청하세요."],
+  device_conflict: [403, "이 기기는 다른 계정에 등록돼 있어요. 책임자에게 해제를 요청하세요."],
+  device_blocked: [403, "책임자가 해제한 기기예요. 다시 쓰려면 책임자에게 허용을 요청하세요."],
   pin_required: [403, "공용 기기예요. 직원을 고르고 PIN을 넣으세요."],
 };
 
@@ -39,7 +39,7 @@ export function requireAccess(deps: AccessDeps, opts: { allowPinChange?: boolean
         throw new HttpError(status, a.state.toUpperCase(), msg);
       }
       if (a.pin?.mustChange && !opts.allowPinChange) {
-        throw new HttpError(403, "PIN_CHANGE_REQUIRED", "관리직이 준 임시 PIN이에요. 먼저 내 PIN으로 바꾸세요.");
+        throw new HttpError(403, "PIN_CHANGE_REQUIRED", "책임자가 준 임시 PIN이에요. 먼저 내 PIN으로 바꾸세요.");
       }
     } catch (err) {
       next(err);
@@ -55,7 +55,7 @@ export function requireAccess(deps: AccessDeps, opts: { allowPinChange?: boolean
 export function requireManager(): RequestHandler {
   return (req, _res, next) => {
     if (req.access?.user.role !== "manager") {
-      next(new HttpError(403, "MANAGER_ONLY", "관리직만 할 수 있어요."));
+      next(new HttpError(403, "MANAGER_ONLY", "책임자만 할 수 있어요."));
       return;
     }
     next();

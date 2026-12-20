@@ -20,8 +20,8 @@ const COLS = "id, type, target_id, payload, changes, status, requested_by, reque
 
 /**
  * 목록 화면용: 요청자·처리자 이름과, 고객 고치기·지우기 요청이면 대상 고객의 지금 이름도 함께 읽는다.
- * allSupport가 false면(사무직의 '내가 보낸 승인 요청') 지금 지원 중인 고객의 이름·생년월일만 싣는다.
- * 사무직은 비지원 고객을 볼 수 없으므로(설계 3장), 요청한 뒤 비지원으로 바뀐 고객은 target_hidden으로만 알린다.
+ * allSupport가 false면(담당자의 '내가 보낸 승인 요청') 지금 지원 중인 고객의 이름·생년월일만 싣는다.
+ * 담당자는 비지원 고객을 볼 수 없으므로(설계 3장), 요청한 뒤 비지원으로 바뀐 고객은 target_hidden으로만 알린다.
  */
 function listSelect(allStatuses: boolean): string {
   const visible = allStatuses ? "true" : "tc.status = '지원'";
@@ -59,7 +59,7 @@ function view(a: ListRow) {
     requestedBy: a.requested_by,
     ...(a.requested_by_name !== undefined ? { requestedByName: a.requested_by_name || null, decidedByName: a.decided_by_name || null } : {}),
     // 고객 고치기·지우기 요청의 지금 고객(관리 화면의 '대상'). 이미 지워졌으면 null.
-    // 사무직이 지금 볼 수 없는 고객(비지원)이면 이름 없이 targetHidden만.
+    // 담당자가 지금 볼 수 없는 고객(비지원)이면 이름 없이 targetHidden만.
     ...(a.target_name !== undefined ? { target: a.target_name === null ? null : { name: a.target_name, birth: a.target_birth ?? null } } : {}),
     ...(a.target_hidden ? { targetHidden: true } : {}),
     requestedAt: a.requested_at,
@@ -87,7 +87,7 @@ async function closeNotice(c: Client, id: number, userId: number) {
 }
 
 /**
- * 관리직의 승인 처리(고객 요청과 6단계의 제공 기록 요청). 승인하면 요청 상태·실제 반영·감사 기록을 한 트랜잭션으로.
+ * 책임자의 승인 처리(고객 요청과 6단계의 제공 기록 요청). 승인하면 요청 상태·실제 반영·감사 기록을 한 트랜잭션으로.
  * 승인 큐 화면은 7단계(관리 → 승인 요청).
  */
 export function adminApprovalsRouter(pool: Pool, deps: AccessDeps, now: () => Date): Router {
@@ -106,7 +106,7 @@ export function adminApprovalsRouter(pool: Pool, deps: AccessDeps, now: () => Da
     const { allowDuplicate } = approveBody.parse(req.body);
     const me = req.access!.user;
     const out = await withTx(pool, async (c) => {
-      // 상품 지우기 요청은 승인 요청 줄보다 상품 지우기 잠금을 먼저 잡는다(관리직의 직접 지우기와 같은 순서).
+      // 상품 지우기 요청은 승인 요청 줄보다 상품 지우기 잠금을 먼저 잡는다(책임자의 직접 지우기와 같은 순서).
       const peek = await c.query<{ type: string; target_id: string | null }>("SELECT type, target_id FROM approvals WHERE id = $1", [id]);
       const p0 = peek.rows[0];
       if (p0 && (PRODUCT_APPROVAL_TYPES as readonly string[]).includes(p0.type) && p0.target_id !== null) await lockProductDelete(c, Number(p0.target_id));
@@ -159,7 +159,7 @@ export function myApprovalsRouter(pool: Pool, deps: AccessDeps): Router {
 
   r.get("/", async (req, res) => {
     // 내 정보 화면의 '내가 보낸 승인 요청': 관리 화면과 같은 모양(처리자 이름·대상 고객·거부 사유)으로.
-    // 요청 이력·처리 결과는 늘 남기되, 대상 고객의 지금 이름은 지금 볼 수 있는 고객만(사무직은 지원 중인 고객).
+    // 요청 이력·처리 결과는 늘 남기되, 대상 고객의 지금 이름은 지금 볼 수 있는 고객만(담당자는 지원 중인 고객).
     const me = req.access!.user;
     const { rows } = await pool.query<ListRow>(
       `${listSelect(me.role === "manager")} WHERE a.requested_by = $1 ORDER BY a.requested_at DESC, a.id DESC LIMIT 100`,

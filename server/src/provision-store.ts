@@ -5,7 +5,7 @@ import { dayKey, kstDate, kstStartSql, periodKey } from "./kst.js";
 import { lifeloveInQuarter, monthVisit } from "./routes/customers.js";
 
 /**
- * 제공 기록 고치기·지우기·생명사랑 취소(6단계, 통계 화면). 관리직이 바로 할 때와 사무직 요청을 승인할 때가 같은 함수를 쓴다.
+ * 제공 기록 고치기·지우기·생명사랑 취소(6단계, 통계 화면). 책임자가 바로 할 때와 담당자 요청을 승인할 때가 같은 함수를 쓴다.
  * 예전 앱처럼 고칠 수 있는 것은 고객과 처리자뿐이다. 제공일시·품목은 고치지 않는다(품목은 지우고 다시 등록).
  *
  * 잠금 순서: 고객 표(ROW EXCLUSIVE) → 고객 줄(id 순) → 제공 줄. 제공 등록·고객 지우기와 같은 순서라 서로 기다리다 멈추지 않는다.
@@ -43,14 +43,14 @@ const provisionNotFound = () => new HttpError(404, "PROVISION_NOT_FOUND", "제�
 const customerNotFound = () => new HttpError(404, "CUSTOMER_NOT_FOUND", "고객을 찾지 못했어요.");
 export const provisionStale = () => new HttpError(409, "STALE", "그사이 다른 자리에서 이 제공을 바꿨어요. 목록을 새로 불러와 주세요.");
 
-/** 사무직은 지원 중인 고객의 기록만 다룬다(설계 3장). 고객이 지워진 기록은 관리직만. */
+/** 담당자는 지원 중인 고객의 기록만 다룬다(설계 3장). 고객이 지워진 기록은 책임자만. */
 export function checkVisible(manager: boolean, target: ProvisionTarget, customers: Map<number, CustomerRef>) {
   if (manager) return;
   const cust = target.customer_id === null ? undefined : customers.get(target.customer_id);
   if (cust?.status !== "지원") throw provisionNotFound();
 }
 
-/** 옮겨 갈 고객: 있어야 하고 지원 중이어야 한다. 사무직에게는 지원 중이 아닌 고객이 있는지도 알리지 않는다. */
+/** 옮겨 갈 고객: 있어야 하고 지원 중이어야 한다. 담당자에게는 지원 중이 아닌 고객이 있는지도 알리지 않는다. */
 export function checkNewCustomer(manager: boolean, id: number, customers: Map<number, CustomerRef>): CustomerRef {
   const c = customers.get(id);
   if (!c || (!manager && c.status !== "지원")) throw customerNotFound();
@@ -59,9 +59,9 @@ export function checkNewCustomer(manager: boolean, id: number, customers: Map<nu
 }
 
 /**
- * 제공 줄과 관련 고객 줄을 잠근다. lock이 false면 잠그지 않고 읽기만 한다(사무직의 요청 만들기).
+ * 제공 줄과 관련 고객 줄을 잠근다. lock이 false면 잠그지 않고 읽기만 한다(담당자의 요청 만들기).
  * 고객 줄을 먼저 잡아야 해서 제공의 고객 번호를 먼저 읽고, 잠근 뒤에 바뀌었으면 STALE로 알린다.
- * 잠그지 않을 때는 그사이 바뀌었으면 다시 읽는다(사무직에게 볼 수 없는 기록의 STALE이 나가지 않게).
+ * 잠그지 않을 때는 그사이 바뀌었으면 다시 읽는다(담당자에게 볼 수 없는 기록의 STALE이 나가지 않게).
  */
 export async function loadTarget(
   c: Client,

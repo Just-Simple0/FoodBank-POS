@@ -4,7 +4,7 @@ import { parseVersion, type UpdateStatus } from "./ops/update.js";
 
 /**
  * 업데이트 진행 상황 파일(%ProgramData%\FoodBankPOS\updates\status.json).
- * pos update(관리직 화면에서 띄운 것 포함)가 쓰고, 다시 켜진 앱이 읽어 관리직 화면에 결과를 보여 준다.
+ * pos update(책임자 화면에서 띄운 것 포함)가 쓰고, 다시 켜진 앱이 읽어 책임자 화면에 결과를 보여 준다.
  * 버전·시각·결과·마지막 오류 한 줄만 담는다(경로·비밀값 없음).
  */
 

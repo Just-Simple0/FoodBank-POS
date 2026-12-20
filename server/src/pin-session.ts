@@ -6,7 +6,7 @@ import { tokenHash } from "./pin.js";
 /** 공용 기기 세션 쿠키. __Host-: HTTPS·이 주소에서만, 다른 하위 주소가 덮어쓸 수 없음. */
 const PIN_COOKIE = "__Host-pos_pin";
 
-/** 손대지 않으면 잠기는 시간. 관리직은 관리 기능이 열리므로 더 짧게. */
+/** 손대지 않으면 잠기는 시간. 책임자는 관리 기능이 열리므로 더 짧게. */
 const IDLE_MS = { staff: 10 * 60_000, manager: 5 * 60_000 } as const;
 
 /**

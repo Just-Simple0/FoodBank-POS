@@ -56,7 +56,7 @@ const HELP = `pos <명령>
 
 메인 PC 설치·운영(관리자 권한 PowerShell, 자세한 순서는 docs/install.md)
   setup [--manager <계정>] [--name <이름>] [--backup-dir <폴더>] [--pg-port <번호>] [--port <번호>] [--service] [--test-install]
-                                처음 한 번: 데이터 폴더·DB·설정 파일(pos.env)·첫 관리직 계정
+                                처음 한 번: 데이터 폴더·DB·설정 파일(pos.env)·첫 책임자 계정
                                 (--service: 끝나면 이어서 서비스 등록, --test-install: 개발자 확인용 시험 설치로 표시)
   service install|status|uninstall
                                 PostgreSQL과 앱을 Windows 서비스로 등록·상태 보기·등록 지우기
@@ -67,7 +67,7 @@ const HELP = `pos <명령>
   start                         API 서버 시작(마이그레이션이 남아 있으면 시작하지 않음)
   migrate                       DB 구조 변경 적용
   create-manager --login <계정> [--name <이름>]
-                                관리직 계정 만들기(메인 PC에서). 이미 있으면 관리직·사용으로 바꿈
+                                책임자 계정 만들기(메인 PC에서). 이미 있으면 책임자·사용으로 바꿈
   whois <tailnet IP>            tailscale whois 결과에서 앱이 쓰는 값 보기
   decrypt-backup <백업 파일> [<풀어 낼 파일>]
                                 백업(.posbak)을 암호로 풀어 pg_restore용 파일로 만들기
@@ -447,7 +447,7 @@ async function legacyCommand(
 }
 
 /**
- * pos start가 관리직 화면에 넘기는 업데이트 도구.
+ * pos start가 책임자 화면에 넘기는 업데이트 도구.
  * .exe로 설치한 메인 PC(Windows)에서만 화면에서 업데이트를 띄울 수 있다. 그 밖(개발 PC 등)은 버튼 대신 안내만 보인다.
  */
 function updateControl(): UpdateControl {
@@ -667,7 +667,7 @@ async function main(argv: string[]): Promise<number> {
       const g = install();
       const L = dataLayout();
       if (g) pruneRunnerDirs(g.updates, path.dirname(process.execPath));
-      // 관리직 화면에서 띄운 업데이트(창이 없는 SYSTEM 작업): 출력은 logs\update-<시각>.log에.
+      // 책임자 화면에서 띄운 업데이트(창이 없는 SYSTEM 작업): 출력은 logs\update-<시각>.log에.
       let out = log;
       let outErr = errLog;
       let logFd: number | null = null;
@@ -728,7 +728,7 @@ async function main(argv: string[]): Promise<number> {
         );
         const done = last as UpdateStatus | null;
         if (done?.state === "done" && done.ok && g) pruneInstallers(g.updates, [done.from, done.to]);
-        // 실패는 관리직 알림으로도 남긴다(화면에서 띄운 업데이트는 창이 없어서).
+        // 실패는 책임자 알림으로도 남긴다(화면에서 띄운 업데이트는 창이 없어서).
         if (done?.state === "done" && done.ok === false) {
           await notify(pool, "update_failed", { from: done.from, to: done.to, at: done.finishedAt ?? new Date().toISOString() }).catch((e: Error) =>
             outErr(`업데이트 실패 알림을 남기지 못했어요: ${e.message}`),
@@ -759,7 +759,7 @@ async function main(argv: string[]): Promise<number> {
         return 1;
       }
       const id = await createManager(pool, login, values.name ?? "");
-      console.log(`관리직 계정 준비됨(id ${id}). 이 계정으로 접속하면 기기가 자동 등록돼요.`);
+      console.log(`책임자 계정 준비됨(id ${id}). 이 계정으로 접속하면 기기가 자동 등록돼요.`);
       return 0;
     }
 
@@ -807,15 +807,15 @@ async function main(argv: string[]): Promise<number> {
       const check = () => runRetentionChecks(pool, new Date()).catch((e: Error) => console.error("정리 알림 확인 실패:", e.message));
       const first = setTimeout(check, RETENTION_FIRST_MS);
       const every = setInterval(check, RETENTION_EVERY_MS);
-      // 매일 밤 자동 백업(설계 5장). 실패하면 관리직 알림.
+      // 매일 밤 자동 백업(설계 5장). 실패하면 책임자 알림.
       const target = backupTarget(config);
       const schedule = target
         ? startBackupSchedule({ pool, dump: pgDumpSource(config.databaseUrl, config.pgDumpBin), target, at: config.backup!.at })
         : null;
       if (!schedule) console.log("매일 밤 자동 백업이 꺼져 있어요(BACKUP_DIR이 없음).");
-      // 하루 한 번 새 버전 확인(설계 6장). 자동으로 업데이트하지 않고 관리직 알림만 남긴다.
+      // 하루 한 번 새 버전 확인(설계 6장). 자동으로 업데이트하지 않고 책임자 알림만 남긴다.
       const stopUpdateCheck = config.updateCheck ? updates.schedule() : null;
-      if (!stopUpdateCheck) console.log("새 버전 확인이 꺼져 있어요(UPDATE_CHECK=off). 관리직 화면의 '지금 확인'은 그대로 돼요.");
+      if (!stopUpdateCheck) console.log("새 버전 확인이 꺼져 있어요(UPDATE_CHECK=off). 책임자 화면의 '지금 확인'은 그대로 돼요.");
       await new Promise<void>((resolve) => {
         const stop = () => {
           clearTimeout(first);

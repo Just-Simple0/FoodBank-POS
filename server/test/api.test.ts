@@ -110,7 +110,7 @@ describe("신원 확인", () => {
 });
 
 describe("첫 접속과 승인", () => {
-  it("처음 보는 계정은 승인 대기, 관리직 알림이 생긴다", async () => {
+  it("처음 보는 계정은 승인 대기, 책임자 알림이 생긴다", async () => {
     const ip = net.addDevice("new@example.com");
     const me = await as(ip).get("/api/me");
     assert.equal(me.status, 200);
@@ -138,7 +138,7 @@ describe("첫 접속과 승인", () => {
     assert.equal(await count("SELECT count(*) AS n FROM notifications"), 1);
   });
 
-  it("관리직이 승인하면 역할이 정해지고 대기 기기가 등록된다", async () => {
+  it("책임자가 승인하면 역할이 정해지고 대기 기기가 등록된다", async () => {
     const mgr = await makeManager();
     const ip = net.addDevice("staff@example.com");
     const first = await as(ip).get("/api/me");
@@ -173,7 +173,7 @@ describe("첫 접속과 승인", () => {
     assert.equal(r.body.error, "BAD_REQUEST");
   });
 
-  it("사무직은 관리직 API를 못 쓴다", async () => {
+  it("담당자는 책임자 API를 못 쓴다", async () => {
     const mgr = await makeManager();
     const ip = net.addDevice("staff@example.com");
     const first = await as(ip).get("/api/me");
@@ -215,7 +215,7 @@ describe("기기 3대 제한", () => {
     assert.equal(await count("SELECT count(*) AS n FROM devices WHERE user_id = $1 AND status = 'active'", [s.id]), 3);
   });
 
-  it("본인 기기 해제: 관리직 알림이 가고 빈자리에 새 기기가 들어온다", async () => {
+  it("본인 기기 해제: 책임자 알림이 가고 빈자리에 새 기기가 들어온다", async () => {
     const s = await approvedStaff();
     const ip2 = net.addDevice(s.login);
     const ip3 = net.addDevice(s.login);
@@ -253,13 +253,13 @@ describe("기기 3대 제한", () => {
     assert.equal(other.body.error, "DEVICE_NOT_FOUND");
   });
 
-  it("관리직은 다른 사람 기기를 해제할 수 있다", async () => {
+  it("책임자는 다른 사람 기기를 해제할 수 있다", async () => {
     const s = await approvedStaff();
     const me = await as(s.ip).get("/api/me");
     const r = await as(s.mgr.ip).post(`/api/admin/devices/${me.body.device.id}/revoke`);
     assert.equal(r.status, 200);
     assert.equal(r.body.device.blocked, true);
-    // 관리직이 해제한 기기는 자리가 있어도 다시 등록되지 않는다(잃어버린 기기 막기)
+    // 책임자가 해제한 기기는 자리가 있어도 다시 등록되지 않는다(잃어버린 기기 막기)
     const blocked = await as(s.ip).get("/api/me");
     assert.equal(blocked.body.state, "device_blocked");
     const denied = await as(s.ip).get("/api/me/devices");
@@ -307,7 +307,7 @@ describe("계정 관리", () => {
     assert.equal((await as(ip).get("/api/me")).body.state, "ok");
   });
 
-  it("마지막 관리직은 내리거나 중지할 수 없다", async () => {
+  it("마지막 책임자는 내리거나 중지할 수 없다", async () => {
     const mgr = await makeManager();
     const demote = await as(mgr.ip).patch(`/api/admin/users/${mgr.id}`, { role: "staff" });
     assert.equal(demote.status, 409);
@@ -388,7 +388,7 @@ describe("요청 막기", () => {
     assert.equal(r.body.user.login, "mixed@example.com");
   });
 
-  it("두 관리직이 동시에 서로를 내려도 한 명은 남고 서버 오류가 없다", async () => {
+  it("두 책임자가 동시에 서로를 내려도 한 명은 남고 서버 오류가 없다", async () => {
     const a = await makeManager("m1@example.com");
     const b = await makeManager("m2@example.com");
     for (let i = 0; i < 5; i++) {

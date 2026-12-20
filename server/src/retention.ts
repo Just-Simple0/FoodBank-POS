@@ -7,7 +7,7 @@ import { kstDate, kstDayStart, pad2 } from "./kst.js";
 
 /**
  * 보관 기간과 정리(설계 4장). 앱은 스스로 지우지 않는다. 지울 때가 되면 알림만 남기고,
- * 관리직이 건수를 보고 확인 문구를 넣어야 한 트랜잭션으로 지운다.
+ * 책임자가 건수를 보고 확인 문구를 넣어야 한 트랜잭션으로 지운다.
  */
 
 /** 기록 보관 햇수. */
@@ -195,7 +195,7 @@ async function syncCountNotice(c: Client, kind: string, count: number, detail: R
   if (!rowCount) await notify(c, kind, full);
 }
 
-/** 3년 넘은 자동 백업 파일 알림을 지금 개수에 맞춘다(파일은 관리직이 직접 지운다). */
+/** 3년 넘은 자동 백업 파일 알림을 지금 개수에 맞춘다(파일은 책임자가 직접 지운다). */
 export async function syncOldBackupsNotice(pool: Pool, count: number, day: string): Promise<void> {
   await withTx(pool, async (c) => {
     await c.query(RETENTION_LOCK);
@@ -204,7 +204,7 @@ export async function syncOldBackupsNotice(pool: Pool, count: number, day: strin
 }
 
 /**
- * 하루 몇 번 도는 확인. 지울 때가 된 기록·고객, 오래 안 쓴 기기가 있으면 관리직 알림을 남긴다
+ * 하루 몇 번 도는 확인. 지울 때가 된 기록·고객, 오래 안 쓴 기기가 있으면 책임자 알림을 남긴다
  * (열린 알림이 있으면 새로 만들지 않고 건수만 맞춘다. 대상이 없어졌으면 닫는다).
  * 알림 내용에는 개인정보 없이 건수·기기 이름·id만. 무엇도 지우지 않는다.
  */
