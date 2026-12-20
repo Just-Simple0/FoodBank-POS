@@ -182,6 +182,9 @@ function Finder({ manager, onChoose }: { manager: boolean; onChoose: (item: Item
   // 지금 친 글자로 받은 답만 쓴다. 치는 중(디바운스)이거나 앞 글자의 답이면 고를 수 없게 비워 둔다(Enter로 앞 사람 창이 열리지 않게).
   const custData = asked && customers.isSuccess ? customers.data : undefined;
   const prodData = asked && products.isSuccess ? products.data : undefined;
+  // 지금 글자로 물은 요청이 끝내 실패했는지(다시 시도까지 끝난 뒤).
+  const custFailed = asked && customers.isError;
+  const prodFailed = asked && products.isError;
   const custList = custData?.customers ?? NONE_C;
   const custTotal = custData?.total ?? 0;
   const prodList = prodData?.products ?? NONE_P;
@@ -196,8 +199,8 @@ function Finder({ manager, onChoose }: { manager: boolean; onChoose: (item: Item
         count: custData ? custTotal : null,
         items: ci,
         empty: `‘${typed}’와 맞는 고객이 없어요`,
-        loading: !custData && !customers.isError,
-        failed: customers.isError,
+        loading: !custData && !custFailed,
+        failed: custFailed,
       });
       const pi: Item[] = prodList.slice(0, PER_GROUP).map((p) => ({ kind: "product", key: `p${p.id}`, product: p }));
       if (prodList.length > PER_GROUP) pi.push({ kind: "more", key: "more-p", what: "products", label: typed });
@@ -206,20 +209,24 @@ function Finder({ manager, onChoose }: { manager: boolean; onChoose: (item: Item
         count: prodData ? prodList.length : null,
         items: pi,
         empty: "맞는 상품이 없어요",
-        loading: !prodData && !products.isError,
-        failed: products.isError,
+        loading: !prodData && !prodFailed,
+        failed: prodFailed,
       });
     }
     out.push({ name: "화면", count: showData ? screens.length : null, items: screens.map((s) => ({ kind: "screen", key: `s${s.to}`, screen: s })) });
     // 결과가 있는 묶음을 먼저, 없는 묶음은 뒤로(순서는 고객 → 상품 → 화면).
     return showData ? [...out.filter((g) => g.items.length), ...out.filter((g) => !g.items.length && g.name !== "화면")] : out;
-  }, [showData, custData, custList, custTotal, prodData, prodList, screens, customers.isError, products.isError, typed]);
+  }, [showData, custData, custList, custTotal, prodData, prodList, screens, custFailed, prodFailed, typed]);
 
   const items = useMemo(() => groups.flatMap((g) => g.items), [groups]);
+  /** 두 검색이 모두 잘 끝났다. */
   const settled = custData !== undefined && prodData !== undefined;
+  /** 두 검색이 모두 끝났는데(성공이든 실패든) 하나라도 실패했다. */
+  const failed = showData && (custData !== undefined || custFailed) && (prodData !== undefined || prodFailed) && (custFailed || prodFailed);
   const nothing = showData && settled && items.length === 0;
 
-  const pending = showData && !settled && !customers.isError && !products.isError;
+  /** 아직 답을 기다리는 검색이 있다(한쪽이 먼저 실패해도 다른 쪽을 기다린다). */
+  const pending = showData && !settled && !failed;
   const [enterWaiting, setEnterWaiting] = useState(false);
   // 글자를 더 치면 기다리던 Enter는 버린다.
   useEffect(() => setEnterWaiting(false), [typed]);
@@ -257,6 +264,8 @@ function Finder({ manager, onChoose }: { manager: boolean; onChoose: (item: Item
   useEffect(() => {
     if (!enterWaiting || pending) return;
     setEnterWaiting(false);
+    // 한쪽이라도 실패했으면 무엇이 맨 위였을지 알 수 없으니 저절로 고르지 않는다. 보이는 목록에서 다시 고르면 된다.
+    if (failed) return;
     if (items[0]) onChoose(items[0]);
     else if (nothing) onChoose({ kind: "new-customer" });
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -288,7 +297,7 @@ function Finder({ manager, onChoose }: { manager: boolean; onChoose: (item: Item
           placeholder="고객 이름이나 전화 끝 4자리, 상품 이름·바코드, 화면 이름…"
           className="min-w-0 flex-1 bg-transparent text-[19px] text-ink outline-none placeholder:text-[16px] placeholder:text-ph"
         />
-        {showData && !settled && <Spinner className="text-mut" />}
+        {pending && <Spinner className="text-mut" />}
         <Kbd keys={["Esc"]} />
       </div>
       <div className="flex min-h-0 flex-1 gap-2 pt-1.5">

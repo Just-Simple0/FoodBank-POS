@@ -136,6 +136,32 @@ describe("전체 찾기(Ctrl+K)", () => {
     await waitFor(() => expect(within(dialog).getByLabelText(/이름/)).toHaveValue("김바다"));
   });
 
+  it("한쪽 검색이 실패하면 기다리던 Enter로 저절로 고르지 않고, 찾는 중 표시도 없앤다", async () => {
+    let release: () => void = () => {};
+    const slow = new Promise<void>((r) => (release = r));
+    mockFetch({
+      "GET /api/me": () => ({ body: me() }),
+      "GET /api/customers?q=%EC%95%8C%EB%A6%BC": async () => {
+        await slow;
+        return { body: page([cust({ id: 4, name: "알림이" })]) };
+      },
+      "GET /api/products/search?q=%EC%95%8C%EB%A6%BC": () => ({ status: 500, body: { error: "SERVER", message: "잠시 뒤 다시 시도하세요." } }),
+    });
+    const { router } = renderApp();
+    await screen.findByRole("navigation", { name: "메뉴" });
+    ctrlK();
+    await userEvent.type(await finder(), "알림");
+    await userEvent.keyboard("{Enter}");
+    // 상품 검색이 먼저 실패해도 고객 검색을 기다린다(먼저 보이는 화면으로 가지 않는다).
+    expect(await screen.findByText("찾지 못했어요. 연결을 확인해 주세요.")).toBeInTheDocument();
+    expect(router.state.location.pathname).toBe("/");
+    release();
+    await waitFor(() => expect(options()[0]).toContain("알림이"));
+    expect(router.state.location.pathname).toBe("/");
+    expect(screen.queryByRole("dialog", { name: "고객 정보" })).not.toBeInTheDocument();
+    expect(screen.getByRole("dialog", { name: "전체 찾기" }).querySelector(".animate-spin")).toBeNull();
+  });
+
   it("바코드로 상품을 찾아 Enter로 상품 정보 창을 연다", async () => {
     const product = { id: 5, name: "두유 190ml", category: "음료", price: 1.5, barcode: "8801234567890" };
     mockFetch({
