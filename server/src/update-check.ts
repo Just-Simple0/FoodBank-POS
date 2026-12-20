@@ -3,14 +3,14 @@ import { notify } from "./access.js";
 import { isNewer, type UpdateStatus } from "./ops/update.js";
 
 /**
- * 관리직 화면 업데이트 안내(설계 6장 2트랙).
+ * 관리직 화면 업데이트 안내(설계 6장).
  * - 하루 한 번 GitHub Releases의 최신 버전을 확인해, 새 버전이 있으면 관리직 알림(update_available)을 남긴다.
  *   열린 알림이 있으면 새로 쌓지 않고 버전만 고친다. 관리직이 닫은 버전은 다시 알리지 않는다. 그 버전 이상이 깔리면 닫는다.
  * - 업데이트는 자동으로 하지 않는다. .exe 설치에서는 관리직이 화면에서 누르면 별도 작업(pos update)이 돈다.
  */
 
-/** 화면에서 업데이트하는 방법. screen: 관리직 화면의 버튼(.exe 설치). terminal: 메인 PC에서 pos update(Scoop 설치 등). */
-export type UpdateMode = "screen" | "terminal";
+/** 화면에서 업데이트할 수 있는지. screen: 관리직 화면의 버튼(.exe로 설치한 메인 PC). unavailable: 설치 파일로 깐 곳이 아님(개발 PC 등). */
+export type UpdateMode = "screen" | "unavailable";
 
 interface UpdateView {
   current: string;

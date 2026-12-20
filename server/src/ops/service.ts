@@ -8,11 +8,11 @@ import {
   lockInstall,
   missingApps,
   missingMessage,
+  notInstalledMessage,
   powershell,
   PROTECT_DIR,
   readEnvFile,
   removeTailnetHttps,
-  scoopInstall,
   serviceState,
   startService,
   stopService,
@@ -21,15 +21,14 @@ import {
   type Runner,
   urlHost,
 } from "./system.js";
-import { isLoopback } from "../net.js";
+import { listenProblem } from "../config.js";
 
 /**
  * `pos service install|status|uninstall`(설계 6장). 관리자 권한 PowerShell에서 한 번.
  * - PostgreSQL: `pg_ctl register`로 FoodBankPOS-PostgreSQL 서비스(자동 시작, 실패하면 다시 시작).
- * - 앱: WinSW(Scoop의 winsw 또는 .exe 설치 폴더의 winsw)를 FoodBankPOS.exe로 복사하고 설정 XML을 옆에 둔 FoodBankPOS 서비스.
- *   Node와 앱 경로는 Scoop 전체 설치(관리자 전용)의 current 경로로 적어 `scoop update` 뒤에도 그대로 돈다.
- *   .exe 설치는 %ProgramFiles%\FoodBankPOS 아래의 고정 경로(업데이트해도 같은 자리).
- *   SYSTEM이 실행하는 프로그램이라, 보통 권한으로 고칠 수 있는 사용자 Scoop 폴더는 쓰지 않는다.
+ * - 앱: .exe 설치 폴더의 WinSW를 FoodBankPOS.exe로 복사하고 설정 XML을 옆에 둔 FoodBankPOS 서비스.
+ *   Node와 앱 경로는 %ProgramFiles%\FoodBankPOS 아래의 고정 경로(업데이트해도 같은 자리, 관리자만 고침).
+ * - 방화벽: 앱이 tailnet 주소에 여는 HTTPS 포트를 Tailscale 주소에서만 받게 연다.
  * 지우기(uninstall)는 서비스 등록만 지운다. 데이터·설정·백업은 그대로 둔다.
  */
 
@@ -45,8 +44,8 @@ export interface ServiceDeps {
   waitForHealth: (port: number, timeoutMs: number | undefined, host: string) => Promise<boolean>;
   /** status에서 마지막 자동 백업 한 줄(DB를 못 읽으면 null). */
   lastBackup?: () => Promise<string | null>;
-  /** 프로그램 위치. 없으면 Scoop 전체 설치. */
-  install?: InstallPaths;
+  /** .exe 설치 폴더. 설치 파일로 깐 곳이 아니면 null(등록하지 않는다). */
+  install: InstallPaths | null;
 }
 
 const xmlEscape = (s: string) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;").replace(/'/g, "&apos;");
@@ -82,20 +81,6 @@ export function winswXml(o: { node: string; cli: string; envFile: string; workDi
 `;
 }
 
-/** Scoop winsw 폴더의 실행 파일(WinSW.exe, 없으면 winsw로 시작하는 .exe 하나). */
-function findWinsw(dir: string): string | null {
-  let names: string[];
-  try {
-    names = fs.readdirSync(dir);
-  } catch {
-    return null;
-  }
-  const exact = names.find((n) => n.toLowerCase() === "winsw.exe");
-  const any = names.filter((n) => /^winsw.*\.exe$/i.test(n)).sort();
-  const pick = exact ?? any[0];
-  return pick ? path.join(dir, pick) : null;
-}
-
 async function preflight(d: ServiceDeps): Promise<Layout | null> {
   if (d.platform !== "win32") {
     d.err("pos service는 Windows 메인 PC에서 써요.");
@@ -108,19 +93,15 @@ async function preflight(d: ServiceDeps): Promise<Layout | null> {
   return dataLayout(d.env);
 }
 
-/** 설정 파일의 앱 주소(HOST, 보통 127.0.0.1이고 예전 direct 설정만 tailnet IP). 상태 확인은 이 주소로 한다. */
+/** 설정 파일의 상태 확인 주소(HOST, 보통 127.0.0.1). 상태 확인은 이 주소로 한다. */
 function appAddress(L: Layout): { host: string; port: number } {
   const e = readEnvFile(L.envFile);
   const port = Number(e.PORT ?? "3000");
   return { host: e.HOST?.trim() || "127.0.0.1", port: Number.isInteger(port) && port > 0 && port < 65536 ? port : 3000 };
 }
 
-/** direct 방식이면 tailnet 쪽 HTTPS 포트. serve 방식이면 null. */
-function directHttpsPort(L: Layout): number | null {
-  const e = readEnvFile(L.envFile);
-  if ((e.IDENTITY_MODE ?? "serve").trim() !== "direct") return null;
-  // 예전 direct 설정(HOST가 tailnet IP)은 HTTPS를 열지 않으므로 방화벽 규칙도 만들지 않는다.
-  if (!isLoopback(e.HOST?.trim() || "127.0.0.1")) return null;
+/** 앱이 tailnet 주소에 여는 HTTPS 포트(HTTPS_PORT, 기본 443). */
+function httpsPortOf(e: Record<string, string>): number {
   const p = Number(e.HTTPS_PORT?.trim() || "443");
   return Number.isInteger(p) && p > 0 && p < 65536 ? p : 443;
 }
@@ -133,10 +114,21 @@ export async function serviceInstall(d: ServiceDeps): Promise<number> {
     err("먼저 pos setup을 하세요(설정 파일과 데이터 폴더가 없어요).");
     return 1;
   }
-  const g = d.install ?? scoopInstall(d.env);
-  const missing: string[] = missingApps(g, ["postgresql", "nodejs-lts", "pos"]);
-  const winswSrc = findWinsw(g.winswDir);
-  if (!winswSrc) missing.push("winsw");
+  // 예전 설치의 설정(serve 방식, tailnet IP의 HTTP)이 남아 있으면 앱이 시작하지 못하니 등록 전에 알린다.
+  const env = readEnvFile(L.envFile);
+  const problem = listenProblem(env);
+  if (problem) {
+    err(problem);
+    return 1;
+  }
+  const g = d.install;
+  if (!g) {
+    err(notInstalledMessage("pos service install"));
+    return 1;
+  }
+  const missing: string[] = missingApps(g, ["postgresql", "node", "pos"]);
+  const winswSrc = path.join(g.winswDir, "WinSW.exe");
+  if (!fs.existsSync(winswSrc)) missing.push("winsw");
   if (missing.length) {
     err(missingMessage(g, missing));
     return 1;
@@ -177,7 +169,7 @@ export async function serviceInstall(d: ServiceDeps): Promise<number> {
   const appMissing = (await serviceState(run, APP_SERVICE)) === "Missing";
   fs.mkdirSync(L.service, { recursive: true });
   // WinSW는 관리자 전용 데이터 폴더(service)로 복사해 그 사본을 등록한다.
-  if (appMissing || !fs.existsSync(svcExe)) fs.copyFileSync(winswSrc!, svcExe);
+  if (appMissing || !fs.existsSync(svcExe)) fs.copyFileSync(winswSrc, svcExe);
   // PATH에 다른 Node가 먼저 잡혀 있어도 서비스는 설치 폴더의 Node로 돌린다.
   fs.writeFileSync(svcXml, winswXml({ node: g.node, cli: g.cli, envFile: L.envFile, workDir: L.dir, logDir: L.logs }));
   if (appMissing) {
@@ -190,12 +182,10 @@ export async function serviceInstall(d: ServiceDeps): Promise<number> {
   } else {
     log(`이미 등록됨: ${APP_SERVICE} (설정을 새로 썼어요. 반영하려면 Restart-Service ${APP_SERVICE})`);
   }
-  const httpsPort = directHttpsPort(L);
-  if (httpsPort !== null) {
-    // 메인 PC 자신의 브라우저는 방화벽을 거치지 않지만, 다른 직원 기기는 이 규칙이 있어야 닿는다.
-    if (await allowTailnetHttps(run, httpsPort)) log(`방화벽: Tailscale 주소에서 오는 ${httpsPort}번 포트 연결을 열었어요(${FIREWALL_RULE}).`);
-    else err(`방화벽 규칙(${FIREWALL_RULE})을 만들지 못했어요. 다른 직원 기기에서 열리지 않으면 Windows 방화벽에서 TCP ${httpsPort} 들어오는 연결을 100.64.0.0/10에서만 허용하세요.`);
-  }
+  const httpsPort = httpsPortOf(env);
+  // 메인 PC 자신의 브라우저는 방화벽을 거치지 않지만, 다른 직원 기기는 이 규칙이 있어야 닿는다.
+  if (await allowTailnetHttps(run, httpsPort)) log(`방화벽: Tailscale 주소에서 오는 ${httpsPort}번 포트 연결을 열었어요(${FIREWALL_RULE}).`);
+  else err(`방화벽 규칙(${FIREWALL_RULE})을 만들지 못했어요. 다른 직원 기기에서 열리지 않으면 Windows 방화벽에서 TCP ${httpsPort} 들어오는 연결을 100.64.0.0/10에서만 허용하세요.`);
   if (!(await startService(run, APP_SERVICE))) {
     err(`${APP_SERVICE}를 시작하지 못했어요. ${L.logs} 폴더의 로그를 확인하세요.`);
     return 1;
@@ -206,14 +196,7 @@ export async function serviceInstall(d: ServiceDeps): Promise<number> {
     return 1;
   }
   log(`앱이 ${urlHost(host)}:${port}에서 돌고 있어요.`);
-  if (httpsPort !== null) {
-    log(`메인 PC와 직원 기기 모두 https://<이 PC 이름>.<tailnet>.ts.net${httpsPort === 443 ? "" : `:${httpsPort}`}/ 로 열어요. 열리지 않으면 ${L.logs} 폴더의 로그에서 HTTPS 안내를 확인하세요.`);
-  } else if (!isLoopback(host)) {
-    // 예전 direct 설정: 전처럼 tailnet IP의 HTTP로 돈다.
-    log(`예전 direct 설정이라 직원 기기는 http://${urlHost(host)}:${port}/ 로 열어요. HTTPS로 바꾸려면 docs/install.md의 "예전 direct 설정을 HTTPS로 바꾸기"를 따라 하세요.`);
-  } else {
-    log(`다음: tailscale serve --bg ${port}`);
-  }
+  log(`메인 PC와 직원 기기 모두 https://<이 PC 이름>.<tailnet>.ts.net${httpsPort === 443 ? "" : `:${httpsPort}`}/ 로 열어요. 열리지 않으면 ${L.logs} 폴더의 로그에서 HTTPS 안내를 확인하세요.`);
   return 0;
 }
 
@@ -260,15 +243,15 @@ export async function serviceUninstall(d: ServiceDeps): Promise<number> {
       err(`${PG_SERVICE}를 멈추지 못했어요.`);
       return 1;
     }
-    const pgCtl = path.join((d.install ?? scoopInstall(d.env)).pgBin, "pg_ctl.exe");
-    const r = fs.existsSync(pgCtl) ? await run(pgCtl, ["unregister", "-N", PG_SERVICE], { inherit: true }) : await run("sc.exe", ["delete", PG_SERVICE]);
+    const pgCtl = d.install ? path.join(d.install.pgBin, "pg_ctl.exe") : null;
+    const r = pgCtl && fs.existsSync(pgCtl) ? await run(pgCtl, ["unregister", "-N", PG_SERVICE], { inherit: true }) : await run("sc.exe", ["delete", PG_SERVICE]);
     if (r.code === 0) log(`지움: ${PG_SERVICE}`);
     else {
       err(`${PG_SERVICE} 등록을 지우지 못했어요.`);
       ok = false;
     }
   }
-  // 앱 전용 규칙은 지금 방식과 상관없이 있으면 지운다(HTTPS로 바꿨다가 예전 설정으로 되돌렸어도 남지 않게).
+  // 앱 전용 규칙은 설정 파일과 상관없이 이름으로 찾아 지운다.
   const fw = await removeTailnetHttps(run);
   if (fw === "removed") log(`지움: 방화벽 규칙 ${FIREWALL_RULE}`);
   else if (fw === "failed") err(`방화벽 규칙(${FIREWALL_RULE})을 지우지 못했어요. Windows 방화벽의 들어오는 규칙에서 지우세요.`);

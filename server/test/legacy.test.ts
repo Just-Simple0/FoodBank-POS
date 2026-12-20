@@ -15,7 +15,7 @@ import { demoConfirmProblem, demoInstallProblem, practiceProblem, testInstallMar
 import { isEan13 } from "../src/points.js";
 import { verifyLegacy } from "../src/legacy/verify.js";
 import { createTestDb } from "./helpers/db.js";
-import { FakeTailnet } from "./helpers/fake.js";
+import { FakeTailnet, PEER_HEADER, peerFromHeader } from "./helpers/fake.js";
 
 // 예전 앱 데이터 옮기기. 데이터는 모두 legacy/fake.ts가 지어낸 가짜다(테스트N, 가짜주소, example.com, 문서용 IP).
 const NOW = new Date("2026-12-17T01:00:00Z");
@@ -234,9 +234,9 @@ describe("가짜 내보내기로 옮기고 맞춰 보기", () => {
     assert.ok(rows.every((u) => u.tailscale_login === null && u.status === "disabled"));
 
     const net = new FakeTailnet();
-    const app = createApp({ pool, whois: net, identityMode: "serve", maxDevicesPerUser: 3, logError: () => undefined, now: () => NOW, holidays: async () => [] });
+    const app = createApp({ pool, whois: net, remoteAddressOf: peerFromHeader, maxDevicesPerUser: 3, logError: () => undefined, now: () => NOW, holidays: async () => [] });
     const ip = net.addDevice("manager@example.com");
-    const as = (r: request.Test) => r.set("X-Forwarded-For", ip).set("Tailscale-User-Login", "manager@example.com");
+    const as = (r: request.Test) => r.set(PEER_HEADER, ip);
     const list = await as(request(app).get("/api/admin/users"));
     assert.equal(list.status, 200);
     assert.deepEqual(
@@ -401,9 +401,9 @@ describe("시험용 합성 데이터", () => {
 
   it("넣은 뒤 관리직이 주요 화면을 열 수 있다", async () => {
     const net = new FakeTailnet();
-    const app = createApp({ pool: db.pool, whois: net, identityMode: "serve", maxDevicesPerUser: 3, logError: () => undefined, now: () => NOW, holidays: async () => [] });
+    const app = createApp({ pool: db.pool, whois: net, remoteAddressOf: peerFromHeader, maxDevicesPerUser: 3, logError: () => undefined, now: () => NOW, holidays: async () => [] });
     const ip = net.addDevice("manager@example.com");
-    const get = (p: string) => request(app).get(p).set("X-Forwarded-For", ip).set("Tailscale-User-Login", "manager@example.com");
+    const get = (p: string) => request(app).get(p).set(PEER_HEADER, ip);
     assert.equal((await get("/api/me")).body.state, "ok");
     const pages = [
       "/api/dashboard",

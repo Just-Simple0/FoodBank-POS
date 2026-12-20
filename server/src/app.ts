@@ -3,7 +3,6 @@ import path from "node:path";
 import express, { type ErrorRequestHandler, type Request } from "express";
 import { ZodError } from "zod";
 import { resolveAccess, type AccessState } from "./access.js";
-import type { IdentityMode } from "./config.js";
 import type { Pool } from "./db.js";
 import { HttpError } from "./errors.js";
 import { identityMiddleware } from "./identity.js";
@@ -29,7 +28,6 @@ import { WhoIsUnavailableError, type WhoIs } from "./tailscale/whois.js";
 interface AppOptions {
   pool: Pool;
   whois: WhoIs;
-  identityMode: IdentityMode;
   maxDevicesPerUser: number;
   /** 화면 빌드 결과(web/dist) 폴더. 있으면 같은 주소에서 화면을 내보낸다. */
   webDir?: string;
@@ -106,7 +104,7 @@ export function createApp(opts: AppOptions) {
     res.json({ ok: true });
   });
 
-  app.use("/api", identityMiddleware({ mode: opts.identityMode, whois: opts.whois, remoteAddressOf: opts.remoteAddressOf }));
+  app.use("/api", identityMiddleware({ whois: opts.whois, remoteAddressOf: opts.remoteAddressOf }));
 
   const now = opts.now ?? (() => new Date());
   const deps: AccessDeps = {

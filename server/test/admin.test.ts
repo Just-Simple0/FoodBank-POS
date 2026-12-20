@@ -9,7 +9,7 @@ import { createDecryptor, DumpFailedError, DumpUnavailableError, type DumpRun, t
 import type { Pool } from "../src/db.js";
 import { runRetentionChecks } from "../src/retention.js";
 import { createTestDb } from "./helpers/db.js";
-import { FakeTailnet } from "./helpers/fake.js";
+import { FakeTailnet, PEER_HEADER, peerFromHeader } from "./helpers/fake.js";
 
 // 계정·고객은 모두 가짜다(지어낸 이름, example.com, 100.64.0.0/10).
 let db: Awaited<ReturnType<typeof createTestDb>>;
@@ -33,7 +33,7 @@ function makeApp(opts: { exportMax?: number; backupStallMs?: number } = {}) {
   app = createApp({
     pool,
     whois: net,
-    identityMode: "serve",
+    remoteAddressOf: peerFromHeader,
     maxDevicesPerUser: 3,
     logError: (e) => {
       if (process.env.SHOW_ERRORS) console.error(e);
@@ -59,9 +59,9 @@ beforeEach(async () => {
   manager = await makeUser("manager@example.com", "manager", "관리 나");
 });
 
-function as(u: { ip: string; login: string }) {
+function as(u: { ip: string }) {
   const agent = request(app);
-  const wrap = (r: request.Test) => r.set("X-Forwarded-For", u.ip).set("Tailscale-User-Login", u.login);
+  const wrap = (r: request.Test) => r.set(PEER_HEADER, u.ip);
   return {
     get: (p: string, q: object = {}) => wrap(agent.get(p)).query(q),
     post: (p: string, body?: object) => wrap(agent.post(p)).send(body ?? {}),
@@ -72,7 +72,7 @@ function as(u: { ip: string; login: string }) {
 async function makeUser(login: string, role: "staff" | "manager", name = "Test") {
   await pool.query("INSERT INTO users(tailscale_login, display_name, role, status, approved_at) VALUES ($1, $2, $3, 'active', now())", [login, name, role]);
   const ip = net.addDevice(login);
-  const me = await as({ ip, login }).get("/api/me");
+  const me = await as({ ip }).get("/api/me");
   assert.equal(me.body.state, "ok");
   return { ip, login };
 }
@@ -539,7 +539,7 @@ describe("백업 내보내기", () => {
       const { port } = server.address() as { port: number };
       const got = await new Promise<{ status: number; body: Buffer; complete: boolean }>((resolve, reject) => {
         const req = http.request(
-          { host: "127.0.0.1", port, method: "POST", path: "/api/admin/backup/export", headers: { "Content-Type": "application/json", "X-Forwarded-For": manager.ip, "Tailscale-User-Login": manager.login } },
+          { host: "127.0.0.1", port, method: "POST", path: "/api/admin/backup/export", headers: { "Content-Type": "application/json", [PEER_HEADER]: manager.ip } },
           (res) => {
             const chunks: Buffer[] = [];
             res.on("data", (c: Buffer) => chunks.push(c));
@@ -573,7 +573,7 @@ describe("백업 내보내기", () => {
       const { port } = server.address() as { port: number };
       const complete = await new Promise<boolean>((resolve, reject) => {
         const req = http.request(
-          { host: "127.0.0.1", port, method: "POST", path: "/api/admin/backup/export", headers: { "Content-Type": "application/json", "X-Forwarded-For": manager.ip, "Tailscale-User-Login": manager.login } },
+          { host: "127.0.0.1", port, method: "POST", path: "/api/admin/backup/export", headers: { "Content-Type": "application/json", [PEER_HEADER]: manager.ip } },
           (res) => {
             res.resume();
             res.on("close", () => resolve(res.complete));
@@ -604,7 +604,7 @@ describe("백업 내보내기", () => {
       const { port } = server.address() as { port: number };
       await new Promise<void>((resolve) => {
         const req = http.request(
-          { host: "127.0.0.1", port, method: "POST", path: "/api/admin/backup/export", headers: { "Content-Type": "application/json", "X-Forwarded-For": manager.ip, "Tailscale-User-Login": manager.login } },
+          { host: "127.0.0.1", port, method: "POST", path: "/api/admin/backup/export", headers: { "Content-Type": "application/json", [PEER_HEADER]: manager.ip } },
           (res) => {
             res.resume();
             res.on("close", () => resolve());

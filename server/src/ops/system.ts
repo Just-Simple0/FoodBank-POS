@@ -24,7 +24,7 @@ export interface RunResult {
 
 export type Runner = (cmd: string, args: string[], opts?: RunOptions) => Promise<RunResult>;
 
-/** 설정 파일에서 읽은 비밀값. 이 명령이 띄우는 프로그램(PowerShell·Scoop·git·pg_ctl 등)에는 물려주지 않는다. */
+/** 설정 파일에서 읽은 비밀값. 이 명령이 띄우는 프로그램(PowerShell·pg_ctl·설치 파일 등)에는 물려주지 않는다. */
 const SECRET_ENV = new Set(["database_url", "backup_password", "pos_backup_password", "pgpassword"]);
 
 /** 비밀값을 뺀 환경 변수. */
@@ -69,7 +69,7 @@ export interface Layout {
 }
 
 /**
- * 설정·데이터 폴더. Scoop 폴더 밖이라 앱을 지우거나 다시 깔아도 남는다.
+ * 설정·데이터 폴더. 설치 폴더 밖이라 앱을 지우거나 다시 깔아도 남는다.
  * 기본은 %ProgramData%\FoodBankPOS, POS_DATA_DIR로 바꿀 수 있다(시험용).
  */
 export function dataLayout(env: NodeJS.ProcessEnv = process.env): Layout {
@@ -146,7 +146,7 @@ function psEnv(extra: Record<string, string>): NodeJS.ProcessEnv {
 
 /**
  * 출력을 UTF-8로. Windows PowerShell 5.1은 파이프에 콘솔 코드 페이지(한국어 Windows는 CP949)로 쓰므로,
- * 이것이 없으면 한글 사용자 이름이 든 경로(C:\Users\홍길동\scoop…)가 깨진다.
+ * 이것이 없으면 한글 사용자 이름이 든 경로(C:\Users\홍길동\…)가 깨진다.
  */
 export const PS_UTF8 = "[Console]::OutputEncoding = [System.Text.Encoding]::UTF8; ";
 
@@ -208,7 +208,7 @@ export const FIREWALL_RULE = "FoodBankPOS-HTTPS";
 /**
  * Windows 방화벽은 서비스가 여는 포트를 묻지 않고 막는다. HTTPS_PORT로 Tailscale 주소(100.64.0.0/10)에서
  * 오는 연결만 받게 규칙을 새로 쓴다(같은 이름이 있으면 지우고 다시). 사무실 LAN이나 인터넷 쪽은 열지 않는다.
- * 프로그램 경로로 묶지 않는다: Scoop의 current는 연결 폴더라 방화벽이 보는 실제 경로와 다를 수 있다.
+ * 프로그램 경로로 묶지 않고 포트와 원격 주소로만 연다.
  */
 export async function allowTailnetHttps(run: Runner, port: number): Promise<boolean> {
   const r = await powershell(
@@ -222,7 +222,7 @@ New-NetFirewallRule -Name $env:POS_RULE -DisplayName 'FoodBank POS (Tailscale HT
 }
 
 /**
- * 앱이 만든 방화벽 규칙을 지운다. 지금 설정이 direct가 아니어도 지운다(HTTPS로 바꿨다가 되돌린 경우 등).
+ * 앱이 만든 방화벽 규칙을 지운다. 설정 파일을 읽지 않고 이름으로 찾아 지운다(설정이 깨졌거나 포트를 바꾼 뒤에도 남지 않게).
  * removed: 있어서 지움, none: 원래 없음, failed: 지우지 못함.
  */
 export async function removeTailnetHttps(run: Runner): Promise<"removed" | "none" | "failed"> {
@@ -252,50 +252,15 @@ export async function stopService(run: Runner, name: string): Promise<boolean> {
   return r.code === 0;
 }
 
-/** scoop 명령. PowerShell에서 부른다(Scoop의 심은 .cmd·.ps1이라 Node가 바로 띄울 수 없음). 인자는 정해진 글자만. */
-export function scoop(run: Runner, args: string[], opts: RunOptions = {}) {
-  for (const a of args) if (!/^[A-Za-z0-9@._/-]+$/.test(a)) throw new Error(`scoop에 넘길 수 없는 인자: ${a}`);
-  return powershell(run, `scoop ${args.join(" ")}`, {}, opts);
-}
-
-// ── Scoop 전체 설치(관리자 전용) ─────────────────────────
+// ── 설치 폴더 ─────────────────────────────────────────
 // 두 서비스는 SYSTEM으로 돈다. 그래서 서비스가 실행하는 프로그램(PostgreSQL, Node, pos, WinSW)은
-// 관리자만 고칠 수 있는 곳에 있어야 한다. 사용자 Scoop 폴더(%USERPROFILE%\scoop)는 그 계정의 보통 권한
-// 프로그램도 고칠 수 있으므로 쓰지 않고, 전체 설치(scoop install -g, %ProgramData%\scoop)만 쓴다.
-
-/** Scoop 전체 설치 폴더. SCOOP_GLOBAL이 있으면 그 값. */
-export function globalScoopRoot(env: NodeJS.ProcessEnv = process.env): string {
-  return env.SCOOP_GLOBAL?.trim() || path.join(env.ProgramData?.trim() || "C:\\ProgramData", "scoop");
-}
-
-/** 전체 설치한 앱의 current 폴더. */
-export function globalApp(env: NodeJS.ProcessEnv, app: string): string {
-  return path.join(globalScoopRoot(env), "apps", app, "current");
-}
-
-/** 전체 설치에서 서비스가 쓰는 실행 파일들. */
-export function globalPaths(env: NodeJS.ProcessEnv) {
-  return {
-    root: globalScoopRoot(env),
-    pgBin: path.join(globalApp(env, "postgresql"), "bin"),
-    node: path.join(globalApp(env, "nodejs-lts"), "node.exe"),
-    cli: path.join(globalApp(env, "pos"), "server", "dist", "cli.js"),
-    winswDir: globalApp(env, "winsw"),
-  };
-}
-
-// ── 설치 방식 ─────────────────────────────────────────
-// 1트랙(Scoop 전체 설치)과 2트랙(.exe 설치 파일, %ProgramFiles%\FoodBankPOS)은 프로그램 위치만 다르다.
-// 설정·데이터(%ProgramData%\FoodBankPOS)는 같다. 어느 쪽인지는 지금 도는 cli.js의 위치로 정한다.
+// 관리자만 고칠 수 있는 .exe 설치 폴더(%ProgramFiles%\FoodBankPOS)에 있다. 설정·데이터는 %ProgramData%\FoodBankPOS.
 
 /** .exe 설치 폴더 맨 위에 설치 파일이 두는 표시. {"kind":"exe"} */
 export const LAYOUT_MARKER = "install-layout.json";
 
-export type InstallKind = "scoop" | "exe";
-
 export interface InstallPaths {
-  kind: InstallKind;
-  /** 관리자만 고칠 수 있게 막는 폴더(Scoop 전체 설치 폴더 또는 .exe 설치 폴더). */
+  /** 관리자만 고칠 수 있게 막는 설치 폴더. */
   root: string;
   pgBin: string;
   node: string;
@@ -304,22 +269,16 @@ export interface InstallPaths {
   /** 앱 폴더(server\package.json이 있는 곳). 버전을 여기서 읽는다. */
   appDir: string;
   /**
-   * .exe 설치: 받은 업데이트 설치 파일과 업데이트하는 동안 쓰는 Node 사본을 두는 곳(<설치 폴더>\updates).
-   * 관리자 권한으로 실행할 파일이라 관리자만 고칠 수 있는 설치 폴더 안에 둔다. Scoop 설치는 쓰지 않는다.
+   * 받은 업데이트 설치 파일과 업데이트하는 동안 쓰는 Node 사본을 두는 곳(<설치 폴더>\updates).
+   * 관리자 권한으로 실행할 파일이라 관리자만 고칠 수 있는 설치 폴더 안에 둔다.
    */
   updates: string;
-}
-
-export function scoopInstall(env: NodeJS.ProcessEnv): InstallPaths {
-  const g = globalPaths(env);
-  return { kind: "scoop", ...g, appDir: globalApp(env, "pos"), updates: path.join(g.root, "pos-updates") };
 }
 
 /** .exe 설치 폴더의 경로들. <root>\app\server\dist\cli.js, <root>\node, <root>\pgsql, <root>\winsw */
 export function exeInstall(root: string): InstallPaths {
   const join = /^[A-Za-z]:[\\/]|^\\\\/.test(root) ? path.win32.join : path.join;
   return {
-    kind: "exe",
     root,
     pgBin: join(root, "pgsql", "bin"),
     node: join(root, "node", "node.exe"),
@@ -331,49 +290,47 @@ export function exeInstall(root: string): InstallPaths {
 }
 
 /**
- * 지금 도는 cli.js가 .exe 설치 폴더 안(<root>\app\server\dist\cli.js, <root>에 표시 파일)이면 .exe 설치, 아니면 Scoop 전체 설치.
- * 표시 파일이 없거나 읽을 수 없으면 Scoop으로 본다(9단계와 같게).
+ * 지금 도는 cli.js가 .exe 설치 폴더 안(<root>\app\server\dist\cli.js, <root>에 표시 파일)이면 그 설치 폴더, 아니면 null.
+ * null이면 개발 PC 등 설치 파일로 깔지 않은 곳이라 pos setup·service·update를 하지 않는다.
  */
-export function installPaths(env: NodeJS.ProcessEnv, cliFile: string): InstallPaths {
+export function installPaths(cliFile: string): InstallPaths | null {
   const root = path.resolve(path.dirname(cliFile), "..", "..", "..");
   try {
     const marker = JSON.parse(fs.readFileSync(path.join(root, LAYOUT_MARKER), "utf8")) as { kind?: unknown };
     if (marker.kind === "exe" && path.resolve(cliFile) === path.resolve(root, "app", "server", "dist", "cli.js")) return exeInstall(root);
   } catch {
-    // 표시 파일이 없으면 Scoop
+    // 표시 파일이 없으면 설치 파일로 깐 곳이 아니다.
   }
-  return scoopInstall(env);
+  return null;
 }
 
-export type AppName = "postgresql" | "nodejs-lts" | "pos";
+/** 설치 파일로 깐 메인 PC가 아니라서 pos setup·service·update를 하지 않을 때의 안내. */
+export function notInstalledMessage(cmd: string): string {
+  return `${cmd}은(는) FoodBank POS 설치 파일(.exe)로 깐 메인 PC에서 써요. GitHub Releases에서 FoodBankPOS-Setup-<버전>.exe를 받아 실행하세요(docs/install.md).`;
+}
+
+export type AppName = "postgresql" | "node" | "pos";
 
 /** 설치에 없는 프로그램 이름들(각 프로그램의 대표 파일로 확인). */
 export function missingApps(p: InstallPaths, apps: AppName[]): AppName[] {
   const file: Record<AppName, string> = {
     postgresql: path.join(p.pgBin, "pg_ctl.exe"),
-    "nodejs-lts": p.node,
+    node: p.node,
     pos: p.cli,
   };
   return apps.filter((a) => !fs.existsSync(file[a]));
 }
 
 export function missingMessage(p: InstallPaths, missing: string[]): string {
-  if (p.kind === "exe") {
-    return `설치 폴더(${p.root})에서 ${missing.join(", ")}를 찾지 못했어요. FoodBank POS 설치 파일을 다시 받아 실행하세요.`;
-  }
-  return (
-    `Scoop 전체 설치(${p.root})에서 ${missing.join(", ")}를 찾지 못했어요. ` +
-    "서비스가 SYSTEM으로 돌아서, 관리자만 고칠 수 있는 전체 설치의 프로그램만 써요. " +
-    "관리자 권한 PowerShell에서 scoop install -g foodbank-pos/pos 로 까세요."
-  );
+  return `설치 폴더(${p.root})에서 ${missing.join(", ")}를 찾지 못했어요. FoodBank POS 설치 파일을 다시 받아 실행하세요.`;
 }
 
 /**
- * 설치 폴더(Scoop 전체 설치 폴더 또는 .exe 설치 폴더)를 SYSTEM·Administrators만 고치고 Users는 읽고 실행만 하게 막는다.
- * %ProgramData% 아래는 기본으로 보통 사용자도 새 파일을 만들 수 있어(DLL을 끼워 넣는 등) 그대로 두면 안 된다.
+ * 설치 폴더를 SYSTEM·Administrators만 고치고 Users는 읽고 실행만 하게 막는다.
+ * 보통 사용자가 새 파일을 만들 수 있으면(DLL을 끼워 넣는 등) SYSTEM 서비스가 그 파일을 실행할 수 있어 그대로 두면 안 된다.
  * 안의 모든 파일·폴더는 주인을 Administrators로 바꾸고 이 권한을 물려받게 되돌린다. 이후 새로 까는 버전도 물려받는다.
  */
-export const LOCK_SCOOP = `
+const LOCK_INSTALL = `
 $ErrorActionPreference = 'Stop'
 $p = $env:POS_TARGET
 $sys = [System.Security.Principal.SecurityIdentifier]::new('S-1-5-18')
@@ -399,7 +356,7 @@ foreach ($r in @($check.GetAccessRules($true, $true, [System.Security.Principal.
 
 /** 설치 폴더를 막는다. 실패하면 false. */
 export async function lockInstall(run: Runner, p: InstallPaths): Promise<boolean> {
-  const r = await powershell(run, LOCK_SCOOP, { POS_TARGET: p.root });
+  const r = await powershell(run, LOCK_INSTALL, { POS_TARGET: p.root });
   return r.code === 0;
 }
 
@@ -427,7 +384,7 @@ export function urlHost(host: string): string {
   return net.isIPv6(h) ? `[${h}]` : h;
 }
 
-/** 앱이 듣고 있을 수 있는 주소: 설정한 HOST(direct면 tailnet IP)와 루프백 IPv4·IPv6. */
+/** 앱이 듣고 있을 수 있는 상태 확인 주소: 설정한 HOST와 루프백 IPv4·IPv6. */
 export function appHosts(host: string): string[] {
   return [...new Set([host.trim().replace(/^\[(.*)\]$/, "$1"), "127.0.0.1", "::1"].filter(Boolean))];
 }

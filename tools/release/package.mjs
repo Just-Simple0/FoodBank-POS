@@ -1,18 +1,17 @@
-// 릴리스 묶음(zip) 만들기. Scoop이 이 zip을 받아 apps\pos\<버전>\ 아래에 풀고 pos.cmd를 PATH에 올린다.
+// 앱 묶음(zip) 만들기. .exe 설치 파일(installer.mjs)이 이 zip을 풀어 설치 폴더의 app\ 로 넣는다.
 //
 //   npm run build                       ← 먼저 server/dist, web/dist를 만든다
-//   node tools/release/package.mjs      ← release/foodbank-pos-<버전>.zip 과 .sha256
+//   node tools/release/package.mjs      ← release/foodbank-pos-<버전>.zip
 //   node tools/release/package.mjs --check
 //                                       ← 만든 zip을 임시 폴더에 풀어 `pos version`이 도는지까지 확인
 //   node tools/release/package.mjs --stage-dir <폴더>
 //                                       ← 만든 zip을 그 폴더에 풀어 둠(.exe 설치 파일 만들 때)
 //
 // zip 안:
-//   pos.cmd                             .exe 설치의 node, Scoop의 nodejs-lts, PATH의 node 순으로 server\dist\cli.js 실행
+//   pos.cmd                             .exe 설치의 node, 없으면 PATH의 node로 server\dist\cli.js 실행
 //   server/package.json, server/dist/, server/migrations/
 //   server/node_modules/                서버가 실행 중에 쓰는 패키지만(npm ls --omit=dev 기준, 이 PC에 깔린 그대로)
 //   web/dist/                           화면
-//   tools/serve-check.mjs               Tailscale Serve 확인용
 //
 // 같은 입력이면 같은 zip이 나오도록 파일을 이름순으로 넣고 시각을 고정한다. 외부 패키지 없이 node:zlib만 쓴다.
 
@@ -184,7 +183,7 @@ for (const need of ["server/dist/cli.js", "web/dist/index.html"]) {
   if (!fs.existsSync(path.join(root, need))) fail(`${need}가 없어요. 먼저 npm run build를 하세요.`);
 }
 
-// Node 찾는 순서: .exe 설치의 node\node.exe(<설치 폴더>\app\pos.cmd에서 ..\node) → Scoop의 nodejs-lts → PATH의 node.
+// Node 찾는 순서: .exe 설치의 node\node.exe(<설치 폴더>\app\pos.cmd에서 ..\node) → PATH의 node.
 // .exe 설치에서 pos update는 node.exe 사본(<설치 폴더>\updates\run-<난수>\node-runner.exe)으로 돌린다. 설치 파일이 node\node.exe를 바꿀 수 있게.
 // 사본은 관리자만 고칠 수 있는 설치 폴더 안에 둔다. 실행마다 새 폴더(mkdir은 이미 있으면 실패)에 복사해, 동시에 친 pos update가
 // 서로의 사본을 덮어쓰지 않는다. 같은 초에 뜬 cmd는 %RANDOM%이 같은 순서로 나오므로, 이름이 겹치면 다음 난수로 다시 한다.
@@ -200,7 +199,6 @@ const POS_CMD = [
   "@echo off",
   "setlocal",
   'set "POS_NODE=%~dp0..\\node\\node.exe"',
-  'if not exist "%POS_NODE%" set "POS_NODE=%~dp0..\\..\\nodejs-lts\\current\\node.exe"',
   'if not exist "%POS_NODE%" set "POS_NODE=node"',
   'if /i "%~1"=="update" if exist "%~dp0..\\install-layout.json" call :runner',
   `"%POS_NODE%" "%~dp0server\\dist\\cli.js" %* & ${POS_EXIT}`,
@@ -224,7 +222,6 @@ for (const rel of productionPackages()) {
   addDir(path.join(root, "node_modules", rel), `server/node_modules/${rel.split(path.sep).join("/")}`, { skipNodeModules: true });
 }
 addDir(path.join(root, "web", "dist"), "web/dist");
-add("tools/serve-check.mjs", path.join(root, "tools", "serve-check.mjs"));
 
 // 실수로 비밀이나 데이터가 섞이지 않았는지(설정 파일·백업·소스맵의 원본 경로 등).
 for (const name of entries.keys()) {
@@ -235,9 +232,8 @@ fs.mkdirSync(outDir, { recursive: true });
 const zipFile = path.join(outDir, `foodbank-pos-${version}.zip`);
 const list = [...entries].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
 writeZip(zipFile, list);
+// 같은 입력이면 같은 값이 나온다(묶음을 다시 만들어 맞춰 볼 때).
 const sha256 = createHash("sha256").update(fs.readFileSync(zipFile)).digest("hex");
-// Scoop autoupdate가 읽는 형식: "<hash>  <파일 이름>"
-fs.writeFileSync(`${zipFile}.sha256`, `${sha256}  ${path.basename(zipFile)}\n`);
 console.log(`${path.relative(root, zipFile)}  ${list.length}개 파일, ${fs.statSync(zipFile).size} bytes`);
 console.log(`sha256 ${sha256}`);
 
