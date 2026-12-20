@@ -16,11 +16,13 @@ import {
   legacyDay,
   legacyUid,
   nextDay,
+  OLD_EXPORT_FILES,
   periodOfDay,
   productPrice,
   provisionTooBig,
   provisionTotal,
   readCollection,
+  readOptionalCollection,
   Report,
   scrubRrn,
   SKIPPED_FILES,
@@ -39,7 +41,7 @@ import {
  * - 고객·상품·제공·방문·승인 요청·분류 정책이 하나라도 있는 DB에는 넣지 않는다(지우고 다시 넣는 기능은 없다).
  *   pos setup이 만든 관리직 계정은 그대로 둔다.
  * - 예전 계정은 Tailscale 계정이 없어 접속할 수 없으므로 '사용 중지'로 넣고, 사용자 목록에는 보이지 않는다.
- *   제공·교환·로그인 기록이 누구의 것인지 잇는 데만 쓴다.
+ *   제공·교환 기록이 누구의 것인지 잇는 데만 쓴다.
  * - 예전 승인 요청과 기록은 새 앱과 모양이 달라 종류 이름에 legacy_를 붙인다. 예전 앱은 처리한 요청을 지웠으므로
  *   남은 요청은 모두 처리 안 된 것이고, '취소됨'으로 넣는다(새 앱에서 잘못 승인되지 않게).
  * - 보고서에는 개수와 새 DB 번호(들어가지 않은 것은 파일 줄 번호)만 남는다.
@@ -123,17 +125,13 @@ export async function importLegacy(pool: Pool, dir: string, now: Date): Promise<
     const insertId = async (sql: string, params: unknown[]) => Number((await c.query<{ id: string }>(sql, params)).rows[0]!.id);
 
     // ---------- 예전 계정 ----------
-    const userByUid = new Map<string, number>();
-    const userByDoc = new Map<string, number>(); // 계정 문서 이름 → 계정(로그인 기록의 _parentId)
+    const seenUids = new Set<string>();
     const userByEmail = new Map<string, number>();
     const emailByUid = new Map<string, string>();
     for (const [i, u] of data.users.entries()) {
       const uid = legacyUid(u);
-      const kept = userByUid.get(uid);
-      if (kept !== undefined) {
+      if (seenUids.has(uid)) {
         R.issue("users.same_uid_skipped", `users:${i + 1}`);
-        // 같은 uid의 다른 문서 아래 로그인 기록도 남긴 계정으로 잇는다.
-        if (!userByDoc.has(u._id)) userByDoc.set(u._id, kept);
         continue;
       }
       const mail = email(u.email);
@@ -144,9 +142,7 @@ export async function importLegacy(pool: Pool, dir: string, now: Date): Promise<
          VALUES (NULL, $1, $2, $3, 'disabled', $4, $5, $6) RETURNING id`,
         [mail, tidyName(strOrNull(u.name) ?? str(u.displayName)), role, when(u.createdAt) ?? now, when(u.lastLoginAt), uid],
       );
-      userByUid.set(uid, id);
-      // 로그인 기록은 계정 문서 이름(_parentId)으로 잇는다. 문서 이름이 uid와 다를 수 있다.
-      userByDoc.set(u._id, id);
+      seenUids.add(uid);
       if (mail) {
         if (userByEmail.has(mail)) R.issue("users.same_email", id);
         else userByEmail.set(mail, id);
@@ -159,24 +155,6 @@ export async function importLegacy(pool: Pool, dir: string, now: Date): Promise<
       const m = email(v);
       return m ? userByEmail.get(m) ?? null : null;
     };
-    for (const [i, l] of data.users__logins.entries()) {
-      const at = when(l.at);
-      if (!at) {
-        R.issue("login_events.no_time_skipped");
-        continue;
-      }
-      const providers = Array.isArray(l.provider) ? l.provider.map(str).filter(Boolean) : strOrNull(l.provider) ? [str(l.provider)] : null;
-      const owner = userByDoc.get(str(l._parentId)) ?? null;
-      if (owner === null) R.issue("login_events.no_user", `users__logins:${i + 1}`);
-      await q("INSERT INTO login_events(user_id, at, ip, providers, legacy_id) VALUES ($1, $2, $3, $4, $5)", [
-        owner,
-        at,
-        strOrNull(l.ip),
-        providers,
-        l._id,
-      ]);
-      R.add("login_events");
-    }
 
     // ---------- 상품 ----------
     const productMap = new Map<string, number>();
@@ -541,6 +519,10 @@ export async function importLegacy(pool: Pool, dir: string, now: Date): Promise<
     }
 
     for (const name of SKIPPED_FILES) R.add(`not_imported.${name}`, readCollection(dir, name).length);
+    for (const name of OLD_EXPORT_FILES) {
+      const docs = readOptionalCollection(dir, name);
+      if (docs) R.add(`not_imported.${name}`, docs.length);
+    }
     const otherStats = data.stats.filter((s) => s._id !== "categoryPolicies").length;
     if (otherStats) R.add("not_imported.stats_other_docs", otherStats);
   });

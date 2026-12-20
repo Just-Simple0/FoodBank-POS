@@ -13,7 +13,7 @@ import path from "node:path";
 import { parseArgs } from "node:util";
 import { applicationDefault, initializeApp } from "firebase-admin/app";
 import { getFirestore } from "firebase-admin/firestore";
-import { COLLECTIONS, encode, SUBCOLLECTIONS, unknownCollections } from "./encode.mjs";
+import { COLLECTIONS, encode, unknownCollections } from "./encode.mjs";
 import { prepareOutDir } from "./protect.mjs";
 
 const PAGE = 500;
@@ -31,7 +31,7 @@ if (!values.count && !values.out) {
 initializeApp({ credential: applicationDefault() });
 const db = getFirestore();
 
-async function dump(query, file, extra = () => ({}), keep = () => true) {
+async function dump(query, file) {
   const out = fs.createWriteStream(file, { flags: "wx", mode: 0o600 });
   let last = null;
   let n = 0;
@@ -41,8 +41,7 @@ async function dump(query, file, extra = () => ({}), keep = () => true) {
     const snap = await q.get();
     if (snap.empty) break;
     for (const d of snap.docs) {
-      if (!keep(d)) continue;
-      if (!out.write(JSON.stringify({ ...encode(d.data()), ...extra(d), _id: d.id, _path: d.ref.path }) + "\n")) {
+      if (!out.write(JSON.stringify({ ...encode(d.data()), _id: d.id, _path: d.ref.path }) + "\n")) {
         await new Promise((r) => out.once("drain", r));
       }
       n++;
@@ -65,11 +64,6 @@ async function main() {
       total += n;
       console.log(`  ${c}: ${n}`);
     }
-    for (const s of SUBCOLLECTIONS) {
-      const n = (await db.collectionGroup(s.name).count().get()).data().count;
-      total += n;
-      console.log(`  ${s.parent}/*/${s.name}: ${n} (다른 곳의 ${s.name} 하위 컬렉션이 있으면 그것도 셈)`);
-    }
     console.log(`합계: ${total} (내보내기 때 대략 이만큼 읽습니다)`);
     if (unknown.length) console.log(`이 도구가 모르는 컬렉션(내보내지 않음): ${unknown.join(", ")}`);
     return;
@@ -85,16 +79,6 @@ async function main() {
   // manifest.json은 모든 파일을 다 쓴 뒤 마지막에 쓴다. pos import-legacy는 파일마다 줄 수를 이 건수와 맞춰 본다.
   const manifest = { exportedAt: new Date().toISOString(), counts: {}, unknownCollections: unknown };
   for (const c of COLLECTIONS) manifest.counts[c] = await dump(db.collection(c), path.join(outDir, `${c}.jsonl`));
-  for (const s of SUBCOLLECTIONS) {
-    const key = `${s.parent}__${s.name}`;
-    // collectionGroup은 이름이 같은 하위 컬렉션을 모두 읽으므로 s.parent/{문서}/s.name 아래 것만 남긴다.
-    manifest.counts[key] = await dump(
-      db.collectionGroup(s.name),
-      path.join(outDir, `${key}.jsonl`),
-      (d) => ({ _parentId: d.ref.parent.parent?.id ?? null }),
-      (d) => d.ref.parent.parent?.parent?.id === s.parent && !d.ref.parent.parent?.parent?.parent,
-    );
-  }
   fs.writeFileSync(path.join(outDir, "manifest.json"), JSON.stringify(manifest, null, 2), { flag: "wx", mode: 0o600 });
   console.log("끝:", manifest.counts);
   if (unknown.length) console.log(`이 도구가 모르는 컬렉션(내보내지 않음): ${unknown.join(", ")}`);

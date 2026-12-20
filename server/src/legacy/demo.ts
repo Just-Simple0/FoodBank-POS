@@ -94,7 +94,6 @@ export function demoExport(now: Date, opt: DemoOptions = {}): Record<string, Doc
   const users: Doc[] = STAFF.map((s) => ({ _id: s.uid, uid: s.uid, email: s.email, name: s.name, role: s.role, createdAt: T(firstIso) }));
   // 지금보다 앞인 시각(i+1일 전)
   const daysAgo = (i: number) => new Date(now.getTime() - (i + 1) * 86_400_000).toISOString();
-  const logins: Doc[] = STAFF.map((s, i) => ({ _id: `login${i + 1}`, _parentId: s.uid, at: T(daysAgo(i)), ip: `192.0.2.${10 + i}`, provider: "google.com" }));
   const handlers = STAFF.slice(1);
 
   // ---------- 상품 ----------
@@ -264,7 +263,6 @@ export function demoExport(now: Date, opt: DemoOptions = {}): Record<string, Doc
 
   return {
     users,
-    users__logins: logins,
     products,
     stats,
     customers,

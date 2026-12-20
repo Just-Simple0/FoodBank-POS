@@ -106,8 +106,6 @@ Start-Service FoodBankPOS
 |---|---|
 | `users.same_uid_skipped` | 같은 uid의 예전 계정 문서가 둘 이상(처음 것만 넣음, 파일 줄 번호) |
 | `users.same_email` | 같은 이메일을 쓰는 예전 계정이 둘 이상(모두 넣고, 이메일로 찾을 때는 처음 계정) |
-| `login_events.no_time_skipped` | 시각이 없는 로그인 기록(넣지 않음) |
-| `login_events.no_user` | 주인 계정을 찾을 수 없는 로그인 기록(계정 없이 넣음, 파일 줄 번호) |
 | `products.bad_price_skipped` | 가격을 읽을 수 없거나 0~999.5 밖인 상품(넣지 않음, 파일 줄 번호) |
 | `products.no_name` | 이름이 빈 상품 |
 | `products.price_not_half_point` | 가격이 0.5 단위가 아닌 상품(소수 첫째 자리까지 넣음) |

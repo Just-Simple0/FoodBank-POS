@@ -22,11 +22,12 @@ export function fakeExport(): FakeExport {
     { _id: "uidStaff", uid: "uidStaff", email: "Staff@example.com", name: "직원 가", role: "user", createdAt: T("2024-03-01T00:00:00Z"), lastLoginAt: T("2025-06-02T00:00:00Z") },
     { _id: "uidBoss", uid: "uidBoss", email: "boss@example.com", name: "관리 나", role: "admin", createdAt: T("2024-03-01T00:00:00Z") },
     { _id: "uidNew", email: "new@example.com", name: "신규 다", role: "pending" },
-    // 문서 이름과 uid가 다른 계정(로그인 기록은 문서 이름으로 이어진다), 이름이 빈 칸이라 displayName을 쓰는 계정
+    // 문서 이름과 uid가 다른 계정, 이름이 빈 칸이라 displayName을 쓰는 계정
     { _id: "docMgr", uid: "uidMgr", email: "mgr@example.com", name: "", displayName: "관리 라", role: "manager" },
     // 같은 uid의 문서가 또 있음(처음 것만 넣는다)
     { _id: "dupBoss", uid: "uidBoss", email: "boss@example.com", name: "관리 나", role: "admin" },
   ];
+  // 예전 내보내기 도구가 만들던 로그인 기록 파일. 옮기지 않고 개수만 보고서에 남는다.
   const logins: Doc[] = [
     { _id: "l1", _parentId: "uidStaff", at: T("2025-06-02T00:00:00Z"), ip: "192.0.2.5", provider: ["password"] },
     { _id: "l2", _parentId: "uidBoss", at: T("2025-06-01T00:00:00Z"), ip: "192.0.2.6", provider: "google.com" },
