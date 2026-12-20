@@ -84,7 +84,12 @@ export function QuickFind({
 
   const backToOrigin = () => {
     const el = returnTo();
-    if (el?.isConnected) el.focus();
+    if (el?.isConnected) {
+      el.focus();
+      return;
+    }
+    // 연 칸이 사라졌으면(창 폭이 바뀌어 옆 줄이 바뀐 경우 등) 지금의 '찾기' 단추로, 없으면 본문으로.
+    (document.querySelector<HTMLElement>("[data-find-button]") ?? document.getElementById("main"))?.focus();
   };
 
   const choose = (item: Item | { kind: "new-customer" }) => {

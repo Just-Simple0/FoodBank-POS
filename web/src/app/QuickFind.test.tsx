@@ -297,6 +297,30 @@ describe("옆 줄 접기", () => {
     expect(await screen.findByRole("button", { name: "옆 줄 접기" })).toHaveAttribute("aria-expanded", "true");
   });
 
+  it("찾기를 연 뒤 창이 좁아져 단추가 바뀌어도, 닫으면 지금의 찾기 단추로 초점이 간다", async () => {
+    let narrow = false;
+    const listeners = new Set<() => void>();
+    vi.stubGlobal("matchMedia", (q: string) => ({
+      get matches() {
+        return q.includes("max-width") && narrow;
+      },
+      media: q,
+      addEventListener: (_: string, cb: () => void) => listeners.add(cb),
+      removeEventListener: (_: string, cb: () => void) => listeners.delete(cb),
+    }));
+    mockFetch({ "GET /api/me": () => ({ body: staff() }) });
+    renderApp();
+    const find = await screen.findByRole("button", { name: "찾기" });
+    find.focus();
+    await userEvent.keyboard("{Enter}");
+    await finder();
+    narrow = true;
+    act(() => listeners.forEach((cb) => cb()));
+    await userEvent.keyboard("{Escape}");
+    await waitFor(() => expect(screen.getByRole("button", { name: "찾기" })).toHaveFocus());
+    expect(screen.getByRole("button", { name: "찾기" })).not.toBe(find);
+  });
+
   it("접어 둔 PC에서는 처음부터 좁은 줄로 연다", async () => {
     localStorage.setItem("fbpos.sidebar", "collapsed");
     mockFetch({ "GET /api/me": () => ({ body: staff() }) });

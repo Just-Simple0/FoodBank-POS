@@ -175,7 +175,8 @@ export function AppShell() {
         )}
         {collapsed ? (
           <>
-            <button type="button" onClick={openFind} aria-keyshortcuts="Control+K" title="찾기 (Ctrl+K)" className={railItem}>
+            <button type="button" onClick={openFind}
+            data-find-button aria-keyshortcuts="Control+K" title="찾기 (Ctrl+K)" className={railItem}>
               <Icon name="search" size={22} />
               찾기
             </button>
@@ -185,6 +186,7 @@ export function AppShell() {
           <button
             type="button"
             onClick={openFind}
+            data-find-button
             aria-keyshortcuts="Control+K"
             className="mb-2 flex h-[42px] shrink-0 items-center gap-[9px] rounded-[11px] bg-forest2 pr-2.5 pl-3 font-semibold text-on-soft transition-colors duration-150 ease-out hover:bg-forest3 hover:text-on"
           >
