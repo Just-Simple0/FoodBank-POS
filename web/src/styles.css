@@ -243,7 +243,9 @@
     box-shadow 150ms var(--ease-out-quick);
   &:focus,
   &:focus-visible {
-    outline: none;
+    /* 투명 선: 평소엔 안 보이고, Windows 고대비(강제 색상)에서는 그림자가 지워져도 시스템 색 선으로 초점이 보인다. */
+    outline: 2px solid transparent;
+    outline-offset: 2px;
     background-color: var(--surface);
     box-shadow:
       0 0 0 2px var(--pine),
