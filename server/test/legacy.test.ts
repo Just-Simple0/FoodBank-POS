@@ -263,6 +263,29 @@ describe("가짜 내보내기로 옮기고 맞춰 보기", () => {
   });
 });
 
+describe("예전 내보내기의 로그인 기록 파일", () => {
+  let db: Awaited<ReturnType<typeof createTestDb>>;
+  before(async () => {
+    db = await createTestDb();
+  });
+  after(async () => {
+    await db.drop();
+  });
+
+  it("이번 manifest에 없는 남은 파일은 세지도 읽지도 않는다(깨져 있어도 옮긴다)", async () => {
+    const dir = fakeDir();
+    const file = path.join(dir, "manifest.json");
+    const m = JSON.parse(fs.readFileSync(file, "utf8"));
+    delete m.counts.users__logins;
+    fs.writeFileSync(file, JSON.stringify(m));
+    fs.appendFileSync(path.join(dir, "users__logins.jsonl"), "깨진 줄\n");
+    const result = await importLegacy(db.pool, dir, NOW);
+    assert.equal(result.counts["not_imported.users__logins"], undefined);
+    assert.ok(!result.unknownFiles.includes("users__logins"));
+    assert.equal(result.counts.customers, 31);
+  });
+});
+
 describe("옮기다 멈추면 아무것도 남기지 않는다", () => {
   let db: Awaited<ReturnType<typeof createTestDb>>;
   before(async () => {

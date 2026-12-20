@@ -109,9 +109,12 @@ export function readCollection(dir: string, name: string): LegacyDoc[] {
   return out;
 }
 
-/** 있으면 읽고, 없으면 null(OLD_EXPORT_FILES처럼 없어도 되는 파일). */
-export function readOptionalCollection(dir: string, name: string): LegacyDoc[] | null {
-  return fs.existsSync(path.join(dir, `${name}.jsonl`)) ? readCollection(dir, name) : null;
+/**
+ * 이번 내보내기의 manifest에 적힌 파일만 읽고, 없으면 null(OLD_EXPORT_FILES처럼 없어도 되는 파일).
+ * manifest에 적힌 파일은 건수 검사를 거쳤다. 폴더에 남은 다른 내보내기의 파일은 세지도 읽지도 않는다.
+ */
+export function readListedCollection(dir: string, name: string): LegacyDoc[] | null {
+  return Object.hasOwn(manifestCounts(dir), name) ? readCollection(dir, name) : null;
 }
 
 /** 폴더에 있는 .jsonl 중 가져오기가 모르는 이름(새로 생긴 컬렉션일 수 있다). */

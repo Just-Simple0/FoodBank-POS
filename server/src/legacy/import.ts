@@ -22,7 +22,7 @@ import {
   provisionTooBig,
   provisionTotal,
   readCollection,
-  readOptionalCollection,
+  readListedCollection,
   Report,
   scrubRrn,
   SKIPPED_FILES,
@@ -520,7 +520,7 @@ export async function importLegacy(pool: Pool, dir: string, now: Date): Promise<
 
     for (const name of SKIPPED_FILES) R.add(`not_imported.${name}`, readCollection(dir, name).length);
     for (const name of OLD_EXPORT_FILES) {
-      const docs = readOptionalCollection(dir, name);
+      const docs = readListedCollection(dir, name);
       if (docs) R.add(`not_imported.${name}`, docs.length);
     }
     const otherStats = data.stats.filter((s) => s._id !== "categoryPolicies").length;

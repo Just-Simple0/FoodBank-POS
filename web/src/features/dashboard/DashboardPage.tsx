@@ -27,7 +27,8 @@ import { VisitTrend } from "./VisitTrend";
  *   3. 임박 기준일 카드: title="임박 기준일"을 지우고 주석의 title(누르면 계산기를 여는 버튼)을 푼다.
  *   4. 같은 카드의 안내 문장 끝에 주석의 "누르면 다른 날로 계산할 수 있어요."를 되붙인다.
  *   5. 맨 아래 <ExpiryDialog …/>의 주석을 푼다.
- * 그리고 DashboardPage.test.tsx의 it.skip("날짜 계산기를 …")을 it으로 바꾼다.
+ * 그리고 DashboardPage.test.tsx에서 두 곳을 고친다: it.skip("날짜 계산기를 …")을 it으로 바꾸고,
+ * "임박 기준일 … 숨겨 둔다" 테스트의 마지막 줄(카드에 버튼이 없다는 검사)을 지운다.
  * 계산기 자체와 그 테스트(ExpiryDialog.test.tsx)는 숨긴 동안에도 그대로 돈다.
  */
 export function DashboardPage() {
