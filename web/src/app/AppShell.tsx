@@ -9,7 +9,7 @@ import { useActiveMe } from "./Gate";
 import { useLockNow } from "./PinScreens";
 import { NAV } from "./nav";
 import { QuickFind } from "./QuickFind";
-import { useSidebarCollapsed } from "./sidebarPref";
+import { useNarrowWindow, useSidebarCollapsed } from "./sidebarPref";
 
 /** 옆 줄 너비. 열면 이름까지 읽히게 넓게, 접으면 예전의 좁은 줄. */
 const OPEN_WIDTH = 232;
@@ -63,7 +63,10 @@ export function AppShell() {
   const [locking, setLocking] = useState(false);
   const name = displayNameOf(me);
   const role = ROLE_LABEL[me.user.role];
-  const [collapsed, setCollapsed] = useSidebarCollapsed();
+  const [stored, setCollapsed] = useSidebarCollapsed();
+  // 좁은 창(1200px 미만)에서는 기억한 선택과 상관없이 접는다. 접기·펴기 단추는 숨기고, 넓히면 기억한 대로 돌아간다.
+  const narrow = useNarrowWindow();
+  const collapsed = stored || narrow;
   const width = collapsed ? RAIL_WIDTH : OPEN_WIDTH;
 
   const [finding, setFinding] = useState(false);
@@ -85,9 +88,9 @@ export function AppShell() {
     };
   }, [width]);
 
-  const latest = useRef({ collapsed, openFind, finding });
+  const latest = useRef({ stored, narrow, openFind, finding });
   useEffect(() => {
-    latest.current = { collapsed, openFind, finding };
+    latest.current = { stored, narrow, openFind, finding };
   });
   useEffect(() => {
     // 창구 바코드 칸처럼 키를 직접 받는 칸에 초점이 있어도 먼저 받게 잡기 단계에서 듣는다.
@@ -99,7 +102,7 @@ export function AppShell() {
         if (!latest.current.finding && !otherDialogOpen()) latest.current.openFind();
       } else if (isFoldKey(e)) {
         e.preventDefault();
-        setCollapsed(!latest.current.collapsed);
+        if (!latest.current.narrow) setCollapsed(!latest.current.stored);
       }
     };
     window.addEventListener("keydown", onKey, true);
@@ -117,7 +120,7 @@ export function AppShell() {
 
   const tool = collapsed ? "h-9 w-10" : "size-8.5";
   const foldLabel = collapsed ? "옆 줄 펴기" : "옆 줄 접기";
-  const foldButton = (
+  const foldButton = !narrow && (
     <button
       type="button"
       aria-label={foldLabel}

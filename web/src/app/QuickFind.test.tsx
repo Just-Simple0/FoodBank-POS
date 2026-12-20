@@ -1,4 +1,4 @@
-import { fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { CustomerView } from "../api/customers";
@@ -270,6 +270,31 @@ describe("옆 줄 접기", () => {
     fireEvent.keyDown(window, { key: "\\", code: "Backslash", ctrlKey: true });
     expect(await screen.findByRole("button", { name: "옆 줄 접기" })).toBeInTheDocument();
     expect(localStorage.getItem("fbpos.sidebar")).toBeNull();
+  });
+
+  it("창이 좁으면 기억한 선택과 상관없이 접고, 넓히면 기억한 대로 연다", async () => {
+    let narrow = true;
+    const listeners = new Set<() => void>();
+    vi.stubGlobal("matchMedia", (q: string) => ({
+      get matches() {
+        return q.includes("max-width") && narrow;
+      },
+      media: q,
+      addEventListener: (_: string, cb: () => void) => listeners.add(cb),
+      removeEventListener: (_: string, cb: () => void) => listeners.delete(cb),
+    }));
+    mockFetch({ "GET /api/me": () => ({ body: staff() }) });
+    renderApp();
+    await screen.findByRole("navigation", { name: "메뉴" });
+    // 좁은 창: 좁은 줄이고, 접기·펴기 단추가 없으며 Ctrl+\도 기억을 바꾸지 않는다.
+    expect(screen.getByRole("button", { name: "찾기" })).toHaveAttribute("title", "찾기 (Ctrl+K)");
+    expect(screen.queryByRole("button", { name: /옆 줄/ })).not.toBeInTheDocument();
+    fireEvent.keyDown(window, { key: "\\", code: "Backslash", ctrlKey: true });
+    expect(localStorage.getItem("fbpos.sidebar")).toBeNull();
+    // 창을 넓히면 기억한 대로(열림) 돌아간다.
+    narrow = false;
+    act(() => listeners.forEach((cb) => cb()));
+    expect(await screen.findByRole("button", { name: "옆 줄 접기" })).toHaveAttribute("aria-expanded", "true");
   });
 
   it("접어 둔 PC에서는 처음부터 좁은 줄로 연다", async () => {

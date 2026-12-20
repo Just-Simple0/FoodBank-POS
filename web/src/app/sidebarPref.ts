@@ -53,3 +53,21 @@ export function useSidebarCollapsed(): [boolean, (next: boolean) => void] {
   const set = useCallback((next: boolean) => write(next), []);
   return [collapsed, set];
 }
+
+/**
+ * 창이 이보다 좁으면 옆 줄을 저절로 접는다(본문이 너무 좁아지지 않게).
+ * 기억해 둔 선택은 그대로 두어, 창을 다시 넓히면 원래대로 열린다.
+ */
+export const NARROW_QUERY = "(max-width: 1199.98px)";
+
+function subscribeNarrow(cb: () => void) {
+  if (typeof window.matchMedia !== "function") return () => {};
+  const mq = window.matchMedia(NARROW_QUERY);
+  mq.addEventListener("change", cb);
+  return () => mq.removeEventListener("change", cb);
+}
+const narrowNow = () => typeof window.matchMedia === "function" && window.matchMedia(NARROW_QUERY).matches;
+
+export function useNarrowWindow(): boolean {
+  return useSyncExternalStore(subscribeNarrow, narrowNow, () => false);
+}
