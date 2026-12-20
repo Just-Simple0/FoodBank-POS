@@ -8,6 +8,7 @@
 - [Tailscale](https://tailscale.com/download/windows)을 설치하고 로그인합니다. 이 Tailscale 로그인 계정이 앱의 첫 관리직 계정이 됩니다.
 - 이 PC에서 이미 PostgreSQL(5432 포트)이나 다른 프로그램(3000 포트)이 돌고 있으면 처음 설정이 멈춥니다. 그때는 아래 2번의 안내대로 포트를 바꿔 다시 합니다.
 - 백업을 둘 빈 폴더를 하나 만들어 둡니다(예: `C:\FoodBankPOS-test-backup`).
+- 예전 버전을 깔아 둔 PC(Scoop으로 깔았거나, 설정 파일에 `IDENTITY_MODE=serve`가 남았거나, `tailscale serve`를 켜 둔 PC)는 [설치 안내의 "예전 설정에서 옮기기"](install.md#예전-설정에서-옮기기)를 먼저 따릅니다. 앱이 "예전 serve 방식 설정"이나 "HOST는 127.0.0.1로 두세요" 안내를 보이며 시작하지 않으면 그 경우입니다.
 
 ## 1. 설치 파일 받기
 

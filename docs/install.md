@@ -2,10 +2,7 @@
 
 사무실 메인 PC(Windows) 한 대에 FoodBank POS를 설치하고, 매일 밤 백업과 업데이트를 하는 방법입니다. 메인 PC는 서버를 겸하면서 여러 직원이 업무를 보는 PC입니다. 다른 직원 PC·폰에는 Tailscale만 설치하고 브라우저로 접속합니다.
 
-설치 방법은 두 가지입니다. 한 PC에는 한 가지만 쓰세요.
-
-- **설치 파일(.exe)**: GitHub Releases에서 받아 실행합니다. 마법사가 처음 설정과 서비스 등록까지 합니다. 업데이트도 관리직 화면에서 누르면 됩니다. 처음이라면 이쪽을 권합니다.
-- **Scoop**: 명령으로 깔고 올립니다(아래 1~3).
+설치는 GitHub Releases의 **설치 파일(.exe)** 로 합니다. 마법사가 처음 설정과 서비스 등록까지 하고, 업데이트도 관리직 화면에서 누르면 됩니다. 예전 버전에서 Scoop으로 깔았거나 `tailscale serve`를 쓰던 PC는 아래 "예전 설정에서 옮기기"를 먼저 보세요.
 
 개발자가 메인 PC가 아닌 시험 PC에 깔아 합성 데이터로 화면을 확인하는 순서는 [시험 PC에 깔아 보기](try-on-windows.md)에 있습니다. 거기서 쓰는 시험 설치(`/TESTINSTALL=1`, `pos setup --test-install`)는 실제 메인 PC에서 쓰지 마세요.
 
@@ -24,8 +21,8 @@
 1. [Releases](https://github.com/Just-Simple0/FoodBank-POS/releases/latest)에서 `FoodBankPOS-Setup-<버전>.exe`를 받습니다. 같은 이름의 `.sha256`과 맞춰 보려면 PowerShell에서 `Get-FileHash .\FoodBankPOS-Setup-<버전>.exe`.
 2. 실행합니다. 코드 서명이 없어 "Windows의 PC 보호" 창이 뜨면 **추가 정보 → 실행**을 누르세요. 관리자 권한을 묻습니다.
 3. 마법사에 첫 관리직의 Tailscale 로그인 계정(예: `manager@example.com`)과 이름, 매일 밤 백업 폴더(외장 디스크 권장)를 적습니다.
-4. 파일을 깐 뒤 검은 창이 열려 `pos setup --service`를 진행합니다(아래 2·3과 같은 일). 끝에 **백업 암호**가 나오니 종이에 적어 안전한 곳에 두고 Enter를 누르세요. 이 암호는 어디에도 저장되지 않습니다.
-5. 아래 "3. 서비스 등록과 접속 주소"의 주소 열기부터 이어서 합니다.
+4. 파일을 깐 뒤 검은 창이 열려 `pos setup --service`를 진행합니다(아래 "처음 설정(pos setup)"과 "서비스와 접속 주소"의 일). 끝에 **백업 암호**가 나오니 종이에 적어 안전한 곳에 두고 Enter를 누르세요. 이 암호는 어디에도 저장되지 않습니다.
+5. 아래 "서비스와 접속 주소"의 주소 열기부터 이어서 합니다.
 
 - 프로그램은 `C:\Program Files\FoodBankPOS`, 설정·데이터·백업·로그는 `C:\ProgramData\FoodBankPOS`에 있습니다. `pos` 명령도 PATH에 올라가 관리자 권한 PowerShell에서 그대로 쓸 수 있습니다(설치 직후 새로 연 창에서).
 - Node.js·PostgreSQL 16·WinSW가 함께 들어 있어 따로 깔 것이 없습니다. PostgreSQL에 필요한 Visual C++ 런타임은 PC에 없거나 오래됐을 때만 설치 중에 함께 깝니다. 깔지 못하면 프로그램 파일을 바꾸지 않고 멈추고, Windows를 다시 시작해야 하면 다시 시작한 뒤 설치 파일을 다시 실행하라고 알립니다. 함께 넣은 프로그램과 라이선스는 설치 폴더의 `THIRD-PARTY.txt`에 있습니다.
@@ -33,22 +30,9 @@
 - 조용히 실행(`/VERYSILENT`)하면 파일만 깔고 처음 설정은 하지 않습니다.
 - 이미 설치된 PC에서 설치 파일을 다시 실행하면 거절합니다. 업데이트는 아래 "업데이트"를 보세요.
 
-## 1. Scoop과 pos 설치
+## 처음 설정(pos setup)
 
-Scoop이 없다면 [scoop.sh](https://scoop.sh)의 안내대로 설치합니다. 그다음:
-
-```powershell
-scoop install git
-scoop bucket add foodbank-pos https://github.com/Just-Simple0/FoodBank-POS
-scoop install -g foodbank-pos/pos
-```
-
-`pos`와 함께 Node.js(`nodejs-lts`), PostgreSQL(`postgresql`), 서비스 래퍼(`winsw`)가 설치됩니다.
-
-- **`-g`(전체 설치)를 꼭 붙이세요.** 서비스는 SYSTEM 계정으로 돌기 때문에, 관리자만 고칠 수 있는 곳(`%ProgramData%\scoop`)에 깐 프로그램만 씁니다. `-g` 없이 깔았다면 `pos setup`과 `pos service install`이 멈추고 다시 깔라고 알려 줍니다.
-- `pos setup`과 `pos service install`, `pos update`는 시작할 때 `%ProgramData%\scoop` 폴더를 관리자와 SYSTEM만 고칠 수 있게 막습니다(일반 사용자는 읽고 실행만). 그래서 이 폴더의 프로그램을 깔거나 올리는 일은 관리자 권한 PowerShell에서만 됩니다.
-
-## 2. pos setup (처음 한 번)
+마법사가 대신 실행합니다. 마법사 없이 조용히 깔았거나(`/VERYSILENT`) 처음 설정이 도중에 멈췄을 때 직접 실행합니다.
 
 ```powershell
 pos setup --manager 관리직계정@example.com --name 이름 --backup-dir E:\FoodBankPOS-backup
@@ -64,18 +48,19 @@ pos setup --manager 관리직계정@example.com --name 이름 --backup-dir E:\Fo
 2. 이 앱 전용 PostgreSQL 데이터 폴더(`pgdata`)를 만들고, 이 PC 안(127.0.0.1)에서만 접속을 받게 합니다.
 3. 앱 계정(`pos`)과 DB(`foodbank_pos`)를 만들고, 설정 파일 `pos.env`를 씁니다. DB 관리자(`postgres`) 암호는 어디에도 남기지 않습니다.
 4. DB 구조를 적용하고 첫 관리직 계정을 만듭니다.
-5. Scoop이 PostgreSQL을 다른 큰 버전으로 올리지 않게 막습니다(`scoop hold postgresql --global`). 큰 버전이 바뀌면 데이터 폴더를 그대로 쓸 수 없기 때문입니다.
 
 마지막에 **자동 백업 암호**를 한 번 보여 줍니다. 1번 폴더에서 설치한 계정의 권한을 빼지 못하면 암호는 보여 주되 실패로 끝나고, `pos service install`이 등록 전에 다시 막아 봅니다(막지 못하면 등록하지 않음). 설정이 중간에 멈춰도 그 권한은 빼고 끝나며, 그것마저 안 되면 따로 알려 줍니다. 종이에 적어 메인 PC와 떨어진 곳에 보관하세요. 메인 PC가 망가지면 이 암호 없이는 백업을 풀 수 없습니다.
 
-## 3. 서비스 등록과 접속 주소
+## 서비스와 접속 주소
+
+마법사(`pos setup --service`)가 이어서 실행합니다. 직접 할 때는:
 
 ```powershell
 pos service install
 ```
 
 - PostgreSQL(`FoodBankPOS-PostgreSQL`)과 앱(`FoodBankPOS`)이 Windows 서비스로 등록되고, PC를 켜면 자동으로 시작합니다. 앱은 비정상으로 끝나면 다시 시작합니다. PostgreSQL에도 같은 복구 설정을 걸어 보고, 걸지 못하면 화면에 알려 줍니다(서비스 관리자의 복구 탭에서 정할 수 있습니다).
-- 두 서비스는 SYSTEM 계정으로 돌고, Scoop 전체 설치(`%ProgramData%\scoop`)의 프로그램만 씁니다. 등록하기 전에 그 폴더를 관리자와 SYSTEM만 고칠 수 있게 막고, 막지 못하면 등록하지 않습니다.
+- 두 서비스는 SYSTEM 계정으로 돌고, 설치 폴더(`C:\Program Files\FoodBankPOS`)의 프로그램만 씁니다. 등록하기 전에 그 폴더를 관리자와 SYSTEM만 고칠 수 있게 막고, 막지 못하면 등록하지 않습니다.
 - 앱 로그: `%ProgramData%\FoodBankPOS\logs\`
 - 상태 보기: `pos service status`(두 서비스 상태, 앱 응답, 마지막 자동 백업)
 
@@ -84,28 +69,48 @@ pos service install
 - 주소가 열리지 않으면 로그에서 "HTTPS를 아직 열지 못했어요" 줄을 보세요. Tailscale이 꺼져 있거나, 관리 콘솔에서 MagicDNS·HTTPS 인증서가 꺼져 있거나, 다른 프로그램이 443 포트를 쓰는 경우입니다. 앱은 15초마다 다시 해 보니 고친 뒤 기다리면 열립니다.
 - `pos service install`은 Windows 방화벽에 `FoodBankPOS-HTTPS` 규칙을 만들어, 그 포트의 들어오는 연결을 Tailscale 주소(`100.64.0.0/10`)에서만 받습니다. 사무실 LAN이나 인터넷 쪽은 열지 않습니다. 메인 PC에서는 열리는데 다른 직원 기기에서만 안 열리면 이 규칙이 있는지 보세요. `pos service uninstall`이 규칙도 지웁니다.
 - 443을 다른 프로그램이 꼭 써야 하면 `pos.env`의 `HTTPS_PORT`를 바꾸고(예: `8443`) `pos service install`(방화벽 규칙을 새 포트로 바꿉니다)과 `Restart-Service FoodBankPOS`를 차례로 실행합니다. 주소 끝에 `:8443`이 붙습니다.
-- 예전 버전에서 `tailscale serve`를 켰다면 `tailscale serve reset`으로 끄고, `pos.env`의 `IDENTITY_MODE`를 `direct`로 바꾸고 `HTTPS_PORT=443`을 넣은 뒤 `pos service install`(방화벽 규칙을 만듭니다)과 `Restart-Service FoodBankPOS`를 차례로 실행합니다.
-
-### 예전 direct 설정을 HTTPS로 바꾸기
-
-예전 버전에서 `pos.env`를 직접 고쳐 `IDENTITY_MODE=direct`와 `HOST=<메인 PC의 tailnet IP>`로 쓰고 있었다면, 업데이트한 뒤에도 전처럼 `http://<tailnet IP>:<PORT>/`로 돕니다(로그에 "예전 direct 설정이라" 줄이 나옵니다). HTTPS로 바꾸려면 손님 응대가 없을 때 관리자 권한 PowerShell에서:
-
-1. 관리 콘솔 → DNS에서 MagicDNS와 HTTPS 인증서가 켜져 있는지 봅니다.
-2. `pos.env`(`C:\ProgramData\FoodBankPOS\pos.env`)를 메모장(관리자 권한)으로 열어 `HOST`를 `127.0.0.1`로 바꾸고 `HTTPS_PORT=443`을 넣습니다. 바꾸기 전 줄은 지우지 말고 앞에 `#`을 붙여 남겨 둡니다.
-3. `pos service install`(방화벽 규칙을 만듭니다)과 `Restart-Service FoodBankPOS`를 차례로 실행합니다.
-4. 로그에 `주소:` 줄이 나오면 메인 PC와 **다른 직원 기기** 한 대 이상에서 그 주소가 열리는지 확인합니다. 메인 PC에서만 열리는 것으로는 부족합니다(메인 PC 자신은 방화벽을 거치지 않습니다).
-5. 직원 기기에서 열리는 것을 확인한 뒤에만, 예전 방식으로 열던 방화벽 규칙(`PORT` 번호를 직접 연 규칙)을 지웁니다. 지우기 전에 그 규칙의 이름, 포트, 원격 주소 범위를 적어 둡니다(되돌릴 때 같은 범위로 다시 만들기 위해서).
-
-잘 안 되면 되돌립니다.
-
-- 2에서 남겨 둔 `HOST` 줄을 되살리고 `HTTPS_PORT` 줄을 지운 뒤 `Restart-Service FoodBankPOS`를 실행합니다.
-- 3에서 만든 규칙은 `Remove-NetFirewallRule -Name FoodBankPOS-HTTPS`로 지웁니다(`pos service uninstall`도 방식과 상관없이 이 규칙을 지웁니다).
-- 5에서 예전 규칙을 이미 지웠다면 적어 둔 것과 같은 포트·같은 원격 주소 범위로 다시 만듭니다. 원격 주소는 Tailscale 주소(`100.64.0.0/10`)처럼 처음과 같이 좁게 두고, 모든 주소에 열지 않습니다. 예: `New-NetFirewallRule -DisplayName '<예전 규칙 이름>' -Direction Inbound -Action Allow -Protocol TCP -LocalPort <PORT> -RemoteAddress 100.64.0.0/10`
-- 직원 기기에서 예전 주소(`http://<tailnet IP>:<PORT>/`)가 다시 열리는지 확인합니다.
 
 메인 PC의 브라우저에서 "tailnet에서 이 기기를 찾지 못했어요"가 뜨면 메인 PC가 자기 주소로 들어온 요청을 못 알아본 것이니 개발자에게 알려 주세요.
 
 첫 관리직은 **본인 기기**(관리직 계정으로 Tailscale에 로그인한 PC·폰)에서 이 주소로 접속합니다. 그러면 그 기기가 자동 등록됩니다. 메인 PC는 공용 계정이라 첫 관리직 기기가 될 수 없습니다.
+
+## 예전 설정에서 옮기기
+
+새 버전은 한 가지 방식만 씁니다: `.exe` 설치 파일로 깔고, 앱이 메인 PC의 Tailscale 주소에 HTTPS를 직접 엽니다. 그 전에 깐 시험 PC에는 아래 중 하나가 남아 있을 수 있습니다. 모두 관리자 권한 PowerShell에서 하고, 설정 파일은 `C:\ProgramData\FoodBankPOS\pos.env`입니다(관리자 권한 메모장으로 엽니다). 고치기 전 줄은 지우기 전에 다른 곳에 적어 두세요.
+
+### serve 설정이 남아 있을 때(`IDENTITY_MODE=serve`)
+
+앱이 시작하지 않고 로그(`C:\ProgramData\FoodBankPOS\logs`)와 `pos` 명령에 "예전 serve 방식 설정(IDENTITY_MODE=serve)이 남아 있어요"가 나옵니다. `pos service install`도 같은 안내를 보이고 등록하지 않습니다.
+
+1. Tailscale 관리 콘솔 → DNS에서 MagicDNS와 HTTPS 인증서가 켜져 있는지 봅니다.
+2. `pos.env`에서 `IDENTITY_MODE=serve` 줄을 지우고 저장합니다(`HOST`는 `127.0.0.1` 그대로, HTTPS 포트는 따로 적지 않으면 443).
+3. `tailscale serve reset` — Serve가 쓰던 443 포트를 비웁니다.
+4. `pos service install` — 방화벽 규칙(`FoodBankPOS-HTTPS`)을 만들고 서비스 설정을 새로 씁니다.
+5. `Restart-Service FoodBankPOS`
+6. 로그에 `주소:` 줄이 나오면 메인 PC와 **다른 직원 기기** 한 대 이상에서 그 주소(`https://<메인 PC 이름>.<tailnet 이름>.ts.net/`)가 열리는지 확인합니다. 메인 PC에서만 열리는 것으로는 부족합니다(메인 PC 자신은 방화벽을 거치지 않습니다).
+7. 메인 PC의 Tailscale이 책임자 본인 계정으로 로그인돼 있었다면 사무실 공용 계정으로 바꿉니다(아래 "메인 PC를 여러 직원이 쓸 때").
+
+### HOST에 Tailscale 주소를 적은 예전 direct 설정일 때
+
+`pos.env`에 `HOST=<메인 PC의 tailnet IP>`가 있으면 앱이 시작하지 않고 "HOST는 127.0.0.1로 두세요"가 나옵니다. 예전처럼 `http://<tailnet IP>:<PORT>/`로 여는 방식은 없어졌습니다.
+
+1. 관리 콘솔 → DNS에서 MagicDNS와 HTTPS 인증서가 켜져 있는지 봅니다.
+2. `pos.env`의 `HOST`를 `127.0.0.1`로 바꿉니다. `IDENTITY_MODE=direct` 줄은 그대로 둬도 되고 지워도 됩니다.
+3. `pos service install`(방화벽 규칙을 만듭니다)과 `Restart-Service FoodBankPOS`를 차례로 실행합니다.
+4. 위 6처럼 다른 직원 기기에서 새 주소가 열리는지 확인합니다.
+5. 열리는 것을 확인한 뒤, 예전 방식으로 열던 방화벽 규칙(`PORT` 번호를 직접 연 규칙)을 지웁니다. 지우기 전에 그 규칙의 이름, 포트, 원격 주소 범위를 적어 둡니다.
+
+### Scoop으로 깔았을 때
+
+Scoop 설치는 더 이상 쓰지 않습니다. 새 버전은 Scoop으로 받을 수 없고, 설치 파일은 Scoop 설치가 남은 PC에서 멈춥니다. 시험 PC라면 데이터를 백업해 두고 새로 까는 것이 가장 간단합니다. Scoop의 PostgreSQL은 설치 파일의 PostgreSQL 16과 큰 버전이 다를 수 있어, 데이터 폴더를 그대로 넘겨 쓰지 않습니다.
+
+1. 남길 데이터가 있으면 `pos backup`으로 백업하고, 그 파일과 백업 암호(`pos.env`의 `BACKUP_PASSWORD`)를 따로 적어 둡니다.
+2. `pos service uninstall` — 서비스 등록을 지웁니다(데이터는 남김).
+3. `scoop uninstall -g pos`. 이 앱 때문에 깐 `postgresql`, `nodejs-lts`, `winsw`도 다른 곳에 쓰지 않으면 `scoop uninstall -g`로 지웁니다.
+4. `C:\ProgramData\FoodBankPOS` 폴더를 다른 이름으로 바꾸거나 다른 곳으로 옮깁니다(설치 파일이 새 데이터 폴더를 만들 수 있게). 백업 파일이 그 안에 있다면 먼저 꺼내 둡니다.
+5. 위 "설치 파일(.exe)로 설치"대로 새로 깝니다. `tailscale serve`를 켜 두었다면 깔기 전에 `tailscale serve reset`으로 끕니다.
+6. 1에서 받은 백업을 되살리려면 아래 "백업 되살리기"를 따라 합니다(`decrypt-backup`은 1에서 적어 둔 암호를 묻습니다).
+7. 다 됐으면 4에서 옮긴 예전 폴더를 지웁니다.
 
 ## 메인 PC를 여러 직원이 쓸 때
 
@@ -131,35 +136,25 @@ pos service install
 
 ## 업데이트
 
-### 설치 파일(.exe)로 설치했다면
-
 서버가 하루 한 번 새 버전을 확인해 관리직 화면에 **새 버전** 알림을 띄웁니다. 자동으로 바꾸지는 않습니다.
 
 1. 손님 응대가 없을 때 관리 → 알림 맨 위의 **프로그램 버전**에서 **<버전>으로 업데이트**를 누르고 한 번 더 확인합니다.
 2. 몇 분 동안 모든 PC에서 앱이 멈췄다가 다시 켜집니다. 화면에 결과가 나옵니다.
 
-순서는 아래 `pos update`와 같고, 새 버전 받기만 다릅니다: 지금 버전과 새 버전의 설치 파일을 먼저 받아(`.sha256`으로 확인) → 앱 멈춤 → 업데이트 전 백업 → PostgreSQL 멈춤 → 새 설치 파일을 조용히 실행 → PostgreSQL 시작 → DB 구조 변경 적용 → 앱 시작·응답 확인. 도중에 실패하면 받아 둔 지금 버전의 설치 파일로 되돌리고 관리직 알림 **업데이트 실패**를 남깁니다. 기록은 `C:\ProgramData\FoodBankPOS\logs\update-<시각>.log`에 있습니다.
-
-- 메인 PC에서 바로 해도 됩니다: 관리자 권한 PowerShell에서 `pos update`. 화면에서 띄운 업데이트가 진행 중이면 아무것도 바꾸지 않고 끝나니, 끝난 뒤 다시 하세요(반대로 `pos update`가 도는 동안에는 화면에서 누를 수 없습니다).
-- 확인을 끄려면 `pos.env`에 `UPDATE_CHECK=off`를 넣고 `Restart-Service FoodBankPOS`.
-- PostgreSQL은 큰 버전(16)이 바뀌지 않습니다. 설치 파일에는 16의 작은 버전만 들어갑니다.
-
-### Scoop으로 설치했다면
-
-관리직 화면에도 새 버전 알림이 뜨지만, 업데이트는 메인 PC에서 합니다.
+메인 PC에서 바로 해도 됩니다(관리자 권한 PowerShell):
 
 ```powershell
 pos update --check     # 새 버전이 있는지만
 pos update             # 업데이트
 ```
 
-순서: 새 버전 확인 → 앱 서비스 멈춤 → 업데이트 전 백업(`foodbank-pos-update-….posbak`) → `scoop update pos --global` → DB 구조 변경 적용 → 앱 서비스 시작·응답 확인.
+순서: 지금 버전과 새 버전의 설치 파일을 먼저 받아(`.sha256`으로 확인) → 앱 서비스 멈춤 → 업데이트 전 백업(`foodbank-pos-update-….posbak`) → PostgreSQL 멈춤 → 새 설치 파일을 조용히 실행 → PostgreSQL 시작 → DB 구조 변경 적용 → 앱 서비스 시작·응답 확인. 도중에 실패하면 받아 둔 지금 버전의 설치 파일로 되돌리고 관리직 알림 **업데이트 실패**를 남깁니다. 화면에서 띄운 업데이트의 기록은 `C:\ProgramData\FoodBankPOS\logs\update-<시각>.log`에 있습니다.
 
-앱을 먼저 멈추는 것은 백업 뒤에 들어온 기록이 업데이트 전 백업에서 빠지지 않게 하려는 것입니다. 서비스가 아니라 `pos start`로 직접 띄운 창이 있으면(설정한 주소와 이 PC 안 주소 모두 확인) 업데이트하지 않으니 그 창을 먼저 닫으세요. 백업이 실패하면 아무것도 받지 않고 앱을 다시 켭니다. 업데이트 전에 앱이 멈춰 있었다면 멈춘 채로 둡니다.
-
-관리자 권한 PowerShell에서 실행해야 합니다. 구조 변경이나 시작, 또는 `scoop update` 자체가 도중에 실패하면 이전 버전으로 되돌리고(`scoop reset pos@이전버전`) 서비스를 다시 켭니다. DB는 자동으로 덮어쓰지 않으니, 필요하면 아래 되살리기 방법으로 업데이트 전 백업을 되살리세요. 명령이 그 방법을 화면에 함께 보여 줍니다.
-
-PostgreSQL은 `scoop hold`로 막혀 있어 `pos update`로 바뀌지 않습니다.
+- 앱을 먼저 멈추는 것은 백업 뒤에 들어온 기록이 업데이트 전 백업에서 빠지지 않게 하려는 것입니다. 서비스가 아니라 `pos start`로 직접 띄운 창이 있으면(설정한 주소와 이 PC 안 주소 모두 확인) 업데이트하지 않으니 그 창을 먼저 닫으세요. 백업이 실패하면 설치 파일을 실행하지 않고 앱을 다시 켭니다. 업데이트 전에 앱이 멈춰 있었다면 멈춘 채로 둡니다.
+- DB는 자동으로 덮어쓰지 않으니, 되돌린 뒤 필요하면 아래 되살리기 방법으로 업데이트 전 백업을 되살리세요. 명령이 그 방법을 화면에 함께 보여 줍니다.
+- 화면에서 띄운 업데이트가 진행 중이면 `pos update`는 아무것도 바꾸지 않고 끝나니, 끝난 뒤 다시 하세요(반대로 `pos update`가 도는 동안에는 화면에서 누를 수 없습니다).
+- 확인을 끄려면 `pos.env`에 `UPDATE_CHECK=off`를 넣고 `Restart-Service FoodBankPOS`.
+- PostgreSQL은 큰 버전(16)이 바뀌지 않습니다. 설치 파일에는 16의 작은 버전만 들어갑니다.
 
 ## 백업 되살리기
 
@@ -180,21 +175,19 @@ Remove-Item "$env:USERPROFILE\Documents\foodbank-restore.dump"
 - `psql`·`pg_restore`는 `pos` 계정 암호를 묻습니다. `pos.env`의 `DATABASE_URL`에 있습니다(`postgres://pos:<암호>@…`).
 - `DROP SCHEMA`는 지금 DB의 표를 모두 지웁니다. 백업보다 새 버전에서 생긴 표가 남지 않게 하려는 것입니다. 그래서 바로 앞의 `pos backup`을 꼭 하세요.
 - `pg_restore`는 하나라도 실패하면 전부 되돌립니다. 이때는 DB가 빈 상태이니, 앞에서 받은 `pos backup` 파일로 같은 순서를 다시 하세요.
-- 업데이트를 되돌린 뒤라면 `scoop cleanup pos`로 쓰지 않는 버전 폴더를 정리할 수 있습니다.
 
 ## 지우기
 
-`pos service uninstall`은 서비스 등록만 지웁니다. 데이터(`%ProgramData%\FoodBankPOS\`)와 백업은 남습니다. `scoop uninstall pos`도 데이터 폴더는 건드리지 않습니다.
+`pos service uninstall`은 서비스 등록만 지웁니다. 데이터(`%ProgramData%\FoodBankPOS\`)와 백업은 남습니다.
 
-설치 파일로 깔았다면 설정 → 앱 → FoodBank POS → 제거. 서비스 등록과 프로그램 파일만 지우고 데이터·설정·백업은 남깁니다. 다시 깔면 남은 데이터로 서비스만 다시 등록합니다. 데이터까지 없애려면 지운 뒤 `C:\ProgramData\FoodBankPOS`를 직접 지우세요(백업 파일을 먼저 옮겨 두세요).
+프로그램을 지우려면 설정 → 앱 → FoodBank POS → 제거. 서비스 등록과 프로그램 파일만 지우고 데이터·설정·백업은 남깁니다. 다시 깔면 남은 데이터로 서비스만 다시 등록합니다. 데이터까지 없애려면 지운 뒤 `C:\ProgramData\FoodBankPOS`를 직접 지우세요(백업 파일을 먼저 옮겨 두세요).
 
 ## 릴리스 만들기(개발자)
 
 1. `server/package.json`의 `version`을 올리고 병합합니다.
-2. `git tag v<버전>` → 태그를 올리면 GitHub Actions가 묶음(`foodbank-pos-<버전>.zip`)과 설치 파일(`FoodBankPOS-Setup-<버전>.exe`), 각각의 `.sha256`을 만들어 초안 릴리스에 붙입니다.
+2. `git tag v<버전>` → 태그를 올리면 GitHub Actions가 확인(타입 검사·빌드·단위 테스트·앱 묶음)을 거쳐 설치 파일(`FoodBankPOS-Setup-<버전>.exe`)과 `.sha256`을 만들어 초안 릴리스에 붙입니다.
 3. 초안을 확인하고 공개합니다. 공개하면 .exe로 설치한 PC의 관리직 화면에 하루 안에 새 버전 알림이 뜹니다.
-4. `node tools/release/update-manifest.mjs <버전> <sha256>`으로 `bucket/pos.json`을 갱신해 PR로 올립니다. 이것이 병합돼야 Scoop의 `pos update`가 새 버전을 받습니다.
 
-묶음은 로컬에서도 만들 수 있습니다: `npm run build` → `node tools/release/package.mjs --check`.
+설치 파일에 넣는 앱 묶음(zip)은 로컬에서도 만들어 확인할 수 있습니다: `npm run build` → `node tools/release/package.mjs --check`.
 
 설치 파일은 Windows에서 [Inno Setup 6](https://jrsoftware.org/isinfo.php)을 깐 뒤 `npm run build` → `node tools/release/installer.mjs`. 함께 넣는 Node·PostgreSQL·WinSW의 버전과 sha256은 `packaging/windows/deps.json`에 있습니다. 바꿀 때는 sha256도 함께 고치세요(비우면 빌드가 받은 파일의 값을 알려 주지만 태그 릴리스는 멈춥니다). Visual C++ 런타임 설치 파일은 Microsoft가 같은 주소에서 새 버전으로 바꾸므로 빌드할 때마다 새로 받고 Microsoft 서명(인증서의 조직과 Microsoft 루트 인증서 지문)을 확인합니다. Microsoft가 루트를 바꾸면 `vcredist.roots`에 새 지문을 더하세요.
