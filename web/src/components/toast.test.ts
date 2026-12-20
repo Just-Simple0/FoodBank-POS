@@ -37,6 +37,16 @@ describe("짧은 알림", () => {
     expect(calls.dismissed).toEqual([calls.shown[0]!.id]);
   });
 
+  it("닫지 않은 오류 3개가 있으면 잘 됐다는 알림·안내는 띄우지 않고 오류를 그대로 둔다", () => {
+    toastError(new Error("a"));
+    toastError(new Error("b"));
+    toastError(new Error("c"));
+    toastSuccess("됐어요");
+    toastInfo("할 일이 없었어요");
+    expect(calls.dismissed).toEqual([]);
+    expect(calls.shown.map((t) => t.kind)).toEqual(["error", "error", "error"]);
+  });
+
   it("잘 됐다는 알림은 3초 뒤 사라지고, 오류는 닫을 때까지 남으며 닫기 단추가 있다", () => {
     toastSuccess("됐어요");
     toastError(new Error("안 됐어요"));

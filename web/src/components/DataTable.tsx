@@ -277,7 +277,7 @@ function Pager({
         )}
       </p>
       {pageCount > 1 && (
-        <div className="flex items-center gap-0.5">
+        <div className="flex flex-wrap items-center gap-0.5">
           <IconButton icon="first" label="맨 처음" disabled={first} onClick={() => onPage(0)} />
           <IconButton icon="left" label="이전 쪽" disabled={first} onClick={() => onPage(pageIndex - 1)} />
           {pageWindow(pageIndex, pageCount).map((p) => (
