@@ -102,7 +102,7 @@ const count = async (table: string) => (await pool.query<{ n: number }>(`SELECT 
 
 describe("관리 화면 권한", () => {
   it("사무직은 관리 API를 못 쓴다", async () => {
-    for (const p of ["/api/admin/summary", "/api/admin/counters", "/api/admin/audit-logs", "/api/admin/cleanup/records", "/api/admin/cleanup/customers"]) {
+    for (const p of ["/api/admin/summary", "/api/admin/audit-logs", "/api/admin/cleanup/records", "/api/admin/cleanup/customers"]) {
       assert.equal((await as(staff).get(p)).status, 403, p);
     }
     assert.equal((await as(staff).get("/api/admin/backup/visits", { from: "2026-12-01", to: "2026-12-16" })).status, 403);
@@ -111,7 +111,7 @@ describe("관리 화면 권한", () => {
   });
 });
 
-describe("탭 배지와 변동 카드", () => {
+describe("탭 배지", () => {
   it("대기 계정·대기 요청·열린 알림 수", async () => {
     await pool.query("INSERT INTO users(tailscale_login, status) VALUES ('new1@example.com', 'pending'), ('new2@example.com', 'pending')");
     await pool.query("INSERT INTO approvals(type, requested_by, status) VALUES ('customer_add', 'staff@example.com', 'pending'), ('customer_add', 'staff@example.com', 'rejected')");
@@ -120,23 +120,6 @@ describe("탭 배지와 변동 카드", () => {
     const r = await as(manager).get("/api/admin/summary");
     assert.equal(r.status, 200);
     assert.deepEqual(r.body, { pendingUsers: 2, pendingApprovals: 1, openNotifications: 1 });
-  });
-
-  it("오늘(KST)과 최근 7일의 역할 변경·사용 중지·기기 해제·계정 승인 수", async () => {
-    const at = (iso: string, type: string, data: object) =>
-      pool.query("INSERT INTO audit_logs(type, actor, data, created_at) VALUES ($1, 'manager@example.com', $2, $3)", [type, JSON.stringify(data), iso]);
-    await pool.query("DELETE FROM audit_logs");
-    // 오늘 0시(KST) = 12-15 15:00Z
-    await at("2026-12-15T15:00:00Z", "user_updated", { role: ["staff", "manager"], status: ["active", "active"] });
-    await at("2026-12-15T16:00:00Z", "user_updated", { role: ["staff", "staff"], status: ["active", "disabled"] });
-    await at("2026-12-15T14:59:59Z", "user_updated", { role: ["manager", "staff"], status: ["active", "active"] });
-    // 최근 7일 = 12-10 0시(KST, 12-09 15:00Z)부터
-    await at("2026-12-09T15:00:00Z", "device_revoked", { user_id: 1, device_id: 1 });
-    await at("2026-12-09T14:59:00Z", "user_approved", { user_id: 1 });
-    await at("2026-12-16T00:00:00Z", "user_approved", { user_id: 2 });
-    const r = await as(manager).get("/api/admin/counters");
-    assert.deepEqual(r.body.today, { rolesChanged: 1, usersDisabled: 1, devicesRevoked: 0, usersApproved: 1 });
-    assert.deepEqual(r.body.week, { rolesChanged: 2, usersDisabled: 1, devicesRevoked: 1, usersApproved: 1 });
   });
 });
 

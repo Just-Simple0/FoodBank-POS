@@ -1,7 +1,7 @@
 import { useQueryClient } from "@tanstack/react-query";
 import type { ColumnDef } from "@tanstack/react-table";
 import { useMemo, useState } from "react";
-import { approveUser, refreshAdmin, unlockPin, updateUser, useCounters, useUsers, type AdminUser, type CounterSet } from "../../api/admin";
+import { approveUser, refreshAdmin, unlockPin, updateUser, useUsers, type AdminUser } from "../../api/admin";
 import { ROLE_LABEL, meKey, type Role } from "../../api/me";
 import { useActiveMe } from "../../app/Gate";
 import { Button } from "../../components/Button";
@@ -31,35 +31,6 @@ function StatusTag({ u }: { u: AdminUser }) {
   if (u.status === "pending") return <Tag tone="grain">{USER_STATUS_LABEL.pending}</Tag>;
   if (u.status === "disabled") return <Tag tone="danger">{USER_STATUS_LABEL.disabled}</Tag>;
   return <Tag tone="leaf">{USER_STATUS_LABEL.active}</Tag>;
-}
-
-const COUNTERS: { key: keyof CounterSet; label: string }[] = [
-  { key: "usersApproved", label: "계정 승인" },
-  { key: "rolesChanged", label: "역할 변경" },
-  { key: "usersDisabled", label: "사용 중지" },
-  { key: "devicesRevoked", label: "기기 해제" },
-];
-
-/** 예전 앱의 '오늘 변동'·'최근 7일 변동'. */
-function CounterCards() {
-  const q = useCounters();
-  return (
-    <div className="mb-6 grid gap-3 sm:grid-cols-2">
-      {(["today", "week"] as const).map((k) => (
-        <section key={k} className="rounded-panel border border-line bg-paper px-5 py-4" aria-busy={q.isPending || undefined}>
-          <h2 className="text-sm font-semibold text-ink-soft">{k === "today" ? "오늘 변동" : "최근 7일 변동"}</h2>
-          <dl className="mt-2 grid grid-cols-4 gap-2">
-            {COUNTERS.map((c) => (
-              <div key={c.key}>
-                <dt className="text-[13px] text-ink-soft">{c.label}</dt>
-                <dd className="num text-xl font-bold">{q.data ? formatCount(q.data[k][c.key]) : "-"}</dd>
-              </div>
-            ))}
-          </dl>
-        </section>
-      ))}
-    </div>
-  );
 }
 
 type RoleFilter = "" | Role;
@@ -400,7 +371,6 @@ export function UsersTab() {
 
   return (
     <>
-      <CounterCards />
       <div className="mb-4 flex flex-wrap items-center gap-3">
         <div className="min-w-0 flex-1 basis-64">
           <label htmlFor="admin-user-q" className="sr-only">
