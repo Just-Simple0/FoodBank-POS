@@ -1,51 +1,48 @@
 import { lazy, Suspense } from "react";
+import { cn } from "../../lib/cn";
 import { formatCount } from "../../lib/format";
-import { dayWithWeekday } from "../stats/periods";
+import { dayWithWeekday, shortDay } from "../stats/periods";
 
 export interface VisitPoint {
   day: string;
   visitors: number;
 }
 
-/**
- * 최근 10영업일 방문 추이(예전 앱의 선 그래프). 축은 없고, 마우스를 올리면 그날 숫자가 보인다.
- * 키보드·화면 읽기 프로그램으로는 '표로 보기'를 펼쳐 같은 숫자를 본다. 모든 날이 0이면 그래프 대신 안내 문구.
- */
-export function VisitTrend({ data }: { data: VisitPoint[] }) {
-  if (data.length === 0 || data.every((p) => p.visitors === 0)) {
-    return <p className="rounded-ctl bg-chip/60 px-4 py-6 text-center text-sm text-mut">표시할 방문 기록이 없어요.</p>;
-  }
+export const noVisits = (data: VisitPoint[]) => data.every((p) => p.visitors === 0);
+
+/** 최근 10영업일 방문 추이. 같은 자리에서 그래프와 표를 바꿔 본다. */
+export function VisitTrend({ data, table }: { data: VisitPoint[]; table: boolean }) {
+  if (table) return <VisitTable data={data} />;
   return (
-    <figure>
-      <Suspense fallback={<div aria-hidden="true" className="h-36" />}>
-        <TrendChart data={data} />
-      </Suspense>
-      {/* 그래프는 마우스로만 숫자가 보이니, 키보드·화면 읽기 프로그램으로도 같은 숫자를 볼 수 있게 표를 펼친다. */}
-      <details className="mt-1 text-sm">
-        <summary className="w-fit cursor-pointer rounded-ctl font-semibold text-pine">표로 보기</summary>
-        <table className="mt-2 w-full">
-          <caption className="sr-only">최근 영업일 방문 인원</caption>
-          <thead className="text-mut">
-            <tr>
-              <th scope="col" className="py-1 text-left font-medium">
-                날짜
+    <Suspense fallback={null}>
+      <TrendChart data={data} />
+    </Suspense>
+  );
+}
+
+/**
+ * 날마다 한 칸인 표. 좁은 자리로 옮기면 칸이 두세 줄로 꺾인다.
+ * 표 모양(display)을 바꾸면 브라우저가 표로 읽어 주지 않아서 role을 다시 적는다. 화면 읽기 프로그램에는 날마다 한 줄이다.
+ */
+function VisitTable({ data }: { data: VisitPoint[] }) {
+  return (
+    <div className="flex min-h-0 flex-1 items-center overflow-y-auto">
+      <table role="table" aria-label="최근 영업일 방문 인원" className="block w-full">
+        <tbody role="rowgroup" className="grid grid-cols-[repeat(auto-fit,minmax(58px,1fr))] gap-y-1.5">
+          {data.map((p, i) => (
+            <tr role="row" key={p.day} className="flex flex-col text-center">
+              <th role="rowheader" scope="row" className="num bg-surface2 py-1.5 text-[13px] font-bold text-mut">
+                <span aria-hidden>{shortDay(p.day)}</span>
+                <span className="sr-only">{dayWithWeekday(p.day)}</span>
               </th>
-              <th scope="col" className="py-1 text-right font-medium">
-                방문 인원
-              </th>
+              <td role="cell" className={cn("num py-2 text-[16px]", i === data.length - 1 && "font-extrabold text-forest")}>
+                {formatCount(p.visitors)}명
+              </td>
             </tr>
-          </thead>
-          <tbody>
-            {data.map((p) => (
-              <tr key={p.day} className="border-t border-line">
-                <td className="py-1">{dayWithWeekday(p.day)}</td>
-                <td className="num py-1 text-right">{formatCount(p.visitors)}명</td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
-      </details>
-    </figure>
+          ))}
+        </tbody>
+      </table>
+    </div>
   );
 }
 

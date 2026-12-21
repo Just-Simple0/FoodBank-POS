@@ -510,7 +510,7 @@ const BACKUP_FAIL_TEXT: Record<string, string> = {
   verify_failed: "다 쓴 파일을 다시 읽어 확인하지 못했어요. 백업 디스크를 점검하세요.",
   timed_out: "백업이 정해진 시간 안에 끝나지 않아 그만뒀어요. 메인 PC에서 pos backup으로 다시 해 보세요.",
 };
-const backupFailText = (reason: string) => ownLabel(BACKUP_FAIL_TEXT, reason) ?? "메인 PC에서 pos backup으로 다시 해 보세요.";
+export const backupFailText = (reason: string) => ownLabel(BACKUP_FAIL_TEXT, reason) ?? "메인 PC에서 pos backup으로 다시 해 보세요.";
 
 export type AdminTab = "approvals" | "users" | "alerts" | "data" | "audit";
 
