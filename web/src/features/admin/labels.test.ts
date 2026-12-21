@@ -58,6 +58,23 @@ describe("승인 요청 대상·내용", () => {
     expect(approvalSummary(a)).toBe("새 고객 3, 고침 4, 중단 2");
   });
 
+  it("고객 추가 요청의 상태·구분·분류와, 엑셀 올리기의 방식·중단될 고객이 보인다(#35)", () => {
+    const add = approval({ payload: { customer: { name: "박구름", birth: "1950-07-01", gender: null, status: "중단", userType: "차상위계층", category: "독거어르신", note: "" } } });
+    expect(approvalSummary(add)).toBe("새 고객 · 중단 · 차상위계층 · 독거어르신");
+    expect(approvalChanges(add)).toEqual(["이름: 박구름", "생년월일: 1950. 7. 1.", "상태: 중단", "이용자구분: 차상위계층", "이용자분류: 독거어르신"]);
+    const bulk = approval({
+      type: "customer_bulk_upload",
+      payload: {
+        rowCount: 1,
+        mode: "all-support-stop-others",
+        summary: { total: 1, new: 0, update: 1, same: 0, error: 0, stop: 2 },
+        stop: [{ id: 1, name: "문이슬", birth: "1949-10-21" }, { id: 2, name: "이바다", birth: null }],
+      },
+    });
+    expect(approvalSummary(bulk)).toBe("새 고객 0, 고침 1, 중단 2 · 모두 지원으로, 명단에 없는 지원 고객은 중단");
+    expect(approvalChanges(bulk)).toEqual(["상태 처리: 모두 지원으로, 명단에 없는 지원 고객은 중단", "중단될 고객 2명: 문이슬 (1949. 10. 21.), 이바다"]);
+  });
+
   it("상품 삭제 요청은 요청할 때의 상품 이름·분류와 점수·바코드", () => {
     const a = approval({ type: "product_delete", targetId: 3, payload: { version: "v1", name: "두유", category: "음료", price: 1.5, barcode: "8801234567893" } });
     expect(approvalTypeLabel(a.type)).toBe("상품 삭제");
