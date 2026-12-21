@@ -32,6 +32,7 @@ import { ProductEntry, type EntryBusy, type ProductEntryHandle } from "./Product
 import { RecordBar, Why, wideButton, type RecordBarHandle } from "./RecordBar";
 import { diffText, LimitChips, ScoreCard } from "./ScoreCard";
 import { useCartShortcuts } from "./useCartShortcuts";
+import { useOverLimitAlert } from "./useOverLimitAlert";
 
 /** 제공 기록의 품목을 장바구니 줄로. 같은 상품이 두 줄이면 합친다. */
 function linesOf(p: Provision): CartLine[] {
@@ -316,6 +317,7 @@ function ExchangeEditor({
   const from = provision.total;
   const diff = fromTenths(toTenths(total) - toTenths(from));
   const violations = useMemo(() => categoryViolations(lines, policies.data ?? []), [lines, policies.data]);
+  useOverLimitAlert(lines, total, violations);
   const parts = useMemo(() => pointParts(lines, violations), [lines, violations]);
   const chips = useMemo(() => limitChips(lines, policies.data ?? []), [lines, policies.data]);
   const unchanged = sameLines(original, lines);

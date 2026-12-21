@@ -5,6 +5,7 @@ import { PinChangeForm } from "../../app/PinScreens";
 import { Tag } from "../../components/Tag";
 import { Card } from "./Card";
 import { DevicesCard } from "./DevicesCard";
+import { PcCard } from "./PcCard";
 
 function Row({ label, children }: { label: string; children: ReactNode }) {
   return (
@@ -54,22 +55,23 @@ function AccountCard() {
 }
 
 /**
- * 계정·기기(ME-04~06): 왼쪽은 나에 대한 것(계정 · PIN), 오른쪽은 내 기기 표.
- * 창이 1200px보다 좁으면 한 줄로 세우고 이 안에서만 넘긴다.
+ * 계정·기기(ME-04~06): 왼쪽은 나에 대한 것(계정 · 이 PC · PIN), 오른쪽은 내 기기 표.
+ * 창이 1360px보다 좁으면 한 줄로 세우고 이 안에서만 넘긴다.
  */
 export function AccountTab() {
   const me = useActiveMe();
   return (
-    <div className="-m-1 flex min-h-0 flex-1 flex-col gap-3.5 overflow-y-auto p-1 min-[1200px]:grid min-[1200px]:grid-cols-[minmax(420px,560px)_minmax(0,1fr)] min-[1200px]:grid-rows-[minmax(0,1fr)] min-[1200px]:gap-x-5 min-[1200px]:overflow-hidden">
-      <div className="flex shrink-0 flex-col gap-3.5 min-[1200px]:-m-1 min-[1200px]:min-h-0 min-[1200px]:overflow-y-auto min-[1200px]:p-1 [&>*]:shrink-0">
+    <div className="-m-1 flex min-h-0 flex-1 flex-col gap-3.5 overflow-y-auto p-1 min-[1360px]:grid min-[1360px]:grid-cols-[clamp(420px,38%,560px)_minmax(0,1fr)] min-[1360px]:grid-rows-[minmax(0,1fr)] min-[1360px]:gap-x-5 min-[1360px]:overflow-hidden">
+      <div className="flex shrink-0 flex-col gap-3.5 min-[1360px]:-m-1 min-[1360px]:min-h-0 min-[1360px]:overflow-y-auto min-[1360px]:p-1 [&>*]:shrink-0">
         <AccountCard />
+        <PcCard />
         {me.user.pinSet && (
           <Card title="PIN" description="메인 PC에서 나를 고른 뒤 넣는 숫자 6자리예요. 다른 사람이 알게 됐으면 바꾸세요.">
             <PinChangeForm />
           </Card>
         )}
       </div>
-      <div className="flex min-w-0 shrink-0 flex-col max-[1199px]:h-[420px] min-[1200px]:min-h-0 min-[1200px]:shrink">
+      <div className="flex min-w-0 shrink-0 flex-col max-[1359px]:h-[420px] min-[1360px]:min-h-0 min-[1360px]:shrink">
         <DevicesCard />
       </div>
     </div>

@@ -1,4 +1,4 @@
-import { screen, waitFor, within } from "@testing-library/react";
+import { cleanup, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { Me } from "../../api/me";
@@ -88,6 +88,36 @@ describe("계정·기기", () => {
     down = false;
     await u.click(screen.getByRole("button", { name: "다시 불러오기" }));
     expect(await screen.findByText("지금 쓰는 기기")).toBeInTheDocument();
+  });
+});
+
+describe("이 PC: 막혔을 때 알림음(#40)", () => {
+  it("처음엔 켜져 있고, 끄면 이 브라우저에만 저장하며 서버에 보내지 않는다. 다시 열어도 꺼져 있다", async () => {
+    const u = userEvent.setup();
+    const { calls } = open(me());
+    const sw = await screen.findByRole("switch", { name: "막혔을 때 알림음" });
+    expect(sw).toBeChecked();
+    await u.click(sw);
+    expect(sw).not.toBeChecked();
+    expect(await screen.findByText("이 PC에서 알림음을 껐어요.")).toBeInTheDocument();
+    expect(localStorage.getItem("fbpos.alertSound")).toBe("off");
+    expect(calls.every((c) => (c.init?.method ?? "GET") === "GET")).toBe(true);
+
+    cleanup();
+    open(me());
+    const again = await screen.findByRole("switch", { name: "막혔을 때 알림음" });
+    expect(again).not.toBeChecked();
+    again.focus();
+    await u.keyboard(" ");
+    expect(again).toBeChecked();
+    expect(await screen.findByText("이 PC에서 알림음을 켰어요.")).toBeInTheDocument();
+  });
+
+  it("소리를 못 내는 브라우저에서 들어 보기를 눌러도 아무 일 없이 넘어간다", async () => {
+    const u = userEvent.setup();
+    open(me());
+    await u.click(await screen.findByRole("button", { name: "들어 보기" }));
+    expect(screen.getByRole("region", { name: "이 PC" })).toBeInTheDocument();
   });
 });
 

@@ -23,6 +23,7 @@ import { Note } from "../../components/Note";
 import { PointBox } from "../../components/PointBox";
 import { Tag } from "../../components/Tag";
 import { toastError, toastInfo, toastSuccess } from "../../components/toast";
+import { alertBlocked } from "../../lib/alertSound";
 import { cn } from "../../lib/cn";
 import { formatDateTime, formatDay, formatPhone, todayKst } from "../../lib/format";
 import { josa } from "../../lib/josa";
@@ -37,6 +38,7 @@ import { ProductEntry, type EntryBusy, type ProductEntryHandle } from "./Product
 import { RecordBar, Why, wideButton, type RecordBarHandle } from "./RecordBar";
 import { LimitChips, ScoreCard } from "./ScoreCard";
 import { useCartShortcuts } from "./useCartShortcuts";
+import { useOverLimitAlert } from "./useOverLimitAlert";
 
 interface Visitor {
   customerId: number;
@@ -158,6 +160,8 @@ export function ProvideTab() {
       }
       // 막힌 순간(#40) 4: 이번 달에 이미 받은 고객. 대기에 넣지 않고 날짜와 함께 알린다.
       if (s.visitedThisMonth) {
+        // 그사이 다른 이름을 적었으면 안내도 뜨지 않으니 소리도 내지 않는다.
+        if (isCurrent()) alertBlocked();
         return { kind: "note", text: `${c.name}님은 이번 달 ${monthDay(s.visitedThisMonth)}에 이미 받아 갔어요. 한 달에 한 번만 제공할 수 있어요.` };
       }
       // 확인하는 사이 찾기 칸에 다른 이름을 적었으면 이 고객은 넣지 않는다.
@@ -393,6 +397,7 @@ function VisitorPanel({
   const total = cartTotal(lines);
   const violations: Violation[] = useMemo(() => categoryViolations(lines, policies.data ?? []), [lines, policies.data]);
   // 막힌 순간(#40) 3: 합계가 30점을 넘거나(기록이 막힘) violations가 생김(기록할 때 물음). 담는 동안 바로 바뀐다.
+  useOverLimitAlert(lines, total, violations);
   const pointsOver = total > POINT_LIMIT;
   const parts = useMemo(() => pointParts(lines, violations), [lines, violations]);
   const chips = useMemo(() => limitChips(lines, policies.data ?? []), [lines, policies.data]);

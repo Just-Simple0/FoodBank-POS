@@ -3,6 +3,7 @@ import { ApiError } from "../../api/client";
 import { lookupBarcode, useProductSearch, type Product } from "../../api/provision";
 import { Spinner } from "../../components/Button";
 import { cn } from "../../lib/cn";
+import { alertBlocked } from "../../lib/alertSound";
 import { formatPoints, isEan13 } from "../../lib/points";
 import { MAX_QTY } from "./cart";
 import { CategoryTag } from "../../components/CategoryTag";
@@ -92,6 +93,7 @@ export const ProductEntry = forwardRef<
 
   // 막힌 순간(#40) 1: 잘못된 바코드(13자리가 아니거나 검사 숫자가 틀림). 칸의 숫자는 남기고, 다음에 찍으면 덮어쓰이게 골라 둔다.
   function rejectBarcode(code: string, text: string) {
+    alertBlocked();
     setMessage({ tone: "error", text });
     const select = () => {
       const el = inputRef.current;
@@ -101,14 +103,17 @@ export const ProductEntry = forwardRef<
     // 서버에 물은 뒤라 칸에 되돌려 놓은 숫자는 다음 그림에서야 보인다.
     requestAnimationFrame(select);
   }
-  // 막힌 순간(#40) 2: 처음 보는 바코드 칸이 열림(줄 서 있던 다음 바코드도 여기를 지난다).
+  /** 등록 칸을 연다. 막힌 순간(#40) 2(처음 보는 바코드를 찍음, 줄 서 있던 다음 바코드)는 부르는 쪽이 울린다: 직원이 단추로 직접 연 것은 막힌 일이 아니다. */
   function showCreate(c: NewProduct) {
     creatingRef.current = c;
     setCreating(c);
   }
 
-  function openCreate(c: NewProduct) {
-    if (!creatingRef.current) return showCreate(c);
+  function openCreate(c: NewProduct, scanned = false) {
+    if (!creatingRef.current) {
+      if (scanned) alertBlocked();
+      return showCreate(c);
+    }
     if (c.barcode) {
       unknown.current.push({ barcode: c.barcode, quantity: c.quantity });
       setMessage({ tone: "info", text: `처음 보는 바코드가 하나 더 있어요(${c.barcode}).\n지금 칸을 등록하거나 닫으면 이어서 열려요.` });
@@ -136,6 +141,7 @@ export const ProductEntry = forwardRef<
     const next = unknown.current.shift();
     if (next) {
       setMessage({ tone: "info", text: `처음 보는 바코드가 하나 더 있어요(${next.barcode}).` });
+      alertBlocked();
       showCreate(next);
     } else inputRef.current?.focus();
   }
@@ -190,7 +196,7 @@ export const ProductEntry = forwardRef<
         added(await lookupBarcode(code), q);
       } catch (err) {
         if (err instanceof ApiError && err.code === "PRODUCT_NOT_FOUND") {
-          openCreate({ barcode: code, quantity: q });
+          openCreate({ barcode: code, quantity: q }, true);
         } else {
           // 못 찾은 바코드는 칸에 되돌려 둔다(칸이 비어 있을 때만, 새로 찍은 것을 지우지 않게).
           setText((t) => (t === "" ? code : t));
