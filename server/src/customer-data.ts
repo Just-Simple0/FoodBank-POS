@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { z } from "zod";
 import { text } from "./text.js";
 
@@ -46,8 +47,8 @@ export function stripRrn(s: string): string {
   return s.replace(new RegExp(RRN_SOURCE, "g"), "").trim();
 }
 
-/** 담당자에게 숨기는 칸(상태·이용자구분·이용자분류). */
-export const MANAGER_ONLY_FIELDS = ["status", "userType", "category"] as const;
+/** 담당자의 목록·내보내기에서 빼는 칸(상태·이용자구분·이용자분류). 고객 정보 판에는 보인다(#35). */
+const LIST_HIDDEN_FIELDS = ["status", "userType", "category"] as const;
 
 /** 고객 한 명의 값(화면·API에서 쓰는 이름). */
 export interface CustomerFields {
@@ -251,10 +252,20 @@ export function diffFields(before: CustomerFields, after: Partial<CustomerFields
   return out;
 }
 
-/** 담당자에게 보일 값. 숨기는 칸을 뺀다. */
-export function visibleFields<T extends Partial<Record<FieldName, unknown>>>(v: T, manager: boolean): T {
+/**
+ * 비고를 뺀 나머지 칸을 줄인 값. 담당자는 비고를 바로 고칠 수 있어(#34) 승인을 기다리는 사이 비고만 바뀔 수 있다.
+ * 승인할 때 판(version)이 달라도 이 값이 같으면 비고만 바뀐 것이라 그대로 반영한다(비고는 건드리지 않는다).
+ */
+export function digestWithoutNote(v: CustomerFields): string {
+  return createHash("sha256")
+    .update(JSON.stringify(FIELD_NAMES.filter((k) => k !== "note").map((k) => v[k])))
+    .digest("base64url");
+}
+
+/** 목록·내보내기에 보일 값. 담당자에게는 숨기는 칸을 뺀다. */
+export function listFields<T extends Partial<Record<FieldName, unknown>>>(v: T, manager: boolean): T {
   if (manager) return v;
   const copy = { ...v };
-  for (const k of MANAGER_ONLY_FIELDS) delete copy[k];
+  for (const k of LIST_HIDDEN_FIELDS) delete copy[k];
   return copy;
 }

@@ -4,7 +4,6 @@ import {
   COLUMN,
   CUSTOMER_COLS,
   fieldsOf,
-  MANAGER_ONLY_FIELDS,
   NAME_NORM_SQL,
   normalizeName,
   stripRrn,
@@ -100,9 +99,7 @@ export function cleanName(s: string): string {
   return tidyName(tidyName(s).replace(/^\d+ ?[.)\-] ?/, ""));
 }
 
-function normalizeRow(raw: ImportRow, today: string, staff = false): Normalized {
-  // 담당자가 올린 파일의 상태·이용자구분·이용자분류 칸은 읽지 않는다.
-  const r = staff ? { ...raw, status: "", userType: "", category: "" } : raw;
+function normalizeRow(r: ImportRow, today: string): Normalized {
   const errors: string[] = [];
   const warnings: string[] = [];
   const given: Partial<CustomerFields> = {};
@@ -178,15 +175,23 @@ interface PlannedRow {
   customerId?: number;
   /** 새 고객이면 넣을 값 전체, 있던 고객이면 바뀌는 칸만. */
   values: Partial<CustomerFields>;
+  /** 있던 고객이면 바뀌는 칸의 지금 값(미리 보기의 '전 → 뒤'). */
+  before?: Partial<CustomerFields>;
   /** 있던 고객의 판(고친 시각). 미리 본 뒤 다른 자리에서 고쳤는지 비교에 쓴다. */
   version?: string;
   errors: string[];
   warnings: string[];
 }
+/** 화면에 보일 중단될 고객. */
+export interface StopView {
+  id: number;
+  name: string;
+  birth: string | null;
+}
 interface ImportPlan {
   rows: PlannedRow[];
   /** version은 확인값(digest)에만 쓰고 화면에는 보내지 않는다. */
-  stop: { id: number; name: string; birth: string | null; version: string }[];
+  stop: (StopView & { version: string })[];
   summary: ImportSummary;
 }
 
@@ -202,9 +207,7 @@ export async function planImport(
   opts: { staff?: boolean } = {},
 ): Promise<ImportPlan> {
   const staff = opts.staff === true;
-  // 담당자는 한 명씩 고칠 때처럼 상태·이용자구분·이용자분류를 정하지 못한다. 명단에 없는 고객 중단도 책임자만.
-  if (staff && mode !== "file") throw new HttpError(403, "MANAGER_ONLY", "상태를 한꺼번에 바꾸는 올리기는 책임자만 할 수 있어요.");
-  const norm = rows.map((r) => normalizeRow(r, today, staff));
+  const norm = rows.map((r) => normalizeRow(r, today));
   const keys = [...new Set(norm.map((n) => n.key).filter(Boolean))];
   const names = keys.map((k) => k.split("|")[0]!);
   const births = keys.map((k) => k.split("|")[1]!);
@@ -275,10 +278,13 @@ export async function planImport(
       want.phoneSecondary = secondary;
     }
     const values: Partial<CustomerFields> = {};
+    const old: Partial<CustomerFields> = {};
     for (const k of Object.keys(want) as FieldName[]) {
-      if (want[k] !== before[k]) (values as Record<string, unknown>)[k] = want[k];
+      if (want[k] === before[k]) continue;
+      (values as Record<string, unknown>)[k] = want[k];
+      (old as Record<string, unknown>)[k] = before[k];
     }
-    return { ...base, action: Object.keys(values).length ? ("update" as const) : ("same" as const), customerId: c.id, values, version: c.version };
+    return { ...base, action: Object.keys(values).length ? ("update" as const) : ("same" as const), customerId: c.id, values, before: old, version: c.version };
   });
 
   let stop: ImportPlan["stop"] = [];
@@ -301,29 +307,33 @@ export async function planImport(
   };
 }
 
-/** 화면에 보여 줄 계획. 담당자에게는 숨기는 칸의 값을 뺀다. */
-export function planView(plan: ImportPlan, manager: boolean) {
+/** 화면에 보여 줄 계획. */
+export function planView(plan: ImportPlan) {
   return {
     summary: plan.summary,
-    rows: plan.rows.map((r) => {
-      const values = { ...r.values };
-      // 담당자 계획에는 숨기는 칸의 바뀜이 없다(planImport가 뺀다). 새 고객의 기본값도 보이지 않게 뺀다.
-      if (!manager) for (const k of MANAGER_ONLY_FIELDS) delete values[k];
-      return { row: r.row, action: r.action, customerId: r.customerId, values, errors: r.errors, warnings: r.warnings };
-    }),
-    stop: plan.stop.map(({ id, name, birth }) => ({ id, name, birth })),
+    rows: plan.rows.map((r) => ({ row: r.row, action: r.action, customerId: r.customerId, values: r.values, before: r.before, errors: r.errors, warnings: r.warnings })),
+    stop: stopView(plan),
   };
+}
+
+export function stopView(plan: ImportPlan): StopView[] {
+  return plan.stop.map(({ id, name, birth }) => ({ id, name, birth }));
 }
 
 export function sameSummary(a: ImportSummary, b: ImportSummary): boolean {
   return (Object.keys(a) as (keyof ImportSummary)[]).every((k) => a[k] === b[k]);
 }
 
-/** 계획대로 넣고 고친다. 트랜잭션 안에서 부른다. */
-export async function applyImport(db: Queryable, plan: ImportPlan, mode: ImportMode, actor: string): Promise<{ created: number; updated: number; stopped: number }> {
+/** 오류 줄이 있으면 '명단에 없는 고객 중단'을 막는다(빠진 줄 때문에 엉뚱한 고객이 중단되지 않게). 담당자는 요청할 때부터. */
+export function assertApplicable(plan: ImportPlan, mode: ImportMode): void {
   if (mode === "all-support-stop-others" && plan.summary.error > 0) {
     throw new HttpError(400, "IMPORT_HAS_ERRORS", "오류가 있는 줄이 있으면 '명단에 없는 고객 중단'을 할 수 없어요. 파일을 고친 뒤 다시 올리세요.");
   }
+}
+
+/** 계획대로 넣고 고친다. 트랜잭션 안에서 부른다. */
+export async function applyImport(db: Queryable, plan: ImportPlan, mode: ImportMode, actor: string): Promise<{ created: number; updated: number; stopped: number }> {
+  assertApplicable(plan, mode);
   let created = 0;
   let updated = 0;
   for (const r of plan.rows) {

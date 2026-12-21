@@ -43,11 +43,14 @@ type ListRow = ApprovalRow & {
   target_hidden?: boolean;
 };
 
-function view(a: ListRow) {
-  // 일괄 올리기 요청은 줄이 많아 목록에는 줄 수와 요약만 싣는다.
+function view(a: ListRow, forManager = true) {
+  // 일괄 올리기 요청은 줄이 많아 목록에는 줄 수와 요약, 중단될 고객만 싣는다.
+  // 담당자의 '내가 보낸 승인 요청'에는 중단될 고객 이름을 싣지 않는다: 승인 뒤에는 볼 수 없는 고객이 된다(설계 3장).
   const payload =
     a.type === "customer_bulk_upload" && a.payload && typeof a.payload === "object"
-      ? (({ rows, ...rest }: { rows?: unknown[] }) => ({ ...rest, rowCount: rows?.length ?? 0 }))(a.payload as { rows?: unknown[] })
+      ? (({ rows, stop, ...rest }: { rows?: unknown[]; stop?: unknown[] }) => ({ ...rest, rowCount: rows?.length ?? 0, ...(forManager && stop ? { stop } : {}) }))(
+          a.payload as { rows?: unknown[]; stop?: unknown[] },
+        )
       : a.payload;
   return {
     id: a.id,
@@ -98,7 +101,7 @@ export function adminApprovalsRouter(pool: Pool, deps: AccessDeps, now: () => Da
     const { status } = listQuery.parse(req.query);
     // 관리 화면에 요청자·처리자 이름과, 고객 요청이면 대상 고객의 이름도 보인다.
     const { rows } = await pool.query<ListRow>(`${listSelect(true)} WHERE a.status = $1 ORDER BY a.requested_at DESC, a.id DESC LIMIT 200`, [status]);
-    res.json({ approvals: rows.map(view) });
+    res.json({ approvals: rows.map((a) => view(a)) });
   });
 
   r.post("/:id/approve", async (req, res) => {
@@ -165,7 +168,7 @@ export function myApprovalsRouter(pool: Pool, deps: AccessDeps): Router {
       `${listSelect(me.role === "manager")} WHERE a.requested_by = $1 ORDER BY a.requested_at DESC, a.id DESC LIMIT 100`,
       [me.tailscale_login],
     );
-    res.json({ approvals: rows.map(view) });
+    res.json({ approvals: rows.map((a) => view(a, me.role === "manager")) });
   });
 
   r.post("/:id/cancel", async (req, res) => {
@@ -181,7 +184,7 @@ export function myApprovalsRouter(pool: Pool, deps: AccessDeps): Router {
       await audit(c, "approval_cancelled", me.tailscale_login, { approvalId: id, type: a.type });
       return rows[0]!;
     });
-    res.json({ approval: view(out) });
+    res.json({ approval: view(out, me.role === "manager") });
   });
 
   return r;
