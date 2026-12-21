@@ -830,6 +830,18 @@ describe("엑셀 올리기", () => {
     ]);
   });
 
+  it("중단될 고객이 500명을 넘어도 쪽을 넘겨 끝까지 볼 수 있다", async () => {
+    const user = userEvent.setup();
+    const stop = Array.from({ length: 501 }, (_, i) => ({ id: 1000 + i, name: `가상고객${i + 1}호`, birth: null }));
+    routes({ "POST /api/customers/import/preview": () => ({ body: { summary: summary({ total: 1, new: 1, error: 0, stop: 501 }), rows: [newRow], stop } }) });
+    renderApp("/customers/import");
+    await user.click(await screen.findByRole("radio", { name: /명단에 없는 지원 고객은 중단/ }));
+    await pick(user, listFile());
+    await user.click(await screen.findByRole("tab", { name: /중단될 고객 501/ }));
+    await user.click(screen.getByRole("button", { name: "맨 끝" }));
+    expect(screen.getByRole("table", { name: "중단될 고객" })).toHaveTextContent("가상고객501호");
+  });
+
   it("오류 줄이 있으면 중단까지 하는 방식은 막는다", async () => {
     const user = userEvent.setup();
     routes({ "POST /api/customers/import/preview": () => ({ body: { summary: summary({ stop: 3 }), rows: [newRow, errorRow], stop: [] } }) });

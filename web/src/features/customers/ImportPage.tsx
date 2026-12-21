@@ -1,7 +1,7 @@
 import { useQueryClient } from "@tanstack/react-query";
 import type { ColumnDef } from "@tanstack/react-table";
 import { Tabs } from "radix-ui";
-import { useEffect, useId, useRef, useState, type ReactNode } from "react";
+import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react";
 import { ApiError } from "../../api/client";
 import {
   commitImport,
@@ -34,7 +34,6 @@ const loadImportFile = () => import("./importFile");
 const isXlsxError = (e: unknown): e is Error => e instanceof Error && e.name === "XlsxError";
 
 const MAX_ROWS = 5000;
-const SHOWN_ROWS = 500;
 
 const MODE_DESC: Record<ImportMode, string> = {
   file: "상태 칸이 비어 있으면 새 고객은 지원, 있던 고객은 그대로예요.",
@@ -452,7 +451,7 @@ function Preview({
         </PageTabList>
         {tabs.map((t) => (
           <Tabs.Content key={t.key} value={t.key} tabIndex={-1} className="flex min-h-0 flex-1 flex-col outline-none">
-            <GroupTable group={t.key} label={t.label} total={t.n} step={step} />
+            <GroupTable group={t.key} label={t.label} step={step} />
           </Tabs.Content>
         ))}
       </Tabs.Root>
@@ -504,11 +503,15 @@ function Count({ label, value, tone }: { label: string; value: number; tone?: "m
 
 const DETAIL_HEAD: Record<RowGroup, string> = { error: "고칠 점", new: "넣을 내용", update: "바뀌는 내용", stop: "바뀌는 내용" };
 
-function GroupTable({ group, label, total, step }: { group: RowGroup; label: string; total: number; step: PreviewStep }) {
-  const rows: TableRow[] =
-    group === "stop"
-      ? step.preview.stop.slice(0, SHOWN_ROWS).map((c) => ({ id: `s${c.id}`, row: null, name: c.name, birth: c.birth ? formatDay(c.birth) : "", detail: "상태 지원 → 중단" }))
-      : fileRows(group, step);
+function GroupTable({ group, label, step }: { group: RowGroup; label: string; step: PreviewStep }) {
+  // 쪽을 넘기면 대상 모두를 볼 수 있다(반영은 전체에 하므로 잘라 보이지 않는다).
+  const rows = useMemo<TableRow[]>(
+    () =>
+      group === "stop"
+        ? step.preview.stop.map((c) => ({ id: `s${c.id}`, row: null, name: c.name, birth: c.birth ? formatDay(c.birth) : "", detail: "상태 지원 → 중단" }))
+        : fileRows(group, step),
+    [group, step],
+  );
   const columns: ColumnDef<TableRow>[] = [
     ...(group === "stop"
       ? []
@@ -535,10 +538,10 @@ function GroupTable({ group, label, total, step }: { group: RowGroup; label: str
     },
     { id: "detail", header: DETAIL_HEAD[group], enableSorting: false, meta: { className: "w-3/5" }, cell: ({ row }) => row.original.detail },
   ];
-  const hint = [total > SHOWN_ROWS && `${formatCount(total)}명 가운데 처음 ${SHOWN_ROWS}줄까지 보여요`, group === "error" && "오류 줄은 올리지 않아요"].filter(Boolean).join(" · ");
+  const hint = group === "error" ? "오류 줄은 올리지 않아요" : undefined;
   return (
     <div className="flex min-h-0 flex-1 flex-col rounded-panel ring-1 ring-line">
-      <DataTable fill label={label} unit={group === "error" ? "줄" : "명"} columns={columns} data={rows} getRowId={(r) => r.id} footHint={hint || undefined} empty={`${label}이 없어요`} />
+      <DataTable fill label={label} unit={group === "error" ? "줄" : "명"} columns={columns} data={rows} getRowId={(r) => r.id} footHint={hint} empty={`${label}이 없어요`} />
     </div>
   );
 }
@@ -547,7 +550,6 @@ function fileRows(group: "error" | "new" | "update", { preview, parsed }: Previe
   const byRow = new Map(parsed.rows.map((r) => [r.row, r]));
   return preview.rows
     .filter((r) => r.action === group)
-    .slice(0, SHOWN_ROWS)
     .map((r) => {
       const src = byRow.get(r.row);
       return {
