@@ -383,7 +383,7 @@ function Pager({
           ))}
           <IconButton icon="right" label="다음 쪽" disabled={last} onClick={() => onPage(pageIndex + 1)} />
           <IconButton icon="last" label="맨 끝" disabled={last} onClick={() => onPage(pageCount - 1)} />
-          <span className="num ml-2.5 text-mut">{formatCount(pageCount)}쪽</span>
+          {!compact && <span className="num ml-2.5 text-mut">{formatCount(pageCount)}쪽</span>}
         </div>
       )}
     </nav>
