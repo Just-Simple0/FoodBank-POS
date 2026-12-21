@@ -21,7 +21,8 @@ export interface ProductEntryHandle {
 }
 
 /** 담는 칸이 하는 일. scan: 바코드(또는 이름)를 찾는 중, create: 처음 보는 바코드 등록 칸이 열려 있음. */
-export type EntryBusy = "scan" | "create" | null;
+/** scan 찾는 중, create 등록 칸이 열림, save 그 상품을 등록하는 중(끝나야 담긴다). */
+export type EntryBusy = "scan" | "create" | "save" | null;
 
 interface NewProduct {
   name?: string;
@@ -76,6 +77,7 @@ export const ProductEntry = forwardRef<
   const [open, setOpen] = useState(false);
   const [message, setMessage] = useState<Message | null>(null);
   const [creating, setCreating] = useState<NewProduct | null>(null);
+  const [saving, setSaving] = useState(false);
   // 찾고 있는 바코드들. 찍은 순서대로 담는다.
   const [pending, setPending] = useState<string[]>([]);
   const chain = useRef<Promise<void>>(Promise.resolve());
@@ -291,7 +293,7 @@ export const ProductEntry = forwardRef<
   }
 
   const looking = pending.length > 0;
-  const busy: EntryBusy = creating ? "create" : looking || waiting !== null ? "scan" : null;
+  const busy: EntryBusy = creating ? (saving ? "save" : "create") : looking || waiting !== null ? "scan" : null;
   const onBusyRef = useRef(onBusyChange);
   onBusyRef.current = onBusyChange;
   useEffect(() => onBusyRef.current?.(busy), [busy]);
@@ -472,6 +474,7 @@ export const ProductEntry = forwardRef<
           onScan={(code) => scan(code)}
           onCreated={(p) => closeCreate(p)}
           onClose={() => closeCreate()}
+          onPendingChange={setSaving}
         />
       )}
     </div>

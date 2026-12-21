@@ -52,6 +52,7 @@ export function ExchangeTab() {
   const [customer, setCustomer] = useState<CustomerHit | null>(null);
   const [selected, setSelected] = useState<Provision | null>(null);
   const [dirty, setDirty] = useState(false);
+  const [sending, setSending] = useState(false);
   /** 바꾼 내용을 버릴지 물을 때 그 뒤에 할 일. */
   const [discard, setDiscard] = useState<(() => void) | null>(null);
   const list = useExchangeable(customer?.id ?? null);
@@ -70,6 +71,12 @@ export function ExchangeTab() {
   const blocker = useBlocker(
     ({ currentLocation: a, nextLocation: b }) => dirty && (a.pathname !== b.pathname || a.search !== b.search),
   );
+  // 이미 보낸 요청은 버릴 수 없다. 답이 온 뒤에 옮기게 한다(상품만 등록되고 교환에는 담기지 않는 일이 없게).
+  useEffect(() => {
+    if (blocker.state !== "blocked" || !sending) return;
+    blocker.reset();
+    toastInfo("등록하거나 기록하는 중이에요. 끝난 뒤에 옮겨 주세요.");
+  }, [blocker, sending]);
   useEffect(() => {
     if (!dirty) return;
     const warn = (e: BeforeUnloadEvent) => e.preventDefault();
@@ -115,6 +122,7 @@ export function ExchangeTab() {
           customer={customer}
           provision={selected}
           onDirtyChange={setDirty}
+          onSendingChange={setSending}
           onBack={() => guard(closeEditor)}
           onDone={closeEditor}
         />
@@ -185,7 +193,7 @@ export function ExchangeTab() {
   function discardDialog() {
     return (
       <ConfirmDialog
-        open={discard !== null || blocker.state === "blocked"}
+        open={discard !== null || (blocker.state === "blocked" && !sending)}
         onOpenChange={(o) => {
           if (o) return;
           setDiscard(null);
@@ -273,12 +281,15 @@ function ExchangeEditor({
   customer,
   provision,
   onDirtyChange,
+  onSendingChange,
   onBack,
   onDone,
 }: {
   customer: CustomerHit;
   provision: Provision;
   onDirtyChange: (dirty: boolean) => void;
+  /** 새 상품 등록이나 교환 기록의 답을 기다리는 동안 true. */
+  onSendingChange: (sending: boolean) => void;
   onBack: () => void;
   onDone: () => void;
 }) {
@@ -315,15 +326,20 @@ function ExchangeEditor({
   const nothing = unchanged && !noteChanged;
 
   // 등록 칸에 적던 것도 떠나면 사라지니, 열려 있으면 고친 것으로 본다.
-  const dirty = !nothing || entryBusy === "create";
+  const dirty = !nothing || entryBusy === "create" || entryBusy === "save";
   useEffect(() => {
     onDirtyChange(dirty);
   }, [dirty, onDirtyChange]);
+  const sending = exchange.isPending || entryBusy === "save";
+  useEffect(() => {
+    onSendingChange(sending);
+    return () => onSendingChange(false);
+  }, [sending, onSendingChange]);
 
   const blocked =
     entryBusy === "scan"
       ? "바코드를 찾는 중이에요. 다 담기면 기록할 수 있어요."
-      : entryBusy === "create"
+      : entryBusy === "create" || entryBusy === "save"
         ? "처음 보는 바코드 칸이 열려 있어요. 등록하거나 닫으면 기록할 수 있어요."
         : lines.length === 0
           ? "담은 물품이 없어요. 바꿀 물품을 담아 주세요."

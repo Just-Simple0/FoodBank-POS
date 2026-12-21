@@ -409,7 +409,7 @@ function VisitorPanel({
         ? "이번 달에 이미 받아 간 고객이에요."
         : entryBusy === "scan"
           ? "바코드를 찾는 중이에요. 다 담기면 기록할 수 있어요."
-          : entryBusy === "create"
+          : entryBusy === "create" || entryBusy === "save"
             ? "처음 보는 바코드 칸이 열려 있어요. 등록하거나 닫으면 기록할 수 있어요."
             : lines.length === 0
               ? "담은 물품이 없어요."
@@ -421,7 +421,7 @@ function VisitorPanel({
 
   // 보내는 동안에는 담은 내용을 바꾸지 못하게 한다(보낸 것과 화면이 어긋나지 않게).
   const locked = create.isPending;
-  useEffect(() => onBusyChange(entryBusy === "create" ? BUSY_CREATE : entryBusy || locked ? BUSY : null), [onBusyChange, entryBusy, locked]);
+  useEffect(() => onBusyChange(entryBusy === "create" || entryBusy === "save" ? BUSY_CREATE : entryBusy || locked ? BUSY : null), [onBusyChange, entryBusy, locked]);
   useEffect(() => () => onBusyChange(null), [onBusyChange]);
   const lockedRef = useRef(false);
   lockedRef.current = locked;

@@ -22,6 +22,7 @@ export function NewProductPanel({
   onScan,
   onCreated,
   onClose,
+  onPendingChange,
 }: {
   name?: string;
   barcode?: string;
@@ -30,6 +31,8 @@ export function NewProductPanel({
   onScan: (code: string) => void;
   onCreated: (p: Product) => void;
   onClose: () => void;
+  /** 등록 요청을 보내고 답을 기다리는 동안 true. */
+  onPendingChange: (pending: boolean) => void;
 }) {
   const id = useId();
   const create = useCreateProduct();
@@ -40,6 +43,10 @@ export function NewProductPanel({
   const [formError, setFormError] = useState<string | null>(null);
   const bursts = { name: useScanBurst(), category: useScanBurst(), price: useScanBurst(), barcode: useScanBurst() };
   const pending = create.isPending;
+  useEffect(() => {
+    onPendingChange(pending);
+    return () => onPendingChange(false);
+  }, [pending, onPendingChange]);
 
   const input = (f: FieldName) => formRef.current?.querySelector<HTMLInputElement>(`[data-field="${f}"]`);
   useEffect(() => {

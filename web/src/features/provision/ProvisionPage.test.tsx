@@ -1081,6 +1081,32 @@ describe("물품 교환", () => {
     await waitFor(() => expect(back).toBeEnabled());
   });
 
+  it("새 상품 등록을 보낸 뒤 답이 올 때까지는 다른 탭으로 옮기지 않고, 등록되면 교환에 담긴다", async () => {
+    let answer!: () => void;
+    const wait = new Promise<void>((r) => (answer = r));
+    routes({
+      "GET /api/provisions/exchangeable?customerId=7": () => ({ body: { provisions: [provision()], days: 50 } }),
+      "GET /api/products/barcode/2000000099026": () => ({ status: 404, body: { error: "PRODUCT_NOT_FOUND", message: "등록되지 않은 바코드예요." } }),
+      "POST /api/products": async () => {
+        await wait;
+        return { status: 201, body: { product: { id: 90, name: "콩나물", category: "", price: 1, barcode: "2000000099026" } } };
+      },
+    });
+    const user = userEvent.setup();
+    const { router } = renderApp("/provision?tab=exchange");
+    await pickCustomer(user, await exchangeBox(), "김하", "김하늘");
+    await user.click(await screen.findByRole("button", { name: /교환하기/ }));
+    await user.keyboard("2000000099026{Enter}");
+    await user.type(await screen.findByLabelText("상품 이름"), "콩나물");
+    await user.type(screen.getByLabelText("점수"), "1{Enter}");
+    await user.click(screen.getByRole("link", { name: "고객" }));
+    expect((await screen.findAllByText("등록하거나 기록하는 중이에요. 끝난 뒤에 옮겨 주세요.")).length).toBeGreaterThan(0);
+    expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument();
+    expect(router.state.location.pathname).toBe("/provision");
+    answer();
+    expect(await screen.findByRole("row", { name: /콩나물/ })).toBeInTheDocument();
+  });
+
   it("목록에 제공 비고가 보이고, 품목은 그대로 두고 비고만 고칠 수 있다", async () => {
     let sent: unknown;
     routes({
