@@ -29,25 +29,26 @@ describe("상품 엑셀 칸 맞추기", () => {
   });
 
   it("\"상품\"만 적힌 제목 줄은 머리줄로 고르지 않고 아래 머리줄을 쓴다", () => {
-    const { rows, columns } = rowsFromSheet(sheet(["상품명", "점수"], [["두부", "1.5"]], "상품"));
+    const { rows, columns } = rowsFromSheet(sheet(["상품명", "점수", "바코드"], [["두부", "1.5", ""]], "상품"));
     expect(columns.headerRow).toBe(3);
     expect(rows).toEqual([{ row: 4, name: "두부", category: null, price: "1.5", barcode: "", broken: [] }]);
   });
 
   it("분류 칸이 없으면 category는 null(있던 분류를 둔다)", () => {
-    const { rows } = rowsFromSheet(sheet(["상품명", "점수"], [["라면", "1"]]));
+    const { rows } = rowsFromSheet(sheet(["상품명", "점수", "바코드"], [["라면", "1", "2000000000015"]]));
     expect(rows[0]!.category).toBeNull();
-    expect(rows[0]!.barcode).toBe("");
+    expect(rows[0]!.barcode).toBe("2000000000015");
   });
 
   it("서버가 받는 200자보다 긴 칸은 잘라 보낸다(길이 오류는 서버가 줄마다 알려 준다)", () => {
-    const { rows } = rowsFromSheet(sheet(["상품명", "점수"], [["가".repeat(250), "1"]]));
+    const { rows } = rowsFromSheet(sheet(["상품명", "바코드"], [["가".repeat(250), "1"]]));
     expect(rows[0]!.name).toHaveLength(200);
   });
 
-  it("이름 칸이 없거나, 점수·바코드 칸이 둘 다 없으면 알려 준다", () => {
+  it("이름 칸이나 바코드 칸이 없으면 알려 준다", () => {
     expect(() => rowsFromSheet(sheet(["분류", "점수"], [["곡류", "1"]]))).toThrow(XlsxError);
-    expect(() => rowsFromSheet(sheet(["상품명", "분류"], [["라면", "면류"]]))).toThrow(/점수 칸이나 바코드 칸/);
+    expect(() => rowsFromSheet(sheet(["상품명", "분류"], [["라면", "면류"]]))).toThrow(/바코드 칸을 찾지 못했어요/);
+    expect(() => rowsFromSheet(sheet(["상품명", "점수"], [["라면", "1"]]))).toThrow(/바코드 칸을 찾지 못했어요/);
   });
 
   it("빈 양식은 내보내기와 같은 칸이라 그대로 읽힌다", () => {

@@ -51,11 +51,10 @@ export interface ParsedProducts {
 
 export function rowsFromSheet(sheet: SheetRow[]): ParsedProducts {
   const columns = findColumns(sheet);
-  if (!columns) throw new XlsxError("상품 이름 칸(상품명·이름)을 찾지 못했어요. 양식을 내려받아 칸 이름을 맞춰 주세요.");
+  if (!columns) throw new XlsxError("상품명 칸을 찾지 못했어요. 빈 양식을 받아 칸 이름을 맞춰 주세요.");
   const { fields } = columns;
-  if (fields.price === undefined && fields.barcode === undefined) {
-    throw new XlsxError("점수 칸이나 바코드 칸을 찾지 못했어요. 양식을 내려받아 칸 이름을 맞춰 주세요.");
-  }
+  // 바코드 칸이 없으면 모든 줄이 오류가 되니 미리 보기까지 가지 않고 바로 알린다.
+  if (fields.barcode === undefined) throw new XlsxError("바코드 칸을 찾지 못했어요. 빈 양식을 받아 칸 이름을 맞춰 주세요.");
   // 서버는 칸마다 200자까지 받는다. 더 긴 칸은 잘라 보내고, 서버가 "60자를 넘어요" 같은 줄 오류로 알려 준다.
   const at = (r: SheetRow, i: number | undefined) => (i === undefined ? "" : (r.cells[i] ?? "").trim().slice(0, MAX_CELL));
   const rows: ProductImportRow[] = [];

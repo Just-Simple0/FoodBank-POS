@@ -4,14 +4,22 @@ import { useBlocker } from "react-router";
 import { ApiError } from "../../api/client";
 import { policiesKey, policyBoardKey, savePolicies, usePolicyBoard, type PolicyBoard } from "../../api/products";
 import { Button } from "../../components/Button";
+import { CategoryTag } from "../../components/CategoryTag";
+import { Switch } from "../../components/Check";
 import { ConfirmDialog } from "../../components/ConfirmDialog";
+import { EmptyState } from "../../components/EmptyState";
+import { Kbd } from "../../components/Kbd";
+import { Note } from "../../components/Note";
+import { Segmented } from "../../components/Segmented";
 import { Tag } from "../../components/Tag";
-import { toastSuccess } from "../../components/toast";
+import { toastError, toastInfo, toastSuccess } from "../../components/toast";
 import { cn } from "../../lib/cn";
 import { formatCount } from "../../lib/format";
 import type { CategoryPolicy } from "../../lib/points";
 import { inputClass } from "../../components/Field";
 import { ErrorBox } from "../../components/ErrorBox";
+import { StateCard } from "./StateCard";
+import { usePageKeys } from "./usePageKeys";
 
 type Mode = CategoryPolicy["mode"];
 interface Row {
@@ -23,6 +31,7 @@ interface Row {
 type Draft = Row | "removed";
 
 const LIMIT_MAX = 999;
+const LIMIT_ERROR = `한도를 1부터 ${LIMIT_MAX}까지 적어 주세요.`;
 const MODES: { value: Mode; label: string }[] = [
   { value: "category", label: "분류당" },
   { value: "price", label: "점수당" },
@@ -33,25 +42,23 @@ const baseRow = (c: PolicyBoard["categories"][number]): Row | null =>
 const sameRow = (a: Row | null, b: Row | null) => (a === null || b === null ? a === b : a.mode === b.mode && a.limit === b.limit && a.active === b.active);
 const limitError = (r: Row) => {
   const n = Number(r.limit);
-  return Number.isInteger(n) && n >= 1 && n <= LIMIT_MAX ? null : `1부터 ${LIMIT_MAX}까지`;
+  return r.limit !== "" && Number.isInteger(n) && n >= 1 && n <= LIMIT_MAX ? null : LIMIT_ERROR;
 };
 
 /**
  * 분류마다 한 번에 줄 수 있는 개수. 예전 앱처럼 담당자도 고칠 수 있고, 누가 바꿨는지 기록이 남는다.
  * 고친 내용은 저장을 누를 때 한꺼번에 반영한다.
  */
-export function PoliciesTab() {
+export function PoliciesTab({ onProducts }: { onProducts: () => void }) {
   const qc = useQueryClient();
   const board = usePolicyBoard();
   const [edits, setEdits] = useState<Map<string, Draft>>(new Map());
   const [pending, setPending] = useState(false);
-  const [problem, setProblem] = useState<{ kind: "stale" } | { kind: "error"; message: string } | null>(null);
-  const [showErrors, setShowErrors] = useState(false);
-  const [confirmCancel, setConfirmCancel] = useState(false);
+  /** 저장하려는데 다른 자리에서 먼저 바꿨다. */
+  const [stale, setStale] = useState(false);
   const confirmedLeave = useRef(false);
-  // 저장·버리기로 고정 줄이 사라지면 초점을 둘 곳.
-  const introRef = useRef<HTMLParagraphElement>(null);
-  const [discarded, setDiscarded] = useState(false);
+  // 저장·버리기로 아래 막대가 사라지면 초점을 둘 곳.
+  const introRef = useRef<HTMLDivElement>(null);
   // 고치기 시작할 때의 판. 그사이 다른 자리에서 바꿔 판이 새로 오면, 고친 내용으로 덮지 않고 다시 불러오게 한다.
   const [editVersion, setEditVersion] = useState<string | null>(null);
   useEffect(() => {
@@ -94,7 +101,6 @@ export function PoliciesTab() {
       else next.set(category, row);
       return next;
     });
-    setProblem((p) => (p?.kind === "error" ? null : p));
   }
 
   // 빼기 전에 고치던 내용. 되돌리면 이 내용으로 돌아간다.
@@ -126,11 +132,10 @@ export function PoliciesTab() {
   async function save() {
     if (pending || !board.data || !dirty) return;
     if (outdated) {
-      setProblem({ kind: "stale" });
+      setStale(true);
       return;
     }
     if (invalid) {
-      setShowErrors(true);
       document.querySelector<HTMLInputElement>('[data-policy-limit][aria-invalid="true"]')?.focus();
       return;
     }
@@ -145,191 +150,202 @@ export function PoliciesTab() {
       policies.push({ category: c.category, mode: row.mode, limit, active: row.active });
     }
     setPending(true);
-    setProblem(null);
     try {
       const next = await savePolicies(editVersion ?? board.data.version, policies);
       qc.setQueryData(policyBoardKey, next);
       setEdits(new Map());
-      setShowErrors(false);
       // 제공 화면의 정책 목록도 새로 받는다.
       void qc.invalidateQueries({ queryKey: policiesKey, exact: true });
       toastSuccess("분류 정책을 저장했어요.");
-      // 저장 버튼이 있던 고정 줄이 사라지므로 설명 글로 옮긴다.
+      // 저장 단추가 있던 막대가 사라지므로 설명 글로 옮긴다.
       introRef.current?.focus();
     } catch (err) {
-      if (err instanceof ApiError && err.code === "STALE") setProblem({ kind: "stale" });
+      if (err instanceof ApiError && err.code === "STALE") setStale(true);
       else if (err instanceof ApiError && err.code === "NO_CHANGES") {
         setEdits(new Map());
-        toastSuccess("바뀐 내용이 없어요.");
-      } else setProblem({ kind: "error", message: err instanceof ApiError ? err.message : "저장하지 못했어요. 잠시 뒤 다시 시도하세요." });
+        toastInfo("바뀐 내용이 없어요.");
+        introRef.current?.focus();
+      } else toastError(err, "저장하지 못했어요. 잠시 뒤 다시 눌러 주세요.");
     } finally {
       setPending(false);
     }
   }
 
   async function reload() {
-    setProblem(null);
+    setStale(false);
     setEdits(new Map());
-    setShowErrors(false);
+    introRef.current?.focus();
     await board.refetch();
   }
 
-  if (board.isPending) {
+  // 막대 안 단추라 눌린 곳이 분명해서 묻지 않는다.
+  function discard() {
+    if (pending) return;
+    setStale(false);
+    setEdits(new Map());
+    introRef.current?.focus();
+  }
+
+  usePageKeys({ onSubmit: dirty ? () => void save() : undefined });
+
+  const intro = (
+    <div ref={introRef} tabIndex={-1} className="shrink-0 rounded-note outline-none">
+      <Note>
+        켜 둔 분류는 한 번 제공할 때 한도를 넘기면 창구에서 알려 줘요(막지는 않아요). <b className="font-bold">분류당</b>은 그 분류를 모두 합쳐서,{" "}
+        <b className="font-bold">점수당</b>은 그 분류에서 점수가 같은 상품끼리 세요.
+      </Note>
+    </div>
+  );
+
+  if (board.isError && !board.data) {
     return (
-      <p role="status" className="py-10 text-center text-mut">
-        불러오는 중…
-      </p>
+      <>
+        {intro}
+        <StateCard>
+          <ErrorBox title="분류 정책을 불러오지 못했어요" onRetry={() => void board.refetch()} retrying={board.isFetching} />
+        </StateCard>
+      </>
     );
   }
-  if (board.isError) {
+  if (board.data && categories.length === 0) {
     return (
-      <ErrorBox title="분류 정책을 불러오지 못했어요" onRetry={() => void board.refetch()} retrying={board.isFetching} />
+      <>
+        {intro}
+        <StateCard>
+          <EmptyState
+            title="분류가 있는 상품이 아직 없어요"
+            action={
+              <Button size="sm" icon="left" onClick={onProducts}>
+                상품 탭으로
+              </Button>
+            }
+          >
+            상품에 분류를 적으면 여기에 보여요.
+          </EmptyState>
+        </StateCard>
+      </>
     );
   }
 
+  const th = "h-[42px] px-4 text-[13px] font-bold whitespace-nowrap text-mut max-[1199px]:px-3";
+  const td = "h-[54px] border-t border-line2 px-4 py-1.5 max-[1199px]:px-3";
   return (
     <>
-      <p ref={introRef} tabIndex={-1} className="mb-4 max-w-3xl text-mut outline-none">
-        켜 둔 분류는 한 번 제공할 때 한도를 넘기면 제공 화면에서 알려 줘요. <b className="font-semibold text-ink">분류당</b>은 그 분류를 모두 합쳐서,{" "}
-        <b className="font-semibold text-ink">점수당</b>은 그 분류에서 점수가 같은 상품끼리 세요.
-      </p>
+      {intro}
+      {(stale || outdated) && (
+        <Note tone="yellow" role="alert" className="shrink-0">
+          <span className="flex flex-wrap items-center gap-x-3 gap-y-2">
+            다른 자리에서 분류 정책을 먼저 바꿨어요. 새로 불러온 뒤 다시 고쳐 주세요. 지금 고친 내용은 사라져요.
+            <Button size="sm" icon="refresh" autoFocus={stale} onClick={() => void reload()}>
+              새로 불러오기
+            </Button>
+          </span>
+        </Note>
+      )}
 
-      {categories.length === 0 ? (
-        <p className="rounded-panel border border-line bg-surface px-6 py-10 text-center text-mut">
-          분류가 있는 상품이 아직 없어요. 상품에 분류를 적으면 여기에 보여요.
-        </p>
-      ) : (
-        // 아래 고정 줄이 맨 아래 줄의 칸을 가리지 않게, 칸으로 옮겨 갈 때 그만큼 띄운다.
-        <div className="overflow-x-auto rounded-panel border border-line bg-surface [&_button]:scroll-mb-28 [&_input]:scroll-mb-28">
-          <table className="w-full border-collapse text-[15px]" aria-label="분류 정책">
-            <thead className="bg-chip text-sm">
-              <tr>
-                <th scope="col" className="px-4 py-2.5 text-left font-semibold text-mut">
+      <div className="flex min-h-0 flex-1 flex-col overflow-hidden rounded-panel bg-surface shadow-card">
+        <div className="min-h-0 flex-1 overflow-auto overscroll-contain [&_button]:scroll-mt-[54px] [&_input]:scroll-mt-[54px]">
+          <table className="w-full border-collapse text-[14.5px]" aria-label={board.isPending ? "분류 정책 불러오는 중" : "분류 정책"} aria-busy={board.isPending || undefined}>
+            <thead className="sticky top-0 z-10">
+              <tr className="bg-surface2">
+                <th scope="col" className={cn(th, "text-left")}>
                   분류
                 </th>
-                <th scope="col" className="px-3 py-2.5 text-right font-semibold text-mut">
+                <th scope="col" className={cn(th, "text-right")}>
                   상품
                 </th>
-                <th scope="col" className="px-3 py-2.5 text-left font-semibold text-mut">
+                <th scope="col" className={cn(th, "text-left")}>
                   사용
                 </th>
-                <th scope="col" className="px-3 py-2.5 text-left font-semibold text-mut">
+                <th scope="col" className={cn(th, "text-left")}>
                   세는 방법
                 </th>
-                <th scope="col" className="px-3 py-2.5 text-left font-semibold text-mut">
+                <th scope="col" className={cn(th, "text-left")}>
                   한 번에
                 </th>
-                <th scope="col" className="px-3 py-2.5">
+                <th scope="col" className={cn(th, "text-left")}>
                   <span className="sr-only">빼기</span>
                 </th>
               </tr>
             </thead>
             <tbody>
+              {board.isPending &&
+                Array.from({ length: 5 }, (_, i) => (
+                  <tr key={i}>
+                    <td colSpan={6} className={td}>
+                      <span className="block h-3 w-2/3 animate-pulse rounded-key bg-fillh" />
+                    </td>
+                  </tr>
+                ))}
               {categories.map((c) => {
                 const d = edits.get(c.category);
                 const removed = d === "removed";
-                const row: Row = d && d !== "removed" ? d : (baseRow(c) ?? { mode: "category", limit: "1", active: false });
+                // 뺄 줄은 고치던 값 그대로 흐리게 둔다.
+                const row: Row = (d && d !== "removed" ? d : removed ? beforeRemove.current.get(c.category) : undefined) ??
+                  baseRow(c) ?? { mode: "category", limit: "1", active: false };
                 const isChanged = changed.some(([cat]) => cat === c.category);
-                const err = showErrors && row.active && !removed ? limitError(row) : null;
-                const id = `policy-${encodeURIComponent(c.category)}`;
+                const err = row.active && !removed ? limitError(row) : null;
+                const off = !row.active || removed;
+                const dim = removed && "opacity-40";
                 return (
-                  <tr key={c.category} className={cn("border-t border-line", isChanged && "bg-mint/40", removed && "text-mut")}>
-                    <th scope="row" className="px-4 py-2.5 text-left font-semibold">
-                      <span className={cn("inline-flex flex-wrap items-center gap-2 break-all", removed && "line-through")}>
-                        {c.category}
-                        {c.products === 0 && !removed && <Tag tone="yellow">상품 없음</Tag>}
-                      </span>
+                  <tr key={c.category} className={cn(isChanged ? "bg-mint2" : "hover:bg-off")}>
+                    <th scope="row" className={cn(td, "text-left font-normal", dim)}>
+                      <CategoryTag name={c.category} />
                     </th>
-                    <td className="num px-3 py-2.5 text-right text-mut">{formatCount(c.products)}</td>
-                    {removed ? (
-                      <td colSpan={3} className="px-3 py-2.5 text-sm">
-                        저장하면 이 정책을 빼요.
-                      </td>
-                    ) : (
-                      <>
-                        <td className="px-3 py-2.5">
-                          <label className="inline-flex cursor-pointer items-center gap-2 select-none">
-                            <input
-                              type="checkbox"
-                              role="switch"
-                              aria-label={`${c.category} 정책 사용`}
-                              checked={row.active}
-                              onChange={(e) => edit(c.category, { active: e.target.checked })}
-                              className="peer sr-only"
-                            />
-                            <span
-                              aria-hidden
-                              className={cn(
-                                "relative h-6 w-10 rounded-full transition-[background-color] duration-150 ease-out peer-focus-visible:outline-[2.5px] peer-focus-visible:outline-offset-2 peer-focus-visible:outline-pine",
-                                "after:absolute after:top-0.5 after:left-0.5 after:size-5 after:rounded-full after:bg-on after:shadow-sm after:transition-transform after:duration-150 after:ease-out",
-                                row.active ? "bg-forest after:translate-x-4" : "bg-mut",
-                              )}
-                            />
-                            <span className="text-sm font-semibold">{row.active ? "켬" : "끔"}</span>
-                          </label>
-                        </td>
-                        <td className="px-3 py-2.5">
-                          <div role="radiogroup" aria-label={`${c.category} 세는 방법`} className="inline-flex rounded-ctl border border-line bg-surface p-0.5">
-                            {MODES.map((m) => (
-                              <label
-                                key={m.value}
-                                className={cn(
-                                  "relative flex h-8 items-center rounded-[4px] px-3 text-sm font-semibold select-none",
-                                  "transition-[background-color,color] duration-150 ease-out has-focus-visible:outline-[2.5px] has-focus-visible:outline-offset-2 has-focus-visible:outline-pine",
-                                  !row.active ? "cursor-default opacity-55" : "cursor-pointer",
-                                  row.mode === m.value ? "bg-forest text-on" : row.active ? "text-mut hover:bg-chip hover:text-ink" : "text-mut",
-                                )}
-                              >
-                                <input
-                                  type="radio"
-                                  name={`${id}-mode`}
-                                  value={m.value}
-                                  checked={row.mode === m.value}
-                                  disabled={!row.active}
-                                  onChange={() => edit(c.category, { mode: m.value })}
-                                  className="sr-only"
-                                />
-                                {m.label}
-                              </label>
-                            ))}
-                          </div>
-                        </td>
-                        <td className="px-3 py-2.5">
-                          <div className="flex items-center gap-2">
-                            <input
-                              data-policy-limit
-                              inputMode="numeric"
-                              autoComplete="off"
-                              aria-label={`${c.category} 한 번에 줄 수 있는 개수`}
-                              aria-invalid={!!err || undefined}
-                              aria-describedby={err ? `${id}-error` : undefined}
-                              disabled={!row.active}
-                              value={row.limit}
-                              onChange={(e) => edit(c.category, { limit: e.target.value.replace(/\D/g, "").slice(0, 3) })}
-                              className={inputClass(!!err, "num h-9 w-16 text-right disabled:opacity-55")}
-                            />
-                            <span className={cn("text-sm whitespace-nowrap", !row.active && "opacity-55")}>개까지</span>
-                          </div>
-                          {err && (
-                            <p id={`${id}-error`} className="mt-1 text-sm font-medium text-red">
-                              {err}
-                            </p>
-                          )}
-                        </td>
-                      </>
-                    )}
-                    <td className="px-3 py-2.5 text-right">
-                      {removed ? (
-                        <Button size="sm" variant="quiet" onClick={() => remove(c.category, false)}>
-                          되돌리기
-                        </Button>
-                      ) : (
-                        c.products === 0 &&
-                        c.policy !== null && (
-                          <Button size="sm" variant="quiet" onClick={() => remove(c.category, true)} aria-label={`${c.category} 정책 빼기`}>
-                            빼기
+                    <td className={cn(td, "num text-right whitespace-nowrap", dim)}>
+                      {c.products === 0 ? <Tag tone="yellow">상품 없음</Tag> : `${formatCount(c.products)}개`}
+                    </td>
+                    <td className={cn(td, dim)}>
+                      <Switch checked={row.active} disabled={removed || pending} onChange={(on) => edit(c.category, { active: on })}>
+                        <span className="sr-only">{c.category} 정책 사용</span>
+                        <span aria-hidden className="text-[14px] font-semibold">
+                          {row.active ? "켬" : "끔"}
+                        </span>
+                      </Switch>
+                    </td>
+                    <td className={cn(td, dim)}>
+                      <Segmented
+                        label={`${c.category} 세는 방법`}
+                        hideLabel
+                        value={row.mode}
+                        options={MODES}
+                        disabled={off}
+                        onChange={(mode) => edit(c.category, { mode })}
+                        className={cn(!row.active && "opacity-45")}
+                      />
+                    </td>
+                    <td className={cn(td, dim)}>
+                      <span className={cn("inline-flex items-center gap-2", !row.active && "opacity-45")}>
+                        <input
+                          data-policy-limit
+                          inputMode="numeric"
+                          autoComplete="off"
+                          aria-label={`${c.category} 한 번에 줄 수 있는 개수`}
+                          aria-invalid={!!err || undefined}
+                          aria-describedby={err ? "policy-limit-error" : undefined}
+                          disabled={off}
+                          value={row.limit}
+                          onChange={(e) => edit(c.category, { limit: e.target.value.replace(/\D/g, "").slice(0, 3) })}
+                          className={inputClass(!!err, "num h-9.5 w-[84px]!")}
+                        />
+                        <span className="whitespace-nowrap">개까지</span>
+                      </span>
+                    </td>
+                    <td className={td}>
+                      {(removed || (c.products === 0 && c.policy !== null)) && (
+                        <span className="flex flex-wrap items-center gap-x-2.5">
+                          {removed && <span className="text-mut">저장하면 이 정책을 빼요.</span>}
+                          {/* 누른 뒤에도 같은 단추라 초점이 그대로 있다. */}
+                          <Button
+                            key="remove"
+                            size="sm"
+                            variant={removed ? "quiet" : "secondary"}
+                            onClick={() => remove(c.category, !removed)}
+                            aria-label={removed ? `${c.category} 정책 되돌리기` : `${c.category} 정책 빼기`}
+                          >
+                            {removed ? "되돌리기" : "빼기"}
                           </Button>
-                        )
+                        </span>
                       )}
                     </td>
                   </tr>
@@ -338,69 +354,57 @@ export function PoliciesTab() {
             </tbody>
           </table>
         </div>
-      )}
+        <div className="flex min-h-[50px] shrink-0 flex-wrap items-center justify-between gap-3 border-t border-line px-4 py-2 text-[13.5px] text-mut">
+          <span className="max-xl:hidden">
+            <Kbd keys={["Tab"]} /> 다음 칸 · <Kbd keys={["Space"]} /> 켜고 끄기 · <Kbd keys={["←", "→"]} /> 세는 방법
+          </span>
+          {board.data && <span>분류 {formatCount(categories.length)}개</span>}
+        </div>
+      </div>
 
-      {(dirty || problem) && (
-        <div className="sticky bottom-0 z-10 -mx-5 mt-6 border-t border-line bg-bg px-5 pt-3 pb-4 md:-mx-10 md:px-10">
-          <div role="alert" className="empty:hidden mb-3">
-            {(problem?.kind === "stale" || outdated) && (
-              <div className="flex flex-wrap items-center justify-between gap-3 rounded-ctl bg-redbg px-4 py-3 text-red2">
-                <p className="font-semibold">다른 자리에서 분류 정책을 먼저 바꿨어요. 새로 불러온 뒤 다시 고쳐 주세요. 지금 고친 내용은 사라져요.</p>
-                <Button size="sm" onClick={() => void reload()}>
-                  새로 불러오기
-                </Button>
-              </div>
-            )}
-            {problem?.kind === "error" && <p className="rounded-ctl bg-redbg px-3 py-2 font-medium text-red2">{problem.message}</p>}
-          </div>
-          {dirty && (
-            <div className="flex flex-wrap items-center justify-between gap-3">
-              <p className="font-semibold">
-                고친 분류 <span className="num">{formatCount(changed.length)}</span>개
-                {showErrors && invalid && <span className="ml-2 text-sm font-medium text-red">한도를 1부터 {LIMIT_MAX}까지 적어 주세요.</span>}
-              </p>
-              <div className="flex gap-2">
-                <Button onClick={() => setConfirmCancel(true)} disabled={pending}>
-                  고친 내용 버리기
-                </Button>
-                <Button variant="primary" pending={pending} onClick={() => void save()}>
-                  저장
-                </Button>
-              </div>
-            </div>
-          )}
+      {dirty && (
+        <div className="flex shrink-0 flex-wrap items-center justify-between gap-x-4 gap-y-2 rounded-ctl-lg bg-surface py-3 pr-4 pl-5 shadow-[0_-1px_0_var(--line),0_4px_16px_var(--shadow)]">
+          <p>
+            <b className="font-bold text-forest">
+              고친 분류 <span className="num">{formatCount(changed.length)}</span>개
+            </b>
+            <span role="alert" className="ml-1.5 text-[13.5px] font-semibold text-red">
+              {invalid && (
+                <>
+                  <span aria-hidden>· </span>
+                  <span id="policy-limit-error">{LIMIT_ERROR}</span>
+                </>
+              )}
+            </span>
+          </p>
+          <span className="flex gap-2">
+            <Button onClick={discard} disabled={pending}>
+              고친 내용 버리기
+            </Button>
+            <Button variant="primary" keys={["Ctrl", "Enter"]} pending={pending} disabled={invalid} onClick={() => void save()}>
+              저장
+            </Button>
+          </span>
         </div>
       )}
 
       <ConfirmDialog
-        open={confirmCancel || blocker.state === "blocked"}
+        open={blocker.state === "blocked"}
         onOpenChange={(o) => {
           if (o) return;
-          setConfirmCancel(false);
           if (!confirmedLeave.current && blocker.state === "blocked") blocker.reset();
           confirmedLeave.current = false;
         }}
         title="고친 분류 정책을 버릴까요?"
         description="저장하지 않은 내용은 사라져요."
-        confirmLabel={blocker.state === "blocked" ? "버리고 이동" : "버리기"}
+        confirmLabel="버리고 이동"
         cancelLabel="계속 고치기"
-        destructive
+        keepFirst
         onConfirm={() => {
           confirmedLeave.current = true;
           setEdits(new Map());
-          setShowErrors(false);
-          setProblem(null);
           if (blocker.state === "blocked") blocker.proceed();
-          else setDiscarded(true);
         }}
-        restoreFocus={
-          discarded
-            ? () => {
-                setDiscarded(false);
-                introRef.current?.focus();
-              }
-            : undefined
-        }
       />
     </>
   );
