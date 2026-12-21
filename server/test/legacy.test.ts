@@ -436,7 +436,7 @@ describe("시험용 합성 데이터", () => {
       "/api/stats/overview",
       "/api/stats/month?month=2026-12",
       "/api/stats/provisions?from=2026-07-01&to=2026-12-17",
-      "/api/stats/visits?fy=26-27",
+      "/api/stats/visits?from=2026-03-01&to=2026-12-17",
       "/api/stats/lifelove?quarter=2026-Q4",
       "/api/customers",
       "/api/products",
