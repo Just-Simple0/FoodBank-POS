@@ -7,6 +7,7 @@ import { EmptyState } from "../../components/EmptyState";
 import { ErrorBox } from "../../components/ErrorBox";
 import { inputClass } from "../../components/Field";
 import { Icon } from "../../components/Icon";
+import { cn } from "../../lib/cn";
 import { formatCount } from "../../lib/format";
 import { useSlashFocus } from "../../lib/useSlashFocus";
 import { eanPath } from "./ean";
@@ -174,7 +175,8 @@ export function BarcodePrintPage({ onClose, onAdd }: { onClose: () => void; onAd
           <section
             aria-label="인쇄 미리 보기"
             tabIndex={sheets.length > 1 ? 0 : undefined}
-            className="sheet-preview flex min-h-0 flex-1 flex-col items-center gap-4 overflow-y-auto overscroll-contain rounded-panel bg-fillh p-4"
+            // 종이 폭을 판 폭에 맞추므로, 여러 장이면 스크롤 막대 자리를 처음부터 빼 둔다(가로 막대가 생기지 않게).
+            className={cn("sheet-preview flex min-h-0 flex-1 flex-col items-center gap-4 overflow-x-hidden overscroll-contain rounded-panel bg-fillh p-4", sheets.length > 1 ? "overflow-y-scroll" : "overflow-y-hidden")}
           >
             {(sheets.length > 0 ? sheets : [NONE]).map((items, i) => (
               <Sheet key={i} items={items} label={`${i + 1}번째 장`} />
