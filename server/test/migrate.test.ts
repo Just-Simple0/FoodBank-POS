@@ -30,7 +30,7 @@ describe("마이그레이션", () => {
       "SELECT table_name FROM information_schema.tables WHERE table_schema = 'public'",
     );
     const names = new Set(rows.map((r) => r.table_name));
-    for (const t of ["users", "devices", "customers", "products", "provisions", "visits", "approvals", "audit_logs", "notifications", "backup_runs"]) {
+    for (const t of ["users", "devices", "customers", "products", "provisions", "visits", "approvals", "audit_logs", "notifications", "backup_runs", "today_settings"]) {
       assert.ok(names.has(t), `${t} 표가 없어요`);
     }
   });
@@ -58,6 +58,21 @@ describe("마이그레이션", () => {
     assert.deepEqual(await migrate(db.pool), ["008"]);
     const { rows } = await db.pool.query<{ note: string }>("SELECT note FROM provisions");
     assert.deepEqual(rows, [{ note: "" }]);
+  });
+
+  it("받는 사람 칸이 없던 때의 알림(#47)은 그대로 책임자 모두의 알림으로 남는다", async () => {
+    // 009·010 이전 모양으로 되돌린다.
+    await db.pool.query("DROP TABLE today_settings");
+    await db.pool.query("ALTER TABLE notifications DROP CONSTRAINT notifications_user_kind_check, DROP COLUMN user_id");
+    await db.pool.query("DROP INDEX IF EXISTS notifications_one_per_request, notifications_user_open");
+    await db.pool.query("DELETE FROM schema_migrations WHERE version IN ('009', '010')");
+    await db.pool.query("INSERT INTO notifications(kind, detail) VALUES ('pending_approval', '{\"approvalId\":1}'), ('pin_locked', '{}')");
+    assert.deepEqual(await migrate(db.pool), ["009", "010"]);
+    const { rows } = await db.pool.query("SELECT kind, user_id FROM notifications ORDER BY id");
+    assert.deepEqual(rows, [
+      { kind: "pending_approval", user_id: null },
+      { kind: "pin_locked", user_id: null },
+    ]);
   });
 
   it("같은 번호의 마이그레이션 파일이 둘이면 거절", () => {

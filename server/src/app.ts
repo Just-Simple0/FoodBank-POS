@@ -21,6 +21,7 @@ import { resolvePinSession } from "./pin-session.js";
 import { categoryPoliciesRouter, productsRouter } from "./routes/products.js";
 import { provisionsRouter } from "./routes/provisions.js";
 import { dashboardRouter } from "./routes/dashboard.js";
+import { myTodayRouter } from "./routes/today.js";
 import { statsRouter } from "./routes/stats.js";
 import { HolidayCalendar, nagerHolidays, type HolidaySource } from "./holidays.js";
 import { WhoIsUnavailableError, type WhoIs } from "./tailscale/whois.js";
@@ -121,6 +122,7 @@ export function createApp(opts: AppOptions) {
 
   app.use("/api/pin", pinRouter(opts.pool, deps, now));
   app.use("/api/me/approvals", myApprovalsRouter(opts.pool, deps));
+  app.use("/api/me", myTodayRouter(opts.pool, deps));
   app.use("/api/me", meRouter(opts.pool, deps, now));
   app.use("/api/admin/approvals", adminApprovalsRouter(opts.pool, deps, now));
   if (opts.updates) app.use("/api/admin", adminUpdateRouter(opts.pool, deps, opts.updates, now));

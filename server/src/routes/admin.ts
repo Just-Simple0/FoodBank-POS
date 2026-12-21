@@ -336,7 +336,7 @@ export function adminRouter(pool: Pool, deps: AccessDeps, now: () => Date = () =
     const { open } = notificationsQuery.parse(req.query);
     const { rows } = await pool.query(
       `SELECT id, kind, detail, created_at, resolved_by, resolved_at FROM notifications
-        WHERE ($1::boolean IS NULL OR (resolved_at IS NULL) = $1)
+        WHERE user_id IS NULL AND ($1::boolean IS NULL OR (resolved_at IS NULL) = $1)
           AND (resolved_at IS NULL OR created_at >= $2)
         ORDER BY created_at DESC, id DESC`,
       [open === undefined ? null : open === "1", new Date(now().getTime() - NOTIFICATION_DAYS * 86_400_000)],
@@ -357,7 +357,7 @@ export function adminRouter(pool: Pool, deps: AccessDeps, now: () => Date = () =
   r.post("/notifications/:id/resolve", async (req, res) => {
     const { id } = idParam.parse(req.params);
     const { rowCount } = await pool.query(
-      "UPDATE notifications SET resolved_by = $2, resolved_at = now() WHERE id = $1 AND resolved_at IS NULL",
+      "UPDATE notifications SET resolved_by = $2, resolved_at = now() WHERE id = $1 AND user_id IS NULL AND resolved_at IS NULL",
       [id, req.access!.user.id],
     );
     if (!rowCount) throw new HttpError(404, "NOTIFICATION_NOT_FOUND", "열린 알림이 아니에요.");

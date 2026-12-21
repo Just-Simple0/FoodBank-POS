@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import express, { Router, type Request } from "express";
 import { z } from "zod";
-import { audit } from "../access.js";
+import { audit, notifyRequester } from "../access.js";
 import { requestApproval } from "../customer-store.js";
 import { tidyName } from "../customer-data.js";
 import type { Pool, Queryable } from "../db.js";
@@ -169,6 +169,7 @@ async function rejectPendingDeletes(c: Queryable, productId: number, userId: num
       "UPDATE notifications SET resolved_by = $2, resolved_at = now() WHERE kind = 'pending_approval' AND resolved_at IS NULL AND detail->>'approvalId' = $1::text",
       [r.id, userId],
     );
+    await notifyRequester(c, r.id, "rejected");
     await audit(c, "approval_rejected", actor, { approvalId: Number(r.id), type: "product_delete", reason: "product_deleted" });
   }
 }

@@ -1,6 +1,6 @@
 import { Router } from "express";
 import { z } from "zod";
-import { audit } from "../access.js";
+import { audit, notifyRequester } from "../access.js";
 import { summarySchema } from "../customer-import.js";
 import { applyApproval, CUSTOMER_APPROVAL_TYPES, planBulkRequest, type ApprovalRow, type BulkPayload } from "../customer-store.js";
 import type { Client, Pool, Queryable } from "../db.js";
@@ -225,6 +225,7 @@ export function adminApprovalsRouter(pool: Pool, deps: AccessDeps, now: () => Da
         [id, me.tailscale_login, JSON.stringify(result)],
       );
       await closeNotice(c, id, me.id);
+      await notifyRequester(c, id, "approved");
       await audit(c, "approval_approved", me.tailscale_login, { approvalId: id, type: a.type, ...result });
       return rows[0]!;
     });
@@ -242,6 +243,7 @@ export function adminApprovalsRouter(pool: Pool, deps: AccessDeps, now: () => Da
         [id, me.tailscale_login, note || null],
       );
       await closeNotice(c, id, me.id);
+      await notifyRequester(c, id, "rejected");
       await audit(c, "approval_rejected", me.tailscale_login, { approvalId: id, type: a.type });
       return rows[0]!;
     });
@@ -265,6 +267,16 @@ export function myApprovalsRouter(pool: Pool, deps: AccessDeps): Router {
       [me.tailscale_login],
     );
     res.json({ approvals: rows.map((a) => approvalView(a, me.role === "manager")) });
+  });
+
+  // 내 요청을 열어 결과를 봤음: 그 요청의 내 알림만 확인 처리한다(#47). 남의 요청은 없는 것처럼.
+  r.post("/:id/seen", async (req, res) => {
+    const { id } = idParam.parse(req.params);
+    const me = req.access!.user;
+    const own = await pool.query("SELECT 1 FROM approvals WHERE id = $1 AND requested_by = $2", [id, me.tailscale_login]);
+    if (!own.rowCount) throw new HttpError(404, "APPROVAL_NOT_FOUND", "없는 요청이에요.");
+    await pool.query("UPDATE notifications SET resolved_by = $2, resolved_at = now() WHERE user_id = $2 AND detail->>'approvalId' = $1::text AND resolved_at IS NULL", [id, me.id]);
+    res.status(204).end();
   });
 
   r.post("/:id/cancel", async (req, res) => {

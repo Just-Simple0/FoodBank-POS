@@ -347,7 +347,7 @@ export function customersRouter(pool: Pool, deps: AccessDeps, now: () => Date): 
 const C_NAME_NORM = nameNormSql("c.name");
 
 /** 고객 한 명의 최근 방문일(방문표와 제공표 중 늦은 날, KST). 바깥 쿼리의 고객 별칭은 c. */
-const LAST_VISIT_SQL = `SELECT GREATEST(
+export const LAST_VISIT_SQL = `SELECT GREATEST(
     (SELECT max(v.visit_date) FROM visits v WHERE v.customer_id = c.id),
     (SELECT max((p.provided_at AT TIME ZONE 'Asia/Seoul')::date) FROM provisions p WHERE p.customer_id = c.id)
   ) AS last_visit`;

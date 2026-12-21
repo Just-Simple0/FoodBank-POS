@@ -61,7 +61,8 @@ const RECORD_TABLES: { key: keyof RecordCounts; table: string; where: string; or
   { key: "approvals", table: "approvals", where: "status <> 'pending' AND COALESCE(decided_at, requested_at) < :at", order: "requested_at DESC, id DESC" },
   { key: "auditLogs", table: "audit_logs", where: "created_at < :at", order: "created_at DESC, id DESC" },
   { key: "loginEvents", table: "login_events", where: "at < :at", order: "at DESC, id DESC" },
-  { key: "notifications", table: "notifications", where: "resolved_at IS NOT NULL AND resolved_at < :at", order: "created_at DESC, id DESC" },
+  // 직원 앞으로 온 소식은 확인하지 않았어도 지운다: 그 요청이 이미 지워져 더는 열어 볼 수 없다.
+  { key: "notifications", table: "notifications", where: "COALESCE(resolved_at, CASE WHEN user_id IS NOT NULL THEN created_at END) < :at", order: "created_at DESC, id DESC" },
   { key: "deletedRequests", table: "deleted_provision_requests", where: "deleted_at < :at", order: "deleted_at DESC" },
 ];
 const bind = (where: string) => where.replace(":at", "$1::timestamptz").replace(":day", "$2::date");
