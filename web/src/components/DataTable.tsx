@@ -8,7 +8,7 @@ import {
   type RowData,
   type SortingState,
 } from "@tanstack/react-table";
-import { useEffect, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type KeyboardEvent, type ReactNode, type RefObject } from "react";
 import { cn } from "../lib/cn";
 import { formatCount } from "../lib/format";
 import { IconButton } from "./Button";
@@ -48,6 +48,16 @@ interface DataTableProps<T> {
   isSelected?: (row: T) => boolean;
   /** 이 값이 바뀌면 첫 쪽으로(예: 새 검색어). 같은 조건으로 다시 받을 때는 보던 쪽을 지킨다. */
   pageResetKey?: unknown;
+  /** 화면 아래까지 채우고 표 안에서만 넘긴다(FillPage 안에서). 머리줄은 붙어 있다. */
+  fill?: boolean;
+  /** 줄을 열 수 있을 때(4판). ↑↓·Home·End로 줄을 옮기고 Enter로 연다. 줄을 눌러도 열린다(안의 단추·링크·칸을 누른 것은 빼고). */
+  onOpenRow?: (row: T) => void;
+  /** 찾기 칸에서 ↓로 첫 줄에 들어오게 할 때 쓴다: 표가 여기에 첫 줄로 초점을 옮기는 함수를 넣는다. */
+  focusRowsRef?: RefObject<(() => void) | null>;
+  /** 아래 줄 왼쪽 끝에 두는 키 안내. */
+  footHint?: ReactNode;
+  /** 판이 옆에 열려 좁을 때 쪽 이동 줄을 짧게("1–50 / 312명"). */
+  compactPager?: boolean;
   /** 서버가 정렬하고 쪽을 나눌 때. data는 지금 쪽의 줄만, total은 전체 건수. */
   server?: ServerPaging;
 }
@@ -76,6 +86,11 @@ export function DataTable<T>({
   unit = "건",
   isSelected,
   pageResetKey,
+  fill = false,
+  onOpenRow,
+  focusRowsRef,
+  footHint,
+  compactPager = false,
   server,
 }: DataTableProps<T>) {
   const [localSorting, setSorting] = useState<SortingState>(initialSorting);
@@ -134,16 +149,43 @@ export function DataTable<T>({
   }
   const colCount = table.getVisibleLeafColumns().length;
 
+  // 줄 옮기기: Tab으로는 표에 한 번만 들어오고(고른 줄, 없으면 첫 줄), 안에서는 ↑↓로 옮긴다.
+  const bodyRef = useRef<HTMLTableSectionElement>(null);
+  const pageRows = loading ? [] : table.getRowModel().rows;
+  const [activeId, setActiveId] = useState<string | null>(null);
+  const tabStop = !onOpenRow
+    ? null
+    : (pageRows.find((r) => r.id === activeId)?.id ?? pageRows.find((r) => isSelected?.(r.original))?.id ?? pageRows[0]?.id ?? null);
+  const focusRow = (i: number) => bodyRef.current?.querySelectorAll<HTMLElement>("tr[data-row]")[i]?.focus();
+  useEffect(() => {
+    if (!focusRowsRef) return;
+    focusRowsRef.current = () => focusRow(0);
+    return () => {
+      focusRowsRef.current = null;
+    };
+  }, [focusRowsRef]);
+  const onRowKey = (e: KeyboardEvent<HTMLTableRowElement>, i: number, row: T) => {
+    if (e.target !== e.currentTarget || e.ctrlKey || e.metaKey || e.altKey || e.shiftKey) return;
+    const to = e.key === "ArrowDown" ? i + 1 : e.key === "ArrowUp" ? i - 1 : e.key === "Home" ? 0 : e.key === "End" ? pageRows.length - 1 : null;
+    if (to !== null) {
+      e.preventDefault();
+      if (to >= 0 && to < pageRows.length) focusRow(to);
+    } else if (e.key === "Enter") {
+      e.preventDefault();
+      onOpenRow?.(row);
+    }
+  };
+
   return (
-    <div className="overflow-hidden rounded-panel bg-surface shadow-card">
-      <div className="relative overflow-x-auto">
+    <div className={cn("overflow-hidden rounded-panel bg-surface shadow-card", fill && "flex min-h-0 flex-1 flex-col")}>
+      <div className={cn("relative overflow-x-auto", fill && "min-h-0 flex-1 overflow-y-auto overscroll-contain")}>
         {refreshing && !loading && (
-          <div role="status" aria-label="새로 불러오는 중" className="absolute inset-x-0 top-0 z-10 h-0.5 overflow-hidden bg-mint">
+          <div role="status" aria-label="새로 불러오는 중" className="sticky inset-x-0 top-0 left-0 z-20 -mb-0.5 h-0.5 overflow-hidden bg-mint">
             <div className="progress-bar h-full w-1/3 animate-[progress_1.1s_linear_infinite] bg-forest" />
           </div>
         )}
         <table className="w-full border-collapse text-[14.5px]" aria-label={label} aria-busy={loading || refreshing || undefined}>
-          <thead>
+          <thead className={cn(fill && "sticky top-0 z-10")}>
             {table.getHeaderGroups().map((hg) => (
               <tr key={hg.id} className="bg-surface2">
                 {hg.headers.map((h) => {
@@ -189,7 +231,7 @@ export function DataTable<T>({
               </tr>
             ))}
           </thead>
-          <tbody>
+          <tbody ref={bodyRef}>
             {loading ? (
               Array.from({ length: 5 }, (_, i) => (
                 <tr key={i}>
@@ -198,15 +240,36 @@ export function DataTable<T>({
                   </td>
                 </tr>
               ))
-            ) : table.getRowModel().rows.length === 0 ? (
+            ) : pageRows.length === 0 ? (
               <tr>
                 <td colSpan={colCount} className="border-t border-line2 px-4 text-center text-mut">
                   {typeof empty === "string" ? <EmptyState title={empty} /> : <div className="py-12">{empty}</div>}
                 </td>
               </tr>
             ) : (
-              table.getRowModel().rows.map((row) => (
-                <tr key={row.id} className={cn(isSelected?.(row.original) ? "bg-sprout" : "hover:bg-off")} aria-selected={isSelected ? isSelected(row.original) : undefined}>
+              pageRows.map((row, i) => (
+                <tr
+                  key={row.id}
+                  className={cn(
+                    isSelected?.(row.original) ? "bg-sprout" : "hover:bg-off",
+                    onOpenRow && "cursor-pointer scroll-mt-[42px] focus-visible:outline-[2.5px] focus-visible:-outline-offset-3 focus-visible:outline-pine",
+                  )}
+                  aria-selected={isSelected ? isSelected(row.original) : undefined}
+                  {...(onOpenRow
+                    ? {
+                        "data-row": "",
+                        tabIndex: row.id === tabStop ? 0 : -1,
+                        onFocus: () => setActiveId(row.id),
+                        onKeyDown: (e: KeyboardEvent<HTMLTableRowElement>) => onRowKey(e, i, row.original),
+                        onClick: (e: { target: EventTarget }) => {
+                          if (e.target instanceof Element && e.target.closest("button, a, input, select, textarea, label")) return;
+                          // 글자를 끌어 고르는 중이면 열지 않는다(전화번호 복사 등).
+                          if (window.getSelection()?.toString()) return;
+                          onOpenRow(row.original);
+                        },
+                      }
+                    : {})}
+                >
                   {row.getVisibleCells().map((cell) => {
                     const meta = cell.column.columnDef.meta;
                     return (
@@ -227,6 +290,8 @@ export function DataTable<T>({
         pageCount={pageCount}
         pageSize={pageSize}
         unit={unit}
+        hint={footHint}
+        compact={compactPager}
         onPage={(i) => table.setPageIndex(i)}
         hidden={loading}
       />
@@ -247,6 +312,8 @@ function Pager({
   pageCount,
   pageSize,
   unit,
+  hint,
+  compact,
   onPage,
   hidden,
 }: {
@@ -255,6 +322,8 @@ function Pager({
   pageCount: number;
   pageSize: number;
   unit: string;
+  hint?: ReactNode;
+  compact: boolean;
   onPage: (i: number) => void;
   hidden: boolean;
 }) {
@@ -264,15 +333,25 @@ function Pager({
   const first = pageIndex === 0;
   const last = pageIndex >= pageCount - 1;
   return (
-    <nav aria-label="쪽 이동" className="flex flex-wrap items-center justify-between gap-3 border-t border-line py-2 pr-3 pl-4 text-[13.5px]">
-      <p className="num text-mut">
-        모두 <strong className="font-semibold text-ink">{formatCount(total)}</strong>
-        {unit}
-        {total > pageSize && (
+    <nav aria-label="쪽 이동" className="flex min-h-[50px] shrink-0 flex-wrap items-center justify-between gap-3 border-t border-line py-2 pr-3 pl-4 text-[13.5px]">
+      {hint && !compact && <div className="text-mut max-xl:hidden">{hint}</div>}
+      <p className={cn("num text-mut", hint && !compact && "xl:ml-auto")}>
+        {compact ? (
           <>
-            {" "}
-            중 {formatCount(from)}–{formatCount(to)} · 한 쪽에 {formatCount(pageSize)}
+            {formatCount(from)}–{formatCount(to)} / {formatCount(total)}
             {unit}
+          </>
+        ) : (
+          <>
+            모두 <strong className="font-semibold text-ink">{formatCount(total)}</strong>
+            {unit}
+            {total > pageSize && (
+              <>
+                {" "}
+                중 {formatCount(from)}–{formatCount(to)} · 한 쪽에 {formatCount(pageSize)}
+                {unit}
+              </>
+            )}
           </>
         )}
       </p>
