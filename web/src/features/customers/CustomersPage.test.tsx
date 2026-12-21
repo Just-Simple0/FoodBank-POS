@@ -1,4 +1,4 @@
-import { screen, waitFor, within } from "@testing-library/react";
+import { act, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { CustomerDetail, CustomerPage, CustomerView, ImportPreview } from "../../api/customers";
@@ -665,6 +665,25 @@ describe("고객 추가·고치기", () => {
     await user.click(within(dialog).getByRole("button", { name: "취소" }));
     await user.click(await within(dialog).findByRole("button", { name: "버리고 닫기" }));
     await noPanel();
+  });
+
+  it("지울지 묻는 사이 다른 자리에서 고치면, 물었던 판으로 보내 서버가 막게 한다", async () => {
+    const user = userEvent.setup();
+    let now = detail();
+    const { calls } = routes({
+      "GET /api/customers/7": () => ({ body: { customer: now } }),
+      "POST /api/customers/7/delete": () => ({ status: 409, body: { error: "STALE", message: "먼저 고쳤어요." } }),
+    });
+    renderApp("/customers/7");
+    const dialog = await panel();
+    await user.click(await within(dialog).findByRole("button", { name: "고객 지우기" }));
+    const ask = await screen.findByRole("alertdialog", { name: "김하늘 고객을 지울까요?" });
+    now = detail({ version: "v2", region1: "새동" });
+    act(() => void window.dispatchEvent(new Event("visibilitychange")));
+    await waitFor(() => expect(within(dialog).getByLabelText("행정구역")).toHaveValue("새동"));
+    await user.click(within(ask).getByRole("button", { name: "고객 지우기" }));
+    expect(await within(ask).findByText("먼저 고쳤어요.")).toBeInTheDocument();
+    expect(JSON.parse(String(calls.find((c) => c.url === "/api/customers/7/delete")!.init!.body))).toEqual({ version: "v1" });
   });
 
   it("책임자는 확인 뒤 지우고, 초점은 다음 줄로 간다", async () => {

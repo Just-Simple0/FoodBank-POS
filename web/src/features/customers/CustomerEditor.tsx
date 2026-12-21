@@ -89,6 +89,8 @@ export function CustomerEditor({
   /** 고친 것을 버리면 할 일(floating일 때). */
   const [asking, setAsking] = useState<(() => void) | null>(null);
   const [confirmDelete, setConfirmDelete] = useState(false);
+  /** 지울지 물을 때 보여 준 고객. 묻는 사이 다른 자리에서 고쳐도 물었던 판으로 보내, 못 본 내용까지 지우지 않고 서버가 막게 한다. */
+  const [asked, setAsked] = useState<{ name: string; version: string } | null>(null);
   const deleted = useRef(false);
   const deleteButton = useRef<HTMLButtonElement>(null);
   const wantFocus = useRef(false);
@@ -301,9 +303,9 @@ export function CustomerEditor({
   }
 
   async function remove() {
-    if (editId === null || !base.version) return;
+    if (editId === null || !asked) return;
     try {
-      const r = await deleteCustomer(editId, base.version);
+      const r = await deleteCustomer(editId, asked.version);
       if (r.kind === "done") onDeleted?.(editId);
       void refreshOthers();
       toastSuccess(r.kind === "requested" ? REQUESTED : "고객을 지웠어요.");
@@ -462,7 +464,11 @@ export function CustomerEditor({
               {isNew ? (
                 <span />
               ) : (
-                <Button ref={deleteButton} variant="danger-soft" size="sm" onClick={() => ready && !busy.current && setConfirmDelete(true)}>
+                <Button ref={deleteButton} variant="danger-soft" size="sm" onClick={() => {
+                  if (!ready || busy.current) return;
+                  setAsked({ name: base.form.name, version: base.version! });
+                  setConfirmDelete(true);
+                }}>
                   {manager ? "고객 지우기" : "삭제 요청"}
                 </Button>
               )}
@@ -584,7 +590,7 @@ export function CustomerEditor({
         <ConfirmDialog
           open={confirmDelete}
           onOpenChange={setConfirmDelete}
-          title={manager ? `${base.form.name} 고객을 지울까요?` : `${base.form.name} 고객 삭제를 요청할까요?`}
+          title={manager ? `${asked?.name ?? base.form.name} 고객을 지울까요?` : `${asked?.name ?? base.form.name} 고객 삭제를 요청할까요?`}
           description={
             <span className="keep-lines">
               {manager
