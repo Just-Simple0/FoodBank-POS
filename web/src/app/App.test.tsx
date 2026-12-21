@@ -96,15 +96,15 @@ describe("접속 상태별 화면", () => {
 });
 
 describe("메뉴와 역할", () => {
-  it("책임자는 관리 메뉴와 확인 안 한 알림 수를 본다", async () => {
+  it("책임자는 관리 메뉴와 처리할 일(승인 요청 + 승인 대기 계정) 수를 본다", async () => {
     mockFetch({
       "GET /api/me": () => ({ body: me() }),
-      "GET /api/admin/summary": () => ({ body: { pendingUsers: 0, pendingApprovals: 0, openNotifications: 2 } }),
+      "GET /api/admin/summary": () => ({ body: { pendingUsers: 1, pendingApprovals: 2, openNotifications: 9 } }),
     });
     renderApp();
     const nav = await screen.findByRole("navigation", { name: "메뉴" });
     const admin = within(nav).getByRole("link", { name: /관리/ });
-    await waitFor(() => expect(admin).toHaveAccessibleName("관리 확인 안 한 알림 2건"));
+    await waitFor(() => expect(admin).toHaveAccessibleName("관리 처리할 일 3건"));
   });
 
   it("옆 줄 메뉴는 오늘·창구·고객·상품·기록 순서이고, 맨 아래 동그라미가 내 정보로 간다", async () => {

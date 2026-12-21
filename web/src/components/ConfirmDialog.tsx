@@ -1,5 +1,5 @@
 import { AlertDialog } from "radix-ui";
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import { ApiError } from "../api/client";
 import { cn } from "../lib/cn";
 import { Button } from "./Button";
@@ -17,9 +17,15 @@ interface ConfirmDialogProps {
   destructive?: boolean;
   /**
    * 처음 초점. 기본은 취소(Enter를 한 번 더 눌러도 바로 실행되지 않게). "confirm"이면 실행 단추에 두고 Enter 꼬리표를 붙인다
-   * (시안의 '대기에서 빼기'처럼 되돌릴 수 있는 일에만).
+   * (시안의 '대기에서 빼기'처럼 되돌릴 수 있는 일에만). "content"면 창 안의 첫 입력 칸(거부 사유 등).
    */
-  initialFocus?: "cancel" | "confirm";
+  initialFocus?: "cancel" | "confirm" | "content";
+  /** 실행 단추를 Ctrl+Enter로도 누른다(입력 칸이 있는 창). 꼬리표도 붙는다. */
+  submitKey?: boolean;
+  /** 표나 입력 칸이 든 창은 넓게(560px). */
+  wide?: boolean;
+  /** 취소와 실행 단추 사이의 다른 길(예: 「본인 빼고 하기」). 창을 닫는 것은 부르는 쪽이 한다. */
+  extra?: ReactNode;
   /** 고친 것을 버리고 나갈지 묻는 창(4판). 주 단추는 오른쪽의 취소(「계속 고치기」)이고, 실행(「버리고 이동」)은 그 왼쪽에 옅은 빨강으로. */
   keepFirst?: boolean;
   /** 실행 단추를 막는다(이미 기다리는 요청이 있을 때 등). 까닭은 children으로 알린다. */
@@ -42,6 +48,9 @@ export function ConfirmDialog({
   cancelLabel = "취소",
   destructive = false,
   initialFocus = "cancel",
+  submitKey = false,
+  wide = false,
+  extra,
   keepFirst = false,
   confirmDisabled = false,
   onConfirm,
@@ -52,6 +61,7 @@ export function ConfirmDialog({
   const [error, setError] = useState<string | null>(null);
   const confirmRef = useRef<HTMLButtonElement>(null);
   const cancelRef = useRef<HTMLButtonElement>(null);
+  const contentRef = useRef<HTMLDivElement>(null);
   const confirmFirst = initialFocus === "confirm" && !destructive;
 
   useEffect(() => {
@@ -82,7 +92,7 @@ export function ConfirmDialog({
     <Button
       ref={confirmRef}
       variant={keepFirst ? "danger-soft" : destructive ? "danger" : "primary"}
-      keys={confirmFirst ? ["Enter"] : undefined}
+      keys={submitKey ? ["Ctrl", "Enter"] : confirmFirst ? ["Enter"] : undefined}
       pending={pending}
       disabled={confirmDisabled}
       onClick={confirm}
@@ -96,7 +106,17 @@ export function ConfirmDialog({
       <AlertDialog.Portal>
         <AlertDialog.Overlay className={overlayClass} />
         <AlertDialog.Content
+          onKeyDown={(e: KeyboardEvent) => {
+            if (!submitKey || confirmDisabled || e.key !== "Enter" || !(e.ctrlKey || e.metaKey) || e.repeat || e.nativeEvent.isComposing) return;
+            e.preventDefault();
+            void confirm();
+          }}
           onOpenAutoFocus={(e) => {
+            const field = initialFocus === "content" ? contentRef.current?.querySelector<HTMLElement>("textarea, input, select") : null;
+            if (field) {
+              e.preventDefault();
+              field.focus();
+            }
             if (confirmFirst && confirmRef.current) {
               e.preventDefault();
               confirmRef.current.focus();
@@ -109,14 +129,18 @@ export function ConfirmDialog({
             }
           }}
           // 화면이 낮거나 크게 키워도 버튼이 밖으로 밀리지 않게, 창은 화면 높이 안에 두고 본문만 스크롤한다(Modal과 같은 85vh).
-          className={cn(dialogClass, "w-[min(92vw,27.5rem)]")}
+          className={cn(dialogClass, wide ? "w-[min(92vw,35rem)]" : "w-[min(92vw,27.5rem)]")}
         >
           <div className="shrink-0 px-6 pt-5 pb-1">
             <AlertDialog.Title className={cn(dialogTitleClass, destructive ? "text-red" : "text-forest")}>{title}</AlertDialog.Title>
           </div>
           <div className={dialogBodyClass}>
             <AlertDialog.Description>{description}</AlertDialog.Description>
-            {children && <div className="mt-4">{children}</div>}
+            {children && (
+              <div ref={contentRef} className="mt-4">
+                {children}
+              </div>
+            )}
             <p role="alert" className="mt-4 rounded-note bg-redbg px-3.5 py-2.5 text-[14px] font-semibold text-red empty:hidden">
               {error}
             </p>
@@ -129,6 +153,7 @@ export function ConfirmDialog({
                 {cancelLabel}
               </Button>
             </AlertDialog.Cancel>
+            {extra}
             {!keepFirst && confirmButton}
           </div>
         </AlertDialog.Content>

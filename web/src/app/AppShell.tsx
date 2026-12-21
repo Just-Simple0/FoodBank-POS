@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { Link, NavLink, Outlet, useMatch } from "react-router";
-import { useOpenNotificationCount } from "../api/admin";
+import { useWaitingCount } from "../api/admin";
 import { displayNameOf, ROLE_LABEL } from "../api/me";
 import { Icon, GiftBox } from "../components/Icon";
 import { Kbd } from "../components/Kbd";
@@ -29,13 +29,13 @@ const isFindKey = (e: KeyboardEvent) =>
 /** 다른 창(고치기 창·확인 창)이 떠 있으면 그 위에 찾기를 겹쳐 열지 않는다. */
 const otherDialogOpen = () => document.querySelector('[role="dialog"], [role="alertdialog"]') !== null;
 
-/** 처리할 일 수(관리 옆). 화면 읽기 프로그램에는 "확인 안 한 알림 n건"으로 읽힌다. */
+/** 처리할 일 수(관리 옆): 기다리는 승인 요청 + 승인 대기 계정. 화면 읽기 프로그램에는 "처리할 일 n건"으로 읽힌다. */
 function Badge({ n, className }: { n: number; className?: string }) {
   return (
     <>
       {" "}
       <span className={cn("num inline-flex items-center justify-center rounded-full bg-carrot font-extrabold text-ink", className)}>
-        <span className="sr-only">확인 안 한 알림</span>
+        <span className="sr-only">처리할 일</span>
         {` ${n > 99 ? "99+" : n}`}
         <span className="sr-only">건</span>
       </span>
@@ -56,8 +56,7 @@ const railItem =
 export function AppShell() {
   const me = useActiveMe();
   const isManager = me.user.role === "manager";
-  const open = useOpenNotificationCount(isManager);
-  const badge = open.data !== undefined && open.data > 0 ? open.data : 0;
+  const badge = useWaitingCount(isManager).data ?? 0;
   const items = NAV.filter((n) => !n.managerOnly || isManager);
   const lockNow = useLockNow();
   const [locking, setLocking] = useState(false);

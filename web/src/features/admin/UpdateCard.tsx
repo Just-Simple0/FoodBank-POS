@@ -1,0 +1,153 @@
+import { useQueryClient } from "@tanstack/react-query";
+import { useState } from "react";
+import { checkUpdate, refreshAdmin, startUpdate, type UpdateInfo } from "../../api/admin";
+import { Button, Spinner } from "../../components/Button";
+import { ConfirmDialog } from "../../components/ConfirmDialog";
+import { ErrorBox } from "../../components/ErrorBox";
+import { Tag } from "../../components/Tag";
+import { toastError, toastInfo, toastSuccess } from "../../components/toast";
+import { josa } from "../../lib/josa";
+import { shortWhen, updateRunText } from "./labels";
+import { Card, Hint, Quiet, Skeleton } from "./ui";
+
+interface Props {
+  info: UpdateInfo | undefined;
+  /** 마지막으로 물었을 때 실패했다(업데이트하는 동안 서버가 멈춰 있을 때 등). */
+  failed: boolean;
+  retrying: boolean;
+  onRetry: () => void;
+}
+
+/**
+ * 프로그램 버전과 업데이트(설계 6장, AD-13 왼쪽). 서버가 하루 한 번 새 버전을 확인해 알림을 남기고, 여기서 바로 확인할 수도 있다.
+ * 저절로 업데이트하지 않는다. .exe로 설치한 메인 PC는 여기서 시작하고, 설치 파일로 깐 곳이 아니면(개발 PC 등) 안내만 보인다.
+ */
+export function UpdateCard({ info: d, failed, retrying, onRetry }: Props) {
+  const qc = useQueryClient();
+  const [checking, setChecking] = useState(false);
+  const [confirm, setConfirm] = useState(false);
+
+  async function check() {
+    setChecking(true);
+    try {
+      const r = await checkUpdate();
+      qc.setQueryData(["admin", "update"], r);
+      if (r.checkError) toastError(null, `새 버전을 확인하지 못했어요. 메인 PC의 인터넷 연결을 확인하세요. (${r.checkError})`);
+      else if (r.newer) toastInfo(`새 버전 ${josa(r.latest ?? "", "이/가")} 있어요.`);
+      else toastSuccess("최신 버전이에요.");
+    } catch (err) {
+      toastError(err);
+    } finally {
+      setChecking(false);
+      await refreshAdmin(qc);
+    }
+  }
+
+  async function start() {
+    const r = await startUpdate();
+    qc.setQueryData(["admin", "update"], r);
+    toastInfo("업데이트를 시작했어요. 몇 분 동안 앱이 멈췄다가 다시 켜져요.");
+  }
+
+  return (
+    <Card
+      title="프로그램 버전"
+      description="새 버전은 메인 PC가 하루 한 번 확인해 알려 줘요. 저절로 바꾸지는 않아요."
+      className="self-start max-[1279px]:w-full"
+      aside={
+        d && (
+          <Button size="sm" icon="refresh" pending={checking} disabled={d.running} onClick={() => void check()}>
+            지금 확인
+          </Button>
+        )
+      }
+    >
+      {!d ? (
+        failed ? (
+          <ErrorBox title="버전 정보를 불러오지 못했어요" onRetry={onRetry} retrying={retrying} />
+        ) : (
+          <Skeleton rows={3} />
+        )
+      ) : (
+        <>
+          <Versions d={d} />
+          <div aria-live="polite" className="flex flex-col gap-2.5 empty:hidden">
+            {d.running ? (
+              <div className="flex items-start gap-2.5 rounded-note bg-warnbg2 px-3.5 py-3 text-[14.5px] text-warn2">
+                <Spinner className="mt-1" />
+                <span className="keep-lines min-w-0">
+                  {`${josa(d.run?.to ?? "새 버전", "(으)로")} 업데이트하는 중이에요. \n앱이 잠깐 멈췄다가 다시 켜지면 결과가 여기 보여요.`}
+                  {failed && " \n지금은 서버가 멈춰 있어요. 잠시만 기다리세요."}
+                </span>
+              </div>
+            ) : (
+              d.newer &&
+              (d.mode === "screen" ? (
+                <>
+                  <Button variant="primary" icon="dl" className="self-start" disabled={checking} onClick={() => setConfirm(true)}>
+                    {josa(d.latest ?? "새 버전", "(으)로")} 업데이트
+                  </Button>
+                  <Hint>업데이트하는 동안(보통 몇 분) 모든 PC에서 앱을 쓸 수 없어요. 손님 응대가 없을 때 하세요.</Hint>
+                </>
+              ) : (
+                <Quiet>이 PC는 설치 파일(.exe)로 깐 메인 PC가 아니라서 여기서 업데이트할 수 없어요.</Quiet>
+              ))
+            )}
+          </div>
+          <ConfirmDialog
+            open={confirm}
+            onOpenChange={setConfirm}
+            title={`${josa(d.latest ?? "새 버전", "(으)로")} 업데이트할까요?`}
+            description={
+              <span className="keep-lines">
+                {"업데이트하는 동안(보통 몇 분) 모든 PC에서 앱을 쓸 수 없어요. \n손님 응대가 없을 때 하세요. \n먼저 백업을 하고, 새 버전이 제대로 켜지지 않으면 지금 버전으로 되돌려요."}
+              </span>
+            }
+            confirmLabel="업데이트 시작"
+            onConfirm={start}
+          />
+        </>
+      )}
+    </Card>
+  );
+}
+
+function Versions({ d }: { d: UpdateInfo }) {
+  const run = d.run?.state === "done" ? d.run : null;
+  return (
+    <>
+      <dl className="grid grid-cols-[110px_minmax(0,1fr)] gap-y-2.5 text-[15px] [&_dd]:flex [&_dd]:flex-wrap [&_dd]:items-center [&_dd]:gap-x-2 [&_dd]:gap-y-1 [&_dt]:text-[14px] [&_dt]:text-mut">
+        <dt>지금 버전</dt>
+        <dd className="num">
+          <b>{d.current}</b>
+        </dd>
+        <dt>최신 버전</dt>
+        <dd className="num">
+          {d.latest ? (
+            <>
+              <b>{d.latest}</b>
+              {d.newer ? <Tag tone="yellow">새 버전 있음</Tag> : <Tag tone="green">최신이에요</Tag>}
+            </>
+          ) : (
+            <span className="text-mut">{d.checkError ? "확인하지 못했어요" : "아직 확인 안 함"}</span>
+          )}
+          {d.checkedAt && <span className="text-[13.5px] text-mut">({shortWhen(d.checkedAt)} 확인)</span>}
+        </dd>
+        {run?.ok && (
+          <>
+            <dt>지난 업데이트</dt>
+            <dd className="num">
+              {run.from !== run.to && d.current === run.to ? `${run.from} → ${run.to} 마침` : "업데이트할 새 버전이 없었어요"}
+              {run.finishedAt && <span className="text-[13.5px] text-mut">· {shortWhen(run.finishedAt)}</span>}
+            </dd>
+          </>
+        )}
+      </dl>
+      {run && !run.ok && !d.running && (
+        <p role="alert" className="num text-[14px] font-semibold break-words text-red">
+          {updateRunText(run, d.current)}
+        </p>
+      )}
+    </>
+  );
+}

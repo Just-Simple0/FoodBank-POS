@@ -1,66 +1,100 @@
 import { Tabs } from "radix-ui";
-import { useSearchParams } from "react-router";
+import { Navigate, useNavigate, useParams, useSearchParams } from "react-router";
 import { useSummary } from "../../api/admin";
 import { PageHeader } from "../../components/PageHeader";
 import { CountBadge, PageTab, PageTabList } from "../../components/PageTabs";
+import { FillPage } from "../../components/SidePanel";
+import { NotFound } from "../../pages/NotFound";
 import { ApprovalsTab } from "./ApprovalsTab";
+import { AuditTab } from "./AuditTab";
 import { DataTab } from "./DataTab";
 import type { AdminTab } from "./labels";
 import { NotificationsTab } from "./NotificationsTab";
-import { UsersTab } from "./UsersTab";
+import { UsersTab, type UserTarget } from "./UsersTab";
 
-const TABS: { id: AdminTab; label: string; badge?: "pendingUsers" | "pendingApprovals" | "openNotifications" }[] = [
-  { id: "users", label: "사용자 관리", badge: "pendingUsers" },
-  { id: "approvals", label: "승인 요청", badge: "pendingApprovals" },
-  { id: "notifications", label: "알림", badge: "openNotifications" },
-  { id: "data", label: "데이터 관리" },
+const TABS: { id: AdminTab; label: string; to: string; badge?: "pendingUsers" | "pendingApprovals" | "openNotifications" }[] = [
+  { id: "approvals", label: "승인 요청", to: "/admin", badge: "pendingApprovals" },
+  { id: "users", label: "사용자 관리", to: "/admin/users", badge: "pendingUsers" },
+  { id: "alerts", label: "알림", to: "/admin/alerts", badge: "openNotifications" },
+  { id: "data", label: "데이터 관리", to: "/admin/data" },
+  { id: "audit", label: "감사 기록", to: "/admin/audit" },
 ];
 
+/** 예전 주소(/admin?tab=…)로 들어오면 갈 탭. */
+const OLD_TABS: Record<string, string> = { users: "/admin/users", approvals: "/admin", notifications: "/admin/alerts", data: "/admin/data" };
+
+type Sub = { tab: AdminTab; request?: number; user?: UserTarget };
+const idOf = (s: string | undefined) => (s && /^[1-9]\d{0,14}$/.test(s) ? Number(s) : undefined);
+
+/** /admin 아래 주소. 모르는 주소면 null. */
+function readSub(path: string): Sub | null {
+  const [head = "", rest, ...more] = path.replace(/\/$/, "").split("/");
+  if (more.length) return null;
+  if (head === "requests") {
+    const request = idOf(rest);
+    return request === undefined ? null : { tab: "approvals", request };
+  }
+  if (head === "users") {
+    if (rest === undefined) return { tab: "users" };
+    if (rest === "new") return { tab: "users", user: { kind: "new" } };
+    const id = idOf(rest);
+    return id === undefined ? null : { tab: "users", user: { kind: "edit", id } };
+  }
+  if (rest !== undefined) return null;
+  if (head === "") return { tab: "approvals" };
+  return head === "alerts" || head === "data" || head === "audit" ? { tab: head } : null;
+}
+
 /**
- * 관리 화면(예전 앱의 관리자 페이지). 탭은 주소(?tab=)에 남는다.
- * 예전 앱의 세 탭(사용자 관리·승인 요청·데이터 관리)에, 서버가 남기는 알림을 볼 탭을 더했다.
+ * 관리(책임자만). 탭과 연 요청·계정은 주소에 남는다:
+ * /admin(승인 요청), /admin/requests/:id, /admin/users, /admin/users/:id, /admin/users/new, /admin/alerts, /admin/data, /admin/audit.
  */
 export function AdminPage() {
-  const [params, setParams] = useSearchParams();
-  const raw = params.get("tab");
-  const tab: AdminTab = TABS.some((t) => t.id === raw) ? (raw as AdminTab) : "users";
+  const path = useParams()["*"] ?? "";
+  const [params] = useSearchParams();
+  const old = params.get("tab");
+  const sub = readSub(path);
+  if (path === "" && old !== null) return <Navigate to={OLD_TABS[old] ?? "/admin"} replace />;
+  return sub ? <Admin sub={sub} /> : <NotFound />;
+}
+
+function Admin({ sub }: { sub: Sub }) {
+  const navigate = useNavigate();
   const summary = useSummary();
-  const go = (v: string) => {
-    const next = new URLSearchParams(params);
-    if (v === "users") next.delete("tab");
-    else next.set("tab", v);
-    setParams(next, { replace: true });
-  };
+  const tab = TABS.find((t) => t.id === sub.tab)!;
+  const go = (id: AdminTab) => void navigate(TABS.find((t) => t.id === id)!.to);
 
   return (
-    <Tabs.Root value={tab} onValueChange={go} activationMode="manual">
-      <PageHeader
-        title="관리"
-        description="계정과 기기, 승인 요청, 알림, 백업과 오래된 기록 정리를 여기서 해요."
-        tabs={
-          <PageTabList aria-label="관리 화면 고르기">
-            {TABS.map((t) => (
-              <PageTab key={t.id} value={t.id}>
-                {t.label}
-                {t.badge && " "}
-                {t.badge && <CountBadge n={summary.data?.[t.badge]} what={t.badge === "openNotifications" ? "확인 안 한 알림" : "대기"} />}
-              </PageTab>
-            ))}
-          </PageTabList>
-        }
-      />
-      <Tabs.Content value="users" tabIndex={-1} className="outline-none">
-        <UsersTab />
-      </Tabs.Content>
-      <Tabs.Content value="approvals" tabIndex={-1} className="outline-none">
-        <ApprovalsTab />
-      </Tabs.Content>
-      <Tabs.Content value="notifications" tabIndex={-1} className="outline-none">
-        <NotificationsTab onGo={go} />
-      </Tabs.Content>
-      <Tabs.Content value="data" tabIndex={-1} className="outline-none">
-        <DataTab />
-      </Tabs.Content>
-    </Tabs.Root>
+    <FillPage>
+      <Tabs.Root value={tab.id} onValueChange={(v) => go(v as AdminTab)} activationMode="manual" className="flex min-h-0 flex-1 flex-col">
+        <PageHeader
+          title={tab.label}
+          tabs={
+            <PageTabList aria-label="관리 화면 고르기">
+              {TABS.map((t) => (
+                <PageTab key={t.id} value={t.id}>
+                  {t.label}
+                  {t.badge && " "}
+                  {t.badge && <CountBadge n={summary.data?.[t.badge]} what={t.badge === "openNotifications" ? "확인 안 한 알림" : "대기"} />}
+                </PageTab>
+              ))}
+            </PageTabList>
+          }
+        />
+        <Tabs.Content value={tab.id} tabIndex={-1} className="flex min-h-0 flex-1 flex-col gap-3.5 outline-none">
+          {tab.id === "approvals" ? (
+            <ApprovalsTab openId={sub.request ?? null} />
+          ) : tab.id === "users" ? (
+            <UsersTab target={sub.user ?? null} />
+          ) : tab.id === "alerts" ? (
+            <NotificationsTab onGo={go} />
+          ) : tab.id === "data" ? (
+            <DataTab />
+          ) : (
+            <AuditTab />
+          )}
+        </Tabs.Content>
+      </Tabs.Root>
+    </FillPage>
   );
 }
