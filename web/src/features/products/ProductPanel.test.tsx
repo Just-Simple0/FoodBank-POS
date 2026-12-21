@@ -431,7 +431,7 @@ describe("전체 찾기에서 연 상품", () => {
     await user.type(await field("점수"), "5");
     await user.keyboard("{Control>}k{/Control}");
     await user.type(await screen.findByRole("combobox", { name: "고객 · 상품 · 화면 찾기" }), "기록");
-    await waitFor(() => expect(screen.getAllByRole("option")[0]).toHaveTextContent("기록 › 물품 제공 내역"));
+    await waitFor(() => expect(screen.getAllByRole("option")[0]).toHaveTextContent("기록 › 제공 내역"));
     await user.click(screen.getAllByRole("option")[0]!);
     const ask = await screen.findByRole("group", { name: "고친 내용을 버릴까요?" });
     await new Promise((r) => setTimeout(r, 30));
