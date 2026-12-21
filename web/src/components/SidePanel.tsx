@@ -81,7 +81,8 @@ export function SidePanel(props: SidePanelProps) {
 
   // 목록 옆 판은 열릴 때 스스로 초점을 받는다(떠 있는 판은 아래 Dialog가 한다). 다른 고객으로 바꿀 때는 부르는 쪽이 key로 새로 연다.
   useEffect(() => {
-    if (floating) return;
+    // 확인 띠를 띄운 채 열리면 띠의 안전한 단추가 이미 초점을 가졌다(autoFocus). 뒤에 깔린 칸으로 빼앗지 않는다.
+    if (floating || (latest.current.bar && ref.current?.contains(document.activeElement))) return;
     const el = latest.current.initialFocus?.() ?? ref.current?.querySelector<HTMLElement>(FOCUSABLE) ?? ref.current;
     el?.focus();
   }, [floating]);

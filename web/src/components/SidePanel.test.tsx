@@ -34,6 +34,8 @@ describe("오른쪽 판", () => {
   it("확인 띠가 있으면 Ctrl+Enter로 저장하지 않는다", async () => {
     const { onSubmit, user } = setup({ bar: <PanelBar title="고친 내용을 버릴까요?"><Button autoFocus>계속 고치기</Button></PanelBar> });
     expect(screen.queryByRole("button", { name: "저장" })).not.toBeInTheDocument();
+    // 띠를 띄운 채 열려도 초점은 뒤의 칸이 아니라 띠의 단추에 있다.
+    expect(screen.getByRole("button", { name: "계속 고치기" })).toHaveFocus();
     await user.keyboard("{Control>}{Enter}{/Control}");
     expect(onSubmit).not.toHaveBeenCalled();
   });
