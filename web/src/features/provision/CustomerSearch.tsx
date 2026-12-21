@@ -244,7 +244,7 @@ export const CustomerSearch = forwardRef<
               {none ? (
                 <>
                   <KeyHint keys={["Esc"]}>닫기</KeyHint>
-                  <Button size="sm" icon="plus" className="ml-auto" onClick={() => void navigate("/customers?new=1")}>
+                  <Button size="sm" icon="plus" className="ml-auto" onClick={() => void navigate("/customers/new")}>
                     새 고객 추가
                   </Button>
                 </>
