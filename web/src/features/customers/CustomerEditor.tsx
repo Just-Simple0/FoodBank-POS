@@ -37,12 +37,15 @@ export function CustomerEditor({
   manager,
   onClose,
   onOpen,
+  restoreFocus,
 }: {
   target: EditorTarget | null;
   manager: boolean;
   onClose: () => void;
   /** 다른 고객의 고치기 창으로 바꾼다(중복 안내에서). */
   onOpen: (id: number) => void;
+  /** 닫힌 뒤 초점을 둘 곳(전체 찾기에서 열었을 때 원래 칸으로). 없으면 연 버튼으로. */
+  restoreFocus?: () => void;
 }) {
   const qc = useQueryClient();
   const editId = target?.kind === "edit" ? target.id : null;
@@ -190,6 +193,7 @@ export function CustomerEditor({
         description={manager ? undefined : "저장하면 책임자에게 승인 요청이 가요."}
         className="w-[min(94vw,42rem)]"
         initialFocus={() => nameRef.current}
+        restoreFocus={restoreFocus}
         footer={
           !loading &&
           !loadFailed && (
