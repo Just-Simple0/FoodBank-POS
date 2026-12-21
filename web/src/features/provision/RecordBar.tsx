@@ -50,7 +50,7 @@ export const RecordBar = forwardRef<
           </p>
         )}
         <Button className={wideButton} keys={["Esc"]} disabled={pending} onClick={onBack}>
-          돌아가서 고치기
+          <span>돌아가서 고치기</span>
         </Button>
         <Button
           ref={confirmRef}
@@ -62,7 +62,7 @@ export const RecordBar = forwardRef<
           onKeyDown={(e) => e.key === "Enter" && (e.repeat || e.ctrlKey || e.metaKey) && e.preventDefault()}
           onClick={onConfirm}
         >
-          이대로 기록
+          <span>이대로 기록</span>
         </Button>
       </div>
     </PanelBar>

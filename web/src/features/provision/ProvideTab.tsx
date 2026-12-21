@@ -255,7 +255,7 @@ export function ProvideTab() {
             <ScoreCard total={0} parts={[]} ghost />
             <div>
               <Button variant="primary" size="lg" className={wideButton} keys={["Ctrl", "Enter"]} disabled>
-                제공 기록
+                <span>제공 기록</span>
               </Button>
               <Why>대기에 고객을 넣으면 기록할 수 있어요.</Why>
             </div>

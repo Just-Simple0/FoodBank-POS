@@ -8,7 +8,7 @@ export const Checkbox = forwardRef<HTMLInputElement, Omit<InputHTMLAttributes<HT
   ref,
 ) {
   return (
-    <label className={cn("inline-flex items-center gap-[9px]", disabled ? "cursor-not-allowed text-dis" : "cursor-pointer", className)}>
+    <label className={cn("inline-flex items-center gap-[9px] align-middle", disabled ? "cursor-not-allowed text-dis" : "cursor-pointer", className)}>
       <span className="relative inline-flex size-[22px] shrink-0">
         <input
           ref={ref}
@@ -35,7 +35,7 @@ export const Switch = forwardRef<HTMLButtonElement, { checked: boolean; onChange
         aria-checked={checked}
         disabled={disabled}
         onClick={() => onChange(!checked)}
-        className={cn("inline-flex items-center gap-2.5 rounded-ctl-sm text-left disabled:text-dis", className)}
+        className={cn("inline-flex items-center gap-2.5 rounded-ctl-sm align-middle text-left disabled:text-dis", className)}
       >
         <span aria-hidden className={cn("relative inline-block h-[26px] w-[42px] shrink-0 rounded-full transition-colors duration-150 ease-out", checked ? "bg-pine" : "bg-dis2")}>
           <span
