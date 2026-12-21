@@ -3,10 +3,15 @@ import { ApiError } from "../../api/client";
 import { lookupBarcode, useProductSearch, type Product } from "../../api/provision";
 import { Spinner } from "../../components/Button";
 import { cn } from "../../lib/cn";
-import { formatPoints } from "../../lib/points";
+import { formatPoints, isEan13 } from "../../lib/points";
 import { MAX_QTY } from "./cart";
+import { CategoryTag } from "../../components/CategoryTag";
 import { inputClass } from "../../components/Field";
-import { QuickProductModal } from "./QuickProductModal";
+import { Icon } from "../../components/Icon";
+import { Kbd } from "../../components/Kbd";
+import { Mark } from "../../components/Mark";
+import { KeyHint } from "./CustomerSearch";
+import { NewProductPanel } from "./NewProductPanel";
 import { useScanBurst } from "./scanBurst";
 
 export interface ProductEntryHandle {
@@ -15,7 +20,21 @@ export interface ProductEntryHandle {
   scan: (code: string) => void;
 }
 
-type Message = { tone: "info" | "error" | "done"; text: string; create?: { name?: string; barcode?: string } };
+/** 담는 칸이 하는 일. scan: 바코드(또는 이름)를 찾는 중, create: 처음 보는 바코드 등록 칸이 열려 있음. */
+export type EntryBusy = "scan" | "create" | null;
+
+interface NewProduct {
+  name?: string;
+  barcode?: string;
+  quantity: number;
+}
+type Message = { tone: "info" | "error" | "done"; text: string; create?: NewProduct };
+
+/** 담았다는 글이 떠 있는 시간. */
+const DONE_MS = 3000;
+const BAD_BARCODE = "바코드 숫자가 맞지 않아요. 다시 찍거나 이름으로 찾아 주세요.";
+const NOT_FOUND_NOW = "상품을 찾지 못했어요. 연결을 확인하고 Enter를 다시 눌러 주세요.";
+const BAD_QTY = `수량은 1부터 ${MAX_QTY}까지 적을 수 있어요.`;
 
 /** 글자를 칠 때마다 찾지 않고 잠깐 멈췄을 때 찾는다(한글은 글자를 조합하는 동안 값이 계속 바뀐다). */
 function useDebounced<T>(value: T, ms: number): T {
@@ -35,18 +54,19 @@ function readQty(s: string): number | null {
 /**
  * 바코드 또는 상품 이름 한 칸.
  * - 바코드(13자리)를 찍고 Enter → 칸을 바로 비우고 찾아서 담는다(찾는 동안 다음 바코드를 찍어도 된다).
- *   없는 바코드면 바로 등록 창.
+ *   처음 보는 바코드면 칸 아래에 등록 칸이 열린다(창을 띄우지 않아 이어 찍을 수 있다).
  * - 이름 2글자 이상 → 아래 목록에서 ↑↓로 고르고 Enter. 후보가 여럿이면 저절로 첫 번째를 담지 않는다.
  */
 export const ProductEntry = forwardRef<
   ProductEntryHandle,
   {
     onAdd: (p: Product, quantity: number) => void;
-    disabled?: boolean;
-    /** 바코드를 찾는 중인지. 찾는 동안 저장하면 그 물건이 빠지므로 부모가 저장을 막는다. */
-    onBusyChange?: (busy: boolean) => void;
+    /** 누구에게 담기는지(등록 칸 안내에 쓴다). */
+    customerName: string;
+    /** 찾거나 등록하는 중인지. 그동안 저장하면 그 물품이 빠지므로 부모가 저장을 막는다. */
+    onBusyChange?: (busy: EntryBusy) => void;
   }
->(function ProductEntry({ onAdd, disabled, onBusyChange }, ref) {
+>(function ProductEntry({ onAdd, customerName, onBusyChange }, ref) {
   const inputRef = useRef<HTMLInputElement>(null);
   const listId = useId();
   const msgId = useId();
@@ -55,7 +75,7 @@ export const ProductEntry = forwardRef<
   const [active, setActive] = useState(-1);
   const [open, setOpen] = useState(false);
   const [message, setMessage] = useState<Message | null>(null);
-  const [creating, setCreating] = useState<{ name?: string; barcode?: string; quantity: number } | null>(null);
+  const [creating, setCreating] = useState<NewProduct | null>(null);
   // 찾고 있는 바코드들. 찍은 순서대로 담는다.
   const [pending, setPending] = useState<string[]>([]);
   const chain = useRef<Promise<void>>(Promise.resolve());
@@ -63,25 +83,67 @@ export const ProductEntry = forwardRef<
   const [waiting, setWaiting] = useState<{ term: string; quantity: number; since: number } | null>(null);
   const onAddRef = useRef(onAdd);
   onAddRef.current = onAdd;
-  // 등록 창이 열려 있는 동안 또 없는 바코드가 나오면 줄을 세워 두고, 창을 닫으면 다음 것을 연다.
-  const creatingRef = useRef<typeof creating>(null);
+  // 등록 칸이 열려 있는 동안 또 모르는 바코드가 나오면 줄을 세워 두고, 칸을 닫거나 등록하면 다음 것을 연다.
+  const creatingRef = useRef<NewProduct | null>(null);
   const unknown = useRef<{ barcode: string; quantity: number }[]>([]);
   const qtyBurst = useScanBurst();
 
-  function openCreate(c: NonNullable<typeof creating>) {
-    if (creatingRef.current) {
-      if (c.barcode) unknown.current.push({ barcode: c.barcode, quantity: c.quantity });
-      return;
-    }
+  // 막힌 순간(#40) 1: 잘못된 바코드(13자리가 아니거나 검사 숫자가 틀림). 칸의 숫자는 남기고, 다음에 찍으면 덮어쓰이게 골라 둔다.
+  function rejectBarcode(code: string, text: string) {
+    setMessage({ tone: "error", text });
+    const select = () => {
+      const el = inputRef.current;
+      if (el && document.activeElement === el && el.value === code) el.select();
+    };
+    select();
+    // 서버에 물은 뒤라 칸에 되돌려 놓은 숫자는 다음 그림에서야 보인다.
+    requestAnimationFrame(select);
+  }
+  // 막힌 순간(#40) 2: 처음 보는 바코드 칸이 열림(줄 서 있던 다음 바코드도 여기를 지난다).
+  function showCreate(c: NewProduct) {
     creatingRef.current = c;
     setCreating(c);
   }
-  function closeCreate() {
-    const next = unknown.current.shift() ?? null;
-    creatingRef.current = next;
-    setCreating(next);
-    if (next) setMessage({ tone: "info", text: `등록되지 않은 바코드가 하나 더 있어요(${next.barcode}).`, create: { barcode: next.barcode } });
+
+  function openCreate(c: NewProduct) {
+    if (!creatingRef.current) return showCreate(c);
+    if (c.barcode) {
+      unknown.current.push({ barcode: c.barcode, quantity: c.quantity });
+      setMessage({ tone: "info", text: `처음 보는 바코드가 하나 더 있어요(${c.barcode}).\n지금 칸을 등록하거나 닫으면 이어서 열려요.` });
+    }
   }
+  /** 등록 칸을 닫고, 줄 서 있는 바코드가 있으면 이어서 연다. 같은 바코드로 여러 번 찍힌 것은 함께 끝낸다. */
+  function closeCreate(product?: Product) {
+    const done = creatingRef.current;
+    if (!done) return;
+    const code = product?.barcode ?? done.barcode;
+    const same = unknown.current.filter((u) => u.barcode === code);
+    unknown.current = unknown.current.filter((u) => u.barcode !== code);
+    creatingRef.current = null;
+    setCreating(null);
+    if (product) {
+      if (done.name !== undefined) {
+        // 이름으로 찾다가 등록했으면 칸을 비운다. 바코드는 이미 비웠다.
+        setText("");
+        setQty("1");
+      }
+      added(product, same.reduce((n, u) => n + u.quantity, done.quantity));
+    } else if (done.barcode) {
+      setMessage({ tone: "info", text: `처음 보는 바코드예요(${done.barcode}).`, create: done });
+    }
+    const next = unknown.current.shift();
+    if (next) {
+      setMessage({ tone: "info", text: `처음 보는 바코드가 하나 더 있어요(${next.barcode}).` });
+      showCreate(next);
+    } else inputRef.current?.focus();
+  }
+
+  // 담았다는 글은 잠깐만.
+  useEffect(() => {
+    if (message?.tone !== "done") return;
+    const t = setTimeout(() => setMessage((m) => (m === message ? null : m)), DONE_MS);
+    return () => clearTimeout(t);
+  }, [message]);
 
   const term = text.trim();
   const isDigits = /^\d+$/.test(term);
@@ -126,18 +188,12 @@ export const ProductEntry = forwardRef<
         added(await lookupBarcode(code), q);
       } catch (err) {
         if (err instanceof ApiError && err.code === "PRODUCT_NOT_FOUND") {
-          if (!creatingRef.current) setMessage({ tone: "info", text: `등록되지 않은 바코드예요(${code}).`, create: { barcode: code } });
           openCreate({ barcode: code, quantity: q });
         } else {
-          const text =
-            err instanceof ApiError && err.code === "BAD_BARCODE"
-              ? "바코드 숫자가 맞지 않아요. 다시 찍거나 이름으로 찾으세요."
-              : err instanceof ApiError && err.code !== "NETWORK"
-                ? err.message
-                : "상품을 찾지 못했어요. 연결을 확인하고 Enter를 다시 누르세요.";
-          setMessage({ tone: "error", text });
           // 못 찾은 바코드는 칸에 되돌려 둔다(칸이 비어 있을 때만, 새로 찍은 것을 지우지 않게).
           setText((t) => (t === "" ? code : t));
+          if (err instanceof ApiError && err.code === "BAD_BARCODE") rejectBarcode(code, BAD_BARCODE);
+          else setMessage({ tone: "error", text: err instanceof ApiError && err.code !== "NETWORK" ? err.message : NOT_FOUND_NOW });
         }
       } finally {
         setPending((list) => {
@@ -158,9 +214,9 @@ export const ProductEntry = forwardRef<
     } else if (list.length > 1) {
       setOpen(true);
       setActive(0);
-      setMessage({ tone: "info", text: `${list.length}개가 맞아요. ↑↓로 고르고 Enter를 누르세요.` });
+      setMessage({ tone: "info", text: `${list.length}개가 맞아요. ↑↓로 고르고 Enter를 눌러 주세요.` });
     } else {
-      setMessage({ tone: "info", text: `‘${t}’ 상품이 없어요.`, create: { name: t } });
+      setMessage({ tone: "info", text: `‘${t}’ 상품이 없어요.`, create: { name: t, quantity: q } });
     }
   }
 
@@ -185,14 +241,12 @@ export const ProductEntry = forwardRef<
   function submit() {
     const q = readQty(qty);
     if (q === null) {
-      setMessage({ tone: "error", text: `수량은 1부터 ${MAX_QTY}까지 적을 수 있어요.` });
+      setMessage({ tone: "error", text: BAD_QTY });
       return;
     }
     if (isDigits) {
-      if (term.length !== 13) {
-        setMessage({ tone: "error", text: "바코드는 13자리예요. 숫자를 다시 확인하세요." });
-        return;
-      }
+      if (term.length !== 13) return rejectBarcode(term, "바코드는 13자리예요. 숫자를 다시 확인해 주세요.");
+      if (!isEan13(term)) return rejectBarcode(term, BAD_BARCODE);
       // 칸을 바로 비워서 다음 바코드를 이어 찍을 수 있게.
       setText("");
       setQty("1");
@@ -236,167 +290,190 @@ export const ProductEntry = forwardRef<
     }
   }
 
-  const busy = pending.length > 0;
-  const working = busy || waiting !== null;
+  const looking = pending.length > 0;
+  const busy: EntryBusy = creating ? "create" : looking || waiting !== null ? "scan" : null;
   const onBusyRef = useRef(onBusyChange);
   onBusyRef.current = onBusyChange;
-  useEffect(() => onBusyRef.current?.(working), [working]);
+  useEffect(() => onBusyRef.current?.(busy), [busy]);
+
+  function pickByMouse(p: Product) {
+    const q = readQty(qty);
+    if (q === null) setMessage({ tone: "error", text: BAD_QTY });
+    else add(p, q);
+  }
 
   return (
-    <div className="relative">
-      <div className="flex gap-2">
-        <div className="relative min-w-0 flex-1">
-          <label htmlFor={`${listId}-input`} className="sr-only">
-            바코드 또는 상품 이름
-          </label>
-          <input
-            ref={inputRef}
-            id={`${listId}-input`}
-            name="product-query"
-            data-product-entry=""
-            role="combobox"
-            aria-expanded={showList}
-            aria-controls={listId}
-            aria-autocomplete="list"
-            aria-activedescendant={showList && active >= 0 ? `${listId}-${active}` : undefined}
-            aria-describedby={msgId}
-            autoComplete="off"
-            spellCheck={false}
-            disabled={disabled}
-            placeholder="바코드를 찍거나 상품 이름을 적으세요…"
-            className={inputClass(message?.tone === "error", "h-12 pr-10 text-base")}
-            value={text}
-            onChange={(e) => {
-              setText(e.target.value);
-              setOpen(true);
-              if (message?.tone !== "done") setMessage(null);
-            }}
-            onKeyDown={onKeyDown}
-            onFocus={() => setOpen(true)}
-            onBlur={() => {
-              setOpen(false);
-              setActive(-1);
-            }}
-          />
-          {(busy || searching) && <Spinner className="absolute top-1/2 right-3.5 -translate-y-1/2 text-mut" />}
-        </div>
-        <div className="w-24 shrink-0">
-          <label htmlFor={`${listId}-qty`} className="sr-only">
-            수량
-          </label>
-          <div className="relative">
+    <div className="flex shrink-0 flex-col">
+      <div className="relative">
+        <div className="flex items-end gap-3">
+          <div className="relative min-w-0 flex-1">
+            <label htmlFor={`${listId}-input`} className="sr-only">
+              바코드 또는 상품 이름
+            </label>
+            <Icon name="scan" size={24} className="pointer-events-none absolute top-1/2 left-[18px] -translate-y-1/2 text-forest" />
             <input
-              id={`${listId}-qty`}
-              name="product-quantity"
-              inputMode="numeric"
-              pattern="[0-9]*"
+              ref={inputRef}
+              id={`${listId}-input`}
+              name="product-query"
+              data-product-entry=""
+              role="combobox"
+              aria-expanded={showList}
+              aria-controls={listId}
+              aria-autocomplete="list"
+              aria-activedescendant={showList && active >= 0 ? `${listId}-${active}` : undefined}
+              aria-describedby={msgId}
               autoComplete="off"
-              disabled={disabled}
-              className={inputClass(false, "num h-12 pr-8 text-base")}
-              value={qty}
+              spellCheck={false}
+              placeholder="상품 검색하기"
+              className={inputClass(message?.tone === "error", "h-16 rounded-ctl-lg pr-12 pl-14 text-[22px] placeholder:text-[19px] placeholder:font-medium")}
+              value={text}
               onChange={(e) => {
-                const v = e.target.value.replace(/\D/g, "");
-                qtyBurst.track(qty, v);
-                // 수량 칸에 바코드가 찍히면 몰아 들어온 숫자만 바코드 칸으로 넘기고, 사람이 친 수량은 둔다.
-                if (v.length > 3) {
-                  const { base, burst } = qtyBurst.split(v);
-                  qtyBurst.reset();
-                  setQty(base || "1");
-                  setText(burst);
-                  inputRef.current?.focus();
-                  return;
-                }
-                setQty(v);
+                setText(e.target.value);
+                setOpen(true);
+                if (message?.tone !== "done") setMessage(null);
               }}
-              onFocus={(e) => e.target.select()}
-              onKeyDown={(e) => {
-                if (e.key === "Enter" && !e.ctrlKey && !e.metaKey && !e.nativeEvent.isComposing) {
-                  e.preventDefault();
-                  submit();
-                }
+              onKeyDown={onKeyDown}
+              onFocus={() => setOpen(true)}
+              onBlur={() => {
+                setOpen(false);
+                setActive(-1);
               }}
             />
-            <span aria-hidden className="pointer-events-none absolute top-1/2 right-3 -translate-y-1/2 text-sm text-mut">
-              개
-            </span>
+            {(looking || searching) && <Spinner className="absolute top-1/2 right-[18px] -translate-y-1/2 text-mut" />}
+          </div>
+          <div className="flex w-24 shrink-0 flex-col gap-1.5">
+            <label htmlFor={`${listId}-qty`} className="text-[13.5px] font-bold">
+              수량
+            </label>
+            <div className="relative">
+              <input
+                id={`${listId}-qty`}
+                name="product-quantity"
+                inputMode="numeric"
+                pattern="[0-9]*"
+                autoComplete="off"
+                className={inputClass(false, "num h-16 rounded-ctl-lg pr-9 text-[22px]")}
+                value={qty}
+                onChange={(e) => {
+                  const v = e.target.value.replace(/\D/g, "");
+                  qtyBurst.track(qty, v);
+                  // 수량 칸에 바코드가 찍히면 몰아 들어온 숫자만 바코드 칸으로 넘기고, 사람이 친 수량은 둔다.
+                  if (v.length > 3) {
+                    const { base, burst } = qtyBurst.split(v);
+                    qtyBurst.reset();
+                    setQty(base || "1");
+                    setText(burst);
+                    inputRef.current?.focus();
+                    return;
+                  }
+                  setQty(v);
+                }}
+                onFocus={(e) => e.target.select()}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter" && !e.ctrlKey && !e.metaKey && !e.nativeEvent.isComposing) {
+                    e.preventDefault();
+                    submit();
+                  }
+                }}
+              />
+              <span aria-hidden className="pointer-events-none absolute top-1/2 right-3.5 -translate-y-1/2 text-[15px] text-mut">
+                개
+              </span>
+            </div>
+          </div>
+        </div>
+        <div hidden={!showList} className="absolute top-[calc(100%+8px)] right-[108px] left-0 z-20 rounded-ctl-lg bg-surface p-1.5 shadow-float">
+          <ul
+            id={listId}
+            role="listbox"
+            aria-label="찾은 상품"
+            aria-busy={!fresh || undefined}
+            className={cn("max-h-80 overflow-y-auto overscroll-contain", !fresh && "opacity-60")}
+          >
+            {shown.map((p, i) => {
+              const on = fresh && i === active;
+              return (
+                <li
+                  key={p.id}
+                  id={`${listId}-${i}`}
+                  role="option"
+                  aria-selected={on}
+                  aria-disabled={!fresh || undefined}
+                  onMouseDown={(e) => {
+                    e.preventDefault();
+                    if (fresh) pickByMouse(p);
+                  }}
+                  onMouseMove={() => fresh && setActive(i)}
+                  className={cn("flex min-h-[43px] items-center justify-between gap-3 rounded-[10px] px-3 py-2", fresh && "cursor-pointer", on && "bg-mint")}
+                >
+                  <span className="flex min-w-0 flex-wrap items-center gap-x-2.5 gap-y-1">
+                    <span className="min-w-0">
+                      <Mark text={p.name} q={term} />
+                    </span>
+                    <CategoryTag name={p.category} />
+                  </span>
+                  <span className="num flex shrink-0 items-center gap-2">
+                    <b>{formatPoints(p.price)}점</b>
+                    {on && <Kbd keys={["Enter"]} />}
+                  </span>
+                </li>
+              );
+            })}
+          </ul>
+          <div aria-hidden className="mt-1 flex flex-wrap items-center gap-x-[18px] gap-y-1 border-t border-line2 px-3 pt-2 pb-1 text-[12px] text-mut">
+            <KeyHint keys={["↑", "↓"]}>옮기기</KeyHint>
+            <KeyHint keys={["Enter"]}>담기</KeyHint>
+            <KeyHint keys={["Esc"]}>닫기</KeyHint>
           </div>
         </div>
       </div>
-      <ul
-        id={listId}
-        role="listbox"
-        aria-label="찾은 상품"
-        aria-busy={!fresh || undefined}
-        hidden={!showList}
-        className={cn(
-          "absolute inset-x-0 top-full z-20 mt-1 max-h-80 overflow-y-auto overscroll-contain rounded-ctl-lg bg-surface p-1.5 shadow-float",
-          "transition-opacity duration-150 ease-out",
-          !fresh && "opacity-60",
-        )}
-      >
-        {shown.map((p, i) => (
-          <li
-            key={p.id}
-            id={`${listId}-${i}`}
-            role="option"
-            aria-selected={fresh && i === active}
-            aria-disabled={!fresh || undefined}
-            title={p.name}
-            onMouseDown={(e) => {
-              e.preventDefault();
-              if (!fresh) return;
-              const q = readQty(qty);
-              if (q === null) {
-                setMessage({ tone: "error", text: `수량은 1부터 ${MAX_QTY}까지 적을 수 있어요.` });
-                return;
-              }
-              add(p, q);
-            }}
-            onMouseMove={() => fresh && setActive(i)}
-            className={cn("flex items-center gap-3 px-3 py-2", fresh && "cursor-pointer", fresh && i === active && "bg-mint")}
-          >
-            <span className="line-clamp-2 min-w-0 flex-1 font-semibold break-words">{p.name}</span>
-            {p.category && <span className="shrink-0 text-sm text-mut">{p.category}</span>}
-            <span className="num w-14 shrink-0 text-right font-semibold">{formatPoints(p.price)}점</span>
-          </li>
-        ))}
-      </ul>
-      <div id={msgId} aria-live="polite">
-        {busy && <p className="num mt-2 text-sm text-mut">바코드 찾는 중… {pending.join(", ")}</p>}
-        {waiting && <p className="mt-2 text-sm text-mut">찾는 중이에요. 결과가 오면 이어서 담을게요…</p>}
-        {failed && <p className="mt-2 text-sm font-medium text-red">상품을 찾지 못했어요. 연결을 확인하고 Enter를 다시 누르세요.</p>}
-        {message && (
-          <p
-            className={cn(
-              "mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-sm font-medium",
-              message.tone === "error" ? "text-red" : message.tone === "done" ? "text-forest" : "text-mut",
-            )}
-          >
-            {message.text}
-            {message.create && (
-              <button
-                type="button"
-                className="font-semibold text-pine underline underline-offset-2 hover:text-forest"
-                onClick={() => openCreate({ ...message.create!, quantity: readQty(qty) ?? 1 })}
-              >
-                새 상품으로 등록
-              </button>
-            )}
-          </p>
+      {/* 찍을 때마다 아래 표가 오르내리지 않게 한 줄 자리를 늘 비워 둔다. */}
+      <div id={msgId} aria-live="polite" className="mt-1.5 min-h-[21px] text-[14px]">
+        {looking ? (
+          <p className="num text-mut">바코드를 찾는 중이에요… {pending.join(", ")}</p>
+        ) : waiting ? (
+          <p className="text-mut">찾는 중이에요. 결과가 오면 이어서 담을게요…</p>
+        ) : failed ? (
+          <p className="font-semibold text-red">{NOT_FOUND_NOW}</p>
+        ) : (
+          message && (
+            <p
+              className={cn(
+                "keep-lines num",
+                message.tone === "error" ? "font-semibold text-red" : message.tone === "done" ? "font-semibold text-pine" : "text-ink2",
+              )}
+            >
+              {message.text}
+              {message.create && (
+                <>
+                  <span aria-hidden> · </span>
+                  <button
+                    type="button"
+                    className="rounded-key font-bold text-pine underline underline-offset-2 hover:text-forest"
+                    onClick={() => {
+                      setMessage(null);
+                      openCreate(message.create!);
+                    }}
+                  >
+                    새 상품으로 등록
+                  </button>
+                </>
+              )}
+            </p>
+          )
         )}
       </div>
-      <QuickProductModal
-        open={creating !== null}
-        onOpenChange={(o) => !o && closeCreate()}
-        initial={creating ?? {}}
-        restoreFocus={() => inputRef.current?.focus()}
-        onCreated={(p) => {
-          const q = creating?.quantity ?? 1;
-          // 이름으로 찾다가 등록했으면 칸을 비운다. 바코드는 이미 비웠다.
-          if (creating?.name) add(p, q);
-          else added(p, q);
-        }}
-      />
+      {creating && (
+        <NewProductPanel
+          key={creating.barcode ?? "by-name"}
+          name={creating.name}
+          barcode={creating.barcode}
+          customerName={customerName}
+          onScan={(code) => scan(code)}
+          onCreated={(p) => closeCreate(p)}
+          onClose={() => closeCreate()}
+        />
+      )}
     </div>
   );
 });

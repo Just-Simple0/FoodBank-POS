@@ -14,21 +14,29 @@ import {
   type ProvisionStatus,
 } from "../../api/provision";
 import { useActiveMe } from "../../app/Gate";
-import { Button } from "../../components/Button";
+import { Button, IconButton } from "../../components/Button";
+import { Checkbox } from "../../components/Check";
 import { ConfirmDialog } from "../../components/ConfirmDialog";
-import { toastError, toastSuccess } from "../../components/toast";
+import { EmptyState } from "../../components/EmptyState";
+import { GiftBox, Icon } from "../../components/Icon";
+import { Note } from "../../components/Note";
+import { PointBox } from "../../components/PointBox";
+import { Tag } from "../../components/Tag";
+import { toastError, toastInfo, toastSuccess } from "../../components/toast";
 import { cn } from "../../lib/cn";
-import { formatDateTime, formatDay, formatMonthDay, formatPhone, todayKst } from "../../lib/format";
-import { categoryViolations, formatPoints, POINT_LIMIT, violationText, type Violation } from "../../lib/points";
+import { formatDateTime, formatDay, formatPhone, todayKst } from "../../lib/format";
+import { josa } from "../../lib/josa";
+import { categoryViolations, formatPoints, POINT_LIMIT, type Violation } from "../../lib/points";
 import { CartTable } from "./CartTable";
 import { cartCount, cartReducer, cartTotal, emptyCart, type Cart, type CartAction } from "./cart";
-import { CustomerSearch, type CustomerSearchHandle } from "./CustomerSearch";
+import { CustomerSearch, type CustomerSearchHandle, type Refusal } from "./CustomerSearch";
 import { draftKey, loadDraft, saveDraft } from "./draft";
+import { limitChips, pointParts, type ServerWarnings } from "./limits";
 import { NoteField } from "./NoteField";
-import { PointsMeter } from "./PointsMeter";
-import { ProductEntry, type ProductEntryHandle } from "./ProductEntry";
+import { ProductEntry, type EntryBusy, type ProductEntryHandle } from "./ProductEntry";
+import { RecordBar, Why, wideButton, type RecordBarHandle } from "./RecordBar";
+import { LimitChips, ScoreCard } from "./ScoreCard";
 import { useCartShortcuts } from "./useCartShortcuts";
-import { CONFIRM_CHANGED, Warnings, type ServerWarnings } from "./Warnings";
 
 interface Visitor {
   customerId: number;
@@ -76,7 +84,12 @@ function queueReducer(q: Queue, a: QueueAction): Queue {
   }
 }
 
+/** 고객을 바꿀 수 없는 까닭(바꾸면 하던 일이 끊긴다). */
 const BUSY = "바코드를 찾거나 기록하는 중이에요. 끝난 뒤에 고객을 바꿀 수 있어요.";
+const BUSY_CREATE = "처음 보는 바코드 칸이 열려 있어요. 등록하거나 닫은 뒤에 고객을 바꿀 수 있어요.";
+
+/** 'YYYY-MM-DD' → '12. 3.' */
+const monthDay = (day: string) => day.split("-").slice(1).map((n) => `${Number(n)}.`).join(" ");
 
 function initQueue(key: string): Queue {
   const d = loadDraft(key, key.slice(key.lastIndexOf(":") + 1));
@@ -96,12 +109,12 @@ export function ProvideTab() {
   const entryRef = useRef<ProductEntryHandle>(null);
   const qc = useQueryClient();
   // 담는 칸이 바코드를 찾거나 기록을 보내는 중이면 고객을 바꾸지 못하게 한다(바꾸면 그 일이 끊긴다).
-  const [panelBusy, setPanelBusy] = useState(false);
+  const [panelBusy, setPanelBusy] = useState<string | null>(null);
   // 고객 확인을 기다리는 사이에 바코드 조회가 시작될 수 있으니, 바꾸기 직전에는 이 값을 다시 본다.
-  const panelBusyRef = useRef(false);
-  const onPanelBusy = useCallback((busy: boolean) => {
-    panelBusyRef.current = busy;
-    setPanelBusy(busy);
+  const panelBusyRef = useRef<string | null>(null);
+  const onPanelBusy = useCallback((why: string | null) => {
+    panelBusyRef.current = why;
+    setPanelBusy(why);
   }, []);
 
   useEffect(() => {
@@ -114,7 +127,7 @@ export function ProvideTab() {
 
   const active = queue.visitors.find((v) => v.customerId === queue.active) ?? null;
 
-  const focusEntry = () => entryRef.current?.focus();
+  const focusEntry = useCallback(() => entryRef.current?.focus(), []);
   // 대기를 바꾼 뒤(넣기·고르기·끝내기) 초점은 바뀐 화면이 그려진 다음에 옮긴다.
   // 다음 프레임에 옮기면 느린 PC에서 화면이 아직 안 그려져 초점이 그대로 남을 수 있다.
   const afterQueue = useRef<(() => void) | null>(null);
@@ -127,23 +140,30 @@ export function ProvideTab() {
     run?.();
   }, [queue]);
 
-  /** 대기에 넣기. 이번 달에 이미 받아 간 고객은 넣지 않고 까닭을 돌려준다(찾기 칸에 뜬다). */
-  async function addVisitor(c: CustomerHit, isCurrent: () => boolean): Promise<string | void> {
-    if (panelBusyRef.current) return BUSY;
+  // 화면을 열면 할 일이 있는 칸으로: 담던 고객이 있으면 상품 칸, 없으면 고객 찾기 칸(찾기 칸이 스스로 한다).
+  const [startEmpty] = useState(!active);
+  useEffect(() => {
+    if (!startEmpty) focusEntry();
+  }, [startEmpty]);
+
+  /** 대기에 넣기. 넣을 수 없으면 까닭을 돌려준다(찾기 칸에 뜬다). 이미 대기에 있으면 그 고객으로 바꾼다. */
+  async function addVisitor(c: CustomerHit, isCurrent: () => boolean): Promise<Refusal | void> {
+    if (panelBusyRef.current) return { kind: "error", text: panelBusyRef.current };
     if (!queue.visitors.some((v) => v.customerId === c.id)) {
       let s: ProvisionStatus;
       try {
         s = await qc.fetchQuery({ queryKey: provisionStatusKey(c.id), queryFn: () => fetchProvisionStatus(c.id), staleTime: 0 });
       } catch (err) {
-        return err instanceof ApiError ? err.message : "고객 정보를 불러오지 못했어요. 다시 찾아 주세요.";
+        return { kind: "error", text: err instanceof ApiError ? err.message : "고객 정보를 불러오지 못했어요. 다시 찾아 주세요." };
       }
+      // 막힌 순간(#40) 4: 이번 달에 이미 받은 고객. 대기에 넣지 않고 날짜와 함께 알린다.
       if (s.visitedThisMonth) {
-        return `${c.name} 고객은 이번 달 ${formatMonthDay(s.visitedThisMonth)}에 이미 받아 갔어요. 한 달에 한 번만 제공할 수 있어요.`;
+        return { kind: "note", text: `${c.name}님은 이번 달 ${monthDay(s.visitedThisMonth)}에 이미 받아 갔어요. 한 달에 한 번만 제공할 수 있어요.` };
       }
       // 확인하는 사이 찾기 칸에 다른 이름을 적었으면 이 고객은 넣지 않는다.
       if (!isCurrent()) return;
       // 기다리는 사이 지금 고객의 바코드 조회나 기록이 시작됐으면 바꾸지 않는다.
-      if (panelBusyRef.current) return BUSY;
+      if (panelBusyRef.current) return { kind: "error", text: panelBusyRef.current };
     }
     focusAfterQueue(focusEntry);
     dispatch({ type: "add", customerId: c.id });
@@ -162,17 +182,29 @@ export function ProvideTab() {
   }
 
   return (
-    <div className="grid gap-6 xl:grid-cols-[17rem_minmax(0,1fr)] xl:items-start">
-      <section aria-labelledby="queue-title" className="rounded-panel border border-line bg-surface p-4 xl:sticky xl:top-6">
-        <h2 id="queue-title" className="text-[17px] font-bold">
-          대기 중인 고객
-          <span className="num ml-1.5 text-mut">{queue.visitors.length}</span>
-        </h2>
-        <div className="mt-3">
-          <CustomerSearch ref={searchRef} onPick={addVisitor} buttonLabel="추가" focusAfterPick={focusEntry} />
+    <div
+      className={cn(
+        "grid min-h-0 flex-1 gap-[18px]",
+        // 좁은 창: 대기 줄이 위에 가로로, 아래에 담기와 점수. 넓으면(FHD) 왼쪽부터 대기 → 담기 → 점수·기록.
+        "grid-cols-[minmax(0,1fr)_300px] grid-rows-[auto_minmax(0,1fr)] @min-[1000px]:grid-cols-[minmax(0,1fr)_360px]",
+        "@min-[1180px]:grid-cols-[300px_minmax(0,1fr)_400px] @min-[1180px]:grid-rows-[minmax(0,1fr)]",
+      )}
+    >
+      <section
+        aria-labelledby="queue-title"
+        className="col-span-2 grid min-h-0 min-w-0 grid-cols-[260px_minmax(0,1fr)] gap-3 @min-[1180px]:col-span-1 @min-[1180px]:flex @min-[1180px]:flex-col"
+      >
+        <div className="flex shrink-0 flex-col gap-3">
+          <h2 id="queue-title" className="flex items-baseline gap-2 text-[16px] font-extrabold text-forest">
+            대기 고객 <span className="num text-[15px] font-normal text-mut">{queue.visitors.length}명</span>
+          </h2>
+          <CustomerSearch ref={searchRef} label="고객 찾기" buttonLabel="대기에 넣기" wide onPick={addVisitor} autoFocus={startEmpty} />
         </div>
         {queue.visitors.length > 0 ? (
-          <ul className="mt-3 grid gap-1">
+          <ul
+            aria-label="대기 고객"
+            className="-m-1 flex min-h-0 min-w-0 gap-2 overflow-x-auto overscroll-contain p-1 @min-[1180px]:flex-1 @min-[1180px]:flex-col @min-[1180px]:overflow-x-visible @min-[1180px]:overflow-y-auto"
+          >
             {queue.visitors.map((v) => (
               <QueueItem
                 key={v.customerId}
@@ -180,17 +212,20 @@ export function ProvideTab() {
                 selected={v.customerId === queue.active}
                 onSelect={() => {
                   if (v.customerId === queue.active) return focusEntry();
-                  if (panelBusy) return void toastError(null, BUSY);
+                  if (panelBusy) return toastInfo(panelBusy);
                   focusAfterQueue(focusEntry);
                   dispatch({ type: "select", customerId: v.customerId });
                 }}
-                removeLocked={panelBusy && v.customerId === queue.active}
+                removeLocked={panelBusy !== null && v.customerId === queue.active}
                 onRemove={() => removeVisitor(v.customerId)}
               />
             ))}
           </ul>
         ) : (
-          <p className="mt-3 text-sm text-mut">고객 이름을 찾아 넣으면 고객마다 따로 담을 수 있어요.</p>
+          <div className="flex items-center justify-center gap-2.5 rounded-toast bg-surface px-2 py-3 text-center text-[13.5px] text-mut @min-[1180px]:flex-col @min-[1180px]:py-7">
+            <GiftBox size={34} outline />
+            <p className="keep-lines">{"온 고객 이름을 찾아 넣으면\n고객마다 따로 담아요."}</p>
+          </div>
         )}
       </section>
 
@@ -212,9 +247,20 @@ export function ProvideTab() {
           }}
         />
       ) : (
-        <div className="rounded-panel border border-dashed border-line bg-surface/60 px-6 py-16 text-center text-mut">
-          고객 이름을 찾아 대기에 넣으세요.
-        </div>
+        <>
+          <section aria-label="담기" className="flex min-h-0 min-w-0 items-center justify-center rounded-panel bg-surface shadow-card">
+            <EmptyState title="지금 담을 고객이 없어요">{"왼쪽에서 온 고객 이름을 찾아 대기에 넣으면,\n그 고객에게 담을 수 있어요."}</EmptyState>
+          </section>
+          <aside aria-label="점수와 기록" className="flex min-h-0 min-w-0 flex-col justify-between gap-3">
+            <ScoreCard total={0} parts={[]} ghost />
+            <div>
+              <Button variant="primary" size="lg" className={wideButton} keys={["Ctrl", "Enter"]} disabled>
+                제공 기록
+              </Button>
+              <Why>대기에 고객을 넣으면 기록할 수 있어요.</Why>
+            </div>
+          </aside>
+        </>
       )}
     </div>
   );
@@ -237,13 +283,17 @@ function QueueItem({
   const status = useProvisionStatus(visitor.customerId);
   const [confirm, setConfirm] = useState(false);
   const afterRemove = useRef<(() => void) | null>(null);
+  const removeRef = useRef<HTMLButtonElement>(null);
   const name = status.data?.customer.name ?? (status.isError ? "찾을 수 없는 고객" : "불러오는 중…");
-  const count = cartCount(visitor.cart.lines);
+  const called = status.data ? `${status.data.customer.name}님` : "이 고객";
+  const { lines } = visitor.cart;
+  const count = cartCount(lines);
+  const total = cartTotal(lines);
   return (
     <li
       className={cn(
-        "group flex items-center rounded-ctl transition-colors duration-150 ease-out",
-        selected ? "bg-mint" : "hover:bg-chip",
+        "relative w-[220px] shrink-0 rounded-toast transition-colors duration-150 ease-out @min-[1180px]:w-auto",
+        selected ? "bg-mint shadow-[inset_3px_0_0_var(--pine)]" : "bg-surface shadow-card hover:bg-off",
       )}
     >
       <button
@@ -251,58 +301,62 @@ function QueueItem({
         aria-current={selected || undefined}
         data-visitor={visitor.customerId}
         onClick={onSelect}
-        className="flex min-w-0 flex-1 flex-col items-start px-3 py-2 text-left"
+        className="flex w-full flex-col gap-1.5 rounded-toast pt-[11px] pr-2.5 pb-3 pl-3.5 text-left"
       >
-        <span className="flex w-full min-w-0 items-center gap-2">
-          <span className={cn("truncate font-semibold", selected && "text-forest")}>{name}</span>
-          {status.data?.visitedThisMonth && (
-            <span className="shrink-0 rounded-full bg-redbg px-1.5 text-xs font-semibold text-red2">이번 달 받음</span>
-          )}
+        <span className="flex h-[30px] w-full min-w-0 items-center justify-between gap-2 pr-8">
+          <b className="truncate text-[15.5px]">{name}</b>
+          <Tag tone={total > POINT_LIMIT ? "red" : count > 0 ? "green" : "neutral"} className="num">
+            {formatPoints(total)}점
+          </Tag>
         </span>
-        <span className="num text-[13px] text-mut">
-          {status.data ? formatDay(status.data.customer.birth) : ""}
-          {count > 0 && ` · ${count}개 ${formatPoints(cartTotal(visitor.cart.lines))}점`}
+        <span className="num flex min-h-[22px] flex-wrap items-center gap-x-1.5 text-[12.5px] text-mut">
+          {status.data ? `${formatDay(status.data.customer.birth)} · ` : ""}
+          {count > 0 ? `${count}개 담음` : "아직 안 담음"}
+          {status.data?.visitedThisMonth && <Tag tone="yellow">이번 달 받음</Tag>}
         </span>
+        <PointBox line parts={pointParts(lines, [])} className="w-full" />
       </button>
-      <Button
+      <IconButton
+        ref={removeRef}
+        icon="x"
         size="sm"
-        variant="quiet"
-        className="mr-1 w-8 px-0"
-        aria-label={`${status.data?.customer.name ?? "고객"} 대기에서 빼기`}
+        label={`${status.data?.customer.name ?? "고객"} 대기에서 빼기`}
+        className="absolute top-3 right-2.5"
         disabled={removeLocked}
         onClick={() => {
-          if (visitor.cart.lines.length) setConfirm(true);
+          if (lines.length) setConfirm(true);
           else requestAnimationFrame(onRemove());
         }}
-      >
-        <span aria-hidden className="text-lg leading-none">
-          ×
-        </span>
-      </Button>
+      />
       <ConfirmDialog
         open={confirm}
         onOpenChange={setConfirm}
-        title="대기에서 뺄까요?"
-        description={`${status.data?.customer.name ?? "이 고객"}님에게 담아 둔 ${count}개가 함께 지워져요.`}
-        confirmLabel="빼기"
-        destructive
+        title={`${josa(called, "을/를")} 대기에서 뺄까요?`}
+        description={`담아 둔 물품 ${lines.length}가지도 함께 지워져요. 다시 넣으면 처음부터 담아요.`}
+        confirmLabel="대기에서 빼기"
+        initialFocus="confirm"
         onConfirm={() => {
           afterRemove.current = onRemove();
         }}
-        restoreFocus={() => afterRemove.current?.()}
+        restoreFocus={() => {
+          const run = afterRemove.current;
+          afterRemove.current = null;
+          if (run) run();
+          else removeRef.current?.focus();
+        }}
       />
     </li>
   );
 }
 
-/** 기록하려고 보낸 내용(보낸 그대로 다시 보낼 수 있게 묶어 둔다). */
+/** 기록하려고 보내는 내용. */
 interface Payload {
   items: { productId: number; quantity: number }[];
   lifelove: boolean;
   note: string;
-  sig: string;
 }
 
+/** 담는 판(가운데)과 점수·기록(오른쪽). */
 function VisitorPanel({
   visitor,
   entryRef,
@@ -316,7 +370,8 @@ function VisitorPanel({
   visitor: Visitor;
   entryRef: React.RefObject<ProductEntryHandle | null>;
   focusEntry: () => void;
-  onBusyChange: (busy: boolean) => void;
+  /** 고객을 바꿀 수 없는 까닭. 없으면 null. */
+  onBusyChange: (why: string | null) => void;
   dispatchCart: (a: CartAction) => void;
   setLifelove: (v: boolean) => void;
   setNote: (v: string) => void;
@@ -325,18 +380,24 @@ function VisitorPanel({
   const status = useProvisionStatus(visitor.customerId);
   const policies = useCategoryPolicies();
   const create = useCreateProvision();
-  // 서버가 확인을 요청한 경고와, 그때 보낸 내용. 확인하면 이 내용 그대로 다시 보낸다.
-  const [warn, setWarn] = useState<{ w: ServerWarnings; payload: Payload } | null>(null);
+  // 서버가 확인을 요청한 경고와 그때 담은 내용. 있으면 기록 단추 자리에 확인 띠가 보인다.
+  const [warn, setWarn] = useState<{ w: ServerWarnings; cart: string; changed: boolean } | null>(null);
+  const barRef = useRef<RecordBarHandle>(null);
   const request = useRef<{ id: string; sig: string } | null>(null);
   // 보냈는데 답을 못 받았다(연결 끊김). 서버에는 기록됐을 수 있으니 같은 요청 번호로 다시 보내 확인하게 한다.
   const [unanswered, setUnanswered] = useState(false);
-  // 바코드를 찾는 중에 기록하면 그 물건이 빠진다.
-  const [scanning, setScanning] = useState(false);
+  // 바코드를 찾는 중이거나 등록 칸이 열려 있을 때 기록하면 그 물품이 빠진다.
+  const [entryBusy, setEntryBusy] = useState<EntryBusy>(null);
 
   const lines = visitor.cart.lines;
   const total = cartTotal(lines);
   const violations: Violation[] = useMemo(() => categoryViolations(lines, policies.data ?? []), [lines, policies.data]);
+  // 막힌 순간(#40) 3: 합계가 30점을 넘거나(기록이 막힘) violations가 생김(기록할 때 물음). 담는 동안 바로 바뀐다.
+  const pointsOver = total > POINT_LIMIT;
+  const parts = useMemo(() => pointParts(lines, violations), [lines, violations]);
+  const chips = useMemo(() => limitChips(lines, policies.data ?? []), [lines, policies.data]);
   const s = status.data;
+  const name = s?.customer.name ?? "이 고객";
 
   const blocked = !s
     ? status.isError
@@ -346,249 +407,231 @@ function VisitorPanel({
       ? `지원 중인 고객이 아니에요(${s.customer.status}).`
       : s.visitedThisMonth && !unanswered
         ? "이번 달에 이미 받아 간 고객이에요."
-        : scanning
+        : entryBusy === "scan"
           ? "바코드를 찾는 중이에요. 다 담기면 기록할 수 있어요."
-          : lines.length === 0
-            ? "담은 물건이 없어요."
-            : total > POINT_LIMIT
-              ? `합계가 ${POINT_LIMIT}점을 넘어요. 물건을 빼세요.`
-              : lines.some((l) => l.productId === null)
-                ? "지워진 상품이 있어요. 빼고 다시 담으세요."
-                : null;
+          : entryBusy === "create"
+            ? "처음 보는 바코드 칸이 열려 있어요. 등록하거나 닫으면 기록할 수 있어요."
+            : lines.length === 0
+              ? "담은 물품이 없어요."
+              : pointsOver
+                ? `합계가 ${POINT_LIMIT}점을 넘어요. 물품을 빼 주세요.`
+                : lines.some((l) => l.productId === null)
+                  ? "지워진 상품이 있어요. 빼고 다시 담아 주세요."
+                  : null;
 
   // 보내는 동안에는 담은 내용을 바꾸지 못하게 한다(보낸 것과 화면이 어긋나지 않게).
   const locked = create.isPending;
-  useEffect(() => onBusyChange(scanning || locked), [onBusyChange, scanning, locked]);
-  useEffect(() => () => onBusyChange(false), [onBusyChange]);
+  useEffect(() => onBusyChange(entryBusy === "create" ? BUSY_CREATE : entryBusy || locked ? BUSY : null), [onBusyChange, entryBusy, locked]);
+  useEffect(() => () => onBusyChange(null), [onBusyChange]);
   const lockedRef = useRef(false);
   lockedRef.current = locked;
   const edit = (a: CartAction) => {
     if (!lockedRef.current) dispatchCart(a);
   };
 
-  const current = (): Payload => {
-    const items = lines.map((l) => ({ productId: l.productId!, quantity: l.quantity }));
-    const note = normalizeNote(visitor.note);
-    return { items, lifelove: visitor.lifelove, note, sig: JSON.stringify([items, visitor.lifelove, note]) };
-  };
+  const payload = (): Payload => ({
+    items: lines.map((l) => ({ productId: l.productId!, quantity: l.quantity })),
+    lifelove: visitor.lifelove,
+    note: normalizeNote(visitor.note),
+  });
+  /** 경고에 걸리는 내용(담은 물품·생명사랑). 비고는 띠가 떠 있는 동안에도 적을 수 있다. */
+  const cartSig = JSON.stringify([lines.map((l) => [l.key, l.quantity]), visitor.lifelove]);
 
-  async function send(payload: Payload, confirm: Confirm) {
-    // 같은 내용을 다시 보내면(응답을 못 받음 등) 같은 요청 번호를 써서 두 번 기록되지 않게.
-    if (!request.current || request.current.sig !== payload.sig) request.current = { id: crypto.randomUUID(), sig: payload.sig };
-    const p = await create.mutateAsync({
-      requestId: request.current.id,
-      customerId: visitor.customerId,
-      items: payload.items,
-      lifelove: payload.lifelove,
-      note: payload.note,
-      confirm,
-    });
-    request.current = null;
-    setUnanswered(false);
-    toastSuccess(`${s?.customer.name ?? "고객"}님 제공을 기록했어요(${formatPoints(p.total)}점).`);
-    onDone();
-  }
+  // 확인하는 사이 담은 것이 바뀌면 띠를 닫고 다시 기록하게 한다.
+  const warnedCart = warn?.cart;
+  useEffect(() => {
+    if (warnedCart === undefined || warnedCart === cartSig) return;
+    setWarn(null);
+    toastInfo("확인하는 사이 담은 내용이 바뀌었어요. 다시 기록해 주세요.");
+    if (document.activeElement === document.body) focusEntry();
+  }, [warnedCart, cartSig, focusEntry]);
 
-  /**
-   * 처음 보낸 것이 기록됐다가 다른 자리에서 지워졌으면(REQUEST_DELETED) 이 요청 번호를 끝낸다.
-   * 다시 보내도 같은 답만 오므로, 새 제공은 제공 기록하기를 다시 눌러 새 요청 번호로 시작한다.
-   */
-  function endIfDeleted(err: unknown): boolean {
-    if (!(err instanceof ApiError && err.code === "REQUEST_DELETED")) return false;
-    request.current = null;
-    setUnanswered(false);
-    return true;
+  function closeWarn() {
+    setWarn(null);
+    // 띠가 사라진 다음 화면에서 옮긴다.
+    requestAnimationFrame(focusEntry);
   }
 
   /** 서버가 받았는지 모르는 실패(연결 끊김, 서버 오류)인지. */
   const unknownOutcome = (err: unknown) => !(err instanceof ApiError) || err.status === 0 || err.status >= 500;
 
-  async function submit() {
-    if (blocked || create.isPending) return;
-    const payload = current();
+  /** 보여 준 경고만 승인해서 보낸다. confirm이 비면 처음 보내는 것이다. */
+  async function send(confirm: Confirm) {
+    const body = payload();
+    const sig = JSON.stringify(body);
+    // 같은 내용을 다시 보내면(응답을 못 받음 등) 같은 요청 번호를 써서 두 번 기록되지 않게.
+    if (!request.current || request.current.sig !== sig) request.current = { id: crypto.randomUUID(), sig };
     try {
-      await send(payload, {});
+      const p = await create.mutateAsync({ requestId: request.current.id, customerId: visitor.customerId, ...body, confirm });
+      request.current = null;
+      setUnanswered(false);
+      toastSuccess(`${s?.customer.name ?? "고객"}님 제공을 기록했어요(${formatPoints(p.total)}점).`);
+      onDone();
     } catch (err) {
-      if (err instanceof ApiError && err.code === "CONFIRM_REQUIRED") {
-        setWarn({ w: err.details as unknown as ServerWarnings, payload });
-        return;
-      }
-      requestAnimationFrame(focusEntry);
-      if (unknownOutcome(err)) setUnanswered(true);
-      endIfDeleted(err);
-      if (err instanceof ApiError && err.code === "PRODUCT_GONE") {
-        const ids = (err.details?.productIds as number[] | undefined) ?? [];
-        const names = lines.filter((l) => l.productId !== null && ids.includes(l.productId)).map((l) => l.name);
-        toastError(null, names.length ? `지워진 상품이 있어요: ${names.join(", ")}. 빼고 다시 담으세요.` : err.message);
-        return;
-      }
-      toastError(err);
+      failed(err, confirm);
     }
   }
 
-  /** 경고를 확인했다. 그사이 담은 내용이 바뀌었으면 다시 검사하게 한다. 보여 준 경고만 승인한다. */
-  async function confirmWarn() {
-    if (!warn) return;
-    if (warn.payload.sig !== current().sig) {
-      toastError(null, "확인하는 사이 담은 내용이 바뀌었어요. 제공 기록하기를 다시 누르세요.");
+  function failed(err: unknown, confirm: Confirm) {
+    if (err instanceof ApiError && err.code === "CONFIRM_REQUIRED") {
+      // 확인하고 보냈는데도 다시 물으면, 그사이 분류 정책이 바뀌어 경고가 달라진 것이다.
+      setWarn({ w: err.details as unknown as ServerWarnings, cart: cartSig, changed: confirm.categoryLimits !== undefined });
       return;
     }
-    try {
-      await send(warn.payload, { categoryLimits: warn.w.violations, lifeloveRepeat: warn.w.lifeloveRepeat !== null });
-    } catch (err) {
-      if (err instanceof ApiError && err.code === "CONFIRM_REQUIRED") {
-        // 확인하는 사이 분류 정책이 바뀌어 경고가 달라졌다. 새 경고를 보여 주고 다시 확인받는다.
-        setWarn({ w: err.details as unknown as ServerWarnings, payload: warn.payload });
-        throw new ApiError(409, "CONFIRM_CHANGED", CONFIRM_CHANGED);
-      }
-      if (endIfDeleted(err)) {
-        // 확인창을 닫고 알린다(창은 돌려준 뒤 닫힌다).
-        toastError(err);
-        return;
-      }
-      if (unknownOutcome(err)) setUnanswered(true);
-      throw err;
+    if (unknownOutcome(err)) {
+      setUnanswered(true);
+      toastError(err instanceof ApiError && err.status > 0 ? err : null, "서버에 연결할 수 없어 기록하지 못했어요. 다시 눌러 주세요.");
+      // 확인 띠에서 보낸 것이면 띠를 그대로 두고 그 단추로 다시 보낸다.
+      if (!warn) requestAnimationFrame(focusEntry);
+      return;
     }
+    // 처음 보낸 것이 기록됐다가 다른 자리에서 지워졌으면 이 요청 번호를 끝낸다. 다시 보내도 같은 답만 오므로 다음에는 새 번호로.
+    if (err instanceof ApiError && err.code === "REQUEST_DELETED") {
+      request.current = null;
+      setUnanswered(false);
+    }
+    closeWarn();
+    if (err instanceof ApiError && err.code === "PRODUCT_GONE") {
+      const ids = (err.details?.productIds as number[] | undefined) ?? [];
+      const names = lines.filter((l) => l.productId !== null && ids.includes(l.productId)).map((l) => l.name);
+      if (names.length) return toastError(null, `지워진 상품이 있어요: ${names.join(", ")}. 빼고 다시 담아 주세요.`);
+    }
+    toastError(err);
+  }
+
+  function submit() {
+    if (blocked || create.isPending) return;
+    // 이미 묻는 중이면 한 번 더 보내지 않고 확인 단추로.
+    if (warn) return barRef.current?.focus();
+    void send({});
+  }
+
+  function confirmWarn() {
+    if (!warn || create.isPending) return;
+    if (blocked) return toastInfo(blocked);
+    void send({ categoryLimits: warn.w.violations, lifeloveRepeat: warn.w.lifeloveRepeat !== null });
   }
 
   useCartShortcuts({
     undo: () => edit({ type: "undo" }),
     redo: () => edit({ type: "redo" }),
-    submit: () => void submit(),
+    submit,
     focusEntry,
   });
 
   function add(p: Product, quantity: number) {
     edit({ type: "add", line: { productId: p.id, name: p.name, category: p.category, price: p.price }, quantity });
-    // 담은 줄이 아래 막대에 가려져 있으면 보이게.
+    // 담은 줄이 표 밖에 있으면 보이게.
     requestAnimationFrame(() => document.querySelector(`[data-row="p${p.id}"]`)?.scrollIntoView?.({ block: "nearest" }));
   }
 
   return (
-    <section aria-label="담기" className="min-w-0">
-      <div className="flex flex-wrap items-start justify-between gap-x-6 gap-y-2">
-        <div className="min-w-0">
-          <h2 className="truncate text-[22px] leading-tight font-bold">{s?.customer.name ?? (status.isError ? "고객 정보 없음" : "불러오는 중…")}</h2>
-          {s && (
-            <p className="num mt-1 text-mut">
-              {formatDay(s.customer.birth)}
-              {s.customer.gender && ` · ${s.customer.gender}`} · {formatPhone(s.customer.phone)}
-              {s.customer.region1 && ` · ${s.customer.region1}`}
-            </p>
-          )}
-        </div>
-        {s?.lastProvision && (
-          <p className="num text-sm text-mut">
-            지난 제공 {formatDateTime(s.lastProvision.providedAt)} · {formatPoints(s.lastProvision.total)}점
-          </p>
+    <>
+      {/* 보내는 동안에는 담기·수량을 잠근다. */}
+      <fieldset aria-label="담기" disabled={locked} className="m-0 flex min-h-0 min-w-0 flex-col gap-3 border-0 p-0">
+        {s && s.customer.status !== "지원" && (
+          <Note tone="red" role="alert" className="shrink-0">
+            지금 {s.customer.status} 상태인 고객이에요. 지원 중인 고객에게만 제공할 수 있어요.
+          </Note>
         )}
-      </div>
-      {status.isError && !s && (
-        <div role="alert" className="mt-3 flex flex-wrap items-center gap-x-3 gap-y-2 rounded-ctl bg-redbg px-3 py-2 font-medium text-red2">
-          고객 정보를 불러오지 못했어요.
-          <Button size="sm" onClick={() => void status.refetch()} pending={status.isFetching}>
-            다시 불러오기
-          </Button>
-        </div>
-      )}
-      {s && s.customer.status !== "지원" && (
-        <p role="alert" className="mt-3 rounded-ctl bg-redbg px-3 py-2 font-medium text-red2">
-          지금 {s.customer.status} 상태인 고객이에요. 지원 중인 고객에게만 제공할 수 있어요.
-        </p>
-      )}
-      {s?.customer.note && <p className="mt-3 rounded-ctl bg-chip px-3 py-2 text-sm whitespace-pre-line">{s.customer.note}</p>}
-      {unanswered ? (
-        <p role="alert" className="mt-3 rounded-ctl bg-warnbg px-3 py-2 font-medium text-warn">
-          방금 보낸 기록의 답을 받지 못했어요. 제공 기록하기를 다시 누르면 같은 기록인지 확인해요(두 번 기록되지 않아요).
-        </p>
-      ) : (
-        s?.visitedThisMonth && (
-          <p role="alert" className="mt-3 rounded-ctl bg-redbg px-3 py-2 font-medium text-red2">
-            이번 달 {formatMonthDay(s.visitedThisMonth)}에 이미 받아 갔어요. 한 달에 한 번만 제공할 수 있어요.
-          </p>
-        )
-      )}
-
-      {/* 보내는 동안에는 담기·수량·생명사랑을 잠근다. */}
-      <fieldset disabled={locked} className="m-0 min-w-0 border-0 p-0">
-        <div className="mt-5">
-          <ProductEntry ref={entryRef} onAdd={add} onBusyChange={setScanning} />
-        </div>
-
-        <div className="mt-4 flex items-center justify-between gap-2">
-          <h3 className="text-[15px] font-bold">
-            담은 물건 <span className="num font-semibold text-mut">{cartCount(lines)}개</span>
-          </h3>
-          <div className="flex gap-1">
-            <Button size="sm" variant="quiet" onClick={() => edit({ type: "undo" })} disabled={!visitor.cart.past.length}>
-              되돌리기
-            </Button>
-            <Button size="sm" variant="quiet" onClick={() => edit({ type: "redo" })} disabled={!visitor.cart.future.length}>
-              다시 하기
-            </Button>
-            <Button size="sm" variant="quiet" onClick={() => edit({ type: "clear" })} disabled={!lines.length}>
-              모두 비우기
-            </Button>
-          </div>
-        </div>
-        <div className="mt-2">
-          <CartTable lines={lines} dispatch={edit} onBarcode={(code) => entryRef.current?.scan(code)} onEmpty={focusEntry} />
-        </div>
-
-        <div className="mt-4 max-w-xl">
-          <NoteField id={`provision-note-${visitor.customerId}`} value={visitor.note} onChange={(v) => !lockedRef.current && setNote(v)} />
-        </div>
-
-        <div className="sticky bottom-0 z-10 -mx-5 mt-6 border-t border-line bg-bg px-5 pt-3 pb-4 md:-mx-10 md:px-10 xl:mx-0 xl:px-0">
-          <div className="grid gap-3 md:grid-cols-[minmax(0,1fr)_auto] md:items-end md:gap-6">
-            <div className="min-w-0">
-              <PointsMeter total={total} />
-              {violations.length > 0 && (
-                <ul aria-label="분류 한도를 넘은 것" className="mt-3 flex flex-wrap gap-1.5">
-                  {violations.map((v) => (
-                    <li key={`${v.category}:${v.mode === "price" ? v.price : ""}`} className="rounded-full bg-warnbg px-2.5 py-0.5 text-[13px] font-semibold text-warn">
-                      {violationText(v)}
-                    </li>
-                  ))}
-                </ul>
-              )}
-            </div>
-            <div className="flex flex-col items-stretch gap-2 md:items-end">
-              <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 md:justify-end">
-                <label className="flex cursor-pointer items-center gap-2 font-semibold select-none">
-                  <input
-                    type="checkbox"
-                    name="lifelove"
-                    className="size-4.5 accent-pine"
-                    checked={visitor.lifelove}
-                    onChange={(e) => !lockedRef.current && setLifelove(e.target.checked)}
-                  />
-                  생명사랑
-                  {s?.lifeloveThisQuarter && (
-                    <span className="text-sm font-medium text-warn">이번 분기에 이미 받음</span>
-                  )}
-                </label>
-                <Button variant="primary" className="h-12 px-6 text-base" onClick={() => void submit()} pending={create.isPending} disabled={!!blocked}>
-                  제공 기록하기
-                  <kbd className="hidden rounded border border-on/30 px-1 text-xs font-medium pointer-fine:inline">Ctrl+Enter</kbd>
-                </Button>
-              </div>
-              {blocked && lines.length > 0 && <p className="text-sm font-medium text-mut md:text-right">{blocked}</p>}
-            </div>
-          </div>
-        </div>
+        {status.isError && !s && (
+          <Note tone="red" role="alert" className="shrink-0">
+            <span className="flex flex-wrap items-center gap-x-3 gap-y-1">
+              고객 정보를 불러오지 못했어요.
+              <Button size="sm" onClick={() => void status.refetch()} pending={status.isFetching}>
+                다시 불러오기
+              </Button>
+            </span>
+          </Note>
+        )}
+        {unanswered ? (
+          <Note tone="yellow" role="alert" className="shrink-0">
+            방금 보낸 기록의 답을 받지 못했어요. 다시 누르면 같은 기록인지 확인해요.
+          </Note>
+        ) : (
+          s?.visitedThisMonth && (
+            <Note tone="red" role="alert" className="shrink-0">
+              이번 달 {monthDay(s.visitedThisMonth)}에 이미 받아 갔어요. 한 달에 한 번만 제공할 수 있어요.
+            </Note>
+          )
+        )}
+        <CustomerCard status={s} failed={status.isError} />
+        <ProductEntry ref={entryRef} customerName={name} onAdd={add} onBusyChange={setEntryBusy} />
+        <CartTable cart={visitor.cart} dispatch={edit} violations={violations} onBarcode={(code) => entryRef.current?.scan(code)} onLostFocus={focusEntry} />
       </fieldset>
 
-      <ConfirmDialog
-        open={warn !== null}
-        onOpenChange={(o) => !o && setWarn(null)}
-        title="이대로 기록할까요?"
-        description={warn ? <Warnings w={warn.w} /> : ""}
-        confirmLabel="확인하고 기록"
-        onConfirm={confirmWarn}
-        restoreFocus={focusEntry}
-      />
-    </section>
+      <aside aria-label="점수와 기록" className="flex min-h-0 min-w-0 flex-col gap-3">
+        {/* 창이 낮아도 기록 단추는 늘 보이게, 위쪽만 넘긴다. */}
+        <fieldset disabled={locked} className="-m-1 flex min-h-0 min-w-0 flex-1 flex-col gap-3 overflow-y-auto border-0 p-1">
+          <ScoreCard total={total} parts={parts} />
+          <LimitChips chips={chips} />
+          <div className="flex flex-wrap items-center justify-between gap-2 rounded-toast bg-surface px-3.5 py-3 text-[13px] shadow-card">
+            <Checkbox
+              name="lifelove"
+              className="text-[14.5px] font-semibold"
+              checked={visitor.lifelove}
+              onChange={(e) => !lockedRef.current && setLifelove(e.target.checked)}
+            >
+              생명사랑
+            </Checkbox>
+            {s && (s.lifeloveThisQuarter ? <Tag tone="yellow">이번 분기에 이미 받음</Tag> : <span className="text-mut">이번 분기에 아직 안 받음</span>)}
+          </div>
+          <NoteField id={`provision-note-${visitor.customerId}`} value={visitor.note} onChange={(v) => !lockedRef.current && setNote(v)} />
+        </fieldset>
+        {warn ? (
+          <RecordBar
+            ref={barRef}
+            warnings={warn.w}
+            customerName={name}
+            changed={warn.changed}
+            pending={create.isPending}
+            onBack={closeWarn}
+            onConfirm={confirmWarn}
+          />
+        ) : (
+          <div className="shrink-0">
+            <Button variant="primary" size="lg" className={wideButton} keys={["Ctrl", "Enter"]} onClick={submit} pending={create.isPending} disabled={!!blocked}>
+              <span className="num">제공 기록 · {formatPoints(total)}점</span>
+            </Button>
+            {blocked && <Why>{blocked}</Why>}
+          </div>
+        )}
+      </aside>
+    </>
   );
 }
 
+/** 지금 고객 머리: 이름·상태·인적 사항, 지난 제공, 고객 비고. */
+function CustomerCard({ status: s, failed }: { status: ProvisionStatus | undefined; failed: boolean }) {
+  const c = s?.customer;
+  return (
+    <div className="flex shrink-0 flex-wrap items-center gap-x-3.5 gap-y-1.5 rounded-panel bg-surface px-[18px] py-3.5 shadow-card">
+      <div className="flex min-w-0 flex-wrap items-center gap-x-2.5 gap-y-1">
+        <h2 className="text-[22px] leading-tight font-extrabold tracking-[-0.03em] text-forest">{c?.name ?? (failed ? "고객 정보 없음" : "불러오는 중…")}</h2>
+        {c && <Tag tone={c.status === "지원" ? "green" : "neutral"}>{c.status}</Tag>}
+        {c && (
+          <span className="num text-[14px] text-ink2">
+            {[c.gender, c.birth ? formatDay(c.birth) : "생년월일 없음", c.region1, c.phone ? formatPhone(c.phone) : "전화번호 없음"].filter(Boolean).join(" · ")}
+          </span>
+        )}
+      </div>
+      {s && (
+        <p className="num ml-auto text-[13.5px] text-mut">
+          {s.lastProvision ? (
+            <>
+              지난 제공 <b className="font-semibold text-ink">{formatDateTime(s.lastProvision.providedAt)}</b> · {formatPoints(s.lastProvision.total)}점
+            </>
+          ) : (
+            "지난 제공 없음"
+          )}
+        </p>
+      )}
+      {c?.note && (
+        <p className="mt-0.5 flex max-h-24 basis-full gap-[7px] overflow-y-auto rounded-[10px] bg-bg px-2.5 py-2 text-[13.5px] text-ink2">
+          <Icon name="info" size={16} className="mt-0.5 shrink-0" />
+          <span className="whitespace-pre-line">고객 비고: {c.note}</span>
+        </p>
+      )}
+    </div>
+  );
+}

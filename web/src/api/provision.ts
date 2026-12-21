@@ -14,7 +14,9 @@ export interface CustomerHit {
 }
 
 export interface ProvisionStatus {
-  customer: CustomerHit & { status: string; note: string };
+  customer: CustomerHit & { status: string; address: string; note: string };
+  /** 가장 최근 방문일('YYYY-MM-DD'). 방문한 적이 없으면 null. */
+  lastVisit: string | null;
   /** 이번 달 방문일('YYYY-MM-DD'). 없으면 null. */
   visitedThisMonth: string | null;
   lifeloveThisQuarter: boolean;
@@ -68,8 +70,18 @@ export interface Confirm {
 export const provisionStatusKey = (id: number) => ["customers", id, "provision-status"] as const;
 const exchangeableKey = (customerId: number) => ["provisions", "exchangeable", customerId] as const;
 
-export function searchCustomers(q: string) {
-  return api.get<{ customers: CustomerHit[] }>(`/api/customers/search?q=${encodeURIComponent(q)}`).then((r) => r.customers);
+/** 한 번에 찾아 주는 고객 수(서버와 같다). 이만큼 나오면 더 있을 수 있다. */
+export const CUSTOMER_SEARCH_MAX = 20;
+
+/** 창구의 고객 찾기: 지원 중인 고객을 이름 앞부분으로. */
+export function useCustomerSearch(q: string) {
+  return useQuery({
+    queryKey: ["customers", "search", q],
+    queryFn: () => api.get<{ customers: CustomerHit[] }>(`/api/customers/search?q=${encodeURIComponent(q)}`).then((r) => r.customers),
+    enabled: q !== "",
+    staleTime: 10_000,
+    placeholderData: keepPreviousData,
+  });
 }
 
 export function fetchProvisionStatus(id: number) {

@@ -1,0 +1,84 @@
+import { sumByCategory, type PointPart } from "../../components/PointBox";
+import { josa } from "../../lib/josa";
+import { formatPoints, fromTenths, toTenths, type CategoryPolicy, type Violation } from "../../lib/points";
+
+interface Line {
+  category: string;
+  price: number;
+  quantity: number;
+}
+
+/** 서버가 확인을 요청한 내용. */
+export interface ServerWarnings {
+  violations: Violation[];
+  lifeloveRepeat: { quarter: string } | null;
+}
+
+export interface LimitChip {
+  key: string;
+  category: string;
+  /** 점수별로 세는 분류에서 어느 점수를 센 것인지. */
+  price?: number;
+  count: number;
+  limit: number;
+}
+
+/** 한도가 있는 분류마다 '담은 수 / 한도'. 점수별로 세는 분류는 담은 점수마다 하나씩, 아직 없으면 0개로 하나. */
+export function limitChips(lines: readonly Line[], policies: readonly CategoryPolicy[]): LimitChip[] {
+  return policies
+    .filter((p) => p.active)
+    .flatMap((p): LimitChip[] => {
+      const category = p.category.trim();
+      const mine = lines.filter((l) => l.category.trim() === category);
+      const chip = { key: category, category, limit: p.limit };
+      if (p.mode === "category" || mine.length === 0) return [{ ...chip, count: mine.reduce((n, l) => n + l.quantity, 0) }];
+      const byPrice = new Map<number, number>();
+      for (const l of mine) byPrice.set(toTenths(l.price), (byPrice.get(toTenths(l.price)) ?? 0) + l.quantity);
+      return [...byPrice]
+        .sort(([a], [b]) => a - b)
+        .map(([t, count]) => ({ ...chip, key: `${category}:${t}`, price: fromTenths(t), count }));
+    });
+}
+
+const covers = (v: Violation, l: Line) => v.category.trim() === l.category.trim() && (v.mode === "category" || toTenths(v.price) === toTenths(l.price));
+
+/** 한도를 넘긴 분류(점수별이면 그 점수)의 줄인지. */
+export const isOverLine = (l: Line, violations: readonly Violation[]) => violations.some((v) => covers(v, l));
+
+/** 점수 상자에 그릴 분류별 점수. 한도를 넘긴 분류에는 넘긴 물품(담은 차례로 한도 뒤에 온 것)의 점수와 개수를 붙인다. */
+export function pointParts(lines: readonly Line[], violations: readonly Violation[]): PointPart[] {
+  const over = new Map<string, { points: number; count: number }>();
+  for (const v of violations) {
+    let seen = 0;
+    let tenths = 0;
+    for (const l of lines) {
+      if (!covers(v, l)) continue;
+      const extra = Math.min(l.quantity, Math.max(0, seen + l.quantity - v.limit));
+      tenths += extra * toTenths(l.price);
+      seen += l.quantity;
+    }
+    const category = v.category.trim();
+    const had = over.get(category);
+    over.set(category, { points: (had?.points ?? 0) + fromTenths(tenths), count: (had?.count ?? 0) + v.quantity - v.limit });
+  }
+  return sumByCategory(lines.map((l) => ({ ...l, category: l.category.trim() }))).map((p) => {
+    const o = over.get(p.category);
+    return o ? { ...p, over: o } : p;
+  });
+}
+
+/** '2026-Q4' → '2026년 4분기' */
+function quarterText(q: string): string {
+  const m = /^(\d{4})-Q([1-4])$/.exec(q);
+  return m ? `${m[1]}년 ${m[2]}분기` : q;
+}
+
+/** 확인 띠에 적을 문장들: 무엇이 얼마나 넘었는지. */
+export function warningTexts(w: ServerWarnings, customerName: string): string[] {
+  const out = w.violations.map((v) => {
+    const what = v.mode === "category" ? josa(v.category, "이/가") : `${v.category} ${formatPoints(v.price)}점짜리가`;
+    return `${what} 한도보다 ${v.quantity - v.limit}개 많아요(${v.quantity}개 · 한도 ${v.limit}개).`;
+  });
+  if (w.lifeloveRepeat) out.push(`${customerName}님은 이번 분기(${quarterText(w.lifeloveRepeat.quarter)})에 이미 생명사랑을 받았어요.`);
+  return out;
+}

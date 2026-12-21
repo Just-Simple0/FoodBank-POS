@@ -1,4 +1,5 @@
-import { useEffect, useMemo, useReducer, useRef, useState } from "react";
+import type { ColumnDef } from "@tanstack/react-table";
+import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from "react";
 import { useBlocker } from "react-router";
 import { ApiError } from "../../api/client";
 import {
@@ -13,17 +14,24 @@ import {
 } from "../../api/provision";
 import { Button } from "../../components/Button";
 import { ConfirmDialog } from "../../components/ConfirmDialog";
-import { toastError, toastSuccess } from "../../components/toast";
+import { DataTable } from "../../components/DataTable";
+import { EmptyState } from "../../components/EmptyState";
+import { ErrorBox } from "../../components/ErrorBox";
+import { Kbd } from "../../components/Kbd";
+import { PointBox } from "../../components/PointBox";
+import { Tag } from "../../components/Tag";
+import { toastError, toastInfo, toastSuccess } from "../../components/toast";
 import { formatDateTime, formatDay } from "../../lib/format";
-import { categoryViolations, formatPoints, fromTenths, POINT_LIMIT, toTenths, violationText } from "../../lib/points";
-import { CartTable } from "./CartTable";
-import { cartReducer, cartTotal, emptyCart, lineKey, type CartLine } from "./cart";
-import { CustomerSearch } from "./CustomerSearch";
+import { categoryViolations, formatPoints, fromTenths, POINT_LIMIT, toTenths } from "../../lib/points";
+import { CartTable, sameLines } from "./CartTable";
+import { cartReducer, cartTotal, emptyCart, lineKey, type CartAction, type CartLine } from "./cart";
+import { CustomerSearch, KeyHint } from "./CustomerSearch";
+import { limitChips, pointParts, type ServerWarnings } from "./limits";
 import { NoteField } from "./NoteField";
-import { PointsMeter } from "./PointsMeter";
-import { ProductEntry, type ProductEntryHandle } from "./ProductEntry";
+import { ProductEntry, type EntryBusy, type ProductEntryHandle } from "./ProductEntry";
+import { RecordBar, Why, wideButton, type RecordBarHandle } from "./RecordBar";
+import { diffText, LimitChips, ScoreCard } from "./ScoreCard";
 import { useCartShortcuts } from "./useCartShortcuts";
-import { CONFIRM_CHANGED, Warnings, type ServerWarnings } from "./Warnings";
 
 /** 제공 기록의 품목을 장바구니 줄로. 같은 상품이 두 줄이면 합친다. */
 function linesOf(p: Provision): CartLine[] {
@@ -40,12 +48,6 @@ function linesOf(p: Provision): CartLine[] {
   return out;
 }
 
-function sameLines(a: readonly CartLine[], b: readonly CartLine[]) {
-  if (a.length !== b.length) return false;
-  const m = new Map(a.map((l) => [l.key, l.quantity]));
-  return b.every((l) => m.get(l.key) === l.quantity);
-}
-
 export function ExchangeTab() {
   const [customer, setCustomer] = useState<CustomerHit | null>(null);
   const [selected, setSelected] = useState<Provision | null>(null);
@@ -53,8 +55,15 @@ export function ExchangeTab() {
   /** 바꾼 내용을 버릴지 물을 때 그 뒤에 할 일. */
   const [discard, setDiscard] = useState<(() => void) | null>(null);
   const list = useExchangeable(customer?.id ?? null);
-  const listHeading = useRef<HTMLHeadingElement>(null);
-  const lastId = useRef<number | null>(null);
+  const listRef = useRef<HTMLDivElement>(null);
+  const focusRows = useRef<(() => void) | null>(null);
+  /** 목록이 보이면 초점을 둘 줄. 편집을 닫고 돌아오면 그 제공, 고객을 막 골랐으면 첫 줄. */
+  const focusOn = useRef<number | "first" | null>(null);
+  const [focusAsk, setFocusAsk] = useState(0);
+  const focusWhenShown = (target: number | "first") => {
+    focusOn.current = target;
+    setFocusAsk((n) => n + 1);
+  };
   const confirmedDiscard = useRef(false);
 
   // 탭을 바꾸거나 다른 화면으로 가려 할 때도 묻는다.
@@ -73,107 +82,108 @@ export function ExchangeTab() {
     else then();
   }
 
-  /** 편집을 닫고 그 제공의 '교환하기' 버튼으로(사라졌으면 목록 제목으로) 초점을 돌린다. */
+  /** 편집을 닫고 그 제공의 줄로(사라졌으면 첫 줄로) 초점을 돌린다. */
   function closeEditor() {
+    focusWhenShown(selected?.id ?? "first");
     setDirty(false);
     setSelected(null);
-    requestAnimationFrame(() => {
-      const b = document.querySelector<HTMLElement>(`[data-provision="${lastId.current}"]`);
-      (b ?? listHeading.current)?.focus();
-    });
   }
 
-  return (
-    <div className="grid gap-6">
-      <section aria-labelledby="ex-customer" className="max-w-xl">
-        <h2 id="ex-customer" className="mb-2 text-[17px] font-bold">
-          교환할 고객
-        </h2>
-        <CustomerSearch
-          onPick={(c) =>
-            guard(() => {
-              setDirty(false);
-              setCustomer(c);
-              setSelected(null);
-            })
-          }
-          focusAfterPick={() => listHeading.current?.focus()}
-        />
-      </section>
+  // 목록이 그려진 다음에 옮긴다. 불러오지 못했으면 「다시 불러오기」로. 기다리는 사이 다른 칸으로 갔으면 뺏지 않는다.
+  const listState = !customer || selected ? null : list.isPending ? "loading" : list.isError && !list.data ? "error" : "ready";
+  useEffect(() => {
+    if (listState !== "ready" && listState !== "error") return;
+    const target = focusOn.current;
+    focusOn.current = null;
+    if (target === null) return;
+    const at = document.activeElement;
+    const stillThere = !at || at === document.body || (at instanceof HTMLInputElement && at.value === customer?.name);
+    if (!stillThere) return;
+    if (listState === "error") return listRef.current?.querySelector<HTMLElement>("button")?.focus();
+    const row = listRef.current?.querySelector(`[data-provision="${target}"]`)?.closest("tr");
+    if (row) row.focus();
+    else focusRows.current?.();
+  }, [listState, customer, focusAsk]);
 
-      {customer && !selected && (
-        <section aria-labelledby="ex-list">
-          <h2 id="ex-list" ref={listHeading} tabIndex={-1} className="rounded-key text-[17px] font-bold">
-            {customer.name}
-            <span className="num ml-2 text-[15px] font-medium text-mut">{formatDay(customer.birth)}</span>
-          </h2>
-          <p className="mt-1 text-sm text-mut">최근 {list.data?.days ?? 50}일 안에 받은 것만 교환할 수 있어요.</p>
-          <div className="mt-3">
-            {list.isPending ? (
-              <p className="text-mut">불러오는 중…</p>
-            ) : list.isError ? (
-              <div role="alert" className="flex flex-wrap items-center gap-3 rounded-ctl bg-redbg px-3 py-2 text-[15px] font-medium text-red2">
-                목록을 불러오지 못했어요.
-                <Button size="sm" onClick={() => void list.refetch()} pending={list.isFetching}>
-                  다시 불러오기
-                </Button>
-              </div>
-            ) : list.data.provisions.length === 0 ? (
-              <div className="rounded-panel border border-dashed border-line bg-surface/60 px-6 py-10 text-center text-mut">
-                최근 {list.data.days}일 안에 받은 기록이 없어 교환할 수 없어요.
-              </div>
-            ) : (
-              <ul className="grid gap-2">
-                {list.data.provisions.map((p) => {
-                  const summary = p.items.map((i) => `${i.name} ${i.quantity}`).join(", ");
-                  return (
-                    <li key={p.id} className="flex flex-wrap items-center gap-x-6 gap-y-2 rounded-panel border border-line bg-surface px-4 py-3">
-                      <div className="min-w-0 flex-1">
-                        <p className="num font-semibold">
-                          {formatDateTime(p.providedAt)}
-                          <span className="ml-2 text-mut">{formatPoints(p.total)}점</span>
-                          {p.lifelove && <span className="ml-2 text-sm font-medium text-forest">생명사랑</span>}
-                          {p.exchanges > 0 && <span className="ml-2 text-sm font-medium text-warn">교환 {p.exchanges}번</span>}
-                        </p>
-                        <p className="mt-0.5 truncate text-sm text-mut" title={summary}>
-                          {summary}
-                        </p>
-                        {p.note && (
-                          <p className="mt-0.5 truncate text-sm" title={p.note}>
-                            <span className="font-semibold text-mut">제공 비고</span> {p.note}
-                          </p>
-                        )}
-                      </div>
-                      <Button
-                        data-provision={p.id}
-                        onClick={() => {
-                          lastId.current = p.id;
-                          setSelected(p);
-                        }}
-                        aria-label={`${formatDateTime(p.providedAt)} 제공 교환하기`}
-                      >
-                        교환하기
-                      </Button>
-                    </li>
-                  );
-                })}
-              </ul>
-            )}
-          </div>
-        </section>
-      )}
+  const days = list.data?.days ?? 50;
 
-      {customer && selected && (
+  if (customer && selected)
+    return (
+      <>
         <ExchangeEditor
           key={`${selected.id}:${selected.version}`}
-          customerId={customer.id}
+          customer={customer}
           provision={selected}
           onDirtyChange={setDirty}
           onBack={() => guard(closeEditor)}
           onDone={closeEditor}
         />
-      )}
+        {discardDialog()}
+      </>
+    );
 
+  return (
+    <div className="flex min-h-0 flex-1 flex-col gap-3.5">
+      <div className="flex shrink-0 flex-wrap items-end gap-x-[18px] gap-y-3">
+        <CustomerSearch
+          label="교환할 고객"
+          showLabel
+          buttonLabel="고르기"
+          wide
+          keepName={customer?.name ?? ""}
+          autoFocus={!customer}
+          className="w-[360px] max-w-full"
+          onPick={(c) => {
+            focusWhenShown("first");
+            setCustomer(c);
+          }}
+        />
+        {customer && (
+          <div className="flex min-h-11.5 min-w-0 flex-1 basis-[380px] flex-wrap items-center gap-x-2.5 gap-y-1 rounded-ctl-lg bg-surface px-[18px] py-2 shadow-card">
+            <h2 className="text-[22px] leading-tight font-extrabold tracking-[-0.03em] text-forest">{customer.name}</h2>
+            {/* 찾기 목록에는 지원 중인 고객만 나온다. */}
+            <Tag tone="green">지원</Tag>
+            <span className="num text-[14px] text-ink2">{[customer.gender, formatDay(customer.birth), customer.region1].filter(Boolean).join(" · ")}</span>
+            <span className="num ml-auto text-[14px] text-mut">최근 {days}일 안에 받은 것만 바꿀 수 있어요</span>
+          </div>
+        )}
+      </div>
+      <div ref={listRef} className="flex min-h-0 flex-1 flex-col">
+        {!customer ? (
+          <div className="flex min-h-0 flex-1 items-center justify-center rounded-panel bg-surface shadow-card">
+            <EmptyState title="교환할 고객을 찾아 주세요">{"왼쪽 위에서 고객 이름을 찾으면,\n최근 50일 안에 받은 제공이 여기에 보여요."}</EmptyState>
+          </div>
+        ) : list.isError && !list.data ? (
+          <div className="flex min-h-0 flex-1 items-center justify-center rounded-panel bg-surface shadow-card">
+            <ErrorBox title="교환할 기록을 불러오지 못했어요" onRetry={() => void list.refetch()} retrying={list.isFetching} />
+          </div>
+        ) : (
+          <DataTable
+            key={customer.id}
+            label="교환할 제공"
+            fill
+            columns={listColumns(setSelected)}
+            data={list.data?.provisions}
+            getRowId={(p) => String(p.id)}
+            loading={list.isPending}
+            refreshing={list.isFetching}
+            empty={`최근 ${days}일 안에 받은 기록이 없어 교환할 수 없어요.`}
+            onOpenRow={setSelected}
+            focusRowsRef={focusRows}
+            footHint={
+              <span className="flex items-center gap-2 text-[12.5px]">
+                <KeyHint keys={["↑", "↓"]}>옮기기</KeyHint>·<KeyHint keys={["Enter"]}>교환하기</KeyHint>
+              </span>
+            }
+          />
+        )}
+      </div>
+      {discardDialog()}
+    </div>
+  );
+
+  function discardDialog() {
+    return (
       <ConfirmDialog
         open={discard !== null || blocker.state === "blocked"}
         onOpenChange={(o) => {
@@ -197,45 +207,106 @@ export function ExchangeTab() {
           else then?.();
         }}
       />
-    </div>
-  );
+    );
+  }
+}
+
+/** 최근 제공 목록의 칸: 제공일시 / 받은 것(한 줄 점수 상자 + 품목 + 제공 비고) / 점수 / 생명사랑·교환 횟수 / 교환하기 */
+function listColumns(onPick: (p: Provision) => void): ColumnDef<Provision>[] {
+  return [
+    {
+      id: "providedAt",
+      header: "제공일시",
+      enableSorting: false,
+      meta: { className: "w-px whitespace-nowrap" },
+      cell: ({ row }) => <b className="num font-bold">{formatDateTime(row.original.providedAt)}</b>,
+    },
+    {
+      id: "items",
+      header: "받은 것",
+      enableSorting: false,
+      cell: ({ row: { original: p } }) => (
+        <span className="flex min-h-[55px] flex-wrap items-center gap-x-3.5 gap-y-1.5">
+          <PointBox line parts={pointParts(p.items, [])} className="w-[150px] shrink-0" />
+          <span className="min-w-0 flex-1 basis-[200px]">
+            {p.items.map((i) => (i.quantity > 1 ? `${i.name} ×${i.quantity}` : i.name)).join(", ")}
+            {p.note && <small className="mt-0.5 block text-[12.5px] text-mut">제공 비고: {p.note}</small>}
+          </span>
+        </span>
+      ),
+    },
+    {
+      id: "total",
+      header: "점수",
+      enableSorting: false,
+      meta: { align: "right", className: "whitespace-nowrap" },
+      cell: ({ row }) => <b className="num">{formatPoints(row.original.total)}점</b>,
+    },
+    {
+      id: "tags",
+      header: () => <span className="sr-only">표시</span>,
+      enableSorting: false,
+      cell: ({ row: { original: p } }) => (
+        <span className="flex flex-wrap gap-1.5">
+          {p.lifelove && <Tag tone="green">생명사랑</Tag>}
+          {p.exchanges > 0 && <Tag className="num">교환 {p.exchanges}번</Tag>}
+        </span>
+      ),
+    },
+    {
+      id: "pick",
+      header: () => <span className="sr-only">교환하기</span>,
+      enableSorting: false,
+      // 고른 줄에만 키 꼬리표가 붙는다. 붙고 떨어져도 옆 칸이 움직이지 않게 너비를 잡아 둔다.
+      meta: { align: "right", className: "w-[168px]" },
+      cell: ({ row: { original: p } }) => (
+        <Button size="sm" tabIndex={-1} data-provision={p.id} aria-label={`${formatDateTime(p.providedAt)} 제공 교환하기`} onClick={() => onPick(p)}>
+          교환하기
+          <Kbd keys={["Enter"]} className="ml-0.5 hidden! [tr:focus-visible_&]:inline-flex!" />
+        </Button>
+      ),
+    },
+  ];
 }
 
 function ExchangeEditor({
-  customerId,
+  customer,
   provision,
   onDirtyChange,
   onBack,
   onDone,
 }: {
-  customerId: number;
+  customer: CustomerHit;
   provision: Provision;
   onDirtyChange: (dirty: boolean) => void;
   onBack: () => void;
   onDone: () => void;
 }) {
   const original = useMemo(() => linesOf(provision), [provision]);
-  const originalMap = useMemo(() => new Map(original.map((l) => [l.key, { quantity: l.quantity, name: l.name }])), [original]);
   const [cart, dispatch] = useReducer(cartReducer, original, emptyCart);
   const [note, setNote] = useState(provision.note);
   const entryRef = useRef<ProductEntryHandle>(null);
   const policies = useCategoryPolicies();
   const exchange = useExchange();
   const [confirmOpen, setConfirmOpen] = useState(false);
-  const [warn, setWarn] = useState<ServerWarnings | null>(null);
-  // 바코드를 찾는 중에 기록하면 그 물건이 빠진다.
-  const [scanning, setScanning] = useState(false);
-  const focusEntry = () => entryRef.current?.focus();
+  // 분류 한도를 넘었을 때의 확인 띠. 물을 때 담은 내용도 함께 기억한다.
+  const [warn, setWarn] = useState<{ w: ServerWarnings; cart: string; changed: boolean } | null>(null);
+  const barRef = useRef<RecordBarHandle>(null);
+  // 바코드를 찾는 중이거나 등록 칸이 열려 있을 때 기록하면 그 물품이 빠진다.
+  const [entryBusy, setEntryBusy] = useState<EntryBusy>(null);
+  const focusEntry = useCallback(() => entryRef.current?.focus(), []);
 
   useEffect(() => {
     focusEntry();
-  }, []);
+  }, [focusEntry]);
 
   const lines = cart.lines;
   const total = cartTotal(lines);
   const from = provision.total;
   const diff = fromTenths(toTenths(total) - toTenths(from));
   const violations = useMemo(() => categoryViolations(lines, policies.data ?? []), [lines, policies.data]);
+  const parts = useMemo(() => pointParts(lines, violations), [lines, violations]);
+  const chips = useMemo(() => limitChips(lines, policies.data ?? []), [lines, policies.data]);
   const unchanged = sameLines(original, lines);
   const nextNote = normalizeNote(note);
   const noteChanged = nextNote !== provision.note;
@@ -247,42 +318,70 @@ function ExchangeEditor({
     onDirtyChange(!nothing);
   }, [nothing, onDirtyChange]);
 
-  const blocked = scanning
-    ? "바코드를 찾는 중이에요. 다 담기면 기록할 수 있어요."
-    : lines.length === 0
-      ? "담은 물건이 없어요. 바꿀 물건을 담으세요."
-      : nothing
-        ? "바뀐 품목이나 비고가 없어요."
-        : noteOnly
-          ? null
-          : total < from
-            ? `원래 합계(${formatPoints(from)}점)보다 적을 수 없어요. 물건을 더 담으세요.`
-            : total > POINT_LIMIT
-              ? `합계가 ${POINT_LIMIT}점을 넘어요. 물건을 빼세요.`
-              : null;
+  const blocked =
+    entryBusy === "scan"
+      ? "바코드를 찾는 중이에요. 다 담기면 기록할 수 있어요."
+      : entryBusy === "create"
+        ? "처음 보는 바코드 칸이 열려 있어요. 등록하거나 닫으면 기록할 수 있어요."
+        : lines.length === 0
+          ? "담은 물품이 없어요. 바꿀 물품을 담아 주세요."
+          : nothing
+            ? "바뀐 품목이나 비고가 없어요."
+            : noteOnly
+              ? null
+              : total < from
+                ? `원래 합계(${formatPoints(from)}점)보다 적을 수 없어요. 물품을 더 담아 주세요.`
+                : total > POINT_LIMIT
+                  ? `합계가 ${POINT_LIMIT}점을 넘어요. 물품을 빼 주세요.`
+                  : null;
 
+  // 보내는 동안에는 담은 내용을 바꾸지 못하게 한다.
+  const locked = exchange.isPending;
+  const lockedRef = useRef(false);
+  lockedRef.current = locked;
+  const edit = (a: CartAction) => {
+    if (!lockedRef.current) dispatch(a);
+  };
+
+  // 확인하는 사이 담은 것이 바뀌면 띠를 닫고 다시 기록하게 한다. 비고는 띠가 떠 있는 동안에도 적을 수 있다.
+  const cartSig = JSON.stringify(lines.map((l) => [l.key, l.quantity]));
+  const warnedCart = warn?.cart;
+  useEffect(() => {
+    if (warnedCart === undefined || warnedCart === cartSig) return;
+    setWarn(null);
+    toastInfo("확인하는 사이 담은 내용이 바뀌었어요. 다시 기록해 주세요.");
+    if (document.activeElement === document.body) focusEntry();
+  }, [warnedCart, cartSig, focusEntry]);
+
+  function closeWarn() {
+    setWarn(null);
+    requestAnimationFrame(focusEntry);
+  }
+
+  /** 스스로 알릴 수 있는 오류는 처리하고, 나머지는 던진다(확인 창이 창 안에, 확인 띠가 알림으로 보인다). */
   async function send(confirm: Confirm) {
     const items = lines.map((l) =>
       l.productId !== null ? { productId: l.productId, quantity: l.quantity } : { originalItemId: l.originalItemId!, quantity: l.quantity },
     );
     try {
-      const p = await exchange.mutateAsync({ id: provision.id, customerId, version: provision.version, items, note: nextNote, confirm });
+      const p = await exchange.mutateAsync({ id: provision.id, customerId: customer.id, version: provision.version, items, note: nextNote, confirm });
       toastSuccess(noteOnly ? "이번 제공 비고를 고쳤어요." : `교환을 기록했어요(${formatPoints(from)}점 → ${formatPoints(p.total)}점).`);
       onDone();
     } catch (err) {
-      if (err instanceof ApiError && err.code === "CONFIRM_REQUIRED") {
-        setWarn(err.details as unknown as ServerWarnings);
-        // 경고 확인창에서 보냈는데 경고가 달라졌으면(그사이 분류 정책이 바뀜) 창을 닫지 않고 새 경고로 다시 묻는다.
-        if (confirm.categoryLimits) throw new ApiError(409, "CONFIRM_CHANGED", CONFIRM_CHANGED);
+      if (!(err instanceof ApiError)) throw err;
+      if (err.code === "CONFIRM_REQUIRED") {
+        // 확인하고 보냈는데도 다시 물으면, 그사이 분류 정책이 바뀌어 경고가 달라진 것이다.
+        setWarn({ w: err.details as unknown as ServerWarnings, cart: cartSig, changed: confirm.categoryLimits !== undefined });
         return;
       }
-      if (err instanceof ApiError && err.code === "PRODUCT_GONE") {
+      if (err.code === "PRODUCT_GONE") {
         const ids = (err.details?.productIds as number[] | undefined) ?? [];
         const names = lines.filter((l) => l.productId !== null && ids.includes(l.productId)).map((l) => l.name);
-        toastError(null, names.length ? `지워진 상품이 있어요: ${names.join(", ")}. 빼고 다시 기록하세요.` : err.message);
+        toastError(names.length ? null : err, `지워진 상품이 있어요: ${names.join(", ")}. 빼고 다시 기록해 주세요.`);
+        closeWarn();
         return;
       }
-      if (err instanceof ApiError && (err.code === "STALE" || err.code === "EXCHANGE_WINDOW")) {
+      if (err.code === "STALE" || err.code === "EXCHANGE_WINDOW") {
         toastError(err);
         onDone();
         return;
@@ -291,10 +390,29 @@ function ExchangeEditor({
     }
   }
 
+  function submit() {
+    if (blocked || exchange.isPending) return;
+    // 이미 묻는 중이면 한 번 더 묻지 않고 확인 단추로.
+    if (warn) return barRef.current?.focus();
+    // 분류 한도를 넘었으면 확인 창 대신 단추 자리 띠로 묻는다.
+    if (!noteOnly && violations.length) return setWarn({ w: { violations, lifeloveRepeat: null }, cart: cartSig, changed: false });
+    setConfirmOpen(true);
+  }
+
+  async function confirmWarn() {
+    if (!warn || exchange.isPending) return;
+    if (blocked) return toastInfo(blocked);
+    try {
+      await send({ categoryLimits: warn.w.violations });
+    } catch (err) {
+      toastError(err instanceof ApiError && err.status > 0 ? err : null, "서버에 연결할 수 없어 기록하지 못했어요. 다시 눌러 주세요.");
+    }
+  }
+
   useCartShortcuts({
-    undo: () => dispatch({ type: "undo" }),
-    redo: () => dispatch({ type: "redo" }),
-    submit: () => !blocked && !exchange.isPending && setConfirmOpen(true),
+    undo: () => edit({ type: "undo" }),
+    redo: () => edit({ type: "redo" }),
+    submit,
     focusEntry,
   });
 
@@ -304,114 +422,79 @@ function ExchangeEditor({
     const line = was
       ? { productId: p.id, name: was.name, category: was.category, price: was.price }
       : { productId: p.id, name: p.name, category: p.category, price: p.price };
-    dispatch({ type: "add", line, quantity });
+    edit({ type: "add", line, quantity });
     requestAnimationFrame(() => document.querySelector(`[data-row="p${p.id}"]`)?.scrollIntoView?.({ block: "nearest" }));
   }
 
+  const totals = `원래 ${formatPoints(from)}점 → 교환 ${formatPoints(total)}점(${diffText(diff)})`;
   return (
-    <section aria-labelledby="ex-edit" className="min-w-0">
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <h2 id="ex-edit" className="text-[17px] font-bold">
-          <span className="num">{formatDateTime(provision.providedAt)}</span> 제공 교환
-          <span className="num ml-2 font-semibold text-mut">원래 {formatPoints(from)}점</span>
+    <section aria-labelledby="ex-edit" className="flex min-h-0 flex-1 flex-col gap-3">
+      <div className="flex shrink-0 flex-wrap items-center gap-x-3.5 gap-y-1">
+        <Button variant="quiet" icon="left" onClick={onBack} disabled={locked}>
+          교환 목록
+        </Button>
+        <h2 id="ex-edit" className="num text-[14.5px] font-normal">
+          <b className="text-forest">{customer.name}</b> · {formatDateTime(provision.providedAt)} 제공 · 원래 {formatPoints(from)}점
         </h2>
-        <Button size="sm" variant="quiet" onClick={onBack}>
-          목록으로
-        </Button>
       </div>
-      <div className="mt-4">
-        <ProductEntry ref={entryRef} onAdd={add} onBusyChange={setScanning} />
-      </div>
-      <div className="mt-4 flex items-center justify-end gap-1">
-        <Button size="sm" variant="quiet" onClick={() => dispatch({ type: "undo" })} disabled={!cart.past.length}>
-          되돌리기
-        </Button>
-        <Button size="sm" variant="quiet" onClick={() => dispatch({ type: "redo" })} disabled={!cart.future.length}>
-          다시 하기
-        </Button>
-        <Button size="sm" variant="quiet" onClick={() => dispatch({ type: "reset", lines: original })} disabled={unchanged}>
-          원래대로
-        </Button>
-      </div>
-      <div className="mt-2">
-        <CartTable
-          lines={lines}
-          dispatch={dispatch}
-          original={originalMap}
-          emptyText="모두 뺐어요. 바꿀 물건을 담으세요."
-          onBarcode={(code) => entryRef.current?.scan(code)}
-          onEmpty={focusEntry}
-        />
-      </div>
-
-      <div className="mt-4 max-w-xl">
-        <NoteField id={`exchange-note-${provision.id}`} value={note} onChange={setNote} />
-        <p className="mt-1 text-[12.5px] text-mut">비고를 고치면 누가 언제 고쳤는지 기록에 남아요.</p>
-      </div>
-
-      <div className="sticky bottom-0 z-10 -mx-5 mt-6 border-t border-line bg-bg px-5 pt-3 pb-4 md:-mx-10 md:px-10">
-        <div className="grid gap-3 md:grid-cols-[minmax(0,1fr)_auto] md:items-end md:gap-6">
-          <div className="min-w-0">
-            <PointsMeter total={total} floor={from} label="교환 후 합계 점수" />
-            <p className="num mt-2 text-sm font-semibold text-mut">
-              원래 {formatPoints(from)}점 → 교환 {formatPoints(total)}점 (차액 {diff > 0 ? "+" : ""}
-              {formatPoints(diff)}점)
-            </p>
-            {violations.length > 0 && (
-              <ul aria-label="분류 한도를 넘은 것" className="mt-2 flex flex-wrap gap-1.5">
-                {violations.map((v) => (
-                  <li key={`${v.category}:${v.mode === "price" ? v.price : ""}`} className="rounded-full bg-warnbg px-2.5 py-0.5 text-[13px] font-semibold text-warn">
-                    {violationText(v)}
-                  </li>
-                ))}
-              </ul>
-            )}
-          </div>
-          <div className="flex flex-col items-stretch gap-2 md:items-end">
-            <Button
-              variant="primary"
-              className="h-12 px-6 text-base"
-              pending={exchange.isPending}
-              disabled={!!blocked}
-              onClick={() => setConfirmOpen(true)}
-            >
-              {noteOnly ? "비고 고치기" : "교환 기록하기"}
-              <kbd className="hidden rounded border border-on/30 px-1 text-xs font-medium pointer-fine:inline">Ctrl+Enter</kbd>
-            </Button>
-            {blocked && (scanning || !nothing) && <p className="text-sm font-medium text-mut md:text-right">{blocked}</p>}
-          </div>
-        </div>
+      <div className="grid min-h-0 flex-1 grid-cols-[minmax(0,1fr)_300px] grid-rows-[minmax(0,1fr)] gap-[18px] @min-[1000px]:grid-cols-[minmax(0,1fr)_400px]">
+        <fieldset aria-label="바꿔 담기" disabled={locked} className="m-0 flex min-h-0 min-w-0 flex-col gap-3 border-0 p-0">
+          <ProductEntry ref={entryRef} customerName={customer.name} onAdd={add} onBusyChange={setEntryBusy} />
+          <CartTable
+            cart={cart}
+            dispatch={edit}
+            violations={violations}
+            original={original}
+            onBarcode={(code) => entryRef.current?.scan(code)}
+            onLostFocus={focusEntry}
+          />
+        </fieldset>
+        <aside aria-label="점수와 기록" className="flex min-h-0 min-w-0 flex-col gap-3">
+          <fieldset disabled={locked} className="-m-1 flex min-h-0 min-w-0 flex-1 flex-col gap-3 overflow-y-auto border-0 p-1">
+            <ScoreCard total={total} parts={parts} original={from} />
+            <LimitChips chips={chips} />
+            <NoteField
+              id={`exchange-note-${provision.id}`}
+              value={note}
+              onChange={(v) => !lockedRef.current && setNote(v)}
+              help="비고를 고치면 누가 언제 고쳤는지 기록에 남아요."
+            />
+          </fieldset>
+          {warn ? (
+            <RecordBar
+              ref={barRef}
+              warnings={warn.w}
+              customerName={customer.name}
+              changed={warn.changed}
+              pending={locked}
+              onBack={closeWarn}
+              onConfirm={() => void confirmWarn()}
+            />
+          ) : (
+            <div className="shrink-0">
+              <Button variant="primary" size="lg" className={wideButton} keys={["Ctrl", "Enter"]} pending={locked} disabled={!!blocked} onClick={submit}>
+                <span className="num">{noteOnly ? "비고 고치기" : `교환 기록 · ${formatPoints(from)}점 → ${formatPoints(total)}점`}</span>
+              </Button>
+              {blocked && <Why>{blocked}</Why>}
+            </div>
+          )}
+        </aside>
       </div>
 
       <ConfirmDialog
         open={confirmOpen}
         onOpenChange={setConfirmOpen}
         title={noteOnly ? "이번 제공 비고를 고칠까요?" : "교환을 기록할까요?"}
-        description={
-          noteOnly ? (
+        description={noteOnly ? (
             "품목은 그대로 두고 비고만 고쳐요."
           ) : (
-            <>
-              <span className="num">
-                기존 {formatPoints(from)}점 → 교환 {formatPoints(total)}점 (차액 {diff > 0 ? "+" : ""}
-                {formatPoints(diff)}점)
-              </span>
-              {noteChanged && " 이번 제공 비고도 함께 고쳐요."}
-            </>
+            <span className="keep-lines num">{`${totals}${noteChanged ? "\n이번 제공 비고도 함께 고쳐요." : ""}`}</span>
           )
         }
         confirmLabel={noteOnly ? "비고 고치기" : "교환 기록"}
         onConfirm={() => send({})}
-        restoreFocus={focusEntry}
-      />
-      <ConfirmDialog
-        open={warn !== null}
-        onOpenChange={(o) => !o && setWarn(null)}
-        title="이대로 교환할까요?"
-        description={warn ? <Warnings w={warn} /> : ""}
-        confirmLabel="확인하고 교환"
-        onConfirm={() => send({ categoryLimits: warn?.violations ?? [] })}
-        restoreFocus={focusEntry}
+        // 확인 띠로 이어지면 초점은 띠가 가진다.
+        restoreFocus={() => (barRef.current ?? entryRef.current)?.focus()}
       />
     </section>
   );
