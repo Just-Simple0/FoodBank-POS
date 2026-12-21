@@ -84,7 +84,7 @@ export async function deleteCustomer(db: Queryable, id: number): Promise<void> {
 
 type ApprovalPayload =
   | { type: "customer_add"; payload: { customer: CustomerFields; allowDuplicate: boolean } }
-  | { type: "customer_update"; targetId: number; payload: { version: string; allowDuplicate: boolean; /** 비고를 뺀 칸을 줄인 값(digestWithoutNote) */ rest: string }; changes: Changes }
+  | { type: "customer_update"; targetId: number; payload: { version: string; allowDuplicate: boolean; /** 비고를 뺀 칸을 줄인 값(digestWithoutNote) */ rest: string; /** 같이 고친 비고를 바로 저장했으면 true(#34) */ noteSaved?: true }; changes: Changes }
   | { type: "customer_delete"; targetId: number; payload: { version: string; name: string; birth: string | null } }
   | { type: "customer_bulk_upload"; payload: { rows: ImportRow[]; mode: ImportMode; summary: ImportSummary; /** 중단될 고객(승인 화면에 보일 이름) */ stop: StopView[] } }
   // 통계 화면의 제공 기록 고치기·지우기·생명사랑 취소(6단계). summary는 승인 화면에 보일 이름·제공일시.

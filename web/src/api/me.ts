@@ -1,4 +1,4 @@
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient, type QueryClient } from "@tanstack/react-query";
 import type { Approval } from "./admin";
 import { api } from "./client";
 
@@ -59,8 +59,10 @@ export function useMe() {
 
 export const myDevicesKey = ["me", "devices"] as const;
 
-export function useMyDevices() {
+/** 메인 PC에서만 쓰는 직원은 기기가 없어 부르지 않는다. */
+export function useMyDevices(enabled = true) {
   return useQuery({
+    enabled,
     queryKey: myDevicesKey,
     queryFn: () => api.get<{ devices: Device[] }>("/api/me/devices").then((r) => r.devices),
   });
@@ -90,7 +92,23 @@ export function useMyApprovals() {
   return useQuery({
     queryKey: myApprovalsKey,
     queryFn: () => api.get<{ approvals: Approval[] }>("/api/me/approvals").then((r) => r.approvals),
+    // 책임자가 처리한 결과를 1분 안에, 이 창으로 돌아올 때는 바로 보여 준다.
+    refetchInterval: 60_000,
+    refetchOnWindowFocus: "always",
   });
+}
+
+/**
+ * 처리된(승인·거부) 요청을 열어 봤다고 알린다. 그 요청의 내 알림이 확인 처리된다.
+ * 보는 데 꼭 필요한 일이 아니라, 실패해도 화면에 알리지 않는다.
+ */
+export async function markApprovalSeen(qc: QueryClient, id: number): Promise<void> {
+  try {
+    await api.post(`/api/me/approvals/${id}/seen`);
+  } catch {
+    return;
+  }
+  void qc.invalidateQueries({ queryKey: ["me", "notifications"] });
 }
 
 export function useCancelMyApproval() {

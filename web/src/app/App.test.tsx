@@ -117,7 +117,8 @@ describe("메뉴와 역할", () => {
     expect(document.body).not.toHaveTextContent("대시보드");
     const meLink = screen.getByRole("link", { name: /^내 정보:/ });
     expect(meLink).toHaveAccessibleName(expect.stringContaining("담당자"));
-    expect(meLink).toHaveAttribute("href", "/me");
+    // 담당자는 내 요청부터 열린다
+    expect(meLink).toHaveAttribute("href", "/me/requests");
   });
 
   it("담당자에게는 관리 메뉴가 없고, 주소로 들어가도 막힌다", async () => {
@@ -132,8 +133,9 @@ describe("메뉴와 역할", () => {
   it("지금 화면의 메뉴에 표시가 붙는다", async () => {
     mockFetch({ "GET /api/me": () => ({ body: staff() }), "GET /api/me/devices": () => ({ body: { devices: [] } }) });
     renderApp("/me");
-    expect(await screen.findByRole("heading", { name: "내 정보" })).toBeInTheDocument();
-    expect(document.title).toBe("내 정보 · FoodBank POS");
+    expect(await screen.findByRole("heading", { name: "계정·기기" })).toBeInTheDocument();
+    expect(document.title).toBe("계정·기기 · FoodBank POS");
+    expect(screen.getByRole("link", { name: /^내 정보:/ })).toHaveAttribute("aria-current", "page");
   });
 
   it("쓰는 중에 기기가 Tailscale에서 막히면 이전 사람 화면을 두지 않는다", async () => {
@@ -185,7 +187,7 @@ describe("메뉴와 역할", () => {
       "GET /api/me/devices": () => ({ body: { devices: [] } }),
     });
     renderApp("/me");
-    expect(await screen.findByRole("heading", { name: "내 정보" })).toBeInTheDocument();
+    expect(await screen.findByRole("heading", { name: "계정·기기" })).toBeInTheDocument();
     blocked = true;
     focusManager.setFocused(false);
     focusManager.setFocused(true);
@@ -199,7 +201,7 @@ describe("메뉴와 역할", () => {
       "GET /api/me": () => ({ body: blocked ? me({ state: "device_blocked", device: null }) : staff() }),
       "GET /api/me/devices": () => ({ body: { devices: [] } }),
     }), renderApp("/me"));
-    await waitFor(() => expect(document.title).toBe("내 정보 · FoodBank POS"));
+    await waitFor(() => expect(document.title).toBe("계정·기기 · FoodBank POS"));
     blocked = true;
     await qc.refetchQueries({ queryKey: ["me"], exact: true });
     await waitFor(() => expect(document.title).toBe("책임자가 해제한 기기예요 · FoodBank POS"));
@@ -211,10 +213,10 @@ describe("메뉴와 역할", () => {
       "GET /api/me": () => (down ? { status: 503, body: { error: "TAILSCALE_UNAVAILABLE", message: "x" } } : { body: staff() }),
       "GET /api/me/devices": () => ({ body: { devices: [] } }),
     }), renderApp("/me"));
-    expect(await screen.findByRole("heading", { name: "내 정보" })).toBeInTheDocument();
+    expect(await screen.findByRole("heading", { name: "계정·기기" })).toBeInTheDocument();
     down = true;
     await qc.refetchQueries({ queryKey: ["me"], exact: true }).catch(() => undefined);
-    expect(screen.getByRole("heading", { name: "내 정보" })).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "계정·기기" })).toBeInTheDocument();
   });
 
   it("쓰는 중에 기기가 막히면 안내 화면으로 바뀐다", async () => {
@@ -279,7 +281,7 @@ describe("내 정보: 기기 해제", () => {
     const dialog = await screen.findByRole("alertdialog");
     const confirm = within(dialog).getByRole("button", { name: "기기 해제" });
     await userEvent.click(confirm);
-    expect(await within(dialog).findByRole("alert")).toHaveTextContent("서버 오류가 났어요.");
+    expect(await within(dialog).findByRole("alert")).toHaveTextContent("기기를 해제하지 못했어요. 잠시 뒤 다시 눌러 주세요.");
     expect(confirm).toHaveFocus();
   });
 

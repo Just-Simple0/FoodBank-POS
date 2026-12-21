@@ -1,0 +1,137 @@
+import { screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import type { Me } from "../../api/me";
+import { resetPinLocal } from "../../app/pinLocal";
+import { mockFetch } from "../../test/fetchMock";
+import { device, me } from "../../test/fixtures";
+import { renderApp } from "../../test/render";
+
+// 모두 지어낸 가짜 데이터.
+afterEach(() => {
+  resetPinLocal();
+  vi.unstubAllGlobals();
+});
+
+const staffUser = { id: 2, login: "lee.staff@example.com", displayName: "이사무", role: "staff", status: "active", mainPcOnly: false, pinSet: true } as const;
+
+function open(who: Me, extra: Parameters<typeof mockFetch>[0] = {}) {
+  const m = mockFetch({ "GET /api/me": () => ({ body: who }), "GET /api/me/devices": () => ({ body: { devices: [] } }), ...extra });
+  renderApp("/me");
+  return m;
+}
+const region = (name: string) => screen.findByRole("region", { name });
+
+describe("계정·기기", () => {
+  it("담당자는 탭 둘, 왼쪽에 계정과 PIN, 오른쪽에 내 기기", async () => {
+    open(me({ user: staffUser }), {
+      "GET /api/me/devices": () => ({
+        body: {
+          devices: [
+            device({ id: 1, name: "lee-laptop", current: true }),
+            device({ id: 2, name: "lee-phone", status: "pending" }),
+            device({ id: 3, name: "old-tablet", status: "revoked", blocked: true }),
+          ],
+        },
+      }),
+    });
+    expect((await screen.findAllByRole("tab")).map((t) => t.textContent)).toEqual(["내 요청", "계정·기기"]);
+    const account = await region("계정");
+    expect(account).toHaveTextContent("lee.staff@example.com");
+    expect(account).toHaveTextContent("담당자");
+    expect(account).not.toHaveTextContent("잠금");
+    const table = await screen.findByRole("table", { name: "내 기기 목록" });
+    expect(await within(table).findByRole("row", { name: /lee-laptop .*지금 쓰는 기기 지금/ })).toBeInTheDocument();
+    expect(within(table).getByText("등록 대기")).toBeInTheDocument();
+    expect(within(table).getByText("책임자가 해제")).toBeInTheDocument();
+    expect(screen.getByText("등록 1대 · 3대까지")).toBeInTheDocument();
+  });
+
+  it("지금 쓰는 기기에서 Delete를 누르면 안 된다고 알리고, 다른 기기면 묻는다. 닫으면 그 줄로", async () => {
+    const u = userEvent.setup();
+    open(me({ user: staffUser }), {
+      "GET /api/me/devices": () => ({ body: { devices: [device({ id: 1, name: "lee-laptop", current: true }), device({ id: 2, name: "lee-phone" })] } }),
+    });
+    const table = await screen.findByRole("table", { name: "내 기기 목록" });
+    (await within(table).findByRole("row", { name: /lee-laptop/ })).focus();
+    await u.keyboard("{Delete}");
+    expect(await screen.findByText("지금 쓰는 기기는 해제할 수 없어요.")).toBeInTheDocument();
+    expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument();
+    await u.keyboard("{ArrowDown}{Delete}");
+    expect(await screen.findByRole("alertdialog", { name: "lee-phone 기기를 해제할까요?" })).toBeInTheDocument();
+    await u.keyboard("{Escape}");
+    await waitFor(() => expect(within(table).getByRole("row", { name: /lee-phone/ })).toHaveFocus());
+  });
+
+  it("메인 PC에서 들어왔으면 공용 표시와 잠금 시간, 목록에 메인 PC가 없는 까닭을 보인다", async () => {
+    open(me({ user: staffUser, device: device({ id: 7, name: "office-main" }), shared: true, pin: { id: 31, mustChange: false, idleMs: 600_000 } }));
+    const account = await region("계정");
+    expect(account).toHaveTextContent("메인 PC 공용");
+    expect(account).toHaveTextContent("손대지 않으면 10분 뒤 저절로 잠겨요");
+    expect(screen.getByText(/메인 PC는 여럿이 함께 쓰는 기기라 이 목록에 없어요/)).toBeInTheDocument();
+  });
+
+  it("메인 PC에서만 쓰는 직원은 기기 목록 대신 안내를 보이고, 목록을 부르지 않는다", async () => {
+    const { calls } = open(
+      me({ user: { ...staffUser, login: null, mainPcOnly: true }, device: device({ id: 7, name: "office-main" }), shared: true, pin: { id: 31, mustChange: false, idleMs: 600_000 } }),
+    );
+    expect(await region("계정")).toHaveTextContent("없음 · 메인 PC에서만 쓰는 계정");
+    expect(await region("내 기기")).toHaveTextContent("메인 PC에서만 쓰는 계정이라 등록된 기기가 없어요.");
+    expect(calls.some((c) => c.url === "/api/me/devices")).toBe(false);
+  });
+
+  it("기기 목록을 못 불러오면 상자로 알리고 다시 불러온다", async () => {
+    const u = userEvent.setup();
+    let down = true;
+    open(me(), { "GET /api/me/devices": () => (down ? { status: 500, body: { error: "INTERNAL", message: "x" } } : { body: { devices: [device({ current: true })] } }) });
+    expect(await screen.findByText("기기 목록을 불러오지 못했어요")).toBeInTheDocument();
+    down = false;
+    await u.click(screen.getByRole("button", { name: "다시 불러오기" }));
+    expect(await screen.findByText("지금 쓰는 기기")).toBeInTheDocument();
+  });
+});
+
+describe("PIN 바꾸기", () => {
+  const fill = async (u: ReturnType<typeof userEvent.setup>, current: string, next: string, again: string) => {
+    for (const [label, v] of [["지금 PIN", current], ["새 PIN", next], ["새 PIN 한 번 더", again]] as const) {
+      const el = await screen.findByLabelText(label);
+      await u.clear(el);
+      if (v) await u.type(el, v);
+    }
+  };
+
+  it("PIN을 받지 않은 사람에게는 PIN 칸이 없다", async () => {
+    open(me());
+    await region("계정");
+    expect(screen.queryByRole("region", { name: "PIN" })).not.toBeInTheDocument();
+  });
+
+  it("틀린 칸 아래에 알리고 첫 틀린 칸으로 커서를 옮기며, 바꾸면 칸이 빈다", async () => {
+    const u = userEvent.setup();
+    let answer: { status?: number; body: unknown } = { status: 401, body: { error: "WRONG_PIN", message: "x", details: { remaining: 4 } } };
+    const { calls } = open(me({ user: staffUser }), { "POST /api/me/pin": () => answer });
+    await fill(u, "", "123456", "");
+    await u.keyboard("{Enter}");
+    expect(screen.getByText("지금 PIN을 넣으세요.")).toBeInTheDocument();
+    expect(screen.getByText("123456처럼 이어지는 숫자는 쓸 수 없어요.")).toBeInTheDocument();
+    expect(screen.getByLabelText("지금 PIN")).toHaveFocus();
+    expect(calls.some((c) => c.url === "/api/me/pin")).toBe(false);
+
+    await fill(u, "333333", "482913", "482913");
+    await u.keyboard("{Enter}");
+    expect(await screen.findByText("PIN이 맞지 않아요. 4번 더 틀리면 잠겨요.")).toBeInTheDocument();
+    expect(screen.getByLabelText("지금 PIN")).toHaveFocus();
+
+    answer = { status: 500, body: { error: "INTERNAL", message: "x" } };
+    await fill(u, "222222", "482913", "482913");
+    await u.keyboard("{Enter}");
+    expect(await screen.findByText("PIN을 바꾸지 못했어요. 잠시 뒤 다시 눌러 주세요.")).toBeInTheDocument();
+    expect(screen.getByLabelText("새 PIN")).toHaveValue("482913");
+
+    answer = { body: { ok: true } };
+    await u.keyboard("{Enter}");
+    expect(await screen.findByText("PIN을 바꿨어요.")).toBeInTheDocument();
+    expect(screen.getByLabelText("지금 PIN")).toHaveValue("");
+    expect(screen.getByLabelText("새 PIN 한 번 더")).toHaveValue("");
+  });
+});

@@ -1,0 +1,249 @@
+import type { ColumnDef } from "@tanstack/react-table";
+import { useQueryClient } from "@tanstack/react-query";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { useNavigate } from "react-router";
+import type { Approval } from "../../api/admin";
+import { ApiError } from "../../api/client";
+import { markApprovalSeen, useCancelMyApproval, useMyApprovals } from "../../api/me";
+import { ConfirmDialog } from "../../components/ConfirmDialog";
+import { DataTable } from "../../components/DataTable";
+import { EmptyState } from "../../components/EmptyState";
+import { ErrorBox } from "../../components/ErrorBox";
+import { Kbd } from "../../components/Kbd";
+import { Note } from "../../components/Note";
+import { SidePanel, SplitView } from "../../components/SidePanel";
+import { Tag } from "../../components/Tag";
+import { toastError, toastSuccess } from "../../components/toast";
+import { formatCount } from "../../lib/format";
+import { APPROVAL_STATUS_LABEL, approvalTypeLabel } from "../admin/labels";
+import { StateCard } from "../products/StateCard";
+import { withFallback } from "../stats/messages";
+import { PanelSkeleton } from "../stats/ProvisionsTab";
+import { RequestPanel, STATUS_TONE } from "./RequestPanel";
+import { decidedText, HIDDEN_CUSTOMER, noteWasSaved, requestLabel, requestSummary, requestTarget, requestTone, shortWhen } from "./requestText";
+
+/** 서버가 최근 100건까지만 준다. 쪽을 나누지 않고 한 번에 보인다. */
+const MAX_REQUESTS = 100;
+
+function TargetCell({ a }: { a: Approval }) {
+  const t = requestTarget(a);
+  if (t.name === null) return <span className="text-mut">{HIDDEN_CUSTOMER}</span>;
+  return (
+    <span className="num flex max-w-72 items-baseline gap-1.5" title={[t.name, t.meta].filter(Boolean).join(" ")}>
+      <b className="min-w-0 truncate font-bold">{t.name}</b>{" "}
+      {t.meta && <span className="shrink-0 whitespace-nowrap text-mut">{t.meta}</span>}
+    </span>
+  );
+}
+
+function SummaryCell({ a }: { a: Approval }) {
+  const { text, sub } = requestSummary(a);
+  return (
+    <span className="num block max-w-[26rem]" title={text}>
+      <span className="block truncate">{text}</span>
+      {sub && <span className="mt-[3px] block text-[12.5px] text-mut">{sub}</span>}
+    </span>
+  );
+}
+
+function ResultCell({ a, full }: { a: Approval; full: boolean }) {
+  return (
+    <>
+      <span className="flex items-center gap-2 whitespace-nowrap">
+        <Tag tone={STATUS_TONE[a.status]}>{APPROVAL_STATUS_LABEL[a.status]}</Tag>
+        {full && a.status !== "pending" && <span className="num text-[13.5px] text-mut">{decidedText(a)}</span>}
+      </span>
+      {full && a.status === "rejected" && (
+        <span className="mt-1 line-clamp-2 max-w-[420px] text-[13.5px] leading-[1.45] break-words text-red" title={a.note ?? undefined}>
+          {a.note ? `사유: ${a.note}` : <span className="text-mut">사유를 적지 않았어요.</span>}
+        </span>
+      )}
+    </>
+  );
+}
+
+/** 칸. 좁은 창에서는 덜 중요한 칸부터 감춘다(모두 오른쪽 판에서 볼 수 있다). */
+function columnsOf(split: boolean): ColumnDef<Approval>[] {
+  return [
+    {
+      id: "at",
+      header: "요청 시각",
+      accessorFn: (a) => a.requestedAt,
+      meta: { className: split ? "whitespace-nowrap max-[1339px]:hidden" : "whitespace-nowrap" },
+      cell: ({ row }) => <span className="num">{shortWhen(row.original.requestedAt)}</span>,
+    },
+    {
+      id: "type",
+      header: "유형",
+      accessorFn: (a) => approvalTypeLabel(a.type),
+      meta: { className: split ? "max-[1519px]:hidden" : undefined },
+      cell: ({ row }) => <Tag tone={requestTone(row.original.type)}>{approvalTypeLabel(row.original.type)}</Tag>,
+    },
+    { id: "target", header: "대상", enableSorting: false, cell: ({ row }) => <TargetCell a={row.original} /> },
+    ...(split
+      ? []
+      : [{ id: "summary", header: "내용", enableSorting: false, meta: { className: "max-[1439px]:hidden" }, cell: ({ row }) => <SummaryCell a={row.original} /> } satisfies ColumnDef<Approval>]),
+    {
+      id: "status",
+      header: "결과",
+      accessorFn: (a) => APPROVAL_STATUS_LABEL[a.status],
+      cell: ({ row }) => <ResultCell a={row.original} full={!split} />,
+    },
+  ];
+}
+
+const anyDialogOpen = () => document.querySelector('[role="dialog"], [role="alertdialog"]') !== null;
+
+/**
+ * 내 요청(ME-01~03): 담당자가 보낸 승인 요청과 결과. 줄을 열면 오른쪽 판에 자세히, 대기 중이면 취소할 수 있다.
+ * 열린 요청은 주소(/me/requests/:id)에 남는다.
+ */
+export function RequestsTab({ openId }: { openId: number | null }) {
+  const qc = useQueryClient();
+  const navigate = useNavigate();
+  const list = useMyApprovals();
+  const cancel = useCancelMyApproval();
+  const rows = list.data;
+  const opened = openId === null ? undefined : rows?.find((a) => a.id === openId);
+  const split = openId !== null;
+
+  const focusRows = useRef<((id?: string) => boolean | void) | null>(null);
+  const open = (a: Approval) => a.id !== openId && void navigate(`/me/requests/${a.id}`, { replace: split });
+  const close = () => void navigate("/me/requests", { replace: true });
+
+  // 메뉴에서 들어왔으면(다른 칸에 초점이 없으면) 첫 줄부터. 판을 닫으면 그 줄로.
+  const arrived = useRef(openId !== null);
+  useEffect(() => {
+    if (arrived.current || !rows) return;
+    arrived.current = true;
+    const at = document.activeElement;
+    if (!at || at === document.body || at.closest("#side-nav")) focusRows.current?.();
+  }, [rows]);
+  const lastOpen = useRef(openId);
+  useEffect(() => {
+    const was = lastOpen.current;
+    lastOpen.current = openId;
+    if (was !== null && openId === null) focusRows.current?.(String(was));
+  }, [openId]);
+
+  // 처리된 요청을 열어 보면 그 알림을 확인한 것으로 한다. 판이 열린 채 처리돼도 마찬가지.
+  const decidedId = opened && (opened.status === "approved" || opened.status === "rejected") ? opened.id : null;
+  useEffect(() => {
+    if (decidedId !== null) void markApprovalSeen(qc, decidedId);
+  }, [decidedId, qc]);
+
+  // ── 요청 취소 ──
+  // 닫히는 동안에도 제목이 비지 않게, 고른 요청은 창이 닫혀도 그대로 둔다.
+  const [target, setTarget] = useState<Approval | null>(null);
+  const [asking, setAsking] = useState(false);
+  const askedFrom = useRef<HTMLElement | null>(null);
+  const ask = (a: Approval) => {
+    if (a.status !== "pending") return;
+    askedFrom.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    setTarget(a);
+    setAsking(true);
+  };
+  const latestAsk = useRef(() => {});
+  useEffect(() => {
+    latestAsk.current = () => opened && ask(opened);
+  });
+  // 판이 열려 있으면 초점이 표의 줄에 없어도 Delete를 듣는다(줄에 있으면 표가 먼저 그 줄로 받는다).
+  useEffect(() => {
+    if (!split) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== "Delete" || e.repeat || e.defaultPrevented || e.ctrlKey || e.metaKey || e.altKey || e.shiftKey || anyDialogOpen()) return;
+      latestAsk.current();
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [split]);
+
+  // 칸 정의는 모양이 바뀔 때만 새로 만든다(매번 새로 만들면 칸 내용이 다시 그려져 읽던 자리를 잃는다).
+  const columns = useMemo(() => columnsOf(split), [split]);
+  const waiting = rows?.filter((a) => a.status === "pending").length ?? 0;
+  const count = `${formatCount(rows?.length ?? 0)}건 중 대기 ${formatCount(waiting)}건`;
+  const failed = list.isError && !rows;
+  const errorBox = <ErrorBox title="승인 요청을 불러오지 못했어요" onRetry={() => void list.refetch()} retrying={list.isFetching} />;
+
+  return (
+    <>
+      <SplitView
+        panel={
+          split &&
+          (opened ? (
+            <RequestPanel key={opened.id} approval={opened} onClose={close} onCancel={() => ask(opened)} />
+          ) : (
+            <SidePanel key="none" title="승인 요청" onClose={close}>
+              {failed ? errorBox : rows ? <EmptyState title="이 요청을 찾지 못했어요">내가 보낸 요청을 최근 100건까지만 볼 수 있어요.</EmptyState> : <PanelSkeleton />}
+            </SidePanel>
+          ))
+        }
+      >
+        <Note className="shrink-0">책임자가 승인하거나 거부하면 결과와 사유가 여기에 나와요. 대기 중인 요청은 취소할 수 있어요. 최근 100건까지 보여요.</Note>
+        {failed ? (
+          <StateCard>{errorBox}</StateCard>
+        ) : rows?.length === 0 ? (
+          <StateCard>
+            <EmptyState title="보낸 승인 요청이 없어요">{"고객 추가 · 고치기, 제공 내역 고치기처럼\n승인이 필요한 일을 하면 여기에 쌓여요."}</EmptyState>
+          </StateCard>
+        ) : (
+          <DataTable
+            fill
+            label="내가 보낸 승인 요청"
+            columns={columns}
+            data={rows}
+            getRowId={(a) => String(a.id)}
+            loading={list.isPending}
+            refreshing={list.isFetching}
+            pageSize={MAX_REQUESTS}
+            onOpenRow={open}
+            onRowKey={(e, a) => {
+              if (e.key !== "Delete") return;
+              e.preventDefault();
+              if (!e.repeat) ask(a);
+            }}
+            isSelected={split ? (a) => a.id === openId : undefined}
+            focusRowsRef={focusRows}
+            compactPager={split}
+            footHint={
+              <span className="flex items-center gap-1">
+                <Kbd keys={["↑", "↓"]} /> 옮기기 · <Kbd keys={["Enter"]} /> 자세히 보기 · <Kbd keys={["Delete"]} /> 요청 취소(대기만)
+              </span>
+            }
+            countText={split ? count : `최근 ${MAX_REQUESTS}건까지 · ${count}`}
+          />
+        )}
+      </SplitView>
+      <ConfirmDialog
+        open={asking}
+        onOpenChange={setAsking}
+        title={target ? `${requestLabel(target)} 요청을 취소할까요?` : ""}
+        description={
+          <span className="keep-lines">
+            {`취소한 요청은 책임자의 승인 대기 목록에서 빠지고 반영되지 않아요.${target && noteWasSaved(target) ? "\n같이 고친 비고는 이미 저장돼 있어서 그대로예요." : ""}`}
+          </span>
+        }
+        confirmLabel="요청 취소"
+        cancelLabel="닫기"
+        destructive
+        restoreFocus={() => {
+          // 물었던 단추나 줄로. 판이 닫혀 사라졌으면 그 요청의 줄로.
+          if (askedFrom.current?.isConnected) askedFrom.current.focus();
+          else focusRows.current?.(String(target?.id));
+        }}
+        onConfirm={async () => {
+          if (!target) return;
+          try {
+            await cancel.mutateAsync(target.id);
+            toastSuccess("요청을 취소했어요.");
+          } catch (err) {
+            // 그사이 책임자가 처리했으면 목록이 새로 바뀌니 창을 닫고 알려 준다.
+            if (!(err instanceof ApiError && err.code === "APPROVAL_DECIDED")) throw withFallback(err, "요청을 취소하지 못했어요. 잠시 뒤 다시 눌러 주세요.");
+            toastError(null, "책임자가 이미 처리한 요청이에요. 목록에서 결과를 확인하세요.");
+          }
+          if (openId === target.id) close();
+        }}
+      />
+    </>
+  );
+}

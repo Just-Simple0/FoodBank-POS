@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { NavLink, Outlet } from "react-router";
+import { Link, NavLink, Outlet, useMatch } from "react-router";
 import { useOpenNotificationCount } from "../api/admin";
 import { displayNameOf, ROLE_LABEL } from "../api/me";
 import { Icon, GiftBox } from "../components/Icon";
@@ -63,6 +63,9 @@ export function AppShell() {
   const [locking, setLocking] = useState(false);
   const name = displayNameOf(me);
   const role = ROLE_LABEL[me.user.role];
+  // 담당자는 보낸 요청의 결과를 보러 오는 일이 대부분이라 내 요청부터 연다. 책임자에게는 그 탭이 없다.
+  const mePath = isManager ? "/me" : "/me/requests";
+  const onMe = useMatch("/me/*") !== null;
   const [stored, setCollapsed] = useSidebarCollapsed();
   // 좁은 창(1200px 미만)에서는 기억한 선택과 상관없이 접는다. 접기·펴기 단추는 숨기고, 넓히면 기억한 대로 돌아간다.
   const narrow = useNarrowWindow();
@@ -236,30 +239,28 @@ export function AppShell() {
               {foldButton}
               {lockButton}
             </div>
-            <NavLink
-              to="/me"
+            <Link
+              to={mePath}
+              aria-current={onMe ? "page" : undefined}
               title={`${name} · ${role}`}
-              className={({ isActive }) =>
-                cn(
-                  "mt-1 flex size-8 items-center justify-center rounded-[10px] bg-leaf text-[15px] font-extrabold text-forest",
-                  isActive && "outline-2 outline-offset-3 outline-leaf",
-                )
-              }
+              className={cn(
+                "mt-1 flex size-8 items-center justify-center rounded-[10px] bg-leaf text-[15px] font-extrabold text-forest",
+                onMe && "outline-2 outline-offset-3 outline-leaf",
+              )}
             >
               <span aria-hidden>{initialOf(name)}</span>
               {meLabel}
-            </NavLink>
+            </Link>
           </>
         ) : (
           <div className="mt-1.5 flex items-center gap-2 border-t border-on/15 pt-2.5 pl-1">
-            <NavLink
-              to="/me"
-              className={({ isActive }) =>
-                cn(
-                  "flex min-w-0 flex-1 items-center gap-2 rounded-[10px] py-1 pr-1 pl-0.5 transition-colors duration-150 ease-out hover:bg-forest2/60",
-                  isActive && "bg-forest2",
-                )
-              }
+            <Link
+              to={mePath}
+              aria-current={onMe ? "page" : undefined}
+              className={cn(
+                "flex min-w-0 flex-1 items-center gap-2 rounded-[10px] py-1 pr-1 pl-0.5 transition-colors duration-150 ease-out hover:bg-forest2/60",
+                onMe && "bg-forest2",
+              )}
             >
               <span aria-hidden className="flex size-[30px] shrink-0 items-center justify-center rounded-[10px] bg-leaf text-[15px] font-extrabold text-forest">
                 {initialOf(name)}
@@ -272,7 +273,7 @@ export function AppShell() {
                 </small>
               </span>
               {meLabel}
-            </NavLink>
+            </Link>
             <div className="flex shrink-0 gap-0.5">
               {lockButton}
               {foldButton}

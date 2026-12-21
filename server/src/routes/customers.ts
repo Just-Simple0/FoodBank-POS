@@ -296,7 +296,13 @@ export function customersRouter(pool: Pool, deps: AccessDeps, now: () => Date): 
           {
             type: "customer_update",
             targetId: id,
-            payload: { version, allowDuplicate: body.allowDuplicate, rest: digestWithoutNote(before) },
+            payload: {
+              version,
+              allowDuplicate: body.allowDuplicate,
+              rest: digestWithoutNote(before),
+              // 보낸 사람 화면(내 요청)에 '비고는 바로 저장'을 알릴 표시만. 비고의 내용은 요청에 담지 않는다.
+              ...(note ? { noteSaved: true } : {}),
+            },
             changes: rest,
           },
           actor(req),
