@@ -7,6 +7,7 @@ import { deleteProvision, editProvision, goneMessage, refreshAfterProvisionChang
 import { Button } from "../../components/Button";
 import { ConfirmDialog } from "../../components/ConfirmDialog";
 import { inputClass } from "../../components/Field";
+import { Note } from "../../components/Note";
 import { PanelBar, SidePanel } from "../../components/SidePanel";
 import { Tag } from "../../components/Tag";
 import { toastError, toastSuccess } from "../../components/toast";
@@ -26,7 +27,7 @@ function quarterText(q: string): string {
 interface Props {
   provision: ProvisionRow;
   /** 지금 고객의 성별·전화번호(받는 중이거나 지워진 고객이면 null). */
-  customer: { gender: string | null; phone: string | null } | null;
+  customer: { id: number; gender: string | null; phone: string | null } | null;
   manager: boolean;
   /** 닫기(×, Esc, 취소). 고친 것이 있으면 이 판이 먼저 묻는다. */
   onClose: () => void;
@@ -55,6 +56,8 @@ export function ProvisionPanel({ provision: latest, customer, manager, onClose, 
   /** 서버가 확인을 요청한 생명사랑 겹침(그 분기). 고객을 다시 고르면 거둔다. */
   const [repeat, setRepeat] = useState<string | null>(null);
   const [asking, setAsking] = useState(false);
+  /** 지울지 물을 때 보여 준 제공. 묻는 사이 다른 자리에서 고쳐도 물었던 판으로 보내, 못 본 내용까지 지우지 않고 서버가 막게 한다. */
+  const [asked, setAsked] = useState(latest);
   const deleted = useRef(false);
   const searchRef = useRef<HTMLInputElement>(null);
   const handlerRef = useRef<HTMLInputElement>(null);
@@ -64,6 +67,9 @@ export function ProvisionPanel({ provision: latest, customer, manager, onClose, 
   const nextHandler = handler !== null && handler.trim() !== "" && handler.trim() !== (base.handledBy ?? "") ? handler.trim() : undefined;
   const changed = picked !== null || nextHandler !== undefined;
   if (latest !== base && !changed && !saving) setBase(latest);
+  // 고치는 사이 다른 자리에서 고객을 바꿨으면, 새로 온 연락처는 다른 사람 것이다.
+  const contact = customer && customer.id === base.customerId ? customer : null;
+  const outdated = changed && latest.version !== base.version;
 
   // 고친 채로 다른 곳(닫기, 다른 줄, 다른 탭·화면, 뒤로)으로 가려 하면 먼저 묻는다. 저장하는 동안은 옮기지 않는다.
   const leaving = useRef(false);
@@ -202,7 +208,10 @@ export function ProvisionPanel({ provision: latest, customer, manager, onClose, 
         bar={bar}
         footer={
           <>
-            <Button ref={deleteRef} size="sm" variant="danger-soft" disabled={saving} onClick={() => setAsking(true)}>
+            <Button ref={deleteRef} size="sm" variant="danger-soft" disabled={saving} onClick={() => {
+                setAsked(base);
+                setAsking(true);
+              }}>
               {manager ? "제공 내역 지우기" : "삭제 요청"}
             </Button>
             <span className="flex items-center gap-2">
@@ -216,6 +225,11 @@ export function ProvisionPanel({ provision: latest, customer, manager, onClose, 
           </>
         }
       >
+        {outdated && (
+          <Note tone="yellow" role="status">
+            {"그사이 다른 자리에서 이 제공을 고쳤어요. \n고치던 것을 되돌리거나 판을 닫았다 열면 새 내용이 보여요."}
+          </Note>
+        )}
         <div className="flex gap-3.5">
           <div className="flex min-w-0 flex-1 flex-col gap-1.5">
             <p className="flex items-baseline gap-1.5 text-[13.5px] font-bold">
@@ -252,7 +266,7 @@ export function ProvisionPanel({ provision: latest, customer, manager, onClose, 
             <b className={cn("text-[16px] text-forest", picked && "line-through")}>{who}</b>
             {base.lifelove && <Tag tone="green">생명사랑</Tag>}
             <span className="num text-mut">
-              {[customer?.gender, formatDay(base.customerBirth), customer?.phone && formatPhone(customer.phone)].filter(Boolean).join(" · ")}
+              {[contact?.gender, formatDay(base.customerBirth), contact?.phone && formatPhone(contact.phone)].filter(Boolean).join(" · ")}
             </span>
           </div>
           {picked ? (
@@ -309,7 +323,7 @@ export function ProvisionPanel({ provision: latest, customer, manager, onClose, 
         restoreFocus={() => !deleted.current && deleteRef.current?.focus()}
         onConfirm={async () => {
           try {
-            const r = await deleteProvision(base.id, base.version);
+            const r = await deleteProvision(asked.id, asked.version);
             toastSuccess(r.kind === "requested" ? REQUESTED : "제공 내역을 지웠어요.");
             deleted.current = true;
             leaving.current = true;

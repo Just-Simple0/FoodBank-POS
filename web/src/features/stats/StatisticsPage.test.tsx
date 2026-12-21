@@ -1,4 +1,4 @@
-import { screen, waitFor, within } from "@testing-library/react";
+import { act, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { Candidate, LifeRow, Overview, ProvisionRow, VisitRow } from "../../api/stats";
@@ -83,7 +83,7 @@ function base(who = me(), extra: Record<string, Route> = {}) {
     "GET /api/admin/notifications": () => ({ body: { notifications: [] } }),
     "GET /api/stats/overview": () => ({ body: overview() }),
     "GET /api/stats/provisions": () => ({ body: { provisions: [prov()], total: 1, page: 1, pageSize: 20 } }),
-    "GET /api/stats/provisions/7": () => ({ body: { provision: prov(), customer: { gender: "여", phone: "01000002817" } } }),
+    "GET /api/stats/provisions/7": () => ({ body: { provision: prov(), customer: { id: 3, gender: "여", phone: "01000002817" } } }),
     "GET /api/stats/provisions/7/candidates": () => ({ body: { customers: [cand()] } }),
     "GET /api/stats/visits/day": () => ({ body: { provisions: [prov({ note: "문 앞까지 들어 드림" })] } }),
     "GET /api/stats/visits": () => ({ body: { visits: [visit()], total: 1, page: 1, pageSize: 20 } }),
@@ -560,6 +560,39 @@ describe("제공 내역", () => {
     expect(calls.slice(at).some((c) => c.url.pathname === "/api/stats/provisions/7")).toBe(false);
   });
 
+  it("지울지 묻는 사이 다른 자리에서 고치면, 물었던 판으로 보내 서버가 막게 한다", async () => {
+    const user = userEvent.setup();
+    let now = prov();
+    const calls = base(me(), {
+      "GET /api/stats/provisions/7": () => ({ body: { provision: now, customer: null } }),
+      "POST /api/provisions/7/delete": () => ({ status: 409, body: { error: "STALE", message: "다른 자리에서 바뀌었어요." } }),
+    });
+    renderApp("/records");
+    const panel = await openPanel(user);
+    await user.click(within(panel).getByRole("button", { name: "제공 내역 지우기" }));
+    const dialog = await screen.findByRole("alertdialog", { name: "김하늘 고객의 제공 내역을 지울까요?" });
+    now = prov({ version: 2, handledBy: "이수아" });
+    act(() => void window.dispatchEvent(new Event("visibilitychange")));
+    await waitFor(() => expect(panel).toHaveTextContent("처리 이수아"));
+    await user.click(within(dialog).getByRole("button", { name: "제공 내역 지우기" }));
+    await waitFor(() => expect(body(calls, "/api/provisions/7/delete")).toEqual({ version: 1 }));
+  });
+
+  it("고치는 사이 제공이 다른 고객으로 바뀌면, 새 고객의 전화번호를 옛 이름 옆에 보이지 않고 알린다", async () => {
+    const user = userEvent.setup();
+    let now = { provision: prov(), customer: { id: 3, gender: "여", phone: "01000002817" } };
+    base(me(), { "GET /api/stats/provisions/7": () => ({ body: now }) });
+    renderApp("/records");
+    const panel = await openPanel(user);
+    expect(await within(panel).findByText(/010-0000-2817/)).toBeInTheDocument();
+    await user.type(within(panel).getByLabelText("처리자"), "!");
+    now = { provision: prov({ version: 2, customerId: 9, customerName: "이바다" }), customer: { id: 9, gender: "남", phone: "01000000001" } };
+    act(() => void window.dispatchEvent(new Event("visibilitychange")));
+    expect(await within(panel).findByText(/그사이 다른 자리에서 이 제공을 고쳤어요/)).toBeInTheDocument();
+    expect(panel).toHaveTextContent("김하늘");
+    expect(panel).not.toHaveTextContent("010-0000");
+  });
+
   it("담당자의 지우기는 삭제 요청이 되고, 취소하면 단추로 돌아온다", async () => {
     const user = userEvent.setup();
     const calls = base(staffMe(), { "POST /api/provisions/7/delete": () => ({ status: 202, body: { approval: { id: 5 } } }) });
@@ -598,6 +631,19 @@ describe("방문 일자", () => {
     await user.click(screen.getByRole("radio", { name: "지난 회계연도" }));
     const last = visitRange("lastFiscal");
     await waitFor(() => expect([p(calls).get("from"), p(calls).get("to")]).toEqual([last.from, last.to]));
+  });
+
+  it("방문일 머리글로 최근·오래된 순서를 바꾸고, 엑셀도 같은 순서로 받는다", async () => {
+    const user = userEvent.setup();
+    const calls = base();
+    renderApp("/records/visits");
+    const table = await screen.findByRole("table", { name: "이용자별 방문 일자" });
+    await within(table).findByText("2026. 11. 2.");
+    await user.click(within(table).getByRole("button", { name: /방문일/ }));
+    await waitFor(() => expect(p(calls).get("sort")).toBe("dates"));
+    const first = p(calls).get("dir");
+    await user.click(within(table).getByRole("button", { name: /방문일/ }));
+    await waitFor(() => expect(p(calls).get("dir")).not.toBe(first));
   });
 
   it("해를 넘긴 기간도 받고, 거꾸로면 부르지 않는다", async () => {

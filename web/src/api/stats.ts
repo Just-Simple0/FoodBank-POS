@@ -155,6 +155,7 @@ export const exportProvisions = (p: ProvisionQuery & { dir: "asc" | "desc" }) =>
 
 /** 제공을 받은 고객의 지금 정보(지워진 고객이면 null). */
 interface ProvisionCustomer {
+  id: number;
   gender: string | null;
   phone: string | null;
 }

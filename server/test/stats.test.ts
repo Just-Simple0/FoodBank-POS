@@ -384,7 +384,7 @@ describe("제공 한 건", () => {
     const list = await as(staff).get("/api/stats/provisions", { from: "2026-12-10", to: "2026-12-10" });
     assert.deepEqual(r.body.provision, list.body.provisions[0]);
     // 판에 보일 지금 고객의 성별·전화번호. 숨기는 칸(이용자구분 등)은 없다.
-    assert.deepEqual(r.body.customer, { gender: "여", phone: null });
+    assert.deepEqual(r.body.customer, { id: a, gender: "여", phone: null });
     for (const path of [`/api/stats/provisions/${hidden}`, `/api/stats/provisions/${hidden}/candidates?q=가`, "/api/stats/provisions/99999"]) {
       const no = await as(staff).get(path);
       assert.equal(no.status, 404, path);

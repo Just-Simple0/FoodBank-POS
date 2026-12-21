@@ -429,7 +429,7 @@ export function statsRouter(pool: Pool, deps: AccessDeps, now: () => Date, holid
       const { rows } = await c.query<ProvisionListRow>(fewProvisionsSql(req, "p.id = $1"), [id]);
       const provision = (await provisionRows(c, rows))[0];
       if (!provision) throw provisionNotFound();
-      const cust = await c.query<{ gender: string | null; phone: string | null }>("SELECT gender, phone_primary AS phone FROM customers WHERE id = $1", [provision.customerId]);
+      const cust = await c.query<{ id: number; gender: string | null; phone: string | null }>("SELECT id, gender, phone_primary AS phone FROM customers WHERE id = $1", [provision.customerId]);
       return { provision, customer: cust.rows[0] ?? null };
     });
     res.json(out);

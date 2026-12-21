@@ -172,7 +172,6 @@ export function VisitsTab({ manager }: { manager: boolean }) {
       id: "dates",
       accessorFn: (r) => r.dates[0],
       header: "방문일",
-      enableSorting: false,
       cell: ({ row }) => chips(row.original),
     };
     if (narrow)
