@@ -1,0 +1,234 @@
+import { Dialog } from "radix-ui";
+import { useEffect, useId, useRef, type FormEvent, type KeyboardEvent, type ReactNode } from "react";
+import { cn } from "../lib/cn";
+import { IconButton } from "./Button";
+import { Icon } from "./Icon";
+import { overlayClass } from "./Modal";
+
+/**
+ * 창 높이를 채우는 화면(4판): 제목 줄은 그대로 두고 표와 판이 화면 아래까지 차서 안에서만 넘긴다.
+ * 창이 아주 낮으면 560px까지만 줄이고 화면째 스크롤한다. 앞뒤 18px은 AppShell의 본문 여백.
+ */
+export function FillPage({ children, className }: { children: ReactNode; className?: string }) {
+  return <div className={cn("flex h-[max(560px,calc(100dvh-36px))] min-h-0 flex-col", className)}>{children}</div>;
+}
+
+/**
+ * 왼쪽 목록 + 오른쪽 판(600px). panel이 없으면 목록이 다 쓴다.
+ * 창이 1200px보다 좁으면(FHD 반 화면) 나란히 두지 않고, 판이 열린 동안 목록 자리를 판이 쓴다.
+ */
+export function SplitView({ panel, children, className }: { panel: ReactNode; children: ReactNode; className?: string }) {
+  const open = !!panel;
+  return (
+    <div className={cn("grid min-h-0 flex-1 grid-rows-[minmax(0,1fr)] gap-5", open && "min-[1200px]:grid-cols-[minmax(0,1fr)_600px]", className)}>
+      <div className={cn("flex min-h-0 min-w-0 flex-col gap-3.5", open && "max-[1199px]:hidden")}>{children}</div>
+      {panel}
+    </div>
+  );
+}
+
+interface SidePanelProps {
+  title: string;
+  description?: ReactNode;
+  /** 닫기(×, Esc). 고친 것이 있으면 부르는 쪽이 bar로 한 번 더 묻는다. */
+  onClose: () => void;
+  /** 주 단추(Ctrl+Enter, 칸에서 Enter). 있으면 판이 form이 된다. */
+  onSubmit?: () => void;
+  /** 제목 아래(안내 띠, 적어 둔 줄 등). 스크롤하지 않는다. */
+  top?: ReactNode;
+  children: ReactNode;
+  /** 단추 줄 바로 위 안내. */
+  info?: ReactNode;
+  /** 아래 단추 줄. 왼쪽 단추, 오른쪽 묶음 둘을 준다. */
+  footer?: ReactNode;
+  /** 있으면 단추 줄 대신 보이는 확인 띠(PanelBar). */
+  bar?: ReactNode;
+  /** 다른 화면 위에 띄울 때(전체 찾기에서 연 고객·상품). 가림막과 함께 오른쪽에 뜨고 초점을 가둔다. */
+  floating?: boolean;
+  /** floating일 때 닫힌 뒤 초점을 둘 곳. */
+  restoreFocus?: () => void;
+  /** 열릴 때 처음 초점을 둘 곳. 없으면 판의 첫 입력 칸, 그것도 없으면 판 자체. */
+  initialFocus?: () => HTMLElement | null;
+  className?: string;
+}
+
+const FOCUSABLE = "input:not([type=hidden]):not(:disabled), select:not(:disabled), textarea:not(:disabled)";
+
+/** 이 판 위에 다른 창(Modal, 확인 창, 펼친 목록)이 떠 있으면 단축키를 넘기지 않는다. */
+function coveredBy(panel: HTMLElement | null): boolean {
+  return [...document.querySelectorAll<HTMLElement>('[role="dialog"], [role="alertdialog"]')].some((d) => d !== panel && !d.contains(panel) && d.dataset.state !== "closed");
+}
+
+/**
+ * 오른쪽 판(4판): 보기·고치기·추가를 창 대신 목록 옆에서 한다. 목록은 그대로 보이고 눌러 바꿀 수 있다.
+ * Esc는 닫기, Ctrl+Enter는 주 단추. 두 키는 초점이 목록에 있어도 듣는다.
+ */
+export function SidePanel(props: SidePanelProps) {
+  const { floating = false, onClose, restoreFocus, initialFocus } = props;
+  const ref = useRef<HTMLElement>(null);
+  const titleId = useId();
+
+  const latest = useRef(props);
+  useEffect(() => {
+    latest.current = props;
+  });
+
+  // 목록 옆 판은 열릴 때 스스로 초점을 받는다(떠 있는 판은 아래 Dialog가 한다). 다른 고객으로 바꿀 때는 부르는 쪽이 key로 새로 연다.
+  useEffect(() => {
+    if (floating) return;
+    const el = latest.current.initialFocus?.() ?? ref.current?.querySelector<HTMLElement>(FOCUSABLE) ?? ref.current;
+    el?.focus();
+  }, [floating]);
+
+  useEffect(() => {
+    const onKey = (e: globalThis.KeyboardEvent) => {
+      if (e.defaultPrevented || e.isComposing || e.repeat || coveredBy(ref.current)) return;
+      if (e.key === "Escape" && !latest.current.floating) {
+        e.preventDefault();
+        latest.current.onClose();
+      } else if (e.key === "Enter" && (e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey && latest.current.onSubmit && !latest.current.bar) {
+        e.preventDefault();
+        latest.current.onSubmit();
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, []);
+
+  if (!floating)
+    return (
+      <aside
+        ref={ref}
+        tabIndex={-1}
+        aria-labelledby={titleId}
+        className={cn("side-panel flex min-h-0 min-w-0 flex-col rounded-panel bg-surface shadow-card outline-none", props.className)}
+      >
+        <PanelBody {...props} titleId={titleId} titleTag="h2" />
+      </aside>
+    );
+
+  return (
+    <Dialog.Root open onOpenChange={(o) => !o && onClose()}>
+      <Dialog.Portal>
+        <Dialog.Overlay className={overlayClass} />
+        <Dialog.Content
+          ref={(el) => {
+            ref.current = el;
+          }}
+          aria-labelledby={titleId}
+          aria-describedby={undefined}
+          onOpenAutoFocus={(e) => {
+            const el = initialFocus?.() ?? ref.current?.querySelector<HTMLElement>(FOCUSABLE);
+            if (el) {
+              e.preventDefault();
+              el.focus();
+            }
+          }}
+          onCloseAutoFocus={(e) => {
+            if (restoreFocus) {
+              e.preventDefault();
+              restoreFocus();
+            }
+          }}
+          className={cn(
+            "side-panel fixed inset-y-[18px] right-[22px] z-50 flex w-[min(600px,calc(100vw-44px))] flex-col rounded-panel bg-surface shadow-dialog outline-none",
+            props.className,
+          )}
+        >
+          <PanelBody {...props} titleId={titleId} titleTag="dialog" />
+        </Dialog.Content>
+      </Dialog.Portal>
+    </Dialog.Root>
+  );
+}
+
+function PanelBody({ title, description, onClose, onSubmit, top, children, info, footer, bar, titleId, titleTag }: SidePanelProps & { titleId: string; titleTag: "h2" | "dialog" }) {
+  const titleClass = "text-[20px] leading-snug font-extrabold tracking-[-0.02em] text-forest";
+  const inner = (
+    <>
+      {top && <div className="mr-5 ml-6 mt-2 flex shrink-0 flex-col items-stretch gap-2">{top}</div>}
+      <div className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto overscroll-contain px-6 pt-3 pb-3">{children}</div>
+      {info && <div className="mr-5 mb-2.5 ml-6 shrink-0">{info}</div>}
+      {bar ? (
+        <div className="shrink-0 pt-1.5 pr-5 pb-[18px] pl-6">{bar}</div>
+      ) : (
+        footer && <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-t border-line2 pt-3.5 pr-5 pb-[18px] pl-6">{footer}</div>
+      )}
+    </>
+  );
+  return (
+    <>
+      <div className="flex shrink-0 items-start justify-between gap-3 pt-[18px] pr-5 pb-1.5 pl-6">
+        <div className="min-w-0">
+          {titleTag === "h2" ? (
+            <h2 id={titleId} className={titleClass}>
+              {title}
+            </h2>
+          ) : (
+            <Dialog.Title id={titleId} className={titleClass}>
+              {title}
+            </Dialog.Title>
+          )}
+          {description && <div className="keep-lines mt-[3px] text-[13.5px] text-mut">{description}</div>}
+        </div>
+        <IconButton icon="x" label="닫기" onClick={onClose} />
+      </div>
+      {onSubmit ? (
+        <form
+          noValidate
+          className="flex min-h-0 flex-1 flex-col"
+          onSubmit={(e: FormEvent) => {
+            e.preventDefault();
+            if (!bar) onSubmit();
+          }}
+          // 바코드 리더기나 습관으로 누른 Enter가 저장하지 않게, 한 줄 칸의 Enter는 다음 칸으로만 간다. 저장은 Ctrl+Enter.
+          onKeyDown={nextFieldOnEnter}
+        >
+          {inner}
+        </form>
+      ) : (
+        inner
+      )}
+    </>
+  );
+}
+
+/** 한 줄 입력 칸에서 Enter를 누르면 같은 form의 다음 칸으로 옮긴다(마지막 칸이면 그대로). 직접 처리한 Enter는 건드리지 않는다. */
+export function nextFieldOnEnter(e: KeyboardEvent<HTMLFormElement>) {
+  if (e.key !== "Enter" || e.defaultPrevented || e.nativeEvent.isComposing || e.ctrlKey || e.metaKey || e.altKey || e.shiftKey) return;
+  const el = e.target;
+  if (!(el instanceof HTMLInputElement) || ["submit", "button", "checkbox"].includes(el.type)) return;
+  e.preventDefault();
+  const fields = [...e.currentTarget.querySelectorAll<HTMLElement>(FOCUSABLE)].filter((f) => !(f instanceof HTMLInputElement && f.type === "radio" && !f.checked));
+  const next = fields[fields.indexOf(el) + 1];
+  next?.focus();
+  if (next instanceof HTMLInputElement && next.type !== "radio" && next.type !== "checkbox") next.select();
+}
+
+/**
+ * 판 아래의 확인 띠(4판): 단추 줄 자리를 바꿔, 창을 띄우지 않고 그 자리에서 묻는다(버릴까요, 이미 있어요 등).
+ * 처음 초점은 안전한 쪽 단추에 둔다(그 단추에 autoFocus).
+ */
+export function PanelBar({ title, items, children, tone = "yellow" }: { title: string; items?: readonly ReactNode[]; children: ReactNode; tone?: "yellow" | "red" }) {
+  const id = useId();
+  return (
+    <div
+      role="group"
+      aria-labelledby={id}
+      className={cn("flex flex-col gap-2.5 rounded-[15px] px-4 py-3.5", tone === "red" ? "bg-redbg text-red" : "bg-warnbg text-warn2")}
+    >
+      <p id={id} role="alert" className="flex items-center gap-2 text-[16px] font-bold">
+        <Icon name="alert" size={20} />
+        {title}
+      </p>
+      {items && items.length > 0 && (
+        <ul className="flex list-disc flex-col gap-[3px] pl-5 text-[13.5px]">
+          {items.map((t, i) => (
+            <li key={i}>{t}</li>
+          ))}
+        </ul>
+      )}
+      <div className="flex flex-wrap justify-end gap-2">{children}</div>
+    </div>
+  );
+}

@@ -1,7 +1,7 @@
 import { createColumnHelper } from "@tanstack/react-table";
-import { render, screen, waitFor, within } from "@testing-library/react";
+import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { DataTable, pageWindow } from "./DataTable";
 
 type Row = { id: number; name: string };
@@ -91,5 +91,24 @@ describe("DataTable", () => {
     const [first, second] = bodyRows();
     expect(first).toHaveAttribute("aria-selected", "false");
     expect(second).toHaveAttribute("aria-selected", "true");
+  });
+});
+
+describe("줄 옮기고 열기", () => {
+  it("↑↓·Home·End로 줄을 옮기고 Enter나 누르기로 연다. Tab으로는 한 줄에만 들어온다", async () => {
+    const user = userEvent.setup();
+    const onOpenRow = vi.fn();
+    const focusRows = { current: null as (() => void) | null };
+    render(<DataTable label="표" columns={[{ id: "n", accessorKey: "n", header: "이름" }]} data={[{ n: "가" }, { n: "나" }, { n: "다" }]} getRowId={(r) => r.n} onOpenRow={onOpenRow} focusRowsRef={focusRows} />);
+    const rows = screen.getAllByRole("row").slice(1);
+    expect(rows.map((r) => r.tabIndex)).toEqual([0, -1, -1]);
+    act(() => focusRows.current?.());
+    expect(rows[0]).toHaveFocus();
+    await user.keyboard("{ArrowDown}{ArrowDown}{ArrowDown}");
+    expect(rows[2]).toHaveFocus();
+    await user.keyboard("{Home}{Enter}");
+    expect(onOpenRow).toHaveBeenLastCalledWith({ n: "가" });
+    await user.click(screen.getByText("나"));
+    expect(onOpenRow).toHaveBeenLastCalledWith({ n: "나" });
   });
 });
