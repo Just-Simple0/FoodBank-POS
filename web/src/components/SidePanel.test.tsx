@@ -38,6 +38,16 @@ describe("오른쪽 판", () => {
     expect(onSubmit).not.toHaveBeenCalled();
   });
 
+  it.each([
+    ["막혀 있으면", { disabled: true }],
+    ["처리 중이면", { pending: true }],
+  ])("주 단추가 %s 단추로도 Ctrl+Enter로도 저장하지 않는다", async (_, state) => {
+    const { onSubmit, user } = setup({ footer: <Button type="submit" {...state}>저장</Button> });
+    await user.keyboard("{Control>}{Enter}{/Control}");
+    await user.click(screen.getByRole("button", { name: "저장" }));
+    expect(onSubmit).not.toHaveBeenCalled();
+  });
+
   it("다른 창이 위에 떠 있으면 Esc·Ctrl+Enter를 듣지 않는다", async () => {
     const { onClose, onSubmit, user } = setup();
     render(<Modal open onOpenChange={() => {}} title="위에 뜬 창"><button>안</button></Modal>);

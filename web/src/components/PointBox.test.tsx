@@ -26,6 +26,15 @@ describe("점수 상자", () => {
     expect(container.querySelectorAll("i")).toHaveLength(32);
   });
 
+  it("넘은 반 점은 반 칸만 긋고, 아주 큰 점수여도 칸은 한 줄만 더 그린다", () => {
+    const half = render(<PointBox parts={[{ category: "곡물", points: 30.5 }]} />).container;
+    expect(half.querySelectorAll("i")).toHaveLength(31);
+    expect(half.querySelectorAll("i")[30]!.style.background).toContain("transparent 50%");
+    const huge = render(<PointBox parts={[{ category: "곡물", points: 998_500.5 }]} label="큰 점수" />).container;
+    expect(huge.querySelectorAll("i")).toHaveLength(40);
+    expect(screen.getByRole("img", { name: /큰 점수 998,?500\.5점/ })).toBeInTheDocument();
+  });
+
   it("분류 색은 같은 이름이면 늘 같다", () => {
     expect(categoryColor("면류")).toBe("var(--cat-noodle)");
     expect(categoryColor("기타 물품")).toBe(categoryColor("기타 물품"));

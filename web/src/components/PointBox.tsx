@@ -14,6 +14,9 @@ export function sumByCategory(lines: readonly { category: string; price: number;
   return [...m].filter(([, p]) => p > 0).map(([category, points]) => ({ category, points }));
 }
 
+/** 넘은 칸은 한 줄(10칸)까지만 그린다. 점수·수량을 크게 잘못 적어도 화면이 멈추지 않게. 실제 합계는 글자로 읽는다. */
+const MAX_CELLS = POINT_LIMIT + 10;
+
 interface Cell {
   /** 왼쪽부터 칠하는 조각들: [색, 폭(0~1)] */
   bits: [string, number][];
@@ -28,6 +31,7 @@ function toCells(parts: readonly PointPart[]): Cell[] {
     const color = categoryColor(p.category);
     while (left > 1e-9) {
       if (room <= 1e-9) {
+        if (cells.length === MAX_CELLS) return cells;
         cells.push({ bits: [] });
         room = 1;
       }
@@ -49,6 +53,13 @@ function paint(bits: Cell["bits"]): string {
   }
   if (at < 1 - 1e-9) stops.push(`var(--fillh) ${at * 100}% 100%`);
   return `linear-gradient(90deg, ${stops.join(", ")})`;
+}
+
+/** 한도를 넘은 칸: 빨간 빗금. 반 점이면 채운 만큼만 긋고 나머지는 빈칸 색으로 덮는다. */
+function overPaint(bits: Cell["bits"]): string {
+  const hatch = "repeating-linear-gradient(135deg, var(--red) 0 4px, var(--redh) 4px 8px)";
+  const w = bits.reduce((a, b) => a + b[1], 0);
+  return w > 1 - 1e-9 ? hatch : `linear-gradient(90deg, transparent ${w * 100}%, var(--fillh) ${w * 100}%), ${hatch}`;
 }
 
 /**
@@ -91,7 +102,7 @@ export function PointBox({
           <i
             key={i}
             className={cn(line ? "h-1.5 rounded-[2px]" : "aspect-square rounded-[5px]", original !== undefined && i === Math.ceil(original) - 1 && "shadow-[3px_0_0_var(--ink)]")}
-            style={{ background: !c ? "var(--fillh)" : over ? "repeating-linear-gradient(135deg, var(--red) 0 4px, var(--redh) 4px 8px)" : paint(c.bits) }}
+            style={{ background: !c ? "var(--fillh)" : over ? overPaint(c.bits) : paint(c.bits) }}
           />
         );
       })}

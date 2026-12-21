@@ -32,7 +32,7 @@ interface SidePanelProps {
   description?: ReactNode;
   /** 닫기(×, Esc). 고친 것이 있으면 부르는 쪽이 bar로 한 번 더 묻는다. */
   onClose: () => void;
-  /** 주 단추(Ctrl+Enter, 칸에서 Enter). 있으면 판이 form이 된다. */
+  /** 주 단추(Ctrl+Enter). 있으면 판이 form이 되고, 주 단추는 type="submit"으로 둔다. 그 단추가 막혀 있거나 처리 중이면 부르지 않는다. */
   onSubmit?: () => void;
   /** 제목 아래(안내 띠, 적어 둔 줄 등). 스크롤하지 않는다. */
   top?: ReactNode;
@@ -57,6 +57,12 @@ const FOCUSABLE = "input:not([type=hidden]):not(:disabled), select:not(:disabled
 /** 이 판 위에 다른 창(Modal, 확인 창, 펼친 목록)이 떠 있으면 단축키를 넘기지 않는다. */
 function coveredBy(panel: HTMLElement | null): boolean {
   return [...document.querySelectorAll<HTMLElement>('[role="dialog"], [role="alertdialog"]')].some((d) => d !== panel && !d.contains(panel) && d.dataset.state !== "closed");
+}
+
+/** 주 단추(type="submit")가 막혀 있거나(값이 틀림) 처리 중이면 단축키도 같이 막는다. */
+function submitBlocked(panel: HTMLElement | null): boolean {
+  const b = panel?.querySelector<HTMLButtonElement>('button[type="submit"]');
+  return !!b && (b.disabled || b.getAttribute("aria-disabled") === "true");
 }
 
 /**
@@ -88,7 +94,7 @@ export function SidePanel(props: SidePanelProps) {
         latest.current.onClose();
       } else if (e.key === "Enter" && (e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey && latest.current.onSubmit && !latest.current.bar) {
         e.preventDefault();
-        latest.current.onSubmit();
+        if (!submitBlocked(ref.current)) latest.current.onSubmit();
       }
     };
     window.addEventListener("keydown", onKey);
