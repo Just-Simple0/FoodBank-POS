@@ -265,7 +265,7 @@ export function CustomerEditor({
           else onOpen(r.value.customer.id);
           return;
         }
-        const r = await updateCustomer(editId, base.version!, body, allowDuplicate);
+        const r = await updateCustomer(editId, base.version!, body, changed, allowDuplicate);
         void refreshOthers();
         if (r.kind === "done") toastSuccess(manager ? "고객 정보를 저장했어요." : "비고를 저장했어요.");
         else {

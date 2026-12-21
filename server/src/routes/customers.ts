@@ -5,13 +5,16 @@ import {
   customerInput,
   diffFields,
   digestWithoutNote,
+  FIELD_NAMES,
   fieldsOf,
+  LIST_HIDDEN_FIELDS,
   listFields,
   NAME_NORM_SQL,
   nameNormSql,
   normalizeName,
   STATUSES,
   type Changes,
+  type FieldName,
 } from "../customer-data.js";
 import { applyImport, assertApplicable, importBody, planImport, planView, stopView, sameSummary, summarySchema } from "../customer-import.js";
 import {
@@ -51,7 +54,13 @@ const listQuery = z.object({
 });
 const createBody = (today: () => string) => z.object({ customer: customerInput(today), allowDuplicate: z.boolean().default(false) });
 const updateBody = (today: () => string) =>
-  z.object({ version: z.string().min(1).max(64), customer: customerInput(today), allowDuplicate: z.boolean().default(false) });
+  z.object({
+    version: z.string().min(1).max(64),
+    customer: customerInput(today),
+    allowDuplicate: z.boolean().default(false),
+    /** 화면에서 고친 칸. 적혀 있으면 그 칸만 본다. */
+    fields: z.array(z.enum(FIELD_NAMES as [FieldName, ...FieldName[]])).min(1).max(FIELD_NAMES.length).optional(),
+  });
 const deleteBody = z.object({ version: z.string().min(1).max(64) });
 /** 엑셀 올리기 본문(5,000줄)은 다른 요청보다 크게 받는다. 신원·권한 확인을 지난 뒤에만 읽는다. */
 const importJson = express.json({ limit: "8mb" });
@@ -260,7 +269,13 @@ export function customersRouter(pool: Pool, deps: AccessDeps, now: () => Date): 
       if (!cur || (!manager(req) && cur.status !== "지원")) throw notFound();
       if (cur.version !== body.version) throw stale();
       const before = fieldsOf(cur);
-      const after = body.customer;
+      const after = { ...body.customer };
+      // 업데이트 전에 열어 둔 담당자 화면은 fields를 보내지 않고, 보이지 않던 상태·구분·분류를 빈 값으로 보낸다. 그 칸은 지금 값을 둔다.
+      const phone = (k: FieldName) => k === "phonePrimary" || k === "phoneSecondary";
+      // 대표 번호를 비우면 보조가 올라오니 두 전화 칸은 늘 함께 본다.
+      const sent = (k: FieldName) => body.fields!.includes(k) || (phone(k) && body.fields!.some(phone));
+      const keep = body.fields ? FIELD_NAMES.filter((k) => !sent(k)) : manager(req) ? [] : LIST_HIDDEN_FIELDS;
+      for (const k of keep) Object.assign(after, { [k]: before[k] });
       const changes = diffFields(before, after);
       if (Object.keys(changes).length === 0) throw new HttpError(400, "NO_CHANGES", "바뀐 내용이 없어요.");
       if ((changes.name || changes.birth) && !body.allowDuplicate) {

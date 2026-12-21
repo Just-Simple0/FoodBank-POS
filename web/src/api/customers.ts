@@ -156,8 +156,8 @@ export async function createCustomer(customer: CustomerFields, allowDuplicate = 
 }
 
 /** noteSaved: 담당자의 비고는 승인 없이 바로 저장된다. 다른 칸도 고쳤으면 승인 요청(kind "requested")과 함께 온다. */
-export async function updateCustomer(id: number, version: string, customer: CustomerFields, allowDuplicate = false) {
-  const r = await api.patch<Maybe202<{ customer: { id: number } }> & { noteSaved?: boolean }>(`/api/customers/${id}`, { version, customer, allowDuplicate });
+export async function updateCustomer(id: number, version: string, customer: CustomerFields, fields: (keyof CustomerFields)[], allowDuplicate = false) {
+  const r = await api.patch<Maybe202<{ customer: { id: number } }> & { noteSaved?: boolean }>(`/api/customers/${id}`, { version, customer, fields, allowDuplicate });
   return { ...applied(r), noteSaved: r.noteSaved === true };
 }
 

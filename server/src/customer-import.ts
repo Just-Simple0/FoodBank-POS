@@ -204,10 +204,10 @@ export async function planImport(
   rows: readonly ImportRow[],
   mode: ImportMode,
   today: string,
-  opts: { staff?: boolean } = {},
+  opts: { staff?: boolean; /** 예전에 접수한 담당자 요청: 그때처럼 상태·이용자구분·이용자분류 칸을 읽지 않는다. */ ignoreHidden?: boolean } = {},
 ): Promise<ImportPlan> {
   const staff = opts.staff === true;
-  const norm = rows.map((r) => normalizeRow(r, today));
+  const norm = rows.map((r) => normalizeRow(opts.ignoreHidden ? { ...r, status: "", userType: "", category: "" } : r, today));
   const keys = [...new Set(norm.map((n) => n.key).filter(Boolean))];
   const names = keys.map((k) => k.split("|")[0]!);
   const births = keys.map((k) => k.split("|")[1]!);

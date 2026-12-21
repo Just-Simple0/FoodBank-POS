@@ -371,7 +371,7 @@ describe("고객 추가·수정·삭제", () => {
     const c = (await as(staff).get(`/api/customers/${id}`)).body.customer;
     assert.deepEqual([c.status, c.userType, c.category], ["지원", "차상위계층", ""]);
     const edit = form({ name: "김하늘", birth: "1948-03-12", phonePrimary: "01000000009", region1: "가나동", gender: null, status: "사망", userType: "" });
-    const r = await as(staff).patch(`/api/customers/${id}`, { version: c.version, customer: edit });
+    const r = await as(staff).patch(`/api/customers/${id}`, { version: c.version, customer: edit, fields: ["status", "phonePrimary", "userType"] });
     assert.equal(r.status, 202);
     const a = await pool.query<{ changes: Record<string, unknown> }>("SELECT changes FROM approvals WHERE id = $1", [r.body.approval.id]);
     assert.deepEqual(a.rows[0]!.changes, {
@@ -403,7 +403,7 @@ describe("고객 추가·수정·삭제", () => {
   /** 있던 고객의 값을 그대로 두고 몇 칸만 바꾼 저장 요청. */
   async function patchAs(who: { ip: string }, id: number, over: Record<string, unknown>) {
     const c = (await as(who).get(`/api/customers/${id}`)).body.customer;
-    return as(who).patch(`/api/customers/${id}`, { version: c.version, customer: { ...form({ ...c, phoneSecondary: c.phoneSecondary ?? "" }), ...over } });
+    return as(who).patch(`/api/customers/${id}`, { version: c.version, customer: { ...form({ ...c, phoneSecondary: c.phoneSecondary ?? "" }), ...over }, fields: Object.keys(over) });
   }
   const noteOf = async (id: number) => (await pool.query<{ note: string }>("SELECT note FROM customers WHERE id = $1", [id])).rows[0]!.note;
   const noteLogs = async () =>
@@ -421,6 +421,29 @@ describe("고객 추가·수정·삭제", () => {
     // 책임자는 감사 로그의 고객 묶음에서 본다
     const logs = await as(manager).get("/api/admin/audit-logs").query({ group: "customers" });
     assert.equal(logs.body.logs[0].type, "customer_note_changed");
+  });
+
+  it("업데이트 전에 열어 둔 담당자 화면(고친 칸을 알리지 않음)이 빈 값으로 보낸 구분·분류는 지우지 않는다", async () => {
+    const id = await customer({ user_type: "차상위계층", category: "독거어르신" });
+    const c = (await as(staff).get(`/api/customers/${id}`)).body.customer;
+    const old = { ...form({ ...c, phoneSecondary: "" }), region1: "새동", userType: "", category: "" };
+    const r = await as(staff).patch(`/api/customers/${id}`, { version: c.version, customer: old });
+    assert.equal(r.status, 202);
+    const a = await pool.query<{ changes: Record<string, unknown> }>("SELECT changes FROM approvals WHERE id = $1", [r.body.approval.id]);
+    assert.deepEqual(a.rows[0]!.changes, { region1: { from: "가나동", to: "새동" } });
+  });
+
+  it("고친 칸을 알리면 그 칸만 보고, 대표 전화를 비우면 보조가 올라온다", async () => {
+    const id = await customer({ phone_primary: "01000000001", phone_secondary: "01000000002" });
+    const c = (await as(manager).get(`/api/customers/${id}`)).body.customer;
+    const r = await as(manager).patch(`/api/customers/${id}`, {
+      version: c.version,
+      customer: { ...form(c), phonePrimary: "", phoneSecondary: "01000000002", region1: "보내지 않은 동" },
+      fields: ["phonePrimary"],
+    });
+    assert.equal(r.status, 200, JSON.stringify(r.body));
+    const { rows } = await pool.query("SELECT region1, phone_primary, phone_secondary FROM customers WHERE id = $1", [id]);
+    assert.deepEqual(rows[0], { region1: "가나동", phone_primary: "01000000002", phone_secondary: null });
   });
 
   it("담당자가 비고와 다른 칸을 함께 고치면 비고는 바로, 나머지만 승인 요청. 승인할 때 그사이 바뀐 비고를 되돌리지 않는다", async () => {
@@ -765,6 +788,22 @@ describe("엑셀 올리기", () => {
       { name: "최별", status: "중단", user_type: "", category: "", region1: "가나동" },
       { name: "새사람", status: "지원", user_type: "", category: "독거어르신", region1: "다라동" },
     ]);
+  });
+
+  it("상태·구분·분류를 읽지 않던 때 접수한 요청은 그때 본 결과대로 반영한다", async () => {
+    const id = await customer({ name: "박구름", birth: "1950-07-01", region1: "다라동", phone_primary: "01000000002" });
+    const seen = [row({ region1: "새동" })];
+    const p = await as(staff).post("/api/customers/import/preview", { rows: seen, mode: "file" });
+    // 예전 서버는 원래 줄을 그대로 저장하고, 그 칸들을 뺀 결과를 붙였다(중단될 고객 목록은 없었다).
+    const raw = [{ ...seen[0]!, status: "사망", userType: "차상위계층", category: "독거어르신" }];
+    const { rows } = await pool.query<{ id: number }>("INSERT INTO approvals(type, payload, requested_by) VALUES ('customer_bulk_upload', $1, $2) RETURNING id", [
+      JSON.stringify({ rows: raw, mode: "file", summary: p.body.summary }),
+      staff.login,
+    ]);
+    const ok = await as(manager).post(`/api/admin/approvals/${rows[0]!.id}/approve`);
+    assert.equal(ok.status, 200, JSON.stringify(ok.body));
+    const c = await pool.query("SELECT region1, status, user_type, category FROM customers WHERE id = $1", [id]);
+    assert.deepEqual(c.rows[0], { region1: "새동", status: "지원", user_type: "", category: "" });
   });
 
   it("담당자도 '명단에 없는 지원 고객은 중단'을 요청할 수 있고, 방식과 중단될 고객이 요청에 담겨 승인하면 반영된다", async () => {

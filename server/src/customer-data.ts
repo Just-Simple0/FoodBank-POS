@@ -48,7 +48,7 @@ export function stripRrn(s: string): string {
 }
 
 /** 담당자의 목록·내보내기에서 빼는 칸(상태·이용자구분·이용자분류). 고객 정보 판에는 보인다(#35). */
-const LIST_HIDDEN_FIELDS = ["status", "userType", "category"] as const;
+export const LIST_HIDDEN_FIELDS = ["status", "userType", "category"] as const;
 
 /** 고객 한 명의 값(화면·API에서 쓰는 이름). */
 export interface CustomerFields {
@@ -67,7 +67,7 @@ export interface CustomerFields {
   note: string;
 }
 export type FieldName = keyof CustomerFields;
-const FIELD_NAMES: readonly FieldName[] = [
+export const FIELD_NAMES: readonly FieldName[] = [
   "name",
   "birth",
   "gender",
