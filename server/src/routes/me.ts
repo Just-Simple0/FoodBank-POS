@@ -34,6 +34,8 @@ export function meRouter(pool: Pool, deps: AccessDeps, now: () => Date = () => n
         pinSet,
       },
       device: access.state === "ok" || access.state === "pin_required" ? deviceView(access.device) : null,
+      // 이 기기의 이름. 막힘 화면에서 어느 기기로 들어왔는지 본인에게 보인다(그 상태에서는 device가 없다).
+      deviceName: req.identity?.node.name ?? null,
       // 공용 계정의 기기(메인 PC)면 true. pin_required면 직원 고르기 화면을, ok면 고른 직원의 세션 정보(pin)를 쓴다.
       shared: access.state === "pin_required" || (access.state === "ok" && !!access.pin),
       // id: 이 세션의 번호. 화면이 잠금을 탭끼리 나누고, 서버 확인이 실패해도 그 세션을 가린 채로 두는 데 쓴다.

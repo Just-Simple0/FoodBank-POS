@@ -1,9 +1,14 @@
 import { ApiError, NETWORK_ERROR } from "../api/client";
-import { Button } from "../components/Button";
 import { Tag } from "../components/Tag";
-import { StateLayout } from "./StateScreen";
+import { RetryButton, StateLayout } from "./StateScreen";
 
-/** 신원을 확인하지 못했거나 서버에 닿지 못했을 때. 서버가 준 안내를 그대로 보여 준다. */
+/** 서버 오류에는 "잠시 뒤 다시…"를 화면이 따로 붙이므로, 서버 문구 끝의 같은 말은 뺀다. */
+const withoutRetryHint = (message: string) => message.replace(/\s*잠시 뒤 다시 [^.]*\.$/, "") || "요청을 처리하지 못했어요.";
+
+/**
+ * 신원을 확인하지 못했거나 서버에 닿지 못했을 때. 서버가 준 안내를 그대로 보여 준다.
+ * 누구인지 모르므로 왼쪽 띠에 계정·기기를 적지 않는다.
+ */
 export function ErrorScreen({ error, onRetry, retrying }: { error: unknown; onRetry: () => void; retrying: boolean }) {
   const api = error instanceof ApiError ? error : null;
   const network = api?.code === NETWORK_ERROR;
@@ -14,14 +19,17 @@ export function ErrorScreen({ error, onRetry, retrying }: { error: unknown; onRe
     : server
       ? "서버에서 문제가 생겼어요"
       : "이 기기로는 접속할 수 없어요";
+  const text = network
+    ? ["서버에 연결하지 못했어요.\n메인 PC와 Tailscale이 켜져 있는지 확인하세요."]
+    : server
+      ? [api ? withoutRetryHint(api.message) : "화면을 불러오지 못했어요.", "잠시 뒤 다시 시도하세요. 계속되면 책임자에게 알려 주세요."]
+      : [api.message];
 
   return (
-    <StateLayout tag={<Tag tone="red">접속 안 됨</Tag>} title={title}>
-      <p>{api?.message ?? "화면을 불러오지 못했어요."}</p>
-      {server && !network && <p>잠시 뒤 다시 시도하세요. 계속되면 책임자에게 알려 주세요.</p>}
-      <Button className="mt-2" onClick={onRetry} pending={retrying}>
+    <StateLayout tag={<Tag tone="red">접속 안 됨</Tag>} title={title} text={text}>
+      <RetryButton onClick={onRetry} pending={retrying}>
         다시 시도
-      </Button>
+      </RetryButton>
     </StateLayout>
   );
 }

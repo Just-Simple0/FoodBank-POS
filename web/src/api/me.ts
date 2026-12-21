@@ -33,6 +33,8 @@ export interface Me {
   };
   /** ok와 pin_required일 때 이 기기. */
   device: Device | null;
+  /** 이 기기의 이름. 막힌 상태(device가 null)에서도 온다. */
+  deviceName?: string | null;
   /** 공용 계정의 기기(메인 PC)면 true. pin_required면 user는 공용 계정이다. */
   shared: boolean;
   /** 메인 PC에서 고른 직원으로 쓰는 중이면 그 세션. */

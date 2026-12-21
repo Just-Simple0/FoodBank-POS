@@ -117,6 +117,9 @@ describe("첫 접속과 승인", () => {
     assert.equal(me.body.state, "pending_user");
     assert.equal(me.body.user.status, "pending");
     assert.equal(me.body.device, null);
+    // 막힘 화면에 보일 이 기기의 이름은 등록 전에도 준다
+    const { rows: waiting } = await pool.query<{ node_name: string }>("SELECT node_name FROM devices WHERE status = 'pending'");
+    assert.equal(me.body.deviceName, waiting[0]!.node_name);
 
     const blocked = await as(ip).get("/api/me/devices");
     assert.equal(blocked.status, 403);
