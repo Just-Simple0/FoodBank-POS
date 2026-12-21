@@ -270,9 +270,13 @@ export function productsRouter(pool: Pool, deps: AccessDeps): Router {
   });
 
   // 바코드 인쇄 화면용: 가게용 바코드(2로 시작)가 붙은 상품만. 그릴 수 없는 옛 번호(검사 숫자가 틀린 것)는 뺀다.
+  // 여러 상품에 같은 번호가 붙은 옛 데이터도 뺀다. 찍으면 먼저 만든 상품이 담겨, 다른 이름으로 인쇄한 라벨이 엉뚱한 물품을 담는다.
   r.get("/store-barcodes", async (_req, res) => {
-    const { rows } = await pool.query<ProductRow>(`SELECT ${PRODUCT_COLS} FROM products WHERE barcode LIKE '2%' ORDER BY name COLLATE "C", id`);
-    res.json({ products: rows.filter((p) => isEan13(p.barcode!)).map(productView) });
+    const { rows } = await pool.query<ProductRow & { shared: boolean }>(
+      `SELECT ${PRODUCT_COLS}, ${DUP_SQL} AS shared FROM products p WHERE p.barcode LIKE '2%' ORDER BY p.name COLLATE "C", p.id`,
+    );
+    const usable = rows.filter((p) => isEan13(p.barcode!));
+    res.json({ products: usable.filter((p) => !p.shared).map(productView), duplicates: usable.filter((p) => p.shared).length });
   });
 
   // 상품 목록(50개씩). 겹치는 바코드가 있는 상품 수와 바코드가 없는 상품 수도 함께 준다(옛 데이터 정리용).

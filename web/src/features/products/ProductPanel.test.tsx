@@ -300,6 +300,28 @@ describe("바코드 필수와 가게용 바코드", () => {
   });
 });
 
+describe("상품 지우기", () => {
+  it("묻는 사이 다른 자리에서 고치면, 물었던 판으로 보내 서버가 막게 한다", async () => {
+    const user = userEvent.setup();
+    let now = rice;
+    const { calls } = routes({
+      "GET /api/products/1": () => ({ body: { product: now } }),
+      "POST /api/products/1/delete": () => ({ status: 409, body: { error: "STALE", message: "먼저 고쳤어요." } }),
+    });
+    renderApp("/products/1");
+    await waitFor(async () => expect(await field("상품 이름")).toHaveValue("쌀 10kg"));
+    await user.click(screen.getByRole("button", { name: "상품 지우기" }));
+    const dialog = await screen.findByRole("alertdialog", { name: "쌀 10kg 상품을 지울까요?" });
+    now = prod({ name: "쌀 20kg", version: "v2" });
+    act(() => void window.dispatchEvent(new Event("visibilitychange")));
+    await waitFor(() => expect(document.querySelector<HTMLInputElement>("input[value='쌀 20kg']")).not.toBeNull());
+    expect(dialog).toHaveAccessibleName("쌀 10kg 상품을 지울까요?");
+    await user.click(within(dialog).getByRole("button", { name: "상품 지우기" }));
+    expect(await within(dialog).findByText("먼저 고쳤어요.")).toBeInTheDocument();
+    expect(JSON.parse(String(calls.find((c) => c.init?.method === "POST")!.init!.body))).toEqual({ version: "v1" });
+  });
+});
+
 describe("바코드 인쇄", () => {
   const many = Array.from({ length: 26 }, (_, i) => ({ id: 100 + i, name: `소분 ${i + 1}호`, category: "", price: 1, barcode: i % 2 ? STORE : STORE2 }));
 
@@ -350,6 +372,13 @@ describe("바코드 인쇄", () => {
     await waitFor(() => expect(router.state.location.pathname).toBe("/products"));
     await waitFor(() => expect(screen.getByRole("button", { name: "바코드 인쇄" })).toHaveFocus());
     expect(document.querySelector(".print-sheets")).toBeNull();
+  });
+
+  it("번호가 겹치는 상품은 빼고, 정리하는 곳을 알려 준다", async () => {
+    routes({ "GET /api/products/store-barcodes": () => ({ body: { products: many.slice(0, 1), duplicates: 2 } }) });
+    renderApp("/products/print-barcodes");
+    expect(await screen.findByText(/바코드가 겹치는 상품 2개는 뺐어요/)).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "겹친 상품 정리하기" })).toHaveAttribute("href", "/products?dup=1");
   });
 
   it("가게용 바코드가 없으면 상품 추가를 권한다", async () => {

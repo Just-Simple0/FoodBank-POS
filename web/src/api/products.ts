@@ -150,11 +150,11 @@ export function makeStoreBarcode() {
   return api.post<{ barcode: string }>("/api/products/store-barcode").then((r) => r.barcode);
 }
 
-/** 가게용 바코드가 붙은 상품(바코드 인쇄 화면). */
+/** 가게용 바코드가 붙은 상품(바코드 인쇄 화면). duplicates는 다른 상품과 번호가 겹쳐 뺀 상품 수. */
 export function useStoreBarcodes() {
   return useQuery({
     queryKey: ["products", "store-barcodes"],
-    queryFn: () => api.get<{ products: Product[] }>("/api/products/store-barcodes").then((r) => r.products),
+    queryFn: () => api.get<{ products: Product[]; duplicates: number }>("/api/products/store-barcodes"),
   });
 }
 

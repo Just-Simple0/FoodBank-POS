@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent } from "react";
 import { createPortal } from "react-dom";
+import { Link } from "react-router";
 import { useStoreBarcodes, type Product } from "../../api/products";
 import { Button } from "../../components/Button";
 import { Checkbox } from "../../components/Check";
@@ -7,6 +8,7 @@ import { EmptyState } from "../../components/EmptyState";
 import { ErrorBox } from "../../components/ErrorBox";
 import { inputClass } from "../../components/Field";
 import { Icon } from "../../components/Icon";
+import { Note } from "../../components/Note";
 import { cn } from "../../lib/cn";
 import { formatCount } from "../../lib/format";
 import { useSlashFocus } from "../../lib/useSlashFocus";
@@ -22,7 +24,8 @@ const NONE: Product[] = [];
 /** 가게용 바코드(2로 시작)가 붙은 상품을 골라 A4에 모아 찍는다. 인쇄했다는 기록은 남기지 않는다. */
 export function BarcodePrintPage({ onClose, onAdd }: { onClose: () => void; onAdd: () => void }) {
   const list = useStoreBarcodes();
-  const products = list.data ?? NONE;
+  const products = list.data?.products ?? NONE;
+  const duplicates = list.data?.duplicates ?? 0;
   /** 고른 순서대로의 상품 번호. 처음(null)은 모두 고름. */
   const [picked, setPicked] = useState<number[] | null>(null);
   const [q, setQ] = useState("");
@@ -81,16 +84,26 @@ export function BarcodePrintPage({ onClose, onAdd }: { onClose: () => void; onAd
     </SubPageHead>
   );
 
+  const dupNote = duplicates > 0 && (
+    <Note tone="yellow" className="shrink-0">
+      다른 상품과 바코드가 겹치는 상품 {formatCount(duplicates)}개는 뺐어요. 찍으면 다른 상품이 담길 수 있어요.{" "}
+      <Link to="/products?dup=1" className="font-bold underline underline-offset-2">
+        겹친 상품 정리하기
+      </Link>
+    </Note>
+  );
+
   if (list.isError || (list.isSuccess && products.length === 0))
     return (
       <>
         {head}
+        {dupNote}
         <StateCard>
           {list.isError ? (
             <ErrorBox title="가게용 바코드를 불러오지 못했어요" onRetry={() => void list.refetch()} retrying={list.isFetching} />
           ) : (
             <EmptyState
-              title="아직 만든 바코드가 없어요"
+              title={duplicates > 0 ? "인쇄할 수 있는 바코드가 없어요" : "아직 만든 바코드가 없어요"}
               action={
                 <Button size="sm" variant="primary" icon="plus" autoFocus onClick={onAdd}>
                   상품 추가
@@ -107,6 +120,7 @@ export function BarcodePrintPage({ onClose, onAdd }: { onClose: () => void; onAd
   return (
     <>
       {head}
+      {dupNote}
       <div className="grid min-h-0 flex-1 grid-cols-[minmax(0,300px)_minmax(0,1fr)] grid-rows-[minmax(0,1fr)] gap-5 min-[1200px]:grid-cols-[minmax(0,460px)_minmax(0,1fr)]">
         <section aria-label="인쇄할 상품 고르기" className="flex min-h-0 flex-col gap-3 rounded-panel bg-surface p-[22px] shadow-card max-[1199px]:p-4">
           <div className="relative shrink-0">

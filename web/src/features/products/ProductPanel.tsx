@@ -101,6 +101,8 @@ function PanelFor({ target, manager, onClose, onOpen, onCreated, onDeleted, take
   /** 빈 판에서 바코드부터 찍었다. */
   const [scannedFirst, setScannedFirst] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
+  /** 지울지 물을 때 보여 준 상품. 묻는 사이 다른 자리에서 고치면 판은 새 내용을 따라가지만, 지우기는 물었던 판으로 보내 서버가 막게 한다. */
+  const [asked, setAsked] = useState<{ name: string; version: string | null } | null>(null);
   const [alreadyRequested, setAlreadyRequested] = useState(false);
 
   const dirty = base !== null && changedFields(form, base.form).length > 0;
@@ -428,6 +430,7 @@ function PanelFor({ target, manager, onClose, onOpen, onCreated, onDeleted, take
                   disabled={reloading}
                   onClick={() => {
                     setAlreadyRequested(false);
+                    setAsked({ name: base!.form.name, version: base!.version });
                     setConfirmDelete(true);
                   }}
                 >
@@ -559,7 +562,7 @@ function PanelFor({ target, manager, onClose, onOpen, onCreated, onDeleted, take
         <ConfirmDialog
           open={confirmDelete}
           onOpenChange={setConfirmDelete}
-          title={manager ? `${base.form.name} 상품을 지울까요?` : `${base.form.name} 상품 삭제를 요청할까요?`}
+          title={manager ? `${asked?.name ?? base.form.name} 상품을 지울까요?` : `${asked?.name ?? base.form.name} 상품 삭제를 요청할까요?`}
           description={
             <span className="keep-lines">
               {manager
@@ -574,7 +577,7 @@ function PanelFor({ target, manager, onClose, onOpen, onCreated, onDeleted, take
           onConfirm={async () => {
             let r: Awaited<ReturnType<typeof deleteProduct>>;
             try {
-              r = await deleteProduct(id, base.version ?? "");
+              r = await deleteProduct(id, asked?.version ?? base.version ?? "");
             } catch (err) {
               if (err instanceof ApiError && err.code === "ALREADY_REQUESTED") {
                 setAlreadyRequested(true);

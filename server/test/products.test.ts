@@ -446,6 +446,16 @@ describe("가게용 바코드", () => {
     await product("틀린 옛 번호", 1, "", "2000000000010");
     const r = await as(staff).get("/api/products/store-barcodes");
     assert.deepEqual(r.body.products.map((p: { name: string }) => p.name), ["깍두기 소분", "떡국떡"]);
+    assert.equal(r.body.duplicates, 0);
+  });
+
+  it("같은 번호가 붙은 옛 상품은 모두 인쇄 목록에서 빼고 수를 알려 준다", async () => {
+    await product("떡국떡", 2, "곡물", B2);
+    await product("깍두기 소분", 2, "신선", B1);
+    await product("깍두기 큰 것", 4, "신선", B1);
+    const r = await as(staff).get("/api/products/store-barcodes");
+    assert.deepEqual(r.body.products.map((p: { name: string }) => p.name), ["떡국떡"]);
+    assert.equal(r.body.duplicates, 2);
   });
 });
 
