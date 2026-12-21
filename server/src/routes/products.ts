@@ -20,6 +20,7 @@ import {
   sameProductSummary,
 } from "../product-import.js";
 import { isEan13 } from "../points.js";
+import { storeBarcodeMaker } from "../store-barcode.js";
 
 interface ProductRow {
   id: number;
@@ -71,6 +72,8 @@ const filterQuery = z.object({
   uncategorized: flag,
   /** 1이면 다른 상품과 바코드가 겹치는 상품만(옛 데이터 정리용). */
   dup: flag,
+  /** 1이면 바코드가 없는 상품만(옛 데이터 정리용). */
+  nobc: flag,
 });
 const listQuery = filterQuery.extend({
   sort: z.enum(["name", "category", "price", "barcode", "created"]).default("created"),
@@ -82,10 +85,14 @@ const importJson = express.json({ limit: "4mb" });
 const commitBody = productImportBody.extend({ expected: productSummarySchema });
 
 const productNotFound = () => new HttpError(404, "PRODUCT_NOT_FOUND", "상품을 찾지 못했어요. 그사이 지워졌을 수 있어요.");
+const barcodeRequired = () => new HttpError(400, "BARCODE_REQUIRED", "바코드를 찍거나 바코드 만들기를 눌러 주세요.");
 const stale = () => new HttpError(409, "STALE", "다른 자리에서 먼저 고쳤어요. 새로 불러온 뒤 다시 하세요.");
 
 /** 다른 상품과 바코드가 겹치는지(바깥 별칭 p). */
 const DUP_SQL = "(p.barcode IS NOT NULL AND EXISTS (SELECT 1 FROM products o WHERE o.barcode = p.barcode AND o.id <> p.id))";
+
+/** 바코드가 없는 상품(바깥 별칭 p). 지금은 바코드가 있어야 저장되니 옛 데이터뿐이다. */
+const NO_BARCODE_SQL = "coalesce(p.barcode, '') = ''";
 
 interface ListRow extends ProductRow {
   created_at: Date;
@@ -111,6 +118,7 @@ function listFilter(f: z.infer<typeof filterQuery>): { where: string; params: un
     conds.push(`p.category = $${params.length}`);
   }
   if (f.dup === "1") conds.push(DUP_SQL);
+  if (f.nobc === "1") conds.push(NO_BARCODE_SQL);
   for (const t of f.q.split(/\s+/).filter(Boolean).slice(0, 5)) {
     params.push(escapeLike(t.toLowerCase()));
     const p = `$${params.length}`;
@@ -208,17 +216,23 @@ async function lockForWrite(c: Queryable) {
 /** 같은 바코드를 동시에 등록·고치지 않게 바코드별로 줄을 세우고, 이미 쓰는 상품이 있으면 409. */
 async function claimBarcode(c: Queryable, barcode: string, exceptId?: number) {
   await c.query("SELECT pg_advisory_xact_lock(hashtext('product-barcode:' || $1))", [barcode]);
-  const { rows } = await c.query<ProductRow>(
-    `SELECT ${PRODUCT_COLS} FROM products WHERE barcode = $1 AND id <> $2 ORDER BY id LIMIT 1`,
+  const { rows } = await c.query<ProductRow & { created_at: Date }>(
+    `SELECT ${PRODUCT_COLS}, created_at FROM products WHERE barcode = $1 AND id <> $2 ORDER BY id LIMIT 1`,
     [barcode, exceptId ?? 0],
   );
-  if (rows[0]) throw new HttpError(409, "BARCODE_EXISTS", "이미 등록된 바코드예요.", { product: productView(rows[0]) });
+  const other = rows[0];
+  if (other) {
+    throw new HttpError(409, "BARCODE_EXISTS", "이미 등록된 바코드예요.", {
+      product: { ...productView(other), createdAt: other.created_at.toISOString() },
+    });
+  }
 }
 
 export function productsRouter(pool: Pool, deps: AccessDeps): Router {
   const r = Router();
   r.use(requireAccess(deps));
   const actor = (req: Request) => req.access!.user.tailscale_login;
+  const makeStoreBarcode = storeBarcodeMaker();
 
   // 이름(어디든 포함) 또는 바코드(앞부분)로 찾는다. 이름이 정확히 같은 것, 이름이 그걸로 시작하는 것 순.
   r.get("/search", async (req, res) => {
@@ -250,15 +264,27 @@ export function productsRouter(pool: Pool, deps: AccessDeps): Router {
     res.json({ categories: rows.map((r) => r.category) });
   });
 
-  // 상품 목록(50개씩). 겹치는 바코드가 있는 상품 수도 함께 준다(옛 데이터 정리용).
+  // 가게용 바코드 번호 하나를 만들어 준다(담당자도 됨). 아직 상품에 붙지 않고, 상품을 저장할 때 붙는다.
+  r.post("/store-barcode", async (_req, res) => {
+    res.json({ barcode: await makeStoreBarcode(pool) });
+  });
+
+  // 바코드 인쇄 화면용: 가게용 바코드(2로 시작)가 붙은 상품만. 그릴 수 없는 옛 번호(검사 숫자가 틀린 것)는 뺀다.
+  r.get("/store-barcodes", async (_req, res) => {
+    const { rows } = await pool.query<ProductRow>(`SELECT ${PRODUCT_COLS} FROM products WHERE barcode LIKE '2%' ORDER BY name COLLATE "C", id`);
+    res.json({ products: rows.filter((p) => isEan13(p.barcode!)).map(productView) });
+  });
+
+  // 상품 목록(50개씩). 겹치는 바코드가 있는 상품 수와 바코드가 없는 상품 수도 함께 준다(옛 데이터 정리용).
   r.get("/", async (req, res) => {
     const qy = listQuery.parse(req.query);
     const { where, params } = listFilter(qy);
     const order = `${SORTS[qy.sort]} ${qy.dir === "asc" ? "ASC" : "DESC"} NULLS LAST, p.name COLLATE "C", p.id`;
     params.push(PRODUCT_PAGE_SIZE, (qy.page - 1) * PRODUCT_PAGE_SIZE);
-    const [{ rows }, dup] = await Promise.all([
+    const [{ rows }, dup, nobc] = await Promise.all([
       pool.query<ListRow>(`${listSql(where)} ORDER BY ${order} LIMIT $${params.length - 1} OFFSET $${params.length}`, params),
-      pool.query<{ n: number }>(`SELECT count(*) AS n FROM products p WHERE ${DUP_SQL}`),
+      pool.query<{ n: number; codes: number }>(`SELECT count(*) AS n, count(DISTINCT p.barcode) AS codes FROM products p WHERE ${DUP_SQL}`),
+      pool.query<{ n: number }>(`SELECT count(*) AS n FROM products p WHERE ${NO_BARCODE_SQL}`),
     ]);
     const total =
       rows[0]?.total ??
@@ -269,6 +295,8 @@ export function productsRouter(pool: Pool, deps: AccessDeps): Router {
       page: qy.page,
       pageSize: PRODUCT_PAGE_SIZE,
       duplicateBarcodes: dup.rows[0]?.n ?? 0,
+      duplicateBarcodeCodes: dup.rows[0]?.codes ?? 0,
+      missingBarcodes: nobc.rows[0]?.n ?? 0,
     });
   });
 
@@ -321,12 +349,14 @@ export function productsRouter(pool: Pool, deps: AccessDeps): Router {
   // 상품 등록은 담당자도 승인 없이 할 수 있다(예전 앱과 같음). 제공 화면에서 처음 보는 바코드를 바로 등록할 때도 쓴다.
   r.post("/", async (req, res) => {
     const body = productInput.parse(req.body);
+    const barcode = body.barcode;
+    if (barcode === null) throw barcodeRequired();
     const product = await withTx(pool, async (c) => {
       await lockForWrite(c);
-      if (body.barcode) await claimBarcode(c, body.barcode);
+      await claimBarcode(c, barcode);
       const { rows } = await c.query<ProductRow>(
         `INSERT INTO products(name, category, price, barcode) VALUES ($1, $2, $3, $4) RETURNING ${PRODUCT_COLS}`,
-        [body.name, body.category, body.price, body.barcode],
+        [body.name, body.category, body.price, barcode],
       );
       const p = rows[0]!;
       // 0점이나 새 분류로 만든 상품도 나중에 찾아볼 수 있게 점수·분류를 함께 남긴다.
@@ -368,11 +398,13 @@ export function productsRouter(pool: Pool, deps: AccessDeps): Router {
       };
       const changes = diffProduct(before, want);
       if (Object.keys(changes).length === 0) throw new HttpError(400, "NO_CHANGES", "바뀐 내용이 없어요.");
+      // 바코드 없는 옛 상품은 무엇을 고치든 바코드를 넣어야 저장된다.
+      if (want.barcode === null) throw barcodeRequired();
       if (changes.barcode) await claimBarcode(c, changes.barcode, id);
       const keys = Object.keys(changes) as (keyof ProductFields)[];
-      const { rows } = await c.query<ProductRow>(
+      const { rows } = await c.query<ProductRow & { version: string }>(
         `UPDATE products SET ${keys.map((k, i) => `${COLUMN[k]} = $${i + 2}`).join(", ")}, updated_at = now()
-          WHERE id = $1 RETURNING ${PRODUCT_COLS}`,
+          WHERE id = $1 RETURNING ${PRODUCT_COLS}, updated_at::text AS version`,
         [id, ...keys.map((k) => changes[k])],
       );
       await audit(c, "product_updated", actor(req), {
@@ -383,7 +415,8 @@ export function productsRouter(pool: Pool, deps: AccessDeps): Router {
       });
       return rows[0]!;
     });
-    res.json({ product: productView(product) });
+    // 화면은 판을 연 채로 이어서 고칠 수 있어서 새 판(version)도 준다.
+    res.json({ product: productView(product), version: product.version });
   });
 
   // 지우기: 책임자는 바로, 담당자는 승인 요청(예전 앱에 없던 것, 기능 추가 12).
