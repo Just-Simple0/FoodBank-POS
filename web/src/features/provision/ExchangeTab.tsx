@@ -314,9 +314,11 @@ function ExchangeEditor({
   const noteOnly = unchanged && noteChanged;
   const nothing = unchanged && !noteChanged;
 
+  // 등록 칸에 적던 것도 떠나면 사라지니, 열려 있으면 고친 것으로 본다.
+  const dirty = !nothing || entryBusy === "create";
   useEffect(() => {
-    onDirtyChange(!nothing);
-  }, [nothing, onDirtyChange]);
+    onDirtyChange(dirty);
+  }, [dirty, onDirtyChange]);
 
   const blocked =
     entryBusy === "scan"
@@ -430,7 +432,8 @@ function ExchangeEditor({
   return (
     <section aria-labelledby="ex-edit" className="flex min-h-0 flex-1 flex-col gap-3">
       <div className="flex shrink-0 flex-wrap items-center gap-x-3.5 gap-y-1">
-        <Button variant="quiet" icon="left" onClick={onBack} disabled={locked}>
+        {/* 바코드를 찾거나 새 상품을 등록하는 사이 닫히면, 상품만 등록되고 교환에는 담기지 않는다. */}
+        <Button variant="quiet" icon="left" onClick={onBack} disabled={locked || entryBusy !== null}>
           교환 목록
         </Button>
         <h2 id="ex-edit" className="num text-[14.5px] font-normal">

@@ -778,6 +778,7 @@ describe("고객 찾아 대기에 넣기(PRV-02)", () => {
     expect(screen.getByRole("button", { name: "새 고객 추가" })).toHaveFocus();
     await user.keyboard("{Enter}");
     await waitFor(() => expect(router.state.location.pathname).toBe("/customers"));
+    expect(await screen.findByRole("dialog", { name: "고객 추가" })).toBeInTheDocument();
   });
 
   it("찾지 못하면 칸 아래에 알리고 Enter로 다시 찾는다", async () => {
@@ -1056,6 +1057,28 @@ describe("물품 교환", () => {
     await user.click(within(dialog).getByRole("button", { name: "버리기" }));
     const back = await screen.findByRole("button", { name: /교환하기/ });
     await waitFor(() => expect(back.closest("tr")).toHaveFocus());
+  });
+
+  it("새 상품 등록 칸이 열려 있으면 교환 목록으로 못 가고, 다른 탭으로 가려 하면 묻는다", async () => {
+    routes({
+      "GET /api/provisions/exchangeable?customerId=7": () => ({ body: { provisions: [provision()], days: 50 } }),
+      "GET /api/products/barcode/2000000099026": () => ({ status: 404, body: { error: "PRODUCT_NOT_FOUND", message: "등록되지 않은 바코드예요." } }),
+    });
+    const user = userEvent.setup();
+    renderApp("/provision?tab=exchange");
+    await pickCustomer(user, await exchangeBox(), "김하", "김하늘");
+    await user.click(await screen.findByRole("button", { name: /교환하기/ }));
+    const back = screen.getByRole("button", { name: "교환 목록" });
+    expect(back).toBeEnabled();
+    await user.keyboard("2000000099026{Enter}");
+    await user.type(await screen.findByLabelText("상품 이름"), "콩나물");
+    expect(back).toBeDisabled();
+    await user.click(screen.getByRole("tab", { name: "물품 제공" }));
+    const dialog = await screen.findByRole("alertdialog", { name: "바꾼 내용을 버릴까요?" });
+    await user.click(within(dialog).getByRole("button", { name: "계속 고치기" }));
+    expect(screen.getByLabelText("상품 이름")).toHaveValue("콩나물");
+    await user.keyboard("{Escape}");
+    await waitFor(() => expect(back).toBeEnabled());
   });
 
   it("목록에 제공 비고가 보이고, 품목은 그대로 두고 비고만 고칠 수 있다", async () => {
