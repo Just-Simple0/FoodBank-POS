@@ -3,6 +3,7 @@ import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from "r
 import { ApiError } from "../../api/client";
 import {
   fetchProvisionStatus,
+  normalizeNote,
   provisionStatusKey,
   useCategoryPolicies,
   useCreateProvision,
@@ -23,6 +24,7 @@ import { CartTable } from "./CartTable";
 import { cartCount, cartReducer, cartTotal, emptyCart, type Cart, type CartAction } from "./cart";
 import { CustomerSearch, type CustomerSearchHandle } from "./CustomerSearch";
 import { draftKey, loadDraft, saveDraft } from "./draft";
+import { NoteField } from "./NoteField";
 import { PointsMeter } from "./PointsMeter";
 import { ProductEntry, type ProductEntryHandle } from "./ProductEntry";
 import { useCartShortcuts } from "./useCartShortcuts";
@@ -32,6 +34,8 @@ interface Visitor {
   customerId: number;
   cart: Cart;
   lifelove: boolean;
+  /** 이번 제공 비고(비워도 된다). */
+  note: string;
 }
 interface Queue {
   visitors: Visitor[];
@@ -42,13 +46,14 @@ type QueueAction =
   | { type: "select"; customerId: number }
   | { type: "remove"; customerId: number }
   | { type: "cart"; customerId: number; action: CartAction }
-  | { type: "lifelove"; customerId: number; value: boolean };
+  | { type: "lifelove"; customerId: number; value: boolean }
+  | { type: "note"; customerId: number; value: string };
 
 function queueReducer(q: Queue, a: QueueAction): Queue {
   switch (a.type) {
     case "add":
       if (q.visitors.some((v) => v.customerId === a.customerId)) return { ...q, active: a.customerId };
-      return { visitors: [...q.visitors, { customerId: a.customerId, cart: emptyCart(), lifelove: false }], active: a.customerId };
+      return { visitors: [...q.visitors, { customerId: a.customerId, cart: emptyCart(), lifelove: false, note: "" }], active: a.customerId };
     case "select":
       return { ...q, active: a.customerId };
     case "remove": {
@@ -66,6 +71,8 @@ function queueReducer(q: Queue, a: QueueAction): Queue {
       };
     case "lifelove":
       return { ...q, visitors: q.visitors.map((v) => (v.customerId === a.customerId ? { ...v, lifelove: a.value } : v)) };
+    case "note":
+      return { ...q, visitors: q.visitors.map((v) => (v.customerId === a.customerId ? { ...v, note: a.value } : v)) };
   }
 }
 
@@ -74,7 +81,7 @@ const BUSY = "바코드를 찾거나 기록하는 중이에요. 끝난 뒤에 �
 function initQueue(key: string): Queue {
   const d = loadDraft(key, key.slice(key.lastIndexOf(":") + 1));
   if (!d) return { visitors: [], active: null };
-  const visitors = d.visitors.map((v) => ({ customerId: v.customerId, lifelove: v.lifelove, cart: emptyCart(v.lines) }));
+  const visitors = d.visitors.map((v) => ({ customerId: v.customerId, lifelove: v.lifelove, note: v.note, cart: emptyCart(v.lines) }));
   const active = visitors.some((v) => v.customerId === d.active) ? d.active : (visitors[0]?.customerId ?? null);
   return { visitors, active };
 }
@@ -101,7 +108,7 @@ export function ProvideTab() {
     saveDraft(key, {
       v: 1,
       active: queue.active,
-      visitors: queue.visitors.map((v) => ({ customerId: v.customerId, lifelove: v.lifelove, lines: v.cart.lines })),
+      visitors: queue.visitors.map((v) => ({ customerId: v.customerId, lifelove: v.lifelove, note: v.note, lines: v.cart.lines })),
     });
   }, [key, queue]);
 
@@ -196,6 +203,7 @@ export function ProvideTab() {
           onBusyChange={onPanelBusy}
           dispatchCart={(action) => dispatch({ type: "cart", customerId: active.customerId, action })}
           setLifelove={(value) => dispatch({ type: "lifelove", customerId: active.customerId, value })}
+          setNote={(value) => dispatch({ type: "note", customerId: active.customerId, value })}
           onDone={() => {
             const others = queue.visitors.length > 1;
             // 기다리는 고객이 더 있으면 다음 고객을 바로 담게, 없으면 새 고객을 찾게.
@@ -291,6 +299,7 @@ function QueueItem({
 interface Payload {
   items: { productId: number; quantity: number }[];
   lifelove: boolean;
+  note: string;
   sig: string;
 }
 
@@ -301,6 +310,7 @@ function VisitorPanel({
   onBusyChange,
   dispatchCart,
   setLifelove,
+  setNote,
   onDone,
 }: {
   visitor: Visitor;
@@ -309,6 +319,7 @@ function VisitorPanel({
   onBusyChange: (busy: boolean) => void;
   dispatchCart: (a: CartAction) => void;
   setLifelove: (v: boolean) => void;
+  setNote: (v: string) => void;
   onDone: () => void;
 }) {
   const status = useProvisionStatus(visitor.customerId);
@@ -357,7 +368,8 @@ function VisitorPanel({
 
   const current = (): Payload => {
     const items = lines.map((l) => ({ productId: l.productId!, quantity: l.quantity }));
-    return { items, lifelove: visitor.lifelove, sig: JSON.stringify([items, visitor.lifelove]) };
+    const note = normalizeNote(visitor.note);
+    return { items, lifelove: visitor.lifelove, note, sig: JSON.stringify([items, visitor.lifelove, note]) };
   };
 
   async function send(payload: Payload, confirm: Confirm) {
@@ -368,6 +380,7 @@ function VisitorPanel({
       customerId: visitor.customerId,
       items: payload.items,
       lifelove: payload.lifelove,
+      note: payload.note,
       confirm,
     });
     request.current = null;
@@ -520,6 +533,10 @@ function VisitorPanel({
         </div>
         <div className="mt-2">
           <CartTable lines={lines} dispatch={edit} onBarcode={(code) => entryRef.current?.scan(code)} onEmpty={focusEntry} />
+        </div>
+
+        <div className="mt-4 max-w-xl">
+          <NoteField id={`provision-note-${visitor.customerId}`} value={visitor.note} onChange={(v) => !lockedRef.current && setNote(v)} />
         </div>
 
         <div className="sticky bottom-0 z-10 -mx-5 mt-6 border-t border-line bg-bg px-5 pt-3 pb-4 md:-mx-10 md:px-10 xl:mx-0 xl:px-0">

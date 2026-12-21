@@ -128,8 +128,10 @@ export function EditProvisionDialog({ target, manager, onClose }: { target: Prov
               <span className="font-semibold">{target.customerName}</span>
               <span className="num ml-2 text-mut">{formatDay(target.customerBirth)}</span>
             </dd>
+            <dt className="text-mut">비고</dt>
+            <dd className="break-words">{target.note || <span className="text-mut">없음</span>}</dd>
           </dl>
-          <p className="text-sm text-mut">제공일시는 고칠 수 없어요.</p>
+          <p className="text-sm text-mut">제공일시와 비고는 여기서 고칠 수 없어요. 비고를 바꾸려면 창구의 ‘물품 교환’을 써 주세요.</p>
 
           <div>
             <CustomerSearch

@@ -1,0 +1,30 @@
+import { normalizeNote, PROVISION_NOTE_MAX } from "../../api/provision";
+import { Field, inputClass } from "../../components/Field";
+import { hasRrn } from "../../lib/rrn";
+
+/**
+ * 이번 제공 비고 칸(창구의 물품 제공·교환). 비워도 된다. 고객 비고와 따로 저장된다.
+ * 주민번호 모양은 서버가 받지 않으니 칸 아래에 바로 알리고, 임시 저장에서도 그 부분은 빼고 남긴다(draft.ts).
+ */
+export function NoteField({ id, value, onChange }: { id: string; value: string; onChange: (v: string) => void }) {
+  const error = hasRrn(normalizeNote(value)) ? "주민등록번호는 적지 않아요." : undefined;
+  return (
+    <Field id={id} label="이번 제공 비고" hint="비워도 돼요" error={error}>
+      <input
+        id={id}
+        name="provisionNote"
+        autoComplete="off"
+        maxLength={PROVISION_NOTE_MAX}
+        placeholder="예: 쌀은 다음 방문 때 드리기로 함"
+        value={value}
+        onChange={(e) => onChange(e.target.value)}
+        aria-invalid={error ? true : undefined}
+        aria-describedby={error ? `${id}-error ${id}-count` : `${id}-count`}
+        className={inputClass(!!error)}
+      />
+      <p id={`${id}-count`} className="text-right text-[12.5px] text-mut">
+        <span className="num">{value.length}</span>/{PROVISION_NOTE_MAX}자
+      </p>
+    </Field>
+  );
+}

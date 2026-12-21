@@ -24,7 +24,7 @@ export function kstDateTime(iso: string): string {
 const tenth = (n: number) => Math.round(n * 10) / 10;
 
 export function provisionSheet(rows: ProvisionRow[]) {
-  const header = ["제공일시", "고객명", "생년월일", "품목명", "수량", "단가", "총가격", "처리자"];
+  const header = ["제공일시", "고객명", "생년월일", "품목명", "수량", "단가", "총가격", "처리자", "비고"];
   const body: SheetCell[][] = [];
   const bold = new Set<number>();
   for (const p of rows) {
@@ -32,12 +32,12 @@ export function provisionSheet(rows: ProvisionRow[]) {
     const items = p.items.length ? p.items : [{ name: "", price: 0, quantity: 0, category: "" }];
     items.forEach((it, i) => {
       const lead = i === 0 ? head : ["", "", ""];
-      body.push([...lead, it.name, it.quantity, it.price, tenth(it.price * it.quantity), i === 0 ? (p.handledBy ?? "") : ""]);
+      body.push([...lead, it.name, it.quantity, it.price, tenth(it.price * it.quantity), i === 0 ? (p.handledBy ?? "") : "", i === 0 ? p.note : ""]);
     });
     bold.add(body.length);
-    body.push(["", "", "", "소계", p.items.reduce((s, it) => s + it.quantity, 0), "", tenth(p.total), ""]);
+    body.push(["", "", "", "소계", p.items.reduce((s, it) => s + it.quantity, 0), "", tenth(p.total), "", ""]);
   }
-  return { sheetName: "제공내역", header, rows: body, boldRows: bold, widths: [18, 12, 12, 24, 8, 8, 10, 24], filename: `물품제공내역_${dotted(todayKst())}.xlsx` };
+  return { sheetName: "제공내역", header, rows: body, boldRows: bold, widths: [18, 12, 12, 24, 8, 8, 10, 24, 40], filename: `물품제공내역_${dotted(todayKst())}.xlsx` };
 }
 
 export function visitSheet(rows: VisitRow[]) {

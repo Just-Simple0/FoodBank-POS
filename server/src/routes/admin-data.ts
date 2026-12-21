@@ -36,7 +36,7 @@ export const AUDIT_GROUPS: Record<string, readonly string[]> = {
   approvals: ["approval_requested", "approval_approved", "approval_rejected", "approval_cancelled"],
   customers: ["customer_create", "customer_update", "customer_delete", "customer_import", "customer_export"],
   products: ["product_created", "product_updated", "product_deleted", "product_import", "category_policies_updated"],
-  provisions: ["provision_created", "provision_exchanged", "provision_update", "provision_delete", "lifelove_cancel"],
+  provisions: ["provision_created", "provision_exchanged", "provision_note_changed", "provision_update", "provision_delete", "lifelove_cancel"],
   data: ["records_purged", "customers_purged", "backup_exported", "update_started"],
 };
 

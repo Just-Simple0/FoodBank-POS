@@ -52,6 +52,7 @@ const prov = (over: Partial<ProvisionRow> = {}): ProvisionRow => ({
   customerBirth: "1950-01-02",
   providedAt: "2026-12-16T01:05:00.000Z",
   handledBy: "kim.manager@example.com",
+  note: "",
   total: 6.5,
   lifelove: true,
   version: 1,
@@ -151,6 +152,29 @@ describe("물품 제공 내역", () => {
 
     await user.click(within(table).getByRole("button", { name: /고객명/ }));
     await waitFor(() => expect(lastCall(calls, "/api/stats/provisions")!.url.searchParams.get("sort")).toBe("name"));
+  });
+
+  it("이번 제공 비고는 표 끝 칸에 두 줄까지 보이고, 고치기 창에서 전부 보되 고치지는 않는다", async () => {
+    const user = userEvent.setup();
+    const long = "쌀은 다음 방문 때 드리기로 함. ".repeat(6).trim();
+    base(me(), {
+      "GET /api/stats/provisions": () => ({
+        body: { provisions: [prov({ note: long }), prov({ id: 8, customerName: "박구름", note: "" })], total: 2, page: 1, pageSize: 20 },
+      }),
+    });
+    renderApp("/statistics");
+    const table = await screen.findByRole("table", { name: "물품 제공 내역" });
+    const headers = within(table).getAllByRole("columnheader").map((h) => h.textContent);
+    expect(headers.slice(-2)).toEqual(["비고", "관리"]);
+    const cell = await within(table).findByText(long);
+    expect(cell).toHaveClass("line-clamp-2");
+    expect(cell).toHaveAttribute("title", long);
+
+    await user.click(screen.getByRole("button", { name: /^김하늘 .+ 제공 내역 고치기$/ }));
+    const dialog = await screen.findByRole("dialog");
+    expect(within(dialog).getByText(long)).toBeInTheDocument();
+    expect(within(dialog).getByText(/바꾸려면 창구의 ‘물품 교환’을 써 주세요/)).toBeInTheDocument();
+    expect(within(dialog).queryByRole("textbox", { name: /비고/ })).not.toBeInTheDocument();
   });
 
   it("책임자가 고객을 바꿔 고치면 불러온 판으로 바로 저장한다", async () => {

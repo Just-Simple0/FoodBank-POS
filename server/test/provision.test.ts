@@ -405,6 +405,124 @@ describe("물품 제공", () => {
   });
 });
 
+describe("이번 제공 비고(#33)", () => {
+  it("비고는 비워 둘 수 있고, 적으면 고객 비고와 따로 남는다", async () => {
+    const c = await customer("박구름");
+    const rice = await product("쌀", 5);
+    const empty = await provide(c, [{ productId: rice, quantity: 1 }]);
+    assert.equal(empty.status, 201);
+    assert.equal(empty.body.provision.note, "");
+
+    clock = new Date("2027-01-05T01:00:00Z");
+    const r = await provide(c, [{ productId: rice, quantity: 1 }], { note: "  쌀은 다음 방문 때\n드리기로\u2028함  " });
+    assert.equal(r.status, 201);
+    // 앞뒤 빈칸은 지우고 줄바꿈(유니코드 줄 구분자 포함)은 빈칸으로 바꿔 한 줄로 둔다.
+    assert.equal(r.body.provision.note, "쌀은 다음 방문 때 드리기로 함");
+    assert.equal(await count("SELECT count(*)::int AS n FROM customers WHERE note <> ''"), 0);
+    // 감사 기록에는 비고 내용을 남기지 않고 적었는지만.
+    const { rows } = await pool.query<{ data: Record<string, unknown> }>("SELECT data FROM audit_logs WHERE type = 'provision_created' ORDER BY id");
+    assert.equal(rows[0]!.data.note, undefined);
+    assert.equal(rows[1]!.data.note, true);
+    assert.ok(!JSON.stringify(rows[1]!.data).includes("드리기로"));
+
+    const list = await api().get("/api/stats/provisions").query({ from: "2026-12-01", to: "2027-01-31", sort: "date", dir: "desc" });
+    assert.deepEqual(
+      list.body.provisions.map((p: { note: string }) => p.note),
+      ["쌀은 다음 방문 때 드리기로 함", ""],
+    );
+    const exp = await api().get("/api/stats/provisions/export").query({ from: "2026-12-01", to: "2027-01-31", sort: "date", dir: "desc" });
+    assert.equal(exp.body.provisions[0].note, "쌀은 다음 방문 때 드리기로 함");
+  });
+
+  it("비고는 200자까지. 넘거나 주민등록번호가 있으면 400이고 기록하지 않는다", async () => {
+    const c = await customer("박구름");
+    const rice = await product("쌀", 5);
+    const long = await provide(c, [{ productId: rice, quantity: 1 }], { note: "가".repeat(201) });
+    assert.equal(long.status, 400);
+    const rrn = await provide(c, [{ productId: rice, quantity: 1 }], { note: "500102-1234567 확인함" });
+    assert.equal(rrn.status, 400);
+    const bad = await provide(c, [{ productId: rice, quantity: 1 }], { note: 12 });
+    assert.equal(bad.status, 400);
+    assert.equal(await count("SELECT count(*)::int AS n FROM provisions"), 0);
+    const max = await provide(c, [{ productId: rice, quantity: 1 }], { note: "가".repeat(200) });
+    assert.equal(max.status, 201);
+    assert.equal(max.body.provision.note.length, 200);
+    // DB도 200자를 넘는 비고를 받지 않는다.
+    await assert.rejects(pool.query("UPDATE provisions SET note = repeat('가', 201)"), /provisions_note_length/);
+  });
+
+  it("교환하면서 비고를 고치거나, 품목은 그대로 두고 비고만 고친다. 고친 기록은 감사 기록에 전후 값으로 남는다", async () => {
+    const c = await customer("박구름");
+    const rice = await product("쌀", 5);
+    const milk = await product("두유", 1.5);
+    const tofu = await product("두부", 2);
+    const r = await provide(c, [{ productId: rice, quantity: 2 }, { productId: milk, quantity: 1 }], { note: "두유 하나 더 원하심" });
+    const prov = r.body.provision as { id: number; version: number; items: { id: number }[] };
+    const ex = (version: number, items: object[], extra: object = {}) =>
+      api().post(`/api/provisions/${prov.id}/exchange`, { version, items, ...extra });
+    const same = [{ productId: rice, quantity: 2 }, { productId: milk, quantity: 1 }];
+
+    // 비고를 보내지 않으면 그대로, 같은 비고를 보내도 바뀐 게 없다.
+    assert.equal((await ex(prov.version, same)).body.error, "NO_CHANGE");
+    assert.equal((await ex(prov.version, same, { note: " 두유 하나 더 원하심 " })).body.error, "NO_CHANGE");
+    assert.equal((await ex(prov.version, same, { note: "가".repeat(201) })).status, 400);
+
+    // 비고만 고치기: 판은 오르고 교환 기록은 남지 않는다.
+    const onlyNote = await ex(prov.version, same, { note: "두유 대신 두부로 바꿔 달라고 하심" });
+    assert.equal(onlyNote.status, 200);
+    assert.equal(onlyNote.body.provision.note, "두유 대신 두부로 바꿔 달라고 하심");
+    assert.equal(onlyNote.body.provision.version, prov.version + 1);
+    assert.equal(onlyNote.body.provision.exchanges, 0);
+    assert.equal(onlyNote.body.provision.total, 11.5);
+    assert.equal(await count("SELECT count(*)::int AS n FROM provision_exchanges"), 0);
+
+    // 품목을 바꾸며 비고를 그대로 두면(보내지 않음) 비고는 남는다.
+    const swap = await ex(onlyNote.body.provision.version, [{ productId: rice, quantity: 2 }, { productId: tofu, quantity: 1 }]);
+    assert.equal(swap.status, 200);
+    assert.equal(swap.body.provision.note, "두유 대신 두부로 바꿔 달라고 하심");
+    assert.equal(swap.body.provision.exchanges, 1);
+
+    // 품목과 비고를 함께 바꾸고, 빈 글자로 비고를 지운다.
+    const both = await ex(swap.body.provision.version, [{ productId: rice, quantity: 3 }], { note: "" });
+    assert.equal(both.status, 200);
+    assert.equal(both.body.provision.note, "");
+    assert.equal(both.body.provision.exchanges, 2);
+
+    const { rows } = await pool.query<{ actor: string; created_at: Date; data: Record<string, unknown> }>(
+      "SELECT actor, created_at, data FROM audit_logs WHERE type = 'provision_note_changed' ORDER BY id",
+    );
+    assert.deepEqual(
+      rows.map((x) => ({ actor: x.actor, data: x.data })),
+      [
+        { actor: "staff@example.com", data: { provision_id: prov.id, from: "두유 하나 더 원하심", to: "두유 대신 두부로 바꿔 달라고 하심" } },
+        { actor: "staff@example.com", data: { provision_id: prov.id, from: "두유 대신 두부로 바꿔 달라고 하심", to: "" } },
+      ],
+    );
+    assert.ok(rows.every((x) => x.created_at instanceof Date));
+    assert.equal(await count("SELECT count(*)::int AS n FROM audit_logs WHERE type = 'provision_exchanged'"), 2);
+
+    // 감사 로그 화면의 '물품 제공' 묶음에 보인다.
+    const mgr = await makeUser("boss@example.com", "manager");
+    const logs = await as(mgr.ip).get("/api/admin/audit-logs").query({ group: "provisions" });
+    assert.equal(logs.status, 200);
+    assert.ok(logs.body.logs.some((l: { type: string }) => l.type === "provision_note_changed"));
+  });
+
+  it("기록 탭의 고치기는 비고를 바꾸지 않는다", async () => {
+    const c = await customer("박구름");
+    const rice = await product("쌀", 5);
+    const r = await provide(c, [{ productId: rice, quantity: 1 }], { note: "처음 비고" });
+    const mgr = await makeUser("boss@example.com", "manager");
+    const res = await request(app)
+      .patch(`/api/provisions/${r.body.provision.id}`)
+      .set(PEER_HEADER, mgr.ip)
+      .send({ version: 0, handledBy: "박도움", note: "몰래 바꾸기" });
+    assert.equal(res.status, 200);
+    const { rows } = await pool.query<{ note: string }>("SELECT note FROM provisions");
+    assert.equal(rows[0]!.note, "처음 비고");
+  });
+});
+
 describe("지운 제공의 요청 번호", () => {
   it("지운 제공을 같은 요청 번호로 다시 보내도 되살리지 않는다(직접 지우기·승인 뒤 지우기)", async () => {
     const mgr = await makeUser("boss@example.com", "manager");

@@ -137,6 +137,21 @@ export function ProvisionsTab({ manager }: { manager: boolean }) {
       },
       { id: "handler", accessorFn: (r) => r.handledBy, header: "처리자", cell: ({ row }) => <span className="block max-w-40 truncate">{row.original.handledBy ?? "-"}</span> },
       {
+        id: "note",
+        header: "비고",
+        enableSorting: false,
+        meta: { className: "min-w-32 max-w-56" },
+        // 두 줄까지 보이고 넘치면 줄인다. 전체는 고치기 창(제공 내역 판)에서 본다.
+        cell: ({ row }) =>
+          row.original.note ? (
+            <span className="line-clamp-2 break-words" title={row.original.note}>
+              {row.original.note}
+            </span>
+          ) : (
+            <span className="text-mut">-</span>
+          ),
+      },
+      {
         id: "actions",
         header: "관리",
         enableSorting: false,
