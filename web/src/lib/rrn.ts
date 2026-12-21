@@ -8,7 +8,15 @@ export function hasRrn(s: string): boolean {
   return new RegExp(RRN_SOURCE).test(s);
 }
 
-/** 주민번호 모양을 지운다(이 PC에 남기지 않으려고 임시 저장 전에 쓴다). */
+/**
+ * 주민번호 모양을 지운다(이 PC에 남기지 않으려고 임시 저장 전에 쓴다).
+ * 지운 자리의 빈칸만 한 칸으로 줄이고 다른 빈칸은 그대로 둔다. 지운 앞뒤가 이어져 다시 주민번호 모양이 되면 그것도 지운다.
+ */
 export function stripRrn(s: string): string {
-  return s.replace(new RegExp(RRN_SOURCE, "g"), "").replace(/\s{2,}/g, " ").trim();
+  const re = new RegExp(`\\s*${RRN_SOURCE}\\s*`, "g");
+  let out = s;
+  while (hasRrn(out)) {
+    out = out.replace(re, (m: string, at: number, all: string) => (at === 0 || at + m.length === all.length ? "" : " "));
+  }
+  return out;
 }

@@ -1,4 +1,4 @@
-import { PROVISION_NOTE_MAX } from "../../api/provision";
+import { normalizeNote, PROVISION_NOTE_MAX } from "../../api/provision";
 import { Field, inputClass } from "../../components/Field";
 import { hasRrn } from "../../lib/rrn";
 
@@ -7,7 +7,7 @@ import { hasRrn } from "../../lib/rrn";
  * 주민번호 모양은 서버가 받지 않으니 칸 아래에 바로 알리고, 임시 저장에서도 그 부분은 빼고 남긴다(draft.ts).
  */
 export function NoteField({ id, value, onChange }: { id: string; value: string; onChange: (v: string) => void }) {
-  const error = hasRrn(value) ? "주민등록번호는 적지 않아요." : undefined;
+  const error = hasRrn(normalizeNote(value)) ? "주민등록번호는 적지 않아요." : undefined;
   return (
     <Field id={id} label="이번 제공 비고" hint="비워도 돼요" error={error}>
       <input

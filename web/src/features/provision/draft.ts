@@ -1,5 +1,5 @@
-import { PROVISION_NOTE_MAX } from "../../api/provision";
-import { stripRrn } from "../../lib/rrn";
+import { normalizeNote, PROVISION_NOTE_MAX } from "../../api/provision";
+import { hasRrn, stripRrn } from "../../lib/rrn";
 import type { CartLine } from "./cart";
 
 /**
@@ -24,6 +24,15 @@ const PREFIX = "pos.provision.draft:";
 
 export function draftKey(userId: number, deviceId: number, day: string) {
   return `${PREFIX}${userId}:${deviceId}:${day}`;
+}
+
+/**
+ * 임시 저장에 남길 비고. 제공할 때와 같은 모양(normalizeNote)으로 본 뒤 주민번호 모양이 있으면 그 부분을 뺀다(서버도 받지 않는다).
+ * 없으면 적은 그대로 남겨, 되살려도 내용이 달라지지 않게 한다.
+ */
+function draftNote(note: string): string {
+  const sent = normalizeNote(note);
+  return hasRrn(sent) ? stripRrn(sent) : note;
 }
 
 function storage(): Storage | null {
@@ -52,7 +61,7 @@ export function loadDraft(key: string, day: string): Draft | null {
       .map((v) => ({
         customerId: v.customerId,
         lifelove: v.lifelove === true,
-        note: typeof v.note === "string" ? stripRrn(v.note).slice(0, PROVISION_NOTE_MAX) : "",
+        note: typeof v.note === "string" ? draftNote(v.note.slice(0, PROVISION_NOTE_MAX)) : "",
         lines: v.lines.filter(
           (l) =>
             typeof l?.key === "string" &&
@@ -75,8 +84,7 @@ export function saveDraft(key: string, draft: Draft) {
   if (!s) return;
   try {
     if (draft.visitors.length === 0) s.removeItem(key);
-    // 비고에 주민번호 모양이 있으면 그 부분은 이 PC에 남기지 않는다(서버도 받지 않는다).
-    else s.setItem(key, JSON.stringify({ ...draft, visitors: draft.visitors.map((v) => ({ ...v, note: stripRrn(v.note) })) }));
+    else s.setItem(key, JSON.stringify({ ...draft, visitors: draft.visitors.map((v) => ({ ...v, note: draftNote(v.note) })) }));
   } catch {
     // 저장 공간이 꽉 찼거나 막혀 있으면 임시 저장 없이 계속한다.
   }
