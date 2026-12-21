@@ -1,0 +1,117 @@
+import { render, screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { useState } from "react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { DateRangePicker, parseDay, type DateRange } from "./DateRangePicker";
+
+// 오늘은 2026. 12. 18.(금)로 둔다.
+beforeEach(() => vi.useFakeTimers({ now: new Date("2026-12-18T03:00:00Z"), toFake: ["Date"] }));
+afterEach(() => vi.useRealTimers());
+
+function setup(initial: DateRange = { from: "2026-12-12", to: "2026-12-18" }) {
+  const onChange = vi.fn();
+  function Host() {
+    const [v, setV] = useState(initial);
+    return (
+      <DateRangePicker
+        value={v}
+        onChange={(r) => {
+          onChange(r);
+          setV(r);
+        }}
+        quicks={[{ id: "month", label: "이번 달", from: "2026-12-01", to: "2026-12-18" }]}
+      />
+    );
+  }
+  render(<Host />);
+  return { onChange, user: userEvent.setup(), from: screen.getByLabelText("시작일"), to: screen.getByLabelText("끝일") };
+}
+const day = (name: RegExp) => screen.getByRole("button", { name });
+
+describe("직접 친 날짜 읽기", () => {
+  it("여러 모양을 받고, 없는 날짜는 받지 않는다", () => {
+    const t = "2026-12-18";
+    for (const s of ["2026. 12. 1.", "2026-12-01", "2026.12.1", "20261201", "261201", "12.1", " 12/1 "]) expect(parseDay(s, t), s).toBe("2026-12-01");
+    for (const s of ["", "2026-02-30", "12", "2026-13-01", "어제", "2026-12-01-05", "0001-01-01"]) expect(parseDay(s, t), s).toBeNull();
+  });
+});
+
+describe("기간 고르기", () => {
+  it("칸을 누르면 두 달 달력이 열리고, 시작일과 끝일을 차례로 고른다. 앞날을 누르면 새 시작일", async () => {
+    const { onChange, user, from } = setup();
+    await user.click(from);
+    const pop = await screen.findByRole("dialog", { name: "기간 고르기" });
+    expect(within(pop).getAllByRole("grid").map((g) => g.getAttribute("aria-label"))).toEqual(["2026년 11월", "2026년 12월"]);
+    // 연 뒤에도 칸에서 바로 칠 수 있다
+    expect(from).toHaveFocus();
+    await user.click(day(/2026년 12월 10일/));
+    expect(onChange).not.toHaveBeenCalled();
+    expect(from).toHaveValue("2026. 12. 10.");
+    await user.click(day(/2026년 11월 20일/));
+    expect(onChange).not.toHaveBeenCalled();
+    await user.click(day(/2026년 12월 3일/));
+    expect(onChange).toHaveBeenCalledExactlyOnceWith({ from: "2026-11-20", to: "2026-12-03" });
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(from).toHaveFocus();
+  });
+
+  it("끝일 칸에서 열면 끝일만 바꾼다", async () => {
+    const { onChange, user, to } = setup();
+    await user.click(to);
+    await user.click(day(/2026년 12월 15일/));
+    expect(onChange).toHaveBeenCalledExactlyOnceWith({ from: "2026-12-12", to: "2026-12-15" });
+  });
+
+  it("오늘 뒤는 고를 수 없고 다음 달로 넘어가지 않는다", async () => {
+    const { user, from } = setup();
+    await user.click(from);
+    expect(day(/2026년 12월 19일/)).toBeDisabled();
+    expect(day(/^오늘, 2026년 12월 18일/)).toBeEnabled();
+    expect(screen.getByRole("button", { name: "다음 달" })).toHaveAttribute("aria-disabled", "true");
+    await user.click(screen.getByRole("button", { name: "이전 달" }));
+    expect(screen.getAllByRole("grid").map((g) => g.getAttribute("aria-label"))).toEqual(["2026년 10월", "2026년 11월"]);
+  });
+
+  it("키보드만으로: ↓로 열어 ←→↑↓·PageUp·PageDown으로 옮기고 Enter로 고른다. Esc는 아무것도 바꾸지 않고 닫는다", async () => {
+    const { onChange, user, from } = setup();
+    from.focus();
+    await user.keyboard("{ArrowDown}");
+    await waitFor(() => expect(day(/2026년 12월 12일/)).toHaveFocus());
+    await user.keyboard("{ArrowLeft}{ArrowUp}"); // 12-11 → 12-04
+    expect(day(/2026년 12월 4일/)).toHaveFocus();
+    await user.keyboard("{PageUp}{PageUp}");
+    expect(day(/2026년 10월 4일/)).toHaveFocus();
+    await user.keyboard("{Enter}");
+    await user.keyboard("{PageDown}{ArrowRight}{Enter}");
+    expect(onChange).toHaveBeenCalledExactlyOnceWith({ from: "2026-10-04", to: "2026-11-05" });
+    expect(from).toHaveFocus();
+    await user.keyboard("{ArrowDown}");
+    await waitFor(() => expect(from).not.toHaveFocus());
+    await user.keyboard("{Enter}{Escape}");
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(onChange).toHaveBeenCalledTimes(1);
+    expect(from).toHaveFocus();
+    expect(from).toHaveValue("2026. 10. 4.");
+  });
+
+  it("왼쪽 바로 고르기로도 고른다", async () => {
+    const { onChange, user, from } = setup();
+    await user.click(from);
+    await user.click(screen.getByRole("button", { name: "이번 달" }));
+    expect(onChange).toHaveBeenCalledExactlyOnceWith({ from: "2026-12-01", to: "2026-12-18" });
+  });
+
+  it("직접 치면 칸을 떠나거나 Enter 때 반영하고, 알 수 없는 글자는 되돌린다", async () => {
+    const { onChange, user, from, to } = setup();
+    await user.clear(from);
+    await user.type(from, "20261101");
+    expect(onChange).not.toHaveBeenCalled();
+    await user.tab();
+    expect(onChange).toHaveBeenLastCalledWith({ from: "2026-11-01", to: "2026-12-18" });
+    expect(to).toHaveFocus();
+    await user.clear(to);
+    await user.type(to, "언제{Enter}");
+    expect(onChange).toHaveBeenCalledTimes(1);
+    expect(to).toHaveValue("2026. 12. 18.");
+  });
+});

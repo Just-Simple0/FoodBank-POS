@@ -1,0 +1,314 @@
+import { Popover } from "radix-ui";
+import { useEffect, useId, useRef, useState, type KeyboardEvent } from "react";
+import { DayPicker, type Matcher } from "react-day-picker";
+import { ko } from "react-day-picker/locale/ko";
+import { cn } from "../lib/cn";
+import { formatDay, todayKst } from "../lib/format";
+import { inputClass } from "./Field";
+import { Icon } from "./Icon";
+import { Kbd } from "./Kbd";
+import { toastInfo } from "./toast";
+
+/** 시작일·끝일 'YYYY-MM-DD'. */
+export interface DateRange {
+  from: string;
+  to: string;
+}
+export interface RangeQuick extends DateRange {
+  id: string;
+  label: string;
+}
+type Edge = "from" | "to";
+
+const pad = (n: number) => String(n).padStart(2, "0");
+/** 달력 부품은 Date로 말한다. 시간대와 상관없이 그날을 가리키게 PC 시간의 0시로 만들고 다시 글자로 되돌린다. */
+const toDate = (day: string) => new Date(Number(day.slice(0, 4)), Number(day.slice(5, 7)) - 1, Number(day.slice(8, 10)));
+const toDay = (d: Date) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+
+/** 직접 친 날짜: '2026. 12. 18.', '2026-12-18', '20261218', '26.12.18', 연도 없이 '12.18'(올해). 알 수 없으면 null. */
+export function parseDay(text: string, today = todayKst()): string | null {
+  const t = text.trim();
+  if (!/^[\d\s.\-/]+$/.test(t)) return null;
+  let g = t.match(/\d+/g) ?? [];
+  if (g.length === 1 && (g[0]!.length === 8 || g[0]!.length === 6)) g = [g[0]!.slice(0, -4), g[0]!.slice(-4, -2), g[0]!.slice(-2)];
+  if (g.length === 2) g = [today.slice(0, 4), ...g];
+  if (g.length !== 3) return null;
+  const [y, m, d] = g as [string, string, string];
+  if ((y.length !== 4 && y.length !== 2) || m.length > 2 || d.length > 2) return null;
+  const day = `${y.length === 2 ? `20${y}` : y}-${m.padStart(2, "0")}-${d.padStart(2, "0")}`;
+  const at = new Date(`${day}T00:00:00Z`);
+  return Number.isNaN(at.getTime()) || !at.toISOString().startsWith(day) || day < "1900" ? null : day;
+}
+
+/**
+ * 시작일 ~ 끝일(4판). 칸에 직접 쳐도 되고(칸을 떠나거나 Enter 때 반영), 누르거나 ↓를 누르면 두 달 달력이 열린다.
+ * 달력은 react-day-picker이고 모양은 앱의 토큰으로만 입힌다(부품의 CSS는 쓰지 않는다).
+ * 달력에서는 ←→↑↓ 날짜, PageUp·PageDown 달, Enter로 시작일과 끝일, Esc로 닫기. 오늘 뒤는 고를 수 없다.
+ * 직접 쳐서 시작일이 끝일보다 늦어지면 그대로 돌려주고(부르는 쪽이 안내), 칸을 빨갛게 보인다.
+ */
+export function DateRangePicker({
+  value,
+  onChange,
+  quicks = [],
+  className,
+}: {
+  value: DateRange;
+  onChange: (r: DateRange) => void;
+  /** 달력 왼쪽의 기간 바로 고르기. */
+  quicks?: readonly RangeQuick[];
+  className?: string;
+}) {
+  const id = useId();
+  const today = todayKst();
+  const wrapRef = useRef<HTMLDivElement>(null);
+  const inputs = { from: useRef<HTMLInputElement>(null), to: useRef<HTMLInputElement>(null) };
+  const popRef = useRef<HTMLDivElement>(null);
+  /** 열린 달력이 고르는 쪽. 닫혀 있으면 null. */
+  const [edge, setEdge] = useState<Edge | null>(null);
+  /** 달력에서 시작일만 고른 상태. 끝일까지 골라야 반영된다. */
+  const [start, setStart] = useState<string | null>(null);
+  const [drafts, setDrafts] = useState<Partial<DateRange>>({});
+  const [month, setMonth] = useState(() => toDate(value.to));
+  // 연 칸(닫으면 초점이 돌아갈 곳)과, 열자마자 달력으로 들어갈지.
+  const opener = useRef<Edge>("from");
+  const enterGrid = useRef(false);
+
+  const inverted = value.from > value.to;
+
+  function openAt(e: Edge) {
+    if (edge === null) {
+      // 끝일의 달이 오른쪽에 오게 한 달 앞부터 보인다.
+      const d = toDate(value.to > today ? today : value.to);
+      setMonth(new Date(d.getFullYear(), d.getMonth() - 1, 1));
+    }
+    opener.current = e;
+    setStart(null);
+    setEdge(e);
+  }
+  function close(focus: boolean) {
+    setEdge(null);
+    setStart(null);
+    if (focus) inputs[opener.current].current?.focus();
+  }
+  function focusGrid() {
+    const at = value[opener.current];
+    const el =
+      popRef.current?.querySelector<HTMLElement>(`[data-day="${at}"]:not([data-outside]) button`) ?? popRef.current?.querySelector<HTMLElement>('[role="grid"] button[tabindex="0"]');
+    el?.focus();
+  }
+
+  /** 친 글자를 반영한다. 알 수 없는 글자나 오늘 뒤면 알리고 원래 날짜로 되돌린다. */
+  function commitText(e: Edge) {
+    const text = drafts[e];
+    if (text === undefined) return;
+    setDrafts((d) => ({ ...d, [e]: undefined }));
+    if (text.trim() === "" || text === formatDay(value[e])) return;
+    const day = parseDay(text, today);
+    if (day === null) toastInfo("날짜를 알아보지 못했어요. 2026. 12. 18.처럼 적어 주세요.");
+    else if (day > today) toastInfo("오늘 뒤의 날짜는 고를 수 없어요.");
+    else if (day !== value[e]) onChange({ ...value, [e]: day });
+  }
+
+  function pick(day: string) {
+    if (edge === "from") {
+      setStart(day);
+      setEdge("to");
+      return;
+    }
+    const from = start ?? value.from;
+    // 시작일보다 앞을 고르면 그날이 새 시작일이 된다(기간이 거꾸로 되지 않게).
+    if (day < from) {
+      setStart(day);
+      return;
+    }
+    close(true);
+    onChange({ from, to: day });
+  }
+
+  // 다른 곳(바로 고르기 단추 등)에서 기간이 바뀌면 치던 글자는 버린다.
+  useEffect(() => setDrafts({}), [value.from, value.to]);
+
+  const onKey = (e: KeyboardEvent<HTMLInputElement>, which: Edge) => {
+    if (e.nativeEvent.isComposing) return;
+    if (e.key === "Enter") {
+      e.preventDefault();
+      commitText(which);
+      close(false);
+    } else if (e.key === "ArrowDown") {
+      e.preventDefault();
+      commitText(which);
+      if (edge !== null) {
+        setEdge(which);
+        opener.current = which;
+        focusGrid();
+      } else {
+        enterGrid.current = true;
+        openAt(which);
+      }
+    }
+  };
+
+  const shown: DateRange = start ? { from: start, to: start } : inverted ? { from: value.from, to: value.from } : value;
+  const after: Matcher = { after: toDate(today) };
+  const field = (which: Edge, label: string) => (
+    <div className="relative w-[172px] max-w-full min-w-0 max-[1100px]:w-[152px]">
+      <Icon name="cal" size={18} className="pointer-events-none absolute top-1/2 left-3 -translate-y-1/2 text-mut" />
+      <input
+        ref={inputs[which]}
+        id={`${id}-${which}`}
+        type="text"
+        inputMode="numeric"
+        autoComplete="off"
+        spellCheck={false}
+        aria-label={label}
+        aria-haspopup="dialog"
+        aria-expanded={edge !== null}
+        aria-invalid={(inverted && which === "from") || undefined}
+        title={`${label}: 직접 치거나 ↓로 달력 열기`}
+        value={which === "from" && start !== null ? formatDay(start) : (drafts[which] ?? formatDay(value[which]))}
+        onChange={(e) => {
+          setStart(null);
+          setDrafts((d) => ({ ...d, [which]: e.target.value }));
+        }}
+        onClick={(e) => {
+          if (edge === which) return;
+          if (drafts[which] === undefined) e.currentTarget.select();
+          openAt(which);
+        }}
+        onBlur={() => commitText(which)}
+        onKeyDown={(e) => onKey(e, which)}
+        className={inputClass(inverted && which === "from", cn("num pr-2 pl-[38px]", edge === which && "ring-2 ring-pine"))}
+      />
+    </div>
+  );
+
+  return (
+    <Popover.Root open={edge !== null} onOpenChange={(o) => !o && close(false)}>
+      <Popover.Anchor asChild>
+        <div ref={wrapRef} role="group" aria-label="기간" className={cn("flex min-w-0 items-center gap-2", className)}>
+          {field("from", "시작일")}
+          <span aria-hidden className="text-mut">
+            ~
+          </span>
+          {field("to", "끝일")}
+        </div>
+      </Popover.Anchor>
+      <Popover.Portal>
+        <Popover.Content
+          ref={popRef}
+          aria-label="기간 고르기"
+          align="start"
+          sideOffset={8}
+          collisionPadding={12}
+          onOpenAutoFocus={(e) => {
+            // 칸을 눌러 열면 초점은 칸에 남아 바로 칠 수 있고, ↓로 열면 달력으로 들어간다.
+            e.preventDefault();
+            if (enterGrid.current) focusGrid();
+            enterGrid.current = false;
+          }}
+          onCloseAutoFocus={(e) => e.preventDefault()}
+          onEscapeKeyDown={(e) => {
+            e.preventDefault();
+            close(true);
+          }}
+          onInteractOutside={(e) => {
+            if (e.target instanceof Node && wrapRef.current?.contains(e.target)) e.preventDefault();
+          }}
+          className="z-50 flex max-w-[calc(100vw-24px)] rounded-ctl-lg bg-surface p-2 shadow-float outline-none"
+        >
+          {quicks.length > 0 && (
+            <div role="group" aria-label="기간 바로 고르기" className="mr-2.5 flex min-w-[110px] flex-col gap-0.5 border-r border-line py-1.5 pr-2 pl-1">
+              {quicks.map((q) => {
+                const on = q.from === value.from && q.to === value.to;
+                return (
+                  <button
+                    key={q.id}
+                    type="button"
+                    aria-pressed={on}
+                    onClick={() => {
+                      close(true);
+                      onChange({ from: q.from, to: q.to });
+                    }}
+                    className={cn(
+                      "rounded-ctl-sm px-3 py-[9px] text-left text-[14.5px] whitespace-nowrap transition-colors duration-150 ease-out",
+                      on ? "bg-mint font-extrabold text-forest" : "font-semibold text-mut hover:bg-fill hover:text-forest",
+                    )}
+                  >
+                    {q.label}
+                  </button>
+                );
+              })}
+            </div>
+          )}
+          <div className="flex min-w-0 flex-col">
+            <p className="sr-only" aria-live="polite">
+              {edge === "from" ? "시작일을 고르세요." : start ? `시작일 ${formatDay(start)} 끝일을 고르세요.` : "끝일을 고르세요."}
+            </p>
+            <DayPicker
+              mode="range"
+              required
+              selected={{ from: toDate(shown.from), to: toDate(shown.to) }}
+              onSelect={(_r, day) => pick(toDay(day))}
+              numberOfMonths={2}
+              month={month}
+              onMonthChange={setMonth}
+              endMonth={toDate(today)}
+              today={toDate(today)}
+              disabled={after}
+              fixedWeeks
+              locale={ko}
+              formatters={{ formatCaption: (d) => `${d.getFullYear()}년 ${d.getMonth() + 1}월` }}
+              labels={{
+                labelGrid: (d) => `${d.getFullYear()}년 ${d.getMonth() + 1}월`,
+                labelNav: () => "달 넘기기",
+                labelPrevious: () => "이전 달",
+                labelNext: () => "다음 달",
+              }}
+              components={{ Chevron: ({ orientation }) => <Icon name={orientation === "left" ? "left" : "right"} size={18} /> }}
+              classNames={{
+                root: "",
+                months: "relative grid grid-cols-2 gap-[18px]",
+                month: "min-w-0",
+                month_caption: "flex h-[30px] items-center justify-center",
+                caption_label: "text-[15px] font-bold text-forest",
+                nav: "pointer-events-none absolute inset-x-0 top-0 z-10 flex justify-between px-0.5",
+                button_previous: navClass,
+                button_next: navClass,
+                month_grid: "w-full table-fixed border-collapse",
+                weekday: "w-10 py-1.5 text-center text-[12px] font-normal text-mut",
+                day: "p-0 text-center text-[14px]",
+                day_button: "num h-[34px] w-full rounded-ctl-sm not-disabled:hover:bg-fillh",
+                today: "font-extrabold",
+                outside: "invisible",
+                hidden: "invisible",
+                disabled: "text-dis2",
+                range_middle: "bg-sprout [&>button]:rounded-none",
+                range_start: edgeClass,
+                range_end: edgeClass,
+              }}
+            />
+            <p className="mt-1.5 flex flex-wrap gap-x-[18px] gap-y-1 border-t border-line2 px-1 pt-2 pb-0.5 text-[12px] text-mut">
+              <Hint keys={["←", "→", "↑", "↓"]}>날짜 옮기기</Hint>
+              <Hint keys={["PageUp", "PageDown"]}>달 넘기기</Hint>
+              <Hint keys={["Enter"]}>시작일·끝일 고르기</Hint>
+              <Hint keys={["Esc"]}>닫기</Hint>
+            </p>
+          </div>
+        </Popover.Content>
+      </Popover.Portal>
+    </Popover.Root>
+  );
+}
+
+const navClass =
+  "pointer-events-auto inline-flex size-[30px] items-center justify-center rounded-ctl-sm text-mut transition-colors duration-150 ease-out hover:bg-fill hover:text-forest aria-disabled:cursor-not-allowed aria-disabled:opacity-35";
+const edgeClass = "[&>button]:bg-forest! [&>button]:font-extrabold [&>button]:text-on";
+
+function Hint({ keys, children }: { keys: readonly string[]; children: string }) {
+  return (
+    <span className="inline-flex items-center gap-1 whitespace-nowrap">
+      <Kbd keys={keys} />
+      {children}
+    </span>
+  );
+}
