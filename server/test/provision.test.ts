@@ -159,11 +159,15 @@ describe("고객 찾기", () => {
     assert.equal(s.body.visitedThisMonth, null);
     assert.equal(s.body.lifeloveThisQuarter, false);
     assert.equal(s.body.quarter, "2026-Q4");
+    // 창구 고객 찾기의 미리보기(주소·최근 방문). 방문은 방문표에만 있는 옛 기록도 본다.
+    assert.equal(s.body.customer.address, "");
+    assert.equal(s.body.lastVisit, null);
     assert.equal((await provide(c, [{ productId: p, quantity: 1 }], { lifelove: true })).status, 201);
     s = await api().get(`/api/customers/${c}/provision-status`);
     assert.equal(s.body.visitedThisMonth, "2026-12-16");
     assert.equal(s.body.lifeloveThisQuarter, true);
     assert.equal(s.body.lastProvision.total, 5);
+    assert.equal(s.body.lastVisit, "2026-12-16");
     assert.equal((await api().get("/api/customers/9999/provision-status")).status, 404);
     assert.equal("category" in s.body.customer, false);
     // 담당자에게 지원 중이 아닌 고객은 없는 것과 같다. 책임자는 본다.
