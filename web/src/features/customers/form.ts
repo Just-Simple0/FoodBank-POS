@@ -1,3 +1,4 @@
+import { formatPhone } from "../../lib/format";
 import type { CustomerDetail, CustomerFields, CustomerStatus } from "../../api/customers";
 import { josa } from "../../lib/josa";
 import { hasRrn } from "../../lib/rrn";
@@ -16,6 +17,43 @@ export interface CustomerForm {
   category: string;
   note: string;
 }
+
+/** 판에 보이는 순서. 첫 틀린 칸을 찾거나 바뀐 칸을 말할 때 이 순서를 쓴다. */
+export const FIELD_LABEL: Record<keyof CustomerForm, string> = {
+  name: "이름",
+  birth: "생년월일",
+  gender: "성별",
+  status: "상태",
+  region1: "행정구역",
+  address: "주소",
+  phonePrimary: "전화번호",
+  phoneSecondary: "보조 전화번호",
+  userType: "이용자구분",
+  category: "이용자분류",
+  note: "비고",
+};
+export const FIELDS = Object.keys(FIELD_LABEL) as (keyof CustomerForm)[];
+
+/** 고르거나 직접 적는 칸의 목록(예전 앱과 같음). */
+export const USER_TYPES = ["긴급지원대상자", "기초생활보장수급자", "차상위계층", "저소득층", "기초생활보장수급탈락자"];
+export const CATEGORIES = [
+  "결식아동",
+  "다문화가정",
+  "독거어르신",
+  "소년소녀가장",
+  "외국인노동자",
+  "재가장애인",
+  "저소득가정",
+  "조손가정",
+  "한부모가정",
+  "기타",
+  "청장년1인가구",
+  "미혼모부가구",
+  "부부중심가구",
+  "노인부부가구",
+  "새터민가구",
+  "공통체가구",
+];
 
 export type FormErrors = Partial<Record<keyof CustomerForm, string>>;
 
@@ -38,13 +76,13 @@ export function formOf(c: CustomerDetail): CustomerForm {
     name: c.name,
     birth: c.birth ?? "",
     gender: c.gender ?? "",
-    status: c.status ?? "지원",
+    status: c.status,
     region1: c.region1,
     address: c.address,
-    phonePrimary: c.phonePrimary ?? "",
-    phoneSecondary: c.phoneSecondary ?? "",
-    userType: c.userType ?? "",
-    category: c.category ?? "",
+    phonePrimary: c.phonePrimary ? formatPhone(c.phonePrimary) : "",
+    phoneSecondary: c.phoneSecondary ? formatPhone(c.phoneSecondary) : "",
+    userType: c.userType,
+    category: c.category,
     note: c.note,
   };
 }
@@ -66,6 +104,23 @@ export function parseBirth(raw: string, today: string): string | null {
   const day = `${y}-${String(mo).padStart(2, "0")}-${String(d).padStart(2, "0")}`;
   if (y < 1900 || day > today) return null;
   return day;
+}
+
+/** 처음과 달라진 칸(앞뒤 빈칸, 전화번호·생년월일의 구분 글자만 다른 것은 같은 것으로 본다). */
+export function changedKeys(form: CustomerForm, base: CustomerForm): (keyof CustomerForm)[] {
+  const plain = (f: CustomerForm, k: keyof CustomerForm) => {
+    const v = f[k].trim();
+    if (k === "phonePrimary" || k === "phoneSecondary") return v.replace(/[\s\-.()]/g, "");
+    if (k === "birth") return parseBirth(v, "9999-12-31") ?? v;
+    return v;
+  };
+  return FIELDS.filter((k) => plain(form, k) !== plain(base, k));
+}
+
+/** 바뀐 칸 이름을 한 줄로. 많으면 셋까지만 적고 나머지는 수로. */
+export function nameFields(keys: readonly (keyof CustomerForm)[]): string {
+  const names = keys.map((k) => FIELD_LABEL[k]);
+  return names.length > 3 ? `${names.slice(0, 3).join(", ")} 외 ${names.length - 3}칸` : names.join(", ");
 }
 
 /** 전화번호 칸: 숫자만 남겨 0으로 시작하는 9~11자리인지. 빈 칸은 null. */

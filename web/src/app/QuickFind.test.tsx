@@ -237,6 +237,38 @@ describe("전체 찾기(Ctrl+K)", () => {
     await waitFor(() => expect(router.state.location.pathname + router.state.location.search).toBe("/customers?q=%EA%B9%80"));
   });
 
+  it("띄운 고객 판도 고친 게 있으면 닫기 전에 묻고, 저장하면 닫히며 원래 칸으로 돌아간다. 책임자의 더 보기는 모든 상태로", async () => {
+    mockFetch({
+      "GET /api/me": () => ({ body: me() }),
+      "GET /api/customers?q=%EB%B0%95%EA%B5%AC": () => ({ body: page([cust(), ...Array.from({ length: 5 }, (_, i) => cust({ id: i + 10, name: `박구${i}` }))], 6) }),
+      "GET /api/products/search?q=%EB%B0%95%EA%B5%AC": () => ({ body: { products: [] } }),
+      "GET /api/customers/1": () => ({ body: { customer: { ...cust(), version: "v1" } } }),
+      "PATCH /api/customers/1": () => ({ body: { customer: { id: 1 } } }),
+    });
+    const { router } = renderApp();
+    const link = within(await screen.findByRole("navigation", { name: "메뉴" })).getByRole("link", { name: "오늘" });
+    link.focus();
+    ctrlK();
+    await userEvent.type(await finder(), "박구");
+    await waitFor(() => expect(options()[0]).toContain("박구름"));
+    await userEvent.keyboard("{Enter}");
+    const dialog = await screen.findByRole("dialog", { name: "고객 정보" });
+    await userEvent.type(await within(dialog).findByLabelText("비고"), "!");
+    await userEvent.keyboard("{Escape}");
+    expect(await within(dialog).findByRole("group", { name: "고친 내용을 버릴까요?" })).toBeInTheDocument();
+    await userEvent.keyboard("{Escape}");
+    await waitFor(() => expect(within(dialog).getByLabelText("비고")).toHaveFocus());
+    await userEvent.keyboard("{Control>}{Enter}{/Control}");
+    await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+    await waitFor(() => expect(link).toHaveFocus());
+    expect(router.state.location.pathname).toBe("/");
+
+    ctrlK();
+    await userEvent.type(await finder(), "박구");
+    await userEvent.click(await screen.findByRole("option", { name: /고객 탭에서 더 보기/ }));
+    await waitFor(() => expect(router.state.location.search).toBe("?q=%EB%B0%95%EA%B5%AC&status=all"));
+  });
+
   it("다른 창이 떠 있으면 Ctrl+K로 겹쳐 열지 않는다", async () => {
     mockFetch({
       "GET /api/me": () => ({ body: staff() }),

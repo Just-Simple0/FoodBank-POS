@@ -140,7 +140,7 @@ describe("칸 맞추기", () => {
   });
 
   it("양식을 그대로 읽을 수 있다", () => {
-    const p = rowsFromSheet(readFirstSheet(templateFile(true)));
+    const p = rowsFromSheet(readFirstSheet(templateFile()));
     expect(p.rows).toEqual([]);
     expect(p.columns.recognized).toEqual(["이름", "생년월일", "성별", "상태", "행정구역", "주소", "전화번호", "보조 전화번호", "이용자구분", "이용자분류", "비고"]);
   });

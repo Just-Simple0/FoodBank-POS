@@ -3,13 +3,13 @@ import { Dialog } from "radix-ui";
 import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react";
 import { useNavigate } from "react-router";
 import { api } from "../api/client";
-import type { CustomerPage, CustomerStatus, CustomerView } from "../api/customers";
+import type { CustomerPage, CustomerView } from "../api/customers";
 import type { Product } from "../api/products";
 import { Button, Spinner } from "../components/Button";
 import { Icon, type IconName } from "../components/Icon";
 import { Kbd } from "../components/Kbd";
-import { Tag, type TagTone } from "../components/Tag";
 import { CustomerEditor, type EditorTarget } from "../features/customers/CustomerEditor";
+import { StatusTag } from "../features/customers/StatusTag";
 import { ProductEditor, type ProductTarget } from "../features/products/ProductEditor";
 import { cn } from "../lib/cn";
 import { formatDay, formatPhone } from "../lib/format";
@@ -22,7 +22,6 @@ const PER_GROUP = 5;
 const DEBOUNCE_MS = 150;
 const NONE_C: CustomerView[] = [];
 const NONE_P: Product[] = [];
-const STATUS_TONE: Record<CustomerStatus, TagTone> = { 지원: "green", 중단: "yellow", 제외: "neutral", 사망: "neutral" };
 
 type Item =
   | { kind: "customer"; key: string; customer: CustomerView }
@@ -62,7 +61,7 @@ function Mark({ text, q }: { text: string; q: string }) {
 
 /**
  * 전체 찾기(C안의 Ctrl+K). 고객 · 상품 · 화면을 한 칸에서 찾아 바로 간다.
- * 고객·상품을 고르면 지금 화면 위에 그 고치기 창을 열고, 닫으면 찾기를 열기 전 칸으로 초점이 돌아간다.
+ * 고객·상품을 고르면 지금 화면 위에 그 고치기 판·창을 열고, 닫으면 찾기를 열기 전 칸으로 초점이 돌아간다.
  */
 export function QuickFind({
   open,
@@ -109,7 +108,8 @@ export function QuickFind({
         navigate(item.screen.to);
         break;
       case "more":
-        navigate(item.what === "customers" ? `/customers?q=${encodeURIComponent(item.label)}` : `/products?q=${encodeURIComponent(item.label)}`);
+        // 책임자의 고객 탭은 평소 지원 고객만 보이니, 여기서 찾은 것과 같게 모든 상태로 연다.
+        navigate(item.what === "customers" ? `/customers?q=${encodeURIComponent(item.label)}${manager ? "&status=all" : ""}` : `/products?q=${encodeURIComponent(item.label)}`);
         break;
     }
   };
@@ -144,13 +144,16 @@ export function QuickFind({
           </Dialog.Content>
         </Dialog.Portal>
       </Dialog.Root>
-      <CustomerEditor
-        target={customerTarget}
-        manager={manager}
-        onClose={() => setCustomerTarget(null)}
-        onOpen={(id) => setCustomerTarget({ kind: "edit", id })}
-        restoreFocus={backToOrigin}
-      />
+      {customerTarget && (
+        <CustomerEditor
+          floating
+          target={customerTarget}
+          manager={manager}
+          onClose={() => setCustomerTarget(null)}
+          onOpen={(id) => setCustomerTarget({ kind: "edit", id })}
+          restoreFocus={backToOrigin}
+        />
+      )}
       <ProductEditor
         target={productTarget}
         manager={manager}
@@ -410,7 +413,7 @@ function ItemBody({ item, q, manager }: { item: Item; q: string; manager: boolea
             </span>
             <small className="num ml-2 text-[13px] text-mut">{sub}</small>
           </span>
-          {manager && c.status && <Tag tone={STATUS_TONE[c.status]}>{c.status}</Tag>}
+          {manager && c.status && <StatusTag status={c.status} />}
         </>
       );
     }

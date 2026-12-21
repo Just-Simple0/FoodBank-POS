@@ -31,15 +31,32 @@ function defaults(extra: string | undefined, height: string, padding: string, pa
 /** 표 줄 안처럼 좁은 곳의 고르는 칸. */
 export const smallSelectClass = "field h-8.5 rounded-ctl-sm pr-1 pl-2 text-[13.5px]";
 
-/** 이름표 + 입력 칸 + 오류. 오류는 칸 바로 아래에 빨간 글로, 고칠 방법을 적는다. */
-export function Field({ id, label, hint, error, children }: { id: string; label: string; hint?: string; error?: string; children: ReactNode }) {
+/** 이름표 + 입력 칸 + 오류. 오류는 칸 바로 아래에 빨간 글로, 고칠 방법을 적는다. extra는 이름표 옆 꼬리표(예: "승인 요청"). */
+export function Field({
+  id,
+  label,
+  hint,
+  extra,
+  error,
+  children,
+}: {
+  id: string;
+  label: string;
+  hint?: string;
+  extra?: ReactNode;
+  error?: string;
+  children: ReactNode;
+}) {
   return (
     <div className="flex min-w-0 flex-col gap-1.5">
-      <label htmlFor={id} className="flex items-baseline gap-1.5 text-[13.5px] font-bold">
-        {label}
-        {hint && " "}
-        {hint && <span className="text-[12.5px] font-medium text-mut">{hint}</span>}
-      </label>
+      <div className="flex items-baseline gap-1.5 text-[13.5px] font-bold">
+        <label htmlFor={id} className="flex items-baseline gap-1.5">
+          {label}
+          {hint && " "}
+          {hint && <span className="text-[12.5px] font-medium text-mut">{hint}</span>}
+        </label>
+        {extra}
+      </div>
       {children}
       {error && (
         <p id={`${id}-error`} className="flex items-center gap-[5px] text-[12.5px] font-semibold text-red">
