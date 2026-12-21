@@ -67,7 +67,7 @@ describe("오늘 화면", () => {
     const { router } = renderApp("/");
     const visits = await screen.findByRole("region", { name: "이용 고객 수" });
     expect(await within(visits).findByText("12")).toBeInTheDocument();
-    expect(within(visits).getByText(/2명 \(20%\) 증가/)).toHaveClass("text-rise");
+    expect(within(visits).getByText(/2명 \(20%\) 증가/)).toHaveClass("text-pine");
     // 그래프의 숫자는 키보드로 펼치는 표로도 본다(누르면 카드 링크가 아니라 표가 열린다).
     const summary = within(visits).getByText("표로 보기");
     expect(within(visits).getByRole("table", { name: "최근 영업일 방문 인원", hidden: true })).not.toBeVisible();
@@ -79,7 +79,7 @@ describe("오늘 화면", () => {
 
     const items = screen.getByRole("region", { name: "오늘 제공된 물품" });
     expect(within(items).getByText("30")).toBeInTheDocument();
-    expect(within(items).getByText(/10개 \(25%\) 감소/)).toHaveClass("text-fall");
+    expect(within(items).getByText(/10개 \(25%\) 감소/)).toHaveClass("text-red");
     const top = within(items).getAllByRole("listitem");
     expect(top.map((li) => li.textContent)).toEqual(["🥇1위쌀 10kg9개", "🥈2위두부5개", "🥉3위라면3개"]);
 
@@ -89,7 +89,7 @@ describe("오늘 화면", () => {
     expect(screen.getByText(/기준일 12월 16일 \(수\), 견준 날 12월 14일 \(월\)/)).toBeInTheDocument();
 
     await user.click(within(visits).getByRole("link", { name: "이용 고객 수" }));
-    await waitFor(() => expect(router.state.location.pathname).toBe("/statistics"));
+    await waitFor(() => expect(router.state.location.pathname).toBe("/records"));
     await router.navigate("/");
     // 다른 화면에서 돌아오면 숫자를 다시 읽는다(제공·상품 수정 뒤 옛 숫자가 남지 않게).
     await waitFor(() => expect(calls.filter((c) => c === "/api/dashboard")).toHaveLength(2));

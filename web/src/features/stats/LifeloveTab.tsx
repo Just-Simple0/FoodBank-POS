@@ -1,35 +1,53 @@
 import type { ColumnDef } from "@tanstack/react-table";
 import { useQueryClient } from "@tanstack/react-query";
-import { useMemo, useRef, useState } from "react";
+import { useMemo, useRef, useState, type ReactNode } from "react";
 import { cancelLifelove, exportLife, goneMessage, refreshAfterProvisionChange, useLifeList, type LifeRow, type LifeSort } from "../../api/stats";
 import { Button } from "../../components/Button";
 import { ConfirmDialog } from "../../components/ConfirmDialog";
 import { DataTable } from "../../components/DataTable";
+import { EmptyState } from "../../components/EmptyState";
+import { ErrorBox } from "../../components/ErrorBox";
+import { selectClass } from "../../components/Field";
+import { Kbd } from "../../components/Kbd";
+import { Note } from "../../components/Note";
+import { Segmented } from "../../components/Segmented";
 import { toastError, toastInfo, toastSuccess } from "../../components/toast";
 import { formatDateTime, formatDay } from "../../lib/format";
+import { josa } from "../../lib/josa";
+import { useSlashFocus } from "../../lib/useSlashFocus";
 import { download, lifeSheet } from "./exports";
-import { selectClass } from "../../components/Field";
-import { FilterRow, SearchBar, useClampPage, useListState } from "./ListControls";
+import { countOf, ExportButton, FieldSelect, PageSizeSelect, SearchField, StateCard, ToolRow, useClampPage, useListState } from "./ListControls";
+import { DELETE_FAILED, EXPORT_FAILED, REQUESTED, withFallback } from "./messages";
 import { currentQuarter } from "./periods";
-import { REQUESTED } from "./EditProvisionDialog";
-import { ErrorBox } from "../../components/ErrorBox";
 
-/** 생명사랑 제공 현황(분기별). 이용자구분·분류는 책임자만 본다. */
+const QUARTERS = [1, 2, 3, 4].map((n) => ({ value: String(n), label: `${n}분기` }));
+
+/** 생명사랑 제공 현황(REC-08, 09). 이용자구분·분류는 책임자만 본다. */
 export function LifeloveTab({ manager }: { manager: boolean }) {
   const qc = useQueryClient();
   const now = useMemo(() => currentQuarter(), []);
   const [year, setYear] = useState(now.year);
   const [q, setQ] = useState(now.q);
   const quarter = `${year}-Q${q}`;
-  const s = useListState<LifeSort>("date");
+  const s = useListState<LifeSort>("name");
   const list = useLifeList({ quarter, ...s.search, sort: s.sort.id, dir: s.sort.dir, page: s.page, pageSize: s.pageSize });
   const data = list.data;
   useClampPage(data, s.page, s.setPage);
   const [exporting, setExporting] = useState(false);
   // 닫힌 뒤에도 창을 잠깐 남겨 두어야 초점을 돌려줄 수 있어서, 대상과 열림을 따로 둔다.
-  const [cancelling, setCancelling] = useState<LifeRow | null>(null);
-  const [cancelOpen, setCancelOpen] = useState(false);
+  const [target, setTarget] = useState<LifeRow | null>(null);
+  const [asking, setAsking] = useState(false);
   const searchRef = useRef<HTMLInputElement>(null);
+  const focusRows = useRef<((id?: string) => boolean | void) | null>(null);
+  /** 창이 닫힌 뒤 초점을 둘 줄. */
+  const focusNext = useRef<string | null>(null);
+  useSlashFocus(searchRef);
+
+  const ask = (r: LifeRow) => {
+    focusNext.current = String(r.id);
+    setTarget(r);
+    setAsking(true);
+  };
 
   const fields = useMemo(
     () => [
@@ -46,73 +64,123 @@ export function LifeloveTab({ manager }: { manager: boolean }) {
     [manager],
   );
 
-  const columns = useMemo<ColumnDef<LifeRow>[]>(() => {
-    const cols: ColumnDef<LifeRow>[] = [
+  const columns = useMemo<ColumnDef<LifeRow>[]>(
+    () => [
+      { id: "name", accessorFn: (r) => r.name, header: "성명", cell: ({ row }) => <b className="block max-w-36 truncate font-bold">{row.original.name}</b> },
+      { id: "birth", accessorFn: (r) => r.birth, header: "생년월일", cell: ({ row }) => <span className="num whitespace-nowrap text-mut">{formatDay(row.original.birth)}</span> },
+      { id: "gender", header: "성별", enableSorting: false, cell: ({ row }) => row.original.gender ?? "-" },
+      ...(manager
+        ? ([
+            { id: "userType", header: "이용자구분", enableSorting: false, cell: ({ row }) => <span className="block max-w-56 truncate">{row.original.userType || "-"}</span> },
+            { id: "category", header: "이용자분류", enableSorting: false, cell: ({ row }) => <span className="block max-w-56 truncate">{row.original.category || "-"}</span> },
+          ] satisfies ColumnDef<LifeRow>[])
+        : []),
       {
-        id: "name",
-        accessorFn: (r) => r.name,
-        header: "성명",
+        id: "actions",
+        header: () => <span className="sr-only">지우기</span>,
+        enableSorting: false,
+        meta: { align: "right", className: "w-[230px]" },
+        // 고른 줄(또는 마우스가 올라간 줄)에만 보인다.
         cell: ({ row }) => (
-          <span className="block">
-            <span className="block max-w-36 truncate font-semibold">{row.original.name}</span>
-            <span className="num block text-sm text-mut">{formatDateTime(row.original.providedAt)}</span>
+          <span className="invisible inline-flex items-center gap-2 group-hover/row:visible group-data-active/row:visible">
+            <Button size="sm" variant="danger-soft" onClick={() => ask(row.original)} aria-label={`${row.original.name} ${formatDateTime(row.original.providedAt)} ${manager ? "생명사랑 지우기" : "삭제 요청"}`}>
+              {manager ? "생명사랑 지우기" : "삭제 요청"}
+            </Button>
+            <Kbd keys={["Delete"]} />
           </span>
         ),
       },
-      { id: "birth", accessorFn: (r) => r.birth, header: "생년월일", cell: ({ row }) => <span className="num whitespace-nowrap">{formatDay(row.original.birth)}</span> },
-      { id: "gender", header: "성별", enableSorting: false, cell: ({ row }) => row.original.gender ?? "-" },
-    ];
-    if (manager)
-      cols.push(
-        { id: "userType", header: "이용자구분", enableSorting: false, cell: ({ row }) => <span className="block max-w-36 truncate">{row.original.userType || "-"}</span> },
-        { id: "category", header: "이용자분류", enableSorting: false, cell: ({ row }) => <span className="block max-w-36 truncate">{row.original.category || "-"}</span> },
-      );
-    cols.push({
-      id: "actions",
-      header: "관리",
-      enableSorting: false,
-      meta: { align: "center" },
-      cell: ({ row }) => (
-        <Button size="sm" variant="quiet" className="text-red hover:text-red2" onClick={() => {
-            setCancelling(row.original);
-            setCancelOpen(true);
-          }}
-          aria-label={`${row.original.name} ${formatDateTime(row.original.providedAt)} 생명사랑 내역 지우기`}
-        >
-          지우기
-        </Button>
-      ),
-    });
-    return cols;
-  }, [manager]);
+    ],
+    [manager],
+  );
 
   async function doExport() {
     if (exporting) return;
     setExporting(true);
     try {
-      const rows = await exportLife({ quarter, ...s.flush(), sort: s.sort.id, dir: s.sort.dir });
-      if (!rows.length) toastInfo("내려받을 생명사랑 내역이 없어요.");
-      else await download(lifeSheet(rows, manager));
+      const all = await exportLife({ quarter, ...s.flush(), sort: s.sort.id, dir: s.sort.dir });
+      if (!all.length) toastInfo("내려받을 생명사랑 내역이 없어요.");
+      else {
+        const sheet = lifeSheet(all, manager);
+        await download(sheet);
+        toastSuccess(`${sheet.filename}를 내려받았어요.`);
+      }
     } catch (err) {
-      toastError(err, "내려받지 못했어요. 잠시 뒤 다시 시도하세요.");
+      toastError(withFallback(err, EXPORT_FAILED));
     } finally {
       setExporting(false);
     }
   }
 
   const years = Array.from({ length: 6 }, (_, i) => now.year - i);
-  const filtered = s.search.q !== "" || (s.search.field !== "" && s.search.fq !== "");
-  return (
-    <>
-      <FilterRow
-        actions={
-          <Button pending={exporting} onClick={() => void doExport()}>
-            엑셀 내려받기
-          </Button>
+  let body: ReactNode;
+  if (list.isError)
+    body = (
+      <StateCard>
+        <ErrorBox title="생명사랑 제공 현황을 불러오지 못했어요" onRetry={() => void list.refetch()} retrying={list.isFetching} />
+      </StateCard>
+    );
+  else if (data && data.total === 0)
+    body = (
+      <StateCard>
+        {s.search.q ? (
+          <EmptyState
+            title={`${josa(`‘${s.search.q}’`, "(으)로")} 찾은 생명사랑 제공 내역이 없어요`}
+            action={
+              <Button
+                size="sm"
+                onClick={() => {
+                  s.resetSearch();
+                  searchRef.current?.focus();
+                }}
+              >
+                검색어 지우기
+              </Button>
+            }
+          >
+            검색어를 바꾸거나 연도·분기를 다시 골라 보세요.
+          </EmptyState>
+        ) : (
+          <EmptyState title={`${year}년 ${q}분기에는 생명사랑 제공 내역이 없어요`}>연도나 분기를 다시 골라 보세요.</EmptyState>
+        )}
+      </StateCard>
+    );
+  else
+    body = (
+      <DataTable
+        fill
+        label="생명사랑 제공 현황"
+        columns={columns}
+        data={data?.lifelove}
+        getRowId={(r) => String(r.id)}
+        loading={list.isPending}
+        refreshing={list.isFetching && !list.isPending}
+        pageSize={s.pageSize}
+        rowNav
+        onRowKey={(e, row) => {
+          if (e.key !== "Delete" || e.repeat) return;
+          e.preventDefault();
+          ask(row);
+        }}
+        focusRowsRef={focusRows}
+        footHint={
+          <span className="flex items-center gap-1">
+            <Kbd keys={["↑", "↓"]} /> 옮기기 · <Kbd keys={["Delete"]} /> 지우기 · <Kbd keys={["/"]} /> 찾기
+          </span>
         }
-      >
-        <div>
-          <label htmlFor="life-year" className="mb-1.5 block text-sm font-semibold">
+        countText={(r) => `${year}년 ${q}분기 ${countOf(r, "명")}`}
+        footExtra={(data?.total ?? 0) > 10 && <PageSizeSelect state={s} />}
+        server={{ total: data?.total ?? 0, pageIndex: s.page - 1, onPageChange: (i) => s.setPage(i + 1), sorting: s.sorting, onSortingChange: s.onSortingChange }}
+      />
+    );
+
+  return (
+    <div className="flex min-h-0 flex-1 flex-col gap-3.5">
+      <ToolRow>
+        <SearchField state={s} inputRef={searchRef} focusRowsRef={focusRows} autoFocus />
+        <FieldSelect state={s} fields={fields} />
+        <span className="flex flex-wrap items-center gap-2">
+          <label htmlFor="life-year" className="text-[13.5px] font-bold whitespace-nowrap text-mut">
             연도
           </label>
           <select
@@ -122,7 +190,7 @@ export function LifeloveTab({ manager }: { manager: boolean }) {
               setYear(Number(e.target.value));
               s.resetSearch();
             }}
-            className={selectClass()}
+            className={selectClass("w-[120px]")}
           >
             {years.map((y) => (
               <option key={y} value={y}>
@@ -130,79 +198,57 @@ export function LifeloveTab({ manager }: { manager: boolean }) {
               </option>
             ))}
           </select>
-        </div>
-        <div>
-          <label htmlFor="life-q" className="mb-1.5 block text-sm font-semibold">
-            분기
-          </label>
-          <select
-            id="life-q"
-            value={q}
-            onChange={(e) => {
-              setQ(Number(e.target.value));
+          <Segmented
+            label="분기"
+            hideLabel
+            value={String(q)}
+            options={QUARTERS}
+            onChange={(v) => {
+              setQ(Number(v));
               s.resetSearch();
             }}
-            className={selectClass()}
-          >
-            {[1, 2, 3, 4].map((n) => (
-              <option key={n} value={n}>
-                {n}분기
-              </option>
-            ))}
-          </select>
-        </div>
-      </FilterRow>
+            className="ml-1"
+          />
+        </span>
+        <ExportButton pending={exporting} disabled={!data?.total} onClick={() => void doExport()} />
+      </ToolRow>
+      {!manager && <Note className="shrink-0">지원 중인 고객만 보여요. 생명사랑 지우기는 책임자가 승인하면 반영돼요.</Note>}
+      {body}
 
-      <SearchBar state={s} fields={fields} placeholder={manager ? "성명, 생년월일, 성별, 이용자구분·분류…" : "성명, 생년월일, 성별…"} inputRef={searchRef} />
-
-      {list.isError ? (
-        <ErrorBox title="생명사랑 내역을 불러오지 못했어요" onRetry={() => void list.refetch()} retrying={list.isFetching} />
-      ) : (
-        <DataTable
-          label="생명사랑 제공 현황"
-          columns={columns}
-          data={data?.lifelove}
-          getRowId={(r) => String(r.id)}
-          loading={list.isPending}
-          refreshing={list.isFetching && !list.isPending}
-          pageSize={s.pageSize}
-          empty={
-            <span>
-              생명사랑 제공 내역이 없어요.
-              <span className="mt-1 block text-sm text-mut">{filtered ? "검색어를 바꾸거나 분기를 다시 골라 보세요." : "분기를 다시 골라 보세요."}</span>
+      {target && (
+        <ConfirmDialog
+          open={asking}
+          onOpenChange={setAsking}
+          destructive
+          title={manager ? `${target.name} 고객의 생명사랑 표시를 지울까요?` : `${target.name} 고객의 생명사랑 표시 삭제를 요청할까요?`}
+          description={
+            <span className="keep-lines">
+              {`${formatDateTime(target.providedAt)} 제공이에요.\n${manager ? "생명사랑 표시만 떼고 제공 내역은 그대로 남아요." : "책임자가 승인하면 표시가 떼어져요. 제공 내역은 그대로 남아요."}`}
             </span>
           }
-          server={{ total: data?.total ?? 0, pageIndex: s.page - 1, onPageChange: (i) => s.setPage(i + 1), sorting: s.sorting, onSortingChange: s.onSortingChange }}
-        />
-      )}
-
-      {cancelling && (
-        <ConfirmDialog
-          open={cancelOpen}
-          onOpenChange={setCancelOpen}
-          title={manager ? "생명사랑 내역을 지울까요?" : "생명사랑 내역 삭제를 요청할까요?"}
-          description={
-            <>
-              {cancelling.name}, {formatDateTime(cancelling.providedAt)} 제공이에요.{" "}
-              {manager ? "생명사랑 표시만 떼고 제공 내역은 그대로 남아요." : "책임자가 승인하면 생명사랑 표시가 떼어지고, 제공 내역은 그대로 남아요."}
-            </>
-          }
-          confirmLabel={manager ? "생명사랑 내역 지우기" : "삭제 요청"}
-          destructive
-          restoreFocus={manager ? () => searchRef.current?.focus() : undefined}
+          confirmLabel={manager ? "생명사랑 지우기" : "삭제 요청"}
+          restoreFocus={() => {
+            if (!focusNext.current || !focusRows.current?.(focusNext.current)) searchRef.current?.focus();
+          }}
           onConfirm={async () => {
+            const rows = data?.lifelove ?? [];
+            const i = rows.findIndex((r) => r.id === target.id);
+            const next = rows[i + 1] ?? rows[i - 1];
+            let removed = true;
             try {
-              const r = await cancelLifelove(cancelling.id, cancelling.version);
-              toastSuccess(r.kind === "requested" ? REQUESTED : "생명사랑 내역을 지웠어요.");
+              const r = await cancelLifelove(target.id, target.version);
+              toastSuccess(r.kind === "requested" ? REQUESTED : "생명사랑 표시를 지웠어요.");
+              removed = r.kind === "done";
             } catch (err) {
               const gone = goneMessage(err);
-              if (!gone) throw err;
+              if (!gone) throw withFallback(err, DELETE_FAILED);
               toastError(undefined, gone);
             }
+            if (removed) focusNext.current = next ? String(next.id) : null;
             await refreshAfterProvisionChange(qc);
           }}
         />
       )}
-    </>
+    </div>
   );
 }

@@ -56,18 +56,20 @@ export function quickRange(id: QuickRange, today = todayKst()): { from: string; 
   }
 }
 
-/** 회계연도(3월 시작) 'YY-YY'. 지금 것부터 n개(예전 앱은 6개). */
-export function fiscalYears(n = 6, today = todayKst()): string[] {
-  const y = Number(today.slice(0, 4));
-  const m = Number(today.slice(5, 7));
-  const start = m >= 3 ? y : y - 1;
-  return Array.from({ length: n }, (_, i) => `${pad((start - i) % 100)}-${pad((start - i + 1) % 100)}`);
-}
+type VisitRange = "thisFiscal" | "lastFiscal" | "month" | "lastMonth";
+/** 방문 일자의 바로 고르기. 회계연도는 3월에 시작한다. */
+export const VISIT_RANGES: { id: VisitRange; label: string }[] = [
+  { id: "thisFiscal", label: "올해 회계연도" },
+  { id: "lastFiscal", label: "지난 회계연도" },
+  { id: "month", label: "이번 달" },
+  { id: "lastMonth", label: "지난 달" },
+];
 
-/** 'YY-YY' → "2026년 3월 ~ 2027년 2월". */
-export function fiscalLabel(fy: string): string {
-  const a = 2000 + Number(fy.slice(0, 2));
-  return `${a}년 3월 ~ ${a + 1}년 2월`;
+export function visitRange(id: VisitRange, today = todayKst()): { from: string; to: string } {
+  if (id === "month" || id === "lastMonth") return quickRange(id, today);
+  const y = Number(today.slice(0, 4)) - (Number(today.slice(5, 7)) >= 3 ? 0 : 1);
+  if (id === "thisFiscal") return { from: `${y}-03-01`, to: today };
+  return { from: `${y - 1}-03-01`, to: addDays(`${y}-03-01`, -1) };
 }
 
 export function currentQuarter(today = todayKst()): { year: number; q: number } {
@@ -79,6 +81,35 @@ const weekday = ["일", "월", "화", "수", "목", "금", "토"];
 export function dayWithWeekday(day: string): string {
   const w = new Date(`${day}T00:00:00Z`).getUTCDay();
   return `${Number(day.slice(5, 7))}월 ${Number(day.slice(8, 10))}일 (${weekday[w]})`;
+}
+
+/** 'YYYY-MM-DD' → "12. 16.". 올해가 아니면 연도까지 "2025. 12. 16.". */
+export function shortDay(day: string, today = todayKst()): string {
+  const md = `${Number(day.slice(5, 7))}. ${Number(day.slice(8, 10))}.`;
+  return day.slice(0, 4) === today.slice(0, 4) ? md : `${day.slice(0, 4)}. ${md}`;
+}
+
+/** 'YYYY-MM-DD' → "12. 16.(수)". 올해가 아니면 연도까지. */
+export function shortDayWeek(day: string, today = todayKst()): string {
+  return `${shortDay(day, today)}(${weekday[new Date(`${day}T00:00:00Z`).getUTCDay()]})`;
+}
+
+/** 표 아래 건수 앞에 적는 기간: "오늘", "어제", "12월", "12. 12.–12. 18.", 해가 다르면 연도까지. */
+export function rangeText(r: { from: string; to: string }, today = todayKst()): string {
+  if (r.from === r.to) return r.to === today ? "오늘" : r.to === addDays(today, -1) ? "어제" : shortDay(r.to, today);
+  if (r.from === monthStart(r.to) && (r.to === today || r.to === monthEnd(r.to))) {
+    const m = `${Number(r.to.slice(5, 7))}월`;
+    return r.to.slice(0, 4) === today.slice(0, 4) ? m : `${r.to.slice(0, 4)}년 ${m}`;
+  }
+  return fullRangeText(r, r.from.slice(0, 4) === today.slice(0, 4) && r.to.slice(0, 4) === today.slice(0, 4));
+}
+
+/** "2026. 3. 1.–12. 18."처럼 앞 날짜에 연도를 적고, 해를 넘기면 뒤 날짜에도. noYear면 연도 없이. */
+export function fullRangeText(r: { from: string; to: string }, noYear = false): string {
+  const md = (d: string) => `${Number(d.slice(5, 7))}. ${Number(d.slice(8, 10))}.`;
+  const a = noYear ? md(r.from) : `${r.from.slice(0, 4)}. ${md(r.from)}`;
+  if (r.from === r.to) return a;
+  return `${a}–${r.from.slice(0, 4) === r.to.slice(0, 4) ? "" : `${r.to.slice(0, 4)}. `}${md(r.to)}`;
 }
 
 /** 'YYYY-MM-DD' → '2026.12.16' (엑셀·파일 이름용, 예전 앱과 같은 모양). */

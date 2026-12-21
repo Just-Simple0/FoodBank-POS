@@ -55,7 +55,7 @@ function ExcelBackup() {
     setBusy(kind);
     try {
       if (kind === "provisions") {
-        const rows = await exportProvisions({ ...range, q: "", field: "", fq: "", exact: false, sort: "date", dir: "asc" });
+        const rows = await exportProvisions({ ...range, q: "", field: "", exact: false, sort: "date", dir: "asc" });
         if (rows.length === 0) return toastInfo("이 기간에는 제공 내역이 없어요.");
         await download(provisionBackupSheet(rows, range.from, range.to));
         toastSuccess(`제공 내역 ${formatCount(rows.length)}건을 엑셀로 내려받았어요.`);

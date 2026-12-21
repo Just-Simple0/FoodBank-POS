@@ -8,7 +8,7 @@ import { ErrorBox } from "../../components/ErrorBox";
 import { PageHeader } from "../../components/PageHeader";
 import { cn } from "../../lib/cn";
 import { formatCount, formatDay, todayKst } from "../../lib/format";
-import { Change } from "../stats/StatCards";
+import { changeOf } from "../stats/StatCards";
 import { addDays, dayWithWeekday } from "../stats/periods";
 import { SNACK_DRINK_DAYS, FOOD_DAILY_DAYS } from "./ExpiryDialog";
 // 날짜 계산기(#28로 숨김): 살릴 때 위 줄을 지우고 아래 줄의 주석을 푼다.
@@ -46,14 +46,14 @@ export function DashboardPage() {
         <ErrorBox className="mb-4" title="오늘 숫자를 불러오지 못했어요" onRetry={() => void q.refetch()} retrying={q.isFetching} />
       )}
       <div className="grid gap-4 md:grid-cols-2">
-        <Card title={<Link to="/statistics" className="stretch">이용 고객 수</Link>} busy={q.isPending}>
+        <Card title={<Link to="/records" className="stretch">이용 고객 수</Link>} busy={q.isPending}>
           <Big value={d?.visitors} unit="명" />
           {d && <Versus now={d.visitors} prev={d.prevVisitors} unit="명" />}
           {/* 그래프와 '표로 보기'는 카드 덮개 위에 둬 마우스를 올리거나 펼칠 수 있게 한다. */}
           <div className="relative z-[1] mt-3">{d ? <VisitTrend data={d.visits} /> : <Skeleton className="h-36" />}</div>
         </Card>
 
-        <Card title={<Link to="/statistics" className="stretch">오늘 제공된 물품</Link>} busy={q.isPending}>
+        <Card title={<Link to="/records" className="stretch">오늘 제공된 물품</Link>} busy={q.isPending}>
           <Big value={d?.items} unit="개" prefix="총" />
           {d && <Versus now={d.items} prev={d.prevItems} unit="개" />}
           <div className="mt-3">
@@ -169,6 +169,19 @@ function Versus({ now, prev, unit }: { now: number; prev: number; unit: string }
       <span className="text-sm text-mut">이전 대비</span>
       <Change now={now} prev={prev} unit={unit} />
     </div>
+  );
+}
+
+/** 늘면 초록 ▲, 줄면 빨강 ▼(4판 오늘 화면과 같은 색). 기록 탭의 숫자 카드는 색 없이 말로만 보인다. */
+function Change({ now, prev, unit }: { now: number; prev: number; unit: string }) {
+  const c = changeOf(now, prev);
+  if (c.kind === "same") return <p className="mt-1 text-sm text-mut">변동 없음</p>;
+  return (
+    <p className={cn("num mt-1 text-sm font-semibold", c.kind === "up" ? "text-pine" : "text-red")}>
+      <span aria-hidden="true">{c.kind === "up" ? "▲" : "▼"} </span>
+      {formatCount(c.diff)}
+      {unit} ({c.pct}%) {c.kind === "up" ? "증가" : "감소"}
+    </p>
   );
 }
 

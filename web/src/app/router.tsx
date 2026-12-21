@@ -5,7 +5,7 @@ import { ProvisionPage } from "../features/provision/ProvisionPage";
 import { DashboardPage } from "../features/dashboard/DashboardPage";
 import { CustomersPage } from "../features/customers/CustomersPage";
 import { ProductsPage } from "../features/products/ProductsPage";
-import { StatisticsPage } from "../features/stats/StatisticsPage";
+import { OldStatisticsPath, StatisticsPage } from "../features/stats/StatisticsPage";
 import { AdminPage } from "../features/admin/AdminPage";
 import { AppShell } from "./AppShell";
 import { Gate } from "./Gate";
@@ -32,7 +32,16 @@ export const routes = [
       },
       // 상품 정보·추가 판, 엑셀 올리기, 바코드 인쇄가 주소에 남는다. 판을 열고 닫아도 목록은 그대로 있게 한 화면이 맡는다.
       { path: "products/*", element: <ProductsPage /> },
-      { path: "statistics", element: <StatisticsPage /> },
+      {
+        path: "records",
+        element: <StatisticsPage />,
+        // 탭과 열린 제공(:id)은 StatisticsPage가 주소를 보고 그린다. 옮겨 다녀도 화면이 새로 만들어지지 않게 한 화면 아래에 둔다.
+        children: [
+          { index: true, element: null },
+          { path: ":sub", element: null },
+        ],
+      },
+      { path: "statistics", element: <OldStatisticsPath /> },
       { path: "me", element: <MePage /> },
       {
         path: "admin",

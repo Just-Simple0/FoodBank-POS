@@ -54,7 +54,7 @@ describe("전체 찾기(Ctrl+K)", () => {
     await finder();
     const list = options();
     expect(list).toContain("창구 › 물품 교환");
-    expect(list).toContain("기록 › 생명사랑 제공 현황");
+    expect(list).toContain("기록 › 생명사랑");
     expect(list.some((t) => t?.startsWith("관리"))).toBe(false);
   });
 

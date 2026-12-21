@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { LifeRow, ProvisionRow } from "../../api/stats";
 import { kstDateTime, lifeSheet, provisionSheet, visitSheet } from "./exports";
-import { addMonths, currentQuarter, dayWithWeekday, fiscalLabel, fiscalYears, monthEnd, quickRange } from "./periods";
+import { addMonths, currentQuarter, dayWithWeekday, fullRangeText, monthEnd, quickRange, rangeText, shortDay, shortDayWeek, visitRange } from "./periods";
 import { changeOf } from "./StatCards";
 
 // 모두 지어낸 값.
@@ -61,12 +61,27 @@ describe("기간 계산", () => {
   });
 
   it("회계연도는 3월에 바뀌고, 분기는 달력대로", () => {
-    expect(fiscalYears(2, "2026-02-28")).toEqual(["25-26", "24-25"]);
-    expect(fiscalYears(1, "2026-03-01")).toEqual(["26-27"]);
-    expect(fiscalYears(2, "2099-12-01")).toEqual(["99-00", "98-99"]);
-    expect(fiscalLabel("26-27")).toBe("2026년 3월 ~ 2027년 2월");
+    expect(visitRange("thisFiscal", "2026-02-28")).toEqual({ from: "2025-03-01", to: "2026-02-28" });
+    expect(visitRange("thisFiscal", "2026-03-01")).toEqual({ from: "2026-03-01", to: "2026-03-01" });
+    expect(visitRange("lastFiscal", "2026-02-28")).toEqual({ from: "2024-03-01", to: "2025-02-28" });
+    // 윤년의 2월 29일까지
+    expect(visitRange("lastFiscal", "2028-12-01")).toEqual({ from: "2027-03-01", to: "2028-02-29" });
+    expect(visitRange("lastMonth", "2026-01-10")).toEqual({ from: "2025-12-01", to: "2025-12-31" });
     expect(currentQuarter("2026-12-16")).toEqual({ year: 2026, q: 4 });
     expect(dayWithWeekday("2026-12-16")).toBe("12월 16일 (수)");
+  });
+
+  it("표 아래와 문구에 적는 날짜", () => {
+    const t = "2026-12-18";
+    expect(rangeText({ from: t, to: t }, t)).toBe("오늘");
+    expect(rangeText({ from: "2026-12-17", to: "2026-12-17" }, t)).toBe("어제");
+    expect(rangeText({ from: "2026-12-12", to: t }, t)).toBe("12. 12.–12. 18.");
+    expect(rangeText({ from: "2026-12-01", to: t }, t)).toBe("12월");
+    expect(rangeText({ from: "2025-11-01", to: "2025-11-30" }, t)).toBe("2025년 11월");
+    expect(rangeText({ from: "2025-11-01", to: "2026-01-31" }, t)).toBe("2025. 11. 1.–2026. 1. 31.");
+    expect(fullRangeText({ from: "2026-03-01", to: t })).toBe("2026. 3. 1.–12. 18.");
+    expect(shortDayWeek(t, t)).toBe("12. 18.(금)");
+    expect(shortDay("2025-12-18", t)).toBe("2025. 12. 18.");
   });
 
   it("앞 영업일과 견준 변화", () => {

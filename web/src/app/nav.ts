@@ -13,6 +13,6 @@ export const NAV: NavItem[] = [
   { to: "/provision", label: "창구", icon: "scan" },
   { to: "/customers", label: "고객", icon: "user" },
   { to: "/products", label: "상품", icon: "box" },
-  { to: "/statistics", label: "기록", icon: "chart" },
+  { to: "/records", label: "기록", icon: "chart" },
   { to: "/admin", label: "관리", icon: "gear", managerOnly: true },
 ];
