@@ -1,9 +1,10 @@
 import { Router } from "express";
 import { z } from "zod";
 import { audit } from "../access.js";
-import { applyApproval, CUSTOMER_APPROVAL_TYPES, type ApprovalRow } from "../customer-store.js";
-import type { Client, Pool } from "../db.js";
-import { withTx } from "../db.js";
+import { summarySchema } from "../customer-import.js";
+import { applyApproval, CUSTOMER_APPROVAL_TYPES, planBulkRequest, type ApprovalRow, type BulkPayload } from "../customer-store.js";
+import type { Client, Pool, Queryable } from "../db.js";
+import { readSnapshot, withTx } from "../db.js";
 import { HttpError } from "../errors.js";
 import { requireAccess, requireManager, type AccessDeps } from "../gate.js";
 import { dayKey, kstDate } from "../kst.js";
@@ -13,37 +14,78 @@ import { text } from "../text.js";
 
 const idParam = z.object({ id: z.coerce.number().int().positive() });
 const listQuery = z.object({ status: z.enum(["pending", "approved", "rejected", "cancelled"]).default("pending") });
-const approveBody = z.object({ allowDuplicate: z.boolean().default(false) });
+const approveBody = z.object({
+  allowDuplicate: z.boolean().default(false),
+  /** 엑셀 올리기: 요청할 때와 숫자가 달라졌을 때, 책임자가 화면에서 보고 승인한 새 결과. */
+  expected: summarySchema.optional(),
+});
 const rejectBody = z.object({ note: text().pipe(z.string().trim().max(200)).default("") });
 
 const COLS = "id, type, target_id, payload, changes, status, requested_by, requested_at, decided_by, decided_at, decision_note, applied_result";
+
+/** 예전 앱에서 옮겨 온 요청의 target_id는 숫자가 아닐 수 있어 CASE로 막는다. */
+const TARGET_ID = "CASE WHEN a.target_id ~ '^[0-9]{1,18}$' THEN a.target_id::bigint END";
+/**
+ * 책임자의 승인 화면에만 싣는 것(4판 AD-01·AD-02).
+ * - saved_note: 담당자가 이 요청과 함께 고쳐 바로 저장된 비고(#34). 한 트랜잭션이라 감사 기록의 시각이 요청 시각과 같다.
+ * - from_main_pc: 메인 PC(공용 계정의 기기)에서 고른 직원으로 보낸 요청.
+ * - batch: 한 번에 함께 보낸 고객 등록(#38). 한 트랜잭션으로 들어와 요청 시각이 같다.
+ * - provision: 제공 요청의 지금 제공 내역. target_gone: 대상이 그사이 지워졌는지.
+ */
+const MANAGER_COLS = `,
+              CASE WHEN a.type = 'customer_update' THEN (
+                SELECT COALESCE(l.data->>'to', '') FROM audit_logs l
+                 WHERE l.type = 'customer_note_changed' AND l.created_at = a.requested_at AND l.actor = a.requested_by AND l.data->>'customerId' = a.target_id LIMIT 1
+              ) END AS saved_note,
+              EXISTS (
+                SELECT 1 FROM audit_logs l
+                 WHERE l.type = 'approval_requested' AND l.created_at = a.requested_at AND l.data->>'approvalId' = a.id::text AND l.data ? 'shared_device_id'
+              ) AS from_main_pc,
+              CASE WHEN a.type = 'customer_add' THEN (
+                SELECT jsonb_agg(jsonb_build_object('id', b.id, 'name', b.payload->'customer'->>'name', 'status', b.status) ORDER BY b.id) FROM approvals b
+                 WHERE b.type = 'customer_add' AND b.requested_by = a.requested_by AND b.requested_at = a.requested_at
+              ) END AS batch,
+              CASE WHEN a.type IN ('provision_update', 'provision_delete', 'lifelove_delete') THEN (
+                SELECT jsonb_build_object('handledBy', p.handled_by, 'total', p.total, 'items',
+                         COALESCE((SELECT jsonb_agg(jsonb_build_object('name', i.name, 'quantity', i.quantity) ORDER BY i.id) FROM provision_items i WHERE i.provision_id = p.id), '[]'::jsonb))
+                  FROM provisions p WHERE p.id = ${TARGET_ID}
+              ) END AS provision,
+              CASE WHEN a.type IN ('customer_update', 'customer_delete') THEN tc.id IS NULL
+                   WHEN a.type IN ('provision_update', 'provision_delete', 'lifelove_delete') THEN NOT EXISTS (SELECT 1 FROM provisions p WHERE p.id = ${TARGET_ID})
+                   WHEN a.type = 'product_delete' THEN NOT EXISTS (SELECT 1 FROM products p WHERE p.id = ${TARGET_ID})
+                   ELSE false END AS target_gone`;
 
 /**
  * 목록 화면용: 요청자·처리자 이름과, 고객 고치기·지우기 요청이면 대상 고객의 지금 이름도 함께 읽는다.
  * allSupport가 false면(담당자의 '내가 보낸 승인 요청') 지금 지원 중인 고객의 이름·생년월일만 싣는다.
  * 담당자는 비지원 고객을 볼 수 없으므로(설계 3장), 요청한 뒤 비지원으로 바뀐 고객은 target_hidden으로만 알린다.
  */
-function listSelect(allStatuses: boolean): string {
+export function approvalSelect(allStatuses: boolean): string {
   const visible = allStatuses ? "true" : "tc.status = '지원'";
   return `SELECT ${COLS.split(", ").map((c) => `a.${c}`).join(", ")}, ru.display_name AS requested_by_name, du.display_name AS decided_by_name,
               CASE WHEN ${visible} THEN tc.name END AS target_name,
               CASE WHEN ${visible} THEN to_char(tc.birth, 'YYYY-MM-DD') END AS target_birth,
-              (tc.id IS NOT NULL AND NOT (${visible})) AS target_hidden
+              (tc.id IS NOT NULL AND NOT (${visible})) AS target_hidden${allStatuses ? MANAGER_COLS : ""}
          FROM approvals a
          LEFT JOIN users ru ON ru.tailscale_login = a.requested_by
          LEFT JOIN users du ON du.tailscale_login = a.decided_by
          LEFT JOIN customers tc ON a.type IN ('customer_update', 'customer_delete') AND tc.id::text = a.target_id`;
 }
 
-type ListRow = ApprovalRow & {
+export type ApprovalListRow = ApprovalRow & {
   requested_by_name?: string | null;
   decided_by_name?: string | null;
   target_name?: string | null;
   target_birth?: string | null;
   target_hidden?: boolean;
+  saved_note?: string | null;
+  from_main_pc?: boolean;
+  batch?: { id: number; name: string | null; status: string }[] | null;
+  provision?: { handledBy: string | null; total: number; items: { name: string; quantity: number }[] } | null;
+  target_gone?: boolean;
 };
 
-function view(a: ListRow, forManager = true) {
+export function approvalView(a: ApprovalListRow, forManager = true) {
   // 일괄 올리기 요청은 줄이 많아 목록에는 줄 수와 요약, 중단될 고객만 싣는다.
   // 담당자의 '내가 보낸 승인 요청'에는 중단될 고객 이름을 싣지 않는다: 승인 뒤에는 볼 수 없는 고객이 된다(설계 3장).
   const payload =
@@ -65,11 +107,51 @@ function view(a: ListRow, forManager = true) {
     // 담당자가 지금 볼 수 없는 고객(비지원)이면 이름 없이 targetHidden만.
     ...(a.target_name !== undefined ? { target: a.target_name === null ? null : { name: a.target_name, birth: a.target_birth ?? null } } : {}),
     ...(a.target_hidden ? { targetHidden: true } : {}),
+    ...(a.saved_note != null ? { savedNote: a.saved_note } : {}),
+    ...(a.from_main_pc ? { fromMainPc: true } : {}),
+    ...(a.batch && a.batch.length > 1 ? { batch: a.batch } : {}),
+    ...(a.provision ? { provision: a.provision } : {}),
+    ...(a.target_gone ? { targetGone: true } : {}),
     requestedAt: a.requested_at,
     decidedBy: a.decided_by,
     decidedAt: a.decided_at,
     note: a.decision_note,
     result: a.applied_result,
+  };
+}
+
+/**
+ * 엑셀 올리기 요청의 줄 미리 보기: 지금 승인하면 누가 중단되고, 누가 새로 들어오고, 누구의 어느 칸이 바뀌는지.
+ * 요청한 뒤 고객이 바뀌었으면 숫자가 요청할 때와 다르다(승인할 때 이 숫자로 다시 묻는다).
+ */
+async function bulkPreview(db: Queryable, payload: BulkPayload, today: string) {
+  const plan = await planBulkRequest(db, payload, today);
+  const ids = [...plan.stop.map((s) => s.id), ...plan.rows.filter((r) => r.action === "update").map((r) => r.customerId!)];
+  const { rows } = await db.query<{ id: number; name: string; birth: string | null; region1: string; last_visit: string | null }>(
+    `SELECT c.id, c.name, c.birth, c.region1,
+            GREATEST((SELECT max(v.visit_date) FROM visits v WHERE v.customer_id = c.id),
+                     (SELECT max((p.provided_at AT TIME ZONE 'Asia/Seoul')::date) FROM provisions p WHERE p.customer_id = c.id)) AS last_visit
+       FROM customers c WHERE c.id = ANY($1::bigint[])`,
+    [ids],
+  );
+  const byId = new Map(rows.map((r) => [r.id, r]));
+  return {
+    summary: plan.summary,
+    stop: plan.stop.map((s) => ({ id: s.id, name: s.name, birth: s.birth, region1: byId.get(s.id)?.region1 ?? "", lastVisit: byId.get(s.id)?.last_visit ?? null })),
+    added: plan.rows
+      .filter((r) => r.action === "new")
+      .map((r) => ({ row: r.row, name: r.values.name ?? "", birth: r.values.birth ?? null, region1: r.values.region1 ?? "", userType: r.values.userType ?? "" })),
+    updated: plan.rows
+      .filter((r) => r.action === "update")
+      .map((r) => {
+        const c = byId.get(r.customerId!);
+        return {
+          id: r.customerId!,
+          name: c?.name ?? "",
+          birth: c?.birth ?? null,
+          changes: Object.fromEntries(Object.entries(r.values).map(([k, to]) => [k, { from: (r.before as Record<string, unknown> | undefined)?.[k] ?? null, to }])),
+        };
+      }),
   };
 }
 
@@ -100,13 +182,27 @@ export function adminApprovalsRouter(pool: Pool, deps: AccessDeps, now: () => Da
   r.get("/", async (req, res) => {
     const { status } = listQuery.parse(req.query);
     // 관리 화면에 요청자·처리자 이름과, 고객 요청이면 대상 고객의 이름도 보인다.
-    const { rows } = await pool.query<ListRow>(`${listSelect(true)} WHERE a.status = $1 ORDER BY a.requested_at DESC, a.id DESC LIMIT 200`, [status]);
-    res.json({ approvals: rows.map((a) => view(a)) });
+    const { rows } = await pool.query<ApprovalListRow>(`${approvalSelect(true)} WHERE a.status = $1 ORDER BY a.requested_at DESC, a.id DESC LIMIT 200`, [status]);
+    res.json({ approvals: rows.map((a) => approvalView(a)) });
+  });
+
+  // 요청 하나(판). 엑셀 올리기는 기다리는 동안만 줄 미리 보기를 함께 준다(처리한 뒤에는 지금 고객과 맞춰 볼 수 없다).
+  r.get("/:id", async (req, res) => {
+    const { id } = idParam.parse(req.params);
+    const out = await readSnapshot(pool, async (c) => {
+      const { rows } = await c.query<ApprovalListRow>(`${approvalSelect(true)} WHERE a.id = $1`, [id]);
+      const a = rows[0];
+      if (!a) throw new HttpError(404, "APPROVAL_NOT_FOUND", "없는 요청이에요.");
+      const preview =
+        a.type === "customer_bulk_upload" && a.status === "pending" ? await bulkPreview(c, a.payload as BulkPayload, dayKey(kstDate(now()))) : undefined;
+      return { approval: approvalView(a), ...(preview ? { preview } : {}) };
+    });
+    res.json(out);
   });
 
   r.post("/:id/approve", async (req, res) => {
     const { id } = idParam.parse(req.params);
-    const { allowDuplicate } = approveBody.parse(req.body);
+    const { allowDuplicate, expected } = approveBody.parse(req.body);
     const me = req.access!.user;
     const out = await withTx(pool, async (c) => {
       // 상품 지우기 요청은 승인 요청 줄보다 상품 지우기 잠금을 먼저 잡는다(책임자의 직접 지우기와 같은 순서).
@@ -116,7 +212,7 @@ export function adminApprovalsRouter(pool: Pool, deps: AccessDeps, now: () => Da
       const a = await lockPending(c, id);
       let result: Record<string, unknown>;
       if ((CUSTOMER_APPROVAL_TYPES as readonly string[]).includes(a.type)) {
-        result = await applyApproval(c, a, me.tailscale_login, dayKey(kstDate(now())), allowDuplicate);
+        result = await applyApproval(c, a, me.tailscale_login, dayKey(kstDate(now())), allowDuplicate, expected);
       } else if ((PROVISION_APPROVAL_TYPES as readonly string[]).includes(a.type)) {
         result = await applyProvisionApproval(c, a, me.tailscale_login, now());
       } else if ((PRODUCT_APPROVAL_TYPES as readonly string[]).includes(a.type)) {
@@ -132,7 +228,7 @@ export function adminApprovalsRouter(pool: Pool, deps: AccessDeps, now: () => Da
       await audit(c, "approval_approved", me.tailscale_login, { approvalId: id, type: a.type, ...result });
       return rows[0]!;
     });
-    res.json({ approval: view(out) });
+    res.json({ approval: approvalView(out) });
   });
 
   r.post("/:id/reject", async (req, res) => {
@@ -149,7 +245,7 @@ export function adminApprovalsRouter(pool: Pool, deps: AccessDeps, now: () => Da
       await audit(c, "approval_rejected", me.tailscale_login, { approvalId: id, type: a.type });
       return rows[0]!;
     });
-    res.json({ approval: view(out) });
+    res.json({ approval: approvalView(out) });
   });
 
   return r;
@@ -164,11 +260,11 @@ export function myApprovalsRouter(pool: Pool, deps: AccessDeps): Router {
     // 내 정보 화면의 '내가 보낸 승인 요청': 관리 화면과 같은 모양(처리자 이름·대상 고객·거부 사유)으로.
     // 요청 이력·처리 결과는 늘 남기되, 대상 고객의 지금 이름은 지금 볼 수 있는 고객만(담당자는 지원 중인 고객).
     const me = req.access!.user;
-    const { rows } = await pool.query<ListRow>(
-      `${listSelect(me.role === "manager")} WHERE a.requested_by = $1 ORDER BY a.requested_at DESC, a.id DESC LIMIT 100`,
+    const { rows } = await pool.query<ApprovalListRow>(
+      `${approvalSelect(me.role === "manager")} WHERE a.requested_by = $1 ORDER BY a.requested_at DESC, a.id DESC LIMIT 100`,
       [me.tailscale_login],
     );
-    res.json({ approvals: rows.map((a) => view(a, me.role === "manager")) });
+    res.json({ approvals: rows.map((a) => approvalView(a, me.role === "manager")) });
   });
 
   r.post("/:id/cancel", async (req, res) => {
@@ -184,7 +280,7 @@ export function myApprovalsRouter(pool: Pool, deps: AccessDeps): Router {
       await audit(c, "approval_cancelled", me.tailscale_login, { approvalId: id, type: a.type });
       return rows[0]!;
     });
-    res.json({ approval: view(out, me.role === "manager") });
+    res.json({ approval: approvalView(out, me.role === "manager") });
   });
 
   return r;

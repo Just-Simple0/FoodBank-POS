@@ -235,14 +235,14 @@ export async function applyProvisionApproval(
       } catch (err) {
         // 이 검사보다 먼저 남은 요청은 요청할 때 보지 않았으니 '요청 뒤에 생겼다'고 단정하지 않는다.
         if (err instanceof HttpError && err.code === "MONTHLY_LIMIT") {
-          throw new HttpError(409, "MONTHLY_LIMIT", `승인하려고 다시 보니, 바꿀 고객은 ${err.message} 거절해 주세요.`, err.details);
+          throw new HttpError(409, "MONTHLY_LIMIT", `승인하려고 다시 보니, 바꿀 고객은 ${err.message} 거부해 주세요.`, err.details);
         }
         if (err instanceof HttpError && err.code === "CONFIRM_REQUIRED") {
           const q = (err.details?.lifeloveRepeat as { quarter?: string } | undefined)?.quarter ?? "";
           throw new HttpError(
             409,
             "LIFELOVE_REPEAT",
-            `승인하려고 다시 보니, 바꿀 고객이 이 제공의 분기(${q})에 이미 생명사랑을 받았어요. 거절하고, 확인한 뒤 다시 요청하게 해 주세요.`,
+            `승인하려고 다시 보니, 바꿀 고객이 이 제공의 분기(${q})에 이미 생명사랑을 받았어요. 거부하고, 확인한 뒤 다시 요청하게 해 주세요.`,
             err.details,
           );
         }
@@ -257,4 +257,4 @@ export async function applyProvisionApproval(
   }
 }
 
-const targetGone = () => new HttpError(409, "TARGET_GONE", "요청한 제공 기록이 이미 지워졌어요. 거절해 주세요.");
+const targetGone = () => new HttpError(409, "TARGET_GONE", "요청한 제공 기록이 이미 지워졌어요. 거부해 주세요.");

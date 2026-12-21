@@ -199,8 +199,8 @@ export async function applyProductApproval(
   await lockProductDelete(c, id);
   await lockForWrite(c);
   const cur = await lockProduct(c, id);
-  if (!cur) throw new HttpError(409, "TARGET_GONE", "요청한 상품이 이미 지워졌어요. 거절해 주세요.");
-  if (cur.version !== p.version) throw new HttpError(409, "STALE", "요청한 뒤에 이 상품이 고쳐졌어요. 거절하고, 바뀐 상품을 보고 다시 요청하게 해 주세요.");
+  if (!cur) throw new HttpError(409, "TARGET_GONE", "요청한 상품이 이미 지워졌어요. 거부해 주세요.");
+  if (cur.version !== p.version) throw new HttpError(409, "STALE", "요청한 뒤에 이 상품이 고쳐졌어요. 거부하고, 바뀐 상품을 보고 다시 요청하게 해 주세요.");
   await deleteLocked(c, cur, actor, { approval_id: a.id });
   return { productId: id };
 }

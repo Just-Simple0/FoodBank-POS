@@ -64,7 +64,8 @@ const updateBody = (today: () => string) =>
 const deleteBody = z.object({ version: z.string().min(1).max(64) });
 /** 엑셀 올리기 본문(5,000줄)은 다른 요청보다 크게 받는다. 신원·권한 확인을 지난 뒤에만 읽는다. */
 const importJson = express.json({ limit: "8mb" });
-const commitBody = importBody.extend({ expected: summarySchema });
+/** 파일 이름은 담당자의 승인 요청에 남겨 책임자가 어느 명단인지 알아보게 한다. */
+const commitBody = importBody.extend({ expected: summarySchema, fileName: text().pipe(z.string().trim().max(200)).optional() });
 
 
 const searchQuery = z.object({ q: text().pipe(z.string().trim().min(1).max(30)) });
@@ -219,7 +220,7 @@ export function customersRouter(pool: Pool, deps: AccessDeps, now: () => Date): 
         assertApplicable(plan, body.mode);
         const id = await requestApproval(
           c,
-          { type: "customer_bulk_upload", payload: { rows: body.rows, mode: body.mode, summary: plan.summary, stop: stopView(plan) } },
+          { type: "customer_bulk_upload", payload: { rows: body.rows, mode: body.mode, summary: plan.summary, stop: stopView(plan), ...(body.fileName ? { fileName: body.fileName } : {}) } },
           actor(req),
         );
         return { status: 202, body: { approval: { id } } };
