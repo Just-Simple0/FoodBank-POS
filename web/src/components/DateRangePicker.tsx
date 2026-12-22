@@ -67,6 +67,8 @@ export function DateRangePicker({
   const [edge, setEdge] = useState<Edge | null>(null);
   /** 달력에서 시작일만 고른 상태. 끝일까지 골라야 반영된다. */
   const [start, setStart] = useState<string | null>(null);
+  /** 끝일을 고르다 시작일보다 앞날을 골라, 그날을 새 시작일로 잡은 상태(안내를 보인다). */
+  const [moved, setMoved] = useState(false);
   const [drafts, setDrafts] = useState<Partial<DateRange>>({});
   const [month, setMonth] = useState(() => toDate(value.to));
   // 연 칸(닫으면 초점이 돌아갈 곳)과, 열자마자 달력으로 들어갈지.
@@ -83,6 +85,7 @@ export function DateRangePicker({
     }
     opener.current = e;
     setStart(null);
+    setMoved(false);
     setEdge(e);
   }
   function close(focus: boolean) {
@@ -112,13 +115,15 @@ export function DateRangePicker({
   function pick(day: string) {
     if (edge === "from") {
       setStart(day);
+      setMoved(false);
       setEdge("to");
       return;
     }
     const from = start ?? value.from;
-    // 시작일보다 앞을 고르면 그날이 새 시작일이 된다(기간이 거꾸로 되지 않게).
+    // 시작일보다 앞을 고르면 그날이 새 시작일이 된다(기간이 거꾸로 되지 않게). 바뀐 것을 달력 위에 말한다.
     if (day < from) {
       setStart(day);
+      setMoved(true);
       return;
     }
     close(true);
@@ -214,10 +219,14 @@ export function DateRangePicker({
           onInteractOutside={(e) => {
             if (e.target instanceof Node && wrapRef.current?.contains(e.target)) e.preventDefault();
           }}
-          className="z-50 flex max-w-[calc(100vw-24px)] rounded-ctl-lg bg-surface p-2 shadow-float outline-none"
+          className={cn(
+            // 좁은 창(태블릿 세로·전화)에서는 바로 고르기를 위로, 두 달을 위아래로 놓고 안에서 넘긴다.
+            "z-50 flex max-h-[var(--radix-popover-content-available-height)] max-w-[calc(100vw-24px)] overflow-y-auto rounded-ctl-lg bg-surface p-2 shadow-float outline-none max-[799px]:w-[360px] max-[799px]:flex-col",
+            quicks.length > 0 ? "w-[760px]" : "w-[640px]",
+          )}
         >
           {quicks.length > 0 && (
-            <div role="group" aria-label="기간 바로 고르기" className="mr-2.5 flex min-w-[110px] flex-col gap-0.5 border-r border-line py-1.5 pr-2 pl-1">
+            <div role="group" aria-label="기간 바로 고르기" className="mr-2.5 flex min-w-[110px] flex-col gap-0.5 border-r border-line py-1.5 pr-2 pl-1 max-[799px]:mr-0 max-[799px]:mb-2 max-[799px]:flex-row max-[799px]:flex-wrap max-[799px]:border-r-0 max-[799px]:border-b max-[799px]:pb-2">
               {quicks.map((q) => {
                 const on = q.from === value.from && q.to === value.to;
                 return (
@@ -240,9 +249,15 @@ export function DateRangePicker({
               })}
             </div>
           )}
-          <div className="flex min-w-0 flex-col">
-            <p className="sr-only" aria-live="polite">
-              {edge === "from" ? "시작일을 고르세요." : start ? `시작일 ${formatDay(start)} 끝일을 고르세요.` : "끝일을 고르세요."}
+          <div className="flex min-w-0 flex-1 flex-col">
+            <p aria-live="polite" className="keep-lines mb-1.5 px-1 text-[13px] font-semibold text-pine">
+              {edge === "from"
+                ? "시작일을 고르세요."
+                : start === null
+                  ? "끝일을 고르세요."
+                  : moved
+                    ? `시작일보다 앞이라 ${formatDay(start)} 날짜를 새 시작일로 잡았어요. 끝일을 고르세요.`
+                    : `시작일은 ${formatDay(start)} 이제 끝일을 고르세요.`}
             </p>
             <DayPicker
               mode="range"
@@ -267,7 +282,7 @@ export function DateRangePicker({
               components={{ Chevron: ({ orientation }) => <Icon name={orientation === "left" ? "left" : "right"} size={18} /> }}
               classNames={{
                 root: "",
-                months: "relative grid grid-cols-2 gap-[18px]",
+                months: "relative grid grid-cols-2 gap-[18px] max-[799px]:grid-cols-1",
                 month: "min-w-0",
                 month_caption: "flex h-[30px] items-center justify-center",
                 caption_label: "text-[15px] font-bold text-forest",

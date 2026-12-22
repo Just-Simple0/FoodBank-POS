@@ -239,7 +239,7 @@ export function DataTable<T>({
                           type="button"
                           onClick={h.column.getToggleSortingHandler()}
                           className={cn(
-                            "group -mx-1.5 inline-flex items-center gap-1 rounded-key px-1.5 py-0.5 font-bold hover:bg-fill hover:text-forest",
+                            "group -mx-1.5 inline-flex items-center gap-1 align-middle rounded-key px-1.5 py-0.5 font-bold hover:bg-fill hover:text-forest",
                             meta?.align === "right" && "flex-row-reverse",
                           )}
                         >
@@ -248,7 +248,8 @@ export function DataTable<T>({
                           <span
                             aria-hidden
                             className={cn(
-                              "text-[11px]",
+                              // 정렬을 바꿔도 열 너비가 움직이지 않게 자리를 같게 둔다.
+                              "w-[22px] text-left text-[11px]",
                               sorted ? "text-forest" : "text-mut opacity-0 group-hover:opacity-60 group-focus-visible:opacity-60",
                             )}
                           >

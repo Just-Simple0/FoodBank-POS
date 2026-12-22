@@ -78,7 +78,7 @@ export function StatCards() {
 
   return (
     <div className="shrink-0">
-      <div className="grid grid-cols-3 gap-3.5">
+      <div className="grid grid-cols-3 gap-3.5 max-[719px]:grid-cols-1">
         <Card
           label="일일 방문 인원"
           sub={refDay}
@@ -111,8 +111,8 @@ export function StatCards() {
           }
         >
           {d && (
-            <p className={deltaClass}>
-              방문률 {rate}% · 지원 고객 {formatCount(d.supportCustomers)}명 중
+            <p className={cn(deltaClass, "whitespace-nowrap")}>
+              방문률 {rate}%<span className="max-[1399px]:hidden"> · 지원 고객 {formatCount(d.supportCustomers)}명 중</span>
             </p>
           )}
         </Card>

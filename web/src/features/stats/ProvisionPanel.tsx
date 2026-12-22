@@ -296,7 +296,7 @@ export function ProvisionPanel({ provision: latest, customer, manager, onClose, 
             />
           )}
           <p className="text-[12.5px] text-mut">
-            {picked ? "다시 찾으려면 되돌리기를 누르거나 이름을 바로 쳐요." : "지원 고객 중 이 달에 안 받은 분만 나와요. 방문 기록도 함께 옮겨 가요."}
+            {picked ? "다시 찾으려면 되돌리기를 누르거나 이름을 바로 쳐요." : "지원 고객 중 이 달에 안 받은 분만 고를 수 있어요. 방문 기록도 함께 옮겨 가요."}
           </p>
         </div>
 

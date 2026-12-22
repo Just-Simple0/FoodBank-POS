@@ -62,6 +62,18 @@ describe("기간 고르기", () => {
     expect(onChange).toHaveBeenCalledExactlyOnceWith({ from: "2026-12-12", to: "2026-12-15" });
   });
 
+  it("끝일을 고르다 시작일보다 앞을 누르면 새 시작일로 잡았다고 말한 뒤 끝일을 받는다", async () => {
+    const { onChange, user, to } = setup();
+    await user.click(to);
+    const pop = await screen.findByRole("dialog", { name: "기간 고르기" });
+    expect(pop).toHaveTextContent("끝일을 고르세요.");
+    await user.click(day(/2026년 12월 10일/));
+    expect(pop).toHaveTextContent("시작일보다 앞이라 2026. 12. 10. 날짜를 새 시작일로 잡았어요.");
+    expect(onChange).not.toHaveBeenCalled();
+    await user.click(day(/2026년 12월 15일/));
+    expect(onChange).toHaveBeenCalledExactlyOnceWith({ from: "2026-12-10", to: "2026-12-15" });
+  });
+
   it("오늘 뒤는 고를 수 없고 다음 달로 넘어가지 않는다", async () => {
     const { user, from } = setup();
     await user.click(from);

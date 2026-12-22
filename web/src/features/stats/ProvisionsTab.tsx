@@ -107,7 +107,7 @@ const wideColumns: ColumnDef<ProvisionRow>[] = [
     accessorFn: (r) => r.handledBy,
     header: "처리자",
     meta: { className: cn(top, "max-[1099px]:hidden") },
-    cell: ({ row }) => <span className={cn("block max-w-40 truncate", line)}>{row.original.handledBy ?? "-"}</span>,
+    cell: ({ row }) => <span className={cn("block max-w-56 truncate max-[1599px]:max-w-40", line)} title={row.original.handledBy ?? undefined}>{row.original.handledBy ?? "-"}</span>,
   },
   {
     id: "note",
