@@ -1,7 +1,7 @@
 import { useQueryClient } from "@tanstack/react-query";
 import { useRef, useState, type ReactNode } from "react";
 import { useNavigate } from "react-router";
-import { approveRequest, isDuplicate, refreshAfterApproval, REJECT_NOTE_MAX, rejectRequest, type Approval } from "../../api/admin";
+import { approveRequest, isDuplicate, refreshAfterApproval, REJECT_NOTE_MAX, rejectRequest, type Approval, type BulkPreview } from "../../api/admin";
 import { ApiError } from "../../api/client";
 import { useCustomer, type ImportSummary } from "../../api/customers";
 import { Button } from "../../components/Button";
@@ -20,7 +20,7 @@ const WHOLE = new Set(["APPROVAL_DECIDED", "TARGET_GONE", "STALE", "MONTHLY_LIMI
 
 type Ask =
   /** moved: 요청한 뒤 숫자가 달라져, 새 숫자로 다시 묻는다. */
-  | { kind: "approve"; a: Approval; summary?: ImportSummary; moved?: boolean }
+  | { kind: "approve"; a: Approval; summary?: ImportSummary; /** 그 숫자의 중단될 고객. 숫자만 알면 없다. */ stop?: BulkPreview["stop"]; moved?: boolean }
   | { kind: "duplicate"; a: Approval; ids: number[]; summary?: ImportSummary }
   | { kind: "reject"; a: Approval }
   | { kind: "bulk-approve" | "bulk-reject"; list: Approval[] };
@@ -135,7 +135,7 @@ export function useApprovalDialogs({ onDecided, onBulk, focusBack }: Options) {
         confirmLabel={stop > 0 ? `승인하고 ${formatCount(stop)}명 중단` : "승인"}
         onConfirm={() => approve(a, false, ask.summary)}
       >
-        {b ? stop > 0 && <StopWarning n={stop} names={moved ? [] : (b.stop ?? [])} /> : <ApprovalTable a={a} />}
+        {b ? stop > 0 && <StopWarning n={stop} names={ask.summary ? (ask.stop ?? []) : (b.stop ?? [])} /> : <ApprovalTable a={a} />}
       </ConfirmDialog>
     );
   } else if (ask?.kind === "duplicate") {
@@ -209,8 +209,8 @@ export function useApprovalDialogs({ onDecided, onBulk, focusBack }: Options) {
   return {
     busy,
     dialog,
-    /** summary: 판에 이미 보인 엑셀 미리 보기의 숫자. 그 숫자로 묻고 그대로 승인한다. */
-    askApprove: (a: Approval, summary?: ImportSummary) => show({ kind: "approve", a, summary }),
+    /** seen: 판에 이미 보인 엑셀 미리 보기. 그 숫자와 이름으로 묻고 그대로 승인한다. */
+    askApprove: (a: Approval, seen?: BulkPreview) => show({ kind: "approve", a, summary: seen?.summary, stop: seen?.stop }),
     askReject: (a: Approval) => show({ kind: "reject", a }),
     askBulk: (kind: "bulk-approve" | "bulk-reject", list: Approval[]) => show({ kind, list }),
   };

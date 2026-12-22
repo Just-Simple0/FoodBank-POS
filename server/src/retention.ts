@@ -71,21 +71,30 @@ function bindOne(t: { where: string }, day: string): { where: string; param: str
   return { where: t.where.replace(":at", "$1::timestamptz").replace(":day", "$1::date"), param: byDay ? day : cutoffInstant(day) };
 }
 
-export async function countOldRecords(db: Queryable, day: string): Promise<RecordCounts> {
+/** 한 번에 다 못 지워 다음으로 넘어가는 고객. 이들의 방문·제공은 이번에 지우지 않으므로 세거나 보일 때도 뺀다. */
+export async function laterCustomers(db: Queryable, day: string): Promise<number[]> {
+  return (await oldCustomerTargets(db, day)).slice(MAX_PURGE_CUSTOMERS).map((t) => t.id);
+}
+const KEPT = new Set<keyof RecordCounts>(["visits", "provisions"]);
+const notKept = (key: keyof RecordCounts, n: number) => (KEPT.has(key) ? ` AND (customer_id IS NULL OR customer_id <> ALL($${n}::bigint[]))` : "");
+
+/** keep: 방문·제공을 남길 고객. */
+export async function countOldRecords(db: Queryable, day: string, keep: number[] = []): Promise<RecordCounts> {
   const at = cutoffInstant(day);
-  const parts = RECORD_TABLES.map((t) => `(SELECT count(*) FROM ${t.table} WHERE ${bind(t.where)}) AS "${t.key}"`);
-  const { rows } = await db.query<RecordCounts>(`SELECT ${parts.join(", ")}`, [at, day]);
+  const parts = RECORD_TABLES.map((t) => `(SELECT count(*) FROM ${t.table} WHERE ${bind(t.where)}${notKept(t.key, 3)}) AS "${t.key}"`);
+  const { rows } = await db.query<RecordCounts>(`SELECT ${parts.join(", ")}`, [at, day, keep]);
   return rows[0]!;
 }
 
 const totalOf = (c: RecordCounts) => Object.values(c).reduce((s, n) => s + n, 0);
 
 /** 지울 기록 한 종류의 전체 건수와 한 쪽의 번호(최근 것부터). 자세히 보기에서 지우는 조건과 늘 같게 여기서 고른다. */
-export async function oldRecordIds(db: Queryable, day: string, key: Exclude<keyof RecordCounts, "deletedRequests">, limit: number, offset: number): Promise<{ total: number; ids: number[] }> {
+export async function oldRecordIds(db: Queryable, day: string, key: Exclude<keyof RecordCounts, "deletedRequests">, limit: number, offset: number, keep: number[] = []): Promise<{ total: number; ids: number[] }> {
   const t = RECORD_TABLES.find((x) => x.key === key)!;
   const { where, param } = bindOne(t, day);
-  const { rows: n } = await db.query<{ n: number }>(`SELECT count(*)::int AS n FROM ${t.table} WHERE ${where}`, [param]);
-  const { rows } = await db.query<{ id: number }>(`SELECT id FROM ${t.table} WHERE ${where} ORDER BY ${t.order} LIMIT $2 OFFSET $3`, [param, limit, offset]);
+  const kept = KEPT.has(key) ? [keep] : [];
+  const { rows: n } = await db.query<{ n: number }>(`SELECT count(*)::int AS n FROM ${t.table} WHERE ${where}${notKept(key, 2)}`, [param, ...kept]);
+  const { rows } = await db.query<{ id: number }>(`SELECT id FROM ${t.table} WHERE ${where}${notKept(key, 4)} ORDER BY ${t.order} LIMIT $2 OFFSET $3`, [param, limit, offset, ...kept]);
   return { total: n[0]!.n, ids: rows.map((r) => r.id) };
 }
 
@@ -157,7 +166,6 @@ export async function purgeOldData(
   seen: PurgeTarget[],
   now: Date,
   actor: { id: number; login: string },
-  max = MAX_PURGE_CUSTOMERS,
 ): Promise<{ records: RecordCounts; customers: { deleted: number; skipped: number } }> {
   if (day !== cutoffDay(now)) throw new HttpError(409, "CUTOFF_CHANGED", "그사이 날짜가 바뀌어 지울 기록이 달라졌어요. 건수를 다시 확인하세요.");
   const versionOf = new Map(seen.map((s) => [s.id, s.version]));
@@ -179,19 +187,19 @@ export async function purgeOldData(
       );
       go = rows.filter((r) => versionOf.get(r.id) === r.version).map((r) => r.id);
     }
-    // 한 번에 다 못 지워 다음으로 넘어가는 고객의 방문·제공은 남긴다. 지우면 마지막 방문을 알 수 없어 다음 대상에서 빠진다.
-    let later: number[] = [];
-    if (ids.length >= max) {
-      const { rows } = await c.query<{ id: number }>(`SELECT c.id ${OLD_CUSTOMER_FROM} AND c.id <> ALL($3::bigint[])`, [day, INACTIVE_STATUSES, ids]);
-      later = rows.map((r) => r.id);
+    // 대상인데 이번에 지우지 않는 고객(한 번에 다 못 지웠거나, 본 뒤에 고쳐진 고객)의 방문·제공은 남긴다.
+    // 지우면 마지막 방문을 알 수 없어 다음 대상에서 빠진다. 고객을 보내지 않는 예전 화면은 지금까지처럼 기록만 지운다.
+    const later: number[] = [];
+    if (ids.length) {
+      const { rows } = await c.query<{ id: number }>(`SELECT c.id ${OLD_CUSTOMER_FROM} AND c.id <> ALL($3::bigint[])`, [day, INACTIVE_STATUSES, go]);
+      later.push(...rows.map((r) => r.id));
     }
     const records = {} as RecordCounts;
     for (const t of RECORD_TABLES) {
       const { where, param } = bindOne(t, day);
-      const keep = later.length > 0 && (t.key === "visits" || t.key === "provisions");
       const { rowCount } = await c.query(
-        `DELETE FROM ${t.table} WHERE ${where}${keep ? " AND (customer_id IS NULL OR customer_id <> ALL($2::bigint[]))" : ""}`,
-        keep ? [param, later] : [param],
+        `DELETE FROM ${t.table} WHERE ${where}${notKept(t.key, 2)}`,
+        KEPT.has(t.key) ? [param, later] : [param],
       );
       records[t.key] = rowCount ?? 0;
     }

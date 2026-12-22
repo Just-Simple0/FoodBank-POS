@@ -595,7 +595,7 @@ describe("오래된 비활성 고객(#45: 기록 정리에 합침)", () => {
     assert.equal(s.more, 0);
     const mine = s.targets.filter((t: { id: number }) => t.id === a);
     const { id } = (await pool.query<{ id: number }>("SELECT id FROM users WHERE tailscale_login = 'manager@example.com'")).rows[0]!;
-    const out = await purgeOldData(pool, "2023-12-16", mine, clock, { id, login: "manager@example.com" }, 1);
+    const out = await purgeOldData(pool, "2023-12-16", mine, clock, { id, login: "manager@example.com" });
     assert.deepEqual(out.customers, { deleted: 1, skipped: 0 });
     assert.deepEqual(await left(), [b]);
     assert.deepEqual((await pool.query("SELECT customer_id FROM visits")).rows, [{ customer_id: b }]);

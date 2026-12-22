@@ -340,7 +340,7 @@ export function ApprovalsTab({ openId }: { openId: number | null }) {
                 retrying={one.isFetching}
                 onRetry={() => void one.refetch()}
                 onClose={close}
-                onApprove={(a) => askApprove(a, one.data?.preview?.summary)}
+                onApprove={(a) => askApprove(a, one.data?.preview)}
                 onReject={askReject}
                 busy={busy}
                 takeFocus={takeFocus}

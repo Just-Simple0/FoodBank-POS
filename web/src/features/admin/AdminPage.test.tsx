@@ -737,6 +737,24 @@ describe("승인 요청", () => {
     await waitFor(() => expect(posted(calls, 20, "approve")).toEqual([{ allowDuplicate: false }, { allowDuplicate: false, expected: newer }]));
   });
 
+  it("판에서 승인하면 처음 요청의 이름이 아니라 판에 보인 최신 계획의 중단될 고객을 묻는다", async () => {
+    const u = userEvent.setup();
+    const summary = { total: 3, new: 1, update: 2, same: 0, error: 0, stop: 1, digest: "a" };
+    const bulk = approval({ id: 20, type: "customer_bulk_upload", payload: { rowCount: 3, mode: "all-support-stop-others", summary, stop: [{ id: 1, name: "문이슬", birth: null }] } });
+    server([bulk], {
+      "GET /api/admin/approvals/20": () => ({
+        body: { approval: bulk, preview: { summary: { ...summary, digest: "b" }, stop: [{ id: 2, name: "한구슬", birth: null, region1: "", lastVisit: null }], added: [], updated: [] } },
+      }),
+    });
+    renderApp("/admin/requests/20");
+    const panel = await screen.findByRole("complementary", { name: /엑셀 올리기/ });
+    await within(panel).findByRole("radio", { name: /중단될 고객/ });
+    await u.click(within(panel).getByRole("button", { name: /승인/ }));
+    const names = within(await screen.findByRole("alertdialog")).getByLabelText("중단될 고객");
+    expect(names).toHaveTextContent("한구슬");
+    expect(names).not.toHaveTextContent("문이슬");
+  });
+
   it("고른 요청을 하나씩 거부하다 실패하면 멈추고, 다시 누르면 남은 것부터 한다", async () => {
     const u = userEvent.setup();
     let fail = true;

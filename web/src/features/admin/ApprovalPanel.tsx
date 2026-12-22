@@ -311,7 +311,7 @@ export function ApprovalTable({ a }: { a: Approval }) {
     );
   const diff = approvalDiff(a);
   if (diff.length === 0) return null;
-  return <SmallTable label="바뀌는 내용" heads={["칸", a.status === "pending" ? "지금 값" : "요청할 때 값", "요청한 값"]} boldLast rows={diff.map((d) => ({ key: d.key, cells: [d.label, d.from, d.to] }))} />;
+  return <SmallTable label="바뀌는 내용" heads={["칸", "요청할 때 값", "요청한 값"]} boldLast rows={diff.map((d) => ({ key: d.key, cells: [d.label, d.from, d.to] }))} />;
 }
 
 // ── 엑셀 올리기(AD-03) ──

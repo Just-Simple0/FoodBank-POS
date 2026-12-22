@@ -1,7 +1,7 @@
 import { auditLogsByIds } from "./audit-view.js";
 import type { Pool, Queryable } from "./db.js";
 import { readSnapshot } from "./db.js";
-import { listOldCustomers, oldRecordIds } from "./retention.js";
+import { laterCustomers, listOldCustomers, oldRecordIds } from "./retention.js";
 import { approvalSelect, approvalView, type ApprovalListRow } from "./routes/approvals.js";
 
 /** 3년 지난 기록 정리의 '자세히 보기'(#45): 지울 고객과 기록을 종류마다 실제 줄로, 한 쪽씩. 읽기만 한다. */
@@ -60,7 +60,7 @@ export async function cleanupRows(pool: Pool, day: string, kind: CleanupKind, pa
       const r = await listOldCustomers(c, day, CLEANUP_PAGE, offset);
       return { total: r.total, rows: r.customers };
     }
-    const { total, ids } = await oldRecordIds(c, day, kind, CLEANUP_PAGE, offset);
+    const { total, ids } = await oldRecordIds(c, day, kind, CLEANUP_PAGE, offset, await laterCustomers(c, day));
     return { total, rows: ids.length ? await LOAD[kind](c, ids) : [] };
   });
 }

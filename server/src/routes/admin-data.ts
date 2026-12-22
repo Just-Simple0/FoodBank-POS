@@ -20,6 +20,7 @@ import { requireAccess, requireManager, type AccessDeps } from "../gate.js";
 import {
   countOldRecords,
   cutoffDay,
+  laterCustomers,
   listOldCustomers,
   MAX_PURGE_CUSTOMERS,
   oldCustomerTargets,
@@ -135,7 +136,7 @@ export function adminDataRouter(pool: Pool, deps: AccessDeps, now: () => Date, o
   r.get("/cleanup/records", async (_req, res) => {
     const cutoff = cutoffDay(now());
     const out = await readSnapshot(pool, async (c) => ({
-      counts: await countOldRecords(c, cutoff),
+      counts: await countOldRecords(c, cutoff, await laterCustomers(c, cutoff)),
       targets: await oldCustomerTargets(c, cutoff),
       first: (await listOldCustomers(c, cutoff, CUSTOMER_PREVIEW)).customers,
     }));
