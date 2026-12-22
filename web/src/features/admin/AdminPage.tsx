@@ -82,7 +82,7 @@ function Admin({ sub }: { sub: Sub }) {
             </PageTabList>
           }
         />
-        <TabPanel value={tab.id} shape={tab.id === "data" ? "cards" : "list"} className="flex min-h-0 flex-1 flex-col gap-3.5">
+        <TabPanel value={tab.id} shape={tab.id === "alerts" || tab.id === "data" ? tab.id : "list"} className="flex min-h-0 flex-1 flex-col gap-3.5">
           {tab.id === "approvals" ? (
             <ApprovalsTab openId={sub.request ?? null} />
           ) : tab.id === "users" ? (

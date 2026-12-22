@@ -61,21 +61,29 @@ function Cover({ tab, shape, className, children }: { tab: string; shape: ReactN
   );
 }
 
-/** 옆 줄의 탭을 바꿀 때. 제목 줄(위 여백 18 + 높이 53)과 그 나눔 줄 아래부터 덮는다. */
-export function Curtain({ tab, children }: { tab: string; children: ReactNode }) {
+/**
+ * 옆 줄의 탭을 바꿀 때. 제목 줄(위 여백 18 + 높이 53)과 그 나눔 줄 아래부터 덮는다.
+ * view는 그 탭에서 열리는 화면(viewOf). 역할이나 안쪽 탭에 따라 모양이 다른 곳만 tab과 다르다.
+ */
+export function Curtain({ tab, view = tab, children }: { tab: string; view?: string; children: ReactNode }) {
   return (
-    <Cover tab={tab} className="inset-x-0 top-[72px] bottom-0 px-[22px] pt-[19px] pb-[18px]" shape={<div className="flex h-[calc(100dvh-109px)] flex-col gap-3.5">{SCREENS[tab] ?? <List />}</div>}>
+    <Cover
+      tab={tab}
+      className="inset-x-0 top-[72px] bottom-0 px-[22px] pt-[19px] pb-[18px]"
+      // 창구처럼 본문 폭을 보고 배치를 바꾸는 화면과 같은 폭에서 바뀌게 @container를 둔다.
+      shape={<div className="@container flex h-[calc(100dvh-109px)] flex-col gap-3.5">{SCREENS[view] ?? <List />}</div>}
+    >
       {children}
     </Cover>
   );
 }
 
 /** 화면 안의 밑줄 탭 내용. value는 지금 고른 탭이고, 바뀌면 이 자리만 덮는다. 처음 열 때는 덮지 않는다(옆 줄의 탭이 덮는다). */
-export function TabPanel({ value, shape = "list", className, children }: { value: string; shape?: "list" | "cards" | "counter" | "exchange"; className?: string; children: ReactNode }) {
+export function TabPanel({ value, shape = "list", className, children }: { value: string; shape?: keyof typeof PANELS; className?: string; children: ReactNode }) {
   return (
     <Tabs.Content value={value} tabIndex={-1} className={cn("relative outline-none", className)}>
       {/* 카드 그림자까지 가리게 조금 넘친다. */}
-      <Cover tab={value} className="-inset-1.5 p-1.5" shape={<div className="flex h-full flex-col gap-3.5">{PANELS[shape]}</div>}>
+      <Cover tab={value} className="-inset-1.5 p-1.5" shape={<div className="@container flex h-full flex-col gap-3.5">{PANELS[shape]}</div>}>
         {children}
       </Cover>
     </Tabs.Content>
@@ -86,10 +94,12 @@ const Bone = ({ className, light = false }: { className: string; light?: boolean
 const Box = ({ className = "gap-4 p-[26px]", children }: { className?: string; children?: ReactNode }) => <div className={cn("flex min-w-0 flex-col rounded-panel bg-surface shadow-card", className)}>{children}</div>;
 const times = (n: number, f: (i: number) => ReactNode) => Array.from({ length: n }, (_, i) => f(i));
 
-/** 도구 줄 + 표. */
-function List({ stats = false }: { stats?: boolean }) {
+/** 도구 줄 + 표. note는 표 위의 안내 줄(담당자의 고객·내 요청), tools는 찾기 줄에 있는 것. */
+function List({ stats = false, note, tools = "filter" }: { stats?: boolean; note?: "short" | "long"; tools?: "filter" | "search" | "none" }) {
   return (
     <>
+      {/* 긴 안내는 좁은 창에서 두 줄이 된다. */}
+      {note && <Bone className={cn("shrink-0 rounded-note", note === "long" ? "h-[66px] @min-[1080px]:h-[45px]" : "h-[45px]")} />}
       {stats && (
         <div className="grid shrink-0 grid-cols-3 gap-3.5">
           {times(3, (i) => (
@@ -100,10 +110,12 @@ function List({ stats = false }: { stats?: boolean }) {
           ))}
         </div>
       )}
-      <div className="flex shrink-0 gap-3">
-        <Bone className="h-11.5 flex-1 rounded-ctl" />
-        <Bone className="h-11.5 w-64 rounded-ctl" />
-      </div>
+      {tools !== "none" && (
+        <div className="flex shrink-0 gap-3">
+          <Bone className="h-11.5 flex-1 rounded-ctl" />
+          {tools === "filter" && <Bone className="h-11.5 w-64 rounded-ctl" />}
+        </div>
+      )}
       <Box className="min-h-0 flex-1 overflow-hidden">
         <span className="block h-11 shrink-0 bg-surface2" />
         {times(20, (i) => (
@@ -134,27 +146,35 @@ function Today() {
   );
 }
 
+/** 물품 제공. 칸 나눔은 ProvideTab과 같다: 좁으면 대기 줄이 위에 가로로, 넓으면 왼쪽부터 대기 → 담기 → 점수·기록. */
 function Counter() {
   return (
-    <div className="flex flex-1 gap-[18px]">
-      <div className="hidden w-[300px] shrink-0 flex-col gap-3 min-[1200px]:flex">
-        <Bone className="h-5 w-28" />
-        <Bone className="h-11.5 rounded-ctl" />
-        <Box className="h-[92px] p-4">
+    <div className="grid min-h-0 flex-1 grid-cols-[minmax(0,1fr)_300px] grid-rows-[auto_minmax(0,1fr)] gap-[18px] @min-[1000px]:grid-cols-[minmax(0,1fr)_360px] @min-[1180px]:grid-cols-[300px_minmax(0,1fr)_400px] @min-[1180px]:grid-rows-[minmax(0,1fr)]">
+      <div className="col-span-2 grid grid-cols-[260px_minmax(0,1fr)] gap-3 @min-[1180px]:col-span-1 @min-[1180px]:flex @min-[1180px]:flex-col">
+        <div className="flex flex-col gap-3">
+          <Bone className="h-6 w-28" />
+          <Bone className="h-11.5 rounded-ctl" />
+        </div>
+        <Box className="h-[93px] w-[220px] p-4 @min-[1180px]:w-auto">
           <Bone light className="h-5 w-24" />
         </Box>
       </div>
-      <div className="flex min-w-0 flex-1 flex-col gap-3.5">
-        <Bone className="h-14 rounded-panel" />
-        <Bone className="mt-6 h-16 rounded-ctl" />
-        <Box className="flex-1 gap-4 p-[26px]">{times(3, (i) => <Bone light key={i} className="h-7 w-full" />)}</Box>
+      <div className="flex min-h-0 min-w-0 flex-col gap-3">
+        {/* 고객 머리. 좁으면 지난 제공이 둘째 줄로 내려간다. */}
+        <Bone className="h-[82px] shrink-0 rounded-panel @min-[1420px]:h-14" />
+        {/* 상품 칸과 수량 칸: 위는 수량 이름표, 아래는 담았다는 글의 자리. */}
+        <div className="flex shrink-0 gap-3 pt-[26px] pb-[27px]">
+          <Bone className="h-16 flex-1 rounded-ctl-lg" />
+          <Bone className="h-16 w-24 rounded-ctl-lg" />
+        </div>
+        <Box className="min-h-0 flex-1 gap-4 p-[26px]">{times(3, (i) => <Bone light key={i} className="h-7 w-full" />)}</Box>
       </div>
-      <div className="flex w-[300px] shrink-0 flex-col gap-3.5 min-[1200px]:w-[400px]">
-        <Box className="h-[235px] gap-4 p-[18px]">
+      <div className="flex min-h-0 min-w-0 flex-col gap-3">
+        <Box className="h-[196px] gap-4 p-[18px] @min-[1000px]:h-[214px] @min-[1180px]:h-[226px]">
           <Bone light className="h-10 w-32" />
           <Bone light className="flex-1" />
         </Box>
-        <Bone className="mt-auto h-14 rounded-panel" />
+        <Bone className="mt-auto h-14.5 rounded-ctl-lg" />
       </div>
     </div>
   );
@@ -181,16 +201,85 @@ function Cards() {
   );
 }
 
-/** 물품 교환: 고객 찾기 칸과 빈 판. */
+/** 관리 › 알림: 왼쪽 프로그램 버전, 오른쪽 알림 목록. 좁으면 위아래로(NotificationsTab과 같은 폭에서 바뀐다). */
+function Alerts() {
+  return (
+    <div className="grid min-h-0 flex-1 gap-5 max-[1279px]:grid-rows-[auto_minmax(360px,1fr)] min-[1280px]:grid-cols-[clamp(340px,34%,560px)_minmax(0,1fr)] min-[1280px]:grid-rows-[minmax(0,1fr)]">
+      <Box className="h-[165px] gap-4 self-start px-[22px] pt-4 pb-[18px] max-[1279px]:w-full">
+        <Bone light className="h-6 w-28" />
+        <Bone light className="h-4 w-4/5" />
+        <Bone light className="h-5 w-1/2" />
+        <Bone light className="h-5 w-2/3" />
+      </Box>
+      <Box className="min-h-0 gap-4 overflow-hidden px-[22px] pt-4 pb-[18px]">
+        <Bone light className="h-6 w-20" />
+        <Bone light className="h-4 w-1/2" />
+        {times(6, (i) => (
+          <Bone light key={i} className="h-11 w-full shrink-0" />
+        ))}
+      </Box>
+    </div>
+  );
+}
+
+/** 관리 › 데이터 관리: 위에 받는 일 둘, 아래에 지우는 일 하나. 좁으면 셋을 차례로(DataTab과 같은 폭에서 바뀐다). */
+function Data() {
+  const card = (key: string, className: string) => (
+    <Box key={key} className={cn("gap-4 px-[22px] pt-4 pb-[18px]", className)}>
+      <Bone light className="h-6 w-32" />
+      <Bone light className="h-4 w-3/5" />
+      <Bone light className="min-h-0 flex-1" />
+    </Box>
+  );
+  return (
+    <div className="grid min-h-0 flex-1 content-start gap-4 overflow-hidden min-[1680px]:grid-cols-2">
+      {card("excel", "h-[246px] min-[1680px]:h-auto")}
+      {card("full", "h-[300px]")}
+      {card("old", "h-[260px] min-[1680px]:col-span-2")}
+    </div>
+  );
+}
+
+/** 물품 교환: 고객 찾기 칸(위에 이름표)과 빈 판. */
 function Exchange() {
   return (
     <>
-      <Bone className="h-5 w-24" />
-      <Bone className="h-11.5 w-[360px] rounded-ctl" />
+      <div className="flex shrink-0 flex-col gap-1.5">
+        <Bone className="h-5 w-24" />
+        <Bone className="h-11.5 w-[360px] rounded-ctl" />
+      </div>
       <Box className="flex-1 gap-4 p-[26px]" />
     </>
   );
 }
 
-const PANELS = { list: <List />, cards: <Cards />, counter: <Counter />, exchange: <Exchange /> };
-const SCREENS: Record<string, ReactNode> = { "": <Today />, provision: PANELS.counter, records: <List stats />, me: PANELS.cards };
+const PANELS = {
+  list: <List />,
+  /** 담당자의 고객 탭: 안내 줄 + 찾기 칸 + 표. */
+  noted: <List note="short" tools="search" />,
+  /** 내 요청: 안내 줄 + 표. */
+  requests: <List note="long" tools="none" />,
+  cards: <Cards />,
+  counter: <Counter />,
+  exchange: <Exchange />,
+  alerts: <Alerts />,
+  data: <Data />,
+};
+const SCREENS: Record<string, ReactNode> = {
+  "": <Today />,
+  provision: PANELS.counter,
+  "customers/staff": PANELS.noted,
+  records: <List stats />,
+  me: PANELS.cards,
+  "me/requests": PANELS.requests,
+  "admin/alerts": PANELS.alerts,
+  "admin/data": PANELS.data,
+};
+
+/** 주소와 역할로 열릴 화면을 가려 스켈레톤을 고른다. 모양이 탭마다 하나면 탭 이름 그대로. */
+export function viewOf(pathname: string, manager: boolean): string {
+  const [tab = "", sub = ""] = pathname.split("/").slice(1);
+  if (tab === "customers" && !manager) return "customers/staff";
+  const view = `${tab}/${sub}`;
+  return view in SCREENS ? view : tab;
+}

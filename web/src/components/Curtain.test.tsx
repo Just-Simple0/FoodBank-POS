@@ -3,7 +3,7 @@ import { Tabs } from "radix-ui";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { DUR } from "../lib/motion";
 import { stubAnimate, stubReducedMotion } from "../test/motion";
-import { Curtain, TabPanel, useEntrance } from "./Curtain";
+import { Curtain, TabPanel, useEntrance, viewOf } from "./Curtain";
 
 let stub: ReturnType<typeof stubAnimate>;
 beforeEach(() => {
@@ -79,6 +79,18 @@ describe("탭을 바꿀 때의 스켈레톤", () => {
     const { rerender } = render(app(""));
     rerender(app("provision"));
     expect(curtain()).toBeUndefined();
+  });
+});
+
+describe("화면마다의 스켈레톤", () => {
+  it("역할과 안쪽 탭에 따라 모양이 다른 화면을 가린다", () => {
+    expect(viewOf("/customers", false)).toBe("customers/staff");
+    expect(viewOf("/customers", true)).toBe("customers");
+    expect(viewOf("/me", false)).toBe("me");
+    expect(viewOf("/me/requests/3", false)).toBe("me/requests");
+    expect(viewOf("/admin/alerts", true)).toBe("admin/alerts");
+    expect(viewOf("/admin/users/3", true)).toBe("admin");
+    expect(viewOf("/", true)).toBe("");
   });
 });
 
