@@ -180,6 +180,31 @@ describe("내가 보낸 승인 요청", () => {
     await waitFor(() => expect(within(table).getByRole("row", { name: /한여름/ })).toHaveFocus());
   });
 
+  it("처리된 요청을 열면 봤다고 알리고 내 알림을 새로 받는다. 실패해도 아무 표시가 없다", async () => {
+    const u = userEvent.setup();
+    const { calls } = mockFetch({
+      "GET /api/me": () => ({ body: staff() }),
+      "GET /api/me/approvals": () => ({
+        body: { approvals: [approval({}), approval({ id: 12, status: "approved", ...decided }), approval({ id: 13, status: "rejected", note: "사진이 흐려요.", ...decided, payload: { customer: { name: "한들", birth: null, status: "지원" } } })] },
+      }),
+      "POST /api/me/approvals/12/seen": () => ({}),
+    });
+    const { qc, router } = renderApp("/me/requests/11");
+    qc.setQueryData(["me", "notifications", "open"], []);
+    const seen = () => calls.filter((c) => c.url.endsWith("/seen")).map((c) => c.url);
+    await screen.findByRole("complementary", { name: "고객 등록 요청" });
+    expect(seen()).toEqual([]);
+    await act(() => router.navigate("/me/requests/12"));
+    await waitFor(() => expect(qc.getQueryState(["me", "notifications", "open"])?.isInvalidated).toBe(true));
+    expect(seen()).toEqual(["/api/me/approvals/12/seen"]);
+    // 서버에 아직 없는 주소(404)여도 조용히
+    await u.click(screen.getByText("한들"));
+    expect(await screen.findByText("사진이 흐려요.")).toBeInTheDocument();
+    await waitFor(() => expect(seen()).toHaveLength(2));
+    await new Promise((r) => setTimeout(r, 20));
+    expect(screen.queryByText("없는 주소예요.")).not.toBeInTheDocument();
+  });
+
   it("볼 수 없게 된 고객은 이름 없이, 엑셀 올리기는 고른 방식과 중단될 고객 수까지 보인다", async () => {
     const u = userEvent.setup();
     mockFetch({

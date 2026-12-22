@@ -1,9 +1,10 @@
 import type { ColumnDef } from "@tanstack/react-table";
+import { useQueryClient } from "@tanstack/react-query";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useNavigate } from "react-router";
 import type { Approval } from "../../api/admin";
 import { ApiError } from "../../api/client";
-import { useCancelMyApproval, useMyApprovals } from "../../api/me";
+import { markApprovalSeen, useCancelMyApproval, useMyApprovals } from "../../api/me";
 import { ConfirmDialog } from "../../components/ConfirmDialog";
 import { DataTable } from "../../components/DataTable";
 import { EmptyState } from "../../components/EmptyState";
@@ -98,6 +99,7 @@ const anyDialogOpen = () => document.querySelector('[role="dialog"], [role="aler
  * 열린 요청은 주소(/me/requests/:id)에 남는다.
  */
 export function RequestsTab({ openId }: { openId: number | null }) {
+  const qc = useQueryClient();
   const navigate = useNavigate();
   const list = useMyApprovals();
   const cancel = useCancelMyApproval();
@@ -123,6 +125,12 @@ export function RequestsTab({ openId }: { openId: number | null }) {
     lastOpen.current = openId;
     if (was !== null && openId === null) focusRows.current?.(String(was));
   }, [openId]);
+
+  // 처리된 요청을 열어 보면 그 알림을 확인한 것으로 한다. 판이 열린 채 처리돼도 마찬가지.
+  const decidedId = opened && (opened.status === "approved" || opened.status === "rejected") ? opened.id : null;
+  useEffect(() => {
+    if (decidedId !== null) void markApprovalSeen(qc, decidedId);
+  }, [decidedId, qc]);
 
   // ── 요청 취소 ──
   // 닫히는 동안에도 제목이 비지 않게, 고른 요청은 창이 닫혀도 그대로 둔다.
