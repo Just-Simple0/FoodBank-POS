@@ -33,7 +33,7 @@ function Block({ label, children }: { label: string; children: ReactNode }) {
 const Hint = ({ children }: { children: ReactNode }) => <p className="keep-lines text-[12.5px] leading-normal text-mut">{children}</p>;
 const None = () => <span className="text-mut">없음</span>;
 
-/** 칸마다 한 줄(칸 · 지금 값 · 요청한 값, 또는 칸 · 요청한 값). */
+/** 칸마다 한 줄(칸 · 요청할 때 값 · 요청한 값, 또는 칸 · 요청한 값). */
 function Rows({ heads, rows }: { heads: readonly string[]; rows: readonly (readonly string[])[] }) {
   return (
     <div className="overflow-hidden rounded-note ring-1 ring-line">
@@ -120,8 +120,8 @@ function Asked({ a }: { a: Approval }) {
   if (changes.length)
     return (
       <>
-        {/* 처리된 뒤에는 지금 값이 아니므로 요청할 때의 값이라고 적는다. */}
-        <Rows heads={["칸", a.status === "pending" ? "지금 값" : "요청할 때 값", "요청한 값"]} rows={changes} />
+        {/* 요청에 적어 둔 값이라, 그사이 고객이 고쳐졌으면 지금 값과 다를 수 있다. */}
+        <Rows heads={["칸", "요청할 때 값", "요청한 값"]} rows={changes} />
         {noteWasSaved(a) && (
           <>
             <p className="num flex items-baseline gap-2.5 rounded-ctl bg-surface2 px-3.5 py-[9px] text-[14px] text-ink2">

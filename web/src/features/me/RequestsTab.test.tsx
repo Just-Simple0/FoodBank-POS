@@ -165,6 +165,7 @@ describe("내가 보낸 승인 요청", () => {
     expect(within(panel).getByRole("status")).toHaveTextContent("책임자가 아직 처리하지 않았어요. 승인 전까지는 예전 값 그대로예요.");
     expect(await within(panel).findByText("남 · 1961. 11. 30. · 010-0000-4471")).toBeInTheDocument();
     expect(within(panel).getByRole("row", { name: "전화번호 010-0000-4471 010-0000-4479" })).toBeInTheDocument();
+    expect(within(panel).getByRole("columnheader", { name: "요청할 때 값" })).toBeInTheDocument();
     expect(within(panel).getByText(/승인 없이 바로 저장했어요 · /)).toBeInTheDocument();
     // 판에서 Delete를 눌러도 묻는다. 남는 비고를 알린다.
     expect(within(panel).getAllByRole("button", { name: "닫기" }).at(-1)).toHaveFocus();
@@ -177,20 +178,6 @@ describe("내가 보낸 승인 요청", () => {
     expect(screen.getByRole("complementary", { name: "고객 수정 요청" })).toBeInTheDocument();
     await u.keyboard("{Escape}");
     await waitFor(() => expect(within(table).getByRole("row", { name: /한여름/ })).toHaveFocus());
-  });
-
-  it("고치기 표의 왼쪽은 기다리는 동안 지금 값, 처리된 뒤에는 요청할 때 값이라고 적는다", async () => {
-    const edit = { type: "customer_update", targetId: 7, payload: {}, changes: { region1: { from: "가나동", to: "다라동" } }, target: { name: "한여름", birth: null } };
-    mockFetch({
-      "GET /api/me": () => ({ body: staff() }),
-      "GET /api/me/approvals": () => ({ body: { approvals: [approval({ id: 41, ...edit }), approval({ id: 42, status: "approved", ...decided, ...edit })] } }),
-      "GET /api/customers/7": () => ({ body: { customer: { id: 7, name: "한여름", birth: null, gender: "남", phonePrimary: "" } } }),
-    });
-    const { router } = renderApp("/me/requests/41");
-    expect(await screen.findByRole("columnheader", { name: "지금 값" })).toBeInTheDocument();
-    await act(() => router.navigate("/me/requests/42"));
-    expect(await screen.findByRole("columnheader", { name: "요청할 때 값" })).toBeInTheDocument();
-    expect(screen.queryByRole("columnheader", { name: "지금 값" })).not.toBeInTheDocument();
   });
 
   it("볼 수 없게 된 고객은 이름 없이, 엑셀 올리기는 고른 방식과 중단될 고객 수까지 보인다", async () => {
