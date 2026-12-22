@@ -444,6 +444,37 @@ describe("제공 내역", () => {
     await waitFor(() => expect(body(calls, "/api/provisions/7")).toEqual({ version: 1, customerId: 9 }));
   });
 
+  it("저장한 뒤 판이 닫히기 전에, 내가 고친 것을 다른 자리에서 고쳤다고 알리지 않는다", async () => {
+    const user = userEvent.setup();
+    let now = prov();
+    let release = () => {};
+    base(me(), {
+      // 목록은 늦게 와서, 판이 새 내용을 받고도 잠깐 열려 있다
+      "GET /api/stats/provisions": async () => {
+        if (now.version === 2) await new Promise<void>((r) => (release = r));
+        return { body: { provisions: [now], total: 1, page: 1, pageSize: 20 } };
+      },
+      "GET /api/stats/provisions/7": () => ({ body: { provision: now, customer: null } }),
+      "PATCH /api/provisions/7": () => {
+        now = prov({ version: 2, handledBy: "park@example.com", handlerName: "박도움" });
+        return { body: { provision: { id: 7, version: 2 } } };
+      },
+    });
+    renderApp("/records");
+    const panel = await openPanel(user);
+    const seen: boolean[] = [];
+    const watch = new MutationObserver(() => seen.push(/그사이 다른 자리에서/.test(panel.textContent ?? "")));
+    watch.observe(document.body, { childList: true, subtree: true });
+    await within(panel).findByRole("option", { name: "박도움" });
+    await user.selectOptions(within(panel).getByLabelText("처리자"), "박도움");
+    await user.click(within(panel).getByRole("button", { name: "저장" }));
+    await act(() => new Promise((r) => setTimeout(r, 100)));
+    release();
+    await waitFor(() => expect(screen.queryByRole("complementary", { name: /제공 내역/ })).toBeNull());
+    watch.disconnect();
+    expect(seen).not.toContain(true);
+  });
+
   it("직원 명단을 못 받으면 알리고 다시 불러온다. 그사이 빠진 직원을 고르면 명단을 새로 받는다", async () => {
     const user = userEvent.setup();
     let list: Handler[] | null = null;

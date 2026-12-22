@@ -73,7 +73,8 @@ export function ProvisionPanel({ provision: latest, customer, manager, onClose, 
   if (latest !== base && !changed && !saving) setBase(latest);
   // 고치는 사이 다른 자리에서 고객을 바꿨으면, 새로 온 연락처는 다른 사람 것이다.
   const contact = customer && customer.id === base.customerId ? customer : null;
-  const outdated = changed && latest.version !== base.version;
+  // 저장한 직후 새로 받은 판은 내가 고친 것이라, 판이 닫히기 전 잠깐이라도 알리지 않는다.
+  const outdated = changed && !saving && latest.version !== base.version;
 
   // 고친 채로 다른 곳(닫기, 다른 줄, 다른 탭·화면, 뒤로)으로 가려 하면 먼저 묻는다. 저장하는 동안은 옮기지 않는다.
   const leaving = useRef(false);
@@ -137,7 +138,8 @@ export function ProvisionPanel({ provision: latest, customer, manager, onClose, 
       toastError(undefined, gone);
       await startOver(err);
     } finally {
-      setSaving(false);
+      // 끝나서 닫히는 판은 사라질 때까지 저장 중으로 둔다(단추가 다시 켜지거나 안내가 번쩍이지 않게).
+      if (!leaving.current) setSaving(false);
     }
   }
 
