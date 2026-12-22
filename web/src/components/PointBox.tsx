@@ -8,6 +8,8 @@ export interface PointPart {
   points: number;
   /** 이 분류에서 한도를 넘긴 물품의 점수와 개수. 그 점수만큼 칸에 빨간 빗금을 긋고 범례에 'n개 넘음'을 붙인다. */
   over?: { points: number; count: number };
+  /** 교환으로 늘어난 만큼 이 분류에 더 담은 점수. 하나라도 있으면 맨 뒤 칸이 아니라 이 분류의 칸에 빗금을 긋는다. */
+  added?: number;
 }
 
 /** 같은 분류를 모으고 0점은 뺀다(처음 나온 차례대로). */
@@ -35,9 +37,10 @@ interface Cell {
 
 /**
  * 점수를 1점 한 칸으로 나눈다. 0.5점은 반 칸이고, 다음 분류가 남은 반 칸을 이어 채워 칸 수가 합계와 늘 맞는다.
- * original이 있으면(교환) 그 점수 뒤에 온 만큼을 늘어난 것으로 본다.
+ * 교환에서 늘어난 만큼은 분류마다 준 added로 긋고, 없으면 original 뒤에 온 만큼을 늘어난 것으로 본다.
  */
-function toCells(parts: readonly PointPart[], original?: number): Cell[] {
+function toCells(parts: readonly PointPart[], from?: number): Cell[] {
+  const original = parts.some((p) => p.added !== undefined) ? undefined : from;
   const cells: Cell[] = [];
   let room = 0;
   let at = 0;
@@ -64,7 +67,10 @@ function toCells(parts: readonly PointPart[], original?: number): Cell[] {
   for (const p of parts) {
     const color = categoryColor(p.category);
     const over = Math.min(p.over?.points ?? 0, p.points);
-    push(color, p.points - over, "plain");
+    // 한도를 넘긴 것은 대개 더 담은 것이라, 겹치면 빨간 빗금만 긋는다.
+    const added = Math.min(Math.max(0, (p.added ?? 0) - over), p.points - over);
+    push(color, p.points - over - added, "plain");
+    push(color, added, "added");
     push(color, over, "over");
   }
   return cells;

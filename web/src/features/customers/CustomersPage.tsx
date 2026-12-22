@@ -64,10 +64,10 @@ function writeParams(p: ListParams, manager: boolean): URLSearchParams {
 /** 고객 탭. 열린 판은 주소에 남는다: /customers/:id(고객 정보), /customers/new(추가), /customers/import(엑셀 올리기). */
 export function CustomersPage() {
   const sub = useMatch("/customers/:sub")?.params.sub;
-  const { search, state } = useLocation();
+  const { search } = useLocation();
   if (sub === "import") return <ImportPage />;
   if (sub !== undefined && sub !== "new" && !/^[1-9]\d{0,14}$/.test(sub)) return <Navigate to={{ pathname: "/customers", search }} replace />;
-  return <CustomerList target={sub === undefined ? null : sub === "new" ? { kind: "new", name: (state as { name?: string } | null)?.name } : { kind: "edit", id: Number(sub) }} />;
+  return <CustomerList target={sub === undefined ? null : sub === "new" ? { kind: "new" } : { kind: "edit", id: Number(sub) }} />;
 }
 
 function CustomerList({ target }: { target: EditorTarget | null }) {
@@ -314,7 +314,8 @@ function CustomerList({ target }: { target: EditorTarget | null }) {
         panel={
           target && (
             <CustomerEditor
-              target={target}
+              // 창구에서 찾다가 왔으면 찾던 이름이 따라온다.
+              target={target.kind === "new" ? { ...target, name: (location.state as { name?: string } | null)?.name } : target}
               manager={manager}
               onClose={() => {
                 // ↑↓로 옮기자마자 닫으면, 기다리던 '그 줄 열기'가 판을 다시 열지 않게.

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { categoryViolations, type CategoryPolicy } from "../../lib/points";
-import { limitChips, pointParts, warningTexts } from "./limits";
+import { exchangeParts, limitChips, pointParts, warningTexts } from "./limits";
 
 const policies: CategoryPolicy[] = [
   { category: "음료", mode: "category", limit: 2, active: true },
@@ -29,6 +29,18 @@ describe("창구 분류 한도", () => {
     const lines = [soy, juice];
     expect(pointParts(lines, categoryViolations(lines, policies))).toEqual([{ category: "음료", points: 3.5, over: { points: 1, count: 1 } }]);
     expect(pointParts([soy], [])).toEqual([{ category: "음료", points: 1.5 }]);
+  });
+
+  it("교환에서 늘어난 만큼(차액)을 더 담은 물품의 분류에 붙인다", () => {
+    const line = (id: number, category: string, price: number, quantity: number) => ({ key: `p${id}`, productId: id, name: "", category, price, quantity });
+    const original = [line(1, "조미료", 2, 1), line(2, "간식", 1, 3)];
+    // 앞에 있던 간장을 하나 더: 맨 뒤 간식이 아니라 조미료가 2점 늘었다.
+    expect(exchangeParts([line(1, "조미료", 2, 2), line(2, "간식", 1, 3)], [], original).map((p) => [p.category, p.added])).toEqual([
+      ["조미료", 2],
+      ["간식", 0],
+    ]);
+    // 간식을 둘 빼고 7점짜리를 담으면 늘어난 것은 차액 5점.
+    expect(exchangeParts([line(1, "조미료", 2, 1), line(2, "간식", 1, 1), line(3, "곡류", 7, 1)], [], original).map((p) => p.added)).toEqual([0, 0, 5]);
   });
 
   it("무엇이 얼마나 넘었는지 문장으로 적는다", () => {

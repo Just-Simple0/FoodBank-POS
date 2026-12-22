@@ -17,7 +17,7 @@ function isEmptyEntry(t: EventTarget | null) {
 const dialogOpen = () => !!document.querySelector('[role="dialog"], [role="alertdialog"]');
 
 /**
- * Ctrl+Z 되돌리기, Ctrl+Y·Ctrl+Shift+Z 다시 하기(글자 칸 밖이나 빈 상품 칸에서), Ctrl+Enter 저장(어디서나).
+ * Ctrl+Z 되돌리기, Ctrl+Y·Ctrl+Shift+Z 다시 하기(글자 칸 밖이나 빈 상품 칸에서), Ctrl+Enter 저장(어디서나, 누를 때마다 한 번).
  * 글자 칸 밖에서 숫자가 들어오면(바코드 스캐너) 상품 칸으로 초점을 옮겨 그 칸에 찍히게 한다.
  * 창(모달)이 열려 있으면 듣지 않는다.
  */
@@ -38,6 +38,8 @@ export function useCartShortcuts(h: { undo: () => void; redo: () => void; submit
         // 처음 보는 바코드 등록 칸에서는 그 칸의 등록이다.
         if (e.target instanceof Element && e.target.closest("[data-new-product]")) return;
         e.preventDefault();
+        // 누르고 있는 동안 다음 고객까지 잇달아 기록하지 않게.
+        if (e.repeat) return;
         // 수량 칸처럼 칸을 떠날 때 반영되는 칸에서 눌렀으면 먼저 반영하고, 화면이 바뀐 뒤 저장한다.
         const t = e.target;
         if (t instanceof HTMLInputElement && isTyping(t) && t.dataset.productEntry === undefined) {

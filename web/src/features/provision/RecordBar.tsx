@@ -10,9 +10,9 @@ export interface RecordBarHandle {
 /** 오른쪽 기둥의 가득 찬 단추: 글은 왼쪽, 키 꼬리표는 오른쪽 끝. */
 export const wideButton = "w-full justify-start [&>:last-child:not(:first-child)]:ml-auto";
 
-/** 기록 단추를 못 누르는 까닭(단추 아래). */
+/** 기록 단추를 못 누르는 까닭. 단추 위에 둔다: 아래에 두면 까닭이 생기고 없어질 때마다 맨 아래의 단추가 오르내린다. */
 export function Why({ children }: { children: string }) {
-  return <p className="mx-0.5 mt-1.5 text-right text-[13px] text-mut">{children}</p>;
+  return <p className="mx-0.5 mb-1.5 text-right text-[13px] text-mut">{children}</p>;
 }
 
 /**

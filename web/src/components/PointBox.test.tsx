@@ -59,6 +59,16 @@ describe("점수 상자", () => {
     expect(container.querySelectorAll("[data-lost]")).toHaveLength(3);
   });
 
+  it("교환: 분류마다 더 담은 점수를 주면 맨 뒤가 아니라 그 분류의 칸에 빗금을 긋는다", () => {
+    const parts = [
+      { category: "음료", points: 4, added: 2 },
+      { category: "간식", points: 3, added: 0 },
+    ];
+    const { container } = render(<PointBox parts={parts} original={5} />);
+    const cells = [...container.querySelectorAll("i")];
+    expect(cells.flatMap((c, i) => (c.querySelector('[data-hatch="added"]') ? [i] : []))).toEqual([2, 3]);
+  });
+
   it("넘은 반 점은 반 칸만 긋고, 아주 큰 점수여도 칸은 한 줄만 더 그린다", () => {
     const half = render(<PointBox parts={[{ category: "곡물", points: 30.5 }]} />).container;
     expect(half.querySelectorAll("i")).toHaveLength(31);

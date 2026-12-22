@@ -1,6 +1,7 @@
 import { forwardRef, useEffect, useId, useImperativeHandle, useRef, useState, type KeyboardEvent } from "react";
 import { useNavigate } from "react-router";
 import { CUSTOMER_SEARCH_MAX, useCustomerSearch, useProvisionStatus, type CustomerHit } from "../../api/provision";
+import { useActiveMe } from "../../app/Gate";
 import { Button, Spinner } from "../../components/Button";
 import { inputClass } from "../../components/Field";
 import { Icon } from "../../components/Icon";
@@ -24,6 +25,15 @@ export interface Refusal {
 const DEBOUNCE_MS = 150;
 /** 한글을 조합하는 중에 끝에 홀로 붙은 자음·모음('박ㄱ')은 빼고 찾는다. 치는 동안 '없어요'가 깜빡이지 않게. */
 const searchTerm = (q: string) => q.trim().replace(/[ㄱ-ㅎㅏ-ㅣ]+$/, "").trim();
+
+/**
+ * 여기서는 지원 중인 고객만 찾는다. 전에 오셨다가 지원이 멈춘 분을 새로 등록하지 않게 알린다.
+ * 담당자에게는 그런 고객이 있는지 서버도 알려 주지 않으니(설계 3장) 있다고도 없다고도 하지 않는다.
+ */
+const NOT_ACTIVE = {
+  staff: "전에 오셨던 분이면 새로 추가하지 말고 책임자에게 먼저 물어보세요.",
+  manager: "전에 오셨던 분이면 고객 탭에서 ‘전체’로 먼저 찾아보세요.",
+} as const;
 
 const plain = (name: string) => name.replace(/[\s-]+/g, "").toLowerCase();
 
@@ -54,6 +64,7 @@ export const CustomerSearch = forwardRef<
 >(function CustomerSearch({ onPick, label, showLabel = false, buttonLabel, wide = false, keepName, autoFocus = false, className }, ref) {
   const id = useId();
   const navigate = useNavigate();
+  const { role } = useActiveMe().user;
   const inputRef = useRef<HTMLInputElement>(null);
   useImperativeHandle(ref, () => ({ focus: () => inputRef.current?.focus() }), []);
   const [q, setQ] = useState(keepName ?? "");
@@ -127,6 +138,8 @@ export const CustomerSearch = forwardRef<
     if (e.nativeEvent.isComposing || e.ctrlKey || e.metaKey || e.altKey) return;
     if (e.key === "Enter") {
       e.preventDefault();
+      // 누르고 있어도 한 번만(안내를 읽기 전에 넘어가지 않게).
+      if (e.repeat) return;
       if (refusal) {
         // 안내를 읽었으면 다시 목록으로.
         setRefusal(null);
@@ -203,8 +216,12 @@ export const CustomerSearch = forwardRef<
             <p className="keep-lines px-3 pt-2 pb-1.5 text-[12.5px] text-mut">
               {none
                 ? `${josa(`‘${term}’`, "(으)로")} 시작하는 지원 고객이 없어요. 이름을 다시 확인해 주세요.`
-                : `${josa(`‘${term}’`, "(으)로")} 시작하는 지원 고객 ${shown.length}명${shown.length >= CUSTOMER_SEARCH_MAX ? " 이상" : ""} · 생년월일과 전화로 맞는 분을 고르세요`}
+                : shown.length >= CUSTOMER_SEARCH_MAX
+                  ? // 딱 이만큼인지 더 있는지는 알 수 없다.
+                    `${josa(`‘${term}’`, "(으)로")} 시작하는 지원 고객을 ${CUSTOMER_SEARCH_MAX}명까지 보여요 · 생년월일과 전화로 맞는 분을 고르세요`
+                  : `${josa(`‘${term}’`, "(으)로")} 시작하는 지원 고객 ${shown.length}명 · 생년월일과 전화로 맞는 분을 고르세요`}
             </p>
+            {none && <p className="px-3 pb-1.5 text-[12.5px] text-mut">{NOT_ACTIVE[role]}</p>}
             <ul
               id={`${id}-list`}
               role="listbox"
@@ -239,12 +256,12 @@ export const CustomerSearch = forwardRef<
                 );
               })}
             </ul>
-            {fresh && shown.length >= CUSTOMER_SEARCH_MAX && <p className="px-3 pt-1.5 text-[13px] text-mut">20명까지만 보여요. 이름을 더 적어 좁혀 주세요.</p>}
+            {fresh && shown.length >= CUSTOMER_SEARCH_MAX && <p className="px-3 pt-1.5 text-[13px] text-mut">찾는 분이 없으면 이름을 더 적어 좁혀 주세요.</p>}
             <div className="mt-1 flex flex-wrap items-center gap-x-[18px] gap-y-1 border-t border-line2 px-3 pt-2 pb-1 text-[12px] text-mut">
               {none ? (
                 <>
                   <KeyHint keys={["Esc"]}>닫기</KeyHint>
-                  <Button size="sm" icon="plus" className="ml-auto" onClick={() => void navigate("/customers/new")}>
+                  <Button size="sm" icon="plus" className="ml-auto" onClick={() => void navigate("/customers/new", { state: { name: term } })}>
                     새 고객 추가
                   </Button>
                 </>

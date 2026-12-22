@@ -26,20 +26,24 @@ import { Tag } from "../../components/Tag";
 import { toastError, toastInfo, toastSuccess } from "../../components/toast";
 import { alertBlocked } from "../../lib/alertSound";
 import { cn } from "../../lib/cn";
-import { formatDateTime, formatDay, formatPhone, todayKst } from "../../lib/format";
+import { formatCount, formatDateTime, formatDay, formatPhone, todayKst } from "../../lib/format";
 import { josa } from "../../lib/josa";
 import { categoryViolations, formatPoints, POINT_LIMIT, type Violation } from "../../lib/points";
 import { CartTable } from "./CartTable";
-import { cartCount, cartReducer, cartTotal, emptyCart, lineKey, type Cart, type CartAction } from "./cart";
+import { cartCount, cartReducer, cartTotal, emptyCart, lineKey, type Cart, type CartAction, type CartLine } from "./cart";
 import { CustomerSearch, type CustomerSearchHandle, type Refusal } from "./CustomerSearch";
 import { draftKey, loadDraft, saveDraft } from "./draft";
 import { limitChips, pointParts, type ServerWarnings } from "./limits";
 import { NoteField } from "./NoteField";
-import { ProductEntry, SEARCHING, type EntryBusy, type ProductEntryHandle } from "./ProductEntry";
+import { focusPanel } from "./NewProductPanel";
+import { panelOpen, panelText, ProductEntry, SEARCHING, type EntryBusy, type ProductEntryHandle } from "./ProductEntry";
 import { RecordBar, Why, wideButton, type RecordBarHandle } from "./RecordBar";
 import { LimitChips, ScoreCard } from "./ScoreCard";
 import { useCartShortcuts } from "./useCartShortcuts";
+import { useCurrentProducts } from "./useCurrentProducts";
+import { useLeaveGuard } from "./useLeaveGuard";
 import { useOverLimitAlert } from "./useOverLimitAlert";
+import { useRecordPause, type RecordPause } from "./useRecordPause";
 
 interface Visitor {
   customerId: number;
@@ -89,15 +93,22 @@ function queueReducer(q: Queue, a: QueueAction): Queue {
 
 /** 고객을 바꿀 수 없는 까닭(바꾸면 하던 일이 끊긴다). */
 const BUSY = "상품을 찾거나 기록하는 중이에요. 끝난 뒤에 고객을 바꿀 수 있어요.";
-const BUSY_CREATE = "처음 보는 바코드 칸이 열려 있어요. 등록하거나 닫은 뒤에 고객을 바꿀 수 있어요.";
 
 /** 'YYYY-MM-DD' → '12. 3.' */
 const monthDay = (day: string) => day.split("-").slice(1).map((n) => `${Number(n)}.`).join(" ");
 
+/** 다른 화면에 갔다 와도 되돌리기가 이어지게, 떠날 때의 담은 것을 기억한다(이 창에서만. 새로 고치면 담은 것만 임시 저장에서 살아난다). */
+let lastQueue: { key: string; visitors: Visitor[] } | null = null;
+function cartOf(key: string, customerId: number, lines: CartLine[]): Cart {
+  const was = lastQueue?.key === key ? lastQueue.visitors.find((v) => v.customerId === customerId)?.cart : undefined;
+  // 임시 저장과 다르면(다른 창에서 바꿈 등) 그 되돌리기 기록은 맞지 않는다.
+  return was && JSON.stringify(was.lines) === JSON.stringify(lines) ? was : emptyCart(lines);
+}
+
 function initQueue(key: string): Queue {
   const d = loadDraft(key, key.slice(key.lastIndexOf(":") + 1));
   if (!d) return { visitors: [], active: null };
-  const visitors = d.visitors.map((v) => ({ customerId: v.customerId, lifelove: v.lifelove, note: v.note, cart: emptyCart(v.lines) }));
+  const visitors = d.visitors.map((v) => ({ customerId: v.customerId, lifelove: v.lifelove, note: v.note, cart: cartOf(key, v.customerId, v.lines) }));
   const active = visitors.some((v) => v.customerId === d.active) ? d.active : (visitors[0]?.customerId ?? null);
   return { visitors, active };
 }
@@ -111,6 +122,7 @@ export function ProvideTab() {
   const searchRef = useRef<CustomerSearchHandle>(null);
   const entryRef = useRef<ProductEntryHandle>(null);
   const qc = useQueryClient();
+  const pause = useRecordPause();
   // 담는 칸이 바코드를 찾거나 기록을 보내는 중이면 고객을 바꾸지 못하게 한다(바꾸면 그 일이 끊긴다).
   const [panelBusy, setPanelBusy] = useState<string | null>(null);
   // 고객 확인을 기다리는 사이에 바코드 조회가 시작될 수 있으니, 바꾸기 직전에는 이 값을 다시 본다.
@@ -121,6 +133,7 @@ export function ProvideTab() {
   }, []);
 
   useEffect(() => {
+    lastQueue = { key, visitors: queue.visitors };
     saveDraft(key, {
       v: 1,
       active: queue.active,
@@ -250,11 +263,13 @@ export function ProvideTab() {
           entryRef={entryRef}
           focusEntry={focusEntry}
           onBusyChange={onPanelBusy}
+          pause={pause}
           dispatchCart={(action) => dispatch({ type: "cart", customerId: active.customerId, action })}
           setLifelove={(value) => dispatch({ type: "lifelove", customerId: active.customerId, value })}
           setNote={(value) => dispatch({ type: "note", customerId: active.customerId, value })}
           onDone={() => {
             const others = queue.visitors.length > 1;
+            pause.start();
             // 기다리는 고객이 더 있으면 다음 고객을 바로 담게, 없으면 새 고객을 찾게.
             focusAfterQueue(() => (others ? focusEntry() : searchRef.current?.focus()));
             dispatch({ type: "remove", customerId: active.customerId });
@@ -263,15 +278,15 @@ export function ProvideTab() {
       ) : (
         <>
           <section aria-label="담기" className="flex min-h-0 min-w-0 items-center justify-center rounded-panel bg-surface shadow-card">
-            <EmptyState title="지금 담을 고객이 없어요">{"왼쪽에서 온 고객 이름을 찾아 대기에 넣으면,\n그 고객에게 담을 수 있어요."}</EmptyState>
+            <EmptyState title="지금 담을 고객이 없어요">{"고객 찾기에서 온 고객 이름을 찾아 대기에 넣으면,\n그 고객에게 담을 수 있어요."}</EmptyState>
           </section>
           <aside aria-label="점수와 기록" className="flex min-h-0 min-w-0 flex-col justify-between gap-3">
             <ScoreCard total={0} parts={[]} ghost />
             <div>
+              <Why>대기에 고객을 넣으면 기록할 수 있어요.</Why>
               <Button variant="primary" size="lg" className={wideButton} keys={["Ctrl", "Enter"]} disabled>
                 <span>제공 기록</span>
               </Button>
-              <Why>대기에 고객을 넣으면 기록할 수 있어요.</Why>
             </div>
           </aside>
         </>
@@ -330,7 +345,9 @@ function QueueItem({
         </span>
         <span className="num flex min-h-[22px] flex-wrap items-center gap-x-1.5 text-[12.5px] text-mut">
           {status.data ? `${formatDay(status.data.customer.birth)} · ` : ""}
-          {count > 0 ? `${count}개 담음` : "아직 안 담음"}
+          {count > 0 ? `${formatCount(count)}개 담음` : "아직 안 담음"}
+          {/* 기다리는 사이 지원이 멈춘 고객. 골라 보기 전에도 보이게. */}
+          {status.data && status.data.customer.status !== "지원" && <Tag tone="red">{status.data.customer.status}</Tag>}
           {status.data?.visitedThisMonth && <Tag tone="yellow">이번 달 받음</Tag>}
         </span>
         <PointBox line parts={pointParts(lines, [])} className="w-full" />
@@ -381,6 +398,7 @@ function VisitorPanel({
   entryRef,
   focusEntry,
   onBusyChange,
+  pause,
   dispatchCart,
   setLifelove,
   setNote,
@@ -391,6 +409,8 @@ function VisitorPanel({
   focusEntry: () => void;
   /** 고객을 바꿀 수 없는 까닭. 없으면 null. */
   onBusyChange: (why: string | null) => void;
+  /** 앞 고객을 기록한 손놀림이 이 고객까지 기록하지 않게. */
+  pause: RecordPause;
   dispatchCart: (a: CartAction) => void;
   setLifelove: (v: boolean) => void;
   setNote: (v: string) => void;
@@ -429,8 +449,8 @@ function VisitorPanel({
         ? "이번 달에 이미 받아 간 고객이에요."
         : entryBusy === "scan" || entryBusy === "search"
           ? SEARCHING[entryBusy]
-          : entryBusy === "create" || entryBusy === "save"
-            ? "처음 보는 바코드 칸이 열려 있어요. 등록하거나 닫으면 기록할 수 있어요."
+          : panelOpen(entryBusy)
+            ? `${panelText(entryBusy)} 등록하거나 닫으면 기록할 수 있어요.`
             : lines.length === 0
               ? "담은 물품이 없어요."
               : pointsOver
@@ -440,14 +460,38 @@ function VisitorPanel({
                   : null;
 
   // 보내는 동안에는 담은 내용을 바꾸지 못하게 한다(보낸 것과 화면이 어긋나지 않게).
-  const locked = create.isPending;
-  useEffect(() => onBusyChange(entryBusy === "create" || entryBusy === "save" ? BUSY_CREATE : entryBusy || locked ? BUSY : null), [onBusyChange, entryBusy, locked]);
-  useEffect(() => () => onBusyChange(null), [onBusyChange]);
+  const [locked, setLocked] = useState(false);
+  // 화면이 잠기기 전에 온 두 번째 누르기도 막게, 보내는 중인지는 이것으로 바로 본다.
   const lockedRef = useRef(false);
-  lockedRef.current = locked;
+  async function once(run: () => Promise<void>) {
+    if (lockedRef.current) return;
+    lockedRef.current = true;
+    setLocked(true);
+    try {
+      await run();
+    } finally {
+      lockedRef.current = false;
+      setLocked(false);
+    }
+  }
+  useEffect(
+    () => onBusyChange(panelOpen(entryBusy) ? `${panelText(entryBusy)} 등록하거나 닫은 뒤에 고객을 바꿀 수 있어요.` : entryBusy || locked ? BUSY : null),
+    [onBusyChange, entryBusy, locked],
+  );
+  useEffect(() => () => onBusyChange(null), [onBusyChange]);
   const edit = (a: CartAction) => {
     if (!lockedRef.current) dispatchCart(a);
   };
+  const products = useCurrentProducts({ lines, onChange: (now) => dispatchCart({ type: "refresh", products: now }) });
+
+  // 담은 것과 비고는 임시 저장되지만, 등록 칸에 적던 것은 떠나면 사라진다. 교환처럼 묻는다.
+  const leave = useLeaveGuard({
+    when: panelOpen(entryBusy),
+    sending: entryBusy === "save",
+    title: "적던 새 상품을 버릴까요?",
+    description: "아직 등록하지 않은 상품이 사라져요. 담아 둔 물품은 그대로 남아요.",
+    onStay: () => focusPanel() || focusEntry(),
+  });
 
   const payload = (): Payload => ({
     items: lines.map((l) => ({ productId: l.productId!, quantity: l.quantity })),
@@ -477,6 +521,14 @@ function VisitorPanel({
 
   /** 보여 준 경고만 승인해서 보낸다. confirm이 비면 처음 보내는 것이다. */
   async function send(confirm: Confirm) {
+    // 서버는 지금 점수로 적는다. 담은 뒤 점수가 바뀌었으면 화면을 고치고, 바뀐 합계를 보고 다시 누르게 한다.
+    // 답을 못 받아 다시 보내는 것이면 이미 기록됐을 수 있으니 먼저 물어본다.
+    const changed = unanswered ? null : await products.check();
+    if (changed) {
+      closeWarn();
+      toastError(null, `담은 뒤 점수가 바뀐 상품이 있어 아직 기록하지 않았어요: ${changed}. \n바뀐 합계를 확인하고 다시 기록해 주세요.`);
+      return;
+    }
     const body = payload();
     // 같은 물품을 다시 보내면(응답을 못 받음 등) 같은 요청 번호를 써서 두 번 기록되지 않게.
     // 비고는 보지 않는다: 응답을 못 받은 사이 비고만 고쳐 다시 보내도 같은 제공이다.
@@ -524,27 +576,30 @@ function VisitorPanel({
   }
 
   function submit() {
-    if (blocked || create.isPending) return;
+    if (blocked || lockedRef.current) return;
     // 이미 묻는 중이면 한 번 더 보내지 않고 확인 단추로.
     if (warn) return barRef.current?.focus();
-    void send({});
+    void once(() => send({}));
   }
 
   function confirmWarn() {
-    if (!warn || create.isPending) return;
+    if (!warn || lockedRef.current) return;
     if (blocked) return toastInfo(blocked);
-    void send({ categoryLimits: warn.w.violations, lifeloveRepeat: warn.w.lifeloveRepeat !== null });
+    void once(() => send({ categoryLimits: warn.w.violations, lifeloveRepeat: warn.w.lifeloveRepeat !== null }));
   }
 
   useCartShortcuts({
     undo: () => edit({ type: "undo" }),
     redo: () => edit({ type: "redo" }),
-    submit,
+    submit: () => {
+      if (!pause.ignoresKey()) submit();
+    },
     focusEntry,
   });
 
   const [added, setAdded] = useState<{ key: string } | null>(null);
   function add(p: Product, quantity: number) {
+    products.seen(p);
     edit({ type: "add", line: { productId: p.id, name: p.name, category: p.category, price: p.price }, quantity });
     if (!lockedRef.current) setAdded({ key: lineKey({ productId: p.id }) });
   }
@@ -610,19 +665,30 @@ function VisitorPanel({
             warnings={warn.w}
             customerName={name}
             changed={warn.changed}
-            pending={create.isPending}
+            pending={locked}
             onBack={closeWarn}
             onConfirm={confirmWarn}
           />
         ) : (
           <div className="shrink-0">
-            <Button variant="primary" size="lg" className={wideButton} keys={["Ctrl", "Enter"]} onClick={submit} pending={create.isPending} disabled={!!blocked}>
+            {blocked && <Why>{blocked}</Why>}
+            <Button
+              variant="primary"
+              size="lg"
+              className={wideButton}
+              keys={["Ctrl", "Enter"]}
+              onClick={(e) => {
+                if (!pause.ignoresClick(e.detail)) submit();
+              }}
+              pending={locked}
+              disabled={!!blocked}
+            >
               <span className="num">제공 기록 · {formatPoints(total)}점</span>
             </Button>
-            {blocked && <Why>{blocked}</Why>}
           </div>
         )}
       </aside>
+      {leave.dialog}
     </>
   );
 }

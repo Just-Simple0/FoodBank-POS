@@ -4,9 +4,18 @@ import { useCategories, useCreateProduct, type Product } from "../../api/provisi
 import { Button } from "../../components/Button";
 import { ComboArrow, comboClass, inputClass } from "../../components/Field";
 import { Icon } from "../../components/Icon";
+import { josa } from "../../lib/josa";
 import { isEan13 } from "../../lib/points";
 import { validateProduct, type ProductErrors, type ProductForm } from "../products/validate";
 import { useScanBurst } from "./scanBurst";
+
+/** 열려 있는 등록 칸의 비어 있는 첫 칸(다 적었으면 이름)으로 초점을 옮긴다. 열려 있지 않으면 false. */
+export function focusPanel(): boolean {
+  const all = [...document.querySelectorAll<HTMLInputElement>("[data-new-product] input")];
+  const el = all.find((i) => i.value === "") ?? all[0];
+  el?.focus();
+  return el !== undefined;
+}
 
 const FIELDS = ["name", "category", "price", "barcode"] as const;
 type FieldName = (typeof FIELDS)[number];
@@ -41,6 +50,8 @@ export function NewProductPanel({
   const [form, setForm] = useState<ProductForm>({ name, category: "", price: "", barcode: barcode ?? "" });
   const [errors, setErrors] = useState<ProductErrors>({});
   const [formError, setFormError] = useState<string | null>(null);
+  /** 지금 없는 분류라 정말 새로 만들지 물은 분류. 그대로 한 번 더 누르면 만든다. */
+  const [askedCategory, setAskedCategory] = useState<string | null>(null);
   const bursts = { name: useScanBurst(), category: useScanBurst(), price: useScanBurst(), barcode: useScanBurst() };
   const pending = create.isPending;
   useEffect(() => {
@@ -99,6 +110,12 @@ export function NewProductPanel({
       if (bad) input(bad)?.focus();
       return;
     }
+    // 분류를 적다 만 채('통') 누르면 새 분류가 생겨 분류 한도에서 빠진다. 없는 분류는 한 번 묻는다.
+    if (body.category && categories.data && !categories.data.some((c) => c.trim() === body.category) && askedCategory !== body.category) {
+      setAskedCategory(body.category);
+      input("category")?.focus();
+      return;
+    }
     try {
       onCreated(await create.mutateAsync(body));
     } catch (err) {
@@ -114,6 +131,8 @@ export function NewProductPanel({
   function onKeyDown(e: KeyboardEvent<HTMLFormElement>) {
     if (e.key !== "Enter" || e.nativeEvent.isComposing || !(e.target instanceof HTMLInputElement)) return;
     e.preventDefault();
+    // 누르고 있어도 한 번만(물은 것에 저절로 답하지 않게).
+    if (e.repeat) return;
     const f = e.target.dataset.field as FieldName;
     const scan = scanned(f);
     if (!scan) return void submit(form);
@@ -156,6 +175,9 @@ export function NewProductPanel({
     </div>
   );
   const shownErrors = FIELDS.filter((f) => errors[f]);
+  const typedCategory = form.category.trim().replace(/\s+/g, " ");
+  const asking = askedCategory !== null && askedCategory === typedCategory;
+  const alike = asking ? (categories.data ?? []).filter((c) => c.includes(typedCategory) || typedCategory.includes(c)).slice(0, 3) : [];
 
   return (
     <form
@@ -204,13 +226,22 @@ export function NewProductPanel({
         ))}
         {formError && <p>{formError}</p>}
       </div>
+      <div role="status" className="empty:hidden">
+        {asking && (
+          <p className="keep-lines flex items-start gap-[5px] text-[13px] font-semibold text-warn">
+            <Icon name="alert" size={14} className="mt-[3px]" />
+            {`${josa(`‘${typedCategory}’`, "은/는")} 아직 없는 분류예요.${alike.length ? ` 있는 분류: ${alike.join(", ")}.` : ""}\n새 분류로 만들려면 한 번 더 누르고, 아니면 분류를 고쳐 주세요.`}
+          </p>
+        )}
+      </div>
       <div className="flex flex-wrap items-center justify-between gap-2">
         <span className="num text-[13px] text-mut">{barcode && `바코드 ${barcode}`}</span>
         <span className="flex gap-2">
           <Button keys={["Esc"]} disabled={pending} onClick={onClose}>
             취소
           </Button>
-          <Button type="submit" variant="primary" keys={["Enter"]} pending={pending}>
+          {/* 두 번 누르기의 둘째가 방금 물은 것에 답하지 않게. */}
+          <Button type="submit" variant="primary" keys={["Enter"]} pending={pending} onClick={(e) => e.detail > 1 && e.preventDefault()}>
             등록하고 담기
           </Button>
         </span>
