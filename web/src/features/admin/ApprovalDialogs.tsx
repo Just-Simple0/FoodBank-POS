@@ -259,7 +259,7 @@ function BulkList({ list }: { list: readonly Approval[] }) {
   return (
     <ul tabIndex={0} aria-label="고른 요청" className="flex max-h-72 flex-col gap-2 overflow-y-auto">
       {list.map((a) => {
-        const lines = isBulk(a) ? approvalChanges(a) : a.type === "customer_add" ? [] : approvalDiff(a).map((d) => `${d.label}: ${d.from} → ${d.to}`);
+        const lines = isBulk(a) || a.type === "customer_add" ? approvalChanges(a) : approvalDiff(a).map((d) => `${d.label}: ${d.from} → ${d.to}`);
         return (
           <li key={a.id}>
             <span className="flex items-center gap-2">

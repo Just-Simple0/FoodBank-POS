@@ -730,7 +730,7 @@ describe("승인 요청", () => {
     await u.click(within(table).getByRole("checkbox", { name: "보이는 요청 모두 고르기" }));
     await u.click(screen.getByRole("button", { name: "고른 2건 승인" }));
     const items = within(within(await screen.findByRole("alertdialog", { name: "고른 2건을 승인할까요?" })).getByRole("list", { name: "고른 요청" })).getAllByRole("listitem");
-    expect(items[0]).toHaveTextContent(/^고객 등록박구름$/);
+    expect(items[0]).toHaveTextContent(/^고객 등록박구름이름: 박구름/);
     expect(items[1]).toHaveTextContent("이용자분류: 예전 category → 새 category");
   });
 
