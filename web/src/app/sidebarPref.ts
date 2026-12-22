@@ -1,4 +1,5 @@
 import { useCallback, useSyncExternalStore } from "react";
+import { maxWidthQuery, onTextSizeChange } from "../lib/textSize";
 
 /**
  * 옆 줄을 접었는지. PC(브라우저)마다 기억한다: 서버·DB를 건드리지 않고,
@@ -58,15 +59,25 @@ export function useSidebarCollapsed(): [boolean, (next: boolean) => void] {
  * 창이 이보다 좁으면 옆 줄을 저절로 접는다(본문이 너무 좁아지지 않게).
  * 기억해 둔 선택은 그대로 두어, 창을 다시 넓히면 원래대로 열린다.
  */
-export const NARROW_QUERY = "(max-width: 1199.98px)";
+const NARROW_MAX = 1199.98;
 
 function subscribeNarrow(cb: () => void) {
   if (typeof window.matchMedia !== "function") return () => {};
-  const mq = window.matchMedia(NARROW_QUERY);
+  let mq = window.matchMedia(maxWidthQuery(NARROW_MAX));
   mq.addEventListener("change", cb);
-  return () => mq.removeEventListener("change", cb);
+  // 글자 크기를 바꾸면 기준 폭도 바뀐다.
+  const stop = onTextSizeChange(() => {
+    mq.removeEventListener("change", cb);
+    mq = window.matchMedia(maxWidthQuery(NARROW_MAX));
+    mq.addEventListener("change", cb);
+    cb();
+  });
+  return () => {
+    stop();
+    mq.removeEventListener("change", cb);
+  };
 }
-const narrowNow = () => typeof window.matchMedia === "function" && window.matchMedia(NARROW_QUERY).matches;
+const narrowNow = () => typeof window.matchMedia === "function" && window.matchMedia(maxWidthQuery(NARROW_MAX)).matches;
 
 export function useNarrowWindow(): boolean {
   return useSyncExternalStore(subscribeNarrow, narrowNow, () => false);

@@ -3,6 +3,7 @@ import { Link } from "react-router";
 import { Icon, GiftBox } from "../../components/Icon";
 import { cn } from "../../lib/cn";
 import { formatCount } from "../../lib/format";
+import { rem } from "../../lib/textSize";
 import { changeOf } from "../stats/StatCards";
 
 /** 카드가 놓인 자리에서 받는 것: 손잡이를 잡는 일과, 켠 카드가 있어 조금 낮아진 자리인지. */
@@ -65,7 +66,7 @@ function Grip({ onPointerDown }: { onPointerDown?: (e: PointerEvent<HTMLElement>
       onPointerDown={onPointerDown}
       className="relative z-[1] flex h-8 w-6 shrink-0 cursor-grab touch-none items-center justify-center rounded-key text-mut2 transition-colors duration-150 ease-out select-none hover:bg-fill hover:text-pine active:cursor-grabbing"
     >
-      <svg width="12" height="18" viewBox="0 0 12 18" fill="currentColor">
+      <svg width={rem(12)} height={rem(18)} viewBox="0 0 12 18" fill="currentColor">
         {[3, 9].map((x) => [3, 9, 15].map((y) => <circle key={`${x}-${y}`} cx={x} cy={y} r="1.6" />))}
       </svg>
     </span>

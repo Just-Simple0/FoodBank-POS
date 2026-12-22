@@ -1,6 +1,7 @@
 import type { Key } from "react";
 import { Area, AreaChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
 import { formatCount } from "../../lib/format";
+import { useTextScale } from "../../lib/textSize";
 import { dayWithWeekday, shortDay } from "../stats/periods";
 import type { VisitPoint } from "./VisitTrend";
 
@@ -11,19 +12,21 @@ import type { VisitPoint } from "./VisitTrend";
  */
 export default function TrendChart({ data }: { data: VisitPoint[] }) {
   const last = data.length - 1;
+  // 그래프는 숫자(px)로만 받아서, 글자 크기 배율을 곱한다.
+  const k = useTextScale();
   return (
     <div aria-hidden="true" className="absolute inset-0">
       <ResponsiveContainer width="100%" height="100%" initialDimension={{ width: 320, height: 160 }}>
-        <AreaChart data={data} accessibilityLayer={false} margin={{ top: 14, right: 26, bottom: 0, left: 26 }}>
+        <AreaChart data={data} accessibilityLayer={false} margin={{ top: 14 * k, right: 26 * k, bottom: 0, left: 26 * k }}>
           <XAxis
             dataKey="day"
             axisLine={false}
             tickLine={false}
-            height={24}
+            height={24 * k}
             // 자리가 모자라면 하루 걸러 하루처럼 고르게 건너뛰고, 마지막 날(기준일)은 늘 적는다.
             interval="equidistantPreserveEnd"
-            minTickGap={6}
-            tick={{ fill: "var(--mut2)", fontSize: 12.5 }}
+            minTickGap={6 * k}
+            tick={{ fill: "var(--mut2)", fontSize: 12.5 * k }}
             tickFormatter={(d: string) => shortDay(d)}
           />
           <YAxis hide domain={[0, "dataMax"]} allowDecimals={false} />
@@ -32,13 +35,13 @@ export default function TrendChart({ data }: { data: VisitPoint[] }) {
             type="linear"
             dataKey="visitors"
             stroke="var(--pine)"
-            strokeWidth={2.5}
+            strokeWidth={2.5 * k}
             fill="var(--mint)"
             fillOpacity={1}
             dot={({ key, cx, cy, index }: { key?: Key | null; cx?: number; cy?: number; index?: number }) => (
-              <circle key={key} cx={cx} cy={cy} r={index === last ? 6 : 3.5} fill={index === last ? "var(--pine)" : "var(--surface)"} stroke="var(--pine)" strokeWidth={2} />
+              <circle key={key} cx={cx} cy={cy} r={(index === last ? 6 : 3.5) * k} fill={index === last ? "var(--pine)" : "var(--surface)"} stroke="var(--pine)" strokeWidth={2 * k} />
             )}
-            activeDot={{ r: 6, fill: "var(--pine)", stroke: "var(--surface)", strokeWidth: 2 }}
+            activeDot={{ r: 6 * k, fill: "var(--pine)", stroke: "var(--surface)", strokeWidth: 2 * k }}
             isAnimationActive={false}
           />
         </AreaChart>

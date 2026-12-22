@@ -1,4 +1,5 @@
 import { Toaster as Sonner } from "sonner";
+import { rem, useTextScale } from "../lib/textSize";
 import { Icon } from "./Icon";
 import { MAX_TOASTS } from "./toast";
 
@@ -8,13 +9,14 @@ import { MAX_TOASTS } from "./toast";
  * 잘 됐다는 알림은 숲색, 오류는 빨강. 오류만 닫기 단추가 있다.
  */
 export function Toaster() {
+  const scale = useTextScale();
   return (
     <Sonner
       position="top-center"
       visibleToasts={MAX_TOASTS}
       expand
-      gap={10}
-      offset={{ top: 14 }}
+      gap={10 * scale}
+      offset={{ top: rem(14) }}
       containerAriaLabel="알림"
       // 자리는 폭 없는 가운데 선 하나로 두고, 알림마다 제 폭의 절반만큼 왼쪽으로 옮긴다(길이가 달라도 저마다 가운데).
       style={{ left: "calc(50% + var(--toast-shift, 0px))", right: "auto", width: 0 }}

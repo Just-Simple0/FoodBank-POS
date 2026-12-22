@@ -5,6 +5,7 @@ import { DayPicker, type Matcher } from "react-day-picker";
 import { ko } from "react-day-picker/locale/ko";
 import { cn } from "../lib/cn";
 import { formatDay, todayKst } from "../lib/format";
+import { useTextScale } from "../lib/textSize";
 import { inputClass } from "./Field";
 import { Icon } from "./Icon";
 import { Kbd } from "./Kbd";
@@ -59,6 +60,7 @@ export function DateRangePicker({
   quicks?: readonly RangeQuick[];
   className?: string;
 }) {
+  const scale = useTextScale();
   const id = useId();
   const today = todayKst();
   const wrapRef = useRef<HTMLDivElement>(null);
@@ -216,8 +218,8 @@ export function DateRangePicker({
           ref={popRef}
           aria-label="기간 고르기"
           align="start"
-          sideOffset={8}
-          collisionPadding={12}
+          sideOffset={8 * scale}
+          collisionPadding={12 * scale}
           onOpenAutoFocus={(e) => {
             // 칸을 눌러 열면 초점은 칸에 남아 바로 칠 수 있고, ↓로 열면 달력으로 들어간다.
             e.preventDefault();
