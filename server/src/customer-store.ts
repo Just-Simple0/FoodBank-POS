@@ -5,6 +5,7 @@ import {
   digestWithoutNote,
   fieldsOf,
   NAME_NORM_SQL,
+  nameNormSql,
   normalizeName,
   type Changes,
   type CustomerDbRow,
@@ -18,6 +19,7 @@ import type { ProvisionChanges } from "./provision-store.js";
 
 /** 고객 행과 고칠 때 맞춰 볼 판(version). */
 export type CustomerWithVersion = CustomerDbRow & { version: string };
+const NAME_NORM_SQL_IN_CUSTOMERS = nameNormSql("customers.name");
 const CUSTOMER_SELECT = `${CUSTOMER_COLS}, updated_at::text AS version`;
 
 export const notFound = () => new HttpError(404, "CUSTOMER_NOT_FOUND", "고객을 찾지 못했어요.");
@@ -45,6 +47,31 @@ export async function findDuplicates(db: Queryable, name: string, birth: string 
     [normalizeName(name), birth, opts.exceptId ?? 0],
   );
   return rows.map((r) => r.id);
+}
+
+/** 이름·생년월일이 같은 고객 가운데 점검에 보일 것. */
+export interface SameCustomer {
+  id: number;
+  region1: string;
+  lastVisit: string | null;
+}
+
+/** 줄마다 이름·생년월일이 같은 고객(먼저 등록한 순, 10명까지). 읽기만 하고 잠그지 않는다. 생년월일을 읽을 수 없는 줄은 비워 둔다. */
+export async function sameCustomers(db: Queryable, people: readonly { name: string; birth: string | null }[], supportOnly: boolean): Promise<SameCustomer[][]> {
+  const { rows } = await db.query<{ n: number; id: number; region1: string; last_visit: string | null }>(
+    `SELECT t.n, c.id, c.region1,
+            GREATEST((SELECT max(v.visit_date) FROM visits v WHERE v.customer_id = c.id),
+                     (SELECT max((p.provided_at AT TIME ZONE 'Asia/Seoul')::date) FROM provisions p WHERE p.customer_id = c.id)) AS last_visit
+       FROM unnest($1::text[], $2::date[]) WITH ORDINALITY AS t(name, birth, n)
+       CROSS JOIN LATERAL (SELECT id, region1 FROM customers
+                            WHERE ${NAME_NORM_SQL_IN_CUSTOMERS} = t.name AND customers.birth = t.birth ${supportOnly ? "AND status = '지원'" : ""}
+                            ORDER BY id LIMIT 10) c
+      ORDER BY t.n, c.id`,
+    [people.map((p) => normalizeName(p.name)), people.map((p) => p.birth)],
+  );
+  const out: SameCustomer[][] = people.map(() => []);
+  for (const r of rows) out[r.n - 1]!.push({ id: r.id, region1: r.region1, lastVisit: r.last_visit });
+  return out;
 }
 
 export function duplicateError(ids: number[]): HttpError {
@@ -103,8 +130,8 @@ export interface ProvisionSummary {
 
 export const CUSTOMER_APPROVAL_TYPES = ["customer_add", "customer_update", "customer_delete", "customer_bulk_upload"] as const;
 
-/** 승인 요청을 남기고 책임자에게 알린다. */
-export async function requestApproval(c: Client, req: ApprovalPayload, requestedBy: string): Promise<number> {
+/** 승인 요청을 남기고 책임자에게 알린다. extra는 감사 기록에 덧붙일 것. */
+export async function requestApproval(c: Client, req: ApprovalPayload, requestedBy: string, extra: Record<string, unknown> = {}): Promise<number> {
   const { rows } = await c.query<{ id: number }>(
     "INSERT INTO approvals(type, target_id, payload, changes, requested_by) VALUES ($1, $2, $3, $4, $5) RETURNING id",
     [
@@ -118,7 +145,7 @@ export async function requestApproval(c: Client, req: ApprovalPayload, requested
   const id = rows[0]!.id;
   // 알림에는 개인정보 없이 번호와 종류만.
   await notify(c, "pending_approval", { approvalId: id, type: req.type });
-  await audit(c, "approval_requested", requestedBy, { approvalId: id, type: req.type, ...("targetId" in req ? { [req.type.startsWith("customer_") ? "customerId" : req.type.startsWith("product_") ? "productId" : "provisionId"]: req.targetId } : {}) });
+  await audit(c, "approval_requested", requestedBy, { approvalId: id, type: req.type, ...("targetId" in req ? { [req.type.startsWith("customer_") ? "customerId" : req.type.startsWith("product_") ? "productId" : "provisionId"]: req.targetId } : {}), ...extra });
   return id;
 }
 
