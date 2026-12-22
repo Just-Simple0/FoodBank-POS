@@ -20,7 +20,7 @@ describe("방문 추이 그래프", () => {
       { day: "2026-12-15", visitors: 1 },
       { day: "2026-12-16", visitors: 3 },
     ];
-    const { container } = render(<TrendChart data={data} />);
+    const { container } = render(<TrendChart data={data} drawn={{ current: false }} />);
     expect(container.firstElementChild).toHaveAttribute("aria-hidden", "true");
     expect(container.querySelector("svg")).not.toBeNull();
     // 툴팁 상자의 tabindex=-1은 Tab 순서에 들지 않는다.

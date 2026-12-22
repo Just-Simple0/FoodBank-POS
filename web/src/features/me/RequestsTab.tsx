@@ -1,7 +1,6 @@
 import type { ColumnDef } from "@tanstack/react-table";
 import { useQueryClient } from "@tanstack/react-query";
 import { useEffect, useMemo, useRef, useState } from "react";
-import { useNavigate } from "react-router";
 import type { Approval } from "../../api/admin";
 import { ApiError } from "../../api/client";
 import { markApprovalSeen, useCancelMyApproval, useMyApproval, useMyApprovals } from "../../api/me";
@@ -16,10 +15,11 @@ import { Tag } from "../../components/Tag";
 import { toastError, toastSuccess } from "../../components/toast";
 import { formatCount } from "../../lib/format";
 import { APPROVAL_STATUS_LABEL, approvalTypeLabel } from "../admin/labels";
+import { usePanelList } from "../admin/usePanelList";
 import { StateCard } from "../products/StateCard";
 import { withFallback } from "../stats/messages";
 import { PanelSkeleton } from "../stats/ProvisionsTab";
-import { RequestPanel, STATUS_TONE } from "./RequestPanel";
+import { RequestPanel, requestPanelStart, STATUS_TONE } from "./RequestPanel";
 import { decidedText, HIDDEN_CUSTOMER, noteWasSaved, requestLabel, requestSummary, requestTarget, requestTone, shortWhen } from "./requestText";
 
 /** 서버가 최근 100건까지만 준다. 쪽을 나누지 않고 한 번에 보인다. */
@@ -100,7 +100,6 @@ const anyDialogOpen = () => document.querySelector('[role="dialog"], [role="aler
  */
 export function RequestsTab({ openId }: { openId: number | null }) {
   const qc = useQueryClient();
-  const navigate = useNavigate();
   const list = useMyApprovals();
   const cancel = useCancelMyApproval();
   const rows = list.data;
@@ -123,24 +122,23 @@ export function RequestsTab({ openId }: { openId: number | null }) {
   const opened = listed ?? (gone ? undefined : (one.data ?? (seen.current?.id === openId ? seen.current : undefined)));
   const split = openId !== null;
 
-  const focusRows = useRef<((id?: string) => boolean | void) | null>(null);
-  const open = (a: Approval) => a.id !== openId && void navigate(`/me/requests/${a.id}`, { replace: split });
-  const close = () => void navigate("/me/requests", { replace: true });
+  // 판을 닫으면 초점은 그 줄로 돌아간다.
+  const { open, close, follow, focusRowsRef, takeFocus, onPanelKey } = usePanelList({
+    base: "/me/requests",
+    pathOf: (id) => `/me/requests/${id}`,
+    openId,
+    panelFocus: requestPanelStart,
+    focusTop: () => document.getElementById("main")?.focus(),
+  });
 
-  // 메뉴에서 들어왔으면(다른 칸에 초점이 없으면) 첫 줄부터. 판을 닫으면 그 줄로.
+  // 메뉴에서 들어왔으면(다른 칸에 초점이 없으면) 첫 줄부터.
   const arrived = useRef(openId !== null);
   useEffect(() => {
     if (arrived.current || !rows) return;
     arrived.current = true;
     const at = document.activeElement;
-    if (!at || at === document.body || at.closest("#side-nav")) focusRows.current?.();
-  }, [rows]);
-  const lastOpen = useRef(openId);
-  useEffect(() => {
-    const was = lastOpen.current;
-    lastOpen.current = openId;
-    if (was !== null && openId === null) focusRows.current?.(String(was));
-  }, [openId]);
+    if (!at || at === document.body || at.closest("#side-nav")) focusRowsRef.current?.();
+  }, [rows, focusRowsRef]);
 
   // 처리된 요청을 열어 보면 그 알림을 확인한 것으로 한다. 판이 열린 채 처리돼도 마찬가지.
   const decidedId = opened && (opened.status === "approved" || opened.status === "rejected") ? opened.id : null;
@@ -185,16 +183,19 @@ export function RequestsTab({ openId }: { openId: number | null }) {
     <>
       <SplitView
         panel={
-          split &&
-          (opened ? (
-            <RequestPanel key={opened.id} approval={opened} onClose={close} onCancel={() => ask(opened)} />
-          ) : (
-            <SidePanel key="none" title="승인 요청" onClose={close}>
-              {failed ? errorBox : one.isError && !gone ? (
-                <ErrorBox title="이 요청을 불러오지 못했어요" onRetry={() => void one.refetch()} retrying={one.isFetching} />
-              ) : gone ? <EmptyState title="이 요청을 찾지 못했어요">없는 요청이거나 내가 보낸 요청이 아니에요.</EmptyState> : <PanelSkeleton />}
-            </SidePanel>
-          ))
+          split && (
+            <div className="contents" onKeyDown={onPanelKey}>
+              {opened ? (
+                <RequestPanel key={opened.id} approval={opened} onClose={close} onCancel={() => ask(opened)} takeFocus={takeFocus} />
+              ) : (
+                <SidePanel key="none" title="승인 요청" onClose={close} initialFocus={() => (takeFocus.current ? null : (document.activeElement as HTMLElement | null))}>
+                  {failed ? errorBox : one.isError && !gone ? (
+                    <ErrorBox title="이 요청을 불러오지 못했어요" onRetry={() => void one.refetch()} retrying={one.isFetching} />
+                  ) : gone ? <EmptyState title="이 요청을 찾지 못했어요">없는 요청이거나 내가 보낸 요청이 아니에요.</EmptyState> : <PanelSkeleton />}
+                </SidePanel>
+              )}
+            </div>
+          )
         }
       >
         <Note className="shrink-0">책임자가 승인하거나 거부하면 결과와 사유가 여기에 나와요. 대기 중인 요청은 취소할 수 있어요. 최근 100건까지 보여요.</Note>
@@ -214,14 +215,16 @@ export function RequestsTab({ openId }: { openId: number | null }) {
             loading={list.isPending}
             refreshing={list.isFetching}
             pageSize={MAX_REQUESTS}
-            onOpenRow={open}
+            onOpenRow={(a) => open(a.id)}
+            // 판이 열려 있으면 ↑↓로 옮긴 줄이 판에 이어진다. 그래야 Delete가 묻는 요청과 판의 요청이 같다.
+            onMoveRow={split ? (a) => follow(a.id) : undefined}
             onRowKey={(e, a) => {
               if (e.key !== "Delete") return;
               e.preventDefault();
               if (!e.repeat) ask(a);
             }}
             isSelected={split ? (a) => a.id === openId : undefined}
-            focusRowsRef={focusRows}
+            focusRowsRef={focusRowsRef}
             compactPager={split}
             footHint={
               <span className="flex items-center gap-1">
@@ -247,7 +250,7 @@ export function RequestsTab({ openId }: { openId: number | null }) {
         restoreFocus={() => {
           // 물었던 단추나 줄로. 판이 닫혀 사라졌으면 그 요청의 줄로.
           if (askedFrom.current?.isConnected) askedFrom.current.focus();
-          else focusRows.current?.(String(target?.id));
+          else focusRowsRef.current?.(String(target?.id));
         }}
         onConfirm={async () => {
           if (!target) return;

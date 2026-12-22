@@ -1,4 +1,4 @@
-import { lazy, Suspense, type CSSProperties } from "react";
+import { lazy, Suspense, useRef, type CSSProperties } from "react";
 import { cn } from "../../lib/cn";
 import { formatCount } from "../../lib/format";
 import { dayWithWeekday, shortDay } from "../stats/periods";
@@ -12,10 +12,11 @@ export const noVisits = (data: VisitPoint[]) => data.every((p) => p.visitors ===
 
 /** 최근 10영업일 방문 추이. 같은 자리에서 그래프와 표를 바꿔 본다. */
 export function VisitTrend({ data, table }: { data: VisitPoint[]; table: boolean }) {
+  const drawn = useRef(false);
   if (table) return <VisitTable data={data} />;
   return (
     <Suspense fallback={null}>
-      <TrendChart data={data} />
+      <TrendChart data={data} drawn={drawn} />
     </Suspense>
   );
 }

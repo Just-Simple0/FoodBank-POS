@@ -2,7 +2,7 @@ import type { Approval } from "../../api/admin";
 import { IMPORT_MODE_TITLE } from "../../api/customers";
 import { formatCount, formatDateTime, formatDay, formatPhone, todayKst } from "../../lib/format";
 import { formatPoints } from "../../lib/points";
-import { approvalChanges, approvalSummary, approvalTarget, approvalTypeLabel } from "../admin/labels";
+import { approvalChanges, approvalSummary, approvalTarget, approvalTypeLabel, closedByMove } from "../admin/labels";
 import { FIELD_LABEL, FIELDS } from "../customers/form";
 
 /** 보낸 승인 요청의 글자들(내 요청 표와 오른쪽 판). 요청에 담긴 것만 쓴다. */
@@ -191,6 +191,6 @@ export function requestSummary(a: Approval): { text: string; sub?: string } {
 
 /** 처리한 사람 · 시각. 스스로 취소했으면 '내가 취소 · 시각'. */
 export function decidedText(a: Approval, when: (iso: string | null) => string = shortWhen): string {
-  const who = a.status === "cancelled" ? "내가 취소" : (a.decidedByName ?? a.decidedBy ?? "-");
+  const who = closedByMove(a) ? "옮기면서 닫음" : a.status === "cancelled" ? "내가 취소" : (a.decidedByName ?? a.decidedBy ?? "-");
   return `${who} · ${when(a.decidedAt)}`;
 }

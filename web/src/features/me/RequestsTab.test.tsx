@@ -78,6 +78,42 @@ describe("내가 보낸 승인 요청", () => {
     await waitFor(() => expect(within(table).getByRole("row", { name: /박구름/ })).toHaveFocus());
   });
 
+  it("판이 열린 채 ↑↓로 옮기면 판이 따라오고 Delete는 그 요청을 묻는다. 여닫아도 방문 기록이 쌓이지 않는다", async () => {
+    const u = userEvent.setup();
+    const rows = [approval({}), approval({ id: 12, payload: { customer: { name: "최바다", birth: null, status: "지원" } } })];
+    mockFetch({
+      "GET /api/me": () => ({ body: staff() }),
+      "GET /api/me/devices": () => ({ body: { devices: [] } }),
+      "GET /api/me/approvals": () => ({ body: { approvals: rows } }),
+    });
+    const { router } = renderApp("/me");
+    await u.click(await screen.findByRole("tab", { name: "내 요청" }));
+    const table = await screen.findByRole("table", { name: "내가 보낸 승인 요청" });
+    for (let i = 0; i < 2; i++) {
+      await u.click(await within(table).findByText("박구름"));
+      await screen.findByRole("complementary", { name: "고객 등록 요청" });
+      await u.keyboard("{Escape}");
+      await waitFor(() => expect(router.state.location.pathname).toBe("/me/requests"));
+    }
+    await u.click(within(table).getByText("박구름"));
+    await screen.findByRole("complementary", { name: "고객 등록 요청" });
+    const row = within(table).getByRole("row", { name: /박구름/ });
+    act(() => row.focus());
+    await u.keyboard("{ArrowDown}");
+    await waitFor(() => expect(router.state.location.pathname).toBe("/me/requests/12"));
+    expect(screen.getByRole("complementary", { name: "고객 등록 요청" })).toHaveTextContent("최바다");
+    // 초점은 목록에 남아 이어서 넘긴다
+    expect(within(table).getByRole("row", { name: /최바다/ })).toHaveFocus();
+    await u.keyboard("{Delete}");
+    expect(await screen.findByRole("alertdialog", { name: "고객 등록(최바다) 요청을 취소할까요?" })).toBeInTheDocument();
+    await u.keyboard("{Escape}");
+    await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
+    await act(() => router.navigate(-1));
+    expect(router.state.location.pathname).toBe("/me/requests");
+    await act(() => router.navigate(-1));
+    expect(router.state.location.pathname).toBe("/me");
+  });
+
   it("그사이 책임자가 처리했으면 창을 닫고 알린다", async () => {
     const u = userEvent.setup();
     let rows = [approval({})];
