@@ -196,6 +196,124 @@ describe("상품 목록과 판", () => {
   });
 });
 
+describe("초점과 새로 받기", () => {
+  it("이미 열린 상품의 줄을 다시 누르거나 Enter를 누르면 초점이 칸으로 간다", async () => {
+    const user = userEvent.setup();
+    routes();
+    renderApp("/products");
+    await user.click(await screen.findByText("쌀 10kg"));
+    const name = await field("상품 이름");
+    await waitFor(() => expect(name).toHaveFocus());
+    act(() => row(1).focus());
+    await user.keyboard("{Enter}");
+    await waitFor(() => expect(name).toHaveFocus());
+    act(() => screen.getByLabelText("상품 찾기").focus());
+    await user.click(screen.getByText("쌀 10kg"));
+    await waitFor(() => expect(name).toHaveFocus());
+  });
+
+  it("고친 채 ↑↓로 가던 상품을 버리고 열면 초점은 새 판의 칸으로 간다", async () => {
+    const user = userEvent.setup();
+    routes();
+    const { router } = renderApp("/products/1");
+    await waitFor(async () => expect(await field("점수")).toHaveValue("6"));
+    await user.type(screen.getByLabelText("점수"), "5");
+    act(() => row(1).focus());
+    await user.keyboard("{ArrowDown}");
+    await user.click(await screen.findByRole("button", { name: "버리고 그 상품 열기" }));
+    await waitFor(() => expect(router.state.location.pathname).toBe("/products/2"));
+    await waitFor(() => expect(screen.getByLabelText("상품 이름")).toHaveValue("김치 소분 500g"));
+    await waitFor(() => expect(screen.getByLabelText("상품 이름")).toHaveFocus());
+  });
+
+  it("↑↓로 지나가기만 한 상품은 받지 않고, 멈춘 줄만 연다", async () => {
+    const user = userEvent.setup();
+    const { calls } = routes();
+    const { router } = renderApp("/products/1");
+    await waitFor(async () => expect(await field("상품 이름")).toHaveValue("쌀 10kg"));
+    act(() => row(1).focus());
+    await user.keyboard("{ArrowDown}{ArrowDown}");
+    await waitFor(() => expect(screen.getByLabelText("상품 이름")).toHaveValue("반찬 세트"));
+    expect(row(3)).toHaveFocus();
+    expect(calls.some((c) => c.url === "/api/products/2")).toBe(false);
+    // 옮기자마자 닫으면 다시 열리지 않는다
+    await user.keyboard("{ArrowUp}{Escape}");
+    await noPanel();
+    await new Promise((r) => setTimeout(r, 200));
+    expect(router.state.location.pathname).toBe("/products");
+  });
+
+  it("저장한 줄이 거르기에서 빠지면 초점은 그 자리에 온 줄로 간다", async () => {
+    const user = userEvent.setup();
+    let saved = false;
+    const url = `/api/products?category=${encodeURIComponent("신선")}`;
+    routes({
+      [`GET ${url}`]: () => ({ body: page(saved ? [old] : [kimchi, old]) }),
+      "PATCH /api/products/2": () => {
+        saved = true;
+        return { body: { product: { ...kimchi, category: "반찬" }, version: "v2" } };
+      },
+    });
+    renderApp(`/products?category=${encodeURIComponent("신선")}`);
+    await user.click(await screen.findByText("김치 소분 500g"));
+    const category = await within(await panel()).findByLabelText(/^분류/);
+    await user.clear(category);
+    await user.type(category, "반찬");
+    await user.keyboard("{Control>}{Enter}{/Control}");
+    await noPanel();
+    await waitFor(() => expect(row(2)).not.toBeInTheDocument());
+    expect(row(3)).toHaveFocus();
+  });
+
+  it("지우기 창을 취소하면 초점은 「상품 지우기」로 돌아온다", async () => {
+    const user = userEvent.setup();
+    routes();
+    renderApp("/products/1");
+    const button = await screen.findByRole("button", { name: "상품 지우기" });
+    await user.click(button);
+    await screen.findByRole("alertdialog");
+    await user.keyboard("{Escape}");
+    await waitFor(() => expect(button).toHaveFocus());
+  });
+
+  it("다른 자리에서 먼저 고쳤으면 새로 불러올 때까지 저장을 막는다. 지우려다 알게 돼도 새로 불러올 수 있다", async () => {
+    const user = userEvent.setup();
+    let now = rice;
+    const stale = { status: 409, body: { error: "STALE", message: "먼저 고쳤어요." } };
+    const { calls } = routes({
+      "GET /api/products/1": () => ({ body: { product: now } }),
+      "PATCH /api/products/1": () => stale,
+      "POST /api/products/1/delete": () => stale,
+    });
+    renderApp("/products/1");
+    const price = await field("점수");
+    await waitFor(() => expect(price).toHaveValue("6"));
+    now = prod({ price: 7, version: "v2" });
+    await user.type(price, "5");
+    await user.keyboard("{Control>}{Enter}{/Control}");
+    await user.click(await screen.findByRole("button", { name: "새 정보 불러오기" }));
+    await waitFor(() => expect(screen.getByLabelText("점수")).toHaveValue("7"));
+    // 저장이 막힌 동안에는 단추가 꺼져 있고 단축키로도 다시 보내지 않는다
+    now = prod({ price: 8, version: "v3" });
+    await user.type(screen.getByLabelText("점수"), "5");
+    await user.keyboard("{Control>}{Enter}{/Control}");
+    await screen.findByRole("button", { name: "새 정보 불러오기" });
+    expect(screen.getByRole("button", { name: "저장" })).toBeDisabled();
+    await user.keyboard("{Control>}{Enter}{/Control}");
+    expect(calls.filter((c) => c.init?.method === "PATCH")).toHaveLength(2);
+    await user.click(screen.getByRole("button", { name: "새 정보 불러오기" }));
+    await waitFor(() => expect(screen.getByLabelText("점수")).toHaveValue("8"));
+
+    now = prod({ price: 9, version: "v4" });
+    await user.click(screen.getByRole("button", { name: "상품 지우기" }));
+    const ask = await screen.findByRole("alertdialog");
+    await user.click(within(ask).getByRole("button", { name: "상품 지우기" }));
+    expect(await within(ask).findByText("먼저 고쳤어요.")).toBeInTheDocument();
+    await user.click(within(ask).getByRole("button", { name: "취소" }));
+    await waitFor(() => expect(screen.getByRole("button", { name: "새 정보 불러오기" })).toHaveFocus());
+  });
+});
+
 describe("바코드 필수와 가게용 바코드", () => {
   it("목록에 가게용·바코드 없음 꼬리표, 바코드 없음만 거르고, 다 정리하면 알리고 전체 목록으로", async () => {
     const user = userEvent.setup();
@@ -407,6 +525,25 @@ describe("바코드 인쇄", () => {
 });
 
 describe("전체 찾기에서 연 상품", () => {
+  it("고친 것이 있으면 새로 고침·창 닫기를 브라우저가 묻는다", async () => {
+    const user = userEvent.setup();
+    routes({
+      "GET /api/customers?q=%EC%8C%80": () => ({ body: { customers: [], total: 0, page: 1, pageSize: 50 } }),
+      "GET /api/products/search?q=%EC%8C%80": () => ({ body: { products: [rice] } }),
+    });
+    renderApp("/products");
+    await screen.findByText("쌀 10kg");
+    await user.keyboard("{Control>}k{/Control}");
+    await user.type(await screen.findByRole("combobox", { name: "고객 · 상품 · 화면 찾기" }), "쌀");
+    await screen.findByRole("option", { name: /쌀 10kg/ });
+    await user.keyboard("{Enter}");
+    const dialog = await screen.findByRole("dialog", { name: "상품 정보" });
+    await user.type(await within(dialog).findByLabelText("점수"), "5");
+    const e = new Event("beforeunload", { cancelable: true });
+    window.dispatchEvent(e);
+    expect(e.defaultPrevented).toBe(true);
+  });
+
   it("다른 화면 위에 판으로 뜨고, 고친 채 닫으면 묻고, 닫으면 원래 칸으로 돌아간다", async () => {
     const user = userEvent.setup();
     routes({

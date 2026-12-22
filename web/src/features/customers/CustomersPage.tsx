@@ -1,10 +1,10 @@
 import type { ColumnDef, SortingState } from "@tanstack/react-table";
-import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from "react";
 import { Navigate, useBlocker, useLocation, useMatch, useSearchParams, type BlockerFunction } from "react-router";
 import { exportCustomers, STATUSES, useCustomerList, type CustomerStatus, type CustomerView, type ListParams, type SortKey } from "../../api/customers";
 import { useActiveMe } from "../../app/Gate";
 import { Button, IconButton } from "../../components/Button";
-import { DataTable } from "../../components/DataTable";
+import { DataTable, useRowPlace } from "../../components/DataTable";
 import { EmptyState } from "../../components/EmptyState";
 import { ErrorBox } from "../../components/ErrorBox";
 import { inputClass } from "../../components/Field";
@@ -61,16 +61,25 @@ function writeParams(p: ListParams, manager: boolean): URLSearchParams {
   return s;
 }
 
+/** 고친 채 떠나려 할 때, 버리는 단추가 무엇을 하는지. */
+const leaveLabel = (to: string) => (/^\/customers\/\d+$/.test(to) ? "버리고 그 고객 열기" : to === "/customers" ? "버리고 닫기" : "버리고 이동");
+const NONE: readonly string[] = [];
+
 /** 고객 탭. 열린 판은 주소에 남는다: /customers/:id(고객 정보), /customers/new(추가), /customers/import(엑셀 올리기). */
 export function CustomersPage() {
   const sub = useMatch("/customers/:sub")?.params.sub;
   const { search } = useLocation();
+  // 엑셀 올리기에서 돌아오면(뒤로 가기 포함) 그 화면을 연 단추로 초점을 돌려준다. 목록의 효과가 먼저 읽고, 그 뒤에 여기서 지운다.
+  const fromImport = useRef(false);
+  useEffect(() => {
+    fromImport.current = sub === "import";
+  }, [sub]);
   if (sub === "import") return <ImportPage />;
   if (sub !== undefined && sub !== "new" && !/^[1-9]\d{0,14}$/.test(sub)) return <Navigate to={{ pathname: "/customers", search }} replace />;
-  return <CustomerList target={sub === undefined ? null : sub === "new" ? { kind: "new" } : { kind: "edit", id: Number(sub) }} />;
+  return <CustomerList target={sub === undefined ? null : sub === "new" ? { kind: "new" } : { kind: "edit", id: Number(sub) }} fromImport={fromImport} />;
 }
 
-function CustomerList({ target }: { target: EditorTarget | null }) {
+function CustomerList({ target, fromImport }: { target: EditorTarget | null; /** 엑셀 올리기에서 막 돌아왔는지. */ fromImport: RefObject<boolean> }) {
   const me = useActiveMe();
   const manager = me.user.role === "manager";
   const nav = useCustomerNav();
@@ -140,7 +149,7 @@ function CustomerList({ target }: { target: EditorTarget | null }) {
   const blocker = useBlocker(
     useCallback<BlockerFunction>(({ currentLocation, nextLocation }) => dirtyRef.current && currentLocation.pathname !== nextLocation.pathname, []),
   );
-  const leave = blocker.state === "blocked" ? { go: () => blocker.proceed(), stay: () => blocker.reset() } : null;
+  const leave = blocker.state === "blocked" ? { go: () => blocker.proceed(), stay: () => blocker.reset(), label: leaveLabel(blocker.location.pathname) } : null;
 
   const open = (to: number | "new", focus = true) => {
     clearTimeout(follow.current);
@@ -157,21 +166,24 @@ function CustomerList({ target }: { target: EditorTarget | null }) {
   // 판을 닫으면 표의 그 줄로(지웠으면 다음 줄로), 추가하던 판이면 '고객 추가' 단추로 초점을 돌려준다.
   const returnTo = useRef<string | null>(null);
   const addRef = useRef<HTMLButtonElement>(null);
+  const importRef = useRef<HTMLButtonElement>(null);
+  const inPlaceOf = useRowPlace(listRef, data?.customers.map((c) => String(c.id)) ?? NONE, JSON.stringify(data?.asked), () => searchRef.current?.focus());
   const returnFocus = () => {
     if (returnTo.current === "new") {
       addRef.current?.focus();
       return;
     }
     const row = [...(listRef.current?.querySelectorAll<HTMLElement>("tr[data-row]") ?? [])].find((r) => r.dataset.row === returnTo.current);
-    (row ?? searchRef.current)?.focus();
+    // 저장해서 그 줄이 이미 빠졌으면 그 자리에 온 줄로.
+    (row ?? (returnTo.current ? inPlaceOf(returnTo.current) : undefined) ?? searchRef.current)?.focus();
   };
   const panelKey = target === null ? null : target.kind === "new" ? "new" : String(target.id);
   const wasOpen = useRef(false);
   useEffect(() => {
     if (panelKey) returnTo.current = panelKey;
-    // 들어오면 커서는 찾기 칸에.
     else if (wasOpen.current) returnFocus();
-    else searchRef.current?.focus();
+    // 들어오면 커서는 찾기 칸에.
+    else (fromImport.current ? importRef.current : searchRef.current)?.focus();
     wasOpen.current = panelKey !== null;
   }, [panelKey]);
 
@@ -298,7 +310,7 @@ function CustomerList({ target }: { target: EditorTarget | null }) {
         title="고객"
         actions={
           <>
-            <Button icon="ul" onClick={goImport}>
+            <Button ref={importRef} icon="ul" onClick={goImport}>
               엑셀 올리기
             </Button>
             <Button icon="dl" pending={exporting} onClick={() => void doExport()}>
@@ -404,6 +416,7 @@ function CustomerList({ target }: { target: EditorTarget | null }) {
               loading={list.isPending}
               refreshing={list.isFetching && !list.isPending}
               pageSize={data?.pageSize ?? 50}
+              pageResetKey={`${params.status}/${params.q}`}
               isSelected={split ? (c) => c.id === openId : undefined}
               onOpenRow={(c) => open(c.id)}
               onMoveRow={

@@ -22,6 +22,7 @@ import { toastSuccess } from "../../components/toast";
 import { cn } from "../../lib/cn";
 import { formatCount } from "../../lib/format";
 import { formatPoints } from "../../lib/points";
+import { useNoFileDrop } from "../../lib/useNoFileDrop";
 import type { ParsedProducts } from "./importFile";
 import { SubPageHead } from "./SubPageHead";
 import { usePageKeys } from "./usePageKeys";
@@ -129,6 +130,7 @@ export function ProductImportPage({ onClose }: { onClose: () => void }) {
     }
   }
 
+  useNoFileDrop();
   function close() {
     if (busy !== "commit") onClose();
   }

@@ -376,4 +376,31 @@ describe("상품 여러 개 이어서 추가(#38)", () => {
     expect((await screen.findAllByText("한 번에 50건까지예요. 점검해서 추가한 뒤 이어서 적어 주세요.")).length).toBeGreaterThan(0);
     expect(screen.getByRole("button", { name: "50건 점검하기" })).toBeInTheDocument();
   }, 20_000);
+
+  it("점검에서 고치고 돌아오면 채운 칸에 오류가 남지 않고, 모두 뺐으면 묻지 않고 닫힌다", async () => {
+    routes();
+    const { user, router } = await open();
+    await jot(user, "콩나물", "1", A);
+    await user.keyboard("깍두기");
+    await user.keyboard(ALT_ENTER);
+    expect(screen.getByText("점수를 적어 주세요.")).toBeInTheDocument();
+    await user.keyboard(CTRL_ENTER);
+    await waitFor(() => expect(rows()[1]).toHaveFocus());
+    await user.keyboard("{Enter}");
+    await user.type(input("점수"), "2");
+    await user.type(input("바코드"), B);
+    await user.click(side().getByRole("button", { name: "고치기 끝" }));
+    await user.click(side().getByRole("button", { name: "적는 곳으로" }));
+    await screen.findByRole("complementary", { name: "상품 추가" });
+    expect(input("점수")).toHaveValue("2");
+    expect(side().queryByText("점수를 적어 주세요.")).not.toBeInTheDocument();
+    expect(side().queryByText("바코드를 찍거나 바코드 만들기를 눌러 주세요.")).not.toBeInTheDocument();
+
+    await user.keyboard(CTRL_ENTER);
+    await screen.findByRole("list", { name: "점검할 상품" });
+    for (const what of ["콩나물", "깍두기"]) await user.click(side().getByRole("button", { name: `${what} 빼기` }));
+    await screen.findByText("점검할 상품이 없어요.");
+    await user.click(side().getByRole("button", { name: "닫기" }));
+    await waitFor(() => expect(router.state.location.pathname).toBe("/products"));
+  });
 });

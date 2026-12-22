@@ -243,7 +243,54 @@ describe("고객 여러 명 이어서 추가(#38)", () => {
     await user.click(within(discard).getByRole("button", { name: "계속 고치기" }));
     expect(router.state.location.pathname).toBe("/customers/new");
     await user.click(screen.getByRole("link", { name: /상품/ }));
-    await user.click(await screen.findByRole("button", { name: "버리고 닫기" }));
+    await user.click(await screen.findByRole("button", { name: "버리고 이동" }));
     await waitFor(() => expect(router.state.location.pathname).toBe("/products"));
+  });
+
+  it("점검에서 고치고 돌아오면 고친 칸의 오류는 없고, 넣은 보조 전화번호 칸이 보인다. 안 고친 오류는 남는다", async () => {
+    routes();
+    const { user } = await open();
+    await user.keyboard("한가람{Enter}19520403");
+    await user.keyboard(ALT_ENTER);
+    await user.keyboard("서다온");
+    await user.type(input("전화번호"), "12345");
+    await user.keyboard(ALT_ENTER);
+    expect(side().getByText("생년월일을 적어 주세요.")).toBeInTheDocument();
+    await user.keyboard(CTRL_ENTER);
+    await waitFor(() => expect(rows()[1]).toHaveFocus());
+    await user.keyboard("{Enter}");
+    await user.type(input("생년월일"), "19550302");
+    await user.clear(input("전화번호"));
+    await user.type(input("전화번호"), "010-0000-0004");
+    await user.click(side().getByRole("button", { name: "나머지 칸 펼치기(상태·구분·분류·비고)" }));
+    await user.type(input("보조 전화번호"), "02-000-0005");
+    await user.click(side().getByRole("button", { name: "고치기 끝" }));
+    await user.click(side().getByRole("button", { name: "적는 곳으로" }));
+    await screen.findByRole("complementary", { name: "고객 추가" });
+    expect(input("생년월일")).toHaveValue("19550302");
+    expect(side().queryByText("생년월일을 적어 주세요.")).not.toBeInTheDocument();
+    expect(side().queryByText("0으로 시작하는 전화번호를 적어 주세요.")).not.toBeInTheDocument();
+    expect(input("보조 전화번호")).toHaveValue("02-000-0005");
+
+    // 고치지 않고 다녀온 칸의 오류는 그대로다
+    await user.clear(input("생년월일"));
+    await user.keyboard(ALT_ENTER);
+    await user.keyboard(CTRL_ENTER);
+    await user.click(await side().findByRole("button", { name: "적는 곳으로" }));
+    expect(await side().findByText("생년월일을 적어 주세요.")).toBeInTheDocument();
+  });
+
+  it("점검에서 모두 뺐으면 버릴지 묻지 않고 닫힌다", async () => {
+    routes();
+    const { user, router } = await open();
+    await user.keyboard("한가람{Enter}19520403");
+    await user.keyboard(ALT_ENTER);
+    await user.keyboard("서다온{Enter}19550302");
+    await user.keyboard(CTRL_ENTER);
+    await screen.findByRole("list", { name: "점검할 고객" });
+    for (const who of ["한가람", "서다온"]) await user.click(side().getByRole("button", { name: `${who} 빼기` }));
+    expect(await side().findByText("점검할 고객이 없어요.")).toBeInTheDocument();
+    await user.click(side().getByRole("button", { name: "닫기" }));
+    await waitFor(() => expect(router.state.location.pathname).toBe("/customers"));
   });
 });

@@ -61,6 +61,8 @@ interface Props {
   onDeleted?: () => void;
   /** 열 때 칸으로 초점을 옮길지. 표에서 ↑↓로 훑으며 바꿔 여는 동안에는 초점을 표에 둔다. */
   takeFocus?: boolean;
+  /** 판의 첫 칸으로 초점을 옮기는 함수를 넣어 준다. */
+  focusRef?: RefObject<(() => void) | null>;
   /** 다른 화면 위에 띄울 때(전체 찾기에서 연 상품). */
   floating?: boolean;
   restoreFocus?: () => void;
@@ -72,10 +74,17 @@ interface Props {
  * 상품을 바꿔 열 때는 새로 그린다(열 때마다 메인 PC에서 새로 받아 채우고, 앞 상품에 적던 것이 섞이지 않게).
  */
 export function ProductPanel(props: Props) {
-  return <PanelFor key={props.target.kind === "edit" ? props.target.id : "new"} {...props} />;
+  /** 버릴지 묻는 띠의 단추를 눌러 다음 상품을 연다. 누르던 단추가 사라지니, ↑↓로 가던 길이었어도 초점은 새 판이 받는다. */
+  const enter = useRef(false);
+  return <PanelFor key={props.target.kind === "edit" ? props.target.id : "new"} {...props} enter={enter} />;
 }
 
-function PanelFor({ target, manager, onClose, onOpen, onCreated, onDeleted, takeFocus = true, floating = false, restoreFocus }: Props) {
+function PanelFor({ target, manager, onClose, onOpen, onCreated, onDeleted, takeFocus: wanted = true, focusRef, floating = false, restoreFocus, enter }: Props & { enter: RefObject<boolean> }) {
+  // 연 뒤에 바뀌지 않는다(다른 상품이면 새로 그린다).
+  const [takeFocus] = useState(() => wanted || enter.current);
+  useEffect(() => {
+    enter.current = false;
+  }, [enter]);
   const qc = useQueryClient();
   const isNew = target.kind === "new";
   const id = target.kind === "edit" ? target.id : null;
@@ -97,6 +106,8 @@ function PanelFor({ target, manager, onClose, onOpen, onCreated, onDeleted, take
   /** 지울지 물을 때 보여 준 상품. 묻는 사이 다른 자리에서 고치면 판은 새 내용을 따라가지만, 지우기는 물었던 판으로 보내 서버가 막게 한다. */
   const [asked, setAsked] = useState<{ name: string; version: string | null } | null>(null);
   const [alreadyRequested, setAlreadyRequested] = useState(false);
+  const deleteButton = useRef<HTMLButtonElement>(null);
+  const reloadButton = useRef<HTMLButtonElement>(null);
 
   // ── 여러 개 이어서 추가(#38, PRD-12·13) ──
   const many = useAddMany<ProductForm>({
@@ -106,7 +117,10 @@ function PanelFor({ target, manager, onClose, onOpen, onCreated, onDeleted, take
     nameOf: (f) => f.name,
     changed: changedFields,
     form,
-    setForm,
+    refill(f, fixed) {
+      setForm(f);
+      setErrors((e) => Object.fromEntries(Object.entries(e).filter(([k]) => !fixed.includes(k as keyof ProductForm))));
+    },
     fill(f) {
       setForm(f);
       setBase({ form: f, version: null });
@@ -135,8 +149,15 @@ function PanelFor({ target, manager, onClose, onOpen, onCreated, onDeleted, take
       alive.current = false;
     };
   }, []);
-  /** 나가면 잃을 것이 있는지(적던 것, 적어 둔 것). */
-  const unsaved = dirty || many.jots.length > 0;
+  /** 나가면 잃을 것이 있는지(적던 것, 적어 둔 것). 점검하는 동안에는 적던 것도 적어 둔 것에 들어 있다. */
+  const unsaved = (dirty && !many.checking) || many.jots.length > 0;
+  // 새로 고치거나 창을 닫으면 적던 것이 사라진다. 브라우저가 묻게 한다.
+  useEffect(() => {
+    if (!unsaved) return;
+    const warn = (e: BeforeUnloadEvent) => e.preventDefault();
+    window.addEventListener("beforeunload", warn);
+    return () => window.removeEventListener("beforeunload", warn);
+  }, [unsaved]);
   const latest = useRef({ unsaved, ask });
   useEffect(() => {
     latest.current = { unsaved, ask };
@@ -177,13 +198,18 @@ function PanelFor({ target, manager, onClose, onOpen, onCreated, onDeleted, take
     if (takeFocus) wantFocus.current = fresh.barcode ? "name" : "barcode";
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [fresh, dirty, base]);
-  // 표에서 훑다가 그 줄에서 Enter를 누르면 칸으로 들어온다.
-  const tookFocus = useRef(takeFocus);
+  // 이미 열린 줄을 다시 누르거나 그 줄에서 Enter를 누르면 칸으로 들어온다. 아직 받는 중이면 채운 뒤에.
   useEffect(() => {
-    if (takeFocus && !tookFocus.current) focusField("name");
-    tookFocus.current = takeFocus;
+    if (!focusRef) return;
+    focusRef.current = () => {
+      if (document.getElementById(fieldId("name"))) focusField("name");
+      else wantFocus.current = "name";
+    };
+    return () => {
+      focusRef.current = null;
+    };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [takeFocus]);
+  }, [focusRef, uid]);
 
   const set = (k: keyof ProductForm, v: string) => {
     if (locked.current) return;
@@ -374,7 +400,7 @@ function PanelFor({ target, manager, onClose, onOpen, onCreated, onDeleted, take
 
   const missing = !isNew && base !== null && base.form.barcode === "" && form.barcode === "";
   const barcodeErr = errors.barcode ?? (missing ? BARCODE_REQUIRED : undefined);
-  const saveBlocked = missing || reloading;
+  const saveBlocked = missing || reloading || stale;
   const loaded = base !== null;
   const loadFailed = !loaded && detail.isError;
   const p = detail.data;
@@ -400,7 +426,13 @@ function PanelFor({ target, manager, onClose, onOpen, onCreated, onDeleted, take
         title={many.discard?.title ?? (isNew ? "적은 내용을 버릴까요?" : "고친 내용을 버릴까요?")}
         items={[batch.unsure ? "앞서 보낸 것이 저장됐는지 아직 몰라요. 닫으면 목록에서 들어갔는지 봐 주세요." : many.discard ? many.discard.item : isNew || !names.length ? "저장하지 않으면 적은 내용이 사라져요." : `${josa(names.join("·"), "을/를")} 고쳤어요. 저장하지 않으면 사라져요.`]}
       >
-        <Button variant="danger-soft" onClick={ask.go}>
+        <Button
+          variant="danger-soft"
+          onClick={() => {
+            enter.current = true;
+            ask.go();
+          }}
+        >
           {ask.confirmLabel}
         </Button>
         <Button variant="primary" keys={["Esc"]} autoFocus onClick={cancelAsk}>
@@ -447,7 +479,6 @@ function PanelFor({ target, manager, onClose, onOpen, onCreated, onDeleted, take
       {!floating && (
         <LeaveGuard
           active={() => latest.current.unsaved && !leaving.current}
-          dirty={unsaved}
           onBlock={(next, proceed, reset) =>
             setAsk({
               kind: "discard",
@@ -517,7 +548,7 @@ function PanelFor({ target, manager, onClose, onOpen, onCreated, onDeleted, take
                 <Note tone="yellow" role="alert">
                   {"다른 자리에서 이 상품을 먼저 고쳤어요. 새 정보를 불러온 뒤 다시 고쳐 주세요. \n지금 적은 내용은 사라져요."}
                 </Note>
-                <Button size="sm" icon="refresh" autoFocus pending={reloading} className="self-start" onClick={() => void reload()}>
+                <Button ref={reloadButton} size="sm" icon="refresh" autoFocus pending={reloading} className="self-start" onClick={() => void reload()}>
                   새 정보 불러오기
                 </Button>
               </>
@@ -535,9 +566,10 @@ function PanelFor({ target, manager, onClose, onOpen, onCreated, onDeleted, take
                   <span />
                 ) : (
                   <Button
+                    ref={deleteButton}
                     size="sm"
                     variant="danger-soft"
-                    disabled={reloading}
+                    disabled={reloading || stale}
                     onClick={() => {
                       setAlreadyRequested(false);
                       setAsked({ name: base!.form.name, version: base!.version });
@@ -617,6 +649,7 @@ function PanelFor({ target, manager, onClose, onOpen, onCreated, onDeleted, take
           cancelLabel={alreadyRequested ? "닫기" : "취소"}
           confirmDisabled={alreadyRequested}
           destructive
+          restoreFocus={() => (leaving.current ? restoreFocus?.() : (reloadButton.current ?? deleteButton.current)?.focus())}
           onConfirm={async () => {
             let r: Awaited<ReturnType<typeof deleteProduct>>;
             try {
@@ -626,6 +659,8 @@ function PanelFor({ target, manager, onClose, onOpen, onCreated, onDeleted, take
                 setAlreadyRequested(true);
                 return false;
               }
+              // 이 판도 옛 정보를 보고 있으면 다시 눌러도 막힌다. 창을 닫으면 새로 불러올 수 있게 한다.
+              if (err instanceof ApiError && err.code === "STALE" && asked?.version === base.version) setStale(true);
               if (err instanceof ApiError) throw err;
               throw new ApiError(0, "UNKNOWN", "지우지 못했어요. 잠시 뒤 다시 눌러 주세요.");
             }
@@ -702,19 +737,13 @@ function RowEditor({ form: from, barcodeProblem, taken, finish, onSave }: { form
   );
 }
 
-/** 고친 채로 다른 주소로 가려 하면(뒤로 가기 포함) 멈추고 판에서 묻게 한다. 새로 고침·창 닫기는 브라우저가 묻는다. */
-function LeaveGuard({ active, dirty, onBlock }: { active: () => boolean; dirty: boolean; onBlock: (next: Location, proceed: () => void, reset: () => void) => void }) {
+/** 고친 채로 다른 주소로 가려 하면(뒤로 가기 포함) 멈추고 판에서 묻게 한다. */
+function LeaveGuard({ active, onBlock }: { active: () => boolean; onBlock: (next: Location, proceed: () => void, reset: () => void) => void }) {
   const blocker = useBlocker(({ currentLocation: a, nextLocation: b }) => active() && a.pathname !== b.pathname);
   useEffect(() => {
     if (blocker.state === "blocked") onBlock(blocker.location, blocker.proceed, blocker.reset);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [blocker]);
-  useEffect(() => {
-    if (!dirty) return;
-    const warn = (e: BeforeUnloadEvent) => e.preventDefault();
-    window.addEventListener("beforeunload", warn);
-    return () => window.removeEventListener("beforeunload", warn);
-  }, [dirty]);
   return null;
 }
 

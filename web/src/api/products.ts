@@ -55,6 +55,9 @@ export interface ProductInput {
   barcode: string | null;
 }
 
+/** asked: 이 결과를 물은 조건. 새로 찾는 동안 앞 결과를 둘 때 "‘라면’으로 찾은 …" 같은 글이 앞서 바뀌지 않게. */
+export type ProductList = ProductPage & { asked: ProductListParams };
+
 /** 엑셀 한 줄. 글자 그대로 보내고 서버가 정리한다. category가 null이면 파일에 분류 칸이 없는 것(있던 분류를 둔다). */
 export interface ProductImportRow {
   row: number;
@@ -126,7 +129,7 @@ export const policyBoardKey = ["category-policies", "board"] as const;
 export function useProductList(p: ProductListParams) {
   return useQuery({
     queryKey: productListKey(p),
-    queryFn: () => api.get<ProductPage>(`/api/products${listQuery(p)}`),
+    queryFn: () => api.get<ProductPage>(`/api/products${listQuery(p)}`).then((r): ProductList => ({ ...r, asked: p })),
     placeholderData: keepPreviousData,
   });
 }

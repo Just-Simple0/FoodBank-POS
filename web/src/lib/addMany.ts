@@ -33,7 +33,8 @@ interface Config<F extends object> {
   changed: (a: F, b: F) => (keyof F)[];
   /** 지금 칸의 값. */
   form: F;
-  setForm: (f: F) => void;
+  /** 점검에서 돌아온 값으로 칸을 채운다. 처음 값(고쳤는지 견주는 것)은 그대로 두고, 점검에서 고친 칸의 오류만 지운다. */
+  refill: (f: F, fixed: readonly (keyof F)[]) => void;
   /** 칸을 이 값으로 새로 채운다(오류를 지우고, 이것을 '아직 안 고친 값'으로 삼고, 초점은 첫 칸으로). */
   fill: (f: F) => void;
   focusFirst: () => void;
@@ -193,7 +194,7 @@ export function useAddMany<F extends object>(cfg: Config<F>) {
       const cur = jots.find((j) => j.key === currentKey.current);
       if (cur) {
         setJots(jots.filter((j) => j !== cur));
-        cfg.setForm(cur.form);
+        cfg.refill(cur.form, cfg.changed(cur.form, form));
         setKept(kept.filter((k) => cur.form[k] === carried[k]));
       } else if (currentKey.current !== null) startBlank();
       currentKey.current = null;

@@ -1,9 +1,10 @@
-import { useQueryClient } from "@tanstack/react-query";
+import { hashKey, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useId, useRef, useState, type RefObject } from "react";
 import { ApiError } from "../../api/client";
 import {
   createCustomer,
   createCustomers,
+  customerKey,
   customersKey,
   deleteCustomer,
   updateCustomer,
@@ -60,8 +61,8 @@ export function CustomerEditor({
   onClose: () => void;
   /** 다른 고객의 판으로 바꾼다(같은 고객 안내에서). */
   onOpen: (id: number) => void;
-  /** 고친 채로 다른 곳에 가려다 멈춘 상태(주소가 바뀌는 것을 부르는 쪽이 막았을 때). */
-  leave?: { go: () => void; stay: () => void } | null;
+  /** 고친 채로 다른 곳에 가려다 멈춘 상태(주소가 바뀌는 것을 부르는 쪽이 막았을 때). label은 버리는 단추의 글. */
+  leave?: { go: () => void; stay: () => void; label: string } | null;
   /** 고친 내용이 있는지. 부르는 쪽이 주소가 바뀔 때 본다. */
   dirtyRef?: RefObject<boolean>;
   /** false면 고객이 바뀌어도 초점을 가져오지 않는다(표에서 ↑↓로 넘겨 보는 중). */
@@ -93,13 +94,14 @@ export function CustomerEditor({
   // 저장하거나 새로 받아 오는 동안에는 입력을 받지 않는다. 늦게 온 답이 화면과 다른 값에 대한 것이 되지 않게.
   const busy = useRef(false);
   const [pending, setPending] = useState<"save" | "reload" | null>(null);
-  /** 고친 것을 버리면 할 일(floating일 때). */
-  const [asking, setAsking] = useState<(() => void) | null>(null);
+  /** 고친 것을 버리면 할 일과 그 단추의 글(floating일 때). */
+  const [asking, setAsking] = useState<{ go: () => void; label: string } | null>(null);
   const [confirmDelete, setConfirmDelete] = useState(false);
   /** 지울지 물을 때 보여 준 고객. 묻는 사이 다른 자리에서 고쳐도 물었던 판으로 보내, 못 본 내용까지 지우지 않고 서버가 막게 한다. */
   const [asked, setAsked] = useState<{ name: string; version: string } | null>(null);
   const deleted = useRef(false);
   const deleteButton = useRef<HTMLButtonElement>(null);
+  const reloadButton = useRef<HTMLButtonElement>(null);
   const wantFocus = useRef(false);
 
   /** 지금 화면의 판. 판이 닫히거나 고객이 바뀐 뒤 늦게 온 답은 화면을 건드리지 않는다. */
@@ -127,7 +129,11 @@ export function CustomerEditor({
     nameOf: (f) => f.name,
     changed: changedKeys,
     form,
-    setForm,
+    refill(f, fixed) {
+      setForm(f);
+      setSecondPhone((on) => on || f.phoneSecondary !== "");
+      setErrors((e) => Object.fromEntries(Object.entries(e).filter(([k]) => !fixed.includes(k as keyof CustomerForm))));
+    },
     fill(f) {
       setForm(f);
       setBase({ form: f, version: null });
@@ -141,8 +147,8 @@ export function CustomerEditor({
   });
   const batch = useBatchSave(many.jots);
 
-  /** 나가면 잃을 것이 있는지(적던 것, 적어 둔 분들). */
-  const unsaved = dirty || many.jots.length > 0;
+  /** 나가면 잃을 것이 있는지(적던 것, 적어 둔 분들). 점검하는 동안에는 적던 것도 적어 둔 분들에 들어 있다. */
+  const unsaved = (dirty && !many.checking) || many.jots.length > 0;
   useEffect(() => {
     if (!dirtyRef) return;
     dirtyRef.current = unsaved;
@@ -150,14 +156,13 @@ export function CustomerEditor({
       dirtyRef.current = false;
     };
   }, [unsaved, dirtyRef]);
-  // 새로 고치거나 창을 닫으면 적어 둔 분들이 사라진다. 브라우저가 묻게 한다.
-  const stacked = many.jots.length > 0;
+  // 새로 고치거나 창을 닫으면 적던 것이 사라진다. 브라우저가 묻게 한다.
   useEffect(() => {
-    if (!stacked) return;
+    if (!unsaved) return;
     const warn = (e: BeforeUnloadEvent) => e.preventDefault();
     window.addEventListener("beforeunload", warn);
     return () => window.removeEventListener("beforeunload", warn);
-  }, [stacked]);
+  }, [unsaved]);
 
   function seed(k: string, c: CustomerDetail | null, focus: boolean) {
     const f = c ? formOf(c) : { ...emptyForm(), name: (target.kind === "new" && target.name) || "" };
@@ -222,12 +227,12 @@ export function CustomerEditor({
   }
 
   /** 고친 것이 있으면 묻고 나서 한다. 목록 옆 판은 주소가 바뀔 때 부르는 쪽이 막고 묻는다(leave). */
-  function leaveThen(run: () => void) {
-    if (floating && unsaved) setAsking(() => run);
-    else run();
+  function leaveThen(go: () => void, label: string) {
+    if (floating && unsaved) setAsking({ go, label });
+    else go();
   }
 
-  const discard = leave ?? (asking ? { go: asking, stay: () => setAsking(null) } : null);
+  const discard = leave ?? (asking ? { ...asking, stay: () => setAsking(null) } : null);
   // 저장하는 동안 다른 곳에 가려다 멈췄는데 저장이 잘 끝났으면, 더 물을 것이 없으니 가던 곳으로 보낸다(한 번만).
   const gone = useRef(false);
   useEffect(() => {
@@ -256,7 +261,7 @@ export function CustomerEditor({
       focusField("name");
       return;
     }
-    if (pending !== "save" && !batch.saving) leaveThen(onClose);
+    if (pending !== "save" && !batch.saving) leaveThen(onClose, "버리고 닫기");
   }
   function stayOnForm() {
     setAskLoad(null);
@@ -300,7 +305,16 @@ export function CustomerEditor({
     return true;
   }
 
-  const refreshOthers = () => qc.invalidateQueries({ queryKey: customersKey, predicate: (q) => editId === null || q.queryKey[1] !== editId });
+  /**
+   * 고객이 들어간 것(목록, 창구의 고객 정보, 제공 내역의 연락처, 전체 찾기)을 모두 새로 받는다. 이 판이 보고 있는 고객 정보만 빼 두었다가
+   * 판을 닫은 뒤에 받는다(refreshOwn). 같은 고객이 뒤의 판에도 열려 있을 수 있어 그것까지 새로 받아야 한다.
+   */
+  function refreshOthers() {
+    const own = editId === null ? null : hashKey(customerKey(editId));
+    void qc.invalidateQueries({ queryKey: customersKey, predicate: (q) => q.queryHash !== own });
+    for (const queryKey of [["stats", "provision"], ["quick-find", "customers"]]) void qc.invalidateQueries({ queryKey });
+  }
+  const refreshOwn = () => editId !== null && void qc.invalidateQueries({ queryKey: customerKey(editId) });
 
   async function save(allowDuplicate = false, again?: CustomerFields) {
     if (busy.current || !ready || discard || problem?.kind === "stale") return;
@@ -310,7 +324,7 @@ export function CustomerEditor({
     }
     let fields = again;
     if (!fields) {
-      const v = validate(form, todayKst());
+      const v = validate(form, todayKst(), isNew ? undefined : base.form);
       setErrors(v.errors);
       if (!v.fields) {
         const first = FIELDS.find((k) => v.errors[k]);
@@ -325,7 +339,7 @@ export function CustomerEditor({
       try {
         if (editId === null) {
           const r = await createCustomer(body, allowDuplicate);
-          void refreshOthers();
+          refreshOthers();
           if (r.kind === "done") markSaved("customers", [r.value.customer.id]);
           toastSuccess(r.kind === "requested" ? REQUESTED : "고객을 추가했어요.");
           if (currentKey.current !== key) return;
@@ -333,15 +347,15 @@ export function CustomerEditor({
           return;
         }
         const r = await updateCustomer(editId, base.version!, body, changed, allowDuplicate);
-        void refreshOthers();
+        refreshOthers();
         if (r.kind === "done" || r.noteSaved) markSaved("customers", [editId], columnsOf(r.kind === "done" ? changed : ["note"]));
         if (r.kind === "done") toastSuccess(manager ? "고객 정보를 저장했어요." : "비고를 저장했어요.");
         else {
           const asked = changed.filter((k) => k !== "note");
           toastSuccess(r.noteSaved && asked.length ? `비고를 저장했어요. ${josa(nameFields(asked), "은/는")} 승인 요청을 보냈어요.` : REQUESTED);
         }
-        if (currentKey.current !== key) return;
-        finish();
+        if (currentKey.current === key) finish();
+        refreshOwn();
       } catch (err) {
         if (currentKey.current !== key) {
           toastError(err, SAVE_FAILED);
@@ -409,7 +423,7 @@ export function CustomerEditor({
       payload: people,
       send: (requestId) => createCustomers(requestId, people, seen),
       onSaved(r, open) {
-        void refreshOthers();
+        refreshOthers();
         const n = formatCount(r.ids.length);
         if (!r.requested) markSaved("customers", r.ids);
         toastSuccess(r.requested ? `${n}명 ${REQUESTED}` : `고객 ${n}명을 추가했어요.`);
@@ -437,13 +451,17 @@ export function CustomerEditor({
     try {
       const r = await deleteCustomer(editId, asked.version);
       if (r.kind === "done") onDeleted?.(editId);
-      void refreshOthers();
+      refreshOthers();
       toastSuccess(r.kind === "requested" ? REQUESTED : "고객을 지웠어요.");
       deleted.current = true;
-      if (currentKey.current !== key) return;
-      settle();
-      onClose();
+      if (currentKey.current === key) {
+        settle();
+        onClose();
+      }
+      refreshOwn();
     } catch (err) {
+      // 이 판도 옛 정보를 보고 있으면 다시 눌러도 막힌다. 창을 닫으면 새로 불러올 수 있게 한다.
+      if (err instanceof ApiError && err.code === "STALE" && asked.version === base.version) setProblem({ kind: "stale" });
       // 서버가 까닭을 알려 준 것(다른 자리에서 먼저 고침 등)은 그대로, 그 밖에는 할 일을 적는다.
       if (err instanceof ApiError && err.status >= 400 && err.status < 500) throw err;
       throw new ApiError(0, "DELETE_FAILED", "지우지 못했어요. 잠시 뒤 다시 눌러 주세요.");
@@ -502,7 +520,7 @@ export function CustomerEditor({
           discard.go();
         }}
       >
-        버리고 닫기
+        {discard.label}
       </Button>
       <Button variant="primary" keys={["Esc"]} autoFocus onClick={stay}>
         계속 고치기
@@ -528,7 +546,7 @@ export function CustomerEditor({
             if (isNew) {
               settle();
               onOpen(id);
-            } else leaveThen(() => onOpen(id));
+            } else leaveThen(() => onOpen(id), "버리고 그 고객 열기");
           }}
         >
           있는 고객 열기
@@ -582,7 +600,7 @@ export function CustomerEditor({
                 <Note tone="red" role="alert">
                   {"다른 자리에서 이 고객을 먼저 고쳤어요. 새 정보를 불러온 뒤 다시 고쳐 주세요. \n지금 적은 내용은 사라져요."}
                 </Note>
-                <Button size="sm" icon="refresh" autoFocus pending={pending === "reload"} onClick={() => void reload()} className="self-start">
+                <Button ref={reloadButton} size="sm" icon="refresh" autoFocus pending={pending === "reload"} onClick={() => void reload()} className="self-start">
                   새 정보 불러오기
                 </Button>
               </>
@@ -600,7 +618,7 @@ export function CustomerEditor({
                 {isNew ? (
                   <span />
                 ) : (
-                  <Button ref={deleteButton} variant="danger-soft" size="sm" onClick={() => {
+                  <Button ref={deleteButton} variant="danger-soft" size="sm" disabled={stale} onClick={() => {
                     if (!ready || busy.current) return;
                     setAsked({ name: base.form.name, version: base.version! });
                     setConfirmDelete(true);
@@ -706,7 +724,7 @@ export function CustomerEditor({
           }
           confirmLabel={manager ? "고객 지우기" : "삭제 요청"}
           destructive
-          restoreFocus={() => (deleted.current ? restoreFocus?.() : deleteButton.current?.focus())}
+          restoreFocus={() => (deleted.current ? restoreFocus?.() : (reloadButton.current ?? deleteButton.current)?.focus())}
           onConfirm={remove}
         />
       )}

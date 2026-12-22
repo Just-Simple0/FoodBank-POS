@@ -59,6 +59,8 @@ export function PoliciesTab({ onProducts }: { onProducts: () => void }) {
   const confirmedLeave = useRef(false);
   // 저장·버리기로 아래 막대가 사라지면 초점을 둘 곳.
   const introRef = useRef<HTMLDivElement>(null);
+  /** 마지막으로 초점이 있던 표의 칸. 버릴지 묻는 창에서 「계속 고치기」를 누르면 돌아간다. */
+  const lastField = useRef<HTMLElement | null>(null);
   // 고치기 시작할 때의 판. 그사이 다른 자리에서 바꿔 판이 새로 오면, 고친 내용으로 덮지 않고 다시 불러오게 한다.
   const [editVersion, setEditVersion] = useState<string | null>(null);
   useEffect(() => {
@@ -244,7 +246,7 @@ export function PoliciesTab({ onProducts }: { onProducts: () => void }) {
       )}
 
       <div className="flex min-h-0 flex-1 flex-col overflow-hidden rounded-panel bg-surface shadow-card">
-        <div className="min-h-0 flex-1 overflow-auto overscroll-contain [&_button]:scroll-mt-[54px] [&_input]:scroll-mt-[54px]">
+        <div className="min-h-0 flex-1 overflow-auto overscroll-contain [&_button]:scroll-mt-[54px] [&_input]:scroll-mt-[54px]" onFocus={(e) => (lastField.current = e.target)}>
           <table className="w-full border-collapse text-[14.5px]" aria-label={board.isPending ? "분류 정책 불러오는 중" : "분류 정책"} aria-busy={board.isPending || undefined}>
             <thead className="sticky top-0 z-10">
               <tr className="bg-surface2">
@@ -400,6 +402,7 @@ export function PoliciesTab({ onProducts }: { onProducts: () => void }) {
         confirmLabel="버리고 이동"
         cancelLabel="계속 고치기"
         keepFirst
+        restoreFocus={() => (lastField.current?.isConnected ? lastField.current : introRef.current)?.focus()}
         onConfirm={() => {
           confirmedLeave.current = true;
           setEdits(new Map());
