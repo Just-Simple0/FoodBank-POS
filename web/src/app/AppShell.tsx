@@ -1,7 +1,8 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
-import { Link, NavLink, Outlet, useMatch } from "react-router";
+import { Link, NavLink, Outlet, useLocation, useMatch } from "react-router";
 import { useWaitingCount } from "../api/admin";
 import { displayNameOf, ROLE_LABEL } from "../api/me";
+import { Curtain } from "../components/Curtain";
 import { Icon, GiftBox } from "../components/Icon";
 import { Kbd } from "../components/Kbd";
 import { cn } from "../lib/cn";
@@ -67,6 +68,7 @@ export function AppShell() {
   // 담당자는 보낸 요청의 결과를 보러 오는 일이 대부분이라 내 요청부터 연다. 책임자에게는 그 탭이 없다.
   const mePath = isManager ? "/me" : "/me/requests";
   const onMe = useMatch("/me/*") !== null;
+  const tab = useLocation().pathname.split("/")[1] ?? "";
   const [stored, setCollapsed] = useSidebarCollapsed();
   // 좁은 창(1200px 미만)에서는 기억한 선택과 상관없이 접는다. 접기·펴기 단추는 숨기고, 넓히면 기억한 대로 돌아간다.
   const narrow = useNarrowWindow();
@@ -293,8 +295,10 @@ export function AppShell() {
           )}
         </div>
       </aside>
-      <main id="main" tabIndex={-1} className="min-w-0 flex-1 overflow-x-clip px-[22px] py-[18px] outline-none">
-        <Outlet />
+      <main id="main" tabIndex={-1} className="relative min-w-0 flex-1 overflow-x-clip px-[22px] py-[18px] outline-none">
+        <Curtain tab={tab}>
+          <Outlet />
+        </Curtain>
       </main>
       <QuickFind open={finding} onOpenChange={setFinding} manager={isManager} returnTo={() => findFrom.current} />
     </div>

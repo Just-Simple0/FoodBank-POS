@@ -61,7 +61,7 @@ export function CartTable({
     if (!row) return;
     row.scrollIntoView?.({ block: "nearest" });
     // 끝 장면은 줄의 제 바탕(한도를 넘은 줄은 노랑)이라 적지 않는다.
-    play(row, [{ backgroundColor: "var(--mint)" }, { backgroundColor: "var(--mint)", offset: 0.2 }], DUR.tint);
+    play(row, [{ backgroundColor: "var(--mint)" }, { backgroundColor: "var(--mint)", offset: 0.35 }], DUR.tint);
   }, [added]);
   // 새로 생긴 줄은 툭 나타나지 않고 스며 나온다. 이미 있던 줄에 수량만 더할 때는 바탕만 바뀐다.
   const known = useRef<Set<string> | null>(null);

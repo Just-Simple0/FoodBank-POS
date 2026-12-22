@@ -17,7 +17,11 @@ export const DUR = {
   /** 가끔 바뀌는 큰 숫자. 창구 합계처럼 쉴 새 없이 바뀌는 것은 move. */
   count: 500,
   /** 담은 줄의 바탕색. 움직이지 않는 색이라 천천히 빠진다. */
-  tint: 800,
+  tint: 1300,
+  /** 오늘 화면의 그래프가 그려질 때. */
+  draw: 900,
+  /** 옆 줄의 탭을 바꿀 때 스켈레톤이 덮는 시간. */
+  skeleton: 500,
 } as const;
 /** 나타나고 사라질 때 / 화면 안에서 자리를 옮길 때 / 오른쪽 판. */
 export const EASE = [0.23, 1, 0.32, 1] as const;
@@ -40,9 +44,10 @@ function subscribe(cb: () => void) {
 export const useCanMove = () => useSyncExternalStore(subscribe, canMove, () => false);
 
 /** 요소 하나를 한 번 움직인다. 화면 상태는 이미 끝 모습이고 그 위에 덧입히는 것뿐이라, 움직이는 중에도 누르고 칠 수 있다. */
-export function play(el: Element | null | undefined, frames: Keyframe[], ms: number, ease: Ease = EASE): Animation | null {
+export function play(el: Element | null | undefined, frames: Keyframe[], ms: number, ease: Ease = EASE, delay = 0): Animation | null {
   if (!el || !canMove()) return null;
-  return el.animate(frames, { duration: ms, easing: cssEase(ease) });
+  // 기다리는 동안에는 첫 장면으로 있는다.
+  return el.animate(frames, { duration: ms, easing: cssEase(ease), delay, fill: "backwards" });
 }
 
 const LEAVING = ":scope > [data-leaving]";

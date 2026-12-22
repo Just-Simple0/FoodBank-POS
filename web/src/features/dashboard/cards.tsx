@@ -1,4 +1,4 @@
-import { useState, type ReactNode } from "react";
+import { useRef, useState, type ReactNode } from "react";
 import {
   useMyNotices,
   type Dashboard,
@@ -9,10 +9,12 @@ import {
   type TodayExtra,
 } from "../../api/dashboard";
 import { Button } from "../../components/Button";
+import { useEntrance } from "../../components/Curtain";
 import { Icon } from "../../components/Icon";
 import { Tag, type TagTone } from "../../components/Tag";
 import { cn } from "../../lib/cn";
 import { formatCount, formatDay, todayKst } from "../../lib/format";
+import { DUR, EASE, play } from "../../lib/motion";
 import { approvalTone, approvalTypeLabel, backupFailText, formatBytes, notificationLabel, notificationText } from "../admin/labels";
 import { addDays, shortDay } from "../stats/periods";
 import { Big, Bone, Card, Chip, Empty, Sub, useCompact, Versus } from "./Card";
@@ -71,6 +73,17 @@ export function VisitCard({ d }: CardProps) {
   );
 }
 
+/** 많이 나간 품목의 막대. 화면을 열 때 위에서부터 차례로 자란다. */
+function Bar({ rate, nth }: { rate: number; nth: number }) {
+  const fill = useRef<HTMLSpanElement>(null);
+  useEntrance(() => void play(fill.current, [{ transform: "translateX(-100%)" }, { transform: "none" }], DUR.draw - 200, EASE, 80 * nth));
+  return (
+    <span aria-hidden className="h-2.5 overflow-hidden rounded-full bg-surface2">
+      <span ref={fill} className="block h-full rounded-full bg-leaf transition-[width] duration-(--dur-move) ease-move" style={{ width: `${rate * 100}%` }} />
+    </span>
+  );
+}
+
 function GiveCard({ d }: CardProps) {
   const compact = useCompact();
   const top = d?.topItems[0]?.qty ?? 0;
@@ -101,9 +114,7 @@ function GiveCard({ d }: CardProps) {
                     <b className="truncate" title={t.name}>
                       {t.name}
                     </b>
-                    <span aria-hidden className="h-2.5 overflow-hidden rounded-full bg-surface2">
-                      <span className="block h-full rounded-full bg-leaf" style={{ width: `${(t.qty / top) * 100}%` }} />
-                    </span>
+                    <Bar rate={t.qty / top} nth={i} />
                     <span className="num text-right font-bold">{formatCount(t.qty)}개</span>
                   </li>
                 ))}

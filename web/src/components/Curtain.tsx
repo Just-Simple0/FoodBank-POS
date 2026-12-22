@@ -1,0 +1,143 @@
+import { createContext, useContext, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { cn } from "../lib/cn";
+import { canMove, DUR } from "../lib/motion";
+
+/** 스켈레톤이 화면을 덮고 있는지. 처음 그릴 때의 움직임(그래프 등)은 걷힌 뒤에 시작한다. */
+const CoveredContext = createContext(false);
+
+/** 화면이 보이게 된 때 한 번 부른다. 스켈레톤이 덮고 있으면 걷히기 시작할 때까지 기다린다. */
+export function useEntrance(run: () => void | (() => void)) {
+  const covered = useContext(CoveredContext);
+  const latest = useRef(run);
+  useLayoutEffect(() => {
+    latest.current = run;
+  });
+  useLayoutEffect(() => {
+    if (!covered) return latest.current();
+  }, [covered]);
+}
+
+/**
+ * 옆 줄의 탭을 바꿀 때 새 화면 위를 스켈레톤으로 0.5초 덮는다(심플의 결정). 제목 줄은 덮지 않는다.
+ * 새 화면은 그 밑에서 이미 다 움직인다: 초점·바코드·단축키·누르기가 그대로 들어가고, 무엇이든 치거나 누르면 바로 걷힌다.
+ * 자료가 0.5초 안에 오지 않으면 걷힌 뒤 화면마다의 빈 자리가 이어서 보인다. 움직임 줄이기면 덮지 않는다.
+ */
+export function Curtain({ tab, children }: { tab: string; children: ReactNode }) {
+  const [now, setNow] = useState<{ tab: string; state: "on" | "lifting" | "off" }>({ tab, state: "off" });
+  // 새 화면을 그리는 바로 그때 덮는다(효과에서 하면 새 화면이 한 장면 먼저 보인다).
+  if (now.tab !== tab) setNow({ tab, state: canMove() ? "on" : "off" });
+  const { state } = now;
+
+  useEffect(() => {
+    if (state === "off") return;
+    const next = () => setNow((n) => (n.state === state ? { ...n, state: state === "on" ? "lifting" : "off" } : n));
+    const timer = window.setTimeout(next, state === "on" ? DUR.skeleton : DUR.base);
+    if (state === "lifting") return () => window.clearTimeout(timer);
+    window.addEventListener("keydown", next, true);
+    window.addEventListener("pointerdown", next, true);
+    return () => {
+      window.clearTimeout(timer);
+      window.removeEventListener("keydown", next, true);
+      window.removeEventListener("pointerdown", next, true);
+    };
+  }, [state, tab]);
+
+  return (
+    <CoveredContext value={state === "on"}>
+      {children}
+      {state !== "off" && (
+        <div
+          key={tab}
+          aria-hidden
+          data-curtain={state}
+          className={cn(
+            // 제목 줄(위 여백 18 + 높이 53)과 그 나눔 줄 아래부터.
+            "pointer-events-none absolute inset-x-0 top-[72px] bottom-0 z-30 overflow-hidden bg-bg px-[22px] pt-[19px] pb-[18px] transition-opacity duration-(--dur-base) ease-out",
+            state === "lifting" && "opacity-0",
+          )}
+        >
+          <div className="flex h-[calc(100dvh-109px)] flex-col gap-3.5">{SHAPES[tab] ?? <List />}</div>
+        </div>
+      )}
+    </CoveredContext>
+  );
+}
+
+const Bone = ({ className, light = false }: { className: string; light?: boolean }) => <span className={cn("block animate-pulse rounded-key", light ? "bg-surface2" : "bg-fillh", className)} />;
+const Box = ({ className, children }: { className?: string; children?: ReactNode }) => <div className={cn("flex min-w-0 flex-col gap-4 rounded-panel bg-surface p-[26px] shadow-card", className)}>{children}</div>;
+const times = (n: number, f: (i: number) => ReactNode) => Array.from({ length: n }, (_, i) => f(i));
+
+/** 도구 줄 + 표. */
+function List({ stats = false }: { stats?: boolean }) {
+  return (
+    <>
+      {stats && (
+        <div className="grid shrink-0 grid-cols-3 gap-3.5">
+          {times(3, (i) => (
+            <Box key={i} className="h-[103px] gap-3 p-[18px]">
+              <Bone light className="h-4 w-32" />
+              <Bone light className="h-7 w-20" />
+            </Box>
+          ))}
+        </div>
+      )}
+      <div className="flex shrink-0 gap-3">
+        <Bone className="h-11.5 flex-1 rounded-ctl" />
+        <Bone className="h-11.5 w-64 rounded-ctl" />
+      </div>
+      <Box className="min-h-0 flex-1 gap-0 overflow-hidden p-0">
+        <span className="block h-11 shrink-0 bg-surface2" />
+        {times(20, (i) => (
+          <span key={i} className="flex h-[50px] shrink-0 items-center gap-10 border-b border-line2 px-4">
+            <Bone light className="h-4 w-24" />
+            <Bone light className="h-4 w-36" />
+            <Bone light className={cn("h-4", ["w-56", "w-40", "w-48"][i % 3])} />
+            <Bone light className="ml-auto h-4 w-24" />
+          </span>
+        ))}
+      </Box>
+    </>
+  );
+}
+
+function Today() {
+  return (
+    <div className="grid flex-1 grid-cols-2 grid-rows-3 gap-3.5 min-[1300px]:grid-cols-[1.5fr_1fr_1fr] min-[1300px]:grid-rows-[1.3fr_1fr]">
+      {times(6, (i) => (
+        <Box key={i}>
+          <Bone light className="h-5 w-32" />
+          <Bone light className="h-11 w-40" />
+          <Bone light className="min-h-0 w-full flex-1 rounded-ctl" />
+        </Box>
+      ))}
+    </div>
+  );
+}
+
+function Counter() {
+  return (
+    <div className="flex flex-1 gap-[18px]">
+      <div className="hidden w-[300px] shrink-0 flex-col gap-3 min-[1200px]:flex">
+        <Bone className="h-5 w-28" />
+        <Bone className="h-11.5 rounded-ctl" />
+        <Box className="h-[92px] p-4">
+          <Bone light className="h-5 w-24" />
+        </Box>
+      </div>
+      <div className="flex min-w-0 flex-1 flex-col gap-3.5">
+        <Bone className="h-14 rounded-panel" />
+        <Bone className="mt-6 h-16 rounded-ctl" />
+        <Box className="flex-1">{times(3, (i) => <Bone light key={i} className="h-7 w-full" />)}</Box>
+      </div>
+      <div className="flex w-[300px] shrink-0 flex-col gap-3.5 min-[1200px]:w-[400px]">
+        <Box className="h-[235px]">
+          <Bone light className="h-10 w-32" />
+          <Bone light className="flex-1" />
+        </Box>
+        <Bone className="mt-auto h-14 rounded-panel" />
+      </div>
+    </div>
+  );
+}
+
+const SHAPES: Record<string, ReactNode> = { "": <Today />, provision: <Counter />, records: <List stats /> };
