@@ -1,6 +1,7 @@
 import { fireEvent, render, screen } from "@testing-library/react";
 import { useReducer } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { DUR } from "../../lib/motion";
 import { stubAnimate, stubReducedMotion } from "../../test/motion";
 import { cartReducer, emptyCart } from "./cart";
 import { CartTable } from "./CartTable";
@@ -47,7 +48,7 @@ describe("담은 물품의 움직임", () => {
     expect(screen.queryByText("봉지라면")).not.toBeInTheDocument();
     expect(names()).toEqual(["봉지라면", "비빔면"]);
     expect((below!.frames as Keyframe[])[0]).toEqual({ transform: "translateY(50px)" });
-    expect(below!.ms).toBeLessThanOrEqual(300);
+    expect(below!.ms).toBe(DUR.move);
   });
 
   it("움직임 줄이기면 번쩍이지도 옮겨 가지도 않는다", () => {
