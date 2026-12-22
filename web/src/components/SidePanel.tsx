@@ -148,10 +148,13 @@ function joinList(was: ListBefore, list: HTMLElement, box: HTMLElement, open: bo
   // 고른 줄의 바탕이 자른 자리에서 끊기지 않게.
   if (open) for (const tr of list.querySelectorAll('tr[aria-selected="true"]')) was.pairs.get(tr)?.classList.add("bg-sprout");
   let last: Animation | null = null;
+  const heads = list.querySelector("thead tr")?.children;
   for (const el of [...cells, ...toolsOf(list)]) {
-    const r = el.getBoundingClientRect();
+    // 판이 닫히며 새로 생긴 줄(방금 추가한 것)의 칸은 같은 열의 제목 칸을 따라 옮겨, 혼자 먼저 가 있지 않게 한다.
+    const guide = !was.places.has(el) && el instanceof HTMLTableCellElement ? (heads?.[el.cellIndex] ?? el) : el;
+    const r = guide.getBoundingClientRect();
     if (r.width === 0) continue;
-    const from = was.places.get(el);
+    const from = was.places.get(guide);
     if (!from) {
       last = play(el, [{ opacity: 0 }, { opacity: 1 }], ms);
       continue;
@@ -183,9 +186,10 @@ function PanelSlot({ box, settled, children }: { box: RefObject<HTMLDivElement |
   const ref = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {
     const el = ref.current;
+    if (!el) return;
+    // 처음부터 판이 열려 있었으면 바깥 상자는 아직 이어지지 않았다. 나갈 때는 있으니 그때 다시 본다.
     const b = box.current;
-    if (!el || !b) return;
-    if (settled.current && canMove()) {
+    if (b && settled.current && canMove()) {
       // 나가던 판이 있으면 그 자리에서 되돌아 들어온다.
       const leaving = b.querySelector<HTMLElement>(":scope > [data-panel-slot][data-leaving]");
       const { left } = el.getBoundingClientRect();
@@ -194,7 +198,8 @@ function PanelSlot({ box, settled, children }: { box: RefObject<HTMLDivElement |
       play(el, [{ transform: `translateX(${from}px)` }, { transform: "none" }], DUR.panel, EASE_DRAWER);
     }
     return () => {
-      if (!settled.current || !box.current || !canMove()) return;
+      const b = box.current;
+      if (!settled.current || !b || !canMove()) return;
       const at = el.getBoundingClientRect();
       const restore = keepScroll(el);
       // 지워지기 직전이다. React가 지운 뒤 그림으로만 되돌려 놓는다. 정말 지워지지 않았으면(StrictMode의 되감기) 아무 일도 하지 않는다.

@@ -97,6 +97,47 @@ describe("목록 옆 판의 들고 남", () => {
     expect(ghosts()).toBe(0);
   });
 
+  it("처음부터 열려 있던 판도 닫을 때는 밀려 나간다", async () => {
+    const { rerender } = render(view("김하나"));
+    rerender(view(null));
+    await waitFor(() => expect(ghost()).not.toBeNull());
+    expect(slides()).toHaveLength(1);
+  });
+
+  it("닫으며 새로 생긴 줄의 칸도 같은 열의 다른 칸과 함께 옮겨 온다", () => {
+    // 판이 열려 있으면 둘째 칸이 100에, 닫히면 300에서 시작하는 표.
+    vi.mocked(Element.prototype.getBoundingClientRect).mockImplementation(function (this: Element) {
+      const wide = !document.querySelector("[data-panel-slot]");
+      if (this instanceof HTMLTableCellElement) return new DOMRect(this.cellIndex * (wide ? 300 : 100), 0, 100, 20);
+      return new DOMRect(0, 0, wide ? 900 : 300, 400);
+    });
+    const table = (open: boolean, names: string[]) => (
+      <SplitView panel={open && <SidePanel title="추가" onClose={() => {}}>{null}</SidePanel>}>
+        <table>
+          <thead>
+            <tr>
+              <th>이름</th>
+              <th>점수</th>
+            </tr>
+          </thead>
+          <tbody>
+            {names.map((n) => (
+              <tr key={n}>
+                <td>{n}</td>
+                <td>{n} 점수</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </SplitView>
+    );
+    const { rerender } = render(table(true, ["쌀"]));
+    rerender(table(false, ["새것", "쌀"]));
+    const from = (name: string) => stub.played.find((p) => p.el === screen.getByRole("cell", { name }))?.frames;
+    expect(from("쌀 점수")).toBeDefined();
+    expect(from("새것 점수")).toEqual(from("쌀 점수"));
+  });
+
   it("움직임 줄이기면 바로 열리고 바로 닫힌다", async () => {
     stubReducedMotion();
     const { rerender } = render(view(null));
