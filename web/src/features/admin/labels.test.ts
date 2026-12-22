@@ -179,7 +179,11 @@ describe("감사 로그 내용", () => {
 
   it("예전 앱에서 옮겨 온 종류는 '예전 앱: '을 붙인다", () => {
     expect(approvalTypeLabel("legacy_customer_update")).toBe("예전 앱: 고객 수정");
-    expect(auditTypeLabel("legacy_setRole")).toBe("예전 앱: setRole");
+    expect(auditTypeLabel("legacy_setRole")).toBe("예전 앱: 역할 변경");
+    expect(auditTypeLabel("legacy_approveUser")).toBe("예전 앱: 계정 승인");
+    expect(auditTypeLabel("legacy_deleteUser")).toBe("예전 앱: 계정 삭제");
+    // 모르는 것은 이름 그대로
+    expect(auditTypeLabel("legacy_someJob")).toBe("예전 앱: someJob");
     expect(auditTypeLabel("legacy___proto__")).toBe("예전 앱: __proto__");
     expect(auditDetail(log({ type: "legacy_customer_update", data: { fields: ["name"] } }))).toBe("");
   });

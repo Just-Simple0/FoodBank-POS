@@ -1,4 +1,4 @@
-import type { ColumnDef } from "@tanstack/react-table";
+import type { ColumnDef, SortingState } from "@tanstack/react-table";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { useSearchParams } from "react-router";
 import { useApproval, useApprovals, useSummary, type Approval, type ApprovalStatus } from "../../api/admin";
@@ -16,8 +16,8 @@ import { formatCount } from "../../lib/format";
 import { StateCard } from "../products/StateCard";
 import { usePageKeys } from "../products/usePageKeys";
 import { useApprovalDialogs } from "./ApprovalDialogs";
-import { ApprovalPanel, panelButton, requester } from "./ApprovalPanel";
-import { APPROVAL_STATUS_LABEL, approvalBrief, approvalName, approvalTone, approvalTypeLabel, approvalWho, shortWhen } from "./labels";
+import { ApprovalPanel, panelStart, requester } from "./ApprovalPanel";
+import { APPROVAL_STATUS_LABEL, approvalBrief, approvalName, approvalTone, approvalTypeLabel, approvalWho, closedByMove, shortWhen } from "./labels";
 import { PickBar, RowActions } from "./ui";
 import { usePanelList } from "./usePanelList";
 
@@ -49,7 +49,7 @@ export function ApprovalsTab({ openId }: { openId: number | null }) {
     base: "/admin",
     pathOf: (id) => `/admin/requests/${id}`,
     openId,
-    panelFocus: panelButton,
+    panelFocus: panelStart,
     focusTop,
   });
 
@@ -61,6 +61,10 @@ export function ApprovalsTab({ openId }: { openId: number | null }) {
     const at = document.activeElement;
     if (!at || at === document.body || at.closest("#side-nav, [role=tab][aria-selected=true]")) focusRowsRef.current?.();
   }, [rows, focusRowsRef]);
+
+  /** 표를 정렬한 열. 처음에는 서버가 준 순서(최근 요청부터). */
+  const [sorted, setSorted] = useState<SortingState>([]);
+  const oldest = (rows?.length ?? 0) < 2 ? null : !sorted[0] ? "아래" : sorted[0].id !== "at" ? null : sorted[0].desc ? "아래" : "위";
 
   // ── 고르기 ──
   const [selected, setSelected] = useState<ReadonlySet<number>>(new Set());
@@ -103,8 +107,9 @@ export function ApprovalsTab({ openId }: { openId: number | null }) {
       });
       after.current = undefined;
     },
-    focusBack: () => {
-      if (document.querySelector("aside.side-panel")) panelButton()?.focus();
+    focusBack: (from) => {
+      // 그만뒀으면 누른 단추로. 처리하고 다음 요청으로 넘어갔으면 새 판의 처음 자리로.
+      if (document.querySelector("aside.side-panel")) (after.current === undefined && from?.isConnected && from.closest("aside") ? from : panelStart())?.focus();
       else focusRow(after.current ?? lastRow.current);
       after.current = undefined;
     },
@@ -246,7 +251,7 @@ export function ApprovalsTab({ openId }: { openId: number | null }) {
                 <span className="inline-flex items-center gap-2 whitespace-nowrap">
                   <Tag tone={STATUS_TONE[a.status]}>{APPROVAL_STATUS_LABEL[a.status]}</Tag>
                   <span className="num text-[13.5px] text-mut">
-                    {a.status === "cancelled" ? requester(a) : (a.decidedByName ?? a.decidedBy ?? "-")} · {shortWhen(a.decidedAt)}
+                    {closedByMove(a) ? "옮기면서 닫음" : a.status === "cancelled" ? requester(a) : (a.decidedByName ?? a.decidedBy ?? "-")} · {shortWhen(a.decidedAt)}
                   </span>
                 </span>
                 {a.status === "rejected" && (
@@ -295,6 +300,7 @@ export function ApprovalsTab({ openId }: { openId: number | null }) {
         loading={list.isPending}
         refreshing={list.isFetching && !list.isPending}
         pageResetKey={status}
+        onSorted={setSorted}
         onOpenRow={(a) => openRequest(a.id)}
         onMoveRow={split ? (a) => follow(a.id) : undefined}
         onRowKey={(e, a) => {
@@ -366,11 +372,13 @@ export function ApprovalsTab({ openId }: { openId: number | null }) {
               disabled={busy}
             />
           </div>
-          {!split && <span className="text-[14px] text-mut">{pending ? "오래 기다린 요청이 아래에 있어요." : "최근 200건까지 보여요."}</span>}
+          {!split && (!pending || oldest) && <span className="text-[14px] text-mut">{pending ? `오래 기다린 요청이 ${oldest}에 있어요.` : "최근 200건까지 보여요."}</span>}
           <Button icon="refresh" className="ml-auto" pending={list.isFetching && !list.isPending} onClick={() => void Promise.all([list.refetch(), summary.refetch()])}>
             새로 고침
           </Button>
         </div>
+        {body}
+        {/* 표 아래에 둔다. 위에 끼우면 줄이 한꺼번에 내려가, 이어서 누른 자리에 다른 줄이 온다. */}
         {picked.length > 0 && !split && (
           <PickBar
             label="고른 요청 한꺼번에 처리"
@@ -392,7 +400,6 @@ export function ApprovalsTab({ openId }: { openId: number | null }) {
             </Button>
           </PickBar>
         )}
-        {body}
       </SplitView>
       {dialog}
     </>

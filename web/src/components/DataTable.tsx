@@ -39,6 +39,8 @@ interface DataTableProps<T> {
   data: readonly T[] | undefined;
   getRowId?: (row: T) => string;
   initialSorting?: SortingState;
+  /** 지금 정렬한 열을 알린다(표 위의 안내가 순서를 말할 때). 서버가 정렬하는 표에는 쓰지 않는다. */
+  onSorted?: (sorting: SortingState) => void;
   /** 처음 불러오는 중. 빈 줄 자리를 보여 준다. */
   loading?: boolean;
   /** 이미 보이는 내용을 새로 받는 중. 내용은 그대로 두고 위에 얇은 진행 표시만. */
@@ -112,6 +114,7 @@ export function DataTable<T>({
   data,
   getRowId,
   initialSorting = [],
+  onSorted,
   loading = false,
   refreshing = false,
   stale = false,
@@ -136,6 +139,7 @@ export function DataTable<T>({
   server,
 }: DataTableProps<T>) {
   const [localSorting, setSorting] = useState<SortingState>(initialSorting);
+  useEffect(() => onSorted?.(localSorting), [onSorted, localSorting]);
   const [localPagination, setPagination] = useState({ pageIndex: 0, pageSize });
   const rows = (data ?? []) as T[];
   const sorting = server ? server.sorting : localSorting;

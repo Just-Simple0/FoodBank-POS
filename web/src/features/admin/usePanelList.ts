@@ -10,17 +10,19 @@ interface Options {
   pathOf: (id: number) => string;
   /** 지금 열린 줄. */
   openId: number | null;
-  /** 판에서 처음 초점을 둘 단추. */
+  /** 줄이 아닌 판(직원 추가)까지 넣어 지금 판이 열려 있는지. 열린 채 다른 줄로 바꾸는 것은 방문 기록에 쌓지 않는다. 없으면 openId로 본다. */
+  panelOpen?: boolean;
+  /** 판에서 처음 초점을 둘 곳. */
   panelFocus: () => HTMLElement | null;
   /** 돌아갈 줄이 없을 때 초점을 둘 곳. */
   focusTop: () => void;
 }
 
 /**
- * 목록과 오른쪽 판을 오가는 길(승인 요청·사용자). 줄을 열고 닫기, 목록에서 ↑↓를 누르면 판이 따라오기,
+ * 목록과 오른쪽 판을 오가는 길(승인 요청·사용자·내 요청). 줄을 열고 닫기, 목록에서 ↑↓를 누르면 판이 따라오기,
  * 판의 단추에 초점이 있어도 ↑↓로 이웃 줄로 가기, 닫으면 그 줄로 초점 돌리기.
  */
-export function usePanelList({ base, pathOf, openId, panelFocus, focusTop }: Options) {
+export function usePanelList({ base, pathOf, openId, panelOpen = openId !== null, panelFocus, focusTop }: Options) {
   const nav = useAdminNav(base);
   const focusRowsRef = useRef<((id?: string) => boolean | void) | null>(null);
   /** 판이 열릴 때 초점을 가져갈지. ↑↓로 목록을 넘겨 보는 동안에는 초점을 목록에 둔다. */
@@ -34,7 +36,7 @@ export function usePanelList({ base, pathOf, openId, panelFocus, focusTop }: Opt
   const open = (id: number, focus = true) => {
     clearTimeout(timer.current);
     takeFocus.current = focus;
-    if (id !== openId) nav.open(pathOf(id), openId !== null);
+    if (id !== openId) nav.open(pathOf(id), panelOpen);
     else if (focus) panelFocus()?.focus();
   };
   const close = () => {

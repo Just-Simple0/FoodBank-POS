@@ -78,6 +78,10 @@ const AUDIT_TYPE_LABEL: Record<string, string> = {
   customers_purged: "오래된 고객 정리",
   backup_exported: "백업 파일 내보내기",
   update_started: "프로그램 업데이트 시작",
+  // 예전 앱 관리자 작업의 이름(옮겨 온 기록에만 있다).
+  approveUser: "계정 승인",
+  setRole: "역할 변경",
+  deleteUser: "계정 삭제",
 };
 
 /**
@@ -397,6 +401,9 @@ export function approvalResultPerson(a: Approval): string {
   }
   return approvalTarget(a);
 }
+
+/** 예전 앱에서 옮기면서 닫은 요청. 취소로 남지만 요청한 사람이 취소한 것이 아니고, 까닭이 note에 있다. */
+export const closedByMove = (a: Approval) => a.status === "cancelled" && !a.decidedBy && !!a.note;
 
 export const APPROVAL_STATUS_LABEL = { pending: "대기", approved: "승인", rejected: "거부", cancelled: "취소" } as const;
 

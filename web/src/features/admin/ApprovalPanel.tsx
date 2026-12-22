@@ -22,6 +22,7 @@ import {
   approvalTypeLabel,
   approvalWho,
   bulkOf,
+  closedByMove,
   customerAddRows,
   fieldLabel,
   itemsBrief,
@@ -51,7 +52,7 @@ interface Props {
 
 /** 요청 자세히 보기(AD-02·AD-03): 대상 → 바뀌는 것 → 같이 저장된 것 순서. 그사이 처리됐으면 위에 알리고 단추를 뺀다. */
 export function ApprovalPanel({ approval: a, preview, loaded, error, retrying, onRetry, onClose, onApprove, onReject, busy, takeFocus }: Props) {
-  const initialFocus = () => (takeFocus.current ? panelButton() : (document.activeElement as HTMLElement | null));
+  const initialFocus = () => (takeFocus.current ? panelStart() : (document.activeElement as HTMLElement | null));
   if (!a)
     return (
       <SidePanel key="loading" title="승인 요청" onClose={onClose} initialFocus={() => (takeFocus.current ? null : (document.activeElement as HTMLElement | null))}>
@@ -108,16 +109,19 @@ export function ApprovalPanel({ approval: a, preview, loaded, error, retrying, o
 
 const PRIMARY_ID = "approval-panel-approve";
 const CLOSE_ID = "approval-panel-close";
-/** 판에서 처음 초점을 둘 단추: 승인, 막혀 있으면 닫기. */
-export function panelButton(): HTMLElement | null {
-  const approve = document.getElementById(PRIMARY_ID) as HTMLButtonElement | null;
-  return approve && !approve.disabled ? approve : document.getElementById(CLOSE_ID);
+/**
+ * 판에서 처음 초점을 둘 곳. 승인할 수 있는 요청이면 단추가 아니라 판 자체다: 「승인」에 두면 줄에서 이어 누른 Enter가 창을 열고
+ * 승인까지 한다. 승인은 Ctrl+Enter나 단추로만. 처리된 요청이면 닫기.
+ */
+export function panelStart(): HTMLElement | null {
+  return document.getElementById(PRIMARY_ID) ? document.querySelector<HTMLElement>("aside.side-panel") : document.getElementById(CLOSE_ID);
 }
 
 /** 처리된 요청: 누가 언제 어떻게 했는지. 거부면 사유까지. */
 function Decided({ a }: { a: Approval }) {
   const when = shortWhen(a.decidedAt);
   const by = a.decidedByName ?? a.decidedBy ?? "책임자";
+  if (closedByMove(a)) return <Note role="status">{a.note}</Note>;
   if (a.status === "cancelled") return <Note role="status">{`${josa(requester(a), "이/가")} ${a.decidedAt ? `${when}에 ` : ""}요청을 취소했어요.`}</Note>;
   return (
     <Note role="status">

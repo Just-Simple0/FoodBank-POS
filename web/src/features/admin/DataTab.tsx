@@ -217,29 +217,22 @@ function OldDataCard() {
   const q = useOldData();
   const data = q.data;
   const [phrase, setPhrase] = useState("");
-  const [wrong, setWrong] = useState(false);
   const [open, setOpen] = useState(false);
   const [detail, setDetail] = useState(false);
   /** 확인 창을 열 때 본 것. 창이 열린 동안 목록이 새로 와도 이것을 보낸다(날이 바뀌었거나 고객이 달라졌으면 서버가 막거나 남긴다). */
   const [asked, setAsked] = useState<OldData | null>(null);
   // 기준일이 바뀌면 적어 둔 확인 문구를 지워 새 건수를 보고 다시 적게 한다.
   const cutoff = data?.cutoff;
-  useEffect(() => {
-    setPhrase("");
-    setWrong(false);
-  }, [cutoff]);
+  useEffect(() => setPhrase(""), [cutoff]);
 
   const records = data ? sumCounts(data.counts) : 0;
   const customers = data?.customers.total ?? 0;
 
+  const matches = !!data && phrase.trim() === data.phrase;
+
   function submit(e: FormEvent) {
     e.preventDefault();
-    if (!data || !phrase.trim()) return;
-    if (phrase.trim() !== data.phrase) {
-      setWrong(true);
-      document.getElementById(PHRASE_ID)?.focus();
-      return;
-    }
+    if (!data || !matches) return;
     setAsked(data);
     setOpen(true);
   }
@@ -322,7 +315,7 @@ function OldDataCard() {
           <div className="flex min-w-0 flex-col gap-3.5">
             <WarnBox>{"지운 기록과 고객은 되돌릴 수 없어요. \n먼저 엑셀 백업이나 전체 백업 파일을 받아 두세요."}</WarnBox>
             <form onSubmit={submit} noValidate className="flex flex-col gap-1.5">
-              <Field id={PHRASE_ID} label="확인 문구" error={wrong ? "삭제 확인 문구가 일치하지 않아요." : undefined}>
+              <Field id={PHRASE_ID} label="확인 문구">
                 <div className="flex items-center gap-2">
                   <input
                     id={PHRASE_ID}
@@ -331,25 +324,19 @@ function OldDataCard() {
                     spellCheck={false}
                     translate="no"
                     placeholder={`${data.phrase}를 그대로 적기`}
-                    className={inputClass(wrong)}
+                    className={inputClass(false)}
                     value={phrase}
-                    aria-invalid={wrong || undefined}
-                    aria-describedby={wrong ? `${PHRASE_ID}-error` : `${PHRASE_ID}-hint`}
-                    onChange={(e) => {
-                      setPhrase(e.target.value);
-                      setWrong(false);
-                    }}
+                    aria-describedby={`${PHRASE_ID}-hint`}
+                    onChange={(e) => setPhrase(e.target.value)}
                   />
-                  <Button type="submit" variant="danger" className="h-11.5!" disabled={!phrase.trim()}>
+                  <Button type="submit" variant="danger" className="h-11.5!" disabled={!matches}>
                     기록 정리
                   </Button>
                 </div>
               </Field>
-              {!wrong && (
-                <div id={`${PHRASE_ID}-hint`}>
-                  <Hint>칸에 {data.phrase}를 적어야 단추가 눌려요.</Hint>
-                </div>
-              )}
+              <div id={`${PHRASE_ID}-hint`}>
+                <Hint>칸에 {data.phrase}를 적어야 단추가 눌려요.</Hint>
+              </div>
             </form>
           </div>
         </div>

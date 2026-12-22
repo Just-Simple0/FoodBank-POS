@@ -51,9 +51,9 @@ export interface UserActions {
 
 const PRIMARY_ID = "user-panel-primary";
 const CLOSE_ID = "user-panel-close";
-export function userPanelButton(): HTMLElement | null {
-  const b = document.getElementById(PRIMARY_ID) as HTMLButtonElement | null;
-  return b && !b.disabled ? b : document.getElementById(CLOSE_ID);
+/** 판에서 처음 초점을 둘 곳. 승인 대기 계정이면 판 자체다: 승인 단추에 두면 줄에서 이어 누른 Enter가 묻지 않고 승인한다. */
+export function userPanelStart(): HTMLElement | null {
+  return document.getElementById(PRIMARY_ID) ? document.querySelector<HTMLElement>("aside.side-panel") : document.getElementById(CLOSE_ID);
 }
 
 const day = (iso: string) => formatDay(todayKst(new Date(iso)));
@@ -95,7 +95,7 @@ export function UserPanel({ user: u, busy, onClose, actions, takeFocus }: { user
       description={<span className="num">{sub}</span>}
       onClose={onClose}
       onSubmit={waiting ? () => !busy && actions.approve(u, role) : undefined}
-      initialFocus={() => (takeFocus.current ? userPanelButton() : (document.activeElement as HTMLElement | null))}
+      initialFocus={() => (takeFocus.current ? userPanelStart() : (document.activeElement as HTMLElement | null))}
       footer={
         <>
           {/* 승인할 것이 없으면 닫기는 읽는 끝인 오른쪽에. */}

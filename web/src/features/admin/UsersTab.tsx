@@ -34,10 +34,10 @@ import { StateCard } from "../products/StateCard";
 import { usePageKeys } from "../products/usePageKeys";
 import { AddStaffPanel } from "./AddStaffPanel";
 import { shortWhen, USER_STATUS_LABEL } from "./labels";
-import { TempPinDialog } from "./PinDialogs";
+import { GivenPinDialog, TempPinDialog, type GivenPin } from "./PinDialogs";
 import { PickBar, RowActions, runEach, Skeleton, stoppedText } from "./ui";
 import { usePanelList } from "./usePanelList";
-import { nameOf, PinState, StatusText, UserPanel, userPanelButton, type UserActions } from "./UserPanel";
+import { nameOf, PinState, StatusText, UserPanel, userPanelStart, type UserActions } from "./UserPanel";
 
 export type UserTarget = { kind: "new" } | { kind: "edit"; id: number };
 
@@ -75,6 +75,8 @@ export function UsersTab({ target }: { target: UserTarget | null }) {
   const [skipping, setSkipping] = useState(false);
   const [pinOf, setPinOf] = useState<AdminUser | null>(null);
   const [pinOpen, setPinOpen] = useState(false);
+  /** 방금 추가한 직원에게 줄 임시 PIN. 창을 닫으면 지운다. */
+  const [given, setGiven] = useState<GivenPin | null>(null);
   const searchRef = useRef<HTMLInputElement>(null);
   useSlashFocus(searchRef);
   // 들어오면 커서는 찾기 칸에(↓로 표의 첫 줄, 기록 탭과 같다). 판을 연 주소로 들어왔으면 판에 둔다.
@@ -90,7 +92,8 @@ export function UsersTab({ target }: { target: UserTarget | null }) {
     base: "/admin/users",
     pathOf: (id) => `/admin/users/${id}`,
     openId,
-    panelFocus: userPanelButton,
+    panelOpen: split,
+    panelFocus: userPanelStart,
     focusTop: () => searchRef.current?.focus(),
   });
 
@@ -114,6 +117,11 @@ export function UsersTab({ target }: { target: UserTarget | null }) {
   // 고를 수 있는 것: 승인을 마친 계정 중 지금 보이는 것. 찾기 조건을 바꾸면 고른 것을 푼다.
   const selectable = shown.filter((u) => u.status !== "pending");
   const picked = selectable.filter((u) => selected.has(u.id));
+  // 앞에서 고른 역할이 남아 있으면 다음에 고른 사람을 잘못 올리기 쉽다.
+  const none = picked.length === 0;
+  useEffect(() => {
+    if (none) setBulkRole("staff");
+  }, [none]);
   const allPicked = selectable.length > 0 && picked.length === selectable.length;
   const clearPicks = () => {
     setSelected(new Set());
@@ -157,7 +165,7 @@ export function UsersTab({ target }: { target: UserTarget | null }) {
       if (row) return focusRow(Number(row));
       if (device && document.getElementById(device)) return document.getElementById(device)!.focus();
       if (el?.isConnected && !(el as HTMLButtonElement).disabled) return el.focus();
-      const panel = userPanelButton();
+      const panel = userPanelStart();
       if (panel) panel.focus();
       else focusRow(lastRow.current);
     };
@@ -523,7 +531,15 @@ export function UsersTab({ target }: { target: UserTarget | null }) {
 
   const user = openId === null ? undefined : all?.find((u) => u.id === openId);
   const panel = adding ? (
-    <AddStaffPanel onClose={nav.close} onAdded={(id) => ((takeFocus.current = true), nav.open(`/admin/users/${id}`, true))} refresh={() => refreshAdmin(qc)} />
+    <AddStaffPanel
+      onClose={nav.close}
+      onAdded={(id, name, pin) => {
+        takeFocus.current = true;
+        nav.open(`/admin/users/${id}`, true);
+        setGiven({ name, pin });
+      }}
+      refresh={() => refreshAdmin(qc)}
+    />
   ) : openId === null ? null : (
     <div className="contents" onKeyDown={onPanelKey}>
       {user ? (
@@ -592,6 +608,8 @@ export function UsersTab({ target }: { target: UserTarget | null }) {
             </Button>
           )}
         </div>
+        {body}
+        {/* 표 아래에 둔다. 위에 끼우면 줄이 한꺼번에 내려가, 이어서 누른 자리에 다른 줄이 온다. */}
         {picked.length > 0 && !split && (
           <PickBar
             label="고른 계정 한꺼번에 바꾸기"
@@ -619,12 +637,12 @@ export function UsersTab({ target }: { target: UserTarget | null }) {
             </Button>
           </PickBar>
         )}
-        {body}
       </SplitView>
       {ask && (
         <ConfirmDialog
           open={askOpen}
-          onOpenChange={setAskOpen}
+          // 「본인 빼고 하기」로 처리하는 동안에도 다른 처리처럼 닫히지 않는다.
+          onOpenChange={(o) => !skipping && setAskOpen(o)}
           wide={!!ask.withoutMe}
           title={ask.title}
           description={<span className="keep-lines">{ask.description}</span>}
@@ -654,6 +672,7 @@ export function UsersTab({ target }: { target: UserTarget | null }) {
         />
       )}
       {pinOf && <TempPinDialog user={pinOf} name={nameOf(pinOf)} open={pinOpen} onOpenChange={setPinOpen} onDone={() => refreshAdmin(qc)} restoreFocus={() => back.current()} />}
+      <GivenPinDialog given={given} onClosed={() => (setGiven(null), userPanelStart()?.focus())} />
     </>
   );
 }

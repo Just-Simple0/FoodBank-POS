@@ -20,7 +20,7 @@ const GO_LABEL: Record<AdminTab, string> = { users: "사용자 관리로", appro
  * 알림(AD-13): 왼쪽은 프로그램 버전, 오른쪽은 서버가 남기는 알림(새 계정, 승인 요청, 3년 지난 기록 등).
  * 확인 안 한 알림은 확인할 때까지 남고, 모든 알림은 최근 30일까지(#44). 계정 승인·요청 처리처럼 일을 마치면 저절로 확인된다.
  */
-export function NotificationsTab({ onGo }: { onGo: (tab: AdminTab) => void }) {
+export function NotificationsTab({ onGo }: { onGo: (tab: AdminTab, request?: number) => void }) {
   const qc = useQueryClient();
   const [view, setView] = useState<"open" | "all">("open");
   const openList = useNotifications(true);
@@ -41,6 +41,9 @@ export function NotificationsTab({ onGo }: { onGo: (tab: AdminTab) => void }) {
     const a = n.kind === "pending_approval" ? approvals.data?.find((x) => x.id === Number(n.detail?.approvalId)) : undefined;
     return a ? ` ${requester(a)} · ${approvalWho(a).name}` : "";
   };
+
+  /** 승인 요청 알림이면 목록이 아니라 그 요청을 바로 연다. */
+  const go = (n: Notification, tab: AdminTab) => onGo(tab, (n.kind === "pending_approval" && Number(n.detail?.approvalId)) || undefined);
 
   const rows = list.data ?? [];
   const waiting = openList.data?.length ?? 0;
@@ -73,7 +76,7 @@ export function NotificationsTab({ onGo }: { onGo: (tab: AdminTab) => void }) {
     const to = e.key === "ArrowDown" ? i + 1 : e.key === "ArrowUp" ? i - 1 : e.key === "Home" ? 0 : e.key === "End" ? rows.length - 1 : null;
     if (to !== null) focusRow(to);
     else if (e.key === "Enter") {
-      if (tab && !e.repeat) onGo(tab);
+      if (tab && !e.repeat) go(n, tab);
     } else if (e.key === " ") {
       if (!n.resolvedAt && !e.repeat) void resolve(n);
     } else return;
@@ -125,7 +128,7 @@ export function NotificationsTab({ onGo }: { onGo: (tab: AdminTab) => void }) {
               </p>
               <span className="ml-auto flex gap-2">
                 {tab && (
-                  <Button size="sm" tabIndex={here ? 0 : -1} onClick={() => onGo(tab)}>
+                  <Button size="sm" tabIndex={here ? 0 : -1} onClick={() => go(n, tab)}>
                     {GO_LABEL[tab]}
                   </Button>
                 )}

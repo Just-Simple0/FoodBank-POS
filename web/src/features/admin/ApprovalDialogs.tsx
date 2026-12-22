@@ -1,5 +1,5 @@
 import { useQueryClient } from "@tanstack/react-query";
-import { useRef, useState, type ReactNode } from "react";
+import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { useNavigate } from "react-router";
 import { approveRequest, isDuplicate, refreshAfterApproval, REJECT_NOTE_MAX, rejectRequest, type Approval, type BulkPreview } from "../../api/admin";
 import { ApiError } from "../../api/client";
@@ -18,6 +18,9 @@ import { runEach, stoppedText, toastFailed, WarnBox } from "./ui";
 /** 서버 문구가 이미 '무엇이 왜 안 됐고 어떻게 하라'까지 말하는 까닭. 앞에 다른 말을 붙이지 않는다. */
 const WHOLE = new Set(["APPROVAL_DECIDED", "TARGET_GONE", "STALE", "MONTHLY_LIMIT", "LIFELOVE_REPEAT"]);
 
+/** 승인 창이 뜬 뒤 이만큼은 Enter·Space를 받지 않는다. 창을 연 누르기에 이어진 누르기가 읽기도 전에 승인하지 않게. */
+const GUARD_MS = 400;
+
 type Ask =
   /** moved: 요청한 뒤 숫자가 달라져, 새 숫자로 다시 묻는다. */
   | { kind: "approve"; a: Approval; summary?: ImportSummary; /** 그 숫자의 중단될 고객. 숫자만 알면 없다. */ stop?: BulkPreview["stop"]; moved?: boolean }
@@ -30,8 +33,8 @@ interface Options {
   onDecided: (a: Approval) => void;
   /** 여러 건을 하다 멈췄거나 끝났을 때: 처리한 것과, 멈췄으면 고른 띠에 보일 까닭. */
   onBulk: (done: Approval[], stopped: string | null) => void;
-  /** 창이 닫힌 뒤 초점을 둘 곳. */
-  focusBack: () => void;
+  /** 창이 닫힌 뒤 초점을 둘 곳. from은 창을 열 때 초점이 있던 것. */
+  focusBack: (from: HTMLElement | null) => void;
 }
 
 /** 승인·거부를 묻고 처리한다(AD-04~06). 결과는 위쪽 알림으로, 다시 물을 것(같은 고객, 달라진 숫자)은 창이 닫힌 뒤 이어서 묻는다. */
@@ -44,6 +47,7 @@ export function useApprovalDialogs({ onDecided, onBulk, focusBack }: Options) {
   const [note, setNote] = useState("");
   const noteRef = useRef("");
   const next = useRef<Ask | null>(null);
+  const from = useRef<HTMLElement | null>(null);
 
   const changeNote = (v: string) => {
     noteRef.current = v;
@@ -54,6 +58,23 @@ export function useApprovalDialogs({ onDecided, onBulk, focusBack }: Options) {
     setAsk(a);
     setOpen(true);
   };
+  const start = (a: Ask) => {
+    from.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    show(a);
+  };
+
+  const guarded = open && ask !== null && ask.kind !== "reject" && ask.kind !== "bulk-reject";
+  useLayoutEffect(() => {
+    if (!guarded) return;
+    const since = performance.now();
+    const onKey = (e: KeyboardEvent) => {
+      if ((e.key !== "Enter" && e.key !== " ") || (!e.repeat && performance.now() - since >= GUARD_MS)) return;
+      e.preventDefault();
+      e.stopPropagation();
+    };
+    window.addEventListener("keydown", onKey, true);
+    return () => window.removeEventListener("keydown", onKey, true);
+  }, [guarded, ask]);
 
   async function act(fn: () => Promise<void>) {
     setBusy(true);
@@ -110,7 +131,7 @@ export function useApprovalDialogs({ onDecided, onBulk, focusBack }: Options) {
       const n = next.current;
       next.current = null;
       if (n) show(n);
-      else focusBack();
+      else focusBack(from.current);
     },
   };
 
@@ -211,9 +232,9 @@ export function useApprovalDialogs({ onDecided, onBulk, focusBack }: Options) {
     busy,
     dialog,
     /** seen: 판에 이미 보인 엑셀 미리 보기. 그 숫자와 이름으로 묻고 그대로 승인한다. */
-    askApprove: (a: Approval, seen?: BulkPreview) => show({ kind: "approve", a, summary: seen?.summary, stop: seen?.stop }),
-    askReject: (a: Approval) => show({ kind: "reject", a }),
-    askBulk: (kind: "bulk-approve" | "bulk-reject", list: Approval[]) => show({ kind, list }),
+    askApprove: (a: Approval, seen?: BulkPreview) => start({ kind: "approve", a, summary: seen?.summary, stop: seen?.stop }),
+    askReject: (a: Approval) => start({ kind: "reject", a }),
+    askBulk: (kind: "bulk-approve" | "bulk-reject", list: Approval[]) => start({ kind, list }),
   };
 }
 

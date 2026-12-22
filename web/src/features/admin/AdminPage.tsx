@@ -63,7 +63,7 @@ function Admin({ sub }: { sub: Sub }) {
   const navigate = useNavigate();
   const summary = useSummary();
   const tab = TABS.find((t) => t.id === sub.tab)!;
-  const go = (id: AdminTab) => void navigate(TABS.find((t) => t.id === id)!.to);
+  const go = (id: AdminTab, request?: number) => void navigate(request ? `/admin/requests/${request}` : TABS.find((t) => t.id === id)!.to);
 
   return (
     <FillPage>
