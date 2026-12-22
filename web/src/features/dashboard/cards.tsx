@@ -20,7 +20,7 @@ import { FOOD_DAILY_DAYS, SNACK_DRINK_DAYS } from "./ExpiryDialog";
 import { noVisits, VisitTrend } from "./VisitTrend";
 
 /** 요청·알림 카드가 가는 곳. 관리·내 정보의 안쪽 주소가 바뀌면 여기만 고친다. */
-const PLACE = { approvals: "/admin?tab=approvals", notices: "/admin?tab=notifications", mine: "/me" } as const;
+const PLACE = { approvals: "/admin", notices: "/admin/alerts", mine: "/me/requests" } as const;
 
 interface CardProps {
   d: Dashboard | undefined;
@@ -270,7 +270,7 @@ function ManagerNoticeCard({ d }: { d: Dashboard | undefined }) {
                 id: x.id,
                 tone: NOTICE_TONE[x.kind] ?? "neutral",
                 tag: notificationLabel(x.kind),
-                text: notificationText({ ...x, resolvedBy: null, resolvedAt: null }, () => x.who).text,
+                text: notificationText(x, () => x.who).text,
                 at: x.createdAt,
               }))}
             />

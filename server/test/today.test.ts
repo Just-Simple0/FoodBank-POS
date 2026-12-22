@@ -3,7 +3,7 @@ import { after, before, beforeEach, describe, it } from "node:test";
 import request from "supertest";
 import { createApp } from "../src/app.js";
 import type { Pool } from "../src/db.js";
-import { countOldRecords, cutoffDay, purgeOldRecords } from "../src/retention.js";
+import { countOldRecords, cutoffDay, purgeOldData } from "../src/retention.js";
 import { createTestDb } from "./helpers/db.js";
 import { FakeTailnet, PEER_HEADER, peerFromHeader } from "./helpers/fake.js";
 
@@ -189,7 +189,7 @@ describe("승인·거부 알림(#47)", () => {
     await pool.query("INSERT INTO notifications(kind, created_at) VALUES ('pin_locked', '2020-01-01')");
     const day = cutoffDay(NOW);
     assert.equal((await countOldRecords(pool, day)).notifications, 1);
-    await purgeOldRecords(pool, day, NOW, { id: manager.id, login: manager.login });
+    await purgeOldData(pool, day, [], NOW, { id: manager.id, login: manager.login });
     assert.deepEqual((await pool.query("SELECT kind, user_id FROM notifications ORDER BY id")).rows, [
       { kind: "request_approved", user_id: staff.id },
       { kind: "pin_locked", user_id: null },
