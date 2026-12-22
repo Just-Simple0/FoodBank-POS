@@ -104,7 +104,7 @@ describe("목록 옆 판의 들고 남", () => {
     expect(slides()).toHaveLength(1);
   });
 
-  it("닫으며 새로 생긴 줄의 칸도 같은 열의 다른 칸과 함께 옮겨 온다", () => {
+  it("닫으며 새로 생긴 줄의 칸도 같은 열의 다른 칸과 함께 옮겨 온다", async () => {
     // 판이 열려 있으면 둘째 칸이 100에, 닫히면 300에서 시작하는 표.
     vi.mocked(Element.prototype.getBoundingClientRect).mockImplementation(function (this: Element) {
       const wide = !document.querySelector("[data-panel-slot]");
@@ -133,9 +133,12 @@ describe("목록 옆 판의 들고 남", () => {
     );
     const { rerender } = render(table(true, ["쌀"]));
     rerender(table(false, ["새것", "쌀"]));
-    const from = (name: string) => stub.played.find((p) => p.el === screen.getByRole("cell", { name }))?.frames;
-    expect(from("쌀 점수")).toBeDefined();
+    const from = (name: string) => stub.played.filter((p) => p.el === screen.getByRole("cell", { name })).at(-1)?.frames;
+    expect(from("쌀 점수")).toEqual([{ transform: "translateX(-200px)" }, { transform: "none" }]);
     expect(from("새것 점수")).toEqual(from("쌀 점수"));
+    // 목록을 다시 받아 조금 뒤에 들어온 줄도
+    rerender(table(false, ["나중 것", "새것", "쌀"]));
+    await waitFor(() => expect(from("나중 것 점수")).toEqual(from("쌀 점수")));
   });
 
   it("움직임 줄이기면 바로 열리고 바로 닫힌다", async () => {

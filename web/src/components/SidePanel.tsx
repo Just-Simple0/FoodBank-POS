@@ -148,22 +148,26 @@ function joinList(was: ListBefore, list: HTMLElement, box: HTMLElement, open: bo
   // 고른 줄의 바탕이 자른 자리에서 끊기지 않게.
   if (open) for (const tr of list.querySelectorAll('tr[aria-selected="true"]')) was.pairs.get(tr)?.classList.add("bg-sprout");
   let last: Animation | null = null;
-  const heads = list.querySelector("thead tr")?.children;
+  /** 열마다 제목 칸의 움직임. */
+  const heads: { frames: Keyframe[]; a: Animation }[] = [];
+  const move = (el: Element, frames: Keyframe[], ease?: typeof EASE_DRAWER) => {
+    const a = play(el, frames, ms, ease);
+    if (a && el instanceof HTMLTableCellElement && el.closest("thead")) heads[el.cellIndex] = { frames, a };
+    return a;
+  };
   for (const el of [...cells, ...toolsOf(list)]) {
-    // 판이 닫히며 새로 생긴 줄(방금 추가한 것)의 칸은 같은 열의 제목 칸을 따라 옮겨, 혼자 먼저 가 있지 않게 한다.
-    const guide = !was.places.has(el) && el instanceof HTMLTableCellElement ? (heads?.[el.cellIndex] ?? el) : el;
-    const r = guide.getBoundingClientRect();
+    const r = el.getBoundingClientRect();
     if (r.width === 0) continue;
-    const from = was.places.get(guide);
+    const from = was.places.get(el);
     if (!from) {
-      last = play(el, [{ opacity: 0 }, { opacity: 1 }], ms);
+      last = move(el, [{ opacity: 0 }, { opacity: 1 }]);
       continue;
     }
     // 글이 붙은 쪽(오른쪽으로 맞춘 칸은 오른쪽 끝)을 맞춘다.
     const dx = getComputedStyle(el).textAlign === "right" ? from.right - r.right : from.left - r.left;
     const twin = open ? was.pairs.get(el) : undefined;
     if (Math.abs(dx) > 0.5) {
-      last = play(el, [{ transform: `translateX(${dx}px)` }, { transform: "none" }], ms, EASE_DRAWER);
+      last = move(el, [{ transform: `translateX(${dx}px)` }, { transform: "none" }], EASE_DRAWER);
       // 옮겨 가는 것이 둘로 보이지 않게 그림 쪽은 감춘다.
       if (twin) twin.style.opacity = "0";
     } else if (!el.matches("td, th") && Math.abs(from.width - r.width) > 0.5) {
@@ -172,6 +176,23 @@ function joinList(was: ListBefore, list: HTMLElement, box: HTMLElement, open: bo
       const cut = Math.abs(from.width - r.width);
       play(wide, open ? [clip(-8, 13), clip(cut, 13)] : [clip(cut, 13), clip(-8, 13)], ms, EASE_DRAWER);
     }
+  }
+  // 닫힌 뒤 새로 들어온 줄(방금 추가한 것)은 같은 열의 제목 칸을 따라 옮겨, 혼자 먼저 가 있지 않게 한다.
+  const body = list.querySelector("tbody");
+  if (!open && body && last) {
+    const follow = (tr: Node) => {
+      if (!(tr instanceof HTMLTableRowElement)) return;
+      for (const td of tr.cells) {
+        const head = heads[td.cellIndex];
+        const a = head && !was.places.has(td) ? play(td, head.frames, ms, EASE_DRAWER) : null;
+        if (a) a.currentTime = head!.a.currentTime;
+      }
+    };
+    const born = new MutationObserver((all) => all.forEach((m) => m.addedNodes.forEach(follow)));
+    born.observe(body, { childList: true });
+    setTimeout(() => born.disconnect(), ms);
+    // 닫히는 것과 같은 때에 이미 들어와 있기도 하다. 위에서 스며 나오게 한 것 위에 옮기기를 덧입힌다.
+    for (const tr of new Set(cells.map((c) => c.parentElement!))) if (![...tr.children].some((c) => was.places.has(c))) follow(tr);
   }
   // 옮겨 오는 칸이 잠깐 바깥에 걸쳐도 가로 스크롤 막대가 생기지 않게.
   const scroller = list.querySelector("table")?.parentElement;
