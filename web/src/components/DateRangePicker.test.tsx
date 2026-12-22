@@ -168,4 +168,59 @@ describe("기간 고르기", () => {
     expect(onChange).toHaveBeenCalledTimes(1);
     expect(to).toHaveValue("2026. 12. 18.");
   });
+
+  it("달력에서 시작일을 고른 뒤 끝일을 쳐서 Enter를 눌러도 고른 시작일이 남는다", async () => {
+    const { onChange, user, from, to } = setup();
+    await user.click(from);
+    await user.click(day(/2026년 12월 3일/));
+    // 칸에 들어오면 글자가 골라져 있어 바로 새로 친다
+    await user.click(to);
+    await user.keyboard("2026. 12. 15.{Enter}");
+    expect(onChange).toHaveBeenCalledExactlyOnceWith({ from: "2026-12-03", to: "2026-12-15" });
+    expect(from).toHaveValue("2026. 12. 3.");
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  });
+
+  it("고른 시작일은 끝일을 원래와 같은 날로 쳐도 반영하고, 시작일만 고르고 떠나면 버린다", async () => {
+    const { onChange, user, from, to } = setup();
+    await user.click(from);
+    await user.click(day(/2026년 12월 3일/));
+    await user.click(to);
+    await user.keyboard("2026. 12. 18.{Enter}");
+    expect(onChange).toHaveBeenCalledExactlyOnceWith({ from: "2026-12-03", to: "2026-12-18" });
+    await user.click(from);
+    await user.click(day(/2026년 12월 1일/));
+    await user.click(document.body);
+    expect(onChange).toHaveBeenCalledTimes(1);
+    expect(from).toHaveValue("2026. 12. 3.");
+  });
+
+  it.each(["달력을 연 채", "달력 없이"])("%s 치다가 Esc를 누르면 원래 날짜로 되돌리고, 떠나도 반영하지 않는다", async (how) => {
+    const { onChange, user, from, to } = setup();
+    if (how === "달력을 연 채") {
+      await user.click(from);
+      await user.click(to);
+    } else to.focus();
+    await user.clear(to);
+    await user.keyboard("2026. 12. 1.{Escape}");
+    expect(to).toHaveValue("2026. 12. 18.");
+    expect(to).toHaveFocus();
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    await user.tab();
+    expect(onChange).not.toHaveBeenCalled();
+  });
+
+  it("달력을 연 채 Tab으로 끝일에 가면 끝일을 고르라고 하고, 고르면 끝일만 바뀐다", async () => {
+    const { onChange, user, from, to } = setup();
+    await user.click(from);
+    const pop = await screen.findByRole("dialog", { name: "기간 고르기" });
+    expect(pop).toHaveTextContent("시작일을 고르세요.");
+    await user.tab();
+    expect(to).toHaveFocus();
+    expect(pop).toHaveTextContent("끝일을 고르세요.");
+    await user.click(day(/2026년 12월 15일/));
+    expect(onChange).toHaveBeenCalledExactlyOnceWith({ from: "2026-12-12", to: "2026-12-15" });
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(to).toHaveFocus();
+  });
 });

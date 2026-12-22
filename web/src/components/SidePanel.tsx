@@ -127,22 +127,26 @@ function joinList(was: ListBefore, list: HTMLElement, box: HTMLElement, open: bo
     was.restore();
   } else play(list, [clip(now.width - was.at.width), clip(-8)], ms, EASE_DRAWER);
 
-  // 줄 높이가 달라지는 표(제공 내역)는 칸을 옮기면 엇갈려 보인다. 두 모습을 짧게 갈아 끼운다.
-  if (!sameRows || !cells.some((el) => was.places.has(el))) {
-    if (open) {
-      play(list, [{ opacity: 0 }, { opacity: 1 }], DUR.fast);
-      // 판이 덮기 전 옆에 남는 자리에 옛 줄이 보이지 않게 그림의 글은 함께 옅어진다(바탕은 남는다).
-      for (const el of was.places.keys()) {
-        const twin = was.pairs.get(el);
-        if (!twin) continue;
-        twin.style.opacity = "0";
-        play(twin, [{ opacity: 1 }, { opacity: 0 }], DUR.fast);
-      }
-    } else {
-      leaveBehind(was.copy, box, was.at, [{}, { opacity: 0 }], DUR.fast, undefined, 1);
-      was.restore();
+  // 줄 높이가 달라지는 표(제공 내역)는 칸을 옮기면 엇갈려 보인다. 표만 두 모습을 짧게 갈아 끼우고, 도구 줄은 다른 화면처럼 옮긴다.
+  const swap = !sameRows || !cells.some((el) => was.places.has(el));
+  const tools = toolsOf(list);
+  if (swap && open) {
+    for (const part of list.children) if (part.querySelector("table")) play(part, [{ opacity: 0 }, { opacity: 1 }], DUR.fast);
+    // 판이 덮기 전 옆에 남는 자리에 옛 줄이나 없어진 도구가 보이지 않게 그림의 글은 함께 옅어진다(바탕은 남는다).
+    for (const el of was.places.keys()) {
+      const twin = was.pairs.get(el);
+      if (!twin || tools.includes(el)) continue;
+      twin.style.opacity = "0";
+      play(twin, [{ opacity: 1 }, { opacity: 0 }], DUR.fast);
     }
-    return;
+  } else if (swap) {
+    // 옮겨 가는 도구가 그림에도 남아 있으면 두 벌로 겹쳐 보인다.
+    for (const el of tools) {
+      const twin = was.pairs.get(el);
+      if (twin) twin.style.opacity = "0";
+    }
+    leaveBehind(was.copy, box, was.at, [{}, { opacity: 0 }], DUR.fast, undefined, 1);
+    was.restore();
   }
 
   // 고른 줄의 바탕이 자른 자리에서 끊기지 않게.
@@ -155,7 +159,7 @@ function joinList(was: ListBefore, list: HTMLElement, box: HTMLElement, open: bo
     if (a && el instanceof HTMLTableCellElement && el.closest("thead")) heads[el.cellIndex] = { frames, a };
     return a;
   };
-  for (const el of [...cells, ...toolsOf(list)]) {
+  for (const el of [...(swap ? [] : cells), ...tools]) {
     const r = el.getBoundingClientRect();
     if (r.width === 0) continue;
     const from = was.places.get(el);
@@ -165,16 +169,23 @@ function joinList(was: ListBefore, list: HTMLElement, box: HTMLElement, open: bo
     }
     // 글이 붙은 쪽(오른쪽으로 맞춘 칸은 오른쪽 끝)을 맞춘다.
     const dx = getComputedStyle(el).textAlign === "right" ? from.right - r.right : from.left - r.left;
+    // 도구 줄은 폭이 바뀌며 다음 줄로 넘어가기도 한다.
+    const dy = tools.includes(el) ? from.top - r.top : 0;
     const twin = open ? was.pairs.get(el) : undefined;
-    if (Math.abs(dx) > 0.5) {
-      last = move(el, [{ transform: `translateX(${dx}px)` }, { transform: "none" }], EASE_DRAWER);
+    if (Math.abs(dx) > 0.5 || Math.abs(dy) > 0.5) {
+      last = move(el, [{ transform: Math.abs(dy) > 0.5 ? `translate(${dx}px, ${dy}px)` : `translateX(${dx}px)` }, { transform: "none" }], EASE_DRAWER);
       // 옮겨 가는 것이 둘로 보이지 않게 그림 쪽은 감춘다.
       if (twin) twin.style.opacity = "0";
     } else if (!el.matches("td, th") && Math.abs(from.width - r.width) > 0.5) {
       // 폭만 바뀐 것(찾기 칸)은 넓은 쪽을 잘라, 옆의 것이 옮겨 가는 만큼 줄고 늘게.
-      const wide = open ? twin : el;
       const cut = Math.abs(from.width - r.width);
-      play(wide, open ? [clip(-8, 13), clip(cut, 13)] : [clip(cut, 13), clip(-8, 13)], ms, EASE_DRAWER);
+      if (from.width < r.width) play(el, [clip(cut, 13), clip(-8, 13)], ms, EASE_DRAWER);
+      else if (open) play(twin, [clip(-8, 13), clip(cut, 13)], ms, EASE_DRAWER);
+      else {
+        // 닫으면서 좁아지는 것은 넓은 옛 모습이 화면에 없다. 그림에서 그 칸만 꺼내 위에서 줄인다.
+        const wide = was.pairs.get(el);
+        if (wide) leaveBehind(wide, box, from, [clip(-8, 13), clip(cut, 13)], ms, EASE_DRAWER, 1);
+      }
     }
   }
   // 닫힌 뒤 새로 들어온 줄(방금 추가한 것)은 같은 열의 제목 칸을 따라 옮겨, 혼자 먼저 가 있지 않게 한다.

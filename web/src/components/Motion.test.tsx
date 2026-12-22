@@ -141,6 +141,64 @@ describe("목록 옆 판의 들고 남", () => {
     await waitFor(() => expect(from("나중 것 점수")).toEqual(from("쌀 점수")));
   });
 
+  describe("줄 높이가 달라지는 표(제공 내역)", () => {
+    // 판이 열리면 찾기 칸이 넓어지고(630) 날짜 칸이 그 옆(642)으로, 닫히면 찾기 350·날짜 636. 줄 높이도 달라진다.
+    const tall = (open: boolean) => (
+      <SplitView panel={open && <SidePanel title="제공" onClose={() => {}}>{null}</SidePanel>}>
+        <div>
+          <span data-testid="search">찾기</span>
+          <span data-testid="dates">날짜</span>
+          {!open && <span>찾을 칸</span>}
+        </div>
+        <div data-testid="body">
+          <table>
+            <tbody>
+              <tr key={String(open)}>
+                <td>쌀</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </SplitView>
+    );
+    beforeEach(() => {
+      vi.mocked(Element.prototype.getBoundingClientRect).mockImplementation(function (this: Element) {
+        const open = !!document.querySelector("[data-panel-slot]:not([data-leaving])");
+        if ((this as HTMLElement).dataset.testid === "search") return new DOMRect(0, 0, open ? 630 : 350, 46);
+        if ((this as HTMLElement).dataset.testid === "dates") return new DOMRect(open ? 642 : 636, 0, 380, 46);
+        return new DOMRect(0, 0, open ? 1020 : 1640, open ? 400 : 600);
+      });
+    });
+    const real = (id: string) => screen.getAllByTestId(id).find((el) => !el.closest("[data-leaving]"))!;
+    const of = (el: Element) => stub.played.filter((p) => p.el === el).map((p) => p.frames);
+
+    it("닫을 때 날짜 칸은 옛 자리에서 옮겨 오고, 걷히는 그림에는 도구가 남지 않는다", () => {
+      const { rerender } = render(tall(true));
+      rerender(tall(false));
+      expect(of(real("dates"))).toEqual([[{ transform: "translateX(6px)" }, { transform: "none" }]]);
+      const left = [...document.querySelectorAll<HTMLElement>("[data-leaving] [data-testid=dates]")];
+      expect(left.length).toBeGreaterThan(0);
+      for (const el of left) expect(el).toHaveStyle({ opacity: "0" });
+    });
+
+    it("닫으며 좁아지는 찾기 칸은 넓은 옛 모습을 새 폭까지 줄인다(더 좁게 잘리지 않는다)", () => {
+      const { rerender } = render(tall(true));
+      rerender(tall(false));
+      expect(of(real("search"))).toEqual([]);
+      const wide = document.querySelector("[data-leaving][data-testid=search]")!;
+      expect(of(wide)[0]).toMatchObject([{ clipPath: expect.stringContaining("-8px -8px -8px") }, { clipPath: expect.stringContaining(" 280px ") }]);
+    });
+
+    it("열 때도 도구는 옮기고 표만 갈아 끼운다", () => {
+      const { rerender } = render(tall(false));
+      rerender(tall(true));
+      expect(of(real("dates"))).toEqual([[{ transform: "translateX(-6px)" }, { transform: "none" }]]);
+      // 넓어지는 찾기 칸은 새 모습이 드러난다
+      expect(of(real("search"))[0]).toMatchObject([{ clipPath: expect.stringContaining(" 280px ") }, { clipPath: expect.stringContaining("-8px -8px -8px") }]);
+      expect(of(real("body"))).toEqual([[{ opacity: 0 }, { opacity: 1 }]]);
+    });
+  });
+
   it("움직임 줄이기면 바로 열리고 바로 닫힌다", async () => {
     stubReducedMotion();
     const { rerender } = render(view(null));
