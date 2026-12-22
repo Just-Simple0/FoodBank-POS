@@ -64,7 +64,7 @@ export function Curtain({ tab, children }: { tab: string; children: ReactNode })
 }
 
 const Bone = ({ className, light = false }: { className: string; light?: boolean }) => <span className={cn("block animate-pulse rounded-key", light ? "bg-surface2" : "bg-fillh", className)} />;
-const Box = ({ className, children }: { className?: string; children?: ReactNode }) => <div className={cn("flex min-w-0 flex-col gap-4 rounded-panel bg-surface p-[26px] shadow-card", className)}>{children}</div>;
+const Box = ({ className = "gap-4 p-[26px]", children }: { className?: string; children?: ReactNode }) => <div className={cn("flex min-w-0 flex-col rounded-panel bg-surface shadow-card", className)}>{children}</div>;
 const times = (n: number, f: (i: number) => ReactNode) => Array.from({ length: n }, (_, i) => f(i));
 
 /** 도구 줄 + 표. */
@@ -85,7 +85,7 @@ function List({ stats = false }: { stats?: boolean }) {
         <Bone className="h-11.5 flex-1 rounded-ctl" />
         <Bone className="h-11.5 w-64 rounded-ctl" />
       </div>
-      <Box className="min-h-0 flex-1 gap-0 overflow-hidden p-0">
+      <Box className="min-h-0 flex-1 overflow-hidden">
         <span className="block h-11 shrink-0 bg-surface2" />
         {times(20, (i) => (
           <span key={i} className="flex h-[50px] shrink-0 items-center gap-10 border-b border-line2 px-4">
@@ -128,10 +128,10 @@ function Counter() {
       <div className="flex min-w-0 flex-1 flex-col gap-3.5">
         <Bone className="h-14 rounded-panel" />
         <Bone className="mt-6 h-16 rounded-ctl" />
-        <Box className="flex-1">{times(3, (i) => <Bone light key={i} className="h-7 w-full" />)}</Box>
+        <Box className="flex-1 gap-4 p-[26px]">{times(3, (i) => <Bone light key={i} className="h-7 w-full" />)}</Box>
       </div>
       <div className="flex w-[300px] shrink-0 flex-col gap-3.5 min-[1200px]:w-[400px]">
-        <Box className="h-[235px]">
+        <Box className="h-[235px] gap-4 p-[18px]">
           <Bone light className="h-10 w-32" />
           <Bone light className="flex-1" />
         </Box>
@@ -141,4 +141,25 @@ function Counter() {
   );
 }
 
-const SHAPES: Record<string, ReactNode> = { "": <Today />, provision: <Counter />, records: <List stats /> };
+function Me() {
+  return (
+    <div className="flex flex-1 flex-col gap-5 min-[1200px]:flex-row">
+      <div className="flex shrink-0 flex-col gap-3.5 min-[1200px]:w-[560px]">
+        {times(2, (i) => (
+          <Box key={i} className="gap-4 p-[22px]">
+            <Bone light className="h-5 w-24" />
+            {times(4, (k) => (
+              <Bone light key={k} className="h-4 w-3/4" />
+            ))}
+          </Box>
+        ))}
+      </div>
+      <Box className="flex-1 gap-4 p-[22px]">
+        <Bone light className="h-5 w-24" />
+        <Bone light className="min-h-0 flex-1" />
+      </Box>
+    </div>
+  );
+}
+
+const SHAPES: Record<string, ReactNode> = { me: <Me />, "": <Today />, provision: <Counter />, records: <List stats /> };
