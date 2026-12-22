@@ -103,6 +103,19 @@ describe("기간 고르기", () => {
     expect(onChange).toHaveBeenCalledExactlyOnceWith({ from: "2026-12-10", to: "2026-12-18" });
   });
 
+  it("친 날짜나 넘겨 둔 달과 상관없이, ↓는 그 칸의 날짜로 들어간다", async () => {
+    const { onChange, user, from } = setup({ from: "2026-03-01", to: "2026-12-18" });
+    await user.clear(from);
+    await user.type(from, "2026. 12. 5.");
+    await user.keyboard("{ArrowDown}");
+    expect(onChange).toHaveBeenLastCalledWith({ from: "2026-12-05", to: "2026-12-18" });
+    expect(day(/2026년 12월 5일/)).toHaveFocus();
+    for (let i = 0; i < 3; i++) await user.click(screen.getByRole("button", { name: "이전 달" }));
+    await user.click(from);
+    await user.keyboard("{ArrowDown}");
+    expect(day(/2026년 12월 5일/)).toHaveFocus();
+  });
+
   it("오늘 뒤는 고를 수 없고 다음 달로 넘어가지 않는다", async () => {
     const { user, from } = setup();
     await user.click(from);

@@ -74,13 +74,13 @@ export function DateRangePicker({
   const [month, setMonth] = useState(() => toDate(value.to));
   // 연 칸(닫으면 초점이 돌아갈 곳)과, 열자마자 달력으로 들어갈지.
   const opener = useRef<Edge>("from");
-  const enterGrid = useRef(false);
+  const enterGrid = useRef<string | null>(null);
 
   const inverted = value.from > value.to;
 
-  /** 고를 쪽의 날짜가 보이게 두 달을 맞춘다. 이미 보이면 그대로 둔다. */
-  function showMonth(e: Edge) {
-    const d = toDate(value[e] > today ? today : value[e]);
+  /** 그 날짜가 보이게 두 달을 맞춘다. 이미 보이면 그대로 둔다. */
+  function showMonth(e: Edge, day: string) {
+    const d = toDate(day > today ? today : day);
     const last = toDate(today);
     // 끝일은 오른쪽에, 시작일은 왼쪽에. 다만 오늘 뒤의 빈 달은 보이지 않게 한다.
     const left = Math.min(d.getFullYear() * 12 + d.getMonth() - (e === "to" ? 1 : 0), last.getFullYear() * 12 + last.getMonth() - 1);
@@ -88,8 +88,8 @@ export function DateRangePicker({
     if (edge === null || at < 0 || at > 1) setMonth(new Date(0, left - 1900 * 12, 1));
   }
 
-  function openAt(e: Edge) {
-    showMonth(e);
+  function openAt(e: Edge, day = value[e]) {
+    showMonth(e, day);
     opener.current = e;
     setStart(null);
     setMoved(false);
@@ -100,23 +100,27 @@ export function DateRangePicker({
     setStart(null);
     if (focus) inputs[opener.current].current?.focus();
   }
-  function focusGrid() {
-    const at = start ?? value[opener.current];
+  /** 달력의 그 날짜로 들어간다. */
+  function focusGrid(at: string) {
     const el =
       popRef.current?.querySelector<HTMLElement>(`[data-day="${at}"]:not([data-outside]) button`) ?? popRef.current?.querySelector<HTMLElement>('[role="grid"] button[tabindex="0"]');
     el?.focus();
   }
 
-  /** 친 글자를 반영한다. 알 수 없는 글자나 오늘 뒤면 알리고 원래 날짜로 되돌린다. */
-  function commitText(e: Edge) {
+  /** 친 글자를 반영하고 그 칸의 날짜를 돌려준다. 알 수 없는 글자나 오늘 뒤면 알리고 원래 날짜로 되돌린다. */
+  function commitText(e: Edge): string {
     const text = drafts[e];
-    if (text === undefined) return;
+    if (text === undefined) return value[e];
     setDrafts((d) => ({ ...d, [e]: undefined }));
-    if (text.trim() === "" || text === formatDay(value[e])) return;
+    if (text.trim() === "" || text === formatDay(value[e])) return value[e];
     const day = parseDay(text, today);
     if (day === null) toastInfo("날짜를 알아보지 못했어요. 2026. 12. 18.처럼 적어 주세요.");
     else if (day > today) toastInfo("오늘 뒤의 날짜는 고를 수 없어요.");
-    else if (day !== value[e]) onChange({ ...value, [e]: day });
+    else {
+      if (day !== value[e]) onChange({ ...value, [e]: day });
+      return day;
+    }
+    return value[e];
   }
 
   function pick(day: string) {
@@ -148,15 +152,17 @@ export function DateRangePicker({
       close(false);
     } else if (e.key === "ArrowDown") {
       e.preventDefault();
-      commitText(which);
-      if (edge !== null) {
-        // 시작일을 고른 채 끝일로 들어가는 것이면 고른 시작일을 그대로 두고 달력으로만 들어간다.
-        if (edge !== which) flushSync(() => openAt(which));
-        focusGrid();
-      } else {
-        enterGrid.current = true;
-        openAt(which);
+      const typed = commitText(which);
+      if (edge === null) {
+        enterGrid.current = typed;
+        openAt(which, typed);
+        return;
       }
+      // 시작일을 고른 채 끝일로 들어가는 것이면 고른 시작일을 그대로 두고, 그날로 들어간다.
+      const picked = edge === which ? start : null;
+      const at = picked ?? typed;
+      flushSync(() => (picked === null ? openAt(which, at) : showMonth("from", at)));
+      focusGrid(at);
     }
   };
 
@@ -215,8 +221,8 @@ export function DateRangePicker({
           onOpenAutoFocus={(e) => {
             // 칸을 눌러 열면 초점은 칸에 남아 바로 칠 수 있고, ↓로 열면 달력으로 들어간다.
             e.preventDefault();
-            if (enterGrid.current) focusGrid();
-            enterGrid.current = false;
+            if (enterGrid.current) focusGrid(enterGrid.current);
+            enterGrid.current = null;
           }}
           onCloseAutoFocus={(e) => e.preventDefault()}
           onEscapeKeyDown={(e) => {
