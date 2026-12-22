@@ -5,8 +5,16 @@ import type { CustomerHit, Product, Provision, ProvisionStatus } from "../../api
 import { todayKst } from "../../lib/format";
 import { mockFetch } from "../../test/fetchMock";
 import { me } from "../../test/fixtures";
+import { stubAnimate } from "../../test/motion";
 import { renderApp } from "../../test/render";
 import { draftKey } from "./draft";
+
+// Motion의 기능 묶음을 받지 못한 것으로 둔다(jsdom에서는 돌지 않는다). 그래도 화면은 움직임 없이 그대로 쓸 수 있어야 한다.
+vi.mock("../../lib/motionFeatures", () => {
+  throw new Error("받지 못함");
+});
+// 굴러가는 숫자는 시험 환경에서 스스로 그리지 못한다. 움직임을 켜고 보는 시험을 위해 글자로 바꾼다.
+vi.mock("@number-flow/react", () => ({ default: ({ value }: { value: number }) => <span aria-hidden="true">{value}</span> }));
 
 /** 알림음이 울린 횟수(#40). 한 번에 두 음이라 음 둘을 한 번으로 센다. 소리 장치는 한 번만 만들어 계속 쓰므로 파일 전체가 함께 쓴다. */
 const sound = { notes: 0 };
@@ -119,6 +127,23 @@ describe("물품 제공", () => {
     await user.keyboard("{ArrowDown}{Enter}");
     expect(await within(table).findByText("컵라면")).toBeInTheDocument();
     expect(score("8")).toBeInTheDocument();
+  });
+
+  it("움직임이 켜져 있어도 연달아 찍은 바코드가 모두 담기고, 찍을 때마다 그 줄이 번쩍인다", async () => {
+    const { played, restore } = stubAnimate();
+    try {
+      routes();
+      const user = await addCustomer();
+      await waitFor(() => expect(entry()).toHaveFocus(), { timeout: 3000 });
+      await user.type(entry(), "2000000000015{Enter}");
+      await screen.findByRole("table", { name: "담은 물품" });
+      await user.type(entry(), "2000000000015{Enter}");
+      await waitFor(() => expect(score("14")).toBeInTheDocument());
+      expect(entry()).toHaveFocus();
+      expect(played.filter((p) => p.el.matches('[data-row="p1"]'))).toHaveLength(2);
+    } finally {
+      restore();
+    }
   });
 
   it("분류 한도를 넘으면 표시하고, 서버가 확인을 요청하면 확인 뒤 다시 보낸다", async () => {
