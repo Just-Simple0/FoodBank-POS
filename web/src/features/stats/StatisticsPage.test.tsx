@@ -152,8 +152,11 @@ describe("숫자 카드", () => {
     expect(within(dialog).getByText("12월 합계 · 문 연 날 1일")).toBeInTheDocument();
     await user.click(within(dialog).getByRole("button", { name: "이전 달" }));
     expect(await within(dialog).findByText("11. 1.(일)")).toBeInTheDocument();
+    // 닫혀 사라지는 창에도 보던 달이 그대로 있다
     await user.keyboard("{Escape}");
     await waitFor(() => expect(open).toHaveFocus());
+    expect(dialog).toHaveTextContent("11월 합계");
+    expect(dialog).toHaveTextContent("이전 달");
   });
 
   it("공휴일을 못 받으면 그렇게 알린다. 앞 값이 0이면 %는 빼고, 같으면 같다고", async () => {
@@ -251,7 +254,10 @@ describe("제공 내역", () => {
     await user.keyboard("{ArrowDown}{ArrowDown}{Enter}");
     const panel = await screen.findByRole("complementary", { name: "김하늘 고객 제공 내역" });
     expect(router.state.location.pathname).toBe("/records/7");
-    expect(within(panel).getByLabelText("처리자")).toHaveFocus();
+    // 처리자(고르개)가 아니라 고객 찾기 칸에서 시작한다. 이어서 ↓를 눌러도 처리자가 바뀌지 않는다
+    expect(within(panel).getByRole("combobox", { name: "고객" })).toHaveFocus();
+    await user.keyboard("{ArrowDown}");
+    expect(within(panel).getByRole("button", { name: "저장" })).toBeDisabled();
     // 이름으로 보이고, 지금 쓰는 직원 모두에서 고른다
     await waitFor(() => expect(within(within(panel).getByLabelText("처리자")).getAllByRole("option").map((o) => o.textContent)).toEqual(["김관리", "박도움", "이수아"]));
     expect(within(panel).getByLabelText("처리자")).toHaveDisplayValue("김관리");
@@ -593,6 +599,7 @@ describe("제공 내역", () => {
     await user.keyboard("{Escape}");
     const ask = await within(panel).findByRole("group", { name: "고친 내용을 버릴까요?" });
     expect(ask).toHaveTextContent("고객을 이바다로 바꿨어요. 저장하지 않으면 사라져요.");
+    expect(within(ask).getByRole("button", { name: "버리고 닫기" })).toBeInTheDocument();
     await waitFor(() => expect(within(ask).getByRole("button", { name: "계속 고치기" })).toHaveFocus());
     // Esc는 계속 고치기
     await user.keyboard("{Escape}");
@@ -603,10 +610,59 @@ describe("제공 내역", () => {
     await user.click(await within(panel).findByRole("button", { name: "계속 고치기" }));
     expect(router.state.location.pathname).toBe("/records/7");
 
+    // 옮겨 가는 것이면 닫는다고 하지 않는다
     await user.click(screen.getByText("한가람"));
-    await user.click(await within(panel).findByRole("button", { name: "버리고 닫기" }));
+    await user.click(await within(panel).findByRole("button", { name: "버리고 이동" }));
     expect(await screen.findByRole("complementary", { name: "한가람 고객 제공 내역" })).toBeInTheDocument();
     expect(router.state.location.pathname).toBe("/records/5");
+  });
+
+  it("버릴지 묻는 사이 고친 것을 되돌리면 묻던 것도 거두고, 판은 그대로 둔다", async () => {
+    const user = userEvent.setup();
+    base();
+    const { router } = renderApp("/records");
+    const panel = await openPanel(user);
+    await within(panel).findByRole("option", { name: "박도움" });
+    const handler = within(panel).getByLabelText("처리자");
+    await user.selectOptions(handler, "박도움");
+    await user.keyboard("{Escape}");
+    expect(await within(panel).findByRole("group", { name: "고친 내용을 버릴까요?" })).toBeInTheDocument();
+    await user.selectOptions(handler, "김관리");
+    await waitFor(() => expect(within(panel).queryByRole("group", { name: "고친 내용을 버릴까요?" })).toBeNull());
+    expect(within(panel).getByRole("button", { name: "저장" })).toBeDisabled();
+    expect(router.state.location.pathname).toBe("/records/7");
+    await user.keyboard("{Escape}");
+    await waitFor(() => expect(router.state.location.pathname).toBe("/records"));
+  });
+
+  it("열고 닫아도 방문 기록이 쌓이지 않고, 뒤로 가기로 판이 닫힌다", async () => {
+    const user = userEvent.setup();
+    base();
+    const { router } = renderApp("/records/visits");
+    await user.click(await screen.findByRole("tab", { name: "제공 내역" }));
+    for (let i = 0; i < 2; i++) {
+      await openPanel(user);
+      await user.keyboard("{Escape}");
+      await waitFor(() => expect(router.state.location.pathname).toBe("/records"));
+    }
+    await openPanel(user);
+    await act(() => router.navigate(-1));
+    await waitFor(() => expect(router.state.location.pathname).toBe("/records"));
+    await act(() => router.navigate(-1));
+    expect(router.state.location.pathname).toBe("/records/visits");
+  });
+
+  it("판이 열려 찾을 칸·정확히 일치가 숨어도, 걸려 있으면 그렇다고 보인다", async () => {
+    const user = userEvent.setup();
+    base();
+    renderApp("/records");
+    await screen.findByText("김하늘");
+    await user.selectOptions(screen.getByLabelText("찾을 칸"), "고객명");
+    await user.click(screen.getByRole("checkbox", { name: "정확히 일치" }));
+    expect(screen.queryByText("고객명 · 정확히 일치")).toBeNull();
+    await openPanel(user);
+    expect(screen.queryByLabelText("찾을 칸")).toBeNull();
+    expect(screen.getByText("고객명 · 정확히 일치")).toBeInTheDocument();
   });
 
   it("날짜 칸은 다 고친 뒤에 반영하고, 시작일이 늦으면 부르지 않는다. 오늘 뒤는 받지 않는다", async () => {
@@ -674,6 +730,25 @@ describe("제공 내역", () => {
     expect(calls.slice(at).some((c) => c.url.pathname === "/api/stats/provisions/7")).toBe(false);
   });
 
+  it("지우면 판은 바로 닫혀도 묻던 창은 남아 옅어지며 닫힌다", async () => {
+    const user = userEvent.setup();
+    base(me(), { "POST /api/provisions/7/delete": () => ({ body: { deleted: { id: 7 } } }) });
+    renderApp("/records");
+    const panel = await openPanel(user);
+    // 브라우저처럼 닫힐 때 움직임(CSS animation)이 있는 창으로 본다. 끝날 때까지는 문서에 남아 있어야 한다.
+    const real = window.getComputedStyle.bind(window);
+    vi.spyOn(window, "getComputedStyle").mockImplementation((el, pseudo) => {
+      const style = real(el, pseudo);
+      return el.getAttribute("role") !== "alertdialog" ? style : new Proxy(style, { get: (t, k) => (k === "animationName" ? `dialog-${el.getAttribute("data-state")}` : Reflect.get(t, k, t)) });
+    });
+    await user.click(within(panel).getByRole("button", { name: "제공 내역 지우기" }));
+    const dialog = await screen.findByRole("alertdialog");
+    await user.click(within(dialog).getByRole("button", { name: "제공 내역 지우기" }));
+    await waitFor(() => expect(panel).not.toBeInTheDocument());
+    expect(dialog).toBeInTheDocument();
+    expect(dialog).toHaveAttribute("data-state", "closed");
+  });
+
   it("지울지 묻는 사이 다른 자리에서 고치면, 물었던 판으로 보내 서버가 막게 한다", async () => {
     const user = userEvent.setup();
     let now = prov();
@@ -724,6 +799,23 @@ describe("제공 내역", () => {
     await user.click(within(dialog).getByRole("button", { name: "삭제 요청" }));
     expect((await screen.findAllByText(REQUESTED)).length).toBeGreaterThan(0);
     expect(body(calls, "/api/provisions/7/delete")).toEqual({ version: 1 });
+    // 줄은 남아 있으니 그 줄로
+    await waitFor(() => expect(screen.getByRole("row", { name: /김하늘/ })).toHaveFocus());
+  });
+
+  it("담당자가 고치다 삭제 요청을 누르면, 고친 것은 함께 가지 않는다고 알린다", async () => {
+    const user = userEvent.setup();
+    base(staffMe());
+    renderApp("/records");
+    const panel = await openPanel(user);
+    await user.click(within(panel).getByRole("button", { name: "삭제 요청" }));
+    expect(await screen.findByRole("alertdialog")).not.toHaveTextContent("고치던");
+    await user.keyboard("{Escape}");
+    await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
+    await within(panel).findByRole("option", { name: "박도움" });
+    await user.selectOptions(within(panel).getByLabelText("처리자"), "박도움");
+    await user.click(within(panel).getByRole("button", { name: "삭제 요청" }));
+    expect(await screen.findByRole("alertdialog")).toHaveTextContent("고치던 고객·처리자는 함께 보내지 않고 버려요.");
   });
 });
 
@@ -840,6 +932,70 @@ describe("방문 일자", () => {
     expect(screen.getByRole("row", { name: /김하늘/ })).toHaveFocus();
   });
 
+  it("날짜별 보기 창이 떠 있으면 ←→·Enter가 뒤의 판에 닿지 않고, 이번 달까지 넘겨도 초점이 창 안에 남는다", async () => {
+    const user = userEvent.setup();
+    base();
+    const { router } = renderApp("/records/visits");
+    await user.click(await screen.findByRole("button", { name: "2026. 11. 2. 받은 것 보기" }));
+    await screen.findByRole("complementary", { name: "김하늘 고객 11. 2.(월) 방문" });
+    await user.click(screen.getByRole("button", { name: "날짜별 보기" }));
+    const dialog = await screen.findByRole("dialog", { name: "월별 일일 방문" });
+    await user.click(within(dialog).getByRole("button", { name: "이전 달" }));
+    await waitFor(() => expect(within(dialog).getByRole("button", { name: "다음 달" })).toBeEnabled());
+    act(() => within(dialog).getByRole("button", { name: "다음 달" }).focus());
+    await user.keyboard("{Enter}");
+    await waitFor(() => expect(within(dialog).getByRole("button", { name: "다음 달" })).toBeDisabled());
+    expect(dialog).toContainElement(document.activeElement as HTMLElement);
+    // 초점이 빠져 있어도 뒤로는 가지 않는다
+    act(() => (document.activeElement as HTMLElement).blur());
+    await user.keyboard("{ArrowRight}{Enter}");
+    expect(router.state.location.pathname).toBe("/records/visits");
+    expect(screen.getByRole("button", { name: "2026. 11. 2. 받은 것 보기", hidden: true })).toHaveAttribute("aria-pressed", "true");
+  });
+
+  it("판이 열린 채 Home·End로 옮겨도 판이 그 고객을 따라온다", async () => {
+    const user = userEvent.setup();
+    base(me(), {
+      "GET /api/stats/visits": () => ({
+        body: { visits: [visit(), visit({ key: "c4", customerId: 4, name: "한가람", dates: ["2026-12-03"] }), visit({ key: "c5", customerId: 5, name: "황나래", dates: ["2026-12-04"] })], total: 3, page: 1, pageSize: 20 },
+      }),
+    });
+    renderApp("/records/visits");
+    await screen.findByText("김하늘");
+    await user.keyboard("{ArrowDown}{Enter}");
+    await screen.findByRole("complementary", { name: "김하늘 고객 11. 2.(월) 방문" });
+    await user.keyboard("{End}");
+    expect(await screen.findByRole("complementary", { name: "황나래 고객 12. 4.(금) 방문" })).toBeInTheDocument();
+    expect(screen.getByRole("row", { name: /황나래/ })).toHaveFocus();
+    await user.keyboard("{Home}");
+    expect(await screen.findByRole("complementary", { name: "김하늘 고객 11. 2.(월) 방문" })).toBeInTheDocument();
+  });
+
+  it("같은 고객의 날을 옮기면 새로 올 때까지 앞날 것을 두고, 그동안 Enter로 앞날 제공을 열지 않는다. 다른 고객이면 비운다", async () => {
+    const user = userEvent.setup();
+    let hold: (() => void) | null = null;
+    base(me(), {
+      "GET /api/stats/visits": () => ({ body: { visits: [visit(), visit({ key: "c4", customerId: 4, name: "한가람", dates: ["2026-12-03"] })], total: 2, page: 1, pageSize: 20 } }),
+      "GET /api/stats/visits/day": (u) =>
+        u.searchParams.get("day") === "2026-11-02"
+          ? { body: { provisions: [prov({ id: 6, providedAt: "2026-11-02T01:05:00.000Z" })] } }
+          : new Promise((ok) => (hold = () => ok({ body: { provisions: [prov({ providedAt: "2026-12-16T02:30:00.000Z" })] } }))),
+    });
+    const { router } = renderApp("/records/visits");
+    await user.click(await screen.findByRole("button", { name: "2026. 11. 2. 받은 것 보기" }));
+    expect(await screen.findByText("10:05")).toBeInTheDocument();
+    await user.keyboard("{ArrowRight}");
+    const panel = await screen.findByRole("complementary", { name: "김하늘 고객 12. 16.(수) 방문" });
+    expect(within(panel).queryByRole("status")).toBeNull();
+    expect(within(panel).getByRole("region", { name: "10:05 제공" })).toHaveAttribute("aria-busy", "true");
+    await user.keyboard("{Enter}");
+    expect(router.state.location.pathname).toBe("/records/visits");
+    await act(async () => hold!());
+    expect(await within(panel).findByRole("region", { name: "11:30 제공" })).not.toHaveAttribute("aria-busy");
+    await user.keyboard("{ArrowDown}");
+    expect(within(await screen.findByRole("complementary", { name: "한가람 고객 12. 3.(목) 방문" })).queryByRole("region")).toBeNull();
+  });
+
   it("하루에 둘이면 시각 순으로 모두 보이고, 고른 제공을 연다", async () => {
     const user = userEvent.setup();
     base(me(), {
@@ -904,6 +1060,9 @@ describe("생명사랑", () => {
     expect(await within(table).findByText("김하늘")).toBeInTheDocument();
     expect(within(table).queryByText("이용자구분")).toBeNull();
     expect(within(screen.getByLabelText("찾을 칸")).queryByRole("option", { name: "이용자구분" })).toBeNull();
+    // 언제 받은 줄인지 보인다(한 분기에 두 줄인 고객). 키 안내도 담당자의 말로
+    expect(within(table).getByText("2026. 12. 16. 10:05")).toBeInTheDocument();
+    expect(screen.getByText((_, el) => el?.tagName === "SPAN" && /Delete ?삭제 요청 ·/.test((el.textContent ?? "").replace(/\s+/g, " ")))).toBeInTheDocument();
     await user.keyboard("{ArrowDown}{Delete}");
     const dialog = await screen.findByRole("alertdialog", { name: "김하늘 고객의 생명사랑 표시 삭제를 요청할까요?" });
     await user.click(within(dialog).getByRole("button", { name: "삭제 요청" }));

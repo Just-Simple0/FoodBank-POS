@@ -68,6 +68,8 @@ export function LifeloveTab({ manager }: { manager: boolean }) {
     () => [
       { id: "name", accessorFn: (r) => r.name, header: "성명", cell: ({ row }) => <b className="block max-w-36 truncate font-bold">{row.original.name}</b> },
       { id: "birth", accessorFn: (r) => r.birth, header: "생년월일", cell: ({ row }) => <span className="num whitespace-nowrap text-mut">{formatDay(row.original.birth)}</span> },
+      // 한 분기에 두 번 받은 고객의 두 줄을 가린다.
+      { id: "date", accessorFn: (r) => r.providedAt, header: "제공일시", cell: ({ row }) => <span className="num whitespace-nowrap">{formatDateTime(row.original.providedAt)}</span> },
       { id: "gender", header: "성별", enableSorting: false, cell: ({ row }) => row.original.gender ?? "-" },
       ...(manager
         ? ([
@@ -165,7 +167,7 @@ export function LifeloveTab({ manager }: { manager: boolean }) {
         focusRowsRef={focusRows}
         footHint={
           <span className="flex items-center gap-1">
-            <Kbd keys={["↑", "↓"]} /> 옮기기 · <Kbd keys={["Delete"]} /> 지우기 · <Kbd keys={["/"]} /> 찾기
+            <Kbd keys={["↑", "↓"]} /> 옮기기 · <Kbd keys={["Delete"]} /> {manager ? "지우기" : "삭제 요청"} · <Kbd keys={["/"]} /> 찾기
           </span>
         }
         countText={(r) => `${year}년 ${q}분기 ${countOf(r, "건")}`}

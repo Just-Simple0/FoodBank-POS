@@ -158,6 +158,19 @@ export function FieldSelect({ state, fields }: { state: Pick<ListState, "draft" 
   );
 }
 
+/** 판이 열려 고르는 칸이 숨어도 계속 걸려 있는 찾을 칸·정확히 일치. 까닭 모르게 0건이 되지 않게 켜져 있다고만 보인다. */
+export function ActiveSearch({ state, fields }: { state: Pick<ListState, "draft">; fields: { id: string; label: string }[] }) {
+  const { field, exact } = state.draft;
+  const on = [fields.find((f) => f.id === field)?.label, exact && "정확히 일치"].filter(Boolean).join(" · ");
+  if (!on) return null;
+  return (
+    <span className="shrink-0 rounded-ctl-sm bg-mint px-2.5 py-1.5 text-[13.5px] font-semibold whitespace-nowrap text-forest">
+      <span className="sr-only">찾는 조건: </span>
+      {on}
+    </span>
+  );
+}
+
 /** 엑셀 내려받기. 내려받을 것이 없으면 흐리게, 만드는 동안은 도는 표시. */
 export function ExportButton({ pending, disabled, onClick }: { pending: boolean; disabled: boolean; onClick: () => void }) {
   return (

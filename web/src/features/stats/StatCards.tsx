@@ -155,14 +155,19 @@ function DayTable({ rows }: { rows: { day: string; visitors: number }[] }) {
 
 /** 월별 일일 방문(숫자 카드의 '날짜별 보기'). 문 연 날만 두 줄로 나눠 보인다. */
 function MonthModal({ month, onMonthChange, restoreFocus }: { month: string | null; onMonthChange: (m: string | null) => void; restoreFocus: () => void }) {
-  const q = useMonthDays(month);
+  // 닫힌 뒤에도 옅어지는 동안은 보던 달 그대로 둔다.
+  const [last, setLast] = useState(month);
+  if (month !== null && month !== last) setLast(month);
+  const at = month ?? last;
+  const q = useMonthDays(at, month !== null);
   const thisMonth = todayKst().slice(0, 7);
   const closeRef = useRef<HTMLButtonElement>(null);
+  const prevRef = useRef<HTMLButtonElement>(null);
   const shown = q.data;
   // 문 연 날 = 다녀간 분이 있는 날.
   const open = shown?.days.filter((d) => d.visitors > 0) ?? [];
   const half = Math.ceil(open.length / 2);
-  const m = shown ? Number(shown.month.slice(5)) : month ? Number(month.slice(5)) : 0;
+  const m = shown ? Number(shown.month.slice(5)) : at ? Number(at.slice(5)) : 0;
   return (
     <Modal
       open={month !== null}
@@ -178,22 +183,31 @@ function MonthModal({ month, onMonthChange, restoreFocus }: { month: string | nu
         </Button>
       }
     >
-      {month && (
+      {at && (
         <div className="mb-3 flex items-center justify-between">
-          <Button size="sm" icon="left" onClick={() => onMonthChange(addMonths(month, -1))}>
+          <Button ref={prevRef} size="sm" icon="left" onClick={() => onMonthChange(addMonths(at, -1))}>
             이전 달
           </Button>
           <p className="num text-[17px] font-bold text-forest" aria-live="polite">
-            {month.slice(0, 4)}년 {Number(month.slice(5))}월
+            {at.slice(0, 4)}년 {Number(at.slice(5))}월
           </p>
-          <Button size="sm" disabled={month >= thisMonth} onClick={() => onMonthChange(addMonths(month, 1))}>
+          <Button
+            size="sm"
+            disabled={at >= thisMonth}
+            onClick={() => {
+              const next = addMonths(at, 1);
+              onMonthChange(next);
+              // 이번 달에 닿으면 이 단추가 막혀 초점이 창 밖으로 빠진다.
+              if (next >= thisMonth) prevRef.current?.focus();
+            }}
+          >
             다음 달
             <Icon name="right" size={16} />
           </Button>
         </div>
       )}
       {q.isError ? (
-        <ErrorBox className="max-w-none!" title={`${month ? Number(month.slice(5)) : m}월 방문 기록을 불러오지 못했어요`} onRetry={() => void q.refetch()} retrying={q.isFetching} />
+        <ErrorBox className="max-w-none!" title={`${at ? Number(at.slice(5)) : m}월 방문 기록을 불러오지 못했어요`} onRetry={() => void q.refetch()} retrying={q.isFetching} />
       ) : !shown ? (
         <div role="status" className="flex flex-col gap-2">
           <span className="sr-only">불러오는 중…</span>

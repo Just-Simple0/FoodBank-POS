@@ -128,11 +128,12 @@ export function useOverview() {
   return useQuery({ queryKey: [...statsKey, "overview"], queryFn: () => api.get<Overview>("/api/stats/overview") });
 }
 
-export function useMonthDays(month: string | null) {
+/** open: 창이 열려 있는지. 닫힌 뒤에는 새로 받지 않고, 나가는 동안 보일 것만 그대로 둔다. */
+export function useMonthDays(month: string | null, open: boolean) {
   return useQuery({
     queryKey: [...statsKey, "month", month],
     queryFn: () => api.get<MonthDays>(`/api/stats/month${qs({ month: month ?? "" })}`),
-    enabled: month !== null,
+    enabled: open && month !== null,
     placeholderData: keepPreviousData,
   });
 }
@@ -193,12 +194,13 @@ export function useCandidates(provisionId: number, q: string) {
   });
 }
 
-/** 그 고객이 그날 받은 제공(시각 순). */
+/** 그 고객이 그날 받은 제공(시각 순). ←→로 날을 옮기면 새로 올 때까지 앞날 것을 둔다(isPlaceholderData). 다른 고객 것은 두지 않는다. */
 export function useVisitDay(customerId: number | null, day: string | null) {
   return useQuery({
     queryKey: [...statsKey, "visitDay", customerId, day],
     queryFn: () => api.get<{ provisions: ProvisionRow[] }>(`/api/stats/visits/day${qs({ customerId: customerId ?? "", day: day ?? "" })}`).then((r) => r.provisions),
     enabled: customerId !== null && day !== null,
+    placeholderData: (before, query) => (query?.queryKey[2] === customerId ? before : undefined),
   });
 }
 

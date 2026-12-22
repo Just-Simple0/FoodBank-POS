@@ -1,10 +1,11 @@
 import type { ColumnDef } from "@tanstack/react-table";
 import { useQueryClient } from "@tanstack/react-query";
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { useLocation, useNavigate } from "react-router";
+import { useLocation } from "react-router";
 import { ApiError } from "../../api/client";
-import { exportProvisions, goneMessage, handlerOf, refreshAfterProvisionChange, useProvision, useProvisionList, type ProvisionRow, type ProvisionSort } from "../../api/stats";
+import { deleteProvision, exportProvisions, goneMessage, handlerOf, refreshAfterProvisionChange, useProvision, useProvisionList, type ProvisionRow, type ProvisionSort } from "../../api/stats";
 import { Button } from "../../components/Button";
+import { ConfirmDialog } from "../../components/ConfirmDialog";
 import { DataTable } from "../../components/DataTable";
 import { DateRangePicker, type DateRange } from "../../components/DateRangePicker";
 import { EmptyState } from "../../components/EmptyState";
@@ -20,11 +21,12 @@ import { formatCount, formatDateTime, formatDay, todayKst } from "../../lib/form
 import { josa } from "../../lib/josa";
 import { markSaved } from "../../lib/savedRows";
 import { useSlashFocus } from "../../lib/useSlashFocus";
+import { useAdminNav } from "../admin/useAdminNav";
 import { download, provisionSheet } from "./exports";
-import { countOf, ExportButton, FieldSelect, PageSizeSelect, SearchField, StateCard, ToolRow, useClampPage, useListState } from "./ListControls";
-import { EXPORT_FAILED, points, withFallback } from "./messages";
+import { ActiveSearch, countOf, ExportButton, FieldSelect, PageSizeSelect, SearchField, StateCard, ToolRow, useClampPage, useListState } from "./ListControls";
+import { DELETE_FAILED, EXPORT_FAILED, points, REQUESTED, withFallback } from "./messages";
 import { QUICK_RANGES, quickRange, rangeText, shortDay } from "./periods";
-import { ProvisionPanel } from "./ProvisionPanel";
+import { ProvisionPanel, type DeleteAsk } from "./ProvisionPanel";
 
 const FIELDS = [
   { id: "date", label: "제공일" },
@@ -144,7 +146,7 @@ function ShortWhen({ iso }: { iso: string }) {
 /** 제공 내역(REC-01~04). 열린 제공은 주소(/records/:id)에 남는다. */
 export function ProvisionsTab({ manager, openId }: { manager: boolean; openId: number | null }) {
   const qc = useQueryClient();
-  const navigate = useNavigate();
+  const nav = useAdminNav("/records");
   const today = todayKst();
   // 방문 일자에서 연 제공이면 그날 목록부터(그 줄이 왼쪽에 보이게).
   const startDay = (useLocation().state as { day?: string } | null)?.day;
@@ -177,8 +179,8 @@ export function ProvisionsTab({ manager, openId }: { manager: boolean; openId: n
   const gone = one.isError ? goneMessage(one.error) : null;
   // 새로 받지 못해도(연결이 잠깐 끊김 등) 목록에 있는 줄이면 그 내용으로 보인다. 저장할 때 서버가 판 번호를 다시 본다.
   const opened = one.data?.provision ?? (gone ? undefined : seed);
-  const open = (r: ProvisionRow) => r.id !== openId && void navigate(`/records/${r.id}`, { replace: openId !== null });
-  const close = () => void navigate("/records", { replace: true });
+  const open = (r: ProvisionRow) => r.id !== openId && nav.open(`/records/${r.id}`, openId !== null);
+  const close = nav.close;
 
   // 주소로 바로 연 제공이 지금 기간 밖이면 그날로 옮겨, 왼쪽 목록에 그 줄이 보이게 한다(처음 한 번만).
   const arriving = useRef(openId);
@@ -211,12 +213,41 @@ export function ProvisionsTab({ manager, openId }: { manager: boolean; openId: n
   const nextRow = useRef<string | null>(null);
   if (rows?.some((r) => r.id === openId)) nextRow.current = neighbor();
 
+  const latestClose = useRef(close);
+  useEffect(() => {
+    latestClose.current = close;
+  });
   useEffect(() => {
     if (!gone) return;
     toastError(undefined, gone);
-    void navigate("/records", { replace: true });
+    latestClose.current();
     void refreshAfterProvisionChange(qc, openId ?? undefined);
-  }, [gone, navigate, qc, openId]);
+  }, [gone, qc, openId]);
+
+  // ── 지우기 ── 닫히는 동안에도 글이 비지 않게, 물은 것과 열림을 따로 둔다.
+  const [ask, setAsk] = useState<DeleteAsk | null>(null);
+  const [asking, setAsking] = useState(false);
+  /** 지웠거나 요청해서 판이 닫혔을 때, 창이 사라진 뒤 초점을 둘 줄. */
+  const landing = useRef<string | null>(null);
+  async function doDelete() {
+    const { provision: p, release, startOver } = ask!;
+    try {
+      const r = await deleteProvision(p.id, p.version);
+      const removed = r.kind === "done";
+      toastSuccess(removed ? "제공 내역을 지웠어요." : REQUESTED);
+      release();
+      await refreshAfterProvisionChange(qc, removed ? p.id : undefined);
+      landing.current = removed ? nextRow.current : String(p.id);
+      focusNext.current = landing.current;
+      close();
+    } catch (err) {
+      const gone = goneMessage(err);
+      if (!gone) throw withFallback(err, DELETE_FAILED);
+      toastError(undefined, gone);
+      if (err instanceof ApiError && err.code === "PROVISION_NOT_FOUND") landing.current = nextRow.current;
+      await startOver(err);
+    }
+  }
 
   async function doExport() {
     if (exporting || inverted) return;
@@ -327,9 +358,10 @@ export function ProvisionsTab({ manager, openId }: { manager: boolean; openId: n
             if (columns) markSaved("provisions", [opened.id], columns);
             close();
           }}
-          onDeleted={(removed) => {
-            if (removed) focusNext.current = nextRow.current;
-            close();
+          onAskDelete={(a) => {
+            landing.current = null;
+            setAsk(a);
+            setAsking(true);
           }}
           onGone={() => {
             focusNext.current = nextRow.current;
@@ -351,24 +383,51 @@ export function ProvisionsTab({ manager, openId }: { manager: boolean; openId: n
       );
   }
 
+  const asked = ask?.provision;
+  const askedAt = asked && formatDateTime(asked.providedAt);
   return (
-    <SplitView panel={panel}>
-      <ToolRow>
-        <SearchField state={s} inputRef={searchRef} focusRowsRef={focusRows} autoFocus={openId === null} />
-        {!splitOpen && <FieldSelect state={s} fields={FIELDS} />}
-        <DateRangePicker value={range} onChange={changeRange} quicks={quicks} />
-        {!splitOpen && (
-          <>
-            <Segmented label="기간 바로 고르기" hideLabel value={quick} options={quicks.map((q) => ({ value: q.id as string, label: q.label }))} onChange={(id) => changeRange(pickRange(quicks, id))} />
-            <ExportButton pending={exporting} disabled={!data?.total} onClick={() => void doExport()} />
-          </>
+    <>
+      <SplitView panel={panel}>
+        <ToolRow>
+          <SearchField state={s} inputRef={searchRef} focusRowsRef={focusRows} autoFocus={openId === null} />
+          {splitOpen ? <ActiveSearch state={s} fields={FIELDS} /> : <FieldSelect state={s} fields={FIELDS} />}
+          <DateRangePicker value={range} onChange={changeRange} quicks={quicks} />
+          {!splitOpen && (
+            <>
+              <Segmented label="기간 바로 고르기" hideLabel value={quick} options={quicks.map((q) => ({ value: q.id as string, label: q.label }))} onChange={(id) => changeRange(pickRange(quicks, id))} />
+              <ExportButton pending={exporting} disabled={!data?.total} onClick={() => void doExport()} />
+            </>
+          )}
+        </ToolRow>
+        {!manager && !splitOpen && (
+          <Note className="shrink-0">지원 중인 고객의 내역만 보여요. 고치기·지우기는 책임자가 승인하면 반영돼요. 위 숫자는 모든 고객을 세요.</Note>
         )}
-      </ToolRow>
-      {!manager && !splitOpen && (
-        <Note className="shrink-0">지원 중인 고객의 내역만 보여요. 고치기·지우기는 책임자가 승인하면 반영돼요. 위 숫자는 모든 고객을 세요.</Note>
+        {body}
+      </SplitView>
+      {asked && (
+        <ConfirmDialog
+          open={asking}
+          onOpenChange={setAsking}
+          destructive
+          title={manager ? `${asked.customerName} 고객의 제공 내역을 지울까요?` : `${asked.customerName} 고객의 제공 내역 삭제를 요청할까요?`}
+          description={
+            <span className="keep-lines">
+              {manager
+                ? `${askedAt} 제공이에요. 지우면 되돌릴 수 없어요.\n그날 ${asked.customerName} 고객의 다른 제공이 없으면 방문 기록도 함께 지워져요.`
+                : `${askedAt} 제공이에요. 책임자가 승인하면 지워져요.\n그날 다른 제공이 없으면 방문 기록도 함께 지워져요.${ask.dirty ? "\n고치던 고객·처리자는 함께 보내지 않고 버려요." : ""}`}
+            </span>
+          }
+          confirmLabel={manager ? "제공 내역 지우기" : "삭제 요청"}
+          restoreFocus={() => {
+            if (openId !== null) return ask.back();
+            // 창이 옅어지는 사이 벌써 다른 줄로 옮겼으면 빼앗지 않는다.
+            if (document.activeElement && document.activeElement !== document.body) return;
+            if (landing.current === null || !focusRows.current?.(landing.current)) searchRef.current?.focus();
+          }}
+          onConfirm={doDelete}
+        />
       )}
-      {body}
-    </SplitView>
+    </>
   );
 }
 

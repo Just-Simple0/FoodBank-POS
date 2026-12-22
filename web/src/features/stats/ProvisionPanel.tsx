@@ -3,9 +3,8 @@ import { useEffect, useId, useRef, useState, type KeyboardEvent, type ReactNode 
 import { flushSync } from "react-dom";
 import { useBlocker } from "react-router";
 import { ApiError } from "../../api/client";
-import { deleteProvision, editProvision, goneMessage, handlerOf, handlersKey, refreshAfterProvisionChange, useHandlers, type Candidate, type ProvisionRow } from "../../api/stats";
+import { editProvision, goneMessage, handlerOf, handlersKey, refreshAfterProvisionChange, useHandlers, type Candidate, type ProvisionRow } from "../../api/stats";
 import { Button } from "../../components/Button";
-import { ConfirmDialog } from "../../components/ConfirmDialog";
 import { selectClass } from "../../components/Field";
 import { Note } from "../../components/Note";
 import { PanelBar, SidePanel } from "../../components/SidePanel";
@@ -15,13 +14,27 @@ import { cn } from "../../lib/cn";
 import { formatDateTime, formatDay, formatPhone } from "../../lib/format";
 import { josa } from "../../lib/josa";
 import { CandidateSearch } from "./CandidateSearch";
-import { DELETE_FAILED, REQUESTED, withFallback } from "./messages";
+import { REQUESTED, withFallback } from "./messages";
 import { ReceivedItems } from "./ReceivedItems";
 
 /** 서버의 분기 키(2026-Q4)를 읽는 말로. */
 function quarterText(q: string): string {
   const m = /^(\d{4})-Q([1-4])$/.exec(q);
   return m ? `${m[1]}년 ${m[2]}분기` : q;
+}
+
+/** 지우기(담당자는 삭제 요청)를 묻는 데 필요한 것. 묻는 창은 판이 닫힌 뒤에도 옅어지며 사라지게 목록이 띄운다. */
+export interface DeleteAsk {
+  /** 물을 때 보여 준 제공. 묻는 사이 다른 자리에서 고쳐도 물었던 판으로 보내, 못 본 내용까지 지우지 않고 서버가 막게 한다. */
+  provision: ProvisionRow;
+  /** 고치다 만 것이 있는지. 요청하면 함께 보내지 않고 버린다. */
+  dirty: boolean;
+  /** 끝났으니 고친 것을 묻지 않고 닫게 한다. */
+  release: () => void;
+  /** 그사이 바뀌었거나 지워졌을 때 판을 새 내용으로. */
+  startOver: (err: unknown) => Promise<void>;
+  /** 그만뒀을 때 초점을 누른 단추로. */
+  back: () => void;
 }
 
 interface Props {
@@ -33,8 +46,7 @@ interface Props {
   onClose: () => void;
   /** 고치기·요청이 끝났을 때. 고쳤으면 표에서 바뀐 열의 id들, 요청만 보냈으면(담당자) null. */
   onSaved: (columns: string[] | null) => void;
-  /** 지우기가 끝났을 때(담당자의 요청이면 줄은 그대로). */
-  onDeleted: (removed: boolean) => void;
+  onAskDelete: (ask: DeleteAsk) => void;
   /** 이미 지워진 제공이었을 때. */
   onGone: () => void;
 }
@@ -44,7 +56,7 @@ interface Props {
  * 고객을 바꾸면 서버가 새 고객의 한도를 본다: 그달에 이미 받아 갔으면 막고(찾기 목록에서도 고를 수 없다),
  * 생명사랑 제공인데 새 고객이 그 분기에 생명사랑을 받았으면 판 아래에서 한 번 더 묻는다.
  */
-export function ProvisionPanel({ provision: latest, customer, manager, onClose, onSaved, onDeleted, onGone }: Props) {
+export function ProvisionPanel({ provision: latest, customer, manager, onClose, onSaved, onAskDelete, onGone }: Props) {
   const qc = useQueryClient();
   const id = useId();
   // 고치는 동안에는 뒤에서 새로 받은 내용으로 바꾸지 않는다(저장하면 서버가 판 번호로 겹침을 알려 준다).
@@ -55,12 +67,7 @@ export function ProvisionPanel({ provision: latest, customer, manager, onClose, 
   const [saving, setSaving] = useState(false);
   /** 서버가 확인을 요청한 생명사랑 겹침(그 분기). 고객을 다시 고르면 거둔다. */
   const [repeat, setRepeat] = useState<string | null>(null);
-  const [asking, setAsking] = useState(false);
-  /** 지울지 물을 때 보여 준 제공. 묻는 사이 다른 자리에서 고쳐도 물었던 판으로 보내, 못 본 내용까지 지우지 않고 서버가 막게 한다. */
-  const [asked, setAsked] = useState(latest);
-  const deleted = useRef(false);
   const searchRef = useRef<HTMLInputElement>(null);
-  const handlerRef = useRef<HTMLSelectElement>(null);
   const undoRef = useRef<HTMLButtonElement>(null);
   const deleteRef = useRef<HTMLButtonElement>(null);
 
@@ -82,11 +89,12 @@ export function ProvisionPanel({ provision: latest, customer, manager, onClose, 
   // 고친 채로 다른 곳(닫기, 다른 줄, 다른 탭·화면, 뒤로)으로 가려 하면 먼저 묻는다. 저장하는 동안은 옮기지 않는다.
   const leaving = useRef(false);
   const blocker = useBlocker(({ currentLocation: a, nextLocation: b }) => !leaving.current && (changed || saving) && (a.pathname !== b.pathname || a.search !== b.search));
-  const discarding = blocker.state === "blocked" && !saving;
+  const discarding = blocker.state === "blocked" && !saving && changed;
   const before = useRef<HTMLElement | null>(null);
+  // 고친 것을 손으로 되돌렸으면 버릴 것이 없으니 묻던 것도 거둔다.
   useEffect(() => {
-    if (blocker.state === "blocked" && saving) blocker.reset();
-  }, [blocker, saving]);
+    if (blocker.state === "blocked" && (saving || !changed)) blocker.reset();
+  }, [blocker, saving, changed]);
   useEffect(() => {
     if (!changed) return;
     const warn = (e: BeforeUnloadEvent) => e.preventDefault();
@@ -155,10 +163,12 @@ export function ProvisionPanel({ provision: latest, customer, manager, onClose, 
       onGone();
       return;
     }
-    setPicked(null);
-    setHandler(null);
-    setRepeat(null);
-    handlerRef.current?.focus();
+    flushSync(() => {
+      setPicked(null);
+      setHandler(null);
+      setRepeat(null);
+    });
+    searchRef.current?.focus();
   }
 
   const who = base.customerName;
@@ -172,7 +182,7 @@ export function ProvisionPanel({ provision: latest, customer, manager, onClose, 
     bar = (
       <PanelBar key="discard" title="고친 내용을 버릴까요?" items={items}>
         <Button variant="danger-soft" onClick={() => blocker.proceed?.()}>
-          버리고 닫기
+          {blocker.location?.pathname === "/records" ? "버리고 닫기" : "버리고 이동"}
         </Button>
         <Button variant="primary" keys={["Esc"]} autoFocus onClick={keepEditing}>
           계속 고치기
@@ -213,159 +223,137 @@ export function ProvisionPanel({ provision: latest, customer, manager, onClose, 
   };
 
   return (
-    <>
-      <SidePanel
-        title={`${who} 고객 제공 내역`}
-        description={manager ? `처리 ${handlerOf(base) ?? "-"} · ${when}` : "저장하면 책임자에게 승인 요청이 가요."}
-        onClose={close}
-        onSubmit={() => void submit()}
-        bar={bar}
-        footer={
-          <>
-            <Button ref={deleteRef} size="sm" variant="danger-soft" disabled={saving} onClick={() => {
-                setAsked(base);
-                setAsking(true);
-              }}>
-              {manager ? "제공 내역 지우기" : "삭제 요청"}
+    <SidePanel
+      title={`${who} 고객 제공 내역`}
+      description={manager ? `처리 ${handlerOf(base) ?? "-"} · ${when}` : "저장하면 책임자에게 승인 요청이 가요."}
+      onClose={close}
+      onSubmit={() => void submit()}
+      // 처리자(고르개)에 두면 다음 줄을 보려고 누른 ↓가 처리자를 바꾼다.
+      initialFocus={() => searchRef.current}
+      bar={bar}
+      footer={
+        <>
+          <Button
+            ref={deleteRef}
+            size="sm"
+            variant="danger-soft"
+            disabled={saving}
+            onClick={() =>
+              onAskDelete({
+                provision: base,
+                dirty: changed,
+                release: () => void (leaving.current = true),
+                startOver,
+                back: () => deleteRef.current?.focus(),
+              })
+            }
+          >
+            {manager ? "제공 내역 지우기" : "삭제 요청"}
+          </Button>
+          <span className="flex items-center gap-2">
+            <Button keys={["Esc"]} disabled={saving} onClick={close}>
+              취소
             </Button>
-            <span className="flex items-center gap-2">
-              <Button keys={["Esc"]} disabled={saving} onClick={close}>
-                취소
-              </Button>
-              <Button type="submit" variant="primary" keys={["Ctrl", "Enter"]} pending={saving} disabled={!changed}>
-                {submitLabel}
-              </Button>
-            </span>
-          </>
-        }
-      >
-        {outdated && (
-          <Note tone="yellow" role="status">
-            {"그사이 다른 자리에서 이 제공을 고쳤어요. \n고치던 것을 되돌리거나 판을 닫았다 열면 새 내용이 보여요."}
-          </Note>
-        )}
-        <div className="flex gap-3.5">
-          <div className="flex min-w-0 flex-1 flex-col gap-1.5">
-            <p className="flex items-baseline gap-1.5 text-[13.5px] font-bold">
-              제공일시 <span className="text-[12.5px] font-medium text-mut">고칠 수 없어요</span>
-            </p>
-            <p className="num flex h-11.5 items-center rounded-ctl bg-surface2 px-3.5 text-[15px] text-mut">{when}</p>
-          </div>
-          <div className="flex min-w-0 flex-1 flex-col gap-1.5">
-            <label htmlFor={`${id}-handler`} className="text-[13.5px] font-bold">
-              처리자
-            </label>
-            <select
-              ref={handlerRef}
-              id={`${id}-handler`}
-              name="handledBy"
-              // 저장이 실패하면 초점이 여기로 돌아오므로 막힌 칸으로 두지 않고, 저장하는 동안 고른 것만 받지 않는다.
-              aria-disabled={saving || undefined}
-              value={handler ?? now}
-              onChange={(e) => !saving && setHandler(e.target.value)}
-              className={selectClass("w-full")}
-            >
-              {/* 명단에 없는 처리자(예전 기록, 그만둔 직원)는 원래 이름 그대로 맨 위에 두어, 고르지 않으면 바뀌지 않는다. */}
-              {!staff.some((h) => h.login === now) && <option value={now}>{unlistedLabel}</option>}
-              {staff.map((h) => (
-                <option key={h.login} value={h.login}>
-                  {/* 이름이 같은 직원이 있으면 계정까지 보여 가린다. */}
-                  {staff.some((o) => o !== h && o.name === h.name) && !h.login.startsWith("main-pc:") ? `${h.name} (${h.login})` : h.name}
-                </option>
-              ))}
-            </select>
-            {handlers.isError && (
-              <p role="alert" className="flex flex-wrap items-center gap-x-2 text-[12.5px] text-red">
-                직원 명단을 불러오지 못했어요.
-                <Button size="sm" variant="quiet" pending={handlers.isFetching} onClick={() => void handlers.refetch()}>
-                  다시 불러오기
-                </Button>
-              </p>
-            )}
-          </div>
-        </div>
-
-        <div className="flex flex-col gap-2">
-          <p id={`${id}-cust`} className="text-[13px] font-bold text-mut">
-            고객
-          </p>
-          <div className={cn("flex flex-wrap items-center gap-x-2.5 gap-y-1 rounded-ctl bg-surface2 px-3.5 py-2.5 text-[14.5px]", picked && "opacity-60")}>
-            {picked && <span className="sr-only">지금 고객</span>}
-            <b className={cn("text-[16px] text-forest", picked && "line-through")}>{who}</b>
-            {base.lifelove && <Tag tone="green">생명사랑</Tag>}
-            <span className="num text-mut">
-              {[contact?.gender, formatDay(base.customerBirth), contact?.phone && formatPhone(contact.phone)].filter(Boolean).join(" · ")}
-            </span>
-          </div>
-          {picked ? (
-            <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 rounded-ctl bg-mint2 px-3.5 py-2 text-[14.5px]" onKeyDown={typeAgain}>
-              <Tag tone="green">바꿀 고객</Tag>
-              <b className="text-[16px] text-forest">{picked.name}</b>
-              <span className="num text-mut">
-                {[picked.gender, formatDay(picked.birth), picked.phone ? formatPhone(picked.phone) : "전화번호 없음"].filter(Boolean).join(" · ")}
-              </span>
-              <Button ref={undoRef} size="sm" variant="quiet" icon="undo" className="ml-auto" disabled={saving} onClick={pickAgain}>
-                되돌리기
-              </Button>
-            </div>
-          ) : (
-            <CandidateSearch
-              provisionId={base.id}
-              labelledBy={`${id}-cust`}
-              inputRef={searchRef}
-              disabled={saving}
-              onPick={(c) => {
-                flushSync(() => {
-                  setPicked(c);
-                  setRepeat(null);
-                });
-                undoRef.current?.focus();
-              }}
-            />
-          )}
-          <p className="text-[12.5px] text-mut">
-            {picked ? "다시 찾으려면 되돌리기를 누르거나 이름을 바로 쳐요." : "지원 고객 중 이 달에 안 받은 분만 고를 수 있어요. 방문 기록도 함께 옮겨 가요."}
-          </p>
-        </div>
-
-        <div className="flex flex-col gap-2">
-          <p className="text-[13px] font-bold text-mut">받은 것</p>
-          <ReceivedItems provision={base} />
-          <p className="text-[12.5px] text-mut">받은 것과 비고는 여기서 고칠 수 없어요. 바꾸려면 창구의 ‘물품 교환’을 써 주세요(최근 50일 제공만).</p>
-        </div>
-      </SidePanel>
-      <ConfirmDialog
-        open={asking}
-        onOpenChange={setAsking}
-        destructive
-        title={manager ? `${who} 고객의 제공 내역을 지울까요?` : `${who} 고객의 제공 내역 삭제를 요청할까요?`}
-        description={
-          <span className="keep-lines">
-            {manager
-              ? `${when} 제공이에요. 지우면 되돌릴 수 없어요.\n그날 ${who} 고객의 다른 제공이 없으면 방문 기록도 함께 지워져요.`
-              : `${when} 제공이에요. 책임자가 승인하면 지워져요.\n그날 다른 제공이 없으면 방문 기록도 함께 지워져요.`}
+            <Button type="submit" variant="primary" keys={["Ctrl", "Enter"]} pending={saving} disabled={!changed}>
+              {submitLabel}
+            </Button>
           </span>
-        }
-        confirmLabel={manager ? "제공 내역 지우기" : "삭제 요청"}
-        // 지웠으면 표가 다음 줄로 초점을 옮긴다.
-        restoreFocus={() => !deleted.current && deleteRef.current?.focus()}
-        onConfirm={async () => {
-          try {
-            const r = await deleteProvision(asked.id, asked.version);
-            toastSuccess(r.kind === "requested" ? REQUESTED : "제공 내역을 지웠어요.");
-            deleted.current = true;
-            leaving.current = true;
-            await refreshAfterProvisionChange(qc, r.kind === "done" ? base.id : undefined);
-            onDeleted(r.kind === "done");
-          } catch (err) {
-            const gone = goneMessage(err);
-            if (!gone) throw withFallback(err, DELETE_FAILED);
-            toastError(undefined, gone);
-            if (err instanceof ApiError && err.code === "PROVISION_NOT_FOUND") deleted.current = true;
-            await startOver(err);
-          }
-        }}
-      />
-    </>
+        </>
+      }
+    >
+      {outdated && (
+        <Note tone="yellow" role="status">
+          {"그사이 다른 자리에서 이 제공을 고쳤어요. \n고치던 것을 되돌리거나 판을 닫았다 열면 새 내용이 보여요."}
+        </Note>
+      )}
+      <div className="flex gap-3.5">
+        <div className="flex min-w-0 flex-1 flex-col gap-1.5">
+          <p className="flex items-baseline gap-1.5 text-[13.5px] font-bold">
+            제공일시 <span className="text-[12.5px] font-medium text-mut">고칠 수 없어요</span>
+          </p>
+          <p className="num flex h-11.5 items-center rounded-ctl bg-surface2 px-3.5 text-[15px] text-mut">{when}</p>
+        </div>
+        <div className="flex min-w-0 flex-1 flex-col gap-1.5">
+          <label htmlFor={`${id}-handler`} className="text-[13.5px] font-bold">
+            처리자
+          </label>
+          <select
+            id={`${id}-handler`}
+            name="handledBy"
+            // 저장이 실패하면 초점이 여기로 돌아오므로 막힌 칸으로 두지 않고, 저장하는 동안 고른 것만 받지 않는다.
+            aria-disabled={saving || undefined}
+            value={handler ?? now}
+            onChange={(e) => !saving && setHandler(e.target.value)}
+            className={selectClass("w-full")}
+          >
+            {/* 명단에 없는 처리자(예전 기록, 그만둔 직원)는 원래 이름 그대로 맨 위에 두어, 고르지 않으면 바뀌지 않는다. */}
+            {!staff.some((h) => h.login === now) && <option value={now}>{unlistedLabel}</option>}
+            {staff.map((h) => (
+              <option key={h.login} value={h.login}>
+                {/* 이름이 같은 직원이 있으면 계정까지 보여 가린다. */}
+                {staff.some((o) => o !== h && o.name === h.name) && !h.login.startsWith("main-pc:") ? `${h.name} (${h.login})` : h.name}
+              </option>
+            ))}
+          </select>
+          {handlers.isError && (
+            <p role="alert" className="flex flex-wrap items-center gap-x-2 text-[12.5px] text-red">
+              직원 명단을 불러오지 못했어요.
+              <Button size="sm" variant="quiet" pending={handlers.isFetching} onClick={() => void handlers.refetch()}>
+                다시 불러오기
+              </Button>
+            </p>
+          )}
+        </div>
+      </div>
+
+      <div className="flex flex-col gap-2">
+        <p id={`${id}-cust`} className="text-[13px] font-bold text-mut">
+          고객
+        </p>
+        <div className={cn("flex flex-wrap items-center gap-x-2.5 gap-y-1 rounded-ctl bg-surface2 px-3.5 py-2.5 text-[14.5px]", picked && "opacity-60")}>
+          {picked && <span className="sr-only">지금 고객</span>}
+          <b className={cn("text-[16px] text-forest", picked && "line-through")}>{who}</b>
+          {base.lifelove && <Tag tone="green">생명사랑</Tag>}
+          <span className="num text-mut">
+            {[contact?.gender, formatDay(base.customerBirth), contact?.phone && formatPhone(contact.phone)].filter(Boolean).join(" · ")}
+          </span>
+        </div>
+        {picked ? (
+          <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 rounded-ctl bg-mint2 px-3.5 py-2 text-[14.5px]" onKeyDown={typeAgain}>
+            <Tag tone="green">바꿀 고객</Tag>
+            <b className="text-[16px] text-forest">{picked.name}</b>
+            <span className="num text-mut">
+              {[picked.gender, formatDay(picked.birth), picked.phone ? formatPhone(picked.phone) : "전화번호 없음"].filter(Boolean).join(" · ")}
+            </span>
+            <Button ref={undoRef} size="sm" variant="quiet" icon="undo" className="ml-auto" disabled={saving} onClick={pickAgain}>
+              되돌리기
+            </Button>
+          </div>
+        ) : (
+          <CandidateSearch
+            provisionId={base.id}
+            labelledBy={`${id}-cust`}
+            inputRef={searchRef}
+            disabled={saving}
+            onPick={(c) => {
+              flushSync(() => {
+                setPicked(c);
+                setRepeat(null);
+              });
+              undoRef.current?.focus();
+            }}
+          />
+        )}
+        <p className="text-[12.5px] text-mut">
+          {picked ? "다시 찾으려면 되돌리기를 누르거나 이름을 바로 쳐요." : "지원 고객 중 이 달에 안 받은 분만 고를 수 있어요. 방문 기록도 함께 옮겨 가요."}
+        </p>
+      </div>
+
+      <div className="flex flex-col gap-2">
+        <p className="text-[13px] font-bold text-mut">받은 것</p>
+        <ReceivedItems provision={base} />
+        <p className="text-[12.5px] text-mut">받은 것과 비고는 여기서 고칠 수 없어요. 바꾸려면 창구의 ‘물품 교환’을 써 주세요(최근 50일 제공만).</p>
+      </div>
+    </SidePanel>
   );
 }
