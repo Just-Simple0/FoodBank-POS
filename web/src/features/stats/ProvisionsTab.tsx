@@ -18,6 +18,7 @@ import { toastError, toastInfo, toastSuccess } from "../../components/toast";
 import { cn } from "../../lib/cn";
 import { formatCount, formatDateTime, formatDay, todayKst } from "../../lib/format";
 import { josa } from "../../lib/josa";
+import { markSaved } from "../../lib/savedRows";
 import { useSlashFocus } from "../../lib/useSlashFocus";
 import { download, provisionSheet } from "./exports";
 import { countOf, ExportButton, FieldSelect, PageSizeSelect, SearchField, StateCard, ToolRow, useClampPage, useListState } from "./ListControls";
@@ -32,9 +33,6 @@ const FIELDS = [
   { id: "items", label: "받은 것" },
   { id: "handler", label: "처리자" },
 ];
-
-/** 고친 줄을 옅은 초록으로 보이는 시간. */
-const FLASH_MS = 2000;
 
 /** 품목 줄들을 칸마다 한 줄씩. 품목이 둘 이상이면 아래에 소계. 칸끼리 줄 높이를 맞춘다. */
 function Lines({ row, pick, total, right = false }: { row: ProvisionRow; pick: (it: ProvisionRow["items"][number]) => string; total?: string; right?: boolean }) {
@@ -162,12 +160,6 @@ export function ProvisionsTab({ manager, openId }: { manager: boolean; openId: n
   const focusRows = useRef<((id?: string) => boolean | void) | null>(null);
   useSlashFocus(searchRef);
   const [exporting, setExporting] = useState(false);
-  const [flash, setFlash] = useState<number | null>(null);
-  useEffect(() => {
-    if (flash === null) return;
-    const t = setTimeout(() => setFlash(null), FLASH_MS);
-    return () => clearTimeout(t);
-  }, [flash]);
 
   const changeRange = useCallback(
     (r: DateRange) => {
@@ -300,7 +292,7 @@ export function ProvisionsTab({ manager, openId }: { manager: boolean; openId: n
         pageSize={s.pageSize}
         onOpenRow={open}
         isSelected={(r) => r.id === openId}
-        rowClass={(r) => (r.id === flash ? "bg-mint2! transition-colors duration-150" : undefined)}
+        savedList="provisions"
         focusRowsRef={focusRows}
         compactPager={splitOpen}
         footHint={
@@ -330,8 +322,8 @@ export function ProvisionsTab({ manager, openId }: { manager: boolean; openId: n
           customer={one.data?.customer ?? null}
           manager={manager}
           onClose={close}
-          onSaved={(changed) => {
-            if (changed) setFlash(opened.id);
+          onSaved={(columns) => {
+            if (columns) markSaved("provisions", [opened.id], columns);
             close();
           }}
           onDeleted={(removed) => {

@@ -1,26 +1,29 @@
 import { useEffect, useLayoutEffect, type RefObject } from "react";
-import { DUR, play, TINT } from "./motion";
+import { DUR, glow } from "./motion";
 
 /** 저장한 줄이 있는 표. */
-export type SavedList = "customers" | "products";
+export type SavedList = "customers" | "products" | "provisions";
 
 // 저장은 판(CustomerEditor 등)이 하고 줄은 표가 그린다. 새 줄은 목록을 다시 받은 뒤에야 생기므로 잠깐 적어 두고 표가 찾아 쓴다.
-const waiting = new Map<string, number>();
+const waiting = new Map<string, { until: number; columns: readonly string[] }>();
 const tables = new Set<() => void>();
 /** 이만큼 지나도 그 줄이 보이지 않으면(다른 쪽에 있음 등) 잊는다. 뒤늦게 물들면 무엇 때문인지 알 수 없다. */
 const KEEP_MS = 6000;
 
-/** 방금 저장한 것. 목록에 그 줄이 보이면 초록으로 한 번 물든다. */
-export function markSaved(list: SavedList, ids: readonly number[]) {
-  for (const id of ids) waiting.set(`${list}/${id}`, Date.now() + KEEP_MS);
+/** 방금 저장한 것. 판이 닫혀 목록에 그 줄이 보이면 초록으로 한 번 물든다. 고친 칸(columns, 표의 열 id)은 더 진하게. */
+export function markSaved(list: SavedList, ids: readonly number[], columns: readonly string[] = []) {
+  for (const id of ids) waiting.set(`${list}/${id}`, { until: Date.now() + KEEP_MS, columns });
   tables.forEach((look) => look());
 }
+
+/** 시험이 다음 시험에 저장한 줄을 남기지 않게. */
+export const resetSavedRowsForTest = () => waiting.clear();
 
 /** 표가 부른다: 보이는 줄 가운데 방금 저장한 것을 물들인다. */
 export function useSavedRows(list: SavedList | undefined, body: RefObject<HTMLElement | null>) {
   const look = () => {
     if (!list || waiting.size === 0) return;
-    for (const [key, until] of waiting) {
+    for (const [key, { until, columns }] of waiting) {
       if (Date.now() > until) {
         waiting.delete(key);
         continue;
@@ -29,8 +32,11 @@ export function useSavedRows(list: SavedList | undefined, body: RefObject<HTMLEl
       const row = of === list && body.current?.querySelector<HTMLElement>(`tr[data-row="${id}"]`);
       // 좁은 창에서 판이 목록을 가리고 있으면 판을 닫을 때까지 기다린다.
       if (!row || !row.isConnected || row.getClientRects().length === 0) continue;
+      // 판이 열려 있는 줄은 고른 줄의 진한 바탕이고 눈도 판에 있다. 닫힐 때 시작해야 보인다.
+      if (row.getAttribute("aria-selected") === "true") continue;
       waiting.delete(key);
-      play(row, TINT, DUR.tint);
+      glow(row, "var(--saved)", DUR.saved);
+      for (const td of row.children) if (columns.includes((td as HTMLElement).dataset.col ?? "")) glow(td, "var(--saved2)", DUR.saved);
     }
   };
   useLayoutEffect(look);

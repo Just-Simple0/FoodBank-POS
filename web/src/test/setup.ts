@@ -32,4 +32,5 @@ afterEach(async () => {
   (await import("../app/sidebarPref")).resetSidebarMemo();
   (await import("../lib/textSize")).applyTextSize();
   (await import("../components/toast")).resetToastsForTest();
+  (await import("../lib/savedRows")).resetSavedRowsForTest();
 });

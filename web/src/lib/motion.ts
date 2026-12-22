@@ -18,6 +18,8 @@ export const DUR = {
   count: 500,
   /** 담은 줄의 바탕색. 움직이지 않는 색이라 천천히 빠진다. */
   tint: 1300,
+  /** 저장하고 판이 닫힌 뒤 그 줄의 바탕색. 판이 나가는 동안(panelOut)에도 이미 물들어 있다. */
+  saved: 2000,
   /** 오늘 화면의 그래프가 그려질 때. */
   draw: 1000,
   /** 옆 줄의 탭을 바꿀 때 스켈레톤이 덮는 시간. */
@@ -52,8 +54,13 @@ export function play(el: Element | null | undefined, frames: Keyframe[], ms: num
   return el.animate(frames, { duration: ms, easing: cssEase(ease), delay, fill: "backwards" });
 }
 
-/** 방금 담거나 저장한 줄의 바탕: 초록이었다가 제 바탕으로. 끝 장면은 줄의 제 바탕(고른 줄, 한도를 넘은 줄)이라 적지 않는다. */
+/** 방금 담은 줄의 바탕: 초록이었다가 제 바탕으로. 끝 장면은 줄의 제 바탕(고른 줄, 한도를 넘은 줄)이라 적지 않는다. */
 export const TINT: Keyframe[] = [{ backgroundColor: "var(--mint)" }, { backgroundColor: "var(--mint)", offset: 0.35 }];
+
+/** 저장한 줄과 고친 칸의 바탕을 절반쯤 물들여 두었다가 제 바탕으로 뺀다. 자리가 움직이지 않는 색이라 움직임 줄이기여도 보인다. */
+export function glow(el: Element, color: string, ms: number) {
+  if (typeof el.animate === "function") el.animate([{ backgroundColor: color }, { backgroundColor: color, offset: 0.5 }], { duration: ms, easing: "ease" });
+}
 
 /** 틀렸을 때 좌우로 짧게 흔든다(PIN). */
 export const shake = (el: Element | null | undefined) =>

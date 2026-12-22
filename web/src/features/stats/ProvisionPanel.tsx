@@ -31,8 +31,8 @@ interface Props {
   manager: boolean;
   /** 닫기(×, Esc, 취소). 고친 것이 있으면 이 판이 먼저 묻는다. */
   onClose: () => void;
-  /** 고치기·요청이 끝났을 때. changed면 표의 줄이 바뀌었다(담당자의 요청이면 그대로). */
-  onSaved: (changed: boolean) => void;
+  /** 고치기·요청이 끝났을 때. 고쳤으면 표에서 바뀐 열의 id들, 요청만 보냈으면(담당자) null. */
+  onSaved: (columns: string[] | null) => void;
   /** 지우기가 끝났을 때(담당자의 요청이면 줄은 그대로). */
   onDeleted: (removed: boolean) => void;
   /** 이미 지워진 제공이었을 때. */
@@ -117,7 +117,7 @@ export function ProvisionPanel({ provision: latest, customer, manager, onClose, 
       toastSuccess(r.kind === "requested" ? REQUESTED : "제공 내역을 고쳤어요.");
       await refreshAfterProvisionChange(qc);
       leaving.current = true;
-      onSaved(r.kind === "done");
+      onSaved(r.kind === "done" ? [...(picked ? ["name", "birth"] : []), ...(nextHandler === undefined ? [] : ["handler"])] : null);
     } catch (err) {
       const ask = err instanceof ApiError && err.code === "CONFIRM_REQUIRED" ? (err.details?.lifeloveRepeat as { quarter?: string } | null | undefined) : undefined;
       if (ask?.quarter && picked) {

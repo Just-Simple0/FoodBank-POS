@@ -244,7 +244,7 @@ function PanelFor({ target, manager, onClose, onOpen, onCreated, onDeleted, take
       // 다시 받기 전까지 옛 정보가 이 판을 되돌리지 않게 캐시부터 새 값으로 둔다.
       qc.setQueryData<ProductView>(productKey(id), (p) => p && { ...p, ...r.product, version: r.version });
       invalidate();
-      markSaved("products", [id]);
+      markSaved("products", [id], changedFields(form, base.form));
       toastSuccess("상품을 저장했어요.");
       if (!alive.current) return;
       finish();

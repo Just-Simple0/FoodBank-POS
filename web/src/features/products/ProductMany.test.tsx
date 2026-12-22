@@ -4,10 +4,14 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import type { ProductView } from "../../api/products";
 import { mockFetch } from "../../test/fetchMock";
 import { me } from "../../test/fixtures";
+import { stubGlow } from "../../test/motion";
 import { renderApp } from "../../test/render";
 
 // 모두 지어낸 가짜 데이터.
+let glow: ReturnType<typeof stubGlow> | null = null;
 afterEach(() => {
+  glow?.restore();
+  glow = null;
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
 });
@@ -56,10 +60,12 @@ async function jot(user: ReturnType<typeof userEvent.setup>, name: string, price
 }
 
 describe("상품 여러 개 이어서 추가(#38)", () => {
-  it("키보드만으로 쌓고 점검하고 한 번에 추가한다. 분류는 앞과 같게 남고, 끝나면 새 상품이 연초록으로 보인다", async () => {
+  it("키보드만으로 쌓고 점검하고 한 번에 추가한다. 분류는 앞과 같게 남고, 끝나면 새 상품이 맨 위에서 초록으로 물든다", async () => {
+    glow = stubGlow();
     let saved = false;
     const { calls } = routes({
-      "GET /api/products": () => ({ body: listed(saved ? [prod(11, "콩나물", A), prod(12, "깍두기", B), tuna] : [tuna]) }),
+      "GET /api/products": () => ({ body: listed(saved ? [prod(12, "깍두기", B), tuna, prod(11, "콩나물", A)] : [tuna]) }),
+      "GET /api/products?first=11%2C12": () => ({ body: listed([prod(12, "깍두기", B), prod(11, "콩나물", A), tuna]) }),
       "POST /api/products/batch": () => {
         saved = true;
         return { status: 201, body: { ids: [11, 12] } };
@@ -101,8 +107,8 @@ describe("상품 여러 개 이어서 추가(#38)", () => {
       { name: "콩나물", category: "신선", price: 1, barcode: A },
       { name: "깍두기", category: "신선!", price: 2, barcode: B },
     ]);
-    await waitFor(() => expect(document.querySelector('tr[data-row="11"]')).toHaveClass("bg-mint2!"));
-    expect(document.querySelector('tr[data-row="1"]')).not.toHaveClass("bg-mint2!");
+    await waitFor(() => expect(glow!.ids()).toEqual(["11", "12"]));
+    expect(calls.some((c) => c.url === "/api/products?first=11%2C12")).toBe(true);
     await waitFor(() => expect(screen.getByRole("button", { name: "상품 추가" })).toHaveFocus());
   });
 

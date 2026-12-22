@@ -62,11 +62,11 @@ interface DataTableProps<T> {
   rowNav?: boolean;
   /** 줄에서 누른 키를 표보다 먼저 받는다(←→, Delete 등). preventDefault하면 표의 ↑↓·Enter는 하지 않는다. */
   onRowKey?: (e: KeyboardEvent<HTMLTableRowElement>, row: T) => void;
-  /** 저장한 줄을 초록으로 한 번 물들일 때(고객·상품). */
+  /** 저장한 줄을 초록으로 한 번 물들일 때(고객·상품·제공 내역). */
   savedList?: SavedList;
   /** 처리해서 빠지는 줄이 옅어지고 아래 줄이 올라와 채울 때(승인 요청). 거르기·정렬·쪽을 바꿔 달라진 것에는 쓰지 않는다. */
   closeGaps?: boolean;
-  /** 줄에 더할 클래스(방금 고친 줄 표시 등). */
+  /** 줄에 더할 클래스. */
   rowClass?: (row: T) => string | undefined;
   /**
    * 찾기 칸에서 ↓로 첫 줄에 들어오게 할 때 쓴다: 표가 여기에 줄로 초점을 옮기는 함수를 넣는다.
@@ -146,8 +146,9 @@ export function DataTable<T>({
     manualSorting: !!server,
     manualPagination: !!server,
     ...(server ? { rowCount: server.total } : {}),
-    // 숫자 열도 처음 누르면 오름차순(▲). 세 번째 누르면 정렬 해제.
+    // 어느 열이든 처음 누르면 오름차순(▲), 다시 누르면 내림차순(▼)이고 그 둘만 오간다(처음 순서로 풀리지 않는다).
     sortDescFirst: false,
+    enableSortingRemoval: false,
     // 창으로 돌아올 때 등 같은 목록을 다시 받아도 보던 쪽을 지킨다.
     autoResetPageIndex: false,
     onSortingChange: (u) => {
@@ -337,7 +338,7 @@ export function DataTable<T>({
                     {row.getVisibleCells().map((cell) => {
                       const meta = cell.column.columnDef.meta;
                       return (
-                        <td key={cell.id} className={cn("h-[50px] px-4 py-1.5", alignClass[meta?.align ?? "left"], meta?.className)}>
+                        <td key={cell.id} data-col={savedList && cell.column.id} className={cn("h-[50px] px-4 py-1.5", alignClass[meta?.align ?? "left"], meta?.className)}>
                           {render(cell.column.columnDef.cell, cell.getContext())}
                         </td>
                       );

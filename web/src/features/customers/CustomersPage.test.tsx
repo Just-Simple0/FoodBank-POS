@@ -5,10 +5,14 @@ import type { CustomerDetail, CustomerPage, CustomerView, ImportPreview } from "
 import { writeSheet } from "../../lib/xlsx";
 import { mockFetch } from "../../test/fetchMock";
 import { me } from "../../test/fixtures";
+import { stubGlow } from "../../test/motion";
 import { renderApp } from "../../test/render";
 
 // 모두 지어낸 가짜 데이터.
+let glow: ReturnType<typeof stubGlow> | null = null;
 afterEach(() => {
+  glow?.restore();
+  glow = null;
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
 });
@@ -31,8 +35,8 @@ const cust = (over: Partial<CustomerView> = {}): CustomerView => ({
 });
 const page = (customers: CustomerView[], total = customers.length): CustomerPage => ({ customers, total, page: 1, pageSize: 50 });
 const detail = (over: Partial<CustomerDetail> = {}): CustomerDetail => ({ ...cust(), status: "지원", userType: "차상위계층", category: "", version: "v1", ...over });
-const LIST = `/api/customers?status=${encodeURIComponent("지원")}&sort=lastVisit&dir=desc`;
-const STAFF_LIST = "/api/customers?sort=lastVisit&dir=desc";
+const LIST = `/api/customers?status=${encodeURIComponent("지원")}`;
+const STAFF_LIST = "/api/customers";
 /** 담당자의 목록에는 상태·구분·분류가 오지 않는다(고객 하나를 열면 온다). */
 const staffRow = (over: Partial<CustomerView> = {}) => cust({ status: undefined, userType: undefined, category: undefined, ...over });
 const twoRows = () => ({ body: page([cust(), cust({ id: 8, name: "이바다", gender: null, phonePrimary: null, lastVisit: null })], 2) });
@@ -58,11 +62,11 @@ function routes(extra: Parameters<typeof mockFetch>[0] = {}, who = me()) {
 }
 
 describe("고객 목록", () => {
-  it("책임자는 상태·이용자구분까지 보고, 처음엔 지원만·최근 방문순. 상태를 고르면 주소와 요청이 바뀐다", async () => {
+  it("책임자는 상태·이용자구분까지 보고, 처음엔 지원만·이름 ㄱㄴㄷ순. 상태를 고르면 주소와 요청이 바뀐다", async () => {
     const user = userEvent.setup();
     const stopped = `status=${encodeURIComponent("중단")}`;
     const { calls } = routes({
-      [`GET /api/customers?${stopped}&sort=lastVisit&dir=desc`]: () => ({ body: page([cust({ id: 8, name: "최별", status: "중단" })]) }),
+      [`GET /api/customers?${stopped}`]: () => ({ body: page([cust({ id: 8, name: "최별", status: "중단" })]) }),
       [`GET ${STAFF_LIST}`]: () => ({ body: page([cust({ id: 9, name: "모두다", status: "사망" })]) }),
     });
     const { router } = renderApp("/customers");
@@ -72,7 +76,7 @@ describe("고객 목록", () => {
     expect(within(table).getByText("010-0000-0001")).toBeInTheDocument();
     expect(within(table).getByText("2026. 12. 2.")).toBeInTheDocument();
     expect(within(table).getByText("기록 없음")).toBeInTheDocument();
-    expect(within(table).getByRole("columnheader", { name: /최근 방문/ })).toHaveAttribute("aria-sort", "descending");
+    expect(within(table).getByRole("columnheader", { name: /이름/ })).toHaveAttribute("aria-sort", "ascending");
     // 들어오면 커서는 찾기 칸에
     expect(screen.getByRole("searchbox", { name: "고객 찾기" })).toHaveFocus();
     expect(screen.getByRole("radio", { name: "지원" })).toBeChecked();
@@ -104,8 +108,8 @@ describe("고객 목록", () => {
     const { calls } = routes({
       [`GET ${LIST}`]: () => ({ body: page(many, 120) }),
       [`GET ${LIST}&page=2`]: () => ({ body: { ...page([cust({ id: 99, name: "둘째쪽" })], 120), page: 2 } }),
-      [`GET /api/customers?${base}`]: () => ({ body: page([cust({ name: "이름순" })]) }),
-      [`GET /api/customers?q=0001&${base}`]: () => ({ body: page([cust({ name: "찾은 고객" })]) }),
+      [`GET /api/customers?${base}&dir=desc`]: () => ({ body: page([cust({ name: "거꾸로" })]) }),
+      [`GET /api/customers?q=0001&${base}&dir=desc`]: () => ({ body: page([cust({ name: "찾은 고객" })]) }),
     });
     const { router } = renderApp("/customers");
     await screen.findByText("가0");
@@ -117,14 +121,17 @@ describe("고객 목록", () => {
     expect(router.state.location.search).toBe("?page=2");
 
     await user.click(screen.getByRole("button", { name: /이름/ }));
-    expect(await screen.findByText("이름순")).toBeInTheDocument();
-    expect(router.state.location.search).toBe("?sort=name");
+    expect(await screen.findByText("거꾸로")).toBeInTheDocument();
+    expect(router.state.location.search).toBe("?sort=name&dir=desc");
 
     await user.type(screen.getByRole("searchbox", { name: "고객 찾기" }), "0001");
     expect(await screen.findByText("찾은 고객")).toBeInTheDocument();
     // 정렬은 첫 쪽부터, 검색어마다 요청하지 않는다
-    expect(calls.filter((c) => c.url.startsWith("/api/customers?q=")).map((c) => c.url)).toEqual([`/api/customers?q=0001&${base}`]);
-    expect(router.state.location.search).toBe("?q=0001&sort=name");
+    expect(calls.filter((c) => c.url.startsWith("/api/customers?q=")).map((c) => c.url)).toEqual([`/api/customers?q=0001&${base}&dir=desc`]);
+    expect(router.state.location.search).toBe("?q=0001&sort=name&dir=desc");
+    // 한 번 더 누르면 풀리지 않고 다시 ㄱㄴㄷ순
+    await user.click(screen.getByRole("button", { name: /이름/ }));
+    await waitFor(() => expect(router.state.location.search).toBe("?q=0001"));
   });
 
   it("찾는 고객이 없을 때, 한 명도 없을 때, 불러오지 못했을 때를 나눠 알려 준다", async () => {
@@ -151,14 +158,14 @@ describe("고객 목록", () => {
     ["중단", "중단이 아닌 고객은 위에서 ‘전체’를 골라 찾아요"],
     ["제외", "제외가 아닌 고객은 위에서 ‘전체’를 골라 찾아요"],
   ])("상태를 %s(으)로 거르고 못 찾으면 거르개 때문일 수 있다고 알린다", async (state, hint) => {
-    routes({ [`GET /api/customers?q=${encodeURIComponent("박가")}&status=${encodeURIComponent(state)}&sort=lastVisit&dir=desc`]: () => ({ body: page([]) }) });
+    routes({ [`GET /api/customers?q=${encodeURIComponent("박가")}&status=${encodeURIComponent(state)}`]: () => ({ body: page([]) }) });
     renderApp(`/customers?q=${encodeURIComponent("박가")}&status=${encodeURIComponent(state)}`);
     expect(await screen.findByText("‘박가’로 찾은 고객이 없어요")).toBeInTheDocument();
     expect(screen.getByText(new RegExp(hint))).toBeInTheDocument();
   });
 
   it("담당자가 찾는 고객이 없을 때는 지원 아닌 고객 이야기를 하지 않는다", async () => {
-    routes({ [`GET /api/customers?q=${encodeURIComponent("박가")}&sort=lastVisit&dir=desc`]: () => ({ body: page([]) }) }, staffMe());
+    routes({ [`GET /api/customers?q=${encodeURIComponent("박가")}`]: () => ({ body: page([]) }) }, staffMe());
     renderApp(`/customers?q=${encodeURIComponent("박가")}`);
     expect(await screen.findByText("찾는 고객이 없어요")).toBeInTheDocument();
     expect(screen.queryByText(/지원이 아닌/)).not.toBeInTheDocument();
@@ -291,6 +298,7 @@ describe("내보내기", () => {
 
 describe("고객 추가·고치기", () => {
   it("생년월일을 확인하고, 책임자는 바로 추가한다", async () => {
+    glow = stubGlow();
     const user = userEvent.setup();
     const { calls } = routes({
       "POST /api/customers": () => ({ status: 201, body: { customer: { id: 9 } } }),
@@ -332,7 +340,7 @@ describe("고객 추가·고치기", () => {
     // 판은 닫히고, 추가한 고객이 목록 맨 위에 초록으로 보인다. 지원 고객이면 거르기는 지원 그대로
     await noPanel();
     expect(router.state.location.pathname + router.state.location.search).toBe("/customers");
-    await waitFor(() => expect(document.querySelector('tr[data-row="9"]')).toHaveClass("bg-mint2!"));
+    await waitFor(() => expect(glow!.ids()).toEqual(["9"]));
     expect(document.querySelector("tr[data-row]")).toHaveAttribute("data-row", "9");
   });
 

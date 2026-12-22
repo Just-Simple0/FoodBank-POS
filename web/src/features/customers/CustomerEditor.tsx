@@ -26,7 +26,7 @@ import { josa } from "../../lib/josa";
 import { markSaved } from "../../lib/savedRows";
 import { askKey, askOf, checkCustomers } from "./check";
 import { customerFieldId, customerFields, focusCustomerField, Row } from "./CustomerFields";
-import { changedKeys, emptyForm, FIELDS, formOf, nameFields, parseBirth, validate, type CustomerForm, type FormErrors } from "./form";
+import { changedKeys, columnsOf, emptyForm, FIELDS, formOf, nameFields, parseBirth, validate, type CustomerForm, type FormErrors } from "./form";
 
 export type EditorTarget = { kind: "new" } | { kind: "edit"; id: number };
 
@@ -333,7 +333,7 @@ export function CustomerEditor({
         }
         const r = await updateCustomer(editId, base.version!, body, changed, allowDuplicate);
         void refreshOthers();
-        if (r.kind === "done" || r.noteSaved) markSaved("customers", [editId]);
+        if (r.kind === "done" || r.noteSaved) markSaved("customers", [editId], columnsOf(r.kind === "done" ? changed : ["note"]));
         if (r.kind === "done") toastSuccess(manager ? "고객 정보를 저장했어요." : "비고를 저장했어요.");
         else {
           const asked = changed.filter((k) => k !== "note");

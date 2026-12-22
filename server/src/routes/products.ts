@@ -80,8 +80,10 @@ const filterQuery = z.object({
   nobc: flag,
 });
 const listQuery = filterQuery.extend({
-  sort: z.enum(["name", "category", "price", "barcode", "created"]).default("created"),
-  dir: z.enum(["asc", "desc"]).default("desc"),
+  sort: z.enum(["name", "category", "price", "barcode", "created"]).default("name"),
+  dir: z.enum(["asc", "desc"]).default("asc"),
+  /** 방금 추가한 상품들. 순서와 상관없이 맨 앞에 둔다. */
+  first: z.string().regex(/^\d{1,15}(,\d{1,15}){0,49}$/).optional(),
   page: z.coerce.number().int().min(1).max(100000).default(1),
 });
 /** 엑셀 올리기 본문은 다른 요청보다 크게 받는다. 신원·권한 확인을 지난 뒤에만 읽는다. */
@@ -309,8 +311,13 @@ export function productsRouter(pool: Pool, deps: AccessDeps): Router {
     const { where, params } = listFilter(qy);
     const order = `${SORTS[qy.sort]} ${qy.dir === "asc" ? "ASC" : "DESC"} NULLS LAST, p.name COLLATE "C", p.id`;
     params.push(PRODUCT_PAGE_SIZE, (qy.page - 1) * PRODUCT_PAGE_SIZE);
+    const paging = `LIMIT $${params.length - 1} OFFSET $${params.length}`;
+    const first = qy.first?.split(",").map(Number);
     const [{ rows }, dup, nobc] = await Promise.all([
-      pool.query<ListRow>(`${listSql(where)} ORDER BY ${order} LIMIT $${params.length - 1} OFFSET $${params.length}`, params),
+      pool.query<ListRow>(
+        `${listSql(where)} ORDER BY ${first ? `(p.id = ANY($${params.length + 1}::bigint[])) DESC, ` : ""}${order} ${paging}`,
+        first ? [...params, first] : params,
+      ),
       pool.query<{ n: number; codes: number }>(`SELECT count(*) AS n, count(DISTINCT p.barcode) AS codes FROM products p WHERE ${DUP_SQL}`),
       pool.query<{ n: number }>(`SELECT count(*) AS n FROM products p WHERE ${NO_BARCODE_SQL}`),
     ]);

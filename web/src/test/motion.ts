@@ -25,3 +25,12 @@ export function stubAnimate() {
 /** 움직임 줄이기를 켠 PC처럼. */
 export const stubReducedMotion = () =>
   vi.stubGlobal("matchMedia", (q: string) => ({ matches: q.includes("prefers-reduced-motion"), media: q, addEventListener: () => {}, removeEventListener: () => {} }));
+
+/** 움직임은 끄고 저장한 줄의 초록만 본다. ids는 물든 줄, columns는 더 진하게 물든 칸의 열. */
+export function stubGlow() {
+  stubReducedMotion();
+  vi.spyOn(Element.prototype, "getClientRects").mockImplementation(() => [new DOMRect(0, 0, 600, 40)] as unknown as DOMRectList);
+  const { played, restore } = stubAnimate();
+  const of = (tag: string, key: string) => played.filter((p) => p.el.matches(tag)).map((p) => (p.el as HTMLElement).dataset[key]);
+  return { ids: () => of("tr", "row"), columns: () => of("td", "col"), restore };
+}

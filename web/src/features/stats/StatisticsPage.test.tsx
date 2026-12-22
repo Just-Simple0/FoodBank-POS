@@ -4,12 +4,16 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import type { Candidate, Handler, LifeRow, Overview, ProvisionRow, VisitRow } from "../../api/stats";
 import { todayKst } from "../../lib/format";
 import { me } from "../../test/fixtures";
+import { stubGlow } from "../../test/motion";
 import { renderApp } from "../../test/render";
 import { REQUESTED } from "./messages";
 import { addDays, visitRange } from "./periods";
 
 // 모두 지어낸 가짜 데이터.
+let glow: ReturnType<typeof stubGlow> | null = null;
 afterEach(() => {
+  glow?.restore();
+  glow = null;
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
 });
@@ -209,6 +213,13 @@ describe("제공 내역", () => {
     await waitFor(() => expect(p().get("pageSize")).toBe("50"));
     await user.click(within(screen.getByRole("table", { name: "제공 내역" })).getByRole("button", { name: /고객/ }));
     await waitFor(() => expect(p().get("sort")).toBe("name"));
+    // 처음 순서(제공일시 최신순)로 풀리지 않고 누른 열에서 오름·내림만 오간다
+    const head = (name: RegExp) => within(screen.getByRole("table", { name: "제공 내역" })).getByRole("columnheader", { name });
+    for (const [name, dir] of [[/고객/, "descending"], [/고객/, "ascending"], [/제공일시/, "ascending"], [/제공일시/, "descending"], [/제공일시/, "ascending"]] as const) {
+      await user.click(within(head(name)).getByRole("button"));
+      await waitFor(() => expect(head(name)).toHaveAttribute("aria-sort", dir));
+    }
+    expect(calls.map((c) => c.url.searchParams).some((q) => q.get("sort") === "date" && q.get("dir") === "asc")).toBe(true);
   });
 
   it("이번 제공 비고는 표 끝 칸에 두 줄까지 보이고, 판에서 전부 보되 고치지는 않는다", async () => {
@@ -273,6 +284,7 @@ describe("제공 내역", () => {
   });
 
   it("책임자가 고객을 바꿔 고치면 불러온 판으로 바로 저장하고, 그 줄로 돌아온다", async () => {
+    glow = stubGlow();
     const user = userEvent.setup();
     const calls = base(me(), { "PATCH /api/provisions/7": () => ({ body: { provision: { id: 7, version: 2 } } }) });
     const { router } = renderApp("/records");
@@ -286,7 +298,8 @@ describe("제공 내역", () => {
     await waitFor(() => expect(router.state.location.pathname).toBe("/records"));
     const saved = await row(/김하늘/);
     await waitFor(() => expect(saved).toHaveFocus());
-    expect(saved.className).toContain("bg-mint2");
+    expect(glow!.ids()).toEqual(["7"]);
+    expect(glow!.columns()).toEqual(["name", "birth"]);
   });
 
   it("이 달에 이미 받은 고객은 까닭과 함께 흐리게 보이고 고를 수 없다", async () => {
@@ -511,6 +524,7 @@ describe("제공 내역", () => {
   });
 
   it("담당자는 처리자를 고쳐도 승인 요청으로 보낸다", async () => {
+    glow = stubGlow();
     const user = userEvent.setup();
     const calls = base(staffMe(), { "PATCH /api/provisions/7": () => ({ status: 202, body: { approval: { id: 4 } } }) });
     renderApp("/records");
@@ -524,7 +538,8 @@ describe("제공 내역", () => {
     expect((await screen.findAllByText(REQUESTED)).length).toBeGreaterThan(0);
     expect(body(calls, "/api/provisions/7")).toEqual({ version: 1, handledBy: "park@example.com" });
     // 승인 전엔 줄이 바뀌지 않았으니 고친 표시도 없다
-    expect((await row(/김하늘/)).className).not.toContain("bg-mint2");
+    await row(/김하늘/);
+    expect(glow!.ids()).toEqual([]);
   });
 
   it("그사이 바뀌었으면 알리고, 판을 새 내용으로 되돌린다", async () => {
