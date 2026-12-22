@@ -54,7 +54,7 @@ const purgeBody = z.object({
   customers: z
     .array(z.object({ id: z.number().int().positive(), version: z.string().min(1).max(64) }))
     .max(MAX_PURGE_CUSTOMERS)
-    .default([]),
+    .optional(),
 });
 const cleanupRowsQuery = z.object({ kind: z.enum(CLEANUP_KINDS), page: z.coerce.number().int().min(1).max(100_000).default(1) });
 const backupBody = z.object({ password: z.string().min(MIN_PASSWORD, `암호는 ${MIN_PASSWORD}자 이상이어야 해요.`).max(200) });

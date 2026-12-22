@@ -163,12 +163,13 @@ async function countOldCustomers(db: Queryable, day: string): Promise<number> {
 export async function purgeOldData(
   pool: Pool,
   day: string,
-  seen: PurgeTarget[],
+  /** 화면이 본 지울 고객(없으면 빈 배열). undefined는 고객을 모르는 예전 화면. */
+  seen: PurgeTarget[] | undefined,
   now: Date,
   actor: { id: number; login: string },
 ): Promise<{ records: RecordCounts; customers: { deleted: number; skipped: number } }> {
   if (day !== cutoffDay(now)) throw new HttpError(409, "CUTOFF_CHANGED", "그사이 날짜가 바뀌어 지울 기록이 달라졌어요. 건수를 다시 확인하세요.");
-  const versionOf = new Map(seen.map((s) => [s.id, s.version]));
+  const versionOf = new Map((seen ?? []).map((s) => [s.id, s.version]));
   const ids = [...versionOf.keys()].sort((a, b) => a - b);
   return withTx(pool, async (c) => {
     // 알림 확인과 겹치면 지운 뒤 낡은 건수로 알림이 다시 생길 수 있어 같은 잠금을 먼저 잡는다.
@@ -190,7 +191,7 @@ export async function purgeOldData(
     // 대상인데 이번에 지우지 않는 고객(한 번에 다 못 지웠거나, 본 뒤에 고쳐진 고객)의 방문·제공은 남긴다.
     // 지우면 마지막 방문을 알 수 없어 다음 대상에서 빠진다. 고객을 보내지 않는 예전 화면은 지금까지처럼 기록만 지운다.
     const later: number[] = [];
-    if (ids.length) {
+    if (seen) {
       const { rows } = await c.query<{ id: number }>(`SELECT c.id ${OLD_CUSTOMER_FROM} AND c.id <> ALL($3::bigint[])`, [day, INACTIVE_STATUSES, go]);
       later.push(...rows.map((r) => r.id));
     }

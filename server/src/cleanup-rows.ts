@@ -1,7 +1,7 @@
 import { auditLogsByIds } from "./audit-view.js";
 import type { Pool, Queryable } from "./db.js";
 import { readSnapshot } from "./db.js";
-import { laterCustomers, listOldCustomers, oldRecordIds } from "./retention.js";
+import { laterCustomers, listOldCustomers, MAX_PURGE_CUSTOMERS, oldRecordIds } from "./retention.js";
 import { approvalSelect, approvalView, type ApprovalListRow } from "./routes/approvals.js";
 
 /** 3년 지난 기록 정리의 '자세히 보기'(#45): 지울 고객과 기록을 종류마다 실제 줄로, 한 쪽씩. 읽기만 한다. */
@@ -57,8 +57,9 @@ export async function cleanupRows(pool: Pool, day: string, kind: CleanupKind, pa
   const offset = (page - 1) * CLEANUP_PAGE;
   return readSnapshot(pool, async (c) => {
     if (kind === "customers") {
-      const r = await listOldCustomers(c, day, CLEANUP_PAGE, offset);
-      return { total: r.total, rows: r.customers };
+      // 한 번에 지울 수까지만 보인다(다음에 지울 고객은 이번 목록에 넣지 않는다).
+      const r = await listOldCustomers(c, day, Math.max(0, Math.min(CLEANUP_PAGE, MAX_PURGE_CUSTOMERS - offset)), offset);
+      return { total: Math.min(r.total, MAX_PURGE_CUSTOMERS), rows: r.customers };
     }
     const { total, ids } = await oldRecordIds(c, day, kind, CLEANUP_PAGE, offset, await laterCustomers(c, day));
     return { total, rows: ids.length ? await LOAD[kind](c, ids) : [] };

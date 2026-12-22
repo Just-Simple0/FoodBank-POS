@@ -584,6 +584,14 @@ describe("오래된 비활성 고객(#45: 기록 정리에 합침)", () => {
     assert.deepEqual(open.map((n) => [n.kind, n.detail.customers]), [["old_records", 1]]);
   });
 
+  it("지울 고객이 없다고 보고 정리하는 사이 새로 대상이 된 고객의 옛 방문은 남긴다", async () => {
+    const a = await customer("가", "중단");
+    await pool.query("UPDATE customers SET created_at = '2026-12-01'");
+    await visit(a, "2022-05-01");
+    assert.deepEqual((await purge([])).body.customers, { deleted: 0, skipped: 0 });
+    assert.deepEqual((await seen()).targets.map((t: { id: number }) => t.id), [a]);
+  });
+
   it("한 번에 다 못 지우면 남는 고객의 옛 방문은 남겨, 다음에도 대상으로 나온다", async () => {
     const a = await customer("가", "중단");
     const b = await customer("나", "중단");
