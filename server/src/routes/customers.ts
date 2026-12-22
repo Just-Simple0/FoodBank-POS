@@ -122,8 +122,9 @@ export function customersRouter(pool: Pool, deps: AccessDeps, now: () => Date): 
   // 제공 화면에 띄울 고객 정보와 이번 달 방문·이번 분기 생명사랑 여부.
   r.get("/:id/provision-status", async (req, res) => {
     const { id } = idParam.parse(req.params);
-    const { rows } = await pool.query<CustomerRow>(
-      "SELECT id, name, birth, gender, status, region1, phone_primary, note FROM customers WHERE id = $1",
+    const { rows } = await pool.query<CustomerRow & { address: string; last_visit: string | null }>(
+      `SELECT c.id, c.name, c.birth, c.gender, c.status, c.region1, c.address, c.phone_primary, c.note, lv.last_visit
+         FROM customers c, LATERAL (${LAST_VISIT_SQL}) lv WHERE c.id = $1`,
       [id],
     );
     const c = rows[0];
@@ -144,7 +145,8 @@ export function customersRouter(pool: Pool, deps: AccessDeps, now: () => Date): 
     const lastRow = last.rows[0];
     res.json({
       // 이용자구분·분류는 담당자에게 숨기는 열이라 여기서는 내보내지 않는다.
-      customer: { ...searchView(c), status: c.status, note: c.note },
+      customer: { ...searchView(c), address: c.address, status: c.status, note: c.note },
+      lastVisit: c.last_visit,
       visitedThisMonth: visitedOn,
       lifeloveThisQuarter: lifelove,
       quarter,

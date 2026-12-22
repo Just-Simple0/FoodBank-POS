@@ -186,8 +186,8 @@ describe("물품 제공 내역", () => {
     renderApp("/statistics");
     await user.click(await screen.findByRole("button", { name: /^김하늘 .+ 제공 내역 고치기$/ }));
     const dialog = await screen.findByRole("dialog");
-    await user.type(within(dialog).getByRole("textbox", { name: "바꿀 고객" }), "이바");
-    await user.click(within(dialog).getByRole("button", { name: "찾기" }));
+    await user.type(within(dialog).getByRole("combobox", { name: "바꿀 고객" }), "이바");
+    await user.click(await within(dialog).findByRole("option", { name: /이바다/ }));
     expect(await within(dialog).findByText("이바다")).toBeInTheDocument();
     await user.click(within(dialog).getByRole("button", { name: "저장" }));
     expect((await screen.findAllByText("제공 내역을 고쳤어요.")).length).toBeGreaterThan(0);
@@ -208,8 +208,8 @@ describe("물품 제공 내역", () => {
     renderApp("/statistics");
     await user.click(await screen.findByRole("button", { name: /^김하늘 .+ 제공 내역 고치기$/ }));
     const dialog = await screen.findByRole("dialog");
-    await user.type(within(dialog).getByRole("textbox", { name: "바꿀 고객" }), "이바");
-    await user.click(within(dialog).getByRole("button", { name: "찾기" }));
+    await user.type(within(dialog).getByRole("combobox", { name: "바꿀 고객" }), "이바");
+    await user.click(await within(dialog).findByRole("option", { name: /이바다/ }));
     expect(await within(dialog).findByText("이바다")).toBeInTheDocument();
     await user.click(within(dialog).getByRole("button", { name: "저장" }));
     // 새 제공과 같은 확인 창으로 묻고, 처음 초점은 취소에 있다(Enter를 다시 눌러도 바로 확인되지 않게)
@@ -235,8 +235,8 @@ describe("물품 제공 내역", () => {
     renderApp("/statistics");
     await user.click(await screen.findByRole("button", { name: /^김하늘 .+ 제공 내역 고치기$/ }));
     const dialog = await screen.findByRole("dialog");
-    await user.type(within(dialog).getByRole("textbox", { name: "바꿀 고객" }), "이바");
-    await user.click(within(dialog).getByRole("button", { name: "찾기" }));
+    await user.type(within(dialog).getByRole("combobox", { name: "바꿀 고객" }), "이바");
+    await user.click(await within(dialog).findByRole("option", { name: /이바다/ }));
     await within(dialog).findByText("이바다");
     await user.click(within(dialog).getByRole("button", { name: "승인 요청" }));
     const ask = await screen.findByRole("alertdialog", { name: "그래도 이 고객으로 옮길까요?" });
@@ -259,8 +259,8 @@ describe("물품 제공 내역", () => {
     renderApp("/statistics");
     await user.click(await screen.findByRole("button", { name: /^김하늘 .+ 제공 내역 고치기$/ }));
     const dialog = await screen.findByRole("dialog", { name: "제공 내역 고치기" });
-    await user.type(within(dialog).getByRole("textbox", { name: "바꿀 고객" }), "이바");
-    await user.click(within(dialog).getByRole("button", { name: "찾기" }));
+    await user.type(within(dialog).getByRole("combobox", { name: "바꿀 고객" }), "이바");
+    await user.click(await within(dialog).findByRole("option", { name: /이바다/ }));
     await within(dialog).findByText("이바다");
     await user.click(within(dialog).getByRole("button", { name: "저장" }));
     const ask = await screen.findByRole("alertdialog");
@@ -297,16 +297,16 @@ describe("물품 제공 내역", () => {
     renderApp("/statistics");
     await user.click(await screen.findByRole("button", { name: /^김하늘 .+ 제공 내역 고치기$/ }));
     const dialog = await screen.findByRole("dialog");
-    const search = within(dialog).getByRole("textbox", { name: "바꿀 고객" });
+    const search = within(dialog).getByRole("combobox", { name: "바꿀 고객" });
     await user.type(search, "이바");
-    await user.click(within(dialog).getByRole("button", { name: "찾기" }));
+    await user.click(await within(dialog).findByRole("option", { name: /이바다/ }));
     await within(dialog).findByText("이바다");
     await user.click(within(dialog).getByRole("button", { name: "저장" }));
     await waitFor(() => expect(release).toBeDefined());
     // 답이 오기 전에 다른 고객을 고른다
     await user.clear(search);
     await user.type(search, "박");
-    await user.click(within(dialog).getByRole("button", { name: "찾기" }));
+    await user.click(await within(dialog).findByRole("option", { name: /박구름/ }));
     await within(dialog).findByText("박구름");
     release!();
     await waitFor(() => expect(within(dialog).getByRole("button", { name: "저장" })).toBeEnabled());
@@ -330,8 +330,8 @@ describe("물품 제공 내역", () => {
     renderApp("/statistics");
     await user.click(await screen.findByRole("button", { name: /^김하늘 .+ 제공 내역 고치기$/ }));
     const dialog = await screen.findByRole("dialog");
-    await user.type(within(dialog).getByRole("textbox", { name: "바꿀 고객" }), "이바");
-    await user.click(within(dialog).getByRole("button", { name: "찾기" }));
+    await user.type(within(dialog).getByRole("combobox", { name: "바꿀 고객" }), "이바");
+    await user.click(await within(dialog).findByRole("option", { name: /이바다/ }));
     await within(dialog).findByText("이바다");
     await user.click(within(dialog).getByRole("button", { name: "저장" }));
     expect(await within(dialog).findByRole("alert")).toHaveTextContent("12월 3일");

@@ -35,6 +35,8 @@ export function useCartShortcuts(h: { undo: () => void; redo: () => void; submit
       if (e.altKey) return;
       const k = e.key.toLowerCase();
       if (k === "enter") {
+        // 처음 보는 바코드 등록 칸에서는 그 칸의 등록이다.
+        if (e.target instanceof Element && e.target.closest("[data-new-product]")) return;
         e.preventDefault();
         // 수량 칸처럼 칸을 떠날 때 반영되는 칸에서 눌렀으면 먼저 반영하고, 화면이 바뀐 뒤 저장한다.
         const t = e.target;

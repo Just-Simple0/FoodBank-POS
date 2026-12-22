@@ -1,128 +1,186 @@
 import { useEffect, useRef, useState, type Dispatch, type ReactNode } from "react";
-import { Button } from "../../components/Button";
+import { Button, IconButton } from "../../components/Button";
+import { CategoryTag } from "../../components/CategoryTag";
+import { EmptyState } from "../../components/EmptyState";
+import { Icon } from "../../components/Icon";
+import { Tag } from "../../components/Tag";
 import { cn } from "../../lib/cn";
-import { formatPoints, fromTenths, isEan13, toTenths } from "../../lib/points";
-import { maxQty, type CartAction, type CartLine } from "./cart";
+import { formatPoints, fromTenths, isEan13, toTenths, type Violation } from "../../lib/points";
+import { maxQty, type Cart, type CartAction, type CartLine } from "./cart";
+import { KeyHint } from "./CustomerSearch";
+import { isOverLine } from "./limits";
 import { useScanBurst } from "./scanBurst";
 
-const iconButton = "w-8 px-0 pointer-coarse:h-11 pointer-coarse:w-11";
+const headCell = "h-[42px] px-4 text-[13px] font-bold whitespace-nowrap text-mut";
+const cell = "h-[50px] border-t border-line2 px-4 py-1.5";
+/** 좁은 창에서 먼저 감추는 칸(점수 하나는 소계로 알 수 있다). */
+const priceCell = "@max-[560px]:hidden";
 
-/** 담은 물건 표. original이 있으면(교환) 원래 수량과 다른 줄을 표시한다. */
+/**
+ * 담은 물품 표. 기둥의 남은 높이를 채우고 안에서만 넘긴다. 아래에 되돌리기·다시 하기와 비우기(교환은 원래대로).
+ * original이 있으면(교환) 원래와 달라진 줄에 '원래 → 지금' 개수를 붙이고, 뺀 줄은 그은 채 그 자리에 남겨 다시 넣을 수 있게 한다.
+ */
 export function CartTable({
-  lines,
+  cart,
   dispatch,
+  violations,
   original,
-  emptyText = "바코드를 찍거나 상품 이름을 적어 담으세요.",
   onBarcode,
-  onEmpty,
+  onLostFocus,
 }: {
-  lines: readonly CartLine[];
+  cart: Cart;
   dispatch: Dispatch<CartAction>;
-  original?: ReadonlyMap<string, { quantity: number; name: string }>;
-  emptyText?: string;
+  violations: readonly Violation[];
+  original?: readonly CartLine[];
   /** 수량 칸에 바코드가 찍혔을 때 상품 칸으로 넘긴다. */
-  onBarcode?: (code: string) => void;
-  /** 마지막 줄을 빼서 초점을 둘 곳이 없을 때. */
-  onEmpty?: () => void;
+  onBarcode: (code: string) => void;
+  /** 누른 단추가 사라지거나 꺼져 초점을 둘 곳이 없을 때(상품 칸으로). */
+  onLostFocus: () => void;
 }) {
   const tableRef = useRef<HTMLDivElement>(null);
-  const removed = original ? [...original].filter(([k]) => !lines.some((l) => l.key === k)) : [];
+  const { lines } = cart;
+  // 교환은 원래 차례를 지킨다: 뺀 줄도 제자리에, 새로 담은 줄은 그 뒤에.
+  const rows: { line: CartLine; was?: number; gone?: boolean }[] = original
+    ? [
+        ...original.map((o) => {
+          const now = lines.find((l) => l.key === o.key);
+          return { line: now ?? o, was: o.quantity, gone: !now };
+        }),
+        ...lines.filter((l) => !original.some((o) => o.key === l.key)).map((line) => ({ line, was: 0 })),
+      ]
+    : lines.map((line) => ({ line }));
 
-  function remove(i: number) {
-    const l = lines[i]!;
-    const next = lines[i + 1] ?? lines[i - 1];
-    dispatch({ type: "remove", key: l.key });
-    // 누른 버튼이 사라지니 옆 줄의 빼기 버튼으로, 없으면 상품 칸으로 초점을 옮긴다.
+  function focusLater(selector: string | null) {
     requestAnimationFrame(() => {
-      const el = next && tableRef.current?.querySelector<HTMLElement>(`[data-remove="${next.key}"]`);
+      const el = selector && tableRef.current?.querySelector<HTMLElement>(selector);
       if (el) el.focus();
-      else onEmpty?.();
+      else onLostFocus();
     });
   }
-
-  if (lines.length === 0 && removed.length === 0) {
-    return (
-      <div className="rounded-panel border border-dashed border-line bg-surface/60 px-6 py-10 text-center text-mut">{emptyText}</div>
-    );
+  function remove(l: CartLine) {
+    const i = lines.indexOf(l);
+    const next = lines[i + 1] ?? lines[i - 1];
+    dispatch({ type: "remove", key: l.key });
+    // 누른 단추가 사라지니, 교환은 그 자리의 '다시 넣기'로, 제공은 옆 줄의 빼기로, 없으면 상품 칸으로 초점을 옮긴다.
+    if (original?.some((o) => o.key === l.key)) focusLater(`[data-restore="${l.key}"]`);
+    else focusLater(next ? `[data-remove="${next.key}"]` : null);
   }
+  function restore(l: CartLine) {
+    dispatch({ type: "add", line: l, quantity: l.quantity });
+    focusLater(`[data-remove="${l.key}"]`);
+  }
+
+  const history = cart.past.length > 0 || cart.future.length > 0;
   return (
-    <div ref={tableRef} className="overflow-x-auto rounded-panel border border-line bg-surface">
-      <table className="w-full min-w-[28rem] text-left">
-        <caption className="sr-only">담은 물건</caption>
-        <thead className="bg-chip text-sm text-mut">
-          <tr>
-            <th scope="col" className="px-4 py-2.5 font-semibold">
-              상품
-            </th>
-            <th scope="col" className="px-3 py-2.5 text-right font-semibold">
-              점수
-            </th>
-            <th scope="col" className="px-3 py-2.5 text-center font-semibold">
-              수량
-            </th>
-            <th scope="col" className="px-3 py-2.5 text-right font-semibold">
-              소계
-            </th>
-            <th scope="col" className="w-12 px-2 py-2.5">
-              <span className="sr-only">빼기</span>
-            </th>
-          </tr>
-        </thead>
-        <tbody>
-          {lines.map((l, i) => {
-            const was = original?.get(l.key)?.quantity;
-            const isNew = original !== undefined && was === undefined;
-            const changed = was !== undefined && was !== l.quantity;
-            return (
-              <tr key={l.key} data-row={l.key} className="border-t border-line">
-                <td className="max-w-[20rem] px-4 py-2">
-                  <div className="flex min-w-0 items-center gap-2">
-                    <span className="truncate font-semibold" title={l.name}>
-                      {l.name}
-                    </span>
-                    {isNew && <Mark tone="leaf">새로 담음</Mark>}
-                    {changed && <Mark tone="grain">원래 {was}개</Mark>}
-                  </div>
-                  {l.category && <div className="truncate text-[13px] text-mut">{l.category}</div>}
-                </td>
-                <td className="num px-3 py-2 text-right">{formatPoints(l.price)}</td>
-                <td className="px-3 py-2">
-                  <QtyStepper line={l} dispatch={dispatch} onBarcode={onBarcode} />
-                </td>
-                <td className="num px-3 py-2 text-right font-semibold">{formatPoints(fromTenths(toTenths(l.price) * l.quantity))}</td>
-                <td className="px-2 py-2 text-right">
-                  <Button size="sm" variant="quiet" className={iconButton} data-remove={l.key} aria-label={`${l.name} 빼기`} onClick={() => remove(i)}>
-                    <span aria-hidden className="text-lg leading-none">
-                      ×
-                    </span>
-                  </Button>
-                </td>
+    <div ref={tableRef} className="@container flex min-h-[180px] flex-1 flex-col overflow-hidden rounded-panel bg-surface shadow-card">
+      {rows.length === 0 ? (
+        <div className="flex min-h-0 flex-1 items-center justify-center">
+          <EmptyState title="담긴 물품이 없어요">바코드를 찍거나 상품 이름을 치면 여기에 담겨요.</EmptyState>
+        </div>
+      ) : (
+        <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain">
+          <table className="w-full border-collapse text-left text-[14.5px]">
+            <caption className="sr-only">담은 물품</caption>
+            <thead className="sticky top-0 z-10 bg-surface2">
+              <tr>
+                <th scope="col" className={headCell}>
+                  상품
+                </th>
+                <th scope="col" className={cn(headCell, priceCell, "text-right")}>
+                  점수
+                </th>
+                <th scope="col" className={headCell}>
+                  수량
+                </th>
+                <th scope="col" className={cn(headCell, "text-right")}>
+                  소계
+                </th>
+                <th scope="col" className="w-14 px-2">
+                  <span className="sr-only">빼기</span>
+                </th>
               </tr>
-            );
-          })}
-          {removed.map(([k, o]) => (
-            <tr key={k} className="border-t border-line text-mut">
-              <td colSpan={5} className="px-4 py-2 text-sm">
-                <span className="line-through">{o.name}</span> 원래 {o.quantity}개, 뺌
-              </td>
-            </tr>
-          ))}
-        </tbody>
-      </table>
+            </thead>
+            <tbody>
+              {rows.map(({ line: l, was, gone }) => {
+                const over = !gone && isOverLine(l, violations);
+                const now = gone ? 0 : l.quantity;
+                return (
+                  <tr key={l.key} data-row={l.key} className={gone ? "bg-surface3 text-mut" : over ? "bg-warnbg2" : undefined}>
+                    <td className={cell}>
+                      <span className="flex flex-wrap items-center gap-x-[9px] gap-y-1">
+                        {gone ? <s>{l.name}</s> : <b className="font-semibold">{l.name}</b>}
+                        <CategoryTag name={l.category} />
+                        {over && <Tag tone="red">한도 넘음</Tag>}
+                        {was !== undefined && was !== now && (
+                          <Tag tone={gone ? "neutral" : was === 0 ? "green" : "yellow"} className="num">
+                            {was}개 → {now}개
+                          </Tag>
+                        )}
+                      </span>
+                    </td>
+                    <td className={cn(cell, priceCell, "num text-right")}>{formatPoints(l.price)}</td>
+                    <td className={cell}>{gone ? <span className="num text-mut">0</span> : <QtyStepper line={l} dispatch={dispatch} onBarcode={onBarcode} />}</td>
+                    <td className={cn(cell, "num text-right whitespace-nowrap", !gone && "font-bold")}>
+                      {formatPoints(fromTenths(toTenths(l.price) * now))}점
+                    </td>
+                    <td className={cn(cell, "px-2 text-right")}>
+                      {gone ? (
+                        <IconButton icon="undo" label={`${l.name} 다시 넣기`} data-restore={l.key} onClick={() => restore(l)} />
+                      ) : (
+                        <IconButton icon="x" label={`${l.name} 빼기`} data-remove={l.key} onClick={() => remove(l)} />
+                      )}
+                    </td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+        </div>
+      )}
+      {(rows.length > 0 || history) && (
+        <Foot onLostFocus={onLostFocus}>
+          <Button size="sm" variant="quiet" icon="undo" onClick={() => dispatch({ type: "undo" })} disabled={!cart.past.length}>
+            되돌리기
+          </Button>
+          <Button size="sm" variant="quiet" icon="redo" onClick={() => dispatch({ type: "redo" })} disabled={!cart.future.length}>
+            다시 하기
+          </Button>
+          {original ? (
+            <Button size="sm" variant="quiet" icon="refresh" onClick={() => dispatch({ type: "reset", lines: [...original] })} disabled={sameLines(original, lines)}>
+              원래대로
+            </Button>
+          ) : (
+            <Button size="sm" variant="quiet" onClick={() => dispatch({ type: "clear" })} disabled={!lines.length}>
+              모두 비우기
+            </Button>
+          )}
+        </Foot>
+      )}
     </div>
   );
 }
 
-function Mark({ tone, children }: { tone: "leaf" | "grain"; children: ReactNode }) {
+/** 품목과 수량이 같은지(차례는 보지 않는다). */
+export function sameLines(a: readonly CartLine[], b: readonly CartLine[]) {
+  if (a.length !== b.length) return false;
+  const m = new Map(a.map((l) => [l.key, l.quantity]));
+  return b.every((l) => m.get(l.key) === l.quantity);
+}
+
+function Foot({ children, onLostFocus }: { children: ReactNode; onLostFocus: () => void }) {
+  const ref = useRef<HTMLDivElement>(null);
+  // 누른 단추가 더 할 일이 없어 꺼지면(모두 비움, 끝까지 되돌림) 초점이 사라지지 않게 상품 칸으로.
+  useEffect(() => {
+    const el = document.activeElement;
+    if (el instanceof HTMLButtonElement && el.disabled && !el.closest("fieldset:disabled") && ref.current?.contains(el)) onLostFocus();
+  });
   return (
-    <span
-      className={cn(
-        "inline-flex h-5 shrink-0 items-center rounded-full px-2 text-xs font-semibold",
-        tone === "leaf" ? "bg-mint text-forest" : "bg-warnbg text-warn",
-      )}
-    >
-      {children}
-    </span>
+    <div ref={ref} className="flex shrink-0 flex-wrap items-center justify-between gap-x-3 border-t border-line py-2 pr-4 pl-3 text-[13.5px]">
+      <div className="flex items-center gap-1">{children}</div>
+      <div aria-hidden className="flex items-center gap-2 text-[12.5px] text-mut @max-[560px]:hidden">
+        <KeyHint keys={["Ctrl", "Z"]}>되돌리기</KeyHint>·<KeyHint keys={["Ctrl", "Enter"]}>기록</KeyHint>
+      </div>
+    </div>
   );
 }
 
@@ -130,7 +188,7 @@ function Mark({ tone, children }: { tone: "leaf" | "grain"; children: ReactNode 
  * 수량: −/+ 는 바로, 숫자 칸은 Enter나 칸을 떠날 때 반영(글자마다 되돌리기 기록이 쌓이지 않게).
  * 한도를 넘는 수는 조용히 줄이지 않고 알린다(바코드가 잘못 찍혀 999개가 되는 일을 막는다).
  */
-function QtyStepper({ line, dispatch, onBarcode }: { line: CartLine; dispatch: Dispatch<CartAction>; onBarcode?: (code: string) => void }) {
+function QtyStepper({ line, dispatch, onBarcode }: { line: CartLine; dispatch: Dispatch<CartAction>; onBarcode: (code: string) => void }) {
   const [draft, setDraft] = useState(String(line.quantity));
   const [error, setError] = useState<string | null>(null);
   useEffect(() => setDraft(String(line.quantity)), [line.quantity]);
@@ -141,7 +199,7 @@ function QtyStepper({ line, dispatch, onBarcode }: { line: CartLine; dispatch: D
     // 칸에 있던 수 뒤에 바코드가 몰아 찍혔을 수 있다. 몰아 들어온 부분만 바코드로 본다.
     const code = isEan13(v) ? v : isEan13(burst.split(v).burst) ? burst.split(v).burst : null;
     burst.reset();
-    if (code && onBarcode) {
+    if (code) {
       setDraft(String(line.quantity));
       setError(null);
       onBarcode(code);
@@ -163,19 +221,10 @@ function QtyStepper({ line, dispatch, onBarcode }: { line: CartLine; dispatch: D
     dispatch({ type: "setQty", key: line.key, quantity: q });
   };
   return (
-    <div className="flex flex-col items-center">
-      <div className="flex items-center justify-center gap-1">
+    <div className="flex flex-col items-start">
+      <div className={cn("inline-flex h-[34px] items-center rounded-[10px] bg-btn px-0.5", error && "shadow-[inset_0_0_0_1.5px_var(--red)]")}>
         {/* 끝에 닿아도 disabled로 바꾸지 않는다(초점이 빠지면 바코드가 갈 곳을 잃는다). */}
-        <Button
-          size="sm"
-          variant="secondary"
-          className={iconButton}
-          aria-label={`${line.name} 하나 빼기`}
-          aria-disabled={line.quantity <= 1 || undefined}
-          onClick={() => step(-1)}
-        >
-          <span aria-hidden>−</span>
-        </Button>
+        <Step icon="minus" label={`${line.name} 하나 빼기`} end={line.quantity <= 1} onClick={() => step(-1)} />
         <input
           inputMode="numeric"
           pattern="[0-9]*"
@@ -183,10 +232,7 @@ function QtyStepper({ line, dispatch, onBarcode }: { line: CartLine; dispatch: D
           autoComplete="off"
           aria-label={`${line.name} 수량`}
           aria-invalid={!!error || undefined}
-          className={cn(
-            "num h-8 w-14 rounded-ctl border bg-surface text-center pointer-coarse:h-11",
-            error ? "border-red" : "border-line",
-          )}
+          className="num h-[30px] w-10 rounded-key bg-transparent text-center font-bold hover:bg-surface focus:bg-surface"
           value={draft}
           onChange={(e) => {
             const v = e.target.value.replace(/\D/g, "");
@@ -202,20 +248,26 @@ function QtyStepper({ line, dispatch, onBarcode }: { line: CartLine; dispatch: D
             }
           }}
         />
-        <Button
-          size="sm"
-          variant="secondary"
-          className={iconButton}
-          aria-label={`${line.name} 하나 더`}
-          aria-disabled={line.quantity >= max || undefined}
-          onClick={() => step(1)}
-        >
-          <span aria-hidden>+</span>
-        </Button>
+        <Step icon="plus" label={`${line.name} 하나 더`} end={line.quantity >= max} onClick={() => step(1)} />
       </div>
-      <p aria-live="polite" className="text-xs font-medium text-red">
+      <p aria-live="polite" className="text-[12.5px] font-semibold text-red">
         {error}
       </p>
     </div>
+  );
+}
+
+function Step({ icon, label, end, onClick }: { icon: "minus" | "plus"; label: string; end: boolean; onClick: () => void }) {
+  return (
+    <button
+      type="button"
+      aria-label={label}
+      title={label}
+      aria-disabled={end || undefined}
+      onClick={onClick}
+      className={cn("inline-flex size-[30px] shrink-0 items-center justify-center rounded-ctl-sm transition-colors duration-150 ease-out", end ? "text-dis" : "text-forest hover:bg-btnp")}
+    >
+      <Icon name={icon} />
+    </button>
   );
 }

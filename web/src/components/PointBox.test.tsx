@@ -1,7 +1,7 @@
 import { render, screen } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
 import { categoryColor } from "../lib/category";
-import { PointBox, sumByCategory } from "./PointBox";
+import { PointBox, PointLegend, sumByCategory } from "./PointBox";
 
 describe("점수 상자", () => {
   it("분류별로 모으고, 반 점이 이어져도 칸 수가 합계와 맞는다", () => {
@@ -24,6 +24,28 @@ describe("점수 상자", () => {
     const { container } = render(<PointBox parts={[{ category: "곡물", points: 31.5 }]} original={28} />);
     expect(screen.getByRole("img", { name: "점수 31.5점, 한도 30점에서 1.5점 넘음, 원래 28점" })).toBeInTheDocument();
     expect(container.querySelectorAll("i")).toHaveLength(32);
+  });
+
+  it("분류 한도를 넘긴 점수에만 빗금을 긋고, 범례에 몇 개 넘었는지 붙인다", () => {
+    const parts = [{ category: "음료", points: 4.5, over: { points: 1.5, count: 1 } }];
+    const { container } = render(
+      <>
+        <PointBox parts={parts} />
+        <PointLegend parts={parts} />
+      </>,
+    );
+    const hatched = [...container.querySelectorAll<HTMLElement>('[data-hatch="over"]')];
+    expect(hatched.map((h) => h.style.width)).toEqual(["100%", "50%"]);
+    expect(screen.getByText("음료 4.5점 · 1개 넘음")).toBeInTheDocument();
+  });
+
+  it("교환: 원래보다 늘어난 만큼은 빗금, 모자란 칸은 점선", () => {
+    const { container, rerender } = render(<PointBox parts={[{ category: "곡물", points: 16 }]} original={13} />);
+    expect(container.querySelectorAll('[data-hatch="added"]')).toHaveLength(3);
+    expect(container.querySelectorAll("[data-lost]")).toHaveLength(0);
+    rerender(<PointBox parts={[{ category: "곡물", points: 10 }]} original={13} />);
+    expect(container.querySelectorAll('[data-hatch="added"]')).toHaveLength(0);
+    expect(container.querySelectorAll("[data-lost]")).toHaveLength(3);
   });
 
   it("넘은 반 점은 반 칸만 긋고, 아주 큰 점수여도 칸은 한 줄만 더 그린다", () => {

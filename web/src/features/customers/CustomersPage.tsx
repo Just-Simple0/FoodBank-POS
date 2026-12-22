@@ -38,7 +38,7 @@ export function CustomersPage() {
   const [sp, setSp] = useSearchParams();
   const params = readParams(sp, manager);
   const list = useCustomerList(params);
-  const [editor, setEditor] = useState<EditorTarget | null>(null);
+  const [editor, setEditor] = useState<EditorTarget | null>(() => (sp.get("new") === "1" ? { kind: "new" } : null));
   const [importing, setImporting] = useState(false);
   const [exporting, setExporting] = useState(false);
 
