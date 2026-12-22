@@ -34,6 +34,8 @@ export function Toaster() {
           title: "keep-lines",
           description: "text-on-soft",
           error: "!bg-red !pr-3",
+          // 되돌리기: 진한 바탕 위의 글자 단추.
+          actionButton: "order-last -my-1.5 -mr-2 ml-1 h-8.5 shrink-0 rounded-ctl-sm bg-on/15 px-3 text-[13.5px] font-bold text-on hover:bg-on/25",
           closeButton:
             "!static order-last ml-1 inline-flex !size-7 shrink-0 items-center justify-center rounded-ctl-sm !border-0 !bg-transparent !text-on hover:!bg-on/15 !transform-none",
         },

@@ -1,31 +1,35 @@
 import { useQueryClient } from "@tanstack/react-query";
-import { useEffect, useId, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
+import { useEffect, useId, useRef, useState, type ReactNode, type RefObject } from "react";
 import { useBlocker, type Location } from "react-router";
 import { ApiError } from "../../api/client";
 import {
   createProduct,
+  createProducts,
   deleteProduct,
-  makeStoreBarcode,
   policyBoardKey,
   productKey,
   productsKey,
   updateProduct,
   useProduct,
+  useProductsCheck,
+  type ProductInput,
   type ProductView,
 } from "../../api/products";
-import { useCategories, type Product } from "../../api/provision";
+import type { Product } from "../../api/provision";
+import { CheckPanel, JotTray, LoadBar } from "../../components/AddMany";
 import { Button } from "../../components/Button";
 import { ConfirmDialog } from "../../components/ConfirmDialog";
 import { ErrorBox } from "../../components/ErrorBox";
-import { ComboArrow, comboClass, Field, inputClass } from "../../components/Field";
-import { Icon } from "../../components/Icon";
 import { Note } from "../../components/Note";
 import { PanelBar, SidePanel } from "../../components/SidePanel";
 import { toastError, toastInfo, toastSuccess } from "../../components/toast";
-import { formatDateTime, formatDay, todayKst } from "../../lib/format";
+import { useAddMany, useBatchSave } from "../../lib/addMany";
+import { formatCount, formatDateTime, formatDay, todayKst } from "../../lib/format";
 import { josa } from "../../lib/josa";
-import { formatPoints, isEan13 } from "../../lib/points";
-import { BARCODE_REQUIRED, tidyBarcode, validateProduct, type ProductErrors, type ProductForm } from "./validate";
+import { formatPoints } from "../../lib/points";
+import { askKey, askOf, checkProducts, ownedBy } from "./check";
+import { FIELDS, LABEL, productFieldId, ProductFields } from "./ProductFields";
+import { BARCODE_REQUIRED, validateProduct, type ProductErrors, type ProductForm } from "./validate";
 
 export type ProductTarget = { kind: "new" } | { kind: "edit"; id: number };
 
@@ -36,13 +40,13 @@ type Ask =
   /** 저장하려는 바코드를 다른 상품이 쓰고 있다. */
   | { kind: "barcode"; other: OtherProduct }
   /** 그 상품을 열려는데 적던 내용이 있다. */
-  | { kind: "open-other"; other: OtherProduct };
+  | { kind: "open-other"; other: OtherProduct }
+  /** 적어 둔 것을 불러오려는데 아래 칸에 적던 내용이 있다. */
+  | { kind: "load"; key: number };
 type OtherProduct = Product & { createdAt?: string };
 
 const EMPTY: ProductForm = { name: "", category: "", price: "", barcode: "" };
 const formOf = (p: Product): ProductForm => ({ name: p.name, category: p.category, price: String(p.price), barcode: p.barcode ?? "" });
-const LABEL: Record<keyof ProductForm, string> = { name: "상품 이름", category: "분류", price: "점수", barcode: "바코드" };
-const FIELDS = Object.keys(LABEL) as (keyof ProductForm)[];
 const changedFields = (a: ProductForm, b: ProductForm) => FIELDS.filter((k) => a[k] !== b[k]);
 
 interface Props {
@@ -52,6 +56,8 @@ interface Props {
   onOpen: (id: number) => void;
   /** 새로 추가한 상품의 정보 판으로 바꾼다. */
   onCreated?: (id: number) => void;
+  /** 이어서 적은 여러 상품을 한 번에 추가한 뒤. 없으면 onClose. */
+  onCreatedMany?: (ids: number[]) => void;
   /** 책임자가 지운 뒤. 없으면 onClose. */
   onDeleted?: () => void;
   /** 열 때 칸으로 초점을 옮길지. 표에서 ↑↓로 훑으며 바꿔 여는 동안에는 초점을 표에 둔다. */
@@ -70,12 +76,11 @@ export function ProductPanel(props: Props) {
   return <PanelFor key={props.target.kind === "edit" ? props.target.id : "new"} {...props} />;
 }
 
-function PanelFor({ target, manager, onClose, onOpen, onCreated, onDeleted, takeFocus = true, floating = false, restoreFocus }: Props) {
+function PanelFor({ target, manager, onClose, onOpen, onCreated, onCreatedMany, onDeleted, takeFocus = true, floating = false, restoreFocus }: Props) {
   const qc = useQueryClient();
   const isNew = target.kind === "new";
   const id = target.kind === "edit" ? target.id : null;
   const detail = useProduct(id);
-  const categories = useCategories();
   const uid = useId();
   const [form, setForm] = useState<ProductForm>(EMPTY);
   /** 불러온(또는 막 저장한) 값과 그 판. 아직 못 받았으면 null. */
@@ -85,7 +90,6 @@ function PanelFor({ target, manager, onClose, onOpen, onCreated, onDeleted, take
   const [stale, setStale] = useState(false);
   const [pending, setPending] = useState(false);
   const [reloading, setReloading] = useState(false);
-  const [making, setMaking] = useState(false);
   /** 「바코드 만들기」로 넣은 번호. 칸이 그대로인 동안 안내를 보여 준다. */
   const [madeCode, setMadeCode] = useState<string | null>(null);
   /** 빈 판에서 바코드부터 찍었다. */
@@ -94,6 +98,31 @@ function PanelFor({ target, manager, onClose, onOpen, onCreated, onDeleted, take
   /** 지울지 물을 때 보여 준 상품. 묻는 사이 다른 자리에서 고치면 판은 새 내용을 따라가지만, 지우기는 물었던 판으로 보내 서버가 막게 한다. */
   const [asked, setAsked] = useState<{ name: string; version: string | null } | null>(null);
   const [alreadyRequested, setAlreadyRequested] = useState(false);
+
+  // ── 여러 개 이어서 추가(#38, PRD-12·13) ──
+  const many = useAddMany<ProductForm>({
+    words: { unit: "건", nameless: "이름 없는 상품" },
+    empty: () => EMPTY,
+    carry: ["category"],
+    nameOf: (f) => f.name,
+    changed: changedFields,
+    form,
+    setForm,
+    fill(f) {
+      setForm(f);
+      setBase({ form: f, version: null });
+      setErrors({});
+      setAsk((a) => {
+        if (a?.kind === "discard") a.stay?.();
+        return null;
+      });
+      setMadeCode(null);
+      setScannedFirst(false);
+      wantFocus.current = "name";
+    },
+    focusFirst: () => focusField("name"),
+  });
+  const batch = useBatchSave(many.jots);
 
   const dirty = base !== null && changedFields(form, base.form).length > 0;
   /** 저장하거나 새 정보를 받는 동안에는 칸을 받지 않는다(늦게 온 답이 적은 값을 덮지 않게). */
@@ -107,12 +136,14 @@ function PanelFor({ target, manager, onClose, onOpen, onCreated, onDeleted, take
       alive.current = false;
     };
   }, []);
-  const latest = useRef({ form, dirty });
+  /** 나가면 잃을 것이 있는지(적던 것, 적어 둔 것). */
+  const unsaved = dirty || many.jots.length > 0;
+  const latest = useRef({ unsaved, ask });
   useEffect(() => {
-    latest.current = { form, dirty };
+    latest.current = { unsaved, ask };
   });
 
-  const fieldId = (k: keyof ProductForm) => `${uid}-${k}`;
+  const fieldId = (k: keyof ProductForm) => productFieldId(uid, k);
   const focusField = (k: keyof ProductForm) => document.getElementById(fieldId(k))?.focus();
   /** 다음에 그려진 뒤 초점을 둘 칸(칸이 이제 생기거나 막혔다 풀리는 때는 바로 줄 수 없다). */
   const wantFocus = useRef<keyof ProductForm | null>(null);
@@ -159,47 +190,15 @@ function PanelFor({ target, manager, onClose, onOpen, onCreated, onDeleted, take
     if (locked.current) return;
     setForm((f) => ({ ...f, [k]: v }));
     if (errors[k]) setErrors((e) => ({ ...e, [k]: undefined }));
+    many.touch(k);
     // 바코드를 고치면 겹쳤다는 띠는 거둔다.
     if (k === "barcode" && ask?.kind === "barcode") setAsk(null);
   };
 
-  /** 비어 있는 꼭 적는 칸(이름 → 점수 → 바코드). */
-  const firstEmpty = (f: ProductForm) => (["name", "price", "barcode"] as const).find((k) => f[k].trim() === "");
-
-  // 바코드 리더기는 번호 끝에 Enter를 보낸다. 그때 저장하지 않고 다음 빈 칸으로 간다.
-  function onBarcodeEnter(e: KeyboardEvent<HTMLInputElement>) {
-    if (e.key !== "Enter" || e.nativeEvent.isComposing || e.ctrlKey || e.metaKey) return;
-    e.preventDefault();
-    const empty = firstEmpty(form);
-    if (isNew && isEan13(tidyBarcode(form.barcode))) setScannedFirst(true);
-    if (empty) focusField(empty);
-  }
-  // 판을 열면 커서가 상품 이름 칸에 있다. 거기서 바로 바코드를 찍으면 바코드 칸으로 옮겨 넣는다.
-  function onNameEnter(e: KeyboardEvent<HTMLInputElement>) {
-    if (e.key !== "Enter" || e.nativeEvent.isComposing || !isNew || form.barcode !== "" || !isEan13(form.name.trim())) return;
-    e.preventDefault();
-    const code = form.name.trim();
+  function scanFirst(code: string) {
     setForm((f) => ({ ...f, name: "", barcode: code }));
     setErrors({});
     setScannedFirst(true);
-  }
-
-  async function makeBarcode() {
-    if (making || locked.current) return;
-    const before = form.barcode;
-    setMaking(true);
-    try {
-      const code = await makeStoreBarcode();
-      // 기다리는 사이 바코드를 찍었거나 저장·다시 받기를 시작했으면 그 값을 덮지 않는다.
-      if (!alive.current || locked.current || latest.current.form.barcode !== before) return;
-      setMadeCode(code);
-      set("barcode", code);
-      focusField(firstEmpty({ ...latest.current.form, barcode: code }) ?? "barcode");
-    } catch (err) {
-      toastError(err, "바코드를 만들지 못했어요. 잠시 뒤 다시 눌러 주세요.");
-    } finally {
-      if (alive.current) setMaking(false);
-    }
   }
 
   function invalidate() {
@@ -268,6 +267,73 @@ function PanelFor({ target, manager, onClose, onOpen, onCreated, onDeleted, take
     }
   }
 
+  /** 지금 칸의 빈 칸·형식만 본다. 틀렸으면 첫 틀린 칸으로. 바코드 겹침과 같은 이름은 점검에서 한 번에 본다. */
+  function formOk(): boolean {
+    const v = validateProduct(form);
+    setErrors(v.errors);
+    const first = FIELDS.find((k) => v.errors[k]);
+    if (first) focusField(first);
+    return !first;
+  }
+  /** 「하나 더」(Alt+Enter). */
+  function more() {
+    if (locked.current || many.loaded || !formOk()) return;
+    many.push();
+  }
+  /** 주 단추(Ctrl+Enter). */
+  function submit() {
+    if (locked.current) return;
+    if (many.loaded) {
+      if (formOk()) many.putBack();
+    } else if (many.jots.length > 0) many.toCheck();
+    else void save();
+  }
+  function loadJot(key: number) {
+    if (locked.current) return;
+    if (many.loaded?.key === key) focusField("name");
+    else if (many.atRisk) {
+      if (ask?.kind === "discard") ask.stay?.();
+      setAsk({ kind: "load", key });
+    }
+    else many.load(key);
+  }
+  function removeJot(key: number) {
+    if (locked.current) return;
+    if (ask?.kind === "load" && ask.key === key) setAsk(null);
+    many.remove(key);
+  }
+
+  // 점검: 등록된 상품과 견준 결과. 저장됐는지 모르는 동안에는 다시 견주지 않는다(방금 저장된 자기 자신과 겹쳤다고 막히지 않게).
+  const check = useProductsCheck(many.jots.map((j) => askOf(j.form)), many.checking && !batch.unsure && !batch.saving);
+  const found = new Map(check.data?.asked.map((a, i) => [askKey(a), check.data!.rows[i]!]));
+  const results = many.checking ? checkProducts(many.jots.map((j) => j.form), found, batch.blocked) : [];
+
+  async function commit() {
+    const products = many.jots.map((j) => validateProduct(j.form).input);
+    if (products.length === 0 || !products.every((p): p is ProductInput => p !== undefined)) return;
+    many.dropUndo();
+    await batch.save({
+      payload: products,
+      send: (requestId) => createProducts(requestId, products),
+      onSaved(ids, open) {
+        invalidate();
+        toastSuccess(`상품 ${formatCount(ids.length)}개를 추가했어요.`);
+        if (!open) return;
+        leaving.current = true;
+        const a = latest.current.ask;
+        // 저장하는 사이 다른 데로 가려다 멈췄으면 가던 곳으로.
+        if (a?.kind === "discard" && a.stay) a.go();
+        else (onCreatedMany ?? onClose)(ids);
+      },
+      reason(r) {
+        if (r.code === "BARCODE_EXISTS") return ownedBy((r.product as Product).name);
+        if (r.code === "BARCODE_REPEATED") return "적어 둔 다른 상품과 바코드가 같아요. 다시 찍거나 바코드 만들기를 눌러 주세요.";
+        if (r.code === "BARCODE_REQUIRED") return BARCODE_REQUIRED;
+        return "저장할 수 없는 값이 있어요. 고치기를 눌러 살펴봐 주세요.";
+      },
+    });
+  }
+
   async function reload() {
     if (locked.current) return;
     locked.current = true;
@@ -291,17 +357,24 @@ function PanelFor({ target, manager, onClose, onOpen, onCreated, onDeleted, take
     run();
   };
   function cancelAsk() {
-    const back = ask?.kind === "discard" ? lastField.current : "barcode";
+    const back = ask?.kind === "discard" || ask?.kind === "load" ? lastField.current : "barcode";
     if (ask?.kind === "discard") ask.stay?.();
-    wantFocus.current = back;
+    // 점검 중이면 초점은 점검 판이 맡는다.
+    if (!many.checking) wantFocus.current = back;
     setAsk(null);
   }
   /** ×, 취소, Esc. 물음이 떠 있을 때의 Esc는 「계속 고치기」다. */
   function requestClose() {
-    if (pending) return;
+    if (pending || batch.saving) return;
     if (ask) cancelAsk();
-    else if (dirty) setAsk({ kind: "discard", confirmLabel: "버리고 닫기", go: () => go(onClose) });
+    else if (unsaved) setAsk({ kind: "discard", confirmLabel: "버리고 닫기", go: () => go(onClose) });
     else onClose();
+  }
+
+  /** 불러와 고치는 중의 Esc·「고치지 않기」는 그 건만 그대로 두고 빈 칸으로 돌아간다. */
+  function escape() {
+    if (many.loaded && !ask) many.unload();
+    else requestClose();
   }
 
   const missing = !isNew && base !== null && base.form.barcode === "" && form.barcode === "";
@@ -312,12 +385,15 @@ function PanelFor({ target, manager, onClose, onOpen, onCreated, onDeleted, take
   const p = detail.data;
 
   let description: ReactNode;
-  if (isNew) {
+  if (many.loaded) description = `${many.loadedIndex + 1}번째 상품이에요. 고치면 같은 자리로 돌아가요.`;
+  else if (isNew) {
     const left = (["name", "price"] as const).filter((k) => form[k].trim() === "").map((k) => LABEL[k]);
     description =
       scannedFirst && form.barcode !== "" && left.length > 0
         ? `바코드를 읽었어요. ${left.length === 2 ? "상품 이름과 점수를" : josa(left[0]!, "을/를")} 적어 주세요.`
-        : "상품 이름, 점수, 바코드를 모두 적어요.";
+        : many.jots.length > 0
+          ? "다 적었으면 점검하기로 한 번에 살펴보고 추가해요."
+          : "상품 이름, 점수, 바코드를 모두 적어요.";
   } else if (loaded && p) description = `등록 ${formatDateTime(p.createdAt)}`;
 
   let bar: ReactNode;
@@ -326,8 +402,8 @@ function PanelFor({ target, manager, onClose, onOpen, onCreated, onDeleted, take
     bar = (
       <PanelBar
         key="discard"
-        title={isNew ? "적은 내용을 버릴까요?" : "고친 내용을 버릴까요?"}
-        items={[isNew || !names.length ? "저장하지 않으면 적은 내용이 사라져요." : `${josa(names.join("·"), "을/를")} 고쳤어요. 저장하지 않으면 사라져요.`]}
+        title={many.discard?.title ?? (isNew ? "적은 내용을 버릴까요?" : "고친 내용을 버릴까요?")}
+        items={[many.discard ? many.discard.item : isNew || !names.length ? "저장하지 않으면 적은 내용이 사라져요." : `${josa(names.join("·"), "을/를")} 고쳤어요. 저장하지 않으면 사라져요.`]}
       >
         <Button variant="danger-soft" onClick={ask.go}>
           {ask.confirmLabel}
@@ -337,6 +413,9 @@ function PanelFor({ target, manager, onClose, onOpen, onCreated, onDeleted, take
         </Button>
       </PanelBar>
     );
+  } else if (ask?.kind === "load") {
+    const j = many.jots.find((x) => x.key === ask.key);
+    if (j) bar = <LoadBar key="load" many={many} target={j.form} onLoad={() => many.load(j.key)} onStay={cancelAsk} />;
   } else if (ask?.kind === "barcode") {
     const o = ask.other;
     bar = (
@@ -372,8 +451,8 @@ function PanelFor({ target, manager, onClose, onOpen, onCreated, onDeleted, take
     <>
       {!floating && (
         <LeaveGuard
-          active={() => latest.current.dirty && !leaving.current}
-          dirty={dirty}
+          active={() => latest.current.unsaved && !leaving.current}
+          dirty={unsaved}
           onBlock={(next, proceed, reset) =>
             setAsk({
               kind: "discard",
@@ -384,172 +463,144 @@ function PanelFor({ target, manager, onClose, onOpen, onCreated, onDeleted, take
           }
         />
       )}
-      <SidePanel
-        title={isNew ? "상품 추가" : "상품 정보"}
-        description={description}
-        onClose={requestClose}
-        onSubmit={loaded ? () => void save() : undefined}
-        floating={floating}
-        restoreFocus={restoreFocus}
-        // 초점을 두고 여는 때는 지금 초점 그대로(다시 초점을 줘도 아무 일도 없다).
-        initialFocus={() => (takeFocus ? null : (document.activeElement as HTMLElement | null))}
-        top={
-          stale ? (
-            <>
-              <Note tone="yellow" role="alert">
-                {"다른 자리에서 이 상품을 먼저 고쳤어요. 새 정보를 불러온 뒤 다시 고쳐 주세요. \n지금 적은 내용은 사라져요."}
-              </Note>
-              <Button size="sm" icon="refresh" autoFocus pending={reloading} className="self-start" onClick={() => void reload()}>
-                새 정보 불러오기
-              </Button>
-            </>
-          ) : loaded && p?.duplicateBarcode && form.barcode === base.form.barcode ? (
-            <Note tone="yellow">{"이 바코드를 쓰는 상품이 또 있어요(옛 데이터). \n바코드를 찍으면 어느 상품이 담길지 알 수 없으니, 하나만 남기고 정리해 주세요."}</Note>
-          ) : undefined
-        }
-        bar={bar}
-        footer={
-          loaded && (
-            <>
-              {isNew ? (
-                <span />
-              ) : (
-                <Button
-                  size="sm"
-                  variant="danger-soft"
-                  disabled={reloading}
-                  onClick={() => {
-                    setAlreadyRequested(false);
-                    setAsked({ name: base!.form.name, version: base!.version });
-                    setConfirmDelete(true);
-                  }}
-                >
-                  {manager ? "상품 지우기" : "삭제 요청"}
+      {many.checking ? (
+        <CheckPanel
+          title="추가할 상품 점검"
+          unit="건"
+          listLabel="점검할 상품"
+          empty="점검할 상품이 없어요."
+          rows={many.jots.map((j, i) => ({
+            ...results[i]!,
+            key: j.key,
+            name: many.nameOf(j.form),
+            meta: (
+              <>
+                {j.form.category.trim() || "분류 없음"} · {j.form.price.trim() ? `${j.form.price.trim()}점` : "점수 없음"} ·{" "}
+                <span className="num" translate="no">
+                  {j.form.barcode.trim() || "바코드 없음"}
+                </span>
+              </>
+            ),
+          }))}
+          checking={results.some((r) => r.state === "wait") && !check.isError}
+          failed={check.isError && results.some((r) => r.state === "wait") ? { onRetry: () => void check.refetch(), retrying: check.isFetching } : undefined}
+          saving={batch.saving}
+          unsure={batch.unsure}
+          submitLabel={`${formatCount(many.jots.length)}건 추가`}
+          attention={batch.attention}
+          editTitle={(n) => `${n}번째 상품 고치기`}
+          editor={(key, finish) => {
+            const j = many.jots.find((x) => x.key === key)!;
+            return <RowEditor form={j.form} barcodeOwner={found.get(askKey(askOf(j.form)))?.barcodeOwner?.name} finish={finish} onSave={(f) => many.update(key, f)} />;
+          }}
+          onRemove={many.remove}
+          onBack={many.toWrite}
+          onCommit={() => void commit()}
+          onClose={requestClose}
+          bar={bar}
+          onBarEscape={cancelAsk}
+        />
+      ) : (
+        <SidePanel
+          title={many.loaded ? "적어 둔 상품 고치기" : isNew ? "상품 추가" : "상품 정보"}
+          description={description}
+          onClose={requestClose}
+          onEscape={escape}
+          onSubmit={loaded ? submit : undefined}
+          onMore={isNew && !many.loaded ? more : undefined}
+          floating={floating}
+          restoreFocus={restoreFocus}
+          // 초점을 두고 여는 때는 지금 초점 그대로(다시 초점을 줘도 아무 일도 없다).
+          initialFocus={() => (takeFocus ? null : (document.activeElement as HTMLElement | null))}
+          top={
+            stale ? (
+              <>
+                <Note tone="yellow" role="alert">
+                  {"다른 자리에서 이 상품을 먼저 고쳤어요. 새 정보를 불러온 뒤 다시 고쳐 주세요. \n지금 적은 내용은 사라져요."}
+                </Note>
+                <Button size="sm" icon="refresh" autoFocus pending={reloading} className="self-start" onClick={() => void reload()}>
+                  새 정보 불러오기
                 </Button>
-              )}
-              <span className="flex items-center gap-2">
-                <Button keys={["Esc"]} onClick={requestClose}>
-                  취소
-                </Button>
-                <Button type="submit" variant="primary" keys={["Ctrl", "Enter"]} pending={pending} disabled={saveBlocked}>
-                  {isNew ? "추가" : "저장"}
-                </Button>
-              </span>
-            </>
-          )
-        }
-      >
-        {loadFailed ? (
-          <ErrorBox
-            title={detail.error instanceof ApiError && detail.error.status === 404 ? "상품을 찾지 못했어요" : "상품 정보를 불러오지 못했어요"}
-            onRetry={() => void detail.refetch()}
-            retrying={detail.isFetching}
-          >
-            {detail.error instanceof ApiError && detail.error.status === 404 ? "그사이 지워졌을 수 있어요." : undefined}
-          </ErrorBox>
-        ) : !loaded ? (
-          <Skeleton />
-        ) : (
-          <fieldset
-            disabled={reloading}
-            aria-busy={pending || undefined}
-            className="contents"
-            onFocus={(e) => {
-              const k = FIELDS.find((f) => fieldId(f) === e.target.id);
-              if (k) lastField.current = k;
-            }}
-          >
-            <Field id={fieldId("name")} label={LABEL.name} error={errors.name}>
-              <input
-                id={fieldId("name")}
-                name="product-name"
-                autoComplete="off"
-                maxLength={80}
-                value={form.name}
-                onChange={(e) => set("name", e.target.value)}
-                onKeyDown={onNameEnter}
-                aria-required
-                aria-invalid={!!errors.name || undefined}
-                aria-describedby={errors.name ? `${fieldId("name")}-error` : undefined}
-                className={inputClass(!!errors.name)}
-              />
-            </Field>
-            <div className="grid grid-cols-[1.4fr_1fr] items-start gap-3.5">
-              <Field id={fieldId("category")} label={LABEL.category} hint="비워도 돼요" error={errors.category}>
-                <div className="relative">
-                  <input
-                    id={fieldId("category")}
-                    name="product-category"
-                    autoComplete="off"
-                    list={`${uid}-categories`}
-                    maxLength={40}
-                    placeholder="고르거나 적어요"
-                    value={form.category}
-                    onChange={(e) => set("category", e.target.value)}
-                    aria-invalid={!!errors.category || undefined}
-                    aria-describedby={errors.category ? `${fieldId("category")}-error` : undefined}
-                    className={inputClass(!!errors.category, comboClass)}
-                  />
-                  <ComboArrow />
-                </div>
-                <datalist id={`${uid}-categories`}>
-                  {categories.data?.map((c) => (
-                    <option key={c} value={c} />
-                  ))}
-                </datalist>
-              </Field>
-              <Field id={fieldId("price")} label={LABEL.price} error={errors.price}>
-                <input
-                  id={fieldId("price")}
-                  name="product-price"
-                  inputMode="decimal"
-                  autoComplete="off"
-                  placeholder="예: 1.5"
-                  value={form.price}
-                  onChange={(e) => set("price", e.target.value)}
-                  aria-required
-                  aria-invalid={!!errors.price || undefined}
-                  aria-describedby={errors.price ? `${fieldId("price")}-error` : undefined}
-                  className={inputClass(!!errors.price, "num")}
-                />
-              </Field>
-            </div>
-            <div className="flex items-start gap-3.5">
-              <div className="min-w-0 flex-1">
-                <Field id={fieldId("barcode")} label={LABEL.barcode} error={barcodeErr}>
-                  <div className="relative">
-                    <input
-                      id={fieldId("barcode")}
-                      name="product-barcode"
-                      inputMode="numeric"
-                      autoComplete="off"
-                      spellCheck={false}
-                      placeholder="리더기로 찍거나 ‘바코드 만들기’"
-                      value={form.barcode}
-                      onChange={(e) => set("barcode", e.target.value.replace(/[^\d\s-]/g, "").slice(0, 17))}
-                      onKeyDown={onBarcodeEnter}
-                      aria-required
-                      aria-invalid={!!barcodeErr || undefined}
-                      aria-describedby={barcodeErr ? `${fieldId("barcode")}-error` : madeCode === form.barcode ? `${fieldId("barcode")}-made` : undefined}
-                      className={inputClass(!!barcodeErr, "num pr-10")}
-                    />
-                    <Icon name="scan" className="pointer-events-none absolute top-1/2 right-3.5 -translate-y-1/2 text-mut" />
-                  </div>
-                  {madeCode !== null && madeCode === form.barcode && !barcodeErr && (
-                    <p id={`${fieldId("barcode")}-made`} role="status" className="text-[12.5px] text-mut">
-                      가게 안에서만 쓰는 번호예요. 시중 상품·등록된 바코드와 겹치지 않아요.
-                    </p>
+              </>
+            ) : many.jots.length > 0 ? (
+              <JotTray many={many} asking={ask?.kind === "load" ? ask.key : undefined} onLoad={loadJot} onRemove={removeJot} />
+            ) : loaded && p?.duplicateBarcode && form.barcode === base.form.barcode ? (
+              <Note tone="yellow">{"이 바코드를 쓰는 상품이 또 있어요(옛 데이터). \n바코드를 찍으면 어느 상품이 담길지 알 수 없으니, 하나만 남기고 정리해 주세요."}</Note>
+            ) : undefined
+          }
+          bar={bar}
+          footer={
+            loaded && (
+              <>
+                {isNew ? (
+                  <span />
+                ) : (
+                  <Button
+                    size="sm"
+                    variant="danger-soft"
+                    disabled={reloading}
+                    onClick={() => {
+                      setAlreadyRequested(false);
+                      setAsked({ name: base!.form.name, version: base!.version });
+                      setConfirmDelete(true);
+                    }}
+                  >
+                    {manager ? "상품 지우기" : "삭제 요청"}
+                  </Button>
+                )}
+                <span className="flex flex-wrap items-center justify-end gap-2">
+                  <Button keys={["Esc"]} onClick={escape}>
+                    {many.loaded ? "고치지 않기" : "취소"}
+                  </Button>
+                  {isNew && !many.loaded && (
+                    <Button keys={["Alt", "Enter"]} onClick={more}>
+                      하나 더
+                    </Button>
                   )}
-                </Field>
-              </div>
-              {/* 이름표 줄 높이만큼 내려 칸과 나란히. */}
-              <Button icon="bars" pending={making} className="mt-[26px] h-11.5!" onClick={() => void makeBarcode()}>
-                바코드 만들기
-              </Button>
-            </div>
-          </fieldset>
-        )}
-      </SidePanel>
+                  <Button type="submit" variant="primary" keys={["Ctrl", "Enter"]} pending={pending} disabled={saveBlocked}>
+                    {many.loaded ? "고쳐서 넣기" : many.jots.length > 0 ? `${formatCount(many.count)}건 점검하기` : isNew ? "추가" : "저장"}
+                  </Button>
+                </span>
+              </>
+            )
+          }
+        >
+          {loadFailed ? (
+            <ErrorBox
+              title={detail.error instanceof ApiError && detail.error.status === 404 ? "상품을 찾지 못했어요" : "상품 정보를 불러오지 못했어요"}
+              onRetry={() => void detail.refetch()}
+              retrying={detail.isFetching}
+            >
+              {detail.error instanceof ApiError && detail.error.status === 404 ? "그사이 지워졌을 수 있어요." : undefined}
+            </ErrorBox>
+          ) : !loaded ? (
+            <Skeleton />
+          ) : (
+            <fieldset
+              disabled={reloading}
+              aria-busy={pending || undefined}
+              className="contents"
+              onFocus={(e) => {
+                const k = FIELDS.find((f) => fieldId(f) === e.target.id);
+                if (k) lastField.current = k;
+              }}
+            >
+              <ProductFields
+                uid={uid}
+                form={form}
+                errors={{ ...errors, barcode: barcodeErr }}
+                set={set}
+                madeCode={madeCode}
+                onMade={setMadeCode}
+                isLocked={() => locked.current}
+                onScanFirst={isNew && !many.loaded ? scanFirst : undefined}
+                onScan={isNew ? () => setScannedFirst(true) : undefined}
+                kept={many.kept.includes("category")}
+              />
+            </fieldset>
+          )}
+        </SidePanel>
+      )}
 
       {id !== null && base && (
         <ConfirmDialog
@@ -599,6 +650,53 @@ function PanelFor({ target, manager, onClose, onOpen, onCreated, onDeleted, take
         </ConfirmDialog>
       )}
     </>
+  );
+}
+
+/** 점검에서 펼친 줄. 고치기 끝(finish)을 누르면 빈 칸·형식을 보고, 맞으면 그 자리에 돌려놓는다. */
+function RowEditor({ form: from, barcodeOwner, finish, onSave }: { form: ProductForm; barcodeOwner?: string; finish: RefObject<(() => boolean) | null>; onSave: (f: ProductForm) => void }) {
+  const uid = useId();
+  const [form, setForm] = useState(from);
+  const [errors, setErrors] = useState<ProductErrors>(() => {
+    const e = validateProduct(from).errors;
+    return e.barcode || !barcodeOwner ? e : { ...e, barcode: `${josa(`‘${barcodeOwner}’`, "이/가")} 쓰는 바코드예요.` };
+  });
+  const [madeCode, setMadeCode] = useState<string | null>(null);
+  const focusFirst = (e: ProductErrors) => document.getElementById(productFieldId(uid, FIELDS.find((k) => e[k]) ?? "name"))?.focus();
+  useEffect(() => {
+    focusFirst(errors);
+    // 펼칠 때만.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+  useEffect(() => {
+    finish.current = () => {
+      const e = validateProduct(form).errors;
+      if (Object.keys(e).length > 0) {
+        setErrors(e);
+        focusFirst(e);
+        return false;
+      }
+      onSave(form);
+      return true;
+    };
+    return () => {
+      finish.current = null;
+    };
+  });
+  return (
+    <div className="flex flex-col gap-3">
+      <ProductFields
+        uid={uid}
+        form={form}
+        errors={errors}
+        set={(k, v) => {
+          setForm((f) => ({ ...f, [k]: v }));
+          setErrors((e) => ({ ...e, [k]: undefined }));
+        }}
+        madeCode={madeCode}
+        onMade={setMadeCode}
+      />
+    </div>
   );
 }
 

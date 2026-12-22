@@ -15,6 +15,7 @@ import { Note } from "../../components/Note";
 import { SplitView } from "../../components/SidePanel";
 import { Tag } from "../../components/Tag";
 import { toastError, toastSuccess } from "../../components/toast";
+import { useJustAdded } from "../../lib/addMany";
 import { cn } from "../../lib/cn";
 import { formatCount, formatDay, todayKst } from "../../lib/format";
 import { particle } from "../../lib/josa";
@@ -74,6 +75,7 @@ export function ProductListTab({
   const list = useProductList(params);
   const categories = useCategories();
   const [exporting, setExporting] = useState(false);
+  const added = useJustAdded();
   const searchRef = useRef<HTMLInputElement>(null);
   const focusRows = useRef<(() => void) | null>(null);
   useSlashFocus(searchRef);
@@ -109,6 +111,13 @@ export function ProductListTab({
   function closePanel() {
     if (state.from === location.search) void navigate(-1);
     else void navigate({ pathname: "/products", search: location.search }, { replace: true });
+  }
+
+  /** 여러 개를 함께 추가한 뒤: 새 상품이 맨 위에 보이게(등록 최신순) 찾는 조건을 모두 풀고 목록으로. */
+  function onCreatedMany(ids: number[]) {
+    added.add(ids);
+    if (location.search === "") closePanel();
+    else void navigate({ pathname: "/products" }, { replace: true });
   }
 
   /** 판을 닫은 뒤 초점을 둘 곳. 지웠으면 다음 줄. */
@@ -363,6 +372,7 @@ export function ProductListTab({
         isSelected={open ? (p) => p.id === openId : undefined}
         onOpenRow={(p) => openPanel(String(p.id))}
         onMoveRow={openId !== null ? (p) => openPanel(String(p.id), true) : undefined}
+        rowClass={(p) => added.rowClass(p.id)}
         focusRowsRef={focusRows}
         compactPager={open}
         countText={countText}
@@ -397,6 +407,7 @@ export function ProductListTab({
             onClose={closePanel}
             onOpen={(id) => openPanel(String(id))}
             onCreated={(id) => openPanel(String(id))}
+            onCreatedMany={onCreatedMany}
             onDeleted={onDeleted}
           />
         )

@@ -141,6 +141,34 @@ export function createProduct(product: ProductInput) {
   return api.post<{ product: Product }>("/api/products", product).then((r) => r.product);
 }
 
+/** 저장 전 점검(#38)에서 줄마다 견준 결과. */
+export interface ProductCheck {
+  /** 이 바코드를 쓰는 상품. */
+  barcodeOwner: Product | null;
+  /** 이름이 같은 상품. */
+  sameName: Product | null;
+}
+
+/**
+ * 이어서 적은 상품들을 등록된 상품과 견준다. 줄을 고치거나 빼면 다시 묻고, 답이 올 때까지 앞의 답을 둔다.
+ * asked는 그 답을 물은 줄들(지금 줄과 다를 수 있다).
+ */
+export function useProductsCheck(rows: { name: string; barcode: string }[], enabled: boolean) {
+  return useQuery({
+    queryKey: ["products", "batch-check", rows],
+    queryFn: () => api.post<{ rows: ProductCheck[] }>("/api/products/batch/check", { products: rows }).then((r) => ({ asked: rows, rows: r.rows })),
+    enabled: enabled && rows.length > 0,
+    placeholderData: keepPreviousData,
+    staleTime: 0,
+    gcTime: 0,
+  });
+}
+
+/** 여러 개를 한 번에 추가한다. 하나라도 막히면(BATCH_BLOCKED) 아무것도 들어가지 않는다. 새 상품 번호를 보낸 순서대로 돌려준다. */
+export function createProducts(requestId: string, products: ProductInput[]) {
+  return api.post<{ ids: number[] }>("/api/products/batch", { requestId, products }).then((r) => r.ids);
+}
+
 export function updateProduct(id: number, version: string, product: ProductInput) {
   return api.patch<{ product: Product; version: string }>(`/api/products/${id}`, { version, product });
 }

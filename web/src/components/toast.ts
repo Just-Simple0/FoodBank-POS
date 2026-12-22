@@ -18,7 +18,7 @@ function forget(id: string | number) {
   if (i >= 0) open.splice(i, 1);
 }
 
-function show(kind: Kind, message: string, options: ExternalToast) {
+function show(kind: Kind, message: string, options: ExternalToast, id = `t${++seq}`) {
   // 오류는 닫을 때까지 남긴다: 오류로 꽉 찼으면 잘 됐다는 알림·안내는 띄우지 않는다.
   if (kind !== "error" && open.length >= MAX_TOASTS && open.every((t) => t.kind === "error")) return;
   while (open.length >= MAX_TOASTS) {
@@ -26,7 +26,6 @@ function show(kind: Kind, message: string, options: ExternalToast) {
     forget(old.id);
     toast.dismiss(old.id);
   }
-  const id = `t${++seq}`;
   open.push({ id, kind });
   const done = () => forget(id);
   toast[kind](message, { ...options, id, onDismiss: done, onAutoClose: done });
@@ -34,6 +33,28 @@ function show(kind: Kind, message: string, options: ExternalToast) {
 
 export function toastSuccess(message: string) {
   show("success", message, { duration: 3000 });
+}
+
+/** 되돌리기가 있는 알림(잘못 뺐을 때 다시 넣기). 누를 틈이 있게 조금 더 오래 둔다. 되돌릴 수 없게 되면 돌려준 번호로 거둔다. */
+export function toastUndo(message: string, undo: () => void): string {
+  const id = `t${++seq}`;
+  const options: ExternalToast = {
+    duration: 6000,
+    action: {
+      label: "되돌리기",
+      onClick: () => {
+        forget(id);
+        undo();
+      },
+    },
+  };
+  show("success", message, options, id);
+  return id;
+}
+
+export function dismissToast(id: string) {
+  forget(id);
+  toast.dismiss(id);
 }
 
 /** 할 일이 없었다는 안내(성공도 오류도 아닌 것). */

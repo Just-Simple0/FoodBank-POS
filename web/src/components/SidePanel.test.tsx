@@ -1,4 +1,4 @@
-import { render, screen } from "@testing-library/react";
+import { cleanup, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
 import { Button } from "./Button";
@@ -29,6 +29,24 @@ describe("오른쪽 판", () => {
     expect(onSubmit).toHaveBeenCalledTimes(1);
     await user.keyboard("{Escape}");
     expect(onClose).toHaveBeenCalledTimes(1);
+  });
+
+  it("Alt+Enter는 둘째 단추, Esc는 닫기와 다르게 둘 수 있다. 확인 띠가 있으면 Alt+Enter를 듣지 않는다", async () => {
+    const onMore = vi.fn();
+    const onEscape = vi.fn();
+    const { onClose, onSubmit, user } = setup({ onMore, onEscape });
+    await user.keyboard("{Alt>}{Enter}{/Alt}");
+    expect(onMore).toHaveBeenCalledTimes(1);
+    // 다음 칸으로 가지도, 저장하지도 않는다
+    expect(screen.getByLabelText("이름")).toHaveFocus();
+    expect(onSubmit).not.toHaveBeenCalled();
+    await user.keyboard("{Escape}");
+    expect(onEscape).toHaveBeenCalledTimes(1);
+    expect(onClose).not.toHaveBeenCalled();
+    cleanup();
+    const again = setup({ onMore, bar: <PanelBar title="버릴까요?"><Button>계속</Button></PanelBar> });
+    await again.user.keyboard("{Alt>}{Enter}{/Alt}");
+    expect(onMore).toHaveBeenCalledTimes(1);
   });
 
   it("확인 띠가 있으면 Ctrl+Enter로 저장하지 않는다", async () => {
