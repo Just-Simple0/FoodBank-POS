@@ -101,7 +101,7 @@ export function DateRangePicker({
     if (focus) inputs[opener.current].current?.focus();
   }
   function focusGrid() {
-    const at = value[opener.current];
+    const at = start ?? value[opener.current];
     const el =
       popRef.current?.querySelector<HTMLElement>(`[data-day="${at}"]:not([data-outside]) button`) ?? popRef.current?.querySelector<HTMLElement>('[role="grid"] button[tabindex="0"]');
     el?.focus();
@@ -150,7 +150,8 @@ export function DateRangePicker({
       e.preventDefault();
       commitText(which);
       if (edge !== null) {
-        flushSync(() => openAt(which));
+        // 시작일을 고른 채 끝일로 들어가는 것이면 고른 시작일을 그대로 두고 달력으로만 들어간다.
+        if (edge !== which) flushSync(() => openAt(which));
         focusGrid();
       } else {
         enterGrid.current = true;

@@ -92,6 +92,17 @@ describe("기간 고르기", () => {
     expect(onChange).not.toHaveBeenCalled();
   });
 
+  it("시작일을 고른 뒤 끝일 칸에서 ↓로 달력에 들어가도 고른 시작일이 남는다", async () => {
+    const { onChange, user, from, to } = setup();
+    await user.click(from);
+    await user.click(day(/2026년 12월 10일/));
+    await user.click(to);
+    await user.keyboard("{ArrowDown}");
+    expect(day(/2026년 12월 10일/)).toHaveFocus();
+    await user.click(day(/2026년 12월 18일/));
+    expect(onChange).toHaveBeenCalledExactlyOnceWith({ from: "2026-12-10", to: "2026-12-18" });
+  });
+
   it("오늘 뒤는 고를 수 없고 다음 달로 넘어가지 않는다", async () => {
     const { user, from } = setup();
     await user.click(from);
