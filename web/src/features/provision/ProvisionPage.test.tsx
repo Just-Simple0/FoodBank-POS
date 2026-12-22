@@ -896,6 +896,28 @@ describe("막힌 바코드와 등록 칸(PRV-01·03)", () => {
 });
 
 describe("이대로 기록할까요 띠(PRV-04)", () => {
+  it("응답을 못 받은 뒤 비고만 고쳐 다시 보내도 같은 요청 번호를 쓰고, 처음 비고로 남았으면 알린다", async () => {
+    const ids: string[] = [];
+    routes({
+      "GET /api/products/barcode/2000000000015": () => ({ body: { product: { ...ramen, barcode: "2000000000015" } } }),
+      "POST /api/provisions": (init) => {
+        const body = JSON.parse(String(init?.body));
+        ids.push(body.requestId);
+        if (ids.length === 1) return { status: 500, body: { error: "INTERNAL", message: "문제가 생겼어요." } };
+        return { status: 200, body: { provision: { id: 1, total: 2, note: "" } } };
+      },
+    });
+    const user = await addCustomer();
+    await user.type(entry(), "2000000000015{Enter}");
+    await screen.findByRole("table", { name: "담은 물품" });
+    await user.click(screen.getByRole("button", { name: /제공 기록/ }));
+    await waitFor(() => expect(ids).toHaveLength(1));
+    await user.type(await screen.findByRole("textbox", { name: /이번 제공 비고/ }), "문 앞에 둠");
+    await user.click(screen.getByRole("button", { name: /제공 기록/ }));
+    expect((await screen.findAllByText(/비고는 처음 적은 대로예요/)).length).toBeGreaterThan(0);
+    expect(ids[1]).toBe(ids[0]);
+  });
+
   it("띠가 뜬 채 처음 보는 바코드 칸이 열리면, Esc는 등록 칸부터 닫는다", async () => {
     routes({
       "GET /api/products/barcode/2000000000015": () => ({ body: { product: { ...ramen, barcode: "2000000000015" } } }),

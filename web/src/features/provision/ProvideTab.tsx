@@ -458,14 +458,17 @@ function VisitorPanel({
   /** 보여 준 경고만 승인해서 보낸다. confirm이 비면 처음 보내는 것이다. */
   async function send(confirm: Confirm) {
     const body = payload();
-    const sig = JSON.stringify(body);
-    // 같은 내용을 다시 보내면(응답을 못 받음 등) 같은 요청 번호를 써서 두 번 기록되지 않게.
+    // 같은 물품을 다시 보내면(응답을 못 받음 등) 같은 요청 번호를 써서 두 번 기록되지 않게.
+    // 비고는 보지 않는다: 응답을 못 받은 사이 비고만 고쳐 다시 보내도 같은 제공이다.
+    const sig = cartSig;
     if (!request.current || request.current.sig !== sig) request.current = { id: crypto.randomUUID(), sig };
     try {
       const p = await create.mutateAsync({ requestId: request.current.id, customerId: visitor.customerId, ...body, confirm });
       request.current = null;
       setUnanswered(false);
       toastSuccess(`${s?.customer.name ?? "고객"}님 제공을 기록했어요(${formatPoints(p.total)}점).`);
+      // 앞서 보낸 것이 이미 기록돼 있었으면 비고는 그때 것이다. 고친 비고가 사라진 것을 알린다.
+      if (p.note !== body.note) toastInfo("먼저 보낸 기록이 이미 남아 있어 비고는 처음 적은 대로예요. \n물품 교환에서 비고를 고칠 수 있어요.");
       onDone();
     } catch (err) {
       failed(err, confirm);
