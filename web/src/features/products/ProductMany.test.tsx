@@ -272,7 +272,14 @@ describe("상품 여러 개 이어서 추가(#38)", () => {
     expect(n).toBe(1);
     const asked = posts(calls, "/api/products/batch/check").length;
     act(() => fail());
-    expect(await screen.findByText("저장됐는지 확인하지 못했어요. 다시 눌러도 두 번 들어가지 않아요.")).toBeInTheDocument();
+    expect(await screen.findByText(/^저장됐는지 아직 몰라요\./)).toBeInTheDocument();
+    // 결과를 알 때까지는 빼거나 고치거나 적는 곳으로 갈 수 없다(고쳐서 새 번호로 보내면 겹친다)
+    rows()[0]!.focus();
+    await user.keyboard("{Delete}{Enter}{Escape}");
+    expect(rows()).toHaveLength(1);
+    expect(screen.queryByText("1번째 상품 고치기")).not.toBeInTheDocument();
+    for (const name of ["가지 빼기", "가지 고치기"]) expect(screen.getByRole("button", { name })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "적는 곳으로" })).toBeDisabled();
     // 이미 저장됐을 수 있으니 자기 자신과 겹쳤다고 막히지 않게 다시 견주지 않는다
     expect(posts(calls, "/api/products/batch/check")).toHaveLength(asked);
     await user.click(go);

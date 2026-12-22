@@ -240,12 +240,13 @@ export interface BlockedRow {
 
 /**
  * 한 번에 저장. 실패하면 하나도 저장되지 않고, 막힌 줄이 있으면 onBlocked로 알려 준다.
- * 답을 받지 못했으면(연결 끊김) 저장됐는지 알 수 없다. 내용이 그대로면 같은 요청 번호로 다시 보내, 이미 저장됐어도 두 번 들어가지 않는다.
+ * 답을 받지 못했으면(연결 끊김) 저장됐는지 알 수 없다. 결과를 알 때까지 줄을 바꾸지 못하게 하고(unsure), 앞서 보낸 것을 같은 요청 번호로
+ * 그대로 다시 보내 확인한다. 그사이 고쳐서 새 번호로 보내면 이미 들어간 것과 겹친다(승인 요청은 겹친 고객 점검에도 걸리지 않는다).
  */
 export function useBatchSave<F extends object>(jots: readonly Jot<F>[]) {
   const [saving, setSaving] = useState(false);
   const busy = useRef(false);
-  const attempt = useRef<{ id: string; sig: string } | null>(null);
+  const attempt = useRef<{ id: string; sig: string; send: () => Promise<unknown> } | null>(null);
   const [unsureOf, setUnsureOf] = useState<readonly Jot<F>[] | null>(null);
   /** 서버가 막은 까닭. 그 줄을 고치면(form이 바뀌면) 저절로 없어진다. */
   const [blocked, setBlocked] = useState<ReadonlyMap<F, string>>(new Map());
@@ -264,7 +265,7 @@ export function useBatchSave<F extends object>(jots: readonly Jot<F>[]) {
     busy,
     blocked,
     attention,
-    /** 앞서 보낸 것이 저장됐는지 모르고, 그 뒤로 고치지 않았다. */
+    /** 앞서 보낸 것이 저장됐는지 모른다. 줄을 고치거나 빼지 못하게 막아야 한다. */
     unsure: unsureOf === jots,
     async save<R>(o: {
       payload: unknown;
@@ -279,9 +280,13 @@ export function useBatchSave<F extends object>(jots: readonly Jot<F>[]) {
       busy.current = true;
       setSaving(true);
       const sig = JSON.stringify(o.payload);
-      if (attempt.current?.sig !== sig) attempt.current = { id: crypto.randomUUID(), sig };
+      // 모르는 동안에는 앞서 보낸 그대로. 아니면 지금 것을 보내되, 내용이 같으면 번호는 그대로 쓴다.
+      if (!attempt.current || unsureOf !== jots) {
+        const id = attempt.current?.sig === sig ? attempt.current.id : crypto.randomUUID();
+        attempt.current = { id, sig, send: () => o.send(id) };
+      }
       try {
-        const r = await o.send(attempt.current.id);
+        const r = (await attempt.current.send()) as R;
         o.onSaved(r, alive.current);
       } catch (err) {
         if (!alive.current) {
@@ -297,6 +302,7 @@ export function useBatchSave<F extends object>(jots: readonly Jot<F>[]) {
             if (j && why !== null) next.set(j.form, why);
           }
           setBlocked(next);
+          setUnsureOf(null);
           await o.onBlocked?.(rows);
           const first = jots[(rows[0]?.row ?? 0) - 1];
           if (first && alive.current) setAttention({ key: first.key });

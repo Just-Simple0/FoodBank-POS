@@ -64,7 +64,7 @@ describe("고객 여러 명 이어서 추가(#38)", () => {
   it("행정구역·구분·분류는 앞과 같게 남고 성별·상태는 처음 값으로. 점검해서 한 번에 추가하면 새 고객이 맨 위에 보인다", async () => {
     const { calls } = routes({
       "POST /api/customers/batch": () => ({ status: 201, body: { ids: [21, 22] } }),
-      [`GET ${LIST}&first=21%2C22`]: () => listed([view(21, "한가람"), view(22, "오하늘"), view(7, "김하늘")]),
+      "GET /api/customers?sort=lastVisit&dir=desc&first=21%2C22": () => listed([view(21, "한가람"), view(22, "오하늘"), view(7, "김하늘")]),
     });
     const { user, router } = await open();
     await user.keyboard("한가람{Enter}19520403");
@@ -108,9 +108,12 @@ describe("고객 여러 명 이어서 추가(#38)", () => {
     ]);
     await waitFor(() => expect(document.querySelector('tr[data-row="21"]')).toHaveClass("bg-mint2!"));
     expect(document.querySelector("tr[data-row]")).toHaveAttribute("data-row", "21");
-    // 찾는 조건을 바꾸면 보통 순서로 돌아간다
-    await user.click(screen.getByRole("radio", { name: "전체" }));
-    await waitFor(() => expect(calls.at(-1)!.url).toBe("/api/customers?sort=lastVisit&dir=desc"));
+    // 중단인 고객도 보이게 모든 상태를 연다. 찾는 조건을 바꾸면 보통 순서로 돌아간다
+    expect(router.state.location.search).toBe("?status=all");
+    expect(screen.getByRole("radio", { name: "전체" })).toBeChecked();
+    await user.click(screen.getByRole("radio", { name: "지원" }));
+    await waitFor(() => expect(router.state.location.search).toBe(""));
+    await waitFor(() => expect(document.querySelector("tr[data-row]")).toHaveAttribute("data-row", "7"));
   });
 
   it("점검: 틀린 생년월일은 막고 그 자리에서 고친다. 나머지 칸은 펼쳐서 고친다", async () => {
@@ -156,6 +159,31 @@ describe("고객 여러 명 이어서 추가(#38)", () => {
     expect((await screen.findAllByText("2명 승인 요청을 보냈어요. 책임자가 승인하면 반영돼요.")).length).toBeGreaterThan(0);
     await waitFor(() => expect(router.state.location.pathname).toBe("/customers"));
     expect(posts(calls, "/api/customers/batch")).toHaveLength(1);
+  });
+
+  it("담당자가 답을 못 받으면 뺄 수 없고, 앞서 보낸 것을 같은 번호로 확인한다", async () => {
+    let n = 0;
+    const { calls } = routes({ "POST /api/customers/batch": () => (++n === 1 ? { status: 503, body: { error: "DB_UNAVAILABLE", message: "잠시 뒤 다시 해 주세요." } } : { status: 202, body: { approvals: [3, 4] } }) }, staffMe());
+    const { user, router } = await open();
+    await user.keyboard("한가람{Enter}19520403");
+    await user.keyboard(ALT_ENTER);
+    await user.keyboard("서다온{Enter}19550302");
+    await user.keyboard(CTRL_ENTER);
+    const go = await side().findByRole("button", { name: "2명 승인 요청" });
+    await waitFor(() => expect(go).toHaveFocus());
+    await user.keyboard(CTRL_ENTER);
+    expect(await screen.findByText(/^저장됐는지 아직 몰라요\./)).toBeInTheDocument();
+    rows()[1]!.focus();
+    await user.keyboard("{Delete}");
+    expect(rows()).toHaveLength(2);
+    // 닫으려 하면 저장되지 않았다고 잘라 말하지 않는다
+    await user.click(side().getByRole("button", { name: "닫기" }));
+    expect(await screen.findByText("앞서 보낸 것이 저장됐는지 아직 몰라요. 닫으면 목록에서 들어갔는지 봐 주세요.")).toBeInTheDocument();
+    await user.keyboard("{Escape}");
+    await user.click(side().getByRole("button", { name: "2명 승인 요청" }));
+    await waitFor(() => expect(router.state.location.pathname).toBe("/customers"));
+    const [first, second] = posts(calls, "/api/customers/batch");
+    expect(second).toEqual(first);
   });
 
   it("그사이 같은 분이 생겼으면 저장하지 않고 그 줄을 다시 보여 준 뒤, 한 번 더 누르면 본 것으로 보낸다", async () => {

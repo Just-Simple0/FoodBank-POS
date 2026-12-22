@@ -42,7 +42,7 @@ export async function batchDone(c: Client, requestId: string, actor: string, typ
   await c.query("SELECT pg_advisory_xact_lock(hashtext('batch-request:' || $1))", [requestId]);
   const { rows } = await (c as Queryable).query<{ id: number }>(
     `SELECT (data->>$4)::bigint AS id FROM audit_logs
-      WHERE type = $1 AND actor = $2 AND created_at > now() - interval '1 day' AND data->>'request_id' = $3 ORDER BY id`,
+      WHERE type = $1 AND actor = $2 AND created_at > now() - interval '7 days' AND data->>'request_id' = $3 ORDER BY id`,
     [type, actor, requestId, idKey],
   );
   return rows.length ? rows.map((r) => r.id) : null;

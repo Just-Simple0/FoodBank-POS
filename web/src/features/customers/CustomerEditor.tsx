@@ -482,7 +482,7 @@ export function CustomerEditor({
   const bar = !ready ? null : discard ? (
     <PanelBar
       title={many.discard?.title ?? (isNew ? "적은 내용을 버릴까요?" : "고친 내용을 버릴까요?")}
-      items={[many.discard ? many.discard.item : isNew ? "저장하지 않으면 사라져요." : `${josa(nameFields(changed), "을/를")} 고쳤어요. 저장하지 않으면 사라져요.`]}
+      items={[batch.unsure ? "앞서 보낸 것이 저장됐는지 아직 몰라요. 닫으면 목록에서 들어갔는지 봐 주세요." : many.discard ? many.discard.item : isNew ? "저장하지 않으면 사라져요." : `${josa(nameFields(changed), "을/를")} 고쳤어요. 저장하지 않으면 사라져요.`]}
     >
       <Button
         variant="danger-soft"

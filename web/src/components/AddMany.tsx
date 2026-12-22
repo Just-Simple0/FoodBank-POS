@@ -161,7 +161,9 @@ const ARM_MS = 400;
  * 줄은 ↑↓로 옮기고 Enter로 그 자리에서 펼쳐 고치고 Delete로 뺀다.
  */
 export function CheckPanel(p: CheckPanelProps) {
-  const { rows, unit, saving } = p;
+  const { rows, unit, saving, unsure } = p;
+  /** 저장하는 동안과, 저장됐는지 모르는 동안에는 줄을 바꾸지 않는다(결과부터 확인). */
+  const locked = saving || unsure;
   const [openKey, setOpenKey] = useState<number | null>(null);
   const [active, setActive] = useState<number | null>(null);
   const [armed, setArmed] = useState(false);
@@ -232,7 +234,7 @@ export function CheckPanel(p: CheckPanelProps) {
     return true;
   }
   function edit(key: number) {
-    if (saving || !finishEdit()) return;
+    if (locked || !finishEdit()) return;
     want.current = null;
     setActive(key);
     setOpenKey(key);
@@ -242,7 +244,7 @@ export function CheckPanel(p: CheckPanelProps) {
     setOpenKey(null);
   }
   function remove(key: number) {
-    if (saving) return;
+    if (locked) return;
     want.current = null;
     p.onRemove(key);
   }
@@ -255,7 +257,7 @@ export function CheckPanel(p: CheckPanelProps) {
       : p.failed
         ? ["등록된 것과 견주지 못했어요. 다시 살펴봐 주세요.", "font-semibold text-red"]
         : p.unsure
-          ? ["저장됐는지 확인하지 못했어요. 다시 눌러도 두 번 들어가지 않아요.", "font-semibold text-warn"]
+          ? ["저장됐는지 아직 몰라요. 다시 누르면 앞서 보낸 것부터 확인해요. 고치기와 빼기는 그다음에 할 수 있어요.", "font-semibold text-warn"]
           : p.request
             ? ["모두 책임자에게 승인 요청으로 가요. 승인하면 목록에 들어가요.", "font-semibold text-warn"]
             : n.warn
@@ -269,7 +271,7 @@ export function CheckPanel(p: CheckPanelProps) {
       onClose={p.onClose}
       onEscape={() => {
         if (p.bar) p.onBarEscape();
-        else if (saving) return;
+        else if (locked) return;
         else if (editing) cancelEdit();
         else p.onBack();
       }}
@@ -302,7 +304,7 @@ export function CheckPanel(p: CheckPanelProps) {
             )}
           </p>
           <span className="ml-auto flex items-center gap-2">
-            <Button ref={back} keys={["Esc"]} onClick={() => !saving && p.onBack()}>
+            <Button ref={back} keys={["Esc"]} disabled={unsure} onClick={() => !saving && p.onBack()}>
               적는 곳으로
             </Button>
             {rows.length > 0 && (
@@ -390,8 +392,8 @@ export function CheckPanel(p: CheckPanelProps) {
                   </span>
                 )}
                 <span className="flex shrink-0 gap-0.5">
-                  <IconButton icon="edit" label={`${r.name} 고치기`} title="고치기" size="sm" tabIndex={r.key === stop ? 0 : -1} onClick={() => edit(r.key)} />
-                  <IconButton icon="x" label={`${r.name} 빼기`} title="빼기" size="sm" tabIndex={r.key === stop ? 0 : -1} onClick={() => remove(r.key)} />
+                  <IconButton icon="edit" label={`${r.name} 고치기`} title="고치기" size="sm" disabled={unsure} tabIndex={r.key === stop ? 0 : -1} onClick={() => edit(r.key)} />
+                  <IconButton icon="x" label={`${r.name} 빼기`} title="빼기" size="sm" disabled={unsure} tabIndex={r.key === stop ? 0 : -1} onClick={() => remove(r.key)} />
                 </span>
               </li>
             ),
