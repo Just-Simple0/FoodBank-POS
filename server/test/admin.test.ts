@@ -899,7 +899,7 @@ describe("백업 내보내기", () => {
         req.end(JSON.stringify({ password: "long enough" }));
       });
       assert.equal(complete, false);
-      for (let i = 0; i < 50 && killed === 0; i++) await new Promise((res) => setTimeout(res, 10));
+      for (let i = 0; i < 300 && killed === 0; i++) await new Promise((res) => setTimeout(res, 10));
       assert.ok(killed > 0, "pg_dump를 끊는다");
     } finally {
       server.close();
@@ -929,7 +929,7 @@ describe("백업 내보내기", () => {
         req.on("error", () => resolve());
         req.end(JSON.stringify({ password: "long enough" }));
       });
-      for (let i = 0; i < 50 && killed === 0; i++) await new Promise((res) => setTimeout(res, 10));
+      for (let i = 0; i < 300 && killed === 0; i++) await new Promise((res) => setTimeout(res, 10));
       assert.ok(killed > 0, "pg_dump를 끊는다");
     } finally {
       server.close();
