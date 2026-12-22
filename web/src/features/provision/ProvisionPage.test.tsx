@@ -533,6 +533,25 @@ describe("물품 제공", () => {
     expect(body!.items).toEqual([{ productId: 1, quantity: 3 }]);
   });
 
+  it("이름으로 찾는 동안에는 바코드가 아니라 상품을 찾는 중이라고 적는다", async () => {
+    let release!: () => void;
+    const gate = new Promise<void>((r) => (release = r));
+    routes({
+      "GET /api/products/search?q=%EC%BB%B5": async () => {
+        await gate;
+        return { body: { products: [cupRamen] } };
+      },
+    });
+    const user = await addCustomer();
+    await user.type(entry(), "2000000000015{Enter}");
+    const table = await screen.findByRole("table", { name: "담은 물품" });
+    await user.type(entry(), "컵{Enter}");
+    expect(await screen.findByText("상품을 찾는 중이에요. 다 담기면 기록할 수 있어요.")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /제공 기록/ })).toBeDisabled();
+    release();
+    expect(await within(table).findByText("컵라면")).toBeInTheDocument();
+  });
+
   it("바코드를 찾는 동안에는 기록하지 않는다", async () => {
     let release!: () => void;
     const gate = new Promise<void>((r) => (release = r));
@@ -552,7 +571,7 @@ describe("물품 제공", () => {
     expect(screen.getByText("바코드를 찾는 중이에요. 다 담기면 기록할 수 있어요.")).toBeInTheDocument();
     // 찾는 동안에는 다른 고객으로 바꾸거나 이 고객을 뺄 수 없다(바꾸면 찾던 물건이 빠진다).
     await pickCustomer(user, await customerBox(), "김바", "김바다");
-    expect(await screen.findByText("바코드를 찾거나 기록하는 중이에요. 끝난 뒤에 고객을 바꿀 수 있어요.")).toBeInTheDocument();
+    expect(await screen.findByText("상품을 찾거나 기록하는 중이에요. 끝난 뒤에 고객을 바꿀 수 있어요.")).toBeInTheDocument();
     expect(screen.getByRole("heading", { name: "김하늘" })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "김하늘 대기에서 빼기" })).toBeDisabled();
     release();
@@ -584,7 +603,7 @@ describe("물품 제공", () => {
     await user.type(entry(), "2000000000022{Enter}");
     await waitFor(() => expect(screen.getByRole("button", { name: /제공 기록/ })).toBeDisabled());
     releaseStatus();
-    expect(await screen.findByText("바코드를 찾거나 기록하는 중이에요. 끝난 뒤에 고객을 바꿀 수 있어요.")).toBeInTheDocument();
+    expect(await screen.findByText("상품을 찾거나 기록하는 중이에요. 끝난 뒤에 고객을 바꿀 수 있어요.")).toBeInTheDocument();
     expect(screen.getByRole("heading", { name: "김하늘" })).toBeInTheDocument();
     releaseScan();
     expect(await within(screen.getByRole("table", { name: "담은 물품" })).findByText("컵라면")).toBeInTheDocument();

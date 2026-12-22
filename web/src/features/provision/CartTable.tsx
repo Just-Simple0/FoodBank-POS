@@ -14,7 +14,7 @@ import { useScanBurst } from "./scanBurst";
 const headCell = "h-[42px] px-4 text-[13px] font-bold whitespace-nowrap text-mut";
 const cell = "h-[50px] border-t border-line2 px-4 py-1.5";
 /** 좁은 창에서 먼저 감추는 칸(점수 하나는 소계로 알 수 있다). */
-const priceCell = "@max-[560px]:hidden";
+const priceCell = "w-20 @max-[560px]:hidden";
 
 /**
  * 담은 물품 표. 기둥의 남은 높이를 채우고 안에서만 넘긴다. 아래에 되돌리기·다시 하기와 비우기(교환은 원래대로).
@@ -78,8 +78,10 @@ export function CartTable({
           <EmptyState title="담긴 물품이 없어요">바코드를 찍거나 상품 이름을 치면 여기에 담겨요.</EmptyState>
         </div>
       ) : (
-        <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain">
-          <table className="w-full border-collapse text-left text-[14.5px]">
+        // 줄이 늘어 스크롤 막대가 생겨도 칸이 밀리지 않게 그 자리를 비워 둔다(머리 줄 높이만큼은 머리 줄 색으로).
+        <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain bg-[linear-gradient(var(--surface2)_42px,transparent_42px)] [scrollbar-gutter:stable]">
+          {/* 숫자 칸 폭은 정해 두고 남는 폭은 모두 상품 칸이 쓴다. 꼬리표가 붙거나 물품을 담아도 숫자가 좌우로 움직이지 않는다. */}
+          <table className="w-full table-fixed border-collapse text-left text-[14.5px]">
             <caption className="sr-only">담은 물품</caption>
             <thead className="sticky top-0 z-10 bg-surface2">
               <tr>
@@ -89,10 +91,10 @@ export function CartTable({
                 <th scope="col" className={cn(headCell, priceCell, "text-right")}>
                   점수
                 </th>
-                <th scope="col" className={headCell}>
+                <th scope="col" className={cn(headCell, "w-36")}>
                   수량
                 </th>
-                <th scope="col" className={cn(headCell, "text-right")}>
+                <th scope="col" className={cn(headCell, "w-27 text-right")}>
                   소계
                 </th>
                 <th scope="col" className="w-14 px-2">

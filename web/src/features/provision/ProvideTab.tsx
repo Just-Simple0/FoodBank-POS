@@ -34,7 +34,7 @@ import { CustomerSearch, type CustomerSearchHandle, type Refusal } from "./Custo
 import { draftKey, loadDraft, saveDraft } from "./draft";
 import { limitChips, pointParts, type ServerWarnings } from "./limits";
 import { NoteField } from "./NoteField";
-import { ProductEntry, type EntryBusy, type ProductEntryHandle } from "./ProductEntry";
+import { ProductEntry, SEARCHING, type EntryBusy, type ProductEntryHandle } from "./ProductEntry";
 import { RecordBar, Why, wideButton, type RecordBarHandle } from "./RecordBar";
 import { LimitChips, ScoreCard } from "./ScoreCard";
 import { useCartShortcuts } from "./useCartShortcuts";
@@ -87,7 +87,7 @@ function queueReducer(q: Queue, a: QueueAction): Queue {
 }
 
 /** 고객을 바꿀 수 없는 까닭(바꾸면 하던 일이 끊긴다). */
-const BUSY = "바코드를 찾거나 기록하는 중이에요. 끝난 뒤에 고객을 바꿀 수 있어요.";
+const BUSY = "상품을 찾거나 기록하는 중이에요. 끝난 뒤에 고객을 바꿀 수 있어요.";
 const BUSY_CREATE = "처음 보는 바코드 칸이 열려 있어요. 등록하거나 닫은 뒤에 고객을 바꿀 수 있어요.";
 
 /** 'YYYY-MM-DD' → '12. 3.' */
@@ -162,7 +162,7 @@ export function ProvideTab() {
       if (s.visitedThisMonth) {
         // 그사이 다른 이름을 적었으면 안내도 뜨지 않으니 소리도 내지 않는다.
         if (isCurrent()) alertBlocked();
-        return { kind: "note", text: `${c.name}님은 이번 달 ${monthDay(s.visitedThisMonth)}에 이미 받아 갔어요. 한 달에 한 번만 제공할 수 있어요.` };
+        return { kind: "note", text: `${c.name}님은 이번 달 ${monthDay(s.visitedThisMonth)}에 이미 받아 갔어요.\n한 달에 한 번만 제공할 수 있어요.` };
       }
       // 확인하는 사이 찾기 칸에 다른 이름을 적었으면 이 고객은 넣지 않는다.
       if (!isCurrent()) return;
@@ -309,7 +309,8 @@ function QueueItem({
       >
         <span className="flex h-[30px] w-full min-w-0 items-center justify-between gap-2 pr-8">
           <b className="truncate text-[15.5px]">{name}</b>
-          <Tag tone={total > POINT_LIMIT ? "red" : count > 0 ? "green" : "neutral"} className="num">
+          {/* 고른 줄은 바탕도 옅은 초록이라, 초록·회색 꼬리표는 흰 바탕으로 띄운다. */}
+          <Tag tone={total > POINT_LIMIT ? "red" : count > 0 ? "green" : "neutral"} className={cn("num", selected && total <= POINT_LIMIT && "bg-surface!")}>
             {formatPoints(total)}점
           </Tag>
         </span>
@@ -412,8 +413,8 @@ function VisitorPanel({
       ? `지원 중인 고객이 아니에요(${s.customer.status}).`
       : s.visitedThisMonth && !unanswered
         ? "이번 달에 이미 받아 간 고객이에요."
-        : entryBusy === "scan"
-          ? "바코드를 찾는 중이에요. 다 담기면 기록할 수 있어요."
+        : entryBusy === "scan" || entryBusy === "search"
+          ? SEARCHING[entryBusy]
           : entryBusy === "create" || entryBusy === "save"
             ? "처음 보는 바코드 칸이 열려 있어요. 등록하거나 닫으면 기록할 수 있어요."
             : lines.length === 0
@@ -560,7 +561,9 @@ function VisitorPanel({
         ) : (
           s?.visitedThisMonth && (
             <Note tone="red" role="alert" className="shrink-0">
-              이번 달 {monthDay(s.visitedThisMonth)}에 이미 받아 갔어요. 한 달에 한 번만 제공할 수 있어요.
+              {`이번 달 ${monthDay(s.visitedThisMonth)}에 이미 받아 갔어요. `}
+              {/* 좁아서 줄이 바뀌면 문장 사이에서. */}
+              <span className="inline-block">한 달에 한 번만 제공할 수 있어요.</span>
             </Note>
           )
         )}
@@ -615,7 +618,8 @@ function CustomerCard({ status: s, failed }: { status: ProvisionStatus | undefin
   const c = s?.customer;
   return (
     <div className="flex shrink-0 flex-wrap items-center gap-x-3.5 gap-y-1.5 rounded-panel bg-surface px-[18px] py-3.5 shadow-card">
-      <div className="flex min-w-0 flex-wrap items-center gap-x-2.5 gap-y-1">
+      {/* 넓으면 이쪽이 남는 폭을 가져가 지난 제공이 오른쪽 끝에, 좁아 줄이 바뀌면 지난 제공이 왼쪽부터 시작한다. */}
+      <div className="flex min-w-0 grow flex-wrap items-center gap-x-2.5 gap-y-1">
         <h2 className="text-[22px] leading-tight font-extrabold tracking-[-0.03em] text-forest">{c?.name ?? (failed ? "고객 정보 없음" : "불러오는 중…")}</h2>
         {c && <Tag tone={c.status === "지원" ? "green" : "neutral"}>{c.status}</Tag>}
         {c && (
@@ -625,7 +629,7 @@ function CustomerCard({ status: s, failed }: { status: ProvisionStatus | undefin
         )}
       </div>
       {s && (
-        <p className="num ml-auto text-[13.5px] text-mut">
+        <p className="num text-[13.5px] text-mut">
           {s.lastProvision ? (
             <>
               지난 제공 <b className="font-semibold text-ink">{formatDateTime(s.lastProvision.providedAt)}</b> · {formatPoints(s.lastProvision.total)}점

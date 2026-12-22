@@ -21,9 +21,14 @@ export interface ProductEntryHandle {
   scan: (code: string) => void;
 }
 
-/** 담는 칸이 하는 일. scan: 바코드(또는 이름)를 찾는 중, create: 처음 보는 바코드 등록 칸이 열려 있음. */
-/** scan 찾는 중, create 등록 칸이 열림, save 그 상품을 등록하는 중(끝나야 담긴다). */
-export type EntryBusy = "scan" | "create" | "save" | null;
+/** 담는 칸이 하는 일. scan 바코드를 찾는 중, search 이름으로 찾는 중, create 등록 칸이 열림, save 그 상품을 등록하는 중(끝나야 담긴다). */
+export type EntryBusy = "scan" | "search" | "create" | "save" | null;
+
+/** 찾는 동안 기록 단추를 못 누르는 까닭. */
+export const SEARCHING = {
+  scan: "바코드를 찾는 중이에요. 다 담기면 기록할 수 있어요.",
+  search: "상품을 찾는 중이에요. 다 담기면 기록할 수 있어요.",
+} as const;
 
 interface NewProduct {
   name?: string;
@@ -166,6 +171,8 @@ export const ProductEntry = forwardRef<
   const shown = isName ? (search.data ?? []) : [];
   const results = fresh ? shown : [];
   const showList = open && shown.length > 0;
+  /** 칸 아래 글(담았다는 글 말고)이 있으면 목록을 그 아래로 내린다. "3개가 맞아요" 같은 안내를 목록이 덮지 않게. */
+  const listBelowMessage = failed || pending.length > 0 || waiting !== null || (message !== null && message.tone !== "done");
   const searching = isName && !failed && (!fresh || search.isFetching);
 
   useEffect(() => setActive(-1), [term]);
@@ -299,7 +306,7 @@ export const ProductEntry = forwardRef<
   }
 
   const looking = pending.length > 0;
-  const busy: EntryBusy = creating ? (saving ? "save" : "create") : looking || waiting !== null ? "scan" : null;
+  const busy: EntryBusy = creating ? (saving ? "save" : "create") : looking ? "scan" : waiting !== null ? "search" : null;
   const onBusyRef = useRef(onBusyChange);
   onBusyRef.current = onBusyChange;
   useEffect(() => onBusyRef.current?.(busy), [busy]);
@@ -390,7 +397,7 @@ export const ProductEntry = forwardRef<
             </div>
           </div>
         </div>
-        <div hidden={!showList} className="absolute top-[calc(100%+8px)] right-[108px] left-0 z-20 rounded-ctl-lg bg-surface p-1.5 shadow-float">
+        <div hidden={!showList} className={cn("absolute right-[108px] left-0 z-20 rounded-ctl-lg bg-surface p-1.5 shadow-float", listBelowMessage ? "top-[calc(100%+34px)]" : "top-[calc(100%+8px)]")}>
           <ul
             id={listId}
             role="listbox"
