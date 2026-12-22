@@ -36,13 +36,18 @@ describe("담은 물품의 움직임", () => {
     for (const { frames } of stub.played) for (const f of frames as Keyframe[]) expect(Object.keys(f)).not.toContain("transform");
   });
 
-  it("뺀 줄은 바로 사라지고, 아래 줄만 있던 자리에서 올라온다", () => {
+  it("뺀 줄은 바로 없어져 옅어지는 그림만 남고, 아래 줄만 있던 자리에서 올라온다", () => {
     render(<Cart />);
     fireEvent.click(screen.getByRole("button", { name: "봉지라면 빼기" }));
+    expect(screen.queryByRole("button", { name: "봉지라면 빼기" })).not.toBeInTheDocument();
+    const [left, below] = stub.played;
+    expect(left!.el).toHaveAttribute("inert");
+    expect(left!.el).toHaveTextContent("봉지라면");
+    left!.finish();
     expect(screen.queryByText("봉지라면")).not.toBeInTheDocument();
-    expect(names()).toEqual(["비빔면"]);
-    expect((stub.played[0]!.frames as Keyframe[])[0]).toEqual({ transform: "translateY(50px)" });
-    expect(stub.played[0]!.ms).toBeLessThanOrEqual(200);
+    expect(names()).toEqual(["봉지라면", "비빔면"]);
+    expect((below!.frames as Keyframe[])[0]).toEqual({ transform: "translateY(50px)" });
+    expect(below!.ms).toBeLessThanOrEqual(300);
   });
 
   it("움직임 줄이기면 번쩍이지도 옮겨 가지도 않는다", () => {

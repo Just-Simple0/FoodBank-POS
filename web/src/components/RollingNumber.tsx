@@ -1,11 +1,11 @@
 import NumberFlow from "@number-flow/react";
 import { formatPoints } from "../lib/points";
-import { DUR, EASE, useCanMove } from "../lib/motion";
+import { cssEase, DUR, EASE, useCanMove } from "../lib/motion";
 
-const easing = `cubic-bezier(${EASE.join(", ")})`;
-const timing = (duration: number) => ({ transformTiming: { duration, easing }, opacityTiming: { duration: DUR.fast, easing } });
-const QUICK = timing(DUR.base);
-const CALM = timing(DUR.slow);
+const easing = cssEase(EASE);
+const timing = (duration: number) => ({ transformTiming: { duration, easing }, opacityTiming: { duration: duration * 0.6, easing } });
+const QUICK = timing(DUR.move);
+const CALM = timing(DUR.count);
 const FORMAT = { maximumFractionDigits: 1 };
 
 /**

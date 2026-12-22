@@ -5,7 +5,7 @@ import { EmptyState } from "../../components/EmptyState";
 import { Icon } from "../../components/Icon";
 import { Tag } from "../../components/Tag";
 import { cn } from "../../lib/cn";
-import { DUR, play } from "../../lib/motion";
+import { canMove, DUR, EASE_MOVE, leaveBehind, play } from "../../lib/motion";
 import { formatPoints, fromTenths, isEan13, toTenths, type Violation } from "../../lib/points";
 import { maxQty, type Cart, type CartAction, type CartLine } from "./cart";
 import { KeyHint } from "./CustomerSearch";
@@ -60,10 +60,18 @@ export function CartTable({
     const row = added && rowOf(added.key);
     if (!row) return;
     row.scrollIntoView?.({ block: "nearest" });
-    play(row, [{ backgroundColor: "var(--mint)" }, { backgroundColor: "var(--mint)", offset: 0.3 }], DUR.tint);
+    // 끝 장면은 줄의 제 바탕(한도를 넘은 줄은 노랑)이라 적지 않는다.
+    play(row, [{ backgroundColor: "var(--mint)" }, { backgroundColor: "var(--mint)", offset: 0.2 }], DUR.tint);
   }, [added]);
+  // 새로 생긴 줄은 툭 나타나지 않고 스며 나온다. 이미 있던 줄에 수량만 더할 때는 바탕만 바뀐다.
+  const known = useRef<Set<string> | null>(null);
+  useLayoutEffect(() => {
+    const was = known.current;
+    known.current = new Set(lines.map((l) => l.key));
+    if (was) for (const l of lines) if (!was.has(l.key)) for (const td of rowOf(l.key)?.children ?? []) play(td.firstElementChild, [{ opacity: 0 }, {}], DUR.base);
+  }, [lines]);
 
-  // 줄을 빼면 그 줄은 바로 사라지고, 아래 줄들이 있던 자리에서 올라와 채운다.
+  // 줄을 빼면 그 줄은 바로 없어지고 옅어지는 그림만 남으며, 아래 줄들이 있던 자리에서 올라와 채운다.
   const before = useRef<Map<string, number> | null>(null);
   const tops = () => new Map([...(tableRef.current?.querySelectorAll<HTMLElement>("[data-row]") ?? [])].map((r) => [r.dataset.row!, r.getBoundingClientRect().top]));
   useLayoutEffect(() => {
@@ -72,9 +80,23 @@ export function CartTable({
     if (!was) return;
     for (const [key, top] of tops()) {
       const dy = (was.get(key) ?? top) - top;
-      if (Math.abs(dy) > 0.5) play(rowOf(key), [{ transform: `translateY(${dy}px)` }, { transform: "none" }], DUR.base);
+      if (Math.abs(dy) > 0.5) play(rowOf(key), [{ transform: `translateY(${dy}px)` }, { transform: "none" }], DUR.move, EASE_MOVE);
     }
   }, [lines]);
+
+  /** 빼는 줄의 그림: 칸 폭이 그대로이게 표째 떠서 그 줄만 남긴다. */
+  function fadeAway(key: string) {
+    const row = rowOf(key);
+    const table = row?.closest("table");
+    if (!row || !table?.parentElement || original || !canMove()) return;
+    const copy = table.cloneNode(false) as HTMLElement;
+    const body = document.createElement("tbody");
+    const one = row.cloneNode(true) as HTMLElement;
+    [...one.children].forEach((td, i) => ((td as HTMLElement).style.width = `${row.children[i]!.getBoundingClientRect().width}px`));
+    body.append(one);
+    copy.append(body);
+    leaveBehind(copy, table.parentElement, row.getBoundingClientRect(), [{}, { opacity: 0 }], DUR.fast, undefined, 5);
+  }
 
   function focusLater(selector: string | null) {
     requestAnimationFrame(() => {
@@ -87,6 +109,7 @@ export function CartTable({
     const i = lines.indexOf(l);
     const next = lines[i + 1] ?? lines[i - 1];
     before.current = tops();
+    fadeAway(l.key);
     dispatch({ type: "remove", key: l.key });
     // 누른 단추가 사라지니, 교환은 그 자리의 '다시 넣기'로, 제공은 옆 줄의 빼기로, 없으면 상품 칸으로 초점을 옮긴다.
     if (original?.some((o) => o.key === l.key)) focusLater(`[data-restore="${l.key}"]`);
@@ -106,7 +129,7 @@ export function CartTable({
         </div>
       ) : (
         // 줄이 늘어 스크롤 막대가 생겨도 칸이 밀리지 않게 그 자리를 비워 둔다(머리 줄 높이만큼은 머리 줄 색으로).
-        <div className="min-h-0 flex-1 overflow-auto overscroll-contain bg-[linear-gradient(var(--surface2)_42px,transparent_42px)] [scrollbar-gutter:stable]">
+        <div className="relative min-h-0 flex-1 overflow-auto overscroll-contain bg-[linear-gradient(var(--surface2)_42px,transparent_42px)] [scrollbar-gutter:stable]">
           {/* 숫자 칸 폭은 정해 두고 남는 폭은 모두 상품 칸이 쓴다. 꼬리표가 붙거나 물품을 담아도 숫자가 좌우로 움직이지 않는다.
               960px보다 좁은 창에서는 상품 이름이 사라지지 않게 최소 폭을 두고 옆으로 넘긴다. */}
           <table className="w-full min-w-[460px] table-fixed border-collapse text-left text-[14.5px]">

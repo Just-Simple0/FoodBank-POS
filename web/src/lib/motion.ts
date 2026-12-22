@@ -1,21 +1,30 @@
 import { useSyncExternalStore } from "react";
 
 /**
- * 움직임의 시간과 곡선(이 한 곳에서만 정한다). 같은 값이 styles.css에 --dur-*와 --ease-out-quick으로 있다(시험이 둘을 견준다).
- * 자리를 옮기는 것은 모두 200ms 안쪽, 나갈 때는 더 짧게, transform·opacity만. 튕기지 않는다.
+ * 움직임의 시간과 곡선(이 한 곳에서만 정한다). CSS에서도 쓰는 값은 styles.css에 --dur-*와 --ease-*로 있다(시험이 둘을 견준다).
+ * 멀리 가는 것일수록 길게, 나갈 때는 들어올 때보다 짧게, transform·opacity만. 튕기지 않는다.
  */
 export const DUR = {
-  /** 나갈 때. */
-  fast: 100,
-  /** 들어올 때, 자리를 옮길 때. */
-  base: 160,
-  /** 가운데 창, 가끔 바뀌는 큰 숫자. */
-  slow: 200,
-  /** 담은 줄의 바탕색 번쩍. 움직이지 않는 색이라 눈에 띌 만큼만 더 길다. */
-  tint: 400,
+  /** 작은 것이 사라질 때. */
+  fast: 160,
+  /** 작은 것이 나타날 때. */
+  base: 220,
+  /** 화면 안에서 자리를 옮길 때, 가운데 창. */
+  move: 280,
+  /** 오른쪽 판이 들어올 때와 나갈 때. */
+  panel: 380,
+  panelOut: 280,
+  /** 가끔 바뀌는 큰 숫자. 창구 합계처럼 쉴 새 없이 바뀌는 것은 move. */
+  count: 500,
+  /** 담은 줄의 바탕색. 움직이지 않는 색이라 천천히 빠진다. */
+  tint: 800,
 } as const;
+/** 나타나고 사라질 때 / 화면 안에서 자리를 옮길 때 / 오른쪽 판. */
 export const EASE = [0.23, 1, 0.32, 1] as const;
-const EASE_CSS = `cubic-bezier(${EASE.join(", ")})`;
+export const EASE_MOVE = [0.77, 0, 0.175, 1] as const;
+export const EASE_DRAWER = [0.32, 0.72, 0, 1] as const;
+export type Ease = readonly [number, number, number, number];
+export const cssEase = (e: Ease) => `cubic-bezier(${e.join(", ")})`;
 
 const REDUCE = "(prefers-reduced-motion: reduce)";
 const query = () => (typeof window.matchMedia === "function" ? window.matchMedia(REDUCE) : null);
@@ -31,54 +40,56 @@ function subscribe(cb: () => void) {
 export const useCanMove = () => useSyncExternalStore(subscribe, canMove, () => false);
 
 /** 요소 하나를 한 번 움직인다. 화면 상태는 이미 끝 모습이고 그 위에 덧입히는 것뿐이라, 움직이는 중에도 누르고 칠 수 있다. */
-export function play(el: Element | null | undefined, frames: Keyframe[], ms: number): Animation | null {
+export function play(el: Element | null | undefined, frames: Keyframe[], ms: number, ease: Ease = EASE): Animation | null {
   if (!el || !canMove()) return null;
-  return el.animate(frames, { duration: ms, easing: EASE_CSS });
+  return el.animate(frames, { duration: ms, easing: cssEase(ease) });
 }
 
-/** 오른쪽 판이 오가는 거리. 본문의 오른쪽 여백(22px)보다 작아 가로 스크롤이 생기지 않는다. */
-const ASIDE = { opacity: 0, transform: "translateX(16px)" };
-
-export const slideIn = (el: Element | null) => play(el, [ASIDE, { opacity: 1, transform: "none" }], DUR.base);
+const LEAVING = ":scope > [data-leaving]";
+/** 남겨 둔 그림을 바로 치운다(그 자리가 다시 바뀔 때 둘이 겹쳐 보이지 않게). */
+export const clearLeaving = (box: Element | null) => box?.querySelectorAll(LEAVING).forEach((el) => el.remove());
 
 /**
- * 곧 지워질 요소를 짧게 내보낸다. React가 지운 뒤 그 요소를 누를 수도 읽을 수도 없는 그림으로만 잠깐 되돌려 놓는다.
- * 화면 쪽에서는 이미 닫힌 것이라 단축키·저장·초점이 이 움직임을 기다리지 않는다.
- * 지워지기 직전(useLayoutEffect의 정리)에 부른다. 정말 지워지지 않았으면(StrictMode의 되감기) 아무 일도 하지 않는다.
+ * 화면에서 없어졌거나 모양이 바뀐 것을 누를 수도 읽을 수도 없는 그림으로만 잠깐 남겨, 앞뒤 장면을 잇는다.
+ * 화면 쪽에서는 이미 바뀐 것이라 단축키·저장·초점이 이것을 기다리지 않는다. at은 원래 있던 자리(화면 좌표).
+ * 움직임이 끝나면 지운다. 바쁜 PC에서 지우는 일이 늦어져도 끝 모습(보이지 않음)으로 남는다.
  */
-export function slideOutRemoved(el: HTMLElement, box: HTMLElement) {
-  if (!canMove()) return;
-  const at = el.getBoundingClientRect();
+export function leaveBehind(el: HTMLElement, box: HTMLElement, at: DOMRect, frames: Keyframe[], ms: number, ease: Ease = EASE, zIndex = 20) {
+  if (!canMove() || at.width === 0) return;
   const from = box.getBoundingClientRect();
-  if (at.width === 0) return;
-  const scrolled = [...el.querySelectorAll("*")].filter((n) => n.scrollTop > 0).map((n) => [n, n.scrollTop] as const);
-  queueMicrotask(() => {
-    if (el.isConnected || !box.isConnected) return;
-    el.setAttribute("inert", "");
-    el.setAttribute("aria-hidden", "true");
-    el.dataset.leaving = "";
-    // 이미 닫힌 판이다. id나 판 이름으로 찾는 코드(초점 옮기기 등)에 잡히지 않게.
-    for (const n of el.querySelectorAll("[id]")) n.removeAttribute("id");
-    for (const n of el.querySelectorAll(".side-panel")) n.classList.remove("side-panel");
-    Object.assign(el.style, {
-      position: "absolute",
-      left: `${at.left - from.left}px`,
-      top: `${at.top - from.top}px`,
-      width: `${at.width}px`,
-      height: `${at.height}px`,
-      pointerEvents: "none",
-      // 붙어 있는 표 머리 줄보다 위로.
-      zIndex: "20",
-      // 움직임이 끝나고 지우기까지 한 장면이 비어도 다시 보이지 않게.
-      opacity: "0",
-    });
-    box.append(el);
-    for (const [n, top] of scrolled) n.scrollTop = top;
-    const a = play(el, [{ opacity: 1, transform: "none" }, ASIDE], DUR.fast);
-    if (!a) return el.remove();
-    a.onfinish = a.oncancel = () => el.remove();
+  el.setAttribute("inert", "");
+  el.setAttribute("aria-hidden", "true");
+  el.dataset.leaving = "";
+  // id나 판 이름으로 찾는 코드(초점 옮기기 등)에 잡히지 않게. 고르기 칸(radio)은 이름이 같으면 진짜 칸의 고름을 빼앗는다.
+  for (const n of [el, ...el.querySelectorAll("[id], [name], [data-row], .side-panel")]) {
+    for (const a of ["id", "name", "data-row"]) n.removeAttribute(a);
+    n.classList.remove("side-panel");
+  }
+  Object.assign(el.style, {
+    position: "absolute",
+    margin: "0",
+    left: `${at.left - from.left - box.clientLeft + box.scrollLeft}px`,
+    top: `${at.top - from.top - box.clientTop + box.scrollTop}px`,
+    width: `${at.width}px`,
+    height: `${at.height}px`,
+    transform: "none",
+    pointerEvents: "none",
+    zIndex: String(zIndex),
+    // 움직임이 끝나고 지우기까지 한 장면이 비어도 다시 보이지 않게.
+    opacity: "0",
   });
+  box.append(el);
+  const a = play(el, [{ opacity: 1, ...frames[0] }, { opacity: 1, ...frames[1] }], ms, ease);
+  if (!a) return el.remove();
+  a.onfinish = a.oncancel = () => el.remove();
 }
 
-/** 나가던 것을 바로 치운다(그 자리에 새 판이 열릴 때 둘이 겹쳐 보이지 않게). */
-export const clearLeaving = (box: HTMLElement | null) => box?.querySelectorAll(":scope > [data-leaving]").forEach((el) => el.remove());
+/** 넘겨 둔 자리(scrollTop)는 문서에서 떼면 사라진다. 다시 붙인 뒤 되돌리는 함수를 준다. */
+export function keepScroll(from: Element, to: Element = from): () => void {
+  const all = from.querySelectorAll("*");
+  const scrolled = [...all].flatMap((n, i) => (n.scrollTop > 0 || n.scrollLeft > 0 ? [[i, n.scrollTop, n.scrollLeft] as const] : []));
+  return () => {
+    const same = to.querySelectorAll("*");
+    for (const [i, top, left] of scrolled) same[i]?.scrollTo?.(left, top);
+  };
+}

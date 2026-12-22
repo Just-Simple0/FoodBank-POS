@@ -561,6 +561,7 @@ export function CustomerEditor({
         <SidePanel
           title={many.loaded ? "적어 둔 고객 고치기" : isNew ? "고객 추가" : "고객 정보"}
           description={description}
+          shown={ready ? key : null}
           floating={floating}
           restoreFocus={restoreFocus}
           onClose={requestClose}

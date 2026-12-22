@@ -73,15 +73,14 @@ export function AppShell() {
   const collapsed = stored || narrow;
   const width = collapsed ? RAIL_WIDTH : OPEN_WIDTH;
 
-  // 폭은 바로 바뀌고(본문을 여러 번 다시 짜지 않게), 바뀐 메뉴만 짧게 나타난다. 접을 때는 더 짧게.
+  // 폭이 이어서 바뀌고(style의 transition), 새 모양의 메뉴는 그 위로 서서히 나타난다.
   const side = useRef<HTMLElement>(null);
   const folded = useRef(collapsed);
   useLayoutEffect(() => {
     if (folded.current === collapsed) return;
     folded.current = collapsed;
     for (const el of side.current?.children ?? []) {
-      if (collapsed) play(el, [{ opacity: 0 }, { opacity: 1 }], DUR.fast);
-      else play(el, [{ opacity: 0, transform: "translateX(-8px)" }, { opacity: 1, transform: "none" }], DUR.base);
+      play(el, [{ opacity: 0 }, { opacity: 1 }], DUR.move);
     }
   }, [collapsed]);
 
@@ -175,7 +174,7 @@ export function AppShell() {
         id={SIDE_ID}
         style={{ width: rem(width) }}
         className={cn(
-          "on-dark sticky top-0 flex h-dvh shrink-0 flex-col overflow-y-auto bg-forest text-on",
+          "on-dark sticky top-0 flex h-dvh shrink-0 flex-col overflow-x-hidden overflow-y-auto bg-forest text-on transition-[width] duration-(--dur-move) ease-move",
           collapsed ? "items-center gap-1 pt-3.5 pb-3" : "gap-1.5 px-3 pt-4 pb-3",
         )}
       >
@@ -295,7 +294,7 @@ export function AppShell() {
           </div>
         )}
       </aside>
-      <main id="main" tabIndex={-1} className="min-w-0 flex-1 px-[22px] py-[18px] outline-none">
+      <main id="main" tabIndex={-1} className="min-w-0 flex-1 overflow-x-clip px-[22px] py-[18px] outline-none">
         <Outlet />
       </main>
       <QuickFind open={finding} onOpenChange={setFinding} manager={isManager} returnTo={() => findFrom.current} />

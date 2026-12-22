@@ -30,19 +30,35 @@ describe("목록 옆 판의 들고 남", () => {
       }
     >
       <p>목록</p>
+      <input type="radio" name="kind" aria-label="전체" defaultChecked />
     </SplitView>
   );
-  const ghost = () => document.querySelector<HTMLElement>("[data-leaving]");
+  const ghost = () => document.querySelector<HTMLElement>("[data-panel-slot][data-leaving]");
+  const ghosts = () => document.querySelectorAll("[data-leaving]").length;
+  const slides = () => stub.played.filter((p) => p.el.matches("[data-panel-slot]"));
 
   it("열 때 한 번 들어오고, 다른 줄을 열어 내용만 바뀔 때는 움직이지 않는다", () => {
     const { rerender } = render(view(null));
     rerender(view("김하나"));
-    expect(stub.played).toHaveLength(1);
-    expect(stub.played[0]!.ms).toBeLessThanOrEqual(200);
+    expect(slides()).toHaveLength(1);
     expect(screen.getByLabelText("이름")).toHaveFocus();
+    const n = stub.played.length;
     rerender(view("이두리"));
-    expect(stub.played).toHaveLength(1);
+    expect(stub.played).toHaveLength(n);
     expect(ghost()).toBeNull();
+  });
+
+  it("목록은 바로 바뀌고, 바뀌기 전 모습은 읽히지 않는 그림으로 옅어진다", () => {
+    const { rerender } = render(view(null));
+    rerender(view("김하나"));
+    const old = document.querySelector<HTMLElement>("[data-leaving]")!;
+    expect(old).toHaveTextContent("목록");
+    expect(old).toHaveAttribute("inert");
+    // 고르기 칸의 이름이 남으면 진짜 칸의 고름을 빼앗는다.
+    expect(old.querySelector("[name]")).toBeNull();
+    expect(screen.getByRole("radio")).toBeChecked();
+    stub.played.find((p) => p.el === old)!.finish();
+    expect(ghosts()).toBe(0);
   });
 
   it("닫으면 누를 수도 읽을 수도 없는 그림만 더 짧게 나가고 지워진다", async () => {
@@ -56,7 +72,7 @@ describe("목록 옆 판의 들고 남", () => {
     expect(ghost()).toHaveStyle({ pointerEvents: "none" });
     expect(document.getElementById("panel-name")).toBeNull();
     expect(document.querySelector(".side-panel")).toBeNull();
-    const [enter, leave] = stub.played;
+    const [enter, leave] = slides();
     expect(leave!.ms).toBeLessThan(enter!.ms);
     leave!.finish();
     expect(ghost()).toBeNull();
@@ -77,7 +93,7 @@ describe("목록 옆 판의 들고 남", () => {
     unmount();
     await act(async () => {});
     expect(stub.played).toHaveLength(0);
-    expect(ghost()).toBeNull();
+    expect(ghosts()).toBe(0);
   });
 
   it("움직임 줄이기면 바로 열리고 바로 닫힌다", async () => {
@@ -118,15 +134,20 @@ describe("들고 나는 줄", () => {
       </MotionProvider>,
     );
 
-  it("새 줄만 나타나는 움직임이 있고, 빠지는 줄은 움직임을 기다리지 않고 바로 없어진다", async () => {
+  it("새 줄만 나타나는 움직임이 있고, 빠지는 줄은 움직임을 기다리지 않고 바로 없어져 그림만 옅어진다", async () => {
     show();
     await screen.findByText("움직임");
     expect(stub.played).toHaveLength(0);
-    act(() => set(["나", "다"]));
+    await act(async () => set(["나", "다"]));
+    expect(screen.queryByRole("button", { name: "가" })).not.toBeInTheDocument();
+    const left = document.querySelector("li[data-leaving]")!;
+    expect(left).toHaveAttribute("inert");
+    expect(left).toHaveStyle({ opacity: "0" });
+    stub.played.find((p) => p.el === left)!.finish();
     expect(screen.queryByText("가")).not.toBeInTheDocument();
     const of = (name: string) => stub.played.filter((p) => p.el.textContent === name);
     expect(of("다")).toHaveLength(1);
-    expect(of("다")[0]!.ms).toBeLessThanOrEqual(200);
+    expect(of("다")[0]!.ms).toBeLessThanOrEqual(300);
     expect(of("나")).toHaveLength(0);
   });
 

@@ -6,7 +6,7 @@ import { Button } from "../../components/Button";
 import { ErrorBox } from "../../components/ErrorBox";
 import { Icon } from "../../components/Icon";
 import { Kbd } from "../../components/Kbd";
-import { placeMotion, useMoves } from "../../components/Motion";
+import { placeMotion, SETTLE, useMoves } from "../../components/Motion";
 import { PageHeader } from "../../components/PageHeader";
 import { toastError, toastSuccess } from "../../components/toast";
 import { cn } from "../../lib/cn";
@@ -175,7 +175,7 @@ function Slot({ name, place, state, onKeyDown, children }: { name: string; place
   const moves = useMoves();
   return (
     <m.div
-      {...placeMotion(moves, place)}
+      {...placeMotion(moves, place, SETTLE)}
       data-slot={name}
       data-drag={state ?? undefined}
       onKeyDown={onKeyDown}

@@ -1,7 +1,7 @@
 import { LazyMotion } from "motion/react";
 import * as m from "motion/react-m";
 import { createContext, startTransition, useContext, useEffect, useLayoutEffect, useRef, useState, type ComponentProps, type ReactNode, type RefObject } from "react";
-import { DUR, EASE, play, useCanMove } from "../lib/motion";
+import { clearLeaving, DUR, EASE, EASE_MOVE, leaveBehind, play, useCanMove, type Ease } from "../lib/motion";
 
 type Features = typeof import("../lib/motionFeatures").domLayout;
 
@@ -34,12 +34,14 @@ export function MotionProvider({ children }: { children: ReactNode }) {
   );
 }
 
-const ease = [...EASE] as [number, number, number, number];
+const timing = (ease: Ease) => ({ duration: DUR.move / 1000, ease: [...ease] as [number, number, number, number] });
 /** 자리를 옮길 때. */
-export const MOVE = { duration: DUR.base / 1000, ease };
+const MOVE = timing(EASE_MOVE);
+/** 손에서 놓은 것이 자리를 찾아갈 때: 손의 빠르기를 이어받아 바로 움직이기 시작한다. */
+export const SETTLE = timing(EASE);
 
 /** 자리만 옮긴다(크기는 바로 바뀐다). place가 바뀐 때만 자리를 잰다. */
-export const placeMotion = (moves: boolean, place: string) => (moves ? { layout: "position" as const, layoutDependency: place, transition: MOVE } : {});
+export const placeMotion = (moves: boolean, place: string, transition = MOVE) => (moves ? { layout: "position" as const, layoutDependency: place, transition } : {});
 
 const ShownContext = createContext<RefObject<boolean> | null>(null);
 
@@ -53,8 +55,8 @@ export function MotionList({ initial = false, children }: { initial?: boolean; c
 }
 
 /**
- * 목록의 한 줄(li): 새 줄은 짧게 나타나고, 남은 줄은 자리를 채운다. place는 줄들의 차례.
- * 빠지는 줄은 바로 없어진다. 사라지는 모습을 남기면 바쁜 PC에서 늦게 지워져, 이미 뺀 고객이 아직 고른 것처럼 보일 수 있다.
+ * 목록의 한 줄(li): 새 줄은 서서히 나타나고, 남은 줄은 자리를 채운다. place는 줄들의 차례.
+ * 빠지는 줄은 바로 없어지고 그 자리에 옅어지는 그림만 남는다(누를 수 없고, 바쁜 PC에서도 보이지 않는 채로 끝난다).
  */
 export function MotionItem({ place, ...rest }: Omit<ComponentProps<typeof m.li>, "ref"> & { place: string }) {
   const moves = useMoves();
@@ -62,7 +64,18 @@ export function MotionItem({ place, ...rest }: Omit<ComponentProps<typeof m.li>,
   const el = useRef<HTMLLIElement>(null);
   useLayoutEffect(() => {
     // 자리를 재는 데 끼어들지 않게 투명도만.
-    if (shown?.current) play(el.current, [{ opacity: 0 }, { opacity: 1 }], DUR.base);
+    const li = el.current;
+    const ul = li?.parentElement;
+    if (shown?.current) play(li, [{ opacity: 0 }, { opacity: 1 }], DUR.base);
+    return () => {
+      if (!li || !ul) return;
+      const at = li.getBoundingClientRect();
+      queueMicrotask(() => {
+        if (li.isConnected || !ul.isConnected) return;
+        clearLeaving(ul);
+        leaveBehind(li, ul, at, [{}, { opacity: 0 }], DUR.fast);
+      });
+    };
     // 처음 그려질 때만.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);

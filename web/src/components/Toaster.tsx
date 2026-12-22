@@ -31,8 +31,8 @@ export function Toaster() {
         closeButtonAriaLabel: "닫기",
         classNames: {
           toast:
-            // 들어오고 자리를 옮기는 시간(라이브러리 기본 400ms를 줄였다). 나갈 때는 더 짧게.
-            "duration-(--dur-slow)! ease-out-quick! data-[removed=true]:duration-(--dur-fast)! left-0! flex w-max! -translate-x-1/2 max-w-[min(92vw,40rem)] items-center gap-2.5 rounded-toast bg-forest py-[11px] pr-[18px] pl-4 text-[15px] font-semibold text-on shadow-toast",
+            // 들어오고 자리를 옮기는 시간은 라이브러리 기본(400ms ease). 나갈 때는 지우기까지 200ms라 그 안에 끝낸다.
+            "data-[removed=true]:duration-200! left-0! flex w-max! -translate-x-1/2 max-w-[min(92vw,40rem)] items-center gap-2.5 rounded-toast bg-forest py-[11px] pr-[18px] pl-4 text-[15px] font-semibold text-on shadow-toast",
           icon: "flex shrink-0 items-center",
           title: "keep-lines",
           description: "text-on-soft",

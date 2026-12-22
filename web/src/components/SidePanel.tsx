@@ -1,7 +1,7 @@
 import { Dialog } from "radix-ui";
-import { useEffect, useId, useLayoutEffect, useRef, type FormEvent, type KeyboardEvent, type ReactNode, type RefObject } from "react";
+import { Component, useEffect, useId, useLayoutEffect, useRef, type FormEvent, type KeyboardEvent, type ReactNode, type RefObject } from "react";
 import { cn } from "../lib/cn";
-import { clearLeaving, slideIn, slideOutRemoved } from "../lib/motion";
+import { canMove, clearLeaving, DUR, EASE_DRAWER, keepScroll, leaveBehind, play } from "../lib/motion";
 import { IconButton } from "./Button";
 import { Icon } from "./Icon";
 import { overlayClass } from "./Modal";
@@ -14,14 +14,33 @@ export function FillPage({ children, className }: { children: ReactNode; classNa
   return <div className={cn("flex h-[max(560px,calc(100dvh-36px))] min-h-0 flex-col", className)}>{children}</div>;
 }
 
+/** React가 문서를 고치기 바로 앞에 부른다. 바뀌기 전 모습을 떠 둘 곳은 여기뿐이다(훅에는 이 자리가 없다). */
+class BeforeToggle extends Component<{ open: boolean; onToggle: () => void; children: ReactNode }> {
+  override getSnapshotBeforeUpdate(prev: { open: boolean }) {
+    if (prev.open !== this.props.open) this.props.onToggle();
+    return null;
+  }
+  override componentDidUpdate() {}
+  override render() {
+    return this.props.children;
+  }
+}
+
+/** 화면 오른쪽 끝을 막 벗어난 자리까지의 거리. AppShell의 본문이 넘친 쪽을 잘라 가로 스크롤은 생기지 않는다. */
+const offscreen = (box: HTMLElement, left: number) => (box.closest("main") ?? box).getBoundingClientRect().right - left + 8;
+
 /**
  * 왼쪽 목록 + 오른쪽 판(600px). panel이 없으면 목록이 다 쓴다.
  * 창이 1200px보다 좁으면(FHD 반 화면) 나란히 두지 않고, 판이 열린 동안 목록 자리를 판이 쓴다.
- * 판은 열릴 때 오른쪽에서 짧게 들어오고 닫을 때 더 짧게 나간다. 목록 폭은 바로 바뀐다(표를 다시 짜는 일을 되풀이하지 않게).
+ *
+ * 판은 화면 오른쪽 끝에서 밀려 들어오고 나간다. 목록 폭은 곧바로 바뀌고(표를 여러 번 다시 짜지 않게),
+ * 바뀌기 전 목록의 그림이 그 위에서 옅어지며 두 모습을 잇는다. 첫 칸(이름)은 두 모습에서 같은 자리라 가만히 있는 것처럼 보인다.
  */
 export function SplitView({ panel, children, className }: { panel: ReactNode; children: ReactNode; className?: string }) {
   const open = !!panel;
   const box = useRef<HTMLDivElement>(null);
+  const list = useRef<HTMLDivElement>(null);
+  const before = useRef<{ el: HTMLElement; at: DOMRect; restore: () => void } | null>(null);
   // 이 화면이 떠 있는 동안에만 움직인다: 처음부터 판이 열린 주소로 왔거나 다른 화면으로 떠날 때는 그대로.
   // 안쪽의 효과가 먼저 돌아서 처음 그릴 때는 아직 false이고, 정리는 바깥이 먼저라 떠날 때도 false다.
   const settled = useRef(false);
@@ -31,15 +50,40 @@ export function SplitView({ panel, children, className }: { panel: ReactNode; ch
       settled.current = false;
     };
   }, []);
+
+  function capture() {
+    const el = list.current;
+    before.current = null;
+    if (!el || !canMove()) return;
+    const at = el.getBoundingClientRect();
+    if (at.width === 0) return;
+    const copy = el.cloneNode(true) as HTMLElement;
+    before.current = { el: copy, at, restore: keepScroll(el, copy) };
+  }
+  useLayoutEffect(() => {
+    const was = before.current;
+    before.current = null;
+    if (!was || !box.current) return;
+    if (!open) clearLeaving(box.current);
+    // 좁은 창에서 열 때는 아래에 목록이 없다. 판이 다 덮을 때까지 그대로 둔다.
+    const covered = open && list.current?.getBoundingClientRect().width === 0;
+    leaveBehind(was.el, box.current, was.at, covered ? [{}, {}] : [{}, { opacity: 0 }], covered ? DUR.panel : DUR.base, undefined, 15);
+    was.restore();
+  }, [open]);
+
   return (
-    <div ref={box} className={cn("relative grid min-h-0 flex-1 grid-rows-[minmax(0,1fr)] gap-5", open && "min-[1200px]:grid-cols-[minmax(0,1fr)_600px]", className)}>
-      <div className={cn("flex min-h-0 min-w-0 flex-col gap-3.5", open && "max-[1199px]:hidden")}>{children}</div>
-      {open && (
-        <PanelSlot box={box} settled={settled}>
-          {panel}
-        </PanelSlot>
-      )}
-    </div>
+    <BeforeToggle open={open} onToggle={capture}>
+      <div ref={box} className={cn("relative grid min-h-0 flex-1 grid-rows-[minmax(0,1fr)] gap-5", open && "min-[1200px]:grid-cols-[minmax(0,1fr)_600px]", className)}>
+        <div ref={list} className={cn("flex min-h-0 min-w-0 flex-col gap-3.5", open && "max-[1199px]:hidden")}>
+          {children}
+        </div>
+        {open && (
+          <PanelSlot box={box} settled={settled}>
+            {panel}
+          </PanelSlot>
+        )}
+      </div>
+    </BeforeToggle>
   );
 }
 
@@ -48,14 +92,31 @@ function PanelSlot({ box, settled, children }: { box: RefObject<HTMLDivElement |
   const ref = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {
     const el = ref.current;
-    clearLeaving(box.current);
-    if (settled.current) slideIn(el);
+    const b = box.current;
+    if (!el || !b) return;
+    if (settled.current && canMove()) {
+      // 나가던 판이 있으면 그 자리에서 되돌아 들어온다.
+      const leaving = b.querySelector<HTMLElement>(":scope > [data-panel-slot][data-leaving]");
+      const { left } = el.getBoundingClientRect();
+      const from = leaving ? leaving.getBoundingClientRect().left - left : offscreen(b, left);
+      clearLeaving(b);
+      play(el, [{ transform: `translateX(${from}px)` }, { transform: "none" }], DUR.panel, EASE_DRAWER);
+    }
     return () => {
-      if (settled.current && el && box.current) slideOutRemoved(el, box.current);
+      if (!settled.current || !box.current || !canMove()) return;
+      const at = el.getBoundingClientRect();
+      const restore = keepScroll(el);
+      // 지워지기 직전이다. React가 지운 뒤 그림으로만 되돌려 놓는다. 정말 지워지지 않았으면(StrictMode의 되감기) 아무 일도 하지 않는다.
+      queueMicrotask(() => {
+        if (el.isConnected || !b.isConnected) return;
+        leaveBehind(el, b, at, [{ transform: "none" }, { transform: `translateX(${offscreen(b, at.left)}px)` }], DUR.panelOut, EASE_DRAWER, 16);
+        restore();
+      });
     };
   }, [box, settled]);
   return (
-    <div ref={ref} className="grid min-h-0 min-w-0 grid-cols-[minmax(0,1fr)] grid-rows-[minmax(0,1fr)]">
+    // 옅어지는 목록 그림(15)보다 위.
+    <div ref={ref} data-panel-slot className="relative z-[16] grid min-h-0 min-w-0 grid-cols-[minmax(0,1fr)] grid-rows-[minmax(0,1fr)]">
       {children}
     </div>
   );
@@ -75,6 +136,8 @@ interface SidePanelProps {
   /** 제목 아래(안내 띠, 적어 둔 줄 등). 스크롤하지 않는다. */
   top?: ReactNode;
   children: ReactNode;
+  /** 본문이 무엇을 보여 주는지. 받아 와서 채워지거나 바뀌면 본문이 스며 나온다(받는 중이면 비운다). */
+  shown?: string | number | null;
   /** 단추 줄 바로 위 안내. */
   info?: ReactNode;
   /** 아래 단추 줄. 왼쪽 단추, 오른쪽 묶음 둘을 준다. */
@@ -117,6 +180,25 @@ export function SidePanel(props: SidePanelProps) {
     latest.current = props;
   });
 
+  // 떠 있는 판은 부르는 쪽이 통째로 지운다. 나가는 모습만 그림으로 남긴다(가림막도 함께 옅어진다).
+  const scrim = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    const el = ref.current;
+    const back = scrim.current;
+    if (!floating || !el || !back) return;
+    return () => {
+      const at = el.getBoundingClientRect();
+      const restore = keepScroll(el);
+      queueMicrotask(() => {
+        if (el.isConnected || !canMove()) return;
+        const { body } = document;
+        leaveBehind(back, body, new DOMRect(0, 0, window.innerWidth, window.innerHeight), [{}, { opacity: 0 }], DUR.panelOut, undefined, 40);
+        leaveBehind(el, body, at, [{ transform: "none" }, { transform: `translateX(${window.innerWidth - at.left + 8}px)` }], DUR.panelOut, EASE_DRAWER, 50);
+        restore();
+      });
+    };
+  }, [floating]);
+
   // 목록 옆 판은 열릴 때 스스로 초점을 받는다(떠 있는 판은 아래 Dialog가 한다). 다른 고객으로 바꿀 때는 부르는 쪽이 key로 새로 연다.
   useEffect(() => {
     // 확인 띠를 띄운 채 열리면 띠의 안전한 단추가 이미 초점을 가졌다(autoFocus). 뒤에 깔린 칸으로 빼앗지 않는다.
@@ -158,7 +240,7 @@ export function SidePanel(props: SidePanelProps) {
   return (
     <Dialog.Root open onOpenChange={(o) => !o && onClose()}>
       <Dialog.Portal>
-        <Dialog.Overlay className={overlayClass} />
+        <Dialog.Overlay ref={scrim} className={overlayClass} />
         <Dialog.Content
           ref={(el) => {
             ref.current = el;
@@ -195,12 +277,19 @@ export function SidePanel(props: SidePanelProps) {
   );
 }
 
-function PanelBody({ title, description, onClose, onSubmit, top, children, info, footer, bar, titleId, titleTag }: SidePanelProps & { titleId: string; titleTag: "h2" | "dialog" }) {
+function PanelBody({ title, description, onClose, onSubmit, top, children, shown, info, footer, bar, titleId, titleTag }: SidePanelProps & { titleId: string; titleTag: "h2" | "dialog" }) {
   const titleClass = "text-[20px] leading-snug font-extrabold tracking-[-0.02em] text-forest";
+  const content = useRef<HTMLDivElement>(null);
+  const showed = useRef(shown);
+  useLayoutEffect(() => {
+    if (showed.current === shown) return;
+    showed.current = shown;
+    if (shown != null) play(content.current, [{ opacity: 0 }, { opacity: 1 }], DUR.base);
+  }, [shown]);
   const inner = (
     <>
       {top && <div className="mx-6 mt-2 flex shrink-0 flex-col items-stretch gap-2">{top}</div>}
-      <div className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto overscroll-contain px-6 pt-3 pb-3">{children}</div>
+      <div ref={content} className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto overscroll-contain px-6 pt-3 pb-3">{children}</div>
       {info && <div className="mr-5 mb-2.5 ml-6 shrink-0">{info}</div>}
       {bar ? (
         <div className="shrink-0 pt-1.5 pr-5 pb-[18px] pl-6">{bar}</div>

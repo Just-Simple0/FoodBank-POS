@@ -507,6 +507,7 @@ function PanelFor({ target, manager, onClose, onOpen, onCreated, onCreatedMany, 
         <SidePanel
           title={many.loaded ? "적어 둔 상품 고치기" : isNew ? "상품 추가" : "상품 정보"}
           description={description}
+          shown={loaded ? (p?.id ?? "new") : null}
           onClose={requestClose}
           onEscape={escape}
           onSubmit={loaded ? submit : undefined}
@@ -722,10 +723,10 @@ function LeaveGuard({ active, dirty, onBlock }: { active: () => boolean; dirty: 
   return null;
 }
 
-/** 받아 오는 동안 칸 자리(세 줄)를 옅게. */
+/** 받아 오는 동안 칸 자리(세 줄)를 옅게. 금방 오면 보이지 않게 조금 늦게 나타난다. */
 function Skeleton() {
   return (
-    <div role="status" aria-label="상품 정보를 불러오는 중" className="flex flex-col gap-4">
+    <div role="status" aria-label="상품 정보를 불러오는 중" className="flex [animation:overlay-in_120ms_150ms_both] flex-col gap-4">
       {[0, 1, 2].map((i) => (
         <span key={i} className="mt-[26px] block h-11.5 animate-pulse rounded-ctl bg-fillh" />
       ))}
