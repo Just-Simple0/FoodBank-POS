@@ -3,10 +3,10 @@ import { useEffect, useId, useRef, useState, type KeyboardEvent, type ReactNode 
 import { flushSync } from "react-dom";
 import { useBlocker } from "react-router";
 import { ApiError } from "../../api/client";
-import { deleteProvision, editProvision, goneMessage, refreshAfterProvisionChange, type Candidate, type ProvisionRow } from "../../api/stats";
+import { deleteProvision, editProvision, goneMessage, handlerOf, handlersKey, refreshAfterProvisionChange, useHandlers, type Candidate, type ProvisionRow } from "../../api/stats";
 import { Button } from "../../components/Button";
 import { ConfirmDialog } from "../../components/ConfirmDialog";
-import { inputClass } from "../../components/Field";
+import { selectClass } from "../../components/Field";
 import { Note } from "../../components/Note";
 import { PanelBar, SidePanel } from "../../components/SidePanel";
 import { Tag } from "../../components/Tag";
@@ -50,7 +50,7 @@ export function ProvisionPanel({ provision: latest, customer, manager, onClose, 
   // 고치는 동안에는 뒤에서 새로 받은 내용으로 바꾸지 않는다(저장하면 서버가 판 번호로 겹침을 알려 준다).
   const [base, setBase] = useState(latest);
   const [picked, setPicked] = useState<Candidate | null>(null);
-  /** 건드리지 않았으면 null(원래 처리자를 보인다). */
+  /** 고른 직원의 계정. 건드리지 않았으면 null(원래 처리자를 보인다). */
   const [handler, setHandler] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   /** 서버가 확인을 요청한 생명사랑 겹침(그 분기). 고객을 다시 고르면 거둔다. */
@@ -60,11 +60,15 @@ export function ProvisionPanel({ provision: latest, customer, manager, onClose, 
   const [asked, setAsked] = useState(latest);
   const deleted = useRef(false);
   const searchRef = useRef<HTMLInputElement>(null);
-  const handlerRef = useRef<HTMLInputElement>(null);
+  const handlerRef = useRef<HTMLSelectElement>(null);
   const undoRef = useRef<HTMLButtonElement>(null);
   const deleteRef = useRef<HTMLButtonElement>(null);
 
-  const nextHandler = handler !== null && handler.trim() !== "" && handler.trim() !== (base.handledBy ?? "") ? handler.trim() : undefined;
+  const handlers = useHandlers();
+  const staff = handlers.data ?? [];
+  const now = base.handledBy ?? "";
+  const nextHandler = handler !== null && handler !== now ? handler : undefined;
+  const nameOf = (login: string) => staff.find((h) => h.login === login)?.name ?? login;
   const changed = picked !== null || nextHandler !== undefined;
   if (latest !== base && !changed && !saving) setBase(latest);
   // 고치는 사이 다른 자리에서 고객을 바꿨으면, 새로 온 연락처는 다른 사람 것이다.
@@ -120,6 +124,11 @@ export function ProvisionPanel({ provision: latest, customer, manager, onClose, 
         return;
       }
       setRepeat(null);
+      // 고르는 사이 그 직원이 명단에서 빠졌다. 명단을 새로 받아 다시 고르게 한다.
+      if (err instanceof ApiError && err.code === "HANDLER_NOT_FOUND") {
+        setHandler(null);
+        void qc.invalidateQueries({ queryKey: handlersKey });
+      }
       const gone = goneMessage(err);
       if (!gone) {
         toastError(withFallback(err, "저장하지 못했어요. 잠시 뒤 다시 눌러 주세요."));
@@ -153,7 +162,7 @@ export function ProvisionPanel({ provision: latest, customer, manager, onClose, 
 
   let bar: ReactNode;
   if (discarding) {
-    const items = [picked && `고객을 ${josa(picked.name, "(으)로")} 바꿨어요.`, nextHandler !== undefined && `처리자를 ${josa(nextHandler, "(으)로")} 바꿨어요.`].filter((x): x is string => !!x);
+    const items = [picked && `고객을 ${josa(picked.name, "(으)로")} 바꿨어요.`, nextHandler !== undefined && `처리자를 ${josa(nameOf(nextHandler), "(으)로")} 바꿨어요.`].filter((x): x is string => !!x);
     items[items.length - 1] += " 저장하지 않으면 사라져요.";
     bar = (
       <PanelBar key="discard" title="고친 내용을 버릴까요?" items={items}>
@@ -202,7 +211,7 @@ export function ProvisionPanel({ provision: latest, customer, manager, onClose, 
     <>
       <SidePanel
         title={`${who} 고객 제공 내역`}
-        description={manager ? `처리 ${base.handledBy ?? "-"} · ${when}` : "저장하면 책임자에게 승인 요청이 가요."}
+        description={manager ? `처리 ${handlerOf(base) ?? "-"} · ${when}` : "저장하면 책임자에게 승인 요청이 가요."}
         onClose={close}
         onSubmit={() => void submit()}
         bar={bar}
@@ -241,19 +250,33 @@ export function ProvisionPanel({ provision: latest, customer, manager, onClose, 
             <label htmlFor={`${id}-handler`} className="text-[13.5px] font-bold">
               처리자
             </label>
-            <input
+            <select
               ref={handlerRef}
               id={`${id}-handler`}
               name="handledBy"
-              autoComplete="off"
-              spellCheck={false}
-              maxLength={100}
-              readOnly={saving}
-              placeholder="비우면 그대로"
-              value={handler ?? base.handledBy ?? ""}
-              onChange={(e) => setHandler(e.target.value)}
-              className={inputClass(false)}
-            />
+              // 저장이 실패하면 초점이 여기로 돌아오므로 막힌 칸으로 두지 않고, 저장하는 동안 고른 것만 받지 않는다.
+              aria-disabled={saving || undefined}
+              value={handler ?? now}
+              onChange={(e) => !saving && setHandler(e.target.value)}
+              className={selectClass("w-full")}
+            >
+              {/* 명단에 없는 처리자(예전 기록, 그만둔 직원)는 원래 이름 그대로 맨 위에 두어, 고르지 않으면 바뀌지 않는다. */}
+              {!staff.some((h) => h.login === now) && <option value={now}>{handlerOf(base) ?? "처리자 없음"}</option>}
+              {staff.map((h) => (
+                <option key={h.login} value={h.login}>
+                  {/* 이름이 같은 직원이 있으면 계정까지 보여 가린다. */}
+                  {staff.some((o) => o !== h && o.name === h.name) && !h.login.startsWith("main-pc:") ? `${h.name} (${h.login})` : h.name}
+                </option>
+              ))}
+            </select>
+            {handlers.isError && (
+              <p role="alert" className="flex flex-wrap items-center gap-x-2 text-[12.5px] text-red">
+                직원 명단을 불러오지 못했어요.
+                <Button size="sm" variant="quiet" pending={handlers.isFetching} onClick={() => void handlers.refetch()}>
+                  다시 불러오기
+                </Button>
+              </p>
+            )}
           </div>
         </div>
 

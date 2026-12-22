@@ -289,7 +289,7 @@ describe("승인 요청 판(4판)", () => {
       [String(p), String(c)],
     );
     const all = (await list()).reverse();
-    assert.deepEqual(all[0].provision, { handledBy: null, total: 1, items: [{ name: "쌀", quantity: 1 }] });
+    assert.deepEqual(all[0].provision, { handledBy: null, handlerName: null, total: 1, items: [{ name: "쌀", quantity: 1 }] });
     assert.deepEqual(all.map((a: { targetGone?: boolean }) => a.targetGone === true), [false, true, true, false]);
   });
 

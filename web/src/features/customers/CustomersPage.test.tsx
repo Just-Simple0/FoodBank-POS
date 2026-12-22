@@ -294,7 +294,7 @@ describe("고객 추가·고치기", () => {
     const user = userEvent.setup();
     const { calls } = routes({
       "POST /api/customers": () => ({ status: 201, body: { customer: { id: 9 } } }),
-      "GET /api/customers/9": () => ({ body: { customer: detail({ id: 9, name: "박구름", note: "" }) } }),
+      [`GET ${LIST}&first=9`]: () => ({ body: page([cust({ id: 9, name: "박구름" }), cust()]) }),
     });
     const { router } = renderApp("/customers");
     await screen.findByText("김하늘");
@@ -329,12 +329,11 @@ describe("고객 추가·고치기", () => {
       },
       allowDuplicate: false,
     });
-    // 판은 새 고객 정보로 바뀐다. 뒤로 가면 빈 추가 판이 아니라 목록이다
-    const added = await panel();
-    await waitFor(() => expect(within(added).getByLabelText("이름")).toHaveValue("박구름"));
-    expect(router.state.location.pathname).toBe("/customers/9");
-    await router.navigate(-1);
-    expect(router.state.location.pathname).toBe("/customers");
+    // 판은 닫히고, 추가한 고객이 목록 맨 위에 초록으로 보인다. 지원 고객이면 거르기는 지원 그대로
+    await noPanel();
+    expect(router.state.location.pathname + router.state.location.search).toBe("/customers");
+    await waitFor(() => expect(document.querySelector('tr[data-row="9"]')).toHaveClass("bg-mint2!"));
+    expect(document.querySelector("tr[data-row]")).toHaveAttribute("data-row", "9");
   });
 
   it("이름·생년월일이 같으면 묻고, 다른 분이면 그대로 저장한다", async () => {
@@ -452,8 +451,8 @@ describe("고객 추가·고치기", () => {
     await user.click(within(within(p).getByRole("radiogroup", { name: "상태" })).getByRole("radio", { name: "중단" }));
     await user.click(within(p).getByRole("button", { name: "승인 요청" }));
     await toastShown("승인 요청을 보냈어요. 책임자가 승인하면 반영돼요.");
-    // 승인 전까지는 예전 값으로 보인다
-    await waitFor(() => expect(within(within(p).getByRole("radiogroup", { name: "상태" })).getByRole("radio", { name: "지원" })).toBeChecked());
+    // 요청을 보내면 판이 닫힌다
+    await noPanel();
     const patches = calls.filter((c) => c.init?.method === "PATCH").map((c) => JSON.parse(String(c.init!.body)));
     expect(patches.map((x) => [x.version, x.customer.status, x.customer.userType])).toEqual([
       ["v1", "중단", "차상위계층"],
@@ -478,17 +477,19 @@ describe("고객 추가·고치기", () => {
     );
     renderApp("/customers");
     await user.click(await screen.findByText("김하늘"));
-    const p = await panel();
+    let p = await panel();
     const note = await within(p).findByLabelText("비고");
     await user.type(note, " 추가");
     expect(within(p).getByText("바로 저장")).toBeInTheDocument();
     expect(note).toHaveAccessibleDescription("바로 저장");
-    // Ctrl+Enter로 저장, 초점은 그 칸에 그대로
+    // Ctrl+Enter로 저장하면 판이 닫히고 초점은 그 줄로. Enter로 다시 열면 저장한 값이다
     await user.keyboard("{Control>}{Enter}{/Control}");
     await toastShown("비고를 저장했어요.");
-    await waitFor(() => expect(within(p).queryByText("바로 저장")).not.toBeInTheDocument());
-    expect(within(p).getByLabelText("비고")).toHaveValue("휠체어 추가");
-    expect(within(p).getByLabelText("비고")).toHaveFocus();
+    await noPanel();
+    await waitFor(() => expect(screen.getByRole("row", { name: /김하늘/ })).toHaveFocus());
+    await user.keyboard("{Enter}");
+    p = await panel();
+    expect(await within(p).findByLabelText("비고")).toHaveValue("휠체어 추가");
 
     await user.type(within(p).getByLabelText("비고"), "!");
     await user.click(within(p).getByRole("button", { name: "전화번호 추가" }));
@@ -497,8 +498,8 @@ describe("고객 추가·고치기", () => {
     expect(within(p).getByText("비고는 바로 저장돼요. 보조 전화번호는 책임자가 승인하면 반영돼요.")).toBeInTheDocument();
     await user.click(within(p).getByRole("button", { name: "저장하고 승인 요청" }));
     await toastShown("비고를 저장했어요. 보조 전화번호는 승인 요청을 보냈어요.");
-    await waitFor(() => expect(within(p).queryByLabelText("보조 전화번호")).not.toBeInTheDocument());
-    expect(within(p).getByLabelText("비고")).toHaveValue("휠체어 추가!");
+    await noPanel();
+    expect(saved.note).toBe("휠체어 추가!");
   });
 
   it("담당자의 추가는 비고까지 모두 승인 요청이고, 보내면 판을 닫는다", async () => {

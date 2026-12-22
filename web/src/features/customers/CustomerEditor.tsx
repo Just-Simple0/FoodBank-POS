@@ -51,13 +51,13 @@ export function CustomerEditor({
   focusRef,
   restoreFocus,
   onDeleted,
-  onCreatedMany,
+  onCreated,
 }: {
   target: EditorTarget;
   manager: boolean;
   floating?: boolean;
   onClose: () => void;
-  /** 다른 고객의 판으로 바꾼다(같은 고객 안내에서, 추가한 뒤). */
+  /** 다른 고객의 판으로 바꾼다(같은 고객 안내에서). */
   onOpen: (id: number) => void;
   /** 고친 채로 다른 곳에 가려다 멈춘 상태(주소가 바뀌는 것을 부르는 쪽이 막았을 때). */
   leave?: { go: () => void; stay: () => void } | null;
@@ -71,8 +71,8 @@ export function CustomerEditor({
   restoreFocus?: () => void;
   /** 지운 뒤 판을 닫기 바로 전. */
   onDeleted?: (id: number) => void;
-  /** 이어서 적은 여러 고객을 한 번에 추가한 뒤(책임자). 없으면 onClose. */
-  onCreatedMany?: (ids: number[]) => void;
+  /** 고객을 추가한 뒤(책임자. 한 명도, 이어서 적은 여러 명도). anyStatus는 지원이 아닌 분도 있는지. 없으면 onClose. */
+  onCreated?: (ids: number[], anyStatus: boolean) => void;
 }) {
   const qc = useQueryClient();
   const uid = useId();
@@ -279,13 +279,23 @@ export function CustomerEditor({
     }
   }
 
+  /** 저장·요청이 끝나면 판을 닫는다. 새로 추가했으면(ids) 목록 맨 위에 보여 준다. 저장하는 사이 다른 데로 가려다 멈췄으면 가던 곳으로. */
+  function finish(ids?: number[], people: CustomerFields[] = []) {
+    settle();
+    if (latestLeave.current) {
+      gone.current = true;
+      latestLeave.current.go();
+    } else if (ids && onCreated) onCreated(ids, people.some((p) => p.status !== "지원"));
+    else onClose();
+  }
+
   /** 지금 고객을 새로 받아 채운다. 받지 못하면 false. */
-  async function refill(focus: boolean): Promise<boolean> {
+  async function refill(): Promise<boolean> {
     const r = await detail.refetch();
     // 그사이 판을 닫거나 다른 고객으로 바꿨으면 채우지 않는다.
     if (currentKey.current !== key) return true;
     if (r.status !== "success" || !r.data) return false;
-    seed(key, r.data, focus);
+    seed(key, r.data, true);
     return true;
   }
 
@@ -318,9 +328,7 @@ export function CustomerEditor({
           if (r.kind === "done") markSaved("customers", [r.value.customer.id]);
           toastSuccess(r.kind === "requested" ? REQUESTED : "고객을 추가했어요.");
           if (currentKey.current !== key) return;
-          settle();
-          if (r.kind === "requested" || floating) onClose();
-          else onOpen(r.value.customer.id);
+          finish(r.kind === "done" ? [r.value.customer.id] : undefined, [body]);
           return;
         }
         const r = await updateCustomer(editId, base.version!, body, changed, allowDuplicate);
@@ -332,10 +340,7 @@ export function CustomerEditor({
           toastSuccess(r.noteSaved && asked.length ? `비고를 저장했어요. ${josa(nameFields(asked), "은/는")} 승인 요청을 보냈어요.` : REQUESTED);
         }
         if (currentKey.current !== key) return;
-        settle();
-        if (floating) onClose();
-        // 판은 열린 채 두고, 저장된 값(승인 요청한 칸은 예전 값)과 새 판으로 다시 채운다. 받지 못하면 불러오지 못한 화면으로 바꾼다.
-        else if (!(await refill(again !== undefined))) setLoadedFrom(null);
+        finish();
       } catch (err) {
         if (currentKey.current !== key) {
           toastError(err, SAVE_FAILED);
@@ -408,11 +413,7 @@ export function CustomerEditor({
         if (!r.requested) markSaved("customers", r.ids);
         toastSuccess(r.requested ? `${n}명 ${REQUESTED}` : `고객 ${n}명을 추가했어요.`);
         if (!open || currentKey.current !== key) return;
-        if (dirtyRef) dirtyRef.current = false;
-        // 저장하는 사이 다른 데로 가려다 멈췄으면 가던 곳으로.
-        if (latestLeave.current) latestLeave.current.go();
-        else if (r.requested || !onCreatedMany) onClose();
-        else onCreatedMany(r.ids);
+        finish(r.requested ? undefined : r.ids, people);
       },
       // 같은 분이 그사이 생긴 줄은 막지 않고, 다시 견줘 노랑으로 보여 준 뒤 한 번 더 누르게 한다.
       reason: (r) => (r.code === "DUPLICATE" ? null : "저장할 수 없는 값이 있어요. 고치기를 눌러 살펴봐 주세요."),
@@ -426,7 +427,7 @@ export function CustomerEditor({
     if (busy.current) return;
     await lock("reload", async () => {
       // 다시 받지 못하면 적던 내용을 지우지 않고 그대로 둔다.
-      if (!(await refill(true))) toastError(null, "고객 정보를 불러오지 못했어요. 잠시 뒤 다시 눌러 주세요.");
+      if (!(await refill())) toastError(null, "고객 정보를 불러오지 못했어요. 잠시 뒤 다시 눌러 주세요.");
     });
   }
 

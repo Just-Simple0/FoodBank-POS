@@ -146,20 +146,22 @@ describe("상품 목록과 판", () => {
     expect(await screen.findByText("분류가 있는 상품이 아직 없어요")).toBeInTheDocument();
   });
 
-  it("저장하면 판은 열린 채이고, 이어서 고치면 새 판(version)으로 저장한다", async () => {
+  it("저장하면 판이 닫히고 그 줄에 초점이 간다. 다시 열면 새 판(version)으로 저장하고, 실패하면 닫지 않는다", async () => {
     const user = userEvent.setup();
     let now = rice;
+    let fail = false;
     const { calls } = routes({
       "GET /api/products/1": () => ({ body: { product: now } }),
       "PATCH /api/products/1": (init) => {
         const b = JSON.parse(String(init!.body));
+        if (fail) return { status: 500, body: { error: "INTERNAL", message: "서버에 문제가 생겼어요." } };
         now = { ...now, ...b.product, version: `${b.version}+` };
         const { id, name, category, price, barcode } = now;
         return { body: { product: { id, name, category, price, barcode }, version: now.version } };
       },
     });
     renderApp("/products/1");
-    const price = await field("점수");
+    let price = await field("점수");
     await user.keyboard("{Control>}{Enter}{/Control}");
     expect((await screen.findAllByText("바뀐 내용이 없어요.")).length).toBeGreaterThan(0);
     expect(calls.some((c) => c.init?.method === "PATCH")).toBe(false);
@@ -168,12 +170,21 @@ describe("상품 목록과 판", () => {
       await user.type(price, v);
       await user.keyboard("{Control>}{Enter}{/Control}");
       await waitFor(() => expect(now.price).toBe(Number(v)));
-      await waitFor(() => expect(screen.getByRole("button", { name: "저장" })).not.toHaveAttribute("aria-busy"));
+      await noPanel();
+      await waitFor(() => expect(row(1)).toHaveFocus());
+      await user.keyboard("{Enter}");
+      price = await field("점수");
+      await waitFor(() => expect(price).toHaveValue(v));
     }
     expect(calls.filter((c) => c.init?.method === "PATCH").map((c) => JSON.parse(String(c.init!.body)).version)).toEqual(["v1", "v1+"]);
-    expect(price).toHaveValue("4");
-    await user.keyboard("{Escape}");
-    await noPanel();
+    // 저장하지 못하면 적은 내용 그대로 열려 있다
+    fail = true;
+    await user.clear(price);
+    await user.type(price, "3");
+    await user.keyboard("{Control>}{Enter}{/Control}");
+    await waitFor(() => expect(calls.filter((c) => c.init?.method === "PATCH")).toHaveLength(3));
+    await waitFor(() => expect(screen.getByRole("button", { name: "저장" })).not.toHaveAttribute("aria-busy"));
+    expect(price).toHaveValue("3");
   });
 
   it("불러오지 못한 상품과 모르는 주소를 알린다", async () => {

@@ -3,7 +3,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useLocation, useNavigate } from "react-router";
 import { ApiError } from "../../api/client";
-import { exportProvisions, goneMessage, refreshAfterProvisionChange, useProvision, useProvisionList, type ProvisionRow, type ProvisionSort } from "../../api/stats";
+import { exportProvisions, goneMessage, handlerOf, refreshAfterProvisionChange, useProvision, useProvisionList, type ProvisionRow, type ProvisionSort } from "../../api/stats";
 import { Button } from "../../components/Button";
 import { DataTable } from "../../components/DataTable";
 import { DateRangePicker, type DateRange } from "../../components/DateRangePicker";
@@ -104,10 +104,10 @@ const wideColumns: ColumnDef<ProvisionRow>[] = [
   },
   {
     id: "handler",
-    accessorFn: (r) => r.handledBy,
+    accessorFn: (r) => handlerOf(r),
     header: "처리자",
     meta: { className: cn(top, "max-[1099px]:hidden") },
-    cell: ({ row }) => <span className={cn("block max-w-56 truncate max-[1599px]:max-w-40", line)} title={row.original.handledBy ?? undefined}>{row.original.handledBy ?? "-"}</span>,
+    cell: ({ row }) => <span className={cn("block max-w-56 truncate max-[1599px]:max-w-40", line)} title={handlerOf(row.original) ?? undefined}>{handlerOf(row.original) ?? "-"}</span>,
   },
   {
     id: "note",

@@ -93,6 +93,10 @@ describe("승인 요청 대상·내용", () => {
     });
     expect(approvalTarget(a)).toMatch(/^김하늘 · 2026\. 12\. 16\. 10:05$/);
     expect(approvalSummary(a)).toBe("고객 → 박구름, 처리자 → kim.manager@example.com");
+    // 요청할 때 함께 온 이름이 있으면 이름으로
+    const named = { ...a, payload: { ...a.payload, summary: { customerName: "김하늘", newCustomerName: "박구름", handlerName: "이수아", newHandlerName: "김관리" } } };
+    expect(approvalSummary(named)).toBe("고객 → 박구름, 처리자 → 김관리");
+    expect(approvalDiff(named).find((d) => d.key === "handledBy")).toMatchObject({ from: "이수아", to: "김관리" });
     // 새 고객의 분기 생명사랑 중복을 확인하고 보낸 요청은 그렇게 보인다
     const confirmed = { ...a, payload: { ...a.payload, confirm: { lifeloveRepeat: true } }, changes: { customerId: { from: 3, to: 4 } } };
     expect(approvalSummary(confirmed)).toBe("고객 → 박구름, 분기 생명사랑 중복 확인함");
@@ -280,6 +284,7 @@ describe("엑셀 백업", () => {
     customerBirth: "1950-01-02",
     providedAt: "2026-12-16T01:05:00.000Z",
     handledBy: null,
+    handlerName: null,
     note: "",
     total: 6.5,
     lifelove: true,

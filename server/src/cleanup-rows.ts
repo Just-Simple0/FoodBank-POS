@@ -1,6 +1,7 @@
 import { auditLogsByIds } from "./audit-view.js";
 import type { Pool, Queryable } from "./db.js";
 import { readSnapshot } from "./db.js";
+import { handlerNameSql } from "./provision-store.js";
 import { laterCustomers, listOldCustomers, MAX_PURGE_CUSTOMERS, oldRecordIds } from "./retention.js";
 import { approvalSelect, approvalView, type ApprovalListRow } from "./routes/approvals.js";
 
@@ -14,7 +15,7 @@ const LOAD: Record<Exclude<CleanupKind, "customers">, (db: Queryable, ids: numbe
   provisions: async (db, ids) =>
     (
       await db.query(
-        `SELECT p.id, p.provided_at AS "providedAt", p.customer_name AS "customerName", p.handled_by AS "handledBy", p.total::float8 AS total,
+        `SELECT p.id, p.provided_at AS "providedAt", p.customer_name AS "customerName", COALESCE(${handlerNameSql("p.handled_by")}, p.handled_by) AS "handledBy", p.total::float8 AS total,
                 COALESCE((SELECT jsonb_agg(jsonb_build_object('name', i.name, 'quantity', i.quantity) ORDER BY i.id) FROM provision_items i WHERE i.provision_id = p.id), '[]'::jsonb) AS items
            FROM provisions p WHERE p.id = ANY($1::bigint[]) ORDER BY array_position($1::bigint[], p.id)`,
         [ids],

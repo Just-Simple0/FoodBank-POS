@@ -1,5 +1,5 @@
 import type { VisitBackupRow } from "../../api/admin";
-import type { ProvisionRow } from "../../api/stats";
+import { handlerOf, type ProvisionRow } from "../../api/stats";
 import { todayKst } from "../../lib/format";
 import { kstDateTime } from "../stats/exports";
 import { dotted, monthEnd } from "../stats/periods";
@@ -17,7 +17,7 @@ export function provisionBackupSheet(rows: ProvisionRow[], from: string, to: str
     p.items.map((it) => `${it.name}(${it.quantity})`).join(", "),
     Math.round(p.total * 10) / 10,
     p.lifelove ? "O" : "-",
-    p.handledBy || "-",
+    handlerOf(p) || "-",
     p.note || "-",
   ]);
   return { sheetName: "제공내역", header, rows: body, widths: [6, 22, 15, 15, 45, 12, 10, 20, 40], filename: `물품제공내역_${from}_${to}.xlsx` };

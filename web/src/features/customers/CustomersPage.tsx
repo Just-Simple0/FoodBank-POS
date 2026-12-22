@@ -77,7 +77,7 @@ function CustomerList({ target }: { target: EditorTarget | null }) {
   const location = useLocation();
   const [sp, setSp] = useSearchParams();
   const params = readParams(sp, manager);
-  // 방금 여러 명을 함께 추가했으면 그 고객들을 맨 앞에 둔다(새 고객은 방문이 없어 보통은 맨 뒤다). 찾는 조건을 바꾸면 푼다.
+  // 방금 추가했으면 그 고객들을 맨 앞에 둔다(새 고객은 방문이 없어 보통은 맨 뒤다). 찾는 조건을 바꾸면 푼다.
   const added = useJustAdded();
   const list = useCustomerList(added.ids.length ? { ...params, first: added.ids } : params);
   const [exporting, setExporting] = useState(false);
@@ -332,9 +332,9 @@ function CustomerList({ target }: { target: EditorTarget | null }) {
               focusRef={panelFocus}
               restoreFocus={returnFocus}
               onDeleted={onDeleted}
-              onCreatedMany={(ids) => {
+              onCreated={(ids, anyStatus) => {
                 added.add(ids);
-                nav.closeToAll();
+                nav.closeToAdded(anyStatus);
               }}
             />
           )

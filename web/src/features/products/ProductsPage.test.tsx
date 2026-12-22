@@ -242,8 +242,9 @@ describe("상품 목록", () => {
     await toastShown("상품을 추가했어요.");
     const post = calls.find((c) => c.init?.method === "POST" && c.url === "/api/products")!;
     expect(JSON.parse(String(post.init!.body))).toEqual({ name: "라면", category: "면류", price: 1, barcode: B2 });
-    // 판은 새 상품 정보로 바뀐다
-    await waitFor(() => expect(router.state.location.pathname).toBe("/products/9"));
+    // 판은 닫힌다
+    await waitFor(() => expect(screen.queryByRole("complementary", { name: "상품 추가" })).not.toBeInTheDocument());
+    expect(router.state.location.pathname).toBe("/products");
   });
 
   it("담당자의 지우기 승인 요청: 확인 뒤 보내고, 이미 기다리는 요청이 있으면 알린다", async () => {

@@ -8,7 +8,7 @@ import { readSnapshot, withTx } from "../db.js";
 import { HttpError } from "../errors.js";
 import { requireAccess, requireManager, type AccessDeps } from "../gate.js";
 import { dayKey, kstDate } from "../kst.js";
-import { applyProvisionApproval, PROVISION_APPROVAL_TYPES } from "../provision-store.js";
+import { applyProvisionApproval, handlerNameSql, PROVISION_APPROVAL_TYPES } from "../provision-store.js";
 import { applyProductApproval, lockProductDelete, PRODUCT_APPROVAL_TYPES } from "./products.js";
 import { text } from "../text.js";
 
@@ -46,7 +46,7 @@ const MANAGER_COLS = `,
                  WHERE b.type = 'customer_add' AND b.requested_by = a.requested_by AND b.requested_at = a.requested_at
               ) END AS batch,
               CASE WHEN a.type IN ('provision_update', 'provision_delete', 'lifelove_delete') THEN (
-                SELECT jsonb_build_object('handledBy', p.handled_by, 'total', p.total, 'items',
+                SELECT jsonb_build_object('handledBy', p.handled_by, 'handlerName', ${handlerNameSql("p.handled_by")}, 'total', p.total, 'items',
                          COALESCE((SELECT jsonb_agg(jsonb_build_object('name', i.name, 'quantity', i.quantity) ORDER BY i.id) FROM provision_items i WHERE i.provision_id = p.id), '[]'::jsonb))
                   FROM provisions p WHERE p.id = ${TARGET_ID}
               ) END AS provision,
@@ -81,7 +81,7 @@ export type ApprovalListRow = ApprovalRow & {
   saved_note?: string | null;
   from_main_pc?: boolean;
   batch?: { id: number; name: string | null; status: string }[] | null;
-  provision?: { handledBy: string | null; total: number; items: { name: string; quantity: number }[] } | null;
+  provision?: { handledBy: string | null; handlerName: string | null; total: number; items: { name: string; quantity: number }[] } | null;
   target_gone?: boolean;
 };
 

@@ -113,8 +113,8 @@ export function ProductListTab({
     else void navigate({ pathname: "/products", search: location.search }, { replace: true });
   }
 
-  /** 여러 개를 함께 추가한 뒤: 새 상품이 맨 위에 보이게(등록 최신순) 찾는 조건을 모두 풀고 목록으로. */
-  function onCreatedMany(ids: number[]) {
+  /** 추가한 뒤: 새 상품이 맨 위에 보이게(등록 최신순) 찾는 조건을 모두 풀고 목록으로. */
+  function onCreated(ids: number[]) {
     added.add(ids);
     if (location.search === "") closePanel();
     else void navigate({ pathname: "/products" }, { replace: true });
@@ -407,8 +407,7 @@ export function ProductListTab({
             takeFocus={!state.browsing}
             onClose={closePanel}
             onOpen={(id) => openPanel(String(id))}
-            onCreated={(id) => openPanel(String(id))}
-            onCreatedMany={onCreatedMany}
+            onCreated={onCreated}
             onDeleted={onDeleted}
           />
         )

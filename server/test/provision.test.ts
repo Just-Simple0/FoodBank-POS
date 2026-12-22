@@ -520,7 +520,7 @@ describe("이번 제공 비고(#33)", () => {
     const res = await request(app)
       .patch(`/api/provisions/${r.body.provision.id}`)
       .set(PEER_HEADER, mgr.ip)
-      .send({ version: 0, handledBy: "박도움", note: "몰래 바꾸기" });
+      .send({ version: 0, handledBy: "boss@example.com", note: "몰래 바꾸기" });
     assert.equal(res.status, 200);
     const { rows } = await pool.query<{ note: string }>("SELECT note FROM provisions");
     assert.equal(rows[0]!.note, "처음 비고");
