@@ -186,6 +186,7 @@
 | `POST /api/customers/import/preview` `{rows, mode}` | 승인+등록 | 엑셀 미리 보기 |
 | `POST /api/customers/import` `{rows, mode, expected}` | 승인+등록 | 엑셀 반영(담당자는 승인 요청) |
 | `GET /api/me/approvals` | 승인+등록 | 내 승인 요청 |
+| `GET /api/me/approvals/:id` | 승인+등록 | 내 승인 요청 한 건. 내 요청이 아니면 404 |
 | `POST /api/me/approvals/:id/cancel` | 승인+등록 | 기다리는 내 요청 취소 |
 | `GET /api/admin/approvals?status=` | 책임자 | 승인 요청 목록(엑셀 요청은 줄 수만) |
 | `GET /api/admin/approvals/:id` | 책임자 | 요청 하나. 기다리는 엑셀 올리기면 지금 승인할 때의 줄 미리 보기 |

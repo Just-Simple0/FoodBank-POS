@@ -4,7 +4,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { useNavigate } from "react-router";
 import type { Approval } from "../../api/admin";
 import { ApiError } from "../../api/client";
-import { markApprovalSeen, useCancelMyApproval, useMyApprovals } from "../../api/me";
+import { markApprovalSeen, useCancelMyApproval, useMyApproval, useMyApprovals } from "../../api/me";
 import { ConfirmDialog } from "../../components/ConfirmDialog";
 import { DataTable } from "../../components/DataTable";
 import { EmptyState } from "../../components/EmptyState";
@@ -104,7 +104,15 @@ export function RequestsTab({ openId }: { openId: number | null }) {
   const list = useMyApprovals();
   const cancel = useCancelMyApproval();
   const rows = list.data;
-  const opened = openId === null ? undefined : rows?.find((a) => a.id === openId);
+  const listed = openId === null ? undefined : rows?.find((a) => a.id === openId);
+  // 오래된 요청은 알림에서 열어 확인하고 나면 목록에서 빠진다. 열어 둔 동안에도 볼 수 있게 따로 읽는다.
+  const one = useMyApproval(openId !== null && rows !== undefined && !listed ? openId : null);
+  // 다시 읽는 사이 판이 깜빡이지 않게, 목록에 있던 때의 것을 이어 보인다.
+  const seen = useRef<Approval | undefined>(undefined);
+  useEffect(() => {
+    if (listed) seen.current = listed;
+  }, [listed]);
+  const opened = listed ?? one.data ?? (seen.current?.id === openId ? seen.current : undefined);
   const split = openId !== null;
 
   const focusRows = useRef<((id?: string) => boolean | void) | null>(null);
@@ -174,7 +182,7 @@ export function RequestsTab({ openId }: { openId: number | null }) {
             <RequestPanel key={opened.id} approval={opened} onClose={close} onCancel={() => ask(opened)} />
           ) : (
             <SidePanel key="none" title="승인 요청" onClose={close}>
-              {failed ? errorBox : rows ? <EmptyState title="이 요청을 찾지 못했어요">내가 보낸 요청을 최근 100건까지만 볼 수 있어요.</EmptyState> : <PanelSkeleton />}
+              {failed ? errorBox : rows && !one.isLoading ? <EmptyState title="이 요청을 찾지 못했어요">없는 요청이거나 내가 보낸 요청이 아니에요.</EmptyState> : <PanelSkeleton />}
             </SidePanel>
           ))
         }

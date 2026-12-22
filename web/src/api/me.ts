@@ -98,6 +98,16 @@ export function useMyApprovals() {
   });
 }
 
+/** 목록에 없는 내 요청 하나(최근 100건보다 오래된 것). id가 null이면 묻지 않는다. */
+export function useMyApproval(id: number | null) {
+  return useQuery({
+    queryKey: [...myApprovalsKey, "one", id],
+    queryFn: () => api.get<{ approval: Approval }>(`/api/me/approvals/${id}`).then((r) => r.approval),
+    enabled: id !== null,
+    retry: false,
+  });
+}
+
 /**
  * 처리된(승인·거부) 요청을 열어 봤다고 알린다. 그 요청의 내 알림이 확인 처리된다.
  * 보는 데 꼭 필요한 일이 아니라, 실패해도 화면에 알리지 않는다.

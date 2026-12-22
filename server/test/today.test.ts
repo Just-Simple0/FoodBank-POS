@@ -160,6 +160,10 @@ describe("승인·거부 알림(#47)", () => {
     assert.equal((await ids()).at(-1), old);
     assert.equal((await as(staff).post(`/api/me/approvals/${old}/seen`)).status, 204);
     assert.equal((await ids()).includes(old), false);
+    // 열어 둔 판은 그 요청만 따로 읽는다. 남의 요청은 없는 것처럼
+    const one = await as(staff).get(`/api/me/approvals/${old}`);
+    assert.deepEqual([one.status, one.body.approval.status], [200, "rejected"]);
+    assert.equal((await as(other).get(`/api/me/approvals/${old}`)).status, 404);
   });
 
   it("스스로 취소하면 알림이 없고, 승인이 실패해도 남지 않는다. 기다리는 요청을 열어도 책임자 알림은 그대로", async () => {

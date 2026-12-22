@@ -273,6 +273,15 @@ export function myApprovalsRouter(pool: Pool, deps: AccessDeps): Router {
     res.json({ approvals: rows.map((a) => approvalView(a, me.role === "manager")) });
   });
 
+  // 내 요청 한 건. 목록(최근 100건) 밖의 요청도 연 채로 볼 수 있게. 남의 요청은 없는 것처럼.
+  r.get("/:id", async (req, res) => {
+    const { id } = idParam.parse(req.params);
+    const me = req.access!.user;
+    const { rows } = await pool.query<ApprovalListRow>(`${approvalSelect(me.role === "manager")} WHERE a.id = $1 AND a.requested_by = $2`, [id, me.tailscale_login]);
+    if (!rows[0]) throw new HttpError(404, "APPROVAL_NOT_FOUND", "없는 요청이에요.");
+    res.json({ approval: approvalView(rows[0], me.role === "manager") });
+  });
+
   // 내 요청을 열어 결과를 봤음: 그 요청의 내 알림만 확인 처리한다(#47). 남의 요청은 없는 것처럼.
   r.post("/:id/seen", async (req, res) => {
     const { id } = idParam.parse(req.params);
