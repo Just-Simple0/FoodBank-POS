@@ -120,7 +120,9 @@ export function leaveRow(row: HTMLElement | null | undefined, ms: number = DUR.f
   const copy = table.cloneNode(false) as HTMLElement;
   const body = document.createElement("tbody");
   const one = row.cloneNode(true) as HTMLElement;
-  [...one.children].forEach((td, i) => ((td as HTMLElement).style.width = `${row.children[i]!.getBoundingClientRect().width}px`));
+  // 첫 줄의 폭을 그대로 쓰게 한다. 남는 폭을 다 먹는 칸(max-w-0)도 재어 둔 폭이 이긴다.
+  copy.style.tableLayout = "fixed";
+  [...one.children].forEach((td, i) => Object.assign((td as HTMLElement).style, { width: `${row.children[i]!.getBoundingClientRect().width}px`, minWidth: "0", maxWidth: "none" }));
   body.append(one);
   copy.append(body);
   leaveBehind(copy, table.parentElement, row.getBoundingClientRect(), [{}, { opacity: 0 }], ms, undefined, 5);

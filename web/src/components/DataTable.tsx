@@ -236,7 +236,8 @@ export function DataTable<T>({
               <div className="progress-bar h-full w-1/3 animate-[progress_1.1s_linear_infinite] bg-forest" />
             </div>
           )}
-          <table className="w-full border-collapse text-[14.5px]" aria-label={label} aria-busy={loading || refreshing || undefined}>
+          {/* 칸의 줄이 줄과 함께 움직이게 칸마다 따로 긋는다(border-collapse면 표에 붙어 남는다). */}
+          <table className="w-full border-separate border-spacing-0 text-[14.5px]" aria-label={label} aria-busy={loading || refreshing || undefined}>
             <thead className={cn(fill && "sticky top-0 z-10")}>
               {table.getHeaderGroups().map((hg) => (
                 <tr key={hg.id} className="bg-surface2">
@@ -367,17 +368,22 @@ export function DataTable<T>({
 /** 줄이 빠질 때: 빠지는 줄은 옅어지는 그림만 남고, 아래 줄이 있던 자리에서 올라온다. view가 바뀐 것(거르기·정렬·쪽)은 그냥 바뀐다. */
 function useRowsClosing(on: boolean, body: RefObject<HTMLElement | null>, ids: readonly string[], view: string) {
   const key = ids.join();
-  const before = useRef<Map<string, number> | null>(null);
+  const before = useRef<{ rows: Map<string, number>; cols: number[] } | null>(null);
   const shown = useRef({ view, ids });
-  const rowsOf = () => [...(body.current?.querySelectorAll<HTMLElement>("tr[data-row]") ?? [])];
+  const rowsOf = () => [...(body.current?.querySelectorAll<HTMLTableRowElement>("tr[data-row]") ?? [])];
+  const colsOf = () => [...(body.current?.closest("table")?.querySelectorAll("th") ?? [])].map((th) => th.getBoundingClientRect().left);
   useLayoutEffect(() => {
     shown.current = { view, ids };
     const was = before.current;
     before.current = null;
     if (!was) return;
+    // 가장 긴 글이 빠지면 칸의 자리도 달라진다. 줄과 같은 시간·곡선으로 옮겨 간다.
+    const cols = colsOf().map((left, i) => (was.cols[i] ?? left) - left);
+    for (const row of [body.current!.closest("table")!.tHead?.rows[0], ...rowsOf()])
+      cols.forEach((dx, i) => Math.abs(dx) > 0.5 && play(row?.cells[i], [{ transform: `translateX(${dx}px)` }, { transform: "none" }], DUR.move, EASE_MOVE));
     for (const row of rowsOf()) {
       const top = row.getBoundingClientRect().top;
-      const dy = (was.get(row.dataset.row!) ?? top) - top;
+      const dy = (was.rows.get(row.dataset.row!) ?? top) - top;
       if (Math.abs(dy) > 0.5) play(row, [{ transform: `translateY(${dy}px)` }, { transform: "none" }], DUR.move, EASE_MOVE);
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -389,7 +395,7 @@ function useRowsClosing(on: boolean, body: RefObject<HTMLElement | null>, ids: r
       const now = new Set(ids);
       const rows = rowsOf();
       if (!rows.some((r) => !now.has(r.dataset.row!))) return;
-      before.current = new Map(rows.map((r) => [r.dataset.row!, r.getBoundingClientRect().top]));
+      before.current = { rows: new Map(rows.map((r) => [r.dataset.row!, r.getBoundingClientRect().top])), cols: colsOf() };
       for (const r of rows) if (!now.has(r.dataset.row!)) leaveRow(r, DUR.move);
     },
   };
