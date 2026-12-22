@@ -147,6 +147,21 @@ describe("승인·거부 알림(#47)", () => {
     assert.deepEqual((await pool.query("SELECT resolved_by FROM notifications WHERE user_id IS NOT NULL AND resolved_at IS NOT NULL")).rows, [{ resolved_by: staff.id }]);
   });
 
+  it("최근 100건보다 오래된 요청도 결과를 확인하기 전에는 내 요청 목록에 있다", async () => {
+    const old = await ask(staff, "customer_add", "2026-10-01T01:00:00Z", add("문가을"));
+    await pool.query(
+      `INSERT INTO approvals(type, payload, requested_by, requested_at, status)
+       SELECT 'customer_add', $1, $2, '2026-12-01T01:00:00Z'::timestamptz + n * interval '1 minute', 'cancelled' FROM generate_series(1, 100) n`,
+      [JSON.stringify(add("정하린")), staff.login],
+    );
+    const ids = async () => (await as(staff).get("/api/me/approvals")).body.approvals.map((a: { id: number }) => a.id) as number[];
+    assert.equal((await ids()).length, 100);
+    assert.equal((await as(manager).post(`/api/admin/approvals/${old}/reject`)).status, 200);
+    assert.equal((await ids()).at(-1), old);
+    assert.equal((await as(staff).post(`/api/me/approvals/${old}/seen`)).status, 204);
+    assert.equal((await ids()).includes(old), false);
+  });
+
   it("스스로 취소하면 알림이 없고, 승인이 실패해도 남지 않는다. 기다리는 요청을 열어도 책임자 알림은 그대로", async () => {
     const p = await product("두유");
     const first = (await as(staff).post(`/api/products/${p.id}/delete`, { version: p.version })).body.approval.id;
@@ -240,6 +255,18 @@ describe("요청 카드와 알림 카드(#48)", () => {
     assert.deepEqual(r.oldest.map((x: { target: string; more: number }) => [x.target, x.more]), [["문가을", 2], ["박구름", 0], ["한여름", 0]]);
     // 책임자는 하나씩 처리하므로 묶지 않는다
     assert.deepEqual((await today(manager)).requests.oldest.map((x: { target: string }) => x.target), ["문가을", "정하린", "백시온"]);
+  });
+
+  it("이어 보낸 고객 등록이 아주 많아도 남은 수와 그 뒤의 요청이 맞다", async () => {
+    await pool.query(
+      `INSERT INTO approvals(type, payload, requested_by, requested_at)
+       SELECT 'customer_add', $1, $2, '2026-12-18T01:00:00Z'::timestamptz + n * interval '1 second' FROM generate_series(1, 250) n`,
+      [JSON.stringify(add("문가을")), staff.login],
+    );
+    await ask(staff, "provision_update", "2026-12-18T06:58:00Z", { summary: { customerName: "박구름" } });
+    const r = (await today(staff)).requests;
+    assert.equal(r.count, 251);
+    assert.deepEqual(r.oldest.map((x: { target: string; more: number }) => [x.target, x.more]), [["문가을", 249], ["박구름", 0]]);
   });
 
   it("알림 카드에는 확인 안 한 수와 최근 두 건, 계정 이름", async () => {

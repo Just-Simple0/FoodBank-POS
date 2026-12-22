@@ -261,10 +261,14 @@ export function myApprovalsRouter(pool: Pool, deps: AccessDeps): Router {
   r.get("/", async (req, res) => {
     // 내 정보 화면의 '내가 보낸 승인 요청': 관리 화면과 같은 모양(처리자 이름·대상 고객·거부 사유)으로.
     // 요청 이력·처리 결과는 늘 남기되, 대상 고객의 지금 이름은 지금 볼 수 있는 고객만(담당자는 지원 중인 고객).
+    // 최근 100건과, 그보다 오래됐어도 결과 알림을 아직 확인하지 않은 요청(알림에서 열 수 있게).
     const me = req.access!.user;
     const { rows } = await pool.query<ApprovalListRow>(
-      `${approvalSelect(me.role === "manager")} WHERE a.requested_by = $1 ORDER BY a.requested_at DESC, a.id DESC LIMIT 100`,
-      [me.tailscale_login],
+      `${approvalSelect(me.role === "manager")} WHERE a.requested_by = $1
+          AND (a.id IN (SELECT id FROM approvals WHERE requested_by = $1 ORDER BY requested_at DESC, id DESC LIMIT 100)
+               OR a.id::text IN (SELECT detail->>'approvalId' FROM notifications WHERE user_id = $2 AND resolved_at IS NULL))
+        ORDER BY a.requested_at DESC, a.id DESC`,
+      [me.tailscale_login, me.id],
     );
     res.json({ approvals: rows.map((a) => approvalView(a, me.role === "manager")) });
   });

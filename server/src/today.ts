@@ -69,8 +69,6 @@ const targetView = (r: TargetRow) => ({ target: r.target_name || null, targetHid
 
 const CARD_REQUESTS = 3;
 const CARD_NOTICES = 2;
-/** 묶어 볼 때 읽는 내 요청의 최대 수. 카드에는 앞 세 줄만 쓴다. */
-const GROUP_SCAN = 200;
 /** 앞 고객 등록과 이만큼 안에 이어 보낸 고객 등록은 함께 보낸 것으로 본다. */
 const TOGETHER_MS = 10 * 60_000;
 
@@ -91,7 +89,7 @@ export async function pendingRequests(db: Queryable, user: UserRow) {
     `SELECT a.id, a.type, a.requested_at, COALESCE(NULLIF(ru.display_name, ''), a.requested_by) AS requested_by_name, ${targetCols(manager)}
        FROM approvals a LEFT JOIN users ru ON ru.tailscale_login = a.requested_by ${TARGET_JOIN}
       WHERE a.status = 'pending' ${mine}
-      ORDER BY a.requested_at, a.id LIMIT ${manager ? CARD_REQUESTS : GROUP_SCAN}`,
+      ORDER BY a.requested_at, a.id ${manager ? `LIMIT ${CARD_REQUESTS}` : ""}`,
     params,
   );
   const lines: { row: RequestRow; more: number; last: number }[] = [];
