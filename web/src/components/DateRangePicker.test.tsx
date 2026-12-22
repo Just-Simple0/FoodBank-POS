@@ -74,6 +74,24 @@ describe("기간 고르기", () => {
     expect(onChange).toHaveBeenCalledExactlyOnceWith({ from: "2026-12-10", to: "2026-12-15" });
   });
 
+  it("시작일과 끝일이 두 달보다 멀어도, ↓로 연 쪽의 날짜가 보이고 초점이 간다", async () => {
+    const { onChange, user, from, to } = setup({ from: "2026-03-01", to: "2026-12-18" });
+    await user.click(from);
+    await user.keyboard("{ArrowDown}");
+    expect(day(/2026년 3월 1일/)).toHaveFocus();
+    await user.keyboard("{Escape}");
+    to.focus();
+    await user.keyboard("{ArrowDown}");
+    expect(day(/2026년 12월 18일/)).toHaveFocus();
+    // 열린 채 다른 칸으로 옮겨도 그 칸의 달로
+    await user.click(from);
+    await user.keyboard("{ArrowDown}");
+    expect(day(/2026년 3월 1일/)).toHaveFocus();
+    await user.keyboard("{Enter}");
+    expect(from).toHaveValue("2026. 3. 1.");
+    expect(onChange).not.toHaveBeenCalled();
+  });
+
   it("오늘 뒤는 고를 수 없고 다음 달로 넘어가지 않는다", async () => {
     const { user, from } = setup();
     await user.click(from);

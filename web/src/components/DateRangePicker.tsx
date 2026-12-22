@@ -1,5 +1,6 @@
 import { Popover } from "radix-ui";
 import { useEffect, useId, useRef, useState, type KeyboardEvent } from "react";
+import { flushSync } from "react-dom";
 import { DayPicker, type Matcher } from "react-day-picker";
 import { ko } from "react-day-picker/locale/ko";
 import { cn } from "../lib/cn";
@@ -77,12 +78,18 @@ export function DateRangePicker({
 
   const inverted = value.from > value.to;
 
+  /** 고를 쪽의 날짜가 보이게 두 달을 맞춘다. 이미 보이면 그대로 둔다. */
+  function showMonth(e: Edge) {
+    const d = toDate(value[e] > today ? today : value[e]);
+    const last = toDate(today);
+    // 끝일은 오른쪽에, 시작일은 왼쪽에. 다만 오늘 뒤의 빈 달은 보이지 않게 한다.
+    const left = Math.min(d.getFullYear() * 12 + d.getMonth() - (e === "to" ? 1 : 0), last.getFullYear() * 12 + last.getMonth() - 1);
+    const at = d.getFullYear() * 12 + d.getMonth() - (month.getFullYear() * 12 + month.getMonth());
+    if (edge === null || at < 0 || at > 1) setMonth(new Date(0, left - 1900 * 12, 1));
+  }
+
   function openAt(e: Edge) {
-    if (edge === null) {
-      // 끝일의 달이 오른쪽에 오게 한 달 앞부터 보인다.
-      const d = toDate(value.to > today ? today : value.to);
-      setMonth(new Date(d.getFullYear(), d.getMonth() - 1, 1));
-    }
+    showMonth(e);
     opener.current = e;
     setStart(null);
     setMoved(false);
@@ -143,8 +150,7 @@ export function DateRangePicker({
       e.preventDefault();
       commitText(which);
       if (edge !== null) {
-        setEdge(which);
-        opener.current = which;
+        flushSync(() => openAt(which));
         focusGrid();
       } else {
         enterGrid.current = true;
