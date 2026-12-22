@@ -86,7 +86,7 @@ export function Big({ value, unit, size = "lg", children }: { value: number; uni
             size === "lg" ? (compact ? "text-[44px]" : "text-[52px]") : size === "sm" ? "text-[40px]" : "text-[32px]",
           )}
         >
-          <RollingNumber value={value} />
+          <RollingNumber value={value} enter />
         </b>
         <span className={cn("font-bold text-ink2", size === "xs" ? "text-[16px]" : "text-[20px]")}>{unit}</span>
       </p>

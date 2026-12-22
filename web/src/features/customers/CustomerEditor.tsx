@@ -23,6 +23,7 @@ import { useAddMany, useBatchSave } from "../../lib/addMany";
 import { cn } from "../../lib/cn";
 import { formatCount, formatDay, formatPhone, todayKst } from "../../lib/format";
 import { josa } from "../../lib/josa";
+import { markSaved } from "../../lib/savedRows";
 import { askKey, askOf, checkCustomers } from "./check";
 import { customerFieldId, customerFields, focusCustomerField, Row } from "./CustomerFields";
 import { changedKeys, emptyForm, FIELDS, formOf, nameFields, parseBirth, validate, type CustomerForm, type FormErrors } from "./form";
@@ -314,6 +315,7 @@ export function CustomerEditor({
         if (editId === null) {
           const r = await createCustomer(body, allowDuplicate);
           void refreshOthers();
+          if (r.kind === "done") markSaved("customers", [r.value.customer.id]);
           toastSuccess(r.kind === "requested" ? REQUESTED : "고객을 추가했어요.");
           if (currentKey.current !== key) return;
           settle();
@@ -323,6 +325,7 @@ export function CustomerEditor({
         }
         const r = await updateCustomer(editId, base.version!, body, changed, allowDuplicate);
         void refreshOthers();
+        if (r.kind === "done" || r.noteSaved) markSaved("customers", [editId]);
         if (r.kind === "done") toastSuccess(manager ? "고객 정보를 저장했어요." : "비고를 저장했어요.");
         else {
           const asked = changed.filter((k) => k !== "note");
@@ -402,6 +405,7 @@ export function CustomerEditor({
       onSaved(r, open) {
         void refreshOthers();
         const n = formatCount(r.ids.length);
+        if (!r.requested) markSaved("customers", r.ids);
         toastSuccess(r.requested ? `${n}명 ${REQUESTED}` : `고객 ${n}명을 추가했어요.`);
         if (!open || currentKey.current !== key) return;
         if (dirtyRef) dirtyRef.current = false;

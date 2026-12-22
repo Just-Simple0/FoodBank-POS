@@ -1,6 +1,7 @@
 import { Tabs } from "radix-ui";
 import { Navigate, useMatch, useNavigate, useSearchParams } from "react-router";
 import { useActiveMe } from "../../app/Gate";
+import { TabPanel } from "../../components/Curtain";
 import { PageHeader } from "../../components/PageHeader";
 import { PageTab, PageTabList } from "../../components/PageTabs";
 import { FillPage } from "../../components/SidePanel";
@@ -51,9 +52,9 @@ export function StatisticsPage() {
         />
         <div className="flex min-h-0 flex-1 flex-col gap-3.5">
           <StatCards />
-          <Tabs.Content value={tab.id} tabIndex={-1} className="flex min-h-0 flex-1 flex-col outline-none">
+          <TabPanel value={tab.id} className="flex min-h-0 flex-1 flex-col">
             {tab.id === "provisions" ? <ProvisionsTab manager={manager} openId={openId} /> : tab.id === "visits" ? <VisitsTab manager={manager} /> : <LifeloveTab manager={manager} />}
-          </Tabs.Content>
+          </TabPanel>
         </div>
       </Tabs.Root>
     </FillPage>

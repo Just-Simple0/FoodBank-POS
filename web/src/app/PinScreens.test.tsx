@@ -4,6 +4,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import type { Me, PinStaff } from "../api/me";
 import { device, me } from "../test/fixtures";
 import { mockFetch } from "../test/fetchMock";
+import { stubAnimate } from "../test/motion";
 import { renderApp } from "../test/render";
 import { resetPinLocal } from "./pinLocal";
 
@@ -37,6 +38,8 @@ const bodies = (calls: { url: string; init: RequestInit | undefined }[], key: st
 describe("직원 고르기", () => {
   it("직원을 고르고 PIN을 넣으면 그 직원으로 들어가고, 틀리면 남은 횟수를 알려 준다", async () => {
     const u = userEvent.setup();
+    const { played, restore } = stubAnimate();
+    const shakes = () => played.filter((p) => Array.isArray(p.frames) && p.frames.some((f) => f.transform === "translateX(-9px)"));
     let state: Me = me({ state: "pin_required", user: owner, device: mainPc, shared: true });
     const { calls } = mockFetch({
       "GET /api/me": () => ({ body: state }),
@@ -63,6 +66,10 @@ describe("직원 고르기", () => {
     await u.click(screen.getByRole("button", { name: "들어가기" }));
     expect(await screen.findByText("PIN이 맞지 않아요. 3번 더 틀리면 잠겨요.")).toBeInTheDocument();
     expect(input).toHaveValue("");
+    // 틀리면 칸이 한 번 흔들리고, 커서는 그대로 있어 바로 다시 칠 수 있다.
+    expect(shakes()).toHaveLength(1);
+    expect(shakes()[0]!.el).toContainElement(input);
+    expect(input).toHaveFocus();
 
     await u.type(input, "482913{Enter}");
     const nav = await screen.findByRole("navigation", { name: "메뉴" });
@@ -71,6 +78,8 @@ describe("직원 고르기", () => {
       { userId: 2, pin: "123456" },
       { userId: 2, pin: "482913" },
     ]);
+    expect(shakes()).toHaveLength(1);
+    restore();
   });
 
   it("키보드만으로: 첫 카드에 커서가 있고, Enter로 고르고 Esc로 그 카드에 돌아온다", async () => {

@@ -23,6 +23,7 @@ import { Kbd } from "../components/Kbd";
 import { Tag } from "../components/Tag";
 import { toastError, toastSuccess } from "../components/toast";
 import { cn } from "../lib/cn";
+import { shake } from "../lib/motion";
 import { markPinLocked, pinLockingSettled, sharedPinActivity, sharePinActivity, trackPinLocking, usePinLocking } from "./pinLocal";
 import { DEVICE_LABEL, deviceNameOf, DoorActions, DoorWait, StateLayout, whoOf, type WhoRow } from "./StateScreen";
 
@@ -178,6 +179,7 @@ export function PinPickScreen({ me, lastUserId = null }: { me: Me; lastUserId?: 
     if (!picked || pending) return;
     if (!/^\d{6}$/.test(pin)) {
       setError("PIN은 숫자 6자리예요.");
+      shake(pinRef.current?.parentElement);
       pinRef.current?.focus();
       return;
     }
@@ -196,6 +198,7 @@ export function PinPickScreen({ me, lastUserId = null }: { me: Me; lastUserId?: 
         if (err.code === "PIN_LOCKED" || err.code === "STAFF_NOT_FOUND") void qc.invalidateQueries({ queryKey: pinStaffKey });
         if (err.code === "NOT_SHARED") void qc.invalidateQueries({ queryKey: meKey, exact: true });
       } else setError("들어가지 못했어요. 잠시 뒤 다시 해 보세요.");
+      if (err instanceof ApiError && (err.code === "WRONG_PIN" || err.code === "PIN_LOCKED")) shake(pinRef.current?.parentElement);
       pinRef.current?.focus();
     } finally {
       setPending(false);

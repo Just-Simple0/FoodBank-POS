@@ -14,6 +14,7 @@ import {
   type ImportPreview,
 } from "../../api/customers";
 import { useActiveMe } from "../../app/Gate";
+import { TabPanel } from "../../components/Curtain";
 import { Button } from "../../components/Button";
 import { DataTable } from "../../components/DataTable";
 import { Icon } from "../../components/Icon";
@@ -451,11 +452,9 @@ function Preview({
             </PageTab>
           ))}
         </PageTabList>
-        {tabs.map((t) => (
-          <Tabs.Content key={t.key} value={t.key} tabIndex={-1} className="flex min-h-0 flex-1 flex-col outline-none">
-            <GroupTable group={t.key} label={t.label} step={step} />
-          </Tabs.Content>
-        ))}
+        <TabPanel value={shownTab} className="flex min-h-0 flex-1 flex-col">
+          {tabs.map((t) => t.key === shownTab && <GroupTable key={t.key} group={t.key} label={t.label} step={step} />)}
+        </TabPanel>
       </Tabs.Root>
       <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2.5">
         <div className="min-w-0 flex-1 basis-80">

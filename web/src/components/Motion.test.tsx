@@ -2,6 +2,7 @@ import { act, render, screen, waitFor } from "@testing-library/react";
 import { useState } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { stubAnimate, stubReducedMotion } from "../test/motion";
+import { Curtain } from "./Curtain";
 import { MotionItem, MotionList, MotionProvider, useMoves } from "./Motion";
 import { RollingNumber } from "./RollingNumber";
 import { SidePanel, SplitView } from "./SidePanel";
@@ -167,6 +168,21 @@ describe("굴러가는 숫자", () => {
     // 굴러가는 그림은 화면 읽기 프로그램에서 빼고(빈 값이면 빠지지 않는다), 글자는 따로 둔다.
     expect(container.querySelector("number-flow-react")).toHaveAttribute("aria-hidden", "true");
     expect(container.querySelector(".sr-only")).toHaveTextContent("1,234.5");
+  });
+
+  it("화면을 열 때 0부터 올라가는 숫자도 읽는 글은 처음부터 제 값이고, 덮개가 걷혀야 올라간다", () => {
+    const at = (tab: string) => <Curtain tab={tab}>{tab && <RollingNumber key={tab} value={48} enter />}</Curtain>;
+    const { container, rerender } = render(at(""));
+    rerender(at("records"));
+    const flow = container.querySelector<HTMLElement & { data?: { valueAsString: string } }>("number-flow-react")!;
+    // jsdom에는 굴러가는 그림이 없어 바뀌기 앞뒤에 부르는 것만 비워 둔다.
+    Object.assign(flow, { willUpdate() {}, didUpdate() {} });
+    const drawn = () => flow.data?.valueAsString;
+    expect(container.querySelector(".sr-only")).toHaveTextContent("48");
+    expect(drawn()).toBe("0");
+    act(() => void window.dispatchEvent(new KeyboardEvent("keydown")));
+    expect(container.querySelector(".sr-only")).toHaveTextContent("48");
+    expect(drawn()).toBe("48");
   });
 
   it("움직임 줄이기면 보통 글자다", () => {

@@ -288,6 +288,7 @@ export function ApprovalsTab({ openId }: { openId: number | null }) {
       <DataTable
         fill
         label="승인 요청"
+        closeGaps
         columns={columns}
         data={rows}
         getRowId={(a) => String(a.id)}

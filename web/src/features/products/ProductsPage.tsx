@@ -2,6 +2,7 @@ import { Tabs } from "radix-ui";
 import { useEffect, useRef } from "react";
 import { useLocation, useNavigate, useParams, useSearchParams } from "react-router";
 import { useActiveMe } from "../../app/Gate";
+import { TabPanel } from "../../components/Curtain";
 import { PageHeader } from "../../components/PageHeader";
 import { PageTab, PageTabList } from "../../components/PageTabs";
 import { FillPage } from "../../components/SidePanel";
@@ -76,18 +77,17 @@ function Products({ sub }: { sub: NonNullable<Sub> }) {
             </PageTabList>
           }
         />
-        <Tabs.Content value="list" tabIndex={-1} className="flex min-h-0 flex-1 flex-col gap-3.5 outline-none">
-          {sub.kind === "import" ? (
+        <TabPanel value={page === "policies" ? "policies" : "list"} className="flex min-h-0 flex-1 flex-col gap-3.5">
+          {page === "policies" ? (
+            <PoliciesTab onProducts={() => go("list")} />
+          ) : sub.kind === "import" ? (
             <ProductImportPage onClose={backToList} />
           ) : sub.kind === "print-barcodes" ? (
             <BarcodePrintPage onClose={backToList} onAdd={() => void navigate({ pathname: "/products/new", search: location.search }, { replace: true, state: location.state })} />
           ) : (
             <ProductListTab manager={manager} target={sub.target} returnTo={returnTo} />
           )}
-        </Tabs.Content>
-        <Tabs.Content value="policies" tabIndex={-1} className="flex min-h-0 flex-1 flex-col gap-3.5 outline-none">
-          <PoliciesTab onProducts={() => go("list")} />
-        </Tabs.Content>
+        </TabPanel>
       </Tabs.Root>
     </FillPage>
   );

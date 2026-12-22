@@ -52,6 +52,16 @@ export function play(el: Element | null | undefined, frames: Keyframe[], ms: num
   return el.animate(frames, { duration: ms, easing: cssEase(ease), delay, fill: "backwards" });
 }
 
+/** 방금 담거나 저장한 줄의 바탕: 초록이었다가 제 바탕으로. 끝 장면은 줄의 제 바탕(고른 줄, 한도를 넘은 줄)이라 적지 않는다. */
+export const TINT: Keyframe[] = [{ backgroundColor: "var(--mint)" }, { backgroundColor: "var(--mint)", offset: 0.35 }];
+
+/** 틀렸을 때 좌우로 짧게 흔든다(PIN). */
+export const shake = (el: Element | null | undefined) =>
+  play(el, [0, -9, 8, -6, 4, 0].map((x) => ({ transform: `translateX(${x}px)` })), DUR.count, [0.36, 0.07, 0.19, 0.97]);
+
+/** 수가 늘었을 때 한 번 커졌다 돌아온다. */
+export const bump = (el: Element | null | undefined) => play(el, [{ transform: "none" }, { transform: "scale(1.4)", offset: 0.35 }, { transform: "none" }], DUR.count);
+
 const LEAVING = ":scope > [data-leaving]";
 /** 남겨 둔 그림을 바로 치운다(그 자리가 다시 바뀔 때 둘이 겹쳐 보이지 않게). */
 export const clearLeaving = (box: Element | null) => box?.querySelectorAll(LEAVING).forEach((el) => el.remove());
@@ -101,4 +111,17 @@ export function keepScroll(from: Element, to: Element = from): () => void {
     const same = to.querySelectorAll("*");
     for (const [i, top, left] of scrolled) same[i]?.scrollTo?.(left, top);
   };
+}
+
+/** 표에서 빠질 줄이 옅어지는 그림을 남긴다. 줄이 아직 표에 있을 때 부른다. 칸 폭이 그대로이게 표째 떠서 그 줄만 남긴다. */
+export function leaveRow(row: HTMLElement | null | undefined, ms: number = DUR.fast) {
+  const table = row?.closest("table");
+  if (!row || !table?.parentElement || !canMove()) return;
+  const copy = table.cloneNode(false) as HTMLElement;
+  const body = document.createElement("tbody");
+  const one = row.cloneNode(true) as HTMLElement;
+  [...one.children].forEach((td, i) => ((td as HTMLElement).style.width = `${row.children[i]!.getBoundingClientRect().width}px`));
+  body.append(one);
+  copy.append(body);
+  leaveBehind(copy, table.parentElement, row.getBoundingClientRect(), [{}, { opacity: 0 }], ms, undefined, 5);
 }

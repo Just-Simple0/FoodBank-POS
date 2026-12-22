@@ -1,8 +1,9 @@
 import { act, fireEvent, render, screen } from "@testing-library/react";
+import { Tabs } from "radix-ui";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { DUR } from "../lib/motion";
 import { stubAnimate, stubReducedMotion } from "../test/motion";
-import { Curtain, useEntrance } from "./Curtain";
+import { Curtain, TabPanel, useEntrance } from "./Curtain";
 
 let stub: ReturnType<typeof stubAnimate>;
 beforeEach(() => {
@@ -78,5 +79,42 @@ describe("탭을 바꿀 때의 스켈레톤", () => {
     const { rerender } = render(app(""));
     rerender(app("provision"));
     expect(curtain()).toBeUndefined();
+  });
+});
+
+describe("화면 안의 밑줄 탭", () => {
+  const inner = (value: string, onEnter = () => {}, tab = "admin") => (
+    <Curtain tab={tab}>
+      <Tabs.Root value={value}>
+        <TabPanel value={value}>
+          <Page key={value} onEnter={onEnter} />
+        </TabPanel>
+      </Tabs.Root>
+    </Curtain>
+  );
+  const covers = () => document.querySelectorAll("[data-curtain]");
+
+  it("바꾸면 그 내용만 0.5초 덮고, 덮인 칸에도 바로 칠 수 있다", () => {
+    const { rerender } = render(inner("approvals"));
+    expect(covers()).toHaveLength(0);
+    const enter = vi.fn();
+    rerender(inner("notices", enter));
+    expect(covers()).toHaveLength(1);
+    expect(screen.getByRole("tabpanel")).toContainElement(covers()[0] as HTMLElement);
+    pass(DUR.skeleton - 1);
+    expect(enter).not.toHaveBeenCalled();
+    fireEvent.keyDown(screen.getByRole("textbox", { name: "바코드" }), { key: "8" });
+    expect(curtain()).toBe("lifting");
+    expect(enter).toHaveBeenCalledTimes(1);
+  });
+
+  it("옆 줄의 탭이 덮고 있으면 그것이 걷힐 때까지 첫 움직임을 기다린다", () => {
+    const enter = vi.fn();
+    const { rerender } = render(<Curtain tab="">{null}</Curtain>);
+    rerender(inner("approvals", enter));
+    expect(covers()).toHaveLength(1);
+    expect(enter).not.toHaveBeenCalled();
+    pass(DUR.skeleton);
+    expect(enter).toHaveBeenCalledTimes(1);
   });
 });

@@ -395,6 +395,7 @@ function CustomerList({ target }: { target: EditorTarget | null }) {
             <DataTable
               fill
               label="고객 목록"
+              savedList="customers"
               unit="명"
               columns={columns}
               data={data?.customers}

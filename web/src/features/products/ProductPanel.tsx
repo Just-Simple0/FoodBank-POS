@@ -27,6 +27,7 @@ import { useAddMany, useBatchSave, twinOf } from "../../lib/addMany";
 import { formatCount, formatDateTime, formatDay, todayKst } from "../../lib/format";
 import { josa } from "../../lib/josa";
 import { formatPoints } from "../../lib/points";
+import { markSaved } from "../../lib/savedRows";
 import { askKey, askOf, checkProducts, ownedBy } from "./check";
 import { FIELDS, LABEL, productFieldId, ProductFields } from "./ProductFields";
 import { BARCODE_REQUIRED, validateProduct, type ProductErrors, type ProductForm } from "./validate";
@@ -226,6 +227,7 @@ function PanelFor({ target, manager, onClose, onOpen, onCreated, onCreatedMany, 
       if (id === null) {
         const p = await createProduct(v.input);
         invalidate();
+        markSaved("products", [p.id]);
         toastSuccess("상품을 추가했어요.");
         if (!alive.current) return;
         leaving.current = true;
@@ -237,6 +239,7 @@ function PanelFor({ target, manager, onClose, onOpen, onCreated, onCreatedMany, 
       // 다시 받기 전까지 옛 정보가 이 판을 되돌리지 않게 캐시부터 새 값으로 둔다.
       qc.setQueryData<ProductView>(productKey(id), (p) => p && { ...p, ...r.product, version: r.version });
       invalidate();
+      markSaved("products", [id]);
       toastSuccess("상품을 저장했어요.");
       if (!alive.current) return;
       const f = formOf(r.product);
@@ -317,6 +320,7 @@ function PanelFor({ target, manager, onClose, onOpen, onCreated, onCreatedMany, 
       send: (requestId) => createProducts(requestId, products),
       onSaved(ids, open) {
         invalidate();
+        markSaved("products", ids);
         toastSuccess(`상품 ${formatCount(ids.length)}개를 추가했어요.`);
         if (!open) return;
         leaving.current = true;

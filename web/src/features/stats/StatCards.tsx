@@ -54,7 +54,7 @@ function Card({ label, sub, value, unit, failed, action, children }: { label: st
             </span>
           ) : (
             <>
-              <RollingNumber value={value} />
+              <RollingNumber value={value} enter />
               <span className="ml-0.5 text-[15px] font-bold">{unit}</span>
             </>
           )}

@@ -1,6 +1,7 @@
 import { Tabs } from "radix-ui";
 import { Navigate, useNavigate, useParams, useSearchParams } from "react-router";
 import { useSummary } from "../../api/admin";
+import { TabPanel } from "../../components/Curtain";
 import { PageHeader } from "../../components/PageHeader";
 import { CountBadge, PageTab, PageTabList } from "../../components/PageTabs";
 import { FillPage } from "../../components/SidePanel";
@@ -81,7 +82,7 @@ function Admin({ sub }: { sub: Sub }) {
             </PageTabList>
           }
         />
-        <Tabs.Content value={tab.id} tabIndex={-1} className="flex min-h-0 flex-1 flex-col gap-3.5 outline-none">
+        <TabPanel value={tab.id} shape={tab.id === "data" ? "cards" : "list"} className="flex min-h-0 flex-1 flex-col gap-3.5">
           {tab.id === "approvals" ? (
             <ApprovalsTab openId={sub.request ?? null} />
           ) : tab.id === "users" ? (
@@ -93,7 +94,7 @@ function Admin({ sub }: { sub: Sub }) {
           ) : (
             <AuditTab />
           )}
-        </Tabs.Content>
+        </TabPanel>
       </Tabs.Root>
     </FillPage>
   );

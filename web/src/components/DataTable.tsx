@@ -7,9 +7,12 @@ import {
   type RowData,
   type SortingState,
 } from "@tanstack/react-table";
-import { useEffect, useRef, useState, type KeyboardEvent, type ReactNode, type RefObject } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode, type RefObject } from "react";
 import { cn } from "../lib/cn";
 import { formatCount } from "../lib/format";
+import { DUR, EASE_MOVE, leaveRow, play } from "../lib/motion";
+import { useSavedRows, type SavedList } from "../lib/savedRows";
+import { BeforeChange } from "./BeforeChange";
 import { IconButton } from "./Button";
 import { EmptyState } from "./EmptyState";
 
@@ -59,6 +62,10 @@ interface DataTableProps<T> {
   rowNav?: boolean;
   /** 줄에서 누른 키를 표보다 먼저 받는다(←→, Delete 등). preventDefault하면 표의 ↑↓·Enter는 하지 않는다. */
   onRowKey?: (e: KeyboardEvent<HTMLTableRowElement>, row: T) => void;
+  /** 저장한 줄을 초록으로 한 번 물들일 때(고객·상품). */
+  savedList?: SavedList;
+  /** 처리해서 빠지는 줄이 옅어지고 아래 줄이 올라와 채울 때(승인 요청). 거르기·정렬·쪽을 바꿔 달라진 것에는 쓰지 않는다. */
+  closeGaps?: boolean;
   /** 줄에 더할 클래스(방금 고친 줄 표시 등). */
   rowClass?: (row: T) => string | undefined;
   /**
@@ -115,6 +122,8 @@ export function DataTable<T>({
   onMoveRow,
   rowNav = !!onOpenRow,
   onRowKey: onKeyFirst,
+  savedList,
+  closeGaps = false,
   rowClass,
   focusRowsRef,
   footHint,
@@ -182,6 +191,8 @@ export function DataTable<T>({
   // 줄 옮기기: Tab으로는 표에 한 번만 들어오고(고른 줄, 없으면 첫 줄), 안에서는 ↑↓로 옮긴다.
   const bodyRef = useRef<HTMLTableSectionElement>(null);
   const pageRows = loading ? [] : table.getRowModel().rows;
+  useSavedRows(savedList, bodyRef);
+  const beforeRemoval = useRowsClosing(closeGaps, bodyRef, pageRows.map((r) => r.id), `${String(pageResetKey)}/${pageIndex}/${JSON.stringify(sorting)}/${loading}`);
   const [activeId, setActiveId] = useState<string | null>(null);
   const tabStop = !rowNav
     ? null
@@ -217,138 +228,171 @@ export function DataTable<T>({
   };
 
   return (
-    <div className={cn("overflow-hidden rounded-panel bg-surface shadow-card", fill && "flex min-h-0 flex-1 flex-col")}>
-      <div className={cn("relative overflow-x-auto", fill && "min-h-0 flex-1 overflow-y-auto overscroll-contain")}>
-        {refreshing && !loading && (
-          <div role="status" aria-label="새로 불러오는 중" className="sticky inset-x-0 top-0 left-0 z-20 -mb-0.5 h-0.5 overflow-hidden bg-mint">
-            <div className="progress-bar h-full w-1/3 animate-[progress_1.1s_linear_infinite] bg-forest" />
-          </div>
-        )}
-        <table className="w-full border-collapse text-[14.5px]" aria-label={label} aria-busy={loading || refreshing || undefined}>
-          <thead className={cn(fill && "sticky top-0 z-10")}>
-            {table.getHeaderGroups().map((hg) => (
-              <tr key={hg.id} className="bg-surface2">
-                {hg.headers.map((h) => {
-                  const meta = h.column.columnDef.meta;
-                  const align = alignClass[meta?.align ?? "left"];
-                  const sorted = h.column.getIsSorted();
-                  const canSort = h.column.getCanSort();
-                  const content = h.isPlaceholder ? null : render(h.column.columnDef.header, h.getContext());
-                  return (
-                    <th
-                      key={h.id}
-                      scope="col"
-                      aria-sort={sorted === "asc" ? "ascending" : sorted === "desc" ? "descending" : canSort ? "none" : undefined}
-                      className={cn("h-[42px] px-4 text-[13px] font-bold whitespace-nowrap", sorted ? "text-forest" : "text-mut", align, meta?.className)}
-                    >
-                      {canSort ? (
-                        <button
-                          type="button"
-                          onClick={h.column.getToggleSortingHandler()}
-                          className={cn(
-                            "group -mx-1.5 inline-flex items-center gap-1 align-middle rounded-key px-1.5 py-0.5 font-bold hover:bg-fill hover:text-forest",
-                            meta?.align === "right" && "flex-row-reverse",
-                          )}
-                        >
-                          <span>{content}</span>
-                          {/* 정렬한 열만 ▲·▼. 정렬하지 않은 열은 마우스·초점이 갈 때만 흐리게 보여 누를 수 있다고 알린다. */}
-                          <span
-                            aria-hidden
+    <BeforeChange {...beforeRemoval}>
+      <div className={cn("overflow-hidden rounded-panel bg-surface shadow-card", fill && "flex min-h-0 flex-1 flex-col")}>
+        <div className={cn("relative overflow-x-auto", fill && "min-h-0 flex-1 overflow-y-auto overscroll-contain")}>
+          {refreshing && !loading && (
+            <div role="status" aria-label="새로 불러오는 중" className="sticky inset-x-0 top-0 left-0 z-20 -mb-0.5 h-0.5 overflow-hidden bg-mint">
+              <div className="progress-bar h-full w-1/3 animate-[progress_1.1s_linear_infinite] bg-forest" />
+            </div>
+          )}
+          <table className="w-full border-collapse text-[14.5px]" aria-label={label} aria-busy={loading || refreshing || undefined}>
+            <thead className={cn(fill && "sticky top-0 z-10")}>
+              {table.getHeaderGroups().map((hg) => (
+                <tr key={hg.id} className="bg-surface2">
+                  {hg.headers.map((h) => {
+                    const meta = h.column.columnDef.meta;
+                    const align = alignClass[meta?.align ?? "left"];
+                    const sorted = h.column.getIsSorted();
+                    const canSort = h.column.getCanSort();
+                    const content = h.isPlaceholder ? null : render(h.column.columnDef.header, h.getContext());
+                    return (
+                      <th
+                        key={h.id}
+                        scope="col"
+                        aria-sort={sorted === "asc" ? "ascending" : sorted === "desc" ? "descending" : canSort ? "none" : undefined}
+                        className={cn("h-[42px] px-4 text-[13px] font-bold whitespace-nowrap", sorted ? "text-forest" : "text-mut", align, meta?.className)}
+                      >
+                        {canSort ? (
+                          <button
+                            type="button"
+                            onClick={h.column.getToggleSortingHandler()}
                             className={cn(
-                              // 정렬을 바꿔도 열 너비가 움직이지 않게 자리를 같게 둔다.
-                              "w-[22px] text-left text-[11px]",
-                              sorted ? "text-forest" : "text-mut opacity-0 group-hover:opacity-60 group-focus-visible:opacity-60",
+                              "group -mx-1.5 inline-flex items-center gap-1 align-middle rounded-key px-1.5 py-0.5 font-bold hover:bg-fill hover:text-forest",
+                              meta?.align === "right" && "flex-row-reverse",
                             )}
                           >
-                            {sorted === "asc" ? "▲" : sorted === "desc" ? "▼" : "▲▼"}
-                          </span>
-                        </button>
-                      ) : (
-                        // 정렬 단추가 있는 칸과 글자 높이를 맞춘다.
-                        content && <span className="inline-flex items-center py-0.5 align-middle">{content}</span>
-                      )}
-                    </th>
-                  );
-                })}
-              </tr>
-            ))}
-          </thead>
-          <tbody ref={bodyRef}>
-            {loading ? (
-              Array.from({ length: 5 }, (_, i) => (
-                <tr key={i}>
-                  <td colSpan={colCount} className="h-[50px] border-t border-line2 px-4">
-                    <span className="block h-3 w-2/3 animate-pulse rounded-key bg-fillh" />
-                  </td>
-                </tr>
-              ))
-            ) : pageRows.length === 0 ? (
-              <tr>
-                <td colSpan={colCount} className="border-t border-line2 px-4 text-center text-mut">
-                  {typeof empty === "string" ? <EmptyState title={empty} /> : <div className="py-12">{empty}</div>}
-                </td>
-              </tr>
-            ) : (
-              pageRows.map((row, i) => (
-                <tr
-                  key={row.id}
-                  className={cn(
-                    isSelected?.(row.original) ? "bg-sprout" : "hover:bg-off",
-                    onOpenRow && "cursor-pointer",
-                    rowNav && "group/row scroll-mt-[42px] focus-visible:outline-[2.5px] focus-visible:-outline-offset-3 focus-visible:outline-pine",
-                    rowClass?.(row.original),
-                  )}
-                  aria-selected={isSelected ? isSelected(row.original) : undefined}
-                  {...(rowNav
-                    ? {
-                        "data-row": row.id,
-                        // 고른 줄(Tab으로 들어오는 줄). 안의 단추를 이 줄에서만 보이게 할 때 쓴다(group-data-active/row).
-                        "data-active": row.id === tabStop ? "" : undefined,
-                        tabIndex: row.id === tabStop ? 0 : -1,
-                        onFocus: () => setActiveId(row.id),
-                        onKeyDown: (e: KeyboardEvent<HTMLTableRowElement>) => onRowKey(e, i, row.original),
-                      }
-                    : {})}
-                  {...(onOpenRow
-                    ? {
-                        onClick: (e: { target: EventTarget }) => {
-                          if (e.target instanceof Element && e.target.closest("button, a, input, select, textarea, label")) return;
-                          // 글자를 끌어 고르는 중이면 열지 않는다(전화번호 복사 등).
-                          if (window.getSelection()?.toString()) return;
-                          onOpenRow(row.original);
-                        },
-                      }
-                    : {})}
-                >
-                  {row.getVisibleCells().map((cell) => {
-                    const meta = cell.column.columnDef.meta;
-                    return (
-                      <td key={cell.id} className={cn("h-[50px] border-t border-line2 px-4 py-1.5", alignClass[meta?.align ?? "left"], meta?.className)}>
-                        {render(cell.column.columnDef.cell, cell.getContext())}
-                      </td>
+                            <span>{content}</span>
+                            {/* 정렬한 열만 ▲·▼. 정렬하지 않은 열은 마우스·초점이 갈 때만 흐리게 보여 누를 수 있다고 알린다. */}
+                            <span
+                              aria-hidden
+                              className={cn(
+                                // 정렬을 바꿔도 열 너비가 움직이지 않게 자리를 같게 둔다.
+                                "w-[22px] text-left text-[11px]",
+                                sorted ? "text-forest" : "text-mut opacity-0 group-hover:opacity-60 group-focus-visible:opacity-60",
+                              )}
+                            >
+                              {sorted === "asc" ? "▲" : sorted === "desc" ? "▼" : "▲▼"}
+                            </span>
+                          </button>
+                        ) : (
+                          // 정렬 단추가 있는 칸과 글자 높이를 맞춘다.
+                          content && <span className="inline-flex items-center py-0.5 align-middle">{content}</span>
+                        )}
+                      </th>
                     );
                   })}
                 </tr>
-              ))
-            )}
-          </tbody>
-        </table>
+              ))}
+            </thead>
+            <tbody ref={bodyRef}>
+              {loading ? (
+                Array.from({ length: 5 }, (_, i) => (
+                  <tr key={i}>
+                    <td colSpan={colCount} className="h-[50px] border-t border-line2 px-4">
+                      <span className="block h-3 w-2/3 animate-pulse rounded-key bg-fillh" />
+                    </td>
+                  </tr>
+                ))
+              ) : pageRows.length === 0 ? (
+                <tr>
+                  <td colSpan={colCount} className="border-t border-line2 px-4 text-center text-mut">
+                    {typeof empty === "string" ? <EmptyState title={empty} /> : <div className="py-12">{empty}</div>}
+                  </td>
+                </tr>
+              ) : (
+                pageRows.map((row, i) => (
+                  <tr
+                    key={row.id}
+                    className={cn(
+                      isSelected?.(row.original) ? "bg-sprout" : "hover:bg-off",
+                      onOpenRow && "cursor-pointer",
+                      rowNav && "group/row scroll-mt-[42px] focus-visible:outline-[2.5px] focus-visible:-outline-offset-3 focus-visible:outline-pine",
+                      rowClass?.(row.original),
+                    )}
+                    aria-selected={isSelected ? isSelected(row.original) : undefined}
+                    {...(rowNav
+                      ? {
+                          "data-row": row.id,
+                          // 고른 줄(Tab으로 들어오는 줄). 안의 단추를 이 줄에서만 보이게 할 때 쓴다(group-data-active/row).
+                          "data-active": row.id === tabStop ? "" : undefined,
+                          tabIndex: row.id === tabStop ? 0 : -1,
+                          onFocus: () => setActiveId(row.id),
+                          onKeyDown: (e: KeyboardEvent<HTMLTableRowElement>) => onRowKey(e, i, row.original),
+                        }
+                      : {})}
+                    {...(onOpenRow
+                      ? {
+                          onClick: (e: { target: EventTarget }) => {
+                            if (e.target instanceof Element && e.target.closest("button, a, input, select, textarea, label")) return;
+                            // 글자를 끌어 고르는 중이면 열지 않는다(전화번호 복사 등).
+                            if (window.getSelection()?.toString()) return;
+                            onOpenRow(row.original);
+                          },
+                        }
+                      : {})}
+                  >
+                    {row.getVisibleCells().map((cell) => {
+                      const meta = cell.column.columnDef.meta;
+                      return (
+                        <td key={cell.id} className={cn("h-[50px] border-t border-line2 px-4 py-1.5", alignClass[meta?.align ?? "left"], meta?.className)}>
+                          {render(cell.column.columnDef.cell, cell.getContext())}
+                        </td>
+                      );
+                    })}
+                  </tr>
+                ))
+              )}
+            </tbody>
+          </table>
+        </div>
+        <Pager
+          total={total}
+          pageIndex={pageIndex}
+          pageCount={pageCount}
+          pageSize={pageSize}
+          unit={unit}
+          hint={footHint}
+          compact={compactPager}
+          countText={countText}
+          extra={footExtra}
+          onPage={(i) => table.setPageIndex(i)}
+          hidden={loading}
+        />
       </div>
-      <Pager
-        total={total}
-        pageIndex={pageIndex}
-        pageCount={pageCount}
-        pageSize={pageSize}
-        unit={unit}
-        hint={footHint}
-        compact={compactPager}
-        countText={countText}
-        extra={footExtra}
-        onPage={(i) => table.setPageIndex(i)}
-        hidden={loading}
-      />
-    </div>
+    </BeforeChange>
   );
+}
+
+/** 줄이 빠질 때: 빠지는 줄은 옅어지는 그림만 남고, 아래 줄이 있던 자리에서 올라온다. view가 바뀐 것(거르기·정렬·쪽)은 그냥 바뀐다. */
+function useRowsClosing(on: boolean, body: RefObject<HTMLElement | null>, ids: readonly string[], view: string) {
+  const key = ids.join();
+  const before = useRef<Map<string, number> | null>(null);
+  const shown = useRef({ view, ids });
+  const rowsOf = () => [...(body.current?.querySelectorAll<HTMLElement>("tr[data-row]") ?? [])];
+  useLayoutEffect(() => {
+    shown.current = { view, ids };
+    const was = before.current;
+    before.current = null;
+    if (!was) return;
+    for (const row of rowsOf()) {
+      const top = row.getBoundingClientRect().top;
+      const dy = (was.get(row.dataset.row!) ?? top) - top;
+      if (Math.abs(dy) > 0.5) play(row, [{ transform: `translateY(${dy}px)` }, { transform: "none" }], DUR.move, EASE_MOVE);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [key, view]);
+  return {
+    of: on ? key : "",
+    onChange: () => {
+      if (!on || shown.current.view !== view) return;
+      const now = new Set(ids);
+      const rows = rowsOf();
+      if (!rows.some((r) => !now.has(r.dataset.row!))) return;
+      before.current = new Map(rows.map((r) => [r.dataset.row!, r.getBoundingClientRect().top]));
+      for (const r of rows) if (!now.has(r.dataset.row!)) leaveRow(r, DUR.move);
+    },
+  };
 }
 
 /** 보여 줄 쪽 번호: 지금 쪽을 가운데 둔 많아야 size개(처음·끝은 맨 처음·맨 끝 단추로 간다). */

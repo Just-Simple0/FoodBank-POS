@@ -5,7 +5,7 @@ import { EmptyState } from "../../components/EmptyState";
 import { Icon } from "../../components/Icon";
 import { Tag } from "../../components/Tag";
 import { cn } from "../../lib/cn";
-import { canMove, DUR, EASE_MOVE, leaveBehind, play } from "../../lib/motion";
+import { DUR, EASE_MOVE, leaveRow, play, TINT } from "../../lib/motion";
 import { formatPoints, fromTenths, isEan13, toTenths, type Violation } from "../../lib/points";
 import { maxQty, type Cart, type CartAction, type CartLine } from "./cart";
 import { KeyHint } from "./CustomerSearch";
@@ -60,8 +60,7 @@ export function CartTable({
     const row = added && rowOf(added.key);
     if (!row) return;
     row.scrollIntoView?.({ block: "nearest" });
-    // 끝 장면은 줄의 제 바탕(한도를 넘은 줄은 노랑)이라 적지 않는다.
-    play(row, [{ backgroundColor: "var(--mint)" }, { backgroundColor: "var(--mint)", offset: 0.35 }], DUR.tint);
+    play(row, TINT, DUR.tint);
   }, [added]);
   // 새로 생긴 줄은 툭 나타나지 않고 스며 나온다. 이미 있던 줄에 수량만 더할 때는 바탕만 바뀐다.
   const known = useRef<Set<string> | null>(null);
@@ -84,19 +83,9 @@ export function CartTable({
     }
   }, [lines]);
 
-  /** 빼는 줄의 그림: 칸 폭이 그대로이게 표째 떠서 그 줄만 남긴다. */
-  function fadeAway(key: string) {
-    const row = rowOf(key);
-    const table = row?.closest("table");
-    if (!row || !table?.parentElement || original || !canMove()) return;
-    const copy = table.cloneNode(false) as HTMLElement;
-    const body = document.createElement("tbody");
-    const one = row.cloneNode(true) as HTMLElement;
-    [...one.children].forEach((td, i) => ((td as HTMLElement).style.width = `${row.children[i]!.getBoundingClientRect().width}px`));
-    body.append(one);
-    copy.append(body);
-    leaveBehind(copy, table.parentElement, row.getBoundingClientRect(), [{}, { opacity: 0 }], DUR.fast, undefined, 5);
-  }
+  const fadeAway = (key: string) => {
+    if (!original) leaveRow(rowOf(key));
+  };
 
   function focusLater(selector: string | null) {
     requestAnimationFrame(() => {

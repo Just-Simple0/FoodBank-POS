@@ -6,7 +6,7 @@ import { Curtain } from "../components/Curtain";
 import { Icon, GiftBox } from "../components/Icon";
 import { Kbd } from "../components/Kbd";
 import { cn } from "../lib/cn";
-import { DUR, play } from "../lib/motion";
+import { bump, DUR, play } from "../lib/motion";
 import { rem } from "../lib/textSize";
 import { useActiveMe } from "./Gate";
 import { useLockNow } from "./PinScreens";
@@ -33,11 +33,20 @@ const isFindKey = (e: KeyboardEvent) =>
 const otherDialogOpen = () => document.querySelector('[role="dialog"], [role="alertdialog"]') !== null;
 
 /** 처리할 일 수(관리 옆): 기다리는 승인 요청 + 승인 대기 계정. 화면 읽기 프로그램에는 "처리할 일 n건"으로 읽힌다. */
-function Badge({ n, className }: { n: number; className?: string }) {
+function Badge({ n, className }: { n: number | undefined; className?: string }) {
+  const ref = useRef<HTMLSpanElement>(null);
+  const before = useRef(n);
+  // 늘었을 때만 한 번 커졌다 돌아온다. 처음 받아 온 수와 처리해서 준 수는 그냥 바뀐다.
+  useEffect(() => {
+    const was = before.current;
+    before.current = n;
+    if (n !== undefined && was !== undefined && n > was) bump(ref.current);
+  }, [n]);
+  if (!n) return null;
   return (
     <>
       {" "}
-      <span className={cn("num inline-flex items-center justify-center rounded-full bg-carrot font-extrabold text-ink", className)}>
+      <span ref={ref} className={cn("num inline-flex items-center justify-center rounded-full bg-carrot font-extrabold text-ink", className)}>
         <span className="sr-only">처리할 일</span>
         {` ${n > 99 ? "99+" : n}`}
         <span className="sr-only">건</span>
@@ -59,7 +68,7 @@ const railItem =
 export function AppShell() {
   const me = useActiveMe();
   const isManager = me.user.role === "manager";
-  const badge = useWaitingCount(isManager).data ?? 0;
+  const badge = useWaitingCount(isManager).data;
   const items = NAV.filter((n) => !n.managerOnly || isManager);
   const lockNow = useLockNow();
   const [locking, setLocking] = useState(false);
@@ -230,7 +239,7 @@ export function AppShell() {
                   >
                     <Icon name={n.icon} size={collapsed ? 22 : 20} />
                     {n.label}
-                    {n.to === "/admin" && badge > 0 && (
+                    {n.to === "/admin" && (
                       <Badge
                         n={badge}
                         className={

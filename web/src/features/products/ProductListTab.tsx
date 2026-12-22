@@ -362,6 +362,7 @@ export function ProductListTab({
       <DataTable
         fill
         label="상품 목록"
+        savedList="products"
         unit="개"
         columns={columns}
         data={data?.products}
