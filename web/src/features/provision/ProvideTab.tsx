@@ -467,8 +467,9 @@ function VisitorPanel({
       request.current = null;
       setUnanswered(false);
       toastSuccess(`${s?.customer.name ?? "고객"}님 제공을 기록했어요(${formatPoints(p.total)}점).`);
-      // 앞서 보낸 것이 이미 기록돼 있었으면 비고는 그때 것이다. 고친 비고가 사라진 것을 알린다.
-      if (p.note !== body.note) toastInfo("먼저 보낸 기록이 이미 남아 있어 비고는 처음 적은 대로예요. \n물품 교환에서 비고를 고칠 수 있어요.");
+      // 앞서 보낸 것이 이미 기록돼 있었으면 비고는 그때 것이다.
+      // 고친 비고가 저장되지 않은 것이라, 읽고 닫을 때까지 남는 오류 알림으로 알린다(오류로 꽉 차 있어도 뜬다).
+      if (p.note !== body.note) toastError(null, "먼저 보낸 기록이 이미 남아 있어 고친 비고는 저장하지 못했어요. 비고는 처음 적은 대로예요. \n물품 교환에서 비고를 고칠 수 있어요.");
       onDone();
     } catch (err) {
       failed(err, confirm);
