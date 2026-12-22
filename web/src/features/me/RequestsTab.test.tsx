@@ -179,6 +179,20 @@ describe("내가 보낸 승인 요청", () => {
     await waitFor(() => expect(within(table).getByRole("row", { name: /한여름/ })).toHaveFocus());
   });
 
+  it("고치기 표의 왼쪽은 기다리는 동안 지금 값, 처리된 뒤에는 요청할 때 값이라고 적는다", async () => {
+    const edit = { type: "customer_update", targetId: 7, payload: {}, changes: { region1: { from: "가나동", to: "다라동" } }, target: { name: "한여름", birth: null } };
+    mockFetch({
+      "GET /api/me": () => ({ body: staff() }),
+      "GET /api/me/approvals": () => ({ body: { approvals: [approval({ id: 41, ...edit }), approval({ id: 42, status: "approved", ...decided, ...edit })] } }),
+      "GET /api/customers/7": () => ({ body: { customer: { id: 7, name: "한여름", birth: null, gender: "남", phonePrimary: "" } } }),
+    });
+    const { router } = renderApp("/me/requests/41");
+    expect(await screen.findByRole("columnheader", { name: "지금 값" })).toBeInTheDocument();
+    await act(() => router.navigate("/me/requests/42"));
+    expect(await screen.findByRole("columnheader", { name: "요청할 때 값" })).toBeInTheDocument();
+    expect(screen.queryByRole("columnheader", { name: "지금 값" })).not.toBeInTheDocument();
+  });
+
   it("볼 수 없게 된 고객은 이름 없이, 엑셀 올리기는 고른 방식과 중단될 고객 수까지 보인다", async () => {
     const u = userEvent.setup();
     mockFetch({

@@ -120,7 +120,8 @@ function Asked({ a }: { a: Approval }) {
   if (changes.length)
     return (
       <>
-        <Rows heads={["칸", "지금 값", "요청한 값"]} rows={changes} />
+        {/* 처리된 뒤에는 지금 값이 아니므로 요청할 때의 값이라고 적는다. */}
+        <Rows heads={["칸", a.status === "pending" ? "지금 값" : "요청할 때 값", "요청한 값"]} rows={changes} />
         {noteWasSaved(a) && (
           <>
             <p className="num flex items-baseline gap-2.5 rounded-ctl bg-surface2 px-3.5 py-[9px] text-[14px] text-ink2">
