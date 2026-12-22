@@ -36,7 +36,7 @@ export function useSavedRows(list: SavedList | undefined, body: RefObject<HTMLEl
       if (row.getAttribute("aria-selected") === "true") continue;
       waiting.delete(key);
       glow(row, "var(--saved)", DUR.saved);
-      for (const td of row.children) if (columns.includes((td as HTMLElement).dataset.col ?? "")) glow(td, "var(--saved2)", DUR.saved);
+      for (const td of row.children) if (columns.includes((td as HTMLElement).dataset.col ?? "")) glow(td, "var(--saved2)", DUR.saved, true);
     }
   };
   useLayoutEffect(look);

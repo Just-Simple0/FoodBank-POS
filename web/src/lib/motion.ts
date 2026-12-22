@@ -57,9 +57,14 @@ export function play(el: Element | null | undefined, frames: Keyframe[], ms: num
 /** 방금 담은 줄의 바탕: 초록이었다가 제 바탕으로. 끝 장면은 줄의 제 바탕(고른 줄, 한도를 넘은 줄)이라 적지 않는다. */
 export const TINT: Keyframe[] = [{ backgroundColor: "var(--mint)" }, { backgroundColor: "var(--mint)", offset: 0.35 }];
 
-/** 저장한 줄과 고친 칸의 바탕을 절반쯤 물들여 두었다가 제 바탕으로 뺀다. 자리가 움직이지 않는 색이라 움직임 줄이기여도 보인다. */
-export function glow(el: Element, color: string, ms: number) {
-  if (typeof el.animate === "function") el.animate([{ backgroundColor: color }, { backgroundColor: color, offset: 0.5 }], { duration: ms, easing: "ease" });
+/**
+ * 저장한 줄과 고친 칸의 바탕을 절반쯤 물들여 두었다가 제 바탕으로 뺀다. 자리가 움직이지 않는 색이라 움직임 줄이기여도 보인다.
+ * 칸(inner)은 줄의 초점 테두리를 가리지 않게 조금 안쪽만 물들인다.
+ */
+export function glow(el: Element, color: string, ms: number, inner = false) {
+  if (typeof el.animate !== "function") return;
+  const clipPath = inner ? "inset(5px 3px round 8px)" : "none";
+  el.animate([{ backgroundColor: color, clipPath }, { backgroundColor: color, clipPath, offset: 0.5 }, { clipPath }], { duration: ms, easing: "ease" });
 }
 
 /** 틀렸을 때 좌우로 짧게 흔든다(PIN). */
