@@ -74,13 +74,13 @@ export function AppShell() {
   const width = collapsed ? RAIL_WIDTH : OPEN_WIDTH;
 
   // 폭이 이어서 바뀌고(style의 transition), 새 모양의 메뉴는 그 위로 서서히 나타난다.
-  const side = useRef<HTMLElement>(null);
+  const side = useRef<HTMLDivElement>(null);
   const folded = useRef(collapsed);
   useLayoutEffect(() => {
     if (folded.current === collapsed) return;
     folded.current = collapsed;
     for (const el of side.current?.children ?? []) {
-      play(el, [{ opacity: 0 }, { opacity: 1 }], DUR.move);
+      play(el, [{ opacity: 0.2 }, { opacity: 1 }], DUR.move);
     }
   }, [collapsed]);
 
@@ -170,129 +170,128 @@ export function AppShell() {
         본문으로 건너뛰기
       </a>
       <aside
-        ref={side}
         id={SIDE_ID}
         style={{ width: rem(width) }}
-        className={cn(
-          "on-dark sticky top-0 flex h-dvh shrink-0 flex-col overflow-x-hidden overflow-y-auto bg-forest text-on transition-[width] duration-(--dur-move) ease-move",
-          collapsed ? "items-center gap-1 pt-3.5 pb-3" : "gap-1.5 px-3 pt-4 pb-3",
-        )}
+        className="on-dark sticky top-0 h-dvh shrink-0 overflow-x-hidden overflow-y-auto bg-forest text-on transition-[width] duration-(--dur-move) ease-move"
       >
-        {collapsed ? (
-          <p translate="no" title="FoodBank POS" className="mb-1.5">
-            <GiftBox size={30} />
-            <span className="sr-only">FoodBank POS</span>
-          </p>
-        ) : (
-          <p translate="no" className="flex items-center gap-2.5 px-1.5 pb-2 text-[16px] font-extrabold tracking-[-0.02em]">
-            <GiftBox size={30} />
-            FoodBank POS
-          </p>
-        )}
-        {collapsed ? (
-          <>
-            <button type="button" onClick={openFind}
-            data-find-button aria-keyshortcuts="Control+K" title="찾기 (Ctrl+K)" className={railItem}>
-              <Icon name="search" size={22} />
+        {/* 폭이 바뀌는 동안 글자가 꺾이지 않게 안쪽은 처음부터 끝 폭으로 짠다. */}
+        <div ref={side} style={{ width: rem(width) }} className={cn("flex min-h-full flex-col", collapsed ? "items-center gap-1 pt-3.5 pb-3" : "gap-1.5 px-3 pt-4 pb-3")}>
+          {collapsed ? (
+            <p translate="no" title="FoodBank POS" className="mb-1.5">
+              <GiftBox size={30} />
+              <span className="sr-only">FoodBank POS</span>
+            </p>
+          ) : (
+            <p translate="no" className="flex items-center gap-2.5 px-1.5 pb-2 text-[16px] font-extrabold tracking-[-0.02em]">
+              <GiftBox size={30} />
+              FoodBank POS
+            </p>
+          )}
+          {collapsed ? (
+            <>
+              <button type="button" onClick={openFind}
+              data-find-button aria-keyshortcuts="Control+K" title="찾기 (Ctrl+K)" className={railItem}>
+                <Icon name="search" size={22} />
+                찾기
+              </button>
+              <span aria-hidden className="my-1 h-px w-10 bg-on/15" />
+            </>
+          ) : (
+            <button
+              type="button"
+              onClick={openFind}
+              data-find-button
+              aria-keyshortcuts="Control+K"
+              className="mb-2 flex h-[42px] shrink-0 items-center gap-[9px] rounded-[11px] bg-forest2 pr-2.5 pl-3 font-semibold text-on-soft transition-colors duration-150 ease-out hover:bg-forest3 hover:text-on"
+            >
+              <Icon name="search" size={18} />
               찾기
+              <Kbd keys={["Ctrl", "K"]} onDark className="ml-auto" />
             </button>
-            <span aria-hidden className="my-1 h-px w-10 bg-on/15" />
-          </>
-        ) : (
-          <button
-            type="button"
-            onClick={openFind}
-            data-find-button
-            aria-keyshortcuts="Control+K"
-            className="mb-2 flex h-[42px] shrink-0 items-center gap-[9px] rounded-[11px] bg-forest2 pr-2.5 pl-3 font-semibold text-on-soft transition-colors duration-150 ease-out hover:bg-forest3 hover:text-on"
-          >
-            <Icon name="search" size={18} />
-            찾기
-            <Kbd keys={["Ctrl", "K"]} onDark className="ml-auto" />
-          </button>
-        )}
-        <nav aria-label="메뉴">
-          <ul className={cn("flex flex-col", collapsed ? "gap-1" : "gap-0.5")}>
-            {items.map((n) => (
-              <li key={n.to}>
-                <NavLink
-                  to={n.to}
-                  end={n.to === "/"}
-                  className={({ isActive }) =>
-                    cn(
-                      "relative",
-                      collapsed
-                        ? railItem
-                        : "flex h-[46px] items-center gap-3 rounded-[12px] px-3 text-[15.5px] font-semibold text-on-soft transition-colors duration-150 ease-out hover:bg-forest2/60 hover:text-on",
-                      isActive && "bg-forest2 font-extrabold text-on [&_svg]:text-leaf",
-                    )
-                  }
-                >
-                  <Icon name={n.icon} size={collapsed ? 22 : 20} />
-                  {n.label}
-                  {n.to === "/admin" && badge > 0 && (
-                    <Badge
-                      n={badge}
-                      className={
+          )}
+          <nav aria-label="메뉴">
+            <ul className={cn("flex flex-col", collapsed ? "gap-1" : "gap-0.5")}>
+              {items.map((n) => (
+                <li key={n.to}>
+                  <NavLink
+                    to={n.to}
+                    end={n.to === "/"}
+                    className={({ isActive }) =>
+                      cn(
+                        "relative",
                         collapsed
-                          ? "absolute top-[5px] right-[9px] h-[17px] min-w-[17px] px-1 text-[10.5px]"
-                          : "ml-auto h-5 min-w-5 px-1.5 text-[11.5px]"
-                      }
-                    />
-                  )}
-                </NavLink>
-              </li>
-            ))}
-          </ul>
-        </nav>
-        <span className="flex-1" />
-        {collapsed ? (
-          <>
-            <div className="mb-1 flex flex-col items-center gap-1.5">
-              {foldButton}
-              {lockButton}
+                          ? railItem
+                          : "flex h-[46px] items-center gap-3 rounded-[12px] px-3 text-[15.5px] font-semibold text-on-soft transition-colors duration-150 ease-out hover:bg-forest2/60 hover:text-on",
+                        isActive && "bg-forest2 font-extrabold text-on [&_svg]:text-leaf",
+                      )
+                    }
+                  >
+                    <Icon name={n.icon} size={collapsed ? 22 : 20} />
+                    {n.label}
+                    {n.to === "/admin" && badge > 0 && (
+                      <Badge
+                        n={badge}
+                        className={
+                          collapsed
+                            ? "absolute top-[5px] right-[9px] h-[17px] min-w-[17px] px-1 text-[10.5px]"
+                            : "ml-auto h-5 min-w-5 px-1.5 text-[11.5px]"
+                        }
+                      />
+                    )}
+                  </NavLink>
+                </li>
+              ))}
+            </ul>
+          </nav>
+          <span className="flex-1" />
+          {collapsed ? (
+            <>
+              <div className="mb-1 flex flex-col items-center gap-1.5">
+                {foldButton}
+                {lockButton}
+              </div>
+              <Link
+                to={mePath}
+                aria-current={onMe ? "page" : undefined}
+                title={`${name} · ${role}`}
+                className={cn(
+                  "mt-1 flex size-8 items-center justify-center rounded-[10px] bg-leaf text-[15px] font-extrabold text-forest",
+                  onMe && "outline-2 outline-offset-3 outline-leaf",
+                )}
+              >
+                <span aria-hidden>{initialOf(name)}</span>
+                {meLabel}
+              </Link>
+            </>
+          ) : (
+            <div className="mt-1.5 flex items-center gap-2 border-t border-on/15 pt-2.5 pl-1">
+              <Link
+                to={mePath}
+                aria-current={onMe ? "page" : undefined}
+                className={cn(
+                  "flex min-w-0 flex-1 items-center gap-2 rounded-[10px] py-1 pr-1 pl-0.5 transition-colors duration-150 ease-out hover:bg-forest2/60",
+                  onMe && "bg-forest2",
+                )}
+              >
+                <span aria-hidden className="flex size-[30px] shrink-0 items-center justify-center rounded-[10px] bg-leaf text-[15px] font-extrabold text-forest">
+                  {initialOf(name)}
+                </span>
+                <span aria-hidden className="flex min-w-0 flex-col leading-tight">
+                  <b className="truncate text-[14px]">{name}</b>
+                  <small className="truncate text-[12px] tracking-[-0.02em] text-on-soft">
+                    {role}
+                    {me.pin ? " · 메인 PC" : ""}
+                  </small>
+                </span>
+                {meLabel}
+              </Link>
+              <div className="flex shrink-0 gap-0.5">
+                {lockButton}
+                {foldButton}
+              </div>
             </div>
-            <Link
-              to={mePath}
-              aria-current={onMe ? "page" : undefined}
-              title={`${name} · ${role}`}
-              className={cn(
-                "mt-1 flex size-8 items-center justify-center rounded-[10px] bg-leaf text-[15px] font-extrabold text-forest",
-                onMe && "outline-2 outline-offset-3 outline-leaf",
-              )}
-            >
-              <span aria-hidden>{initialOf(name)}</span>
-              {meLabel}
-            </Link>
-          </>
-        ) : (
-          <div className="mt-1.5 flex items-center gap-2 border-t border-on/15 pt-2.5 pl-1">
-            <Link
-              to={mePath}
-              aria-current={onMe ? "page" : undefined}
-              className={cn(
-                "flex min-w-0 flex-1 items-center gap-2 rounded-[10px] py-1 pr-1 pl-0.5 transition-colors duration-150 ease-out hover:bg-forest2/60",
-                onMe && "bg-forest2",
-              )}
-            >
-              <span aria-hidden className="flex size-[30px] shrink-0 items-center justify-center rounded-[10px] bg-leaf text-[15px] font-extrabold text-forest">
-                {initialOf(name)}
-              </span>
-              <span aria-hidden className="flex min-w-0 flex-col leading-tight">
-                <b className="truncate text-[14px]">{name}</b>
-                <small className="truncate text-[12px] tracking-[-0.02em] text-on-soft">
-                  {role}
-                  {me.pin ? " · 메인 PC" : ""}
-                </small>
-              </span>
-              {meLabel}
-            </Link>
-            <div className="flex shrink-0 gap-0.5">
-              {lockButton}
-              {foldButton}
-            </div>
-          </div>
-        )}
+          )}
+        </div>
       </aside>
       <main id="main" tabIndex={-1} className="min-w-0 flex-1 overflow-x-clip px-[22px] py-[18px] outline-none">
         <Outlet />

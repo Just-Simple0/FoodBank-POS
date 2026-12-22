@@ -43,7 +43,12 @@ export function ScoreCard({ total, parts, original, ghost = false }: { total: nu
         )}
       </div>
       <PointBox parts={parts} original={original} label={original === undefined ? "합계 점수" : "교환 후 합계 점수"} />
-      {compare ?? <PointLegend parts={parts} />}
+      {/* 첫 물품을 담을 때 아래 칸들이 밀려 내려가지 않게, 분류 글 한 줄의 자리를 비워 둔다. */}
+      {compare ?? (
+        <div className="min-h-[19px]">
+          <PointLegend parts={parts} />
+        </div>
+      )}
       {compare && parts.some((p) => p.over) && <PointLegend parts={parts} />}
     </div>
   );

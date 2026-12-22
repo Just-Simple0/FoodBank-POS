@@ -44,7 +44,7 @@ function TabButton({ children, ...rest }: ComponentProps<"button"> & { "data-sta
   return (
     <button {...rest}>
       {children}
-      {rest["data-state"] === "active" && <m.span aria-hidden className="absolute inset-x-0 bottom-0 h-[3px] rounded-t-[3px] bg-pine" {...markMotion(moves, `${line}-line`, line)} />}
+      {rest["data-state"] === "active" && <m.span aria-hidden className="absolute inset-x-0 bottom-0 h-[3px] rounded-t-[3px] bg-pine" {...markMotion(moves, `${line}-line`, String(rest.id))} />}
     </button>
   );
 }

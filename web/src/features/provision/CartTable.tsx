@@ -68,7 +68,7 @@ export function CartTable({
   useLayoutEffect(() => {
     const was = known.current;
     known.current = new Set(lines.map((l) => l.key));
-    if (was) for (const l of lines) if (!was.has(l.key)) for (const td of rowOf(l.key)?.children ?? []) play(td.firstElementChild, [{ opacity: 0 }, {}], DUR.base);
+    if (was) for (const l of lines) if (!was.has(l.key)) for (const td of rowOf(l.key)?.children ?? []) play(td, [{ opacity: 0 }, { opacity: 1 }], DUR.base);
   }, [lines]);
 
   // 줄을 빼면 그 줄은 바로 없어지고 옅어지는 그림만 남으며, 아래 줄들이 있던 자리에서 올라와 채운다.
@@ -132,7 +132,7 @@ export function CartTable({
         <div className="relative min-h-0 flex-1 overflow-auto overscroll-contain bg-[linear-gradient(var(--surface2)_42px,transparent_42px)] [scrollbar-gutter:stable]">
           {/* 숫자 칸 폭은 정해 두고 남는 폭은 모두 상품 칸이 쓴다. 꼬리표가 붙거나 물품을 담아도 숫자가 좌우로 움직이지 않는다.
               960px보다 좁은 창에서는 상품 이름이 사라지지 않게 최소 폭을 두고 옆으로 넘긴다. */}
-          <table className="w-full min-w-[460px] table-fixed border-collapse text-left text-[14.5px]">
+          <table className="w-full min-w-[460px] table-fixed border-separate border-spacing-0 text-left text-[14.5px]">
             <caption className="sr-only">담은 물품</caption>
             <thead className="sticky top-0 z-10 bg-surface2">
               <tr>

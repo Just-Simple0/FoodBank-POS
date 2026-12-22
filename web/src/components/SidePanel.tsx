@@ -1,10 +1,10 @@
 import { Dialog } from "radix-ui";
-import { Component, useEffect, useId, useLayoutEffect, useRef, type FormEvent, type KeyboardEvent, type ReactNode, type RefObject } from "react";
+import { useEffect, useId, useLayoutEffect, useRef, type FormEvent, type KeyboardEvent, type ReactNode, type RefObject } from "react";
 import { cn } from "../lib/cn";
 import { canMove, clearLeaving, DUR, EASE_DRAWER, keepScroll, leaveBehind, play } from "../lib/motion";
+import { BeforeChange } from "./BeforeChange";
 import { IconButton } from "./Button";
 import { Icon } from "./Icon";
-import { overlayClass } from "./Modal";
 
 /**
  * 창 높이를 채우는 화면(4판): 제목 줄은 그대로 두고 표와 판이 화면 아래까지 차서 안에서만 넘긴다.
@@ -12,18 +12,6 @@ import { overlayClass } from "./Modal";
  */
 export function FillPage({ children, className }: { children: ReactNode; className?: string }) {
   return <div className={cn("flex h-[max(560px,calc(100dvh-36px))] min-h-0 flex-col", className)}>{children}</div>;
-}
-
-/** React가 문서를 고치기 바로 앞에 부른다. 바뀌기 전 모습을 떠 둘 곳은 여기뿐이다(훅에는 이 자리가 없다). */
-class BeforeToggle extends Component<{ open: boolean; onToggle: () => void; children: ReactNode }> {
-  override getSnapshotBeforeUpdate(prev: { open: boolean }) {
-    if (prev.open !== this.props.open) this.props.onToggle();
-    return null;
-  }
-  override componentDidUpdate() {}
-  override render() {
-    return this.props.children;
-  }
 }
 
 /** 화면 오른쪽 끝을 막 벗어난 자리까지의 거리. AppShell의 본문이 넘친 쪽을 잘라 가로 스크롤은 생기지 않는다. */
@@ -58,10 +46,10 @@ export function SplitView({ panel, children, className }: { panel: ReactNode; ch
   }, [open]);
 
   return (
-    <BeforeToggle
-      open={open}
-      onToggle={() => {
-        before.current = list.current && canMove() ? captureList(list.current, open) : null;
+    <BeforeChange
+      of={open}
+      onChange={() => {
+        before.current = list.current && canMove() ? captureList(list.current) : null;
       }}
     >
       <div ref={box} className={cn("relative grid min-h-0 flex-1 grid-rows-[minmax(0,1fr)] gap-5", open && "min-[1200px]:grid-cols-[minmax(0,1fr)_600px]", className)}>
@@ -74,79 +62,104 @@ export function SplitView({ panel, children, className }: { panel: ReactNode; ch
           </PanelSlot>
         )}
       </div>
-    </BeforeToggle>
+    </BeforeChange>
   );
 }
 
 interface ListBefore {
   at: DOMRect;
   /** 칸과 도구 줄 조각이 있던 자리. 같은 요소가 남아 있으면 거기서부터 옮겨 온다. */
-  places: Map<Element, number>;
-  /** 열 때만: 줄어들며 없어지는 오른쪽을 판이 올 때까지 채울 그림. */
-  copy: { el: HTMLElement; restore: () => void; /** 진짜 요소마다 그림 속의 짝. */ pairs: Map<Element, HTMLElement> } | null;
+  places: Map<Element, DOMRect>;
+  /** 바뀌기 전 목록의 그림과, 진짜 요소마다 그림 속의 짝. */
+  copy: HTMLElement;
+  pairs: Map<Element, HTMLElement>;
+  restore: () => void;
 }
 
-/** 보이는 줄의 칸과, 표 위 도구 줄의 조각들. 스크롤로 가려진 줄은 움직여도 보이지 않으니 뺀다. */
-function parts(list: HTMLElement): Element[] {
+const toolsOf = (list: HTMLElement) => [...list.children].filter((el) => !(el.matches("table") || el.querySelector("table"))).flatMap((el) => [...el.children]);
+/** 보이는 줄의 칸. 스크롤로 가려진 줄은 움직여도 보이지 않으니 뺀다. */
+function cellsOf(list: HTMLElement): Element[] {
   const view = list.getBoundingClientRect();
-  const rows = [...list.querySelectorAll("tr")].filter((tr) => {
-    const r = tr.getBoundingClientRect();
-    return r.bottom > view.top && r.top < view.bottom;
-  });
-  const tools = [...list.children].filter((el) => !(el.matches("table") || el.querySelector("table"))).flatMap((el) => [...el.children]);
-  return [...rows.flatMap((tr) => [...tr.children]), ...tools];
+  return [...list.querySelectorAll("tr")]
+    .filter((tr) => {
+      const r = tr.getBoundingClientRect();
+      return r.bottom > view.top && r.top < view.bottom;
+    })
+    .flatMap((tr) => [...tr.children]);
 }
-/** 글이 붙은 쪽의 자리(오른쪽으로 맞춘 칸은 오른쪽 끝). */
-const edge = (el: Element, r = el.getBoundingClientRect()) => (getComputedStyle(el).textAlign === "right" ? r.right : r.left);
 
-function captureList(list: HTMLElement, opening: boolean): ListBefore {
-  const places = new Map<Element, number>();
-  for (const el of parts(list)) {
+function captureList(list: HTMLElement): ListBefore {
+  const places = new Map<Element, DOMRect>();
+  for (const el of [...cellsOf(list), ...toolsOf(list)]) {
     const r = el.getBoundingClientRect();
-    if (r.width > 0) places.set(el, edge(el, r));
+    if (r.width > 0) places.set(el, r);
   }
-  let copy: ListBefore["copy"] = null;
-  if (opening) {
-    const el = list.cloneNode(true) as HTMLElement;
-    const from = [...list.querySelectorAll<HTMLElement>("*")];
-    const to = [...el.querySelectorAll<HTMLElement>("*")];
-    copy = { el, restore: keepScroll(list, el), pairs: new Map(from.map((n, i) => [n, to[i]!])) };
-  }
-  return { at: list.getBoundingClientRect(), places, copy };
+  const copy = list.cloneNode(true) as HTMLElement;
+  const from = [...list.querySelectorAll<HTMLElement>("*")];
+  const to = [...copy.querySelectorAll<HTMLElement>("*")];
+  // 고른 값은 cloneNode가 옮기지 않는다.
+  from.forEach((n, i) => n instanceof HTMLSelectElement && ((to[i] as HTMLSelectElement).selectedIndex = n.selectedIndex));
+  return { at: list.getBoundingClientRect(), places, copy, pairs: new Map(from.map((n, i) => [n, to[i]!])), restore: keepScroll(list, copy) };
 }
 
 /** 오른쪽만 자른다. 나머지는 그림자와 초점 테두리만큼 남긴다. */
-const clip = (right: number) => ({ clipPath: `inset(-8px ${right}px -8px -8px round 0 16px 16px 0)` });
+const clip = (right: number, radius = 16) => ({ clipPath: `inset(-8px ${right}px -8px -8px round 0 ${radius}px ${radius}px 0)` });
 
 function joinList(was: ListBefore, list: HTMLElement, box: HTMLElement, open: boolean) {
   const now = list.getBoundingClientRect();
-  if (!open) clearLeaving(box);
-  if (was.copy) {
-    // 좁은 창에서는 판이 목록 자리를 통째로 덮는다(now가 0). 넓은 창에서는 판에 밀리듯 오른쪽 끝부터 걷힌다.
-    const narrow = now.width === 0;
-    leaveBehind(was.copy.el, box, was.at, narrow ? [{}, {}] : [clip(-8), clip(was.at.width - now.width)], DUR.panel, EASE_DRAWER, 0);
-    was.copy.restore();
-    if (narrow) return;
-    // 고른 줄의 바탕이 자른 자리에서 끊기지 않게.
-    for (const tr of list.querySelectorAll('tr[aria-selected="true"]')) was.copy.pairs.get(tr)?.classList.add("bg-sprout");
-  } else if (was.at.width > 0 && now.width > was.at.width) {
-    play(list, [clip(now.width - was.at.width), clip(-8)], DUR.panelOut, EASE_DRAWER);
-  } else return;
-
   const ms = open ? DUR.panel : DUR.panelOut;
+  if (!open) clearLeaving(box);
+  // 좁은 창: 열 때는 판이 목록 자리를 통째로 덮고, 닫을 때는 있던 목록이 드러난다.
+  if (now.width === 0) {
+    leaveBehind(was.copy, box, was.at, [{}, {}], ms, undefined, 0);
+    return was.restore();
+  }
+  if (was.at.width === 0) return;
+
+  // 판에 밀리고 따라 나오듯, 넓은 쪽 모습의 오른쪽 끝을 판과 같은 빠르기로 자른다.
+  const cells = cellsOf(list);
+  const sameRows = cells.every((el) => {
+    const r = was.places.get(el);
+    return !r || Math.abs(r.top - el.getBoundingClientRect().top) < 1;
+  });
+  if (open) {
+    leaveBehind(was.copy, box, was.at, [clip(-8), clip(was.at.width - now.width)], ms, EASE_DRAWER, 0);
+    was.restore();
+  } else play(list, [clip(now.width - was.at.width), clip(-8)], ms, EASE_DRAWER);
+
+  // 줄 높이가 달라지는 표(제공 내역)는 칸을 옮기면 엇갈려 보인다. 두 모습을 짧게 갈아 끼운다.
+  if (!sameRows || !cells.some((el) => was.places.has(el))) {
+    if (open) play(list, [{ opacity: 0 }, { opacity: 1 }], DUR.fast);
+    else {
+      leaveBehind(was.copy, box, was.at, [{}, { opacity: 0 }], DUR.fast, undefined, 1);
+      was.restore();
+    }
+    return;
+  }
+
+  // 고른 줄의 바탕이 자른 자리에서 끊기지 않게.
+  if (open) for (const tr of list.querySelectorAll('tr[aria-selected="true"]')) was.pairs.get(tr)?.classList.add("bg-sprout");
   let last: Animation | null = null;
-  for (const el of parts(list)) {
+  for (const el of [...cells, ...toolsOf(list)]) {
     const r = el.getBoundingClientRect();
     if (r.width === 0) continue;
     const from = was.places.get(el);
-    const twin = was.copy?.pairs.get(el);
-    if (from === undefined) last = play(el, [{ opacity: 0 }, { opacity: 1 }], ms);
-    else {
-      const dx = from - edge(el, r);
-      if (Math.abs(dx) > 0.5) last = play(el, [{ transform: `translateX(${dx}px)` }, { transform: "none" }], ms, EASE_DRAWER);
-      // 옮겨 가는 것이 둘로 보이지 않게 그림 쪽은 감춘다. 폭이 줄어든 것(찾기 칸)은 줄어든 자리에서 옅어진다.
-      if (twin && Math.abs(dx) > 0.5) twin.style.opacity = "0";
-      else if (twin) play(twin, [{ opacity: 1 }, { opacity: 0 }], ms);
+    if (!from) {
+      last = play(el, [{ opacity: 0 }, { opacity: 1 }], ms);
+      continue;
+    }
+    // 글이 붙은 쪽(오른쪽으로 맞춘 칸은 오른쪽 끝)을 맞춘다.
+    const dx = getComputedStyle(el).textAlign === "right" ? from.right - r.right : from.left - r.left;
+    const twin = open ? was.pairs.get(el) : undefined;
+    if (Math.abs(dx) > 0.5) {
+      last = play(el, [{ transform: `translateX(${dx}px)` }, { transform: "none" }], ms, EASE_DRAWER);
+      // 옮겨 가는 것이 둘로 보이지 않게 그림 쪽은 감춘다.
+      if (twin) twin.style.opacity = "0";
+    } else if (!el.matches("td, th") && Math.abs(from.width - r.width) > 0.5) {
+      // 폭만 바뀐 것(찾기 칸)은 넓은 쪽을 잘라, 옆의 것이 옮겨 가는 만큼 줄고 늘게.
+      const wide = open ? twin : el;
+      const cut = Math.abs(from.width - r.width);
+      play(wide, open ? [clip(-8, 13), clip(cut, 13)] : [clip(cut, 13), clip(-8, 13)], ms, EASE_DRAWER);
     }
   }
   // 옮겨 오는 칸이 잠깐 바깥에 걸쳐도 가로 스크롤 막대가 생기지 않게.
@@ -250,24 +263,7 @@ export function SidePanel(props: SidePanelProps) {
     latest.current = props;
   });
 
-  // 떠 있는 판은 부르는 쪽이 통째로 지운다. 나가는 모습만 그림으로 남긴다(가림막도 함께 옅어진다).
   const scrim = useRef<HTMLDivElement>(null);
-  useLayoutEffect(() => {
-    const el = ref.current;
-    const back = scrim.current;
-    if (!floating || !el || !back) return;
-    return () => {
-      const at = el.getBoundingClientRect();
-      const restore = keepScroll(el);
-      queueMicrotask(() => {
-        if (el.isConnected || !canMove()) return;
-        const { body } = document;
-        leaveBehind(back, body, new DOMRect(0, 0, window.innerWidth, window.innerHeight), [{}, { opacity: 0 }], DUR.panelOut, undefined, 40);
-        leaveBehind(el, body, at, [{ transform: "none" }, { transform: `translateX(${window.innerWidth - at.left + 8}px)` }], DUR.panelOut, EASE_DRAWER, 50);
-        restore();
-      });
-    };
-  }, [floating]);
 
   // 목록 옆 판은 열릴 때 스스로 초점을 받는다(떠 있는 판은 아래 Dialog가 한다). 다른 고객으로 바꿀 때는 부르는 쪽이 key로 새로 연다.
   useEffect(() => {
@@ -310,7 +306,8 @@ export function SidePanel(props: SidePanelProps) {
   return (
     <Dialog.Root open onOpenChange={(o) => !o && onClose()}>
       <Dialog.Portal>
-        <Dialog.Overlay ref={scrim} className={overlayClass} />
+        {/* 찾기 창의 가림막이 있던 자리를 이어받는다. 다시 옅은 데서 시작하면 화면이 한 번 번쩍인다. */}
+        <Dialog.Overlay ref={scrim} className="fixed inset-0 z-40 bg-scrim" />
         <Dialog.Content
           ref={(el) => {
             ref.current = el;
@@ -340,11 +337,38 @@ export function SidePanel(props: SidePanelProps) {
             props.className,
           )}
         >
+          <FloatingLeave panel={ref} scrim={scrim} />
           <PanelBody {...props} titleId={titleId} titleTag="dialog" />
         </Dialog.Content>
       </Dialog.Portal>
     </Dialog.Root>
   );
+}
+
+/** 떠 있는 판은 부르는 쪽이 통째로 지운다. 나가는 모습만 그림으로 남긴다(가림막도 함께 옅어진다). */
+function FloatingLeave({ panel, scrim }: { panel: RefObject<HTMLElement | null>; scrim: RefObject<HTMLElement | null> }) {
+  // 지워질 때는 바깥의 ref가 먼저 비므로 떠 있는 동안 적어 둔다.
+  const shown = useRef<[HTMLElement, HTMLElement] | null>(null);
+  useEffect(() => {
+    if (panel.current && scrim.current) shown.current = [panel.current, scrim.current];
+  });
+  useLayoutEffect(
+    () => () => {
+      if (!shown.current || !canMove()) return;
+      const [el, back] = shown.current;
+      const at = el.getBoundingClientRect();
+      const restore = keepScroll(el);
+      queueMicrotask(() => {
+        if (el.isConnected) return;
+        const { body } = document;
+        leaveBehind(back, body, new DOMRect(0, 0, window.innerWidth, window.innerHeight), [{}, { opacity: 0 }], DUR.panelOut, undefined, 40);
+        leaveBehind(el, body, at, [{ transform: "none" }, { transform: `translateX(${window.innerWidth - at.left + 8}px)` }], DUR.panelOut, EASE_DRAWER, 50);
+        restore();
+      });
+    },
+    [],
+  );
+  return null;
 }
 
 function PanelBody({ title, description, onClose, onSubmit, top, children, shown, info, footer, bar, titleId, titleTag }: SidePanelProps & { titleId: string; titleTag: "h2" | "dialog" }) {

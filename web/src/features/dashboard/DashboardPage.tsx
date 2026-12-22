@@ -1,7 +1,8 @@
 import * as m from "motion/react-m";
-import { useCallback, useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import { TODAY_CARDS, useDashboard, useSaveToday, type Dashboard, type TodayCard, type TodayExtra, type TodaySettings } from "../../api/dashboard";
 import { useActiveMe } from "../../app/Gate";
+import { BeforeChange } from "../../components/BeforeChange";
 import { Button } from "../../components/Button";
 import { ErrorBox } from "../../components/ErrorBox";
 import { Icon } from "../../components/Icon";
@@ -10,6 +11,7 @@ import { placeMotion, SETTLE, useMoves } from "../../components/Motion";
 import { PageHeader } from "../../components/PageHeader";
 import { toastError, toastSuccess } from "../../components/toast";
 import { cn } from "../../lib/cn";
+import { DUR, EASE_MOVE, play } from "../../lib/motion";
 import { dayWithWeekday } from "../stats/periods";
 import { SlotContext } from "./Card";
 import { TodayCardBody } from "./cards";
@@ -67,6 +69,11 @@ export function DashboardPage() {
   useEffect(() => {
     if (d) setSettled(true);
   }, [d]);
+  // 이 화면을 연 뒤에 켠 카드인지. 처음부터 있던 카드는 나타나는 움직임이 없다.
+  const [late, setLate] = useState(false);
+  useEffect(() => {
+    if (settled) setLate(true);
+  }, [settled]);
   const place = settled ? `${settings.order.join()}/${settings.extras.join()}` : "";
 
   return (
@@ -96,6 +103,7 @@ export function DashboardPage() {
             order={settings.order}
             onSwap={(order) => void move({ order })}
             place={place}
+            late={late}
             movable={!!d}
             compact={compact}
             d={d}
@@ -112,6 +120,7 @@ export function DashboardPage() {
               order={settings.extras}
               onSwap={(extras) => void move({ extras })}
               place={place}
+              late={late}
               movable={!!d}
               compact
               d={d}
@@ -140,6 +149,7 @@ function CardGrid<K extends TodayCard | TodayExtra>({
   order,
   onSwap,
   place,
+  late,
   movable,
   compact,
   d,
@@ -150,6 +160,8 @@ function CardGrid<K extends TodayCard | TodayExtra>({
   onSwap: (next: K[]) => void;
   /** 두 묶음의 카드 배치. 바뀌면 카드가 새 자리로 옮겨 간다. */
   place: string;
+  /** 화면을 다 그린 뒤에 새로 켠 카드는 늦게 나타난다. */
+  late: boolean;
   /** 설정을 받기 전에는 옮기지 않는다(처음 배치로 저장된 자리를 덮지 않게). */
   movable: boolean;
   compact: boolean;
@@ -161,7 +173,7 @@ function CardGrid<K extends TodayCard | TodayExtra>({
   return (
     <div ref={gridRef} className={cn("grid gap-3.5", className)}>
       {order.map((k) => (
-        <Slot key={k} name={k} place={place} state={drag?.from === k ? "from" : drag?.to === k ? "to" : null} onKeyDown={movable ? (e) => onKeyDown(k, e) : undefined}>
+        <Slot key={k} name={k} place={place} late={late} state={drag?.from === k ? "from" : drag?.to === k ? "to" : null} onKeyDown={movable ? (e) => onKeyDown(k, e) : undefined}>
           <SlotContext value={{ onGrip: movable ? (e) => onGrip(k, e) : undefined, compact }}>
             <TodayCardBody k={k} d={d} manager={manager} />
           </SlotContext>
@@ -171,37 +183,63 @@ function CardGrid<K extends TodayCard | TodayExtra>({
   );
 }
 
-function Slot({ name, place, state, onKeyDown, children }: { name: string; place: string; state: "from" | "to" | null; onKeyDown?: (e: KeyboardEvent<HTMLElement>) => void; children: ReactNode }) {
+function Slot({ name, place, late, state, onKeyDown, children }: { name: string; place: string; late: boolean; state: "from" | "to" | null; onKeyDown?: (e: KeyboardEvent<HTMLElement>) => void; children: ReactNode }) {
   const moves = useMoves();
+  const el = useRef<HTMLDivElement>(null);
+  const was = useRef<{ w: number; h: number } | null>(null);
+  // 다른 너비의 자리로 옮기면(첫 칸이 넓다) 카드 끝도 옮겨 가는 동안 함께 늘고 준다. 바깥 여백으로 그려 자리 자체는 그대로다.
+  useLayoutEffect(() => {
+    const slot = el.current;
+    if (!slot || !was.current) return;
+    const dw = slot.offsetWidth - was.current.w;
+    const dh = slot.offsetHeight - was.current.h;
+    was.current = null;
+    if (dw || dh) play(slot.querySelector("section"), [{ marginRight: `${dw}px`, marginBottom: `${dh}px` }, { marginRight: "0px", marginBottom: "0px" }], DUR.move);
+  }, [place]);
+  // 오늘 설정에서 켠 카드는 있던 카드들이 자리를 비켜 준 뒤에 나타난다.
+  useLayoutEffect(() => {
+    if (late) play(el.current, [{ opacity: 0 }, { opacity: 0, offset: 0.35 }, { opacity: 1 }], DUR.panel, EASE_MOVE);
+    // 처음 그려질 때만.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
   return (
-    <m.div
-      {...placeMotion(moves, place, SETTLE)}
-      data-slot={name}
-      data-drag={state ?? undefined}
-      onKeyDown={onKeyDown}
-      className={cn(
-        // 자리를 바꾸는 동안 고른 카드가 위로 지나간다.
-        "relative flex min-w-0 focus-within:z-10",
-        // 집어 든 카드: 떠서 손을 따라온다. 놓을 카드: 옅어지고 바탕이 초록으로.
-        state === "from" && "z-20 [&>section]:pointer-events-none [&>section]:shadow-dialog [&>section]:ring-2 [&>section]:ring-pine [&_[data-grip]]:text-pine",
-        state === "to" && "[&>section]:bg-mint2 [&>section]:shadow-none [&>section>*]:opacity-35",
-      )}
+    <BeforeChange
+      of={place}
+      onChange={() => {
+        const slot = el.current;
+        was.current = place && slot ? { w: slot.offsetWidth, h: slot.offsetHeight } : null;
+      }}
     >
-      {state === "from" && (
-        <span aria-hidden className="absolute inset-0 flex items-center justify-center rounded-panel border-2 border-dashed border-line text-[14px] text-mut2">
-          원래 자리
-        </span>
-      )}
-      {children}
-      {state === "to" && (
-        <>
-          <span aria-hidden className="pointer-events-none absolute inset-0 rounded-panel border-[2.5px] border-dashed border-pine" />
-          <span className="pointer-events-none absolute top-3 left-1/2 z-30 inline-flex h-[34px] -translate-x-1/2 items-center rounded-[10px] bg-forest px-3.5 text-[14px] font-bold whitespace-nowrap text-on">
-            놓으면 이 카드와 자리를 바꿔요
+      <m.div
+        ref={el}
+        {...placeMotion(moves, place, SETTLE)}
+        data-slot={name}
+        data-drag={state ?? undefined}
+        onKeyDown={onKeyDown}
+        className={cn(
+          // 자리를 바꾸는 동안 고른 카드가 위로 지나간다.
+          "relative flex min-w-0 focus-within:z-10",
+          // 집어 든 카드: 떠서 손을 따라온다. 놓을 카드: 옅어지고 바탕이 초록으로.
+          state === "from" && "z-20 [&>section]:pointer-events-none [&>section]:shadow-dialog [&>section]:ring-2 [&>section]:ring-pine [&_[data-grip]]:text-pine",
+          state === "to" && "[&>section]:bg-mint2 [&>section]:shadow-none [&>section>*]:opacity-35",
+        )}
+      >
+        {state === "from" && (
+          <span aria-hidden className="absolute inset-0 flex items-center justify-center rounded-panel border-2 border-dashed border-line text-[14px] text-mut2">
+            원래 자리
           </span>
-        </>
-      )}
-    </m.div>
+        )}
+        {children}
+        {state === "to" && (
+          <>
+            <span aria-hidden className="pointer-events-none absolute inset-0 rounded-panel border-[2.5px] border-dashed border-pine" />
+            <span className="pointer-events-none absolute top-3 left-1/2 z-30 inline-flex h-[34px] -translate-x-1/2 items-center rounded-[10px] bg-forest px-3.5 text-[14px] font-bold whitespace-nowrap text-on">
+              놓으면 이 카드와 자리를 바꿔요
+            </span>
+          </>
+        )}
+      </m.div>
+    </BeforeChange>
   );
 }
 
