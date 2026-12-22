@@ -94,6 +94,17 @@ describe("DataTable", () => {
   });
 });
 
+it("칸 정의를 새로 만들어도 칸 안의 초점을 잃지 않는다", () => {
+  const table = () => <DataTable label="표" columns={[{ id: "c", header: () => <button>모두</button>, cell: () => <button>고르기</button> }]} data={[{ id: 1 }]} />;
+  const { rerender } = render(table());
+  for (const name of ["모두", "고르기"]) {
+    const button = screen.getByRole("button", { name });
+    button.focus();
+    rerender(table());
+    expect(button).toHaveFocus();
+  }
+});
+
 describe("줄 옮기고 열기", () => {
   it("↑↓·Home·End로 줄을 옮기고 Enter나 누르기로 연다. Tab으로는 한 줄에만 들어온다", async () => {
     const user = userEvent.setup();
