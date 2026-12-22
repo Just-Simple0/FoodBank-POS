@@ -237,15 +237,14 @@ const NOTICE_TONE: Record<string, TagTone> = {
   pending_approval: "yellow",
 };
 
-/** 켠 카드가 있어 자리가 낮으면 한 줄씩만(전체 글은 풍선 도움말로). */
-function NoticeLines({ rows }: { rows: { id: number; tone: TagTone; tag: string; text: string; at: string }[] }) {
-  const compact = useCompact();
+/** 두 줄까지. oneLine이면 한 줄씩만(전체 글은 풍선 도움말로). */
+function NoticeLines({ rows, oneLine = false }: { rows: { id: number; tone: TagTone; tag: string; text: string; at: string }[]; oneLine?: boolean }) {
   return (
     <ul aria-label="최근 알림" className="flex flex-col gap-2">
       {rows.map((n) => (
         <li key={n.id} className="grid grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-2.5 text-[14.5px] leading-[1.45]">
           <Tag tone={n.tone}>{n.tag}</Tag>
-          <span className={compact ? "truncate" : "line-clamp-2"} title={n.text}>
+          <span className={oneLine ? "truncate" : "line-clamp-2"} title={n.text}>
             {n.text}
           </span>
           <span className="num text-[13px] text-mut">{kstDay(n.at)}</span>
@@ -258,6 +257,8 @@ function NoticeLines({ rows }: { rows: { id: number; tone: TagTone; tag: string;
 /** 책임자: 확인 안 한 알림과 지난밤 자동 백업(#48). */
 function ManagerNoticeCard({ d }: { d: Dashboard | undefined }) {
   const n = d?.notices;
+  // 켠 카드가 있어 자리가 낮으면 아래 백업 줄이 밀리지 않게 한 줄씩만.
+  const compact = useCompact();
   return (
     <Card title="알림" to={PLACE.notices} go="알림 탭으로" busy={!n}>
       {!n ? (
@@ -266,6 +267,7 @@ function ManagerNoticeCard({ d }: { d: Dashboard | undefined }) {
         <>
           <NoticeBody count={n.count}>
             <NoticeLines
+              oneLine={compact}
               rows={n.recent.map((x) => ({
                 id: x.id,
                 tone: NOTICE_TONE[x.kind] ?? "neutral",
@@ -408,7 +410,10 @@ function IdleCard({ d }: CardProps) {
       ) : (
         <>
           <div className="flex min-w-0 items-baseline gap-3">
-            <Big value={m.count} unit="명" size="xs" />
+            {/* 좁으면 이름이 줄고 숫자는 그대로. */}
+            <div className="shrink-0">
+              <Big value={m.count} unit="명" size="xs" />
+            </div>
             {names && (
               <span className="min-w-0 truncate text-[14.5px] font-semibold text-ink2" title={names}>
                 {names}

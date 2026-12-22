@@ -1,4 +1,4 @@
-import { lazy, Suspense } from "react";
+import { lazy, Suspense, type CSSProperties } from "react";
 import { cn } from "../../lib/cn";
 import { formatCount } from "../../lib/format";
 import { dayWithWeekday, shortDay } from "../stats/periods";
@@ -21,14 +21,20 @@ export function VisitTrend({ data, table }: { data: VisitPoint[]; table: boolean
 }
 
 /**
- * 날마다 한 칸인 표. 좁은 자리로 옮기면 칸이 두세 줄로 꺾인다.
+ * 날마다 한 칸인 표. 좁은 자리에서는 반씩 두 줄(열흘이면 5+5)로 꺾인다.
  * 표 모양(display)을 바꾸면 브라우저가 표로 읽어 주지 않아서 role을 다시 적는다. 화면 읽기 프로그램에는 날마다 한 줄이다.
  */
 function VisitTable({ data }: { data: VisitPoint[] }) {
+  const n = data.length;
+  const cols = { "--all": n, "--half": n > 5 ? Math.ceil(n / 2) : n } as CSSProperties;
   return (
-    <div className="flex min-h-0 flex-1 items-center overflow-y-auto">
+    <div className="@container flex min-h-0 flex-1 items-center overflow-y-auto">
       <table role="table" aria-label="최근 영업일 방문 인원" className="block w-full">
-        <tbody role="rowgroup" className="grid grid-cols-[repeat(auto-fit,minmax(58px,1fr))] gap-y-1.5">
+        <tbody
+          role="rowgroup"
+          style={cols}
+          className="grid grid-cols-[repeat(var(--half),minmax(0,1fr))] gap-y-1.5 @min-[580px]:grid-cols-[repeat(var(--all),minmax(0,1fr))]"
+        >
           {data.map((p, i) => (
             <tr role="row" key={p.day} className="flex flex-col text-center">
               <th role="rowheader" scope="row" className="num bg-surface2 py-1.5 text-[13px] font-bold text-mut">
