@@ -375,3 +375,52 @@
     transform: translateX(300%);
   }
 }
+
+/*
+ * 바코드 인쇄: 종이 한 장(print-sheet)의 크기는 --u(종이의 1mm)로 적는다.
+ * 미리 보기에서는 한 장이 판 안에 다 들어오게 줄이고, 인쇄할 때는 진짜 1mm로 둔다.
+ */
+.sheet-preview {
+  container-type: size;
+}
+.sheet-preview .print-sheet {
+  --u: min(calc(100cqw / 210), calc(100cqh / 297));
+  box-shadow: 0 2px 10px var(--shadow2);
+}
+.sheet-preview .print-sheet:only-child {
+  margin-block: auto;
+}
+.print-sheets {
+  display: none;
+}
+@page barcodes {
+  size: A4 portrait;
+  margin: 0;
+}
+@media print {
+  body:has(> .print-sheets) {
+    background: none;
+  }
+  /* 화면 틀은 빼고 종이만. */
+  body:has(> .print-sheets) > :not(.print-sheets) {
+    display: none !important;
+  }
+  .print-sheets {
+    display: block;
+    page: barcodes;
+  }
+  .print-sheets .print-sheet {
+    --u: 1mm;
+    /* 반올림으로 넘쳐 빈 장이 끼지 않게 종이보다 조금 낮게. */
+    height: 296mm !important;
+    break-inside: avoid;
+    break-after: page;
+  }
+  .print-sheets .print-sheet:last-child {
+    break-after: auto;
+  }
+  /* 자르는 선은 옅게. */
+  .print-sheets .print-label {
+    border-color: var(--line);
+  }
+}

@@ -60,6 +60,8 @@ interface DataTableProps<T> {
   footHint?: ReactNode;
   /** 판이 옆에 열려 좁을 때 쪽 이동 줄을 짧게("1–50 / 312명"). */
   compactPager?: boolean;
+  /** 아래 줄의 건수 글을 바꿀 때(예: "겹친 상품 2개 · 바코드 1개"). */
+  countText?: ReactNode;
   /** 서버가 정렬하고 쪽을 나눌 때. data는 지금 쪽의 줄만, total은 전체 건수. */
   server?: ServerPaging;
 }
@@ -94,6 +96,7 @@ export function DataTable<T>({
   focusRowsRef,
   footHint,
   compactPager = false,
+  countText,
   server,
 }: DataTableProps<T>) {
   const [localSorting, setSorting] = useState<SortingState>(initialSorting);
@@ -299,6 +302,7 @@ export function DataTable<T>({
         unit={unit}
         hint={footHint}
         compact={compactPager}
+        countText={countText}
         onPage={(i) => table.setPageIndex(i)}
         hidden={loading}
       />
@@ -321,6 +325,7 @@ function Pager({
   unit,
   hint,
   compact,
+  countText,
   onPage,
   hidden,
 }: {
@@ -331,6 +336,7 @@ function Pager({
   unit: string;
   hint?: ReactNode;
   compact: boolean;
+  countText?: ReactNode;
   onPage: (i: number) => void;
   hidden: boolean;
 }) {
@@ -343,7 +349,9 @@ function Pager({
     <nav aria-label="쪽 이동" className="flex min-h-[50px] shrink-0 flex-wrap items-center justify-between gap-3 border-t border-line py-2 pr-3 pl-4 text-[13.5px]">
       {hint && !compact && <div className="text-mut max-xl:hidden">{hint}</div>}
       <p className={cn("num text-mut", hint && !compact && "xl:ml-auto")}>
-        {compact ? (
+        {countText ? (
+          countText
+        ) : compact ? (
           <>
             {formatCount(from)}–{formatCount(to)} / {formatCount(total)}
             {unit}

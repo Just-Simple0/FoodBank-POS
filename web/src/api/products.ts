@@ -23,6 +23,8 @@ export interface ProductListParams {
   uncategorized: boolean;
   /** 바코드가 겹치는 상품만. */
   dup: boolean;
+  /** 바코드가 없는 상품만(옛 데이터). */
+  nobc: boolean;
   sort: ProductSort;
   dir: "asc" | "desc";
   page: number;
@@ -37,6 +39,10 @@ export interface ProductPage {
   pageSize: number;
   /** 바코드가 겹치는 상품 수(전체). */
   duplicateBarcodes: number;
+  /** 겹친 바코드 수(전체). 상품 둘이 한 바코드를 쓰면 1. */
+  duplicateBarcodeCodes: number;
+  /** 바코드가 없는 상품 수(전체). */
+  missingBarcodes: number;
 }
 
 export interface ProductInput {
@@ -88,6 +94,7 @@ function filterQuery(p: Partial<ProductListParams>, s = new URLSearchParams()) {
   if (p.uncategorized) s.set("uncategorized", "1");
   else if (p.category) s.set("category", p.category);
   if (p.dup) s.set("dup", "1");
+  if (p.nobc) s.set("nobc", "1");
   return s;
 }
 
@@ -102,10 +109,10 @@ function listQuery(p: ProductListParams) {
   return qs ? `?${qs}` : "";
 }
 
-/** 상품이 바뀌면 이 아래를 모두 새로 받는다(제공 화면의 찾기·분류 목록 포함). */
 /** 엑셀 올리기 한 번에 받는 줄 수(서버 MAX_PRODUCT_IMPORT_ROWS와 같음). */
 export const MAX_PRODUCT_IMPORT_ROWS = 5000;
 
+/** 상품이 바뀌면 이 아래를 모두 새로 받는다(제공 화면의 찾기·분류 목록 포함). */
 export const productsKey = ["products"] as const;
 export const policiesKey = ["category-policies"] as const;
 export const productListKey = (p: ProductListParams) => ["products", "list", p] as const;
@@ -135,7 +142,20 @@ export function createProduct(product: ProductInput) {
 }
 
 export function updateProduct(id: number, version: string, product: ProductInput) {
-  return api.patch<{ product: Product }>(`/api/products/${id}`, { version, product }).then((r) => r.product);
+  return api.patch<{ product: Product; version: string }>(`/api/products/${id}`, { version, product });
+}
+
+/** 가게용 바코드 번호 하나(2로 시작하는 EAN-13). 저장해야 상품에 붙는다. */
+export function makeStoreBarcode() {
+  return api.post<{ barcode: string }>("/api/products/store-barcode").then((r) => r.barcode);
+}
+
+/** 가게용 바코드가 붙은 상품(바코드 인쇄 화면). duplicates는 다른 상품과 번호가 겹쳐 뺀 상품 수. */
+export function useStoreBarcodes() {
+  return useQuery({
+    queryKey: ["products", "store-barcodes"],
+    queryFn: () => api.get<{ products: Product[]; duplicates: number }>("/api/products/store-barcodes"),
+  });
 }
 
 /** 책임자는 바로 지우고(done), 담당자는 승인 요청이 된다(requested, 202). */
@@ -144,7 +164,7 @@ export async function deleteProduct(id: number, version: string): Promise<{ kind
   return "approval" in r ? { kind: "requested", approvalId: r.approval.id } : { kind: "done" };
 }
 
-export function exportProducts(p: Pick<ProductListParams, "q" | "category" | "uncategorized" | "dup">) {
+export function exportProducts(p: Pick<ProductListParams, "q" | "category" | "uncategorized" | "dup" | "nobc">) {
   const qs = filterQuery(p).toString();
   return api.get<{ products: Product[] }>(`/api/products/export${qs ? `?${qs}` : ""}`).then((r) => r.products);
 }

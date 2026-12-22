@@ -4,6 +4,8 @@ import request from "supertest";
 import { createApp } from "../src/app.js";
 import type { Pool } from "../src/db.js";
 import { MAX_PRODUCT_IMPORT_ROWS, normalizeProductRow, type ProductImportRow } from "../src/product-import.js";
+import { isEan13 } from "../src/points.js";
+import { randomStoreBarcode, storeBarcodeMaker, withCheckDigit } from "../src/store-barcode.js";
 import { createTestDb } from "./helpers/db.js";
 import { FakeTailnet, PEER_HEADER, peerFromHeader } from "./helpers/fake.js";
 
@@ -103,6 +105,8 @@ describe("상품 목록", () => {
     assert.equal(all.status, 200);
     assert.equal(all.body.total, 5);
     assert.equal(all.body.duplicateBarcodes, 2);
+    assert.equal(all.body.duplicateBarcodeCodes, 1);
+    assert.equal(all.body.missingBarcodes, 2);
     // 기본은 최근 등록 순
     assert.equal(all.body.products[0].name, "휴지");
     assert.equal(typeof all.body.products[0].version, "string");
@@ -122,6 +126,9 @@ describe("상품 목록", () => {
       ["두유", true],
       ["옛 두유", true],
     ]);
+    const nobc = await as(staff).get("/api/products").query({ nobc: "1", sort: "name", dir: "asc" });
+    assert.deepEqual(nobc.body.products.map((p: { name: string }) => p.name), ["라면사리", "휴지"]);
+    assert.equal((await as(staff).get("/api/products/export").query({ nobc: "1" })).body.products.length, 2);
     const byPrice = await as(staff).get("/api/products").query({ sort: "price", dir: "asc" });
     assert.equal(byPrice.body.products[0].name, "라면사리");
     // 글자 그대로 찾는다(LIKE 특수 문자)
@@ -189,17 +196,40 @@ describe("상품 고치기·지우기", () => {
     assert.equal(taken.status, 409);
     assert.equal(taken.body.error, "BARCODE_EXISTS");
     assert.equal(taken.body.details.product.name, "라면");
+    assert.equal(typeof taken.body.details.product.createdAt, "string");
     const fresh = await as(staff).patch(`/api/products/${a}`, { version: await versionOf(a), product: { name: "두유", category: "음료", price: 1.5, barcode: B3 } });
     assert.equal(fresh.status, 200);
     const cleared = await as(staff).patch(`/api/products/${b}`, { version: await versionOf(b), product: { name: "옛 두유", category: "음료", price: 1, barcode: "" } });
-    assert.equal(cleared.body.product.barcode, null);
+    assert.equal(cleared.status, 400);
+    assert.equal(cleared.body.error, "BARCODE_REQUIRED");
+    assert.equal(await count("SELECT count(*) AS n FROM products WHERE id = $1 AND barcode = $2", [b, B1]), 1);
+  });
+
+  it("바코드는 꼭 있어야 한다: 비우고 추가하면 막고, 바코드 없는 옛 상품은 넣어야 고쳐진다", async () => {
+    for (const barcode of [undefined, null, "", " - "]) {
+      const r = await as(staff).post("/api/products", { name: "반찬 세트", category: "신선", price: 3, barcode });
+      assert.equal(r.status, 400);
+      assert.equal(r.body.error, "BARCODE_REQUIRED");
+      assert.equal(r.body.message, "바코드를 찍거나 바코드 만들기를 눌러 주세요.");
+    }
+    assert.equal(await count("SELECT count(*) AS n FROM products"), 0);
+    const id = await product("반찬 세트", 3, "신선");
+    const v = await versionOf(id);
+    const no = await as(staff).patch(`/api/products/${id}`, { version: v, product: { name: "반찬 세트", category: "신선", price: 2, barcode: null } });
+    assert.equal(no.body.error, "BARCODE_REQUIRED");
+    const ok = await as(staff).patch(`/api/products/${id}`, { version: v, product: { name: "반찬 세트", category: "신선", price: 2, barcode: B1 } });
+    assert.equal(ok.status, 200);
+    assert.equal(ok.body.version, await versionOf(id), "이어서 고칠 수 있게 새 판을 준다");
+    // 바코드 없는 옛 상품도 창구에서 이름으로 찾아 담을 수 있다
+    await product("옛 떡", 1);
+    assert.equal((await as(staff).get("/api/products/search").query({ q: "옛 떡" })).body.products.length, 1);
   });
 
   it("이름·분류를 그대로 두면 옛 데이터의 글자(겹친 띄어쓰기)도 그대로 둔다", async () => {
-    const id = await product("옛  두유", 1, "음료  수");
+    const id = await product("옛  두유", 1, "음료  수", B1);
     const r = await as(staff).patch(`/api/products/${id}`, {
       version: await versionOf(id),
-      product: { name: "옛  두유", category: "음료  수", price: 1.5, barcode: null },
+      product: { name: "옛  두유", category: "음료  수", price: 1.5, barcode: B1 },
     });
     assert.equal(r.status, 200);
     const { rows } = await pool.query("SELECT name, category, price::text AS price FROM products WHERE id = $1", [id]);
@@ -207,13 +237,13 @@ describe("상품 고치기·지우기", () => {
     // 바꾸면 새 규칙으로 정리한다
     const r2 = await as(staff).patch(`/api/products/${id}`, {
       version: await versionOf(id),
-      product: { name: "옛  두유", category: " 음료 ", price: 1.5, barcode: null },
+      product: { name: "옛  두유", category: " 음료 ", price: 1.5, barcode: B1 },
     });
     assert.equal(r2.status, 200);
     assert.equal(r2.body.product.category, "음료");
     const long = await as(staff).patch(`/api/products/${id}`, {
       version: await versionOf(id),
-      product: { name: "옛  두유", category: "가".repeat(31), price: 1.5, barcode: null },
+      product: { name: "옛  두유", category: "가".repeat(31), price: 1.5, barcode: B1 },
     });
     assert.equal(long.status, 400);
   });
@@ -268,7 +298,7 @@ describe("상품 고치기·지우기", () => {
     const id = await product("두유", 1.5, "음료");
     const r = await as(staff).post(`/api/products/${id}/delete`, { version: await versionOf(id) });
     assert.equal(r.status, 202);
-    const edit = await as(staff).patch(`/api/products/${id}`, { version: await versionOf(id), product: { name: "두유 큰 것", category: "음료", price: 2, barcode: null } });
+    const edit = await as(staff).patch(`/api/products/${id}`, { version: await versionOf(id), product: { name: "두유 큰 것", category: "음료", price: 2, barcode: B1 } });
     assert.equal(edit.status, 200);
     const late = await as(manager).post(`/api/admin/approvals/${r.body.approval.id}/approve`);
     assert.equal(late.status, 409);
@@ -371,6 +401,64 @@ describe("상품 고치기·지우기", () => {
   });
 });
 
+describe("가게용 바코드", () => {
+  it("2로 시작하는 13자리를 검사 숫자까지 맞춰 만든다(담당자도)", async () => {
+    for (let i = 0; i < 200; i++) {
+      const code = randomStoreBarcode();
+      assert.match(code, /^2\d{12}$/);
+      assert.ok(isEan13(code), code);
+    }
+    assert.equal(withCheckDigit("880123456789"), "8801234567893");
+    const r = await as(staff).post("/api/products/store-barcode");
+    assert.equal(r.status, 200);
+    assert.ok(isEan13(r.body.barcode) && r.body.barcode.startsWith("2"));
+    assert.equal(await count("SELECT count(*) AS n FROM products"), 0, "만들기만으로는 아무것도 저장하지 않는다");
+  });
+
+  it("등록된 바코드나 방금 만들어 준 번호와 겹치면 다시 고른다(동시에 눌러도)", async () => {
+    await product("두유", 1.5, "음료", B1);
+    const queue = [B1, B2, B2, B1, B3];
+    const make = storeBarcodeMaker(() => queue.shift()!);
+    assert.deepEqual((await Promise.all([make(pool), make(pool)])).sort(), [B2, B3].sort());
+    // 고를 번호가 끝내 없으면 막는다
+    await assert.rejects(storeBarcodeMaker(() => B1)(pool), /바코드를 만들지 못했어요/);
+  });
+
+  it("같은 바코드로 동시에 저장해도 한 상품에만 붙는다", async () => {
+    const { barcode } = (await as(staff).post("/api/products/store-barcode")).body;
+    const old = await product("반찬 세트", 3);
+    const v = await versionOf(old);
+    const rs = await Promise.all([
+      as(staff).post("/api/products", { name: "김치 소분", price: 2, barcode }),
+      as(manager).post("/api/products", { name: "깍두기 소분", price: 2, barcode }),
+      as(staff).patch(`/api/products/${old}`, { version: v, product: { name: "반찬 세트", price: 3, barcode } }),
+    ]);
+    assert.equal(rs.filter((x) => x.status < 300).length, 1, JSON.stringify(rs.map((x) => x.status)));
+    assert.ok(rs.filter((x) => x.status >= 300).every((x) => x.body.error === "BARCODE_EXISTS"));
+    assert.equal(await count("SELECT count(*) AS n FROM products WHERE barcode = $1", [barcode]), 1);
+  });
+
+  it("인쇄 목록은 가게용 바코드가 붙은 상품만", async () => {
+    await product("떡국떡", 2, "곡물", B2);
+    await product("깍두기 소분", 2, "신선", B1);
+    await product("두유", 0.5, "음료", ean("880000000212"));
+    await product("바코드 없음", 1);
+    await product("틀린 옛 번호", 1, "", "2000000000010");
+    const r = await as(staff).get("/api/products/store-barcodes");
+    assert.deepEqual(r.body.products.map((p: { name: string }) => p.name), ["깍두기 소분", "떡국떡"]);
+    assert.equal(r.body.duplicates, 0);
+  });
+
+  it("같은 번호가 붙은 옛 상품은 모두 인쇄 목록에서 빼고 수를 알려 준다", async () => {
+    await product("떡국떡", 2, "곡물", B2);
+    await product("깍두기 소분", 2, "신선", B1);
+    await product("깍두기 큰 것", 4, "신선", B1);
+    const r = await as(staff).get("/api/products/store-barcodes");
+    assert.deepEqual(r.body.products.map((p: { name: string }) => p.name), ["떡국떡"]);
+    assert.equal(r.body.duplicates, 2);
+  });
+});
+
 describe("상품 엑셀 올리기", () => {
   it("줄을 정리하고 오류를 알려 준다", () => {
     assert.deepEqual(normalizeProductRow(row({ row: 2, name: " 두유 ", category: null, price: "1.5", barcode: `${B1.slice(0, 3)}-${B1.slice(3)}` })), {
@@ -379,15 +467,19 @@ describe("상품 엑셀 올리기", () => {
       category: undefined,
       price: 1.5,
       barcode: B1,
-      key: B1,
       errors: [],
     });
     const bad = normalizeProductRow(row({ row: 3, price: "1.2", barcode: "2.00000000001E+12", broken: ["점수"] }));
     assert.equal(bad.errors.length, 4);
     assert.match(bad.errors[2]!, /텍스트로/);
+    assert.deepEqual(normalizeProductRow(row({ row: 4, name: "식용유", price: "2" })).errors, ["바코드가 비어 있어요."]);
+    assert.deepEqual(normalizeProductRow(row({ row: 5, name: "김 세트", price: "2", barcode: "88000000" })).errors, ["바코드는 13자리 숫자예요."]);
+    assert.match(normalizeProductRow(row({ row: 6, name: "김 세트", price: "2", barcode: "2000000000010" })).errors[0]!, /검사 숫자/);
+    // 엑셀 오류 값이 든 바코드 칸은 그 안내만
+    assert.equal(normalizeProductRow(row({ row: 7, name: "김", price: "2", broken: ["바코드"] })).errors.length, 1);
   });
 
-  it("바코드로 맞추고, 없으면 바코드 없는 같은 이름으로 맞춘다. 미리 본 그대로 반영한다", async () => {
+  it("바코드로 맞추고, 바코드 없는 줄은 같은 이름이 있어도 오류로 뺀다. 미리 본 그대로 반영한다", async () => {
     const tofu = await product("두부", 1, "반찬", B1);
     await product("휴지", 2, "생활");
     await product("라면", 1, "라면", B2);
@@ -395,7 +487,7 @@ describe("상품 엑셀 올리기", () => {
       row({ row: 2, name: "두부(큰 것)", category: "반찬", price: "1.5", barcode: B1 }),
       row({ row: 3, name: "  휴지 ", category: "생활", price: "2" }),
       row({ row: 4, name: "새 상품", category: "과자", price: "0.5", barcode: B3 }),
-      row({ row: 5, name: "점수 없음", category: "", price: "" }),
+      row({ row: 5, name: "점수 없음", category: "", price: "", barcode: ean("200000000005") }),
       row({ row: 6, name: "라면 또", category: "라면", price: "1", barcode: B1 }),
       row({ row: 7, name: "라면", category: "라면", price: "", barcode: B2 }),
     ];
@@ -405,7 +497,7 @@ describe("상품 엑셀 올리기", () => {
       pv.body.rows.map((r: { row: number; action: string }) => [r.row, r.action]),
       [
         [2, "update"],
-        [3, "same"],
+        [3, "error"],
         [4, "new"],
         [5, "error"],
         [6, "error"],
@@ -413,10 +505,12 @@ describe("상품 엑셀 올리기", () => {
       ],
     );
     assert.deepEqual(pv.body.rows[0].values, { name: "두부(큰 것)", price: 1.5 });
+    assert.deepEqual(pv.body.rows[1].errors, ["바코드가 비어 있어요."]);
+    assert.deepEqual(pv.body.rows[3].errors, ["새 상품은 점수를 적어야 해요."]);
     assert.match(pv.body.rows[4].errors[0], /2행/);
     assert.equal(pv.body.rows[0].version, undefined);
     const { summary } = pv.body;
-    assert.deepEqual([summary.new, summary.update, summary.same, summary.error], [1, 1, 2, 2]);
+    assert.deepEqual([summary.new, summary.update, summary.same, summary.error], [1, 1, 1, 3]);
 
     const ok = await as(staff).post("/api/products/import", { rows, expected: summary });
     assert.equal(ok.status, 200);
@@ -431,7 +525,7 @@ describe("상품 엑셀 올리기", () => {
 
     // 다시 올리면 바뀐 게 없다
     const again = await as(staff).post("/api/products/import/preview", { rows: rows.slice(0, 3) });
-    assert.equal(again.body.summary.same, 3);
+    assert.deepEqual([again.body.summary.same, again.body.summary.error], [2, 1]);
     const nothing = await as(staff).post("/api/products/import", { rows: rows.slice(0, 3), expected: again.body.summary });
     assert.equal(nothing.body.error, "NOTHING_TO_IMPORT");
   });
@@ -457,7 +551,7 @@ describe("상품 엑셀 올리기", () => {
     await product("휴지", 2);
     await product("휴지", 2);
     const pv = await as(staff).post("/api/products/import/preview", {
-      rows: [row({ row: 2, name: "두유", price: "1", barcode: B1 }), row({ row: 3, name: "휴지", price: "1" })],
+      rows: [row({ row: 2, name: "두유", price: "1", barcode: B1 }), row({ row: 3, name: "휴지", price: "1", barcode: B3 })],
     });
     assert.deepEqual(pv.body.rows.map((r: { action: string }) => r.action), ["error", "error"]);
     const many = Array.from({ length: MAX_PRODUCT_IMPORT_ROWS + 1 }, (_, i) => row({ row: i + 2, name: `p${i}`, price: "1" }));
@@ -475,20 +569,20 @@ describe("상품 엑셀 올리기", () => {
     const old = await product("김", 1, "반찬  ", B1);
     const rows = [
       row({ row: 2, name: "휴지", category: "생활", price: "2", barcode: B3 }),
-      row({ row: 3, name: "라면", category: "라면", price: "1" }),
+      row({ row: 3, name: "라면", category: "라면", price: "1", barcode: ean("200000000006") }),
       row({ row: 4, name: "라면", category: "라면", price: "1.5", barcode: B2 }),
       row({ row: 5, name: "김", category: "반찬", price: "1", barcode: B1 }),
     ];
     const pv = await as(staff).post("/api/products/import/preview", { rows });
     assert.deepEqual(
       pv.body.rows.map((r: { action: string }) => r.action),
-      ["update", "same", "error", "same"],
+      ["update", "update", "error", "same"],
     );
     assert.deepEqual(pv.body.rows[0].values, { barcode: B3 });
     assert.deepEqual(pv.body.rows[0].before, { name: "휴지", barcode: null });
     assert.match(pv.body.rows[2].errors[0], /같은 상품을 또 고쳐요\(3행\)/);
     const ok = await as(staff).post("/api/products/import", { rows, expected: pv.body.summary });
-    assert.deepEqual(ok.body.result, { created: 0, updated: 1 });
+    assert.deepEqual(ok.body.result, { created: 0, updated: 2 });
     const { rows: t } = await pool.query("SELECT id, barcode, category FROM products WHERE id = ANY($1) ORDER BY id", [[tissue, old]]);
     assert.deepEqual(t, [
       { id: tissue, barcode: B3, category: "생활" },

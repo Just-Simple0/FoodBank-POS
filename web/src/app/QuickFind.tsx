@@ -10,7 +10,7 @@ import { Icon, type IconName } from "../components/Icon";
 import { Kbd } from "../components/Kbd";
 import { CustomerEditor, type EditorTarget } from "../features/customers/CustomerEditor";
 import { StatusTag } from "../features/customers/StatusTag";
-import { ProductEditor, type ProductTarget } from "../features/products/ProductEditor";
+import { ProductPanel, type ProductTarget } from "../features/products/ProductPanel";
 import { cn } from "../lib/cn";
 import { formatDay, formatPhone } from "../lib/format";
 import { formatPoints } from "../lib/points";
@@ -61,7 +61,7 @@ function Mark({ text, q }: { text: string; q: string }) {
 
 /**
  * 전체 찾기(C안의 Ctrl+K). 고객 · 상품 · 화면을 한 칸에서 찾아 바로 간다.
- * 고객·상품을 고르면 지금 화면 위에 그 고치기 판·창을 열고, 닫으면 찾기를 열기 전 칸으로 초점이 돌아간다.
+ * 고객·상품을 고르면 지금 화면 위에 그 고치기 판을 열고, 닫으면 찾기를 열기 전 칸으로 초점이 돌아간다.
  */
 export function QuickFind({
   open,
@@ -80,6 +80,7 @@ export function QuickFind({
   const [productTarget, setProductTarget] = useState<ProductTarget | null>(null);
   /** 고른 뒤 창이 닫힐 때 원래 칸으로 돌아가지 않게(고치기 창이나 새 화면이 초점을 가져간다). */
   const chosen = useRef(false);
+  const productDeleted = useRef(false);
 
   const backToOrigin = () => {
     const el = returnTo();
@@ -132,8 +133,10 @@ export function QuickFind({
               e.preventDefault();
               if (chosen.current) {
                 chosen.current = false;
-                // 화면을 옮겼으면 본문으로. 고치기 창을 열었으면 그 창이 초점을 가진다.
-                if (!document.querySelector('[role="dialog"]')) document.getElementById("main")?.focus();
+                // 고치기 창을 열었거나 새 화면이 이미 초점을 가져갔으면(찾기 칸, 고친 것을 버릴지 묻는 단추) 그대로 두고, 아니면 본문으로.
+                const at = document.activeElement;
+                const taken = at !== null && at !== document.body && at.isConnected;
+                if (!taken && !document.querySelector('[role="dialog"]')) document.getElementById("main")?.focus();
                 return;
               }
               backToOrigin();
@@ -154,13 +157,26 @@ export function QuickFind({
           restoreFocus={backToOrigin}
         />
       )}
-      <ProductEditor
-        target={productTarget}
-        manager={manager}
-        onClose={() => setProductTarget(null)}
-        onOpen={(id) => setProductTarget({ kind: "edit", id })}
-        restoreFocus={backToOrigin}
-      />
+      {productTarget && (
+        <ProductPanel
+          floating
+          target={productTarget}
+          manager={manager}
+          onClose={() => setProductTarget(null)}
+          onOpen={(id) => setProductTarget({ kind: "edit", id })}
+          onDeleted={() => {
+            productDeleted.current = true;
+            setProductTarget(null);
+          }}
+          restoreFocus={() => {
+            // 지웠으면 찾기를 연 줄이 사라졌을 수 있으니, 상품 목록 위였다면 찾기 칸으로 간다.
+            const q = productDeleted.current ? document.getElementById("product-q") : null;
+            productDeleted.current = false;
+            if (q) q.focus();
+            else backToOrigin();
+          }}
+        />
+      )}
     </>
   );
 }

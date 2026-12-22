@@ -20,7 +20,11 @@ interface ConfirmDialogProps {
    * (시안의 '대기에서 빼기'처럼 되돌릴 수 있는 일에만).
    */
   initialFocus?: "cancel" | "confirm";
-  /** 던지면 창을 열어 둔 채 창 안에 오류 안내를 띄운다(서버가 준 문구). */
+  /** 고친 것을 버리고 나갈지 묻는 창(4판). 주 단추는 오른쪽의 취소(「계속 고치기」)이고, 실행(「버리고 이동」)은 그 왼쪽에 옅은 빨강으로. */
+  keepFirst?: boolean;
+  /** 실행 단추를 막는다(이미 기다리는 요청이 있을 때 등). 까닭은 children으로 알린다. */
+  confirmDisabled?: boolean;
+  /** 던지면 창을 열어 둔 채 창 안에 오류 안내를 띄운다(서버가 준 문구). false를 돌려주면 안내 없이 열어 둔다. */
   onConfirm: () => Promise<unknown> | void;
   /** 닫힌 뒤 초점을 둘 곳. 없으면 연 버튼으로 돌아간다. 연 버튼이 사라지는 경우에 쓴다. */
   restoreFocus?: () => void;
@@ -38,6 +42,8 @@ export function ConfirmDialog({
   cancelLabel = "취소",
   destructive = false,
   initialFocus = "cancel",
+  keepFirst = false,
+  confirmDisabled = false,
   onConfirm,
   restoreFocus,
   children,
@@ -45,19 +51,25 @@ export function ConfirmDialog({
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const confirmRef = useRef<HTMLButtonElement>(null);
+  const cancelRef = useRef<HTMLButtonElement>(null);
   const confirmFirst = initialFocus === "confirm" && !destructive;
 
   useEffect(() => {
     if (open) setError(null);
   }, [open]);
 
+  // 실행 단추를 누른 뒤 막혔으면 초점이 사라지지 않게 닫는 단추로 옮긴다.
+  useEffect(() => {
+    if (open && confirmDisabled && !pending) cancelRef.current?.focus();
+  }, [open, confirmDisabled, pending]);
+
   async function confirm() {
     if (pending) return;
     setPending(true);
     setError(null);
     try {
-      await onConfirm();
-      onOpenChange(false);
+      const done = await onConfirm();
+      if (done !== false) onOpenChange(false);
     } catch (err) {
       // 창이 열려 있는 동안 바깥은 화면 읽기 프로그램에서 가려지므로 안내는 창 안에.
       setError(err instanceof ApiError ? err.message : "처리하지 못했어요. 잠시 뒤 다시 시도하세요.");
@@ -65,6 +77,19 @@ export function ConfirmDialog({
       setPending(false);
     }
   }
+
+  const confirmButton = (
+    <Button
+      ref={confirmRef}
+      variant={keepFirst ? "danger-soft" : destructive ? "danger" : "primary"}
+      keys={confirmFirst ? ["Enter"] : undefined}
+      pending={pending}
+      disabled={confirmDisabled}
+      onClick={confirm}
+    >
+      {confirmLabel}
+    </Button>
+  );
 
   return (
     <AlertDialog.Root open={open} onOpenChange={(o) => !pending && onOpenChange(o)}>
@@ -96,21 +121,15 @@ export function ConfirmDialog({
               {error}
             </p>
           </div>
+          {/* 초점 순서도 보이는 순서와 같게, order가 아니라 놓는 자리를 바꾼다. */}
           <div className={dialogFooterClass}>
+            {keepFirst && confirmButton}
             <AlertDialog.Cancel asChild>
-              <Button keys={["Esc"]} aria-disabled={pending || undefined} onClick={(e) => pending && e.preventDefault()}>
+              <Button ref={cancelRef} variant={keepFirst ? "primary" : "secondary"} keys={["Esc"]} aria-disabled={pending || undefined} onClick={(e) => pending && e.preventDefault()}>
                 {cancelLabel}
               </Button>
             </AlertDialog.Cancel>
-            <Button
-              ref={confirmRef}
-              variant={destructive ? "danger" : "primary"}
-              keys={confirmFirst ? ["Enter"] : undefined}
-              pending={pending}
-              onClick={confirm}
-            >
-              {confirmLabel}
-            </Button>
+            {!keepFirst && confirmButton}
           </div>
         </AlertDialog.Content>
       </AlertDialog.Portal>

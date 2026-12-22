@@ -72,8 +72,6 @@ interface Normalized {
   category: string | undefined;
   price: number | undefined;
   barcode: string | null;
-  /** 바코드가 없으면 이름(대소문자·공백 무시)으로 맞춘다. */
-  key: string;
   errors: string[];
 }
 
@@ -86,7 +84,7 @@ const NAME_KEY_SQL = `lower(${tidyNameSql("name")})`;
 export function normalizeProductRow(r: ProductImportRow): Normalized {
   const errors: string[] = [];
   const name = tidyName(r.name);
-  if (!name) errors.push("상품 이름이 없어요.");
+  if (!name) errors.push("상품 이름이 비어 있어요.");
   else if (name.length > NAME_MAX) errors.push(`상품 이름이 ${NAME_MAX}자를 넘어요.`);
 
   let category: string | undefined;
@@ -104,17 +102,22 @@ export function normalizeProductRow(r: ProductImportRow): Normalized {
   }
 
   const barcode = tidyBarcode(r.barcode);
-  if (barcode !== null && !isEan13(barcode)) {
+  if (barcode === null) {
+    // 엑셀 오류 값이 든 칸이면 아래에서 따로 알려 준다.
+    if (!r.broken.includes("바코드")) errors.push("바코드가 비어 있어요.");
+  } else if (!isEan13(barcode)) {
     errors.push(
       /^\d+(\.\d+)?e\+?\d+$/i.test(barcode)
         ? "바코드가 숫자 모양(1.23E+12)으로 바뀌어 있어요. 엑셀에서 바코드 칸을 텍스트로 바꾼 뒤 다시 적으세요."
-        : "바코드는 13자리(EAN-13)여야 해요.",
+        : /^\d{13}$/.test(barcode)
+          ? "바코드 끝 숫자(검사 숫자)가 맞지 않아요."
+          : "바코드는 13자리 숫자예요.",
     );
   }
 
   if (r.broken.length > 0) errors.push(`엑셀 오류 값(#N/A 등)이 든 칸이 있어요: ${r.broken.join(", ")}. 파일에서 고친 뒤 올리세요.`);
 
-  return { row: r.row, name, category, price, barcode, key: barcode ?? (name ? `name:${nameKey(name)}` : ""), errors };
+  return { row: r.row, name, category, price, barcode, errors };
 }
 
 interface ExistingRow {
@@ -128,14 +131,14 @@ interface ExistingRow {
 }
 
 /**
- * 파일 줄을 있던 상품과 맞춰 본다. 바코드가 있으면 바코드로, 없으면 바코드 없는 상품 중 이름이 같은 것으로.
- * 바코드가 어느 상품과도 맞지 않으면 바코드 없는 같은 이름의 상품에 그 바코드를 붙인다(내보낸 파일에 바코드를 적어 다시 올린 경우).
+ * 파일 줄을 있던 상품과 바코드로 맞춰 본다. 바코드가 없는 줄은 이름으로 맞추지 않고 오류로 둔다(바코드는 필수).
+ * 바코드가 어느 상품과도 맞지 않으면, 바코드 없는 옛 상품 중 이름이 같은 것에 그 바코드를 붙인다(내보낸 파일에 바코드를 적어 다시 올린 경우).
  * 맞는 상품이 여럿이거나, 파일의 두 줄이 한 상품을 가리키면 어느 것인지 알 수 없어 그 줄은 오류로 둔다.
  */
 export async function planProductImport(db: Queryable, rows: readonly ProductImportRow[]): Promise<ProductImportPlan> {
   const norm = rows.map(normalizeProductRow);
   const barcodes = [...new Set(norm.map((n) => n.barcode).filter((b): b is string => b !== null && isEan13(b)))];
-  const names = [...new Set(norm.filter((n) => n.name).map((n) => nameKey(n.name)))];
+  const names = [...new Set(norm.filter((n) => n.name && n.barcode !== null).map((n) => nameKey(n.name)))];
   const { rows: found } = await db.query<ExistingRow>(
     `SELECT id, name, category, price::text AS price, barcode, updated_at::text AS version, ${NAME_KEY_SQL} AS name_key
        FROM products
@@ -153,18 +156,17 @@ export async function planProductImport(db: Queryable, rows: readonly ProductImp
   const claimed = new Map<number, number>();
   const planned: PlannedProductRow[] = norm.map((n) => {
     const errors = [...n.errors];
-    if (n.key) {
-      const prev = firstRow.get(n.key);
-      if (prev !== undefined) errors.push(n.barcode ? `파일 안에 같은 바코드가 또 있어요(${prev}행).` : `파일 안에 같은 이름이 또 있어요(${prev}행).`);
-      else firstRow.set(n.key, n.row);
-    }
-    let existing = n.key ? (byKey.get(n.key) ?? []) : [];
+    if (n.barcode === null) return { row: n.row, action: "error" as const, values: {}, errors };
+    const prevRow = firstRow.get(n.barcode);
+    if (prevRow !== undefined) errors.push(`파일 안에 같은 바코드가 또 있어요(${prevRow}행).`);
+    else firstRow.set(n.barcode, n.row);
+    let existing = byKey.get(n.barcode) ?? [];
     // 바코드로 맞는 상품이 없으면 바코드 없는 같은 이름 상품을 찾는다.
-    const byName = existing.length === 0 && n.barcode !== null && n.name !== "";
+    const byName = existing.length === 0 && n.name !== "";
     if (byName) existing = byKey.get(`name:${nameKey(n.name)}`) ?? [];
     if (existing.length > 1) {
       errors.push(
-        n.barcode && !byName
+        !byName
           ? "이 바코드를 쓰는 상품이 여럿이라 어느 것인지 알 수 없어요. 상품 화면에서 겹친 바코드를 정리한 뒤 올리세요."
           : "바코드 없이 이름이 같은 상품이 여럿이라 어느 것인지 알 수 없어요. 상품 화면에서 직접 고치세요.",
       );
@@ -186,8 +188,8 @@ export async function planProductImport(db: Queryable, rows: readonly ProductImp
     const before: ProductFields = { name: cur.name, category: cur.category, price: Number(cur.price), barcode: cur.barcode };
     const want: Partial<ProductFields> = {};
     // 바코드로 맞췄으면 이름도 파일대로. 이름으로 맞췄으면 띄어쓰기·대소문자만 다를 수 있어 그대로 둔다.
-    if (n.barcode && !byName) want.name = n.name;
     if (byName) want.barcode = n.barcode;
+    else want.name = n.name;
     if (n.category !== undefined) want.category = n.category;
     if (n.price !== undefined) want.price = n.price;
     const values: Partial<ProductFields> = {};

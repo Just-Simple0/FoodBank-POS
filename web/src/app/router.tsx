@@ -30,7 +30,8 @@ export const routes = [
         // 열린 고객·추가·엑셀 올리기가 주소에 남는다. 무엇을 그릴지는 CustomersPage가 주소를 보고 정한다(목록이 그대로 남게).
         children: [{ index: true }, { path: ":sub" }],
       },
-      { path: "products", element: <ProductsPage /> },
+      // 상품 정보·추가 판, 엑셀 올리기, 바코드 인쇄가 주소에 남는다. 판을 열고 닫아도 목록은 그대로 있게 한 화면이 맡는다.
+      { path: "products/*", element: <ProductsPage /> },
       { path: "statistics", element: <StatisticsPage /> },
       { path: "me", element: <MePage /> },
       {
