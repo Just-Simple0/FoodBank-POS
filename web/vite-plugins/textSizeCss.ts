@@ -7,7 +7,8 @@ import { LARGE, LARGE_SCALE, ROOT_PX, TEXT_SIZE_ATTR } from "../src/lib/textSize
  *
  * 1. px → rem: 화면 코드는 시안의 px를 그대로 적고, 뿌리 글자 크기를 바꾸면 모두 함께 커진다.
  *    가는 선·초점 테두리·그림자·1px은 그대로 둔다(굵어지거나 흐려지기만 한다).
- * 2. 창 폭 기준: 미디어 쿼리는 뿌리 글자 크기를 따르지 않는다. 그대로 두면 칸만 커져 넘치므로,
+ * 2. 창 폭 기준: 여기의 rem은 브라우저의 기본 글꼴 크기다. px를 rem으로 바꿔, 브라우저 글꼴을 키운 PC에서도 커진 칸에 맞춰 바뀌게 한다.
+ *    그래도 앱이 바꾼 뿌리 글자 크기는 따르지 않는다. 그대로 두면 칸만 커져 넘치므로,
  *    '크게'일 때는 기준도 같은 배율로 넓힌 규칙을 하나 더 둔다. 그래서 1920px 창의 '크게'는 1707px 창의 '보통'과 같은 배치다.
  */
 
@@ -41,7 +42,7 @@ const LENGTH = /(\d+\.?\d*|\.\d+)(px|rem|em)\b/gi;
 /** 창 폭 기준을 '크게' 배율만큼 넓힌다. 폭을 보지 않는 조건(인쇄, 움직임 줄이기)은 null. */
 export function widenMedia(params: string): string | null {
   if (!WIDTH.test(params)) return null;
-  return params.replace(LENGTH, (_, n: string, unit: string) => `${+(Number(n) * LARGE_SCALE).toFixed(3)}${unit}`);
+  return params.replace(LENGTH, (_, n: string, unit: string) => `${+(Number(n) * LARGE_SCALE).toFixed(6)}${unit}`);
 }
 
 /** 우선순위를 바꾸지 않게 :where로만 가른다. */
@@ -111,6 +112,7 @@ export function textSizeCss(): Plugin {
       });
       const media: AtRule[] = [];
       root.walkAtRules("media", (at) => {
+        if (isWidthMedia(at)) at.params = pxToRem(at.params);
         if (isWidthMedia(at) && !inside(at, isWidthMedia)) media.push(at);
       });
       for (const at of media) splitMedia(at, helpers);

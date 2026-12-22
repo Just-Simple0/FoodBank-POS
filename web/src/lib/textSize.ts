@@ -54,7 +54,10 @@ function write(size: TextSize) {
 export function startTextSize(): () => void {
   applyTextSize();
   const onStorage = (e: StorageEvent) => {
-    if (e.key === KEY || e.key === null) changed();
+    if (e.key !== KEY && e.key !== null) return;
+    // 다른 탭에서 저장에 성공한 것이니, 여기서 저장하지 못해 들고 있던 값은 버린다.
+    unsaved = null;
+    changed();
   };
   window.addEventListener("storage", onStorage);
   return () => window.removeEventListener("storage", onStorage);
@@ -83,5 +86,6 @@ export const rem = (px: number) => `${px / ROOT_PX}rem`;
 
 /**
  * 코드에서 창 폭을 볼 때 쓰는 기준. 크게일 때는 칸이 커진 만큼 기준도 넓혀, CSS의 창 폭 기준과 같은 때에 바뀌게 한다.
+ * 미디어 쿼리의 rem은 브라우저의 기본 글꼴 크기를 따르므로, 브라우저 글꼴을 키운 PC에서도 커진 칸에 맞춰 바뀐다.
  */
-export const maxWidthQuery = (px: number) => `(max-width: ${+(px * scaleOf(read())).toFixed(3)}px)`;
+export const maxWidthQuery = (px: number) => `(max-width: ${+((px / ROOT_PX) * scaleOf(read())).toFixed(6)}rem)`;

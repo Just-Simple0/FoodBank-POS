@@ -53,24 +53,24 @@ describe("창 폭 기준", () => {
     expect(guardSelector(".html", "large")).toBe(':where(:root[data-text-size="large"]) .html');
   });
 
-  it("보통과 크게의 규칙을 나란히 만든다", async () => {
+  it("보통과 크게의 규칙을 나란히 만들고, 기준은 브라우저의 기본 글꼴 크기를 따르게 rem으로 적는다", async () => {
     expect(await run("@media (min-width: 1200px) { .a, .b { width: 600px } }")).toBe(
-      '@media (min-width: 1200px) { :where(:root:not([data-text-size="large"])) .a, :where(:root:not([data-text-size="large"])) .b { width: 37.5rem } }' +
-        '@media (min-width: 1350px) { :where(:root[data-text-size="large"]) .a, :where(:root[data-text-size="large"]) .b { width: 37.5rem } }',
+      '@media (min-width: 75rem) { :where(:root:not([data-text-size="large"])) .a, :where(:root:not([data-text-size="large"])) .b { width: 37.5rem } }' +
+        '@media (min-width: 84.375rem) { :where(:root[data-text-size="large"]) .a, :where(:root[data-text-size="large"]) .b { width: 37.5rem } }',
     );
   });
 
   it("겹친 창 폭 기준은 한 번만 가르고 안쪽 기준도 함께 넓힌다", async () => {
     const out = await run("@media (min-width: 800px) { @media (max-width: 1600px) { .a { gap: 8px } } }");
     expect(out.match(/\.a/g)).toHaveLength(2);
-    expect(out).toContain("(min-width: 900px)");
-    expect(out).toContain("(max-width: 1800px)");
+    expect(out).toContain("(min-width: 56.25rem)");
+    expect(out).toContain("(max-width: 112.5rem)");
   });
 
   it("규칙 안에 든 창 폭 기준도 가른다", async () => {
     const out = await run(".a { color: red; @media (max-width: 800px) { height: 32px } }");
-    expect(out).toContain('@media (max-width: 800px) { :where(:root:not([data-text-size="large"])) & { height: 2rem } }');
-    expect(out).toContain('@media (max-width: 900px) { :where(:root[data-text-size="large"]) & { height: 2rem } }');
+    expect(out).toContain('@media (max-width: 50rem) { :where(:root:not([data-text-size="large"])) & { height: 2rem } }');
+    expect(out).toContain('@media (max-width: 56.25rem) { :where(:root[data-text-size="large"]) & { height: 2rem } }');
   });
 });
 
