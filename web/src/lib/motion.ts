@@ -19,7 +19,7 @@ export const DUR = {
   /** 담은 줄의 바탕색. 움직이지 않는 색이라 천천히 빠진다. */
   tint: 1300,
   /** 오늘 화면의 그래프가 그려질 때. */
-  draw: 900,
+  draw: 1000,
   /** 옆 줄의 탭을 바꿀 때 스켈레톤이 덮는 시간. */
   skeleton: 500,
 } as const;
@@ -27,6 +27,8 @@ export const DUR = {
 export const EASE = [0.23, 1, 0.32, 1] as const;
 export const EASE_MOVE = [0.77, 0, 0.175, 1] as const;
 export const EASE_DRAWER = [0.32, 0.72, 0, 1] as const;
+/** 그래프가 그려질 때: 처음부터 끝까지 고르게 보이도록 완만하게. */
+export const EASE_DRAW = [0.45, 0, 0.55, 1] as const;
 export type Ease = readonly [number, number, number, number];
 export const cssEase = (e: Ease) => `cubic-bezier(${e.join(", ")})`;
 

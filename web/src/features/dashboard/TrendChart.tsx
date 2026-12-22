@@ -2,7 +2,7 @@ import { useRef, type Key } from "react";
 import { Area, AreaChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
 import { useEntrance } from "../../components/Curtain";
 import { formatCount } from "../../lib/format";
-import { canMove, DUR, EASE_MOVE, play } from "../../lib/motion";
+import { canMove, DUR, EASE_DRAW, play } from "../../lib/motion";
 import { useTextScale } from "../../lib/textSize";
 import { dayWithWeekday, shortDay } from "../stats/periods";
 import type { VisitPoint } from "./VisitTrend";
@@ -73,19 +73,18 @@ export default function TrendChart({ data }: { data: VisitPoint[] }) {
   );
 }
 
-/** 선이 왼쪽부터 그어지고, 선이 지나간 자리에 점과 바탕이 나타난다. */
+/** 선과 바탕이 왼쪽부터 함께 드러나고, 지나간 자리에 점이 나타난다. */
 function drawTrend(el: HTMLElement) {
-  const line = el.querySelector(".recharts-area-curve");
-  // 그리는 동안 창 크기가 바뀌어도 맞게 길이를 1로 센다.
-  line?.setAttribute("pathLength", "1");
-  play(line, [{ strokeDasharray: "1 1", strokeDashoffset: "1" }, { strokeDasharray: "1 1", strokeDashoffset: "0" }], DUR.draw, EASE_MOVE);
-  play(el.querySelector(".recharts-area-area"), [{ clipPath: "inset(0 100% 0 0)", opacity: 0 }, { clipPath: "inset(0 0% 0 0)", opacity: 1 }], DUR.draw, EASE_MOVE);
+  for (const shape of el.querySelectorAll(".recharts-area-curve, .recharts-area-area")) {
+    // 위아래·왼쪽은 선 굵기만큼 남긴다.
+    play(shape, [{ clipPath: "inset(-6px 100% -6px -6px)" }, { clipPath: "inset(-6px -6px -6px -6px)" }], DUR.draw, EASE_DRAW);
+  }
   const dots = [...el.querySelectorAll(".recharts-area-dots circle")];
   dots.forEach((dot, i) => play(dot, [{ opacity: 0 }, { opacity: 1 }], DUR.fast, undefined, arrival(dots.length > 1 ? i / (dots.length - 1) : 1) * DUR.draw));
 }
 
-/** EASE_MOVE로 가는 선이 그래프의 x(0~1)를 지나는 때(0~1). 앞뒤가 같은 S자라 가운데에 몰린다. */
-const arrival = (x: number) => (x < 0.5 ? 0.5 * (2 * x) ** 0.25 : 1 - 0.5 * (2 * (1 - x)) ** 0.25);
+/** EASE_DRAW로 가는 선이 그래프의 x(0~1)를 지나는 때(0~1). */
+const arrival = (x: number) => (x < 0.5 ? Math.sqrt(x / 2) : 1 - Math.sqrt((1 - x) / 2));
 
 export function TrendTip({ active, payload }: { active?: boolean; payload?: readonly { payload?: unknown }[] }) {
   const p = payload?.[0]?.payload as VisitPoint | undefined;

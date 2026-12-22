@@ -102,7 +102,8 @@ function List({ stats = false }: { stats?: boolean }) {
 
 function Today() {
   return (
-    <div className="grid flex-1 grid-cols-2 grid-rows-3 gap-3.5 min-[1300px]:grid-cols-[1.5fr_1fr_1fr] min-[1300px]:grid-rows-[1.3fr_1fr]">
+    // 아래 안내 줄만큼 비워 카드 높이를 맞춘다.
+    <div className="mb-[36px] grid flex-1 grid-cols-2 grid-rows-3 gap-3.5 min-[1300px]:grid-cols-[1.5fr_1fr_1fr] min-[1300px]:grid-rows-[1.3fr_1fr]">
       {times(6, (i) => (
         <Box key={i}>
           <Bone light className="h-5 w-32" />

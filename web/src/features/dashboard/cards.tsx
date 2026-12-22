@@ -14,7 +14,7 @@ import { Icon } from "../../components/Icon";
 import { Tag, type TagTone } from "../../components/Tag";
 import { cn } from "../../lib/cn";
 import { formatCount, formatDay, todayKst } from "../../lib/format";
-import { DUR, EASE, play } from "../../lib/motion";
+import { DUR, EASE_DRAW, play } from "../../lib/motion";
 import { approvalTone, approvalTypeLabel, backupFailText, formatBytes, notificationLabel, notificationText } from "../admin/labels";
 import { addDays, shortDay } from "../stats/periods";
 import { Big, Bone, Card, Chip, Empty, Sub, useCompact, Versus } from "./Card";
@@ -76,7 +76,7 @@ export function VisitCard({ d }: CardProps) {
 /** 많이 나간 품목의 막대. 화면을 열 때 위에서부터 차례로 자란다. */
 function Bar({ rate, nth }: { rate: number; nth: number }) {
   const fill = useRef<HTMLSpanElement>(null);
-  useEntrance(() => void play(fill.current, [{ transform: "translateX(-100%)" }, { transform: "none" }], DUR.draw - 200, EASE, 80 * nth));
+  useEntrance(() => void play(fill.current, [{ transform: "translateX(-100%)" }, { transform: "none" }], DUR.draw - 300, EASE_DRAW, 120 * nth));
   return (
     <span aria-hidden className="h-2.5 overflow-hidden rounded-full bg-surface2">
       <span ref={fill} className="block h-full rounded-full bg-leaf transition-[width] duration-(--dur-move) ease-move" style={{ width: `${rate * 100}%` }} />
