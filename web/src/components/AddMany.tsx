@@ -1,3 +1,5 @@
+import { AnimatePresence } from "motion/react";
+import * as m from "motion/react-m";
 import { useEffect, useRef, useState, type KeyboardEvent, type ReactNode, type RefObject } from "react";
 import { cn } from "../lib/cn";
 import { countResults, type CheckResult, type Many } from "../lib/addMany";
@@ -7,6 +9,7 @@ import { Button, IconButton } from "./Button";
 import { EmptyState } from "./EmptyState";
 import { Icon } from "./Icon";
 import { Kbd } from "./Kbd";
+import { itemMotion, useMoves } from "./Motion";
 import { PanelBar, SidePanel } from "./SidePanel";
 
 /** 이어 쓰는 칸의 이름표 옆 꼬리표. */
@@ -29,6 +32,8 @@ export function JotTray<F extends object>({ many, asking, onLoad, onRemove }: { 
   const [active, setActive] = useState<number | null>(null);
   const stop = jots.find((j) => j.key === active)?.key ?? jots.at(-1)?.key;
   const box = useRef<HTMLUListElement>(null);
+  const moves = useMoves();
+  const place = jots.map((j) => j.key).join();
   const title = `적어 둔 ${formatCount(jots.length)}${words.unit}`;
   const move = (i: number) => {
     const j = jots[i];
@@ -40,57 +45,60 @@ export function JotTray<F extends object>({ many, asking, onLoad, onRemove }: { 
         {title}
       </b>
       {/* 많이 쌓이면 세 줄까지만 보이고 안에서 넘긴다. 바깥 여백은 초점 테두리가 잘리지 않을 만큼. */}
-      <ul ref={box} aria-label={title} className="-m-1 flex max-h-[108px] min-w-0 flex-1 flex-wrap gap-1.5 overflow-y-auto overscroll-contain p-1">
-        {jots.map((j, i) => {
-          const name = nameOf(j.form);
-          const on = many.loaded?.key === j.key || asking === j.key;
-          return (
-            <li
-              key={j.key}
-              className={cn(
-                "group relative inline-flex max-w-full items-center rounded-[8px] bg-surface text-[13px] font-semibold has-[button:focus-visible]:outline-[2.5px] has-[button:focus-visible]:outline-offset-1 has-[button:focus-visible]:outline-pine",
-                on && "shadow-[0_0_0_2px_var(--pine)]",
-              )}
-            >
-              <button
-                type="button"
-                data-jot={j.key}
-                tabIndex={j.key === stop ? 0 : -1}
-                aria-current={on || undefined}
-                aria-keyshortcuts="Enter Delete"
-                title={name}
-                onFocus={() => setActive(j.key)}
-                onClick={() => onLoad(j.key)}
-                onKeyDown={(e) => {
-                  if (!plainKey(e)) return;
-                  const to = e.key === "ArrowLeft" ? i - 1 : e.key === "ArrowRight" ? i + 1 : e.key === "Home" ? 0 : e.key === "End" ? jots.length - 1 : null;
-                  if (to !== null) {
-                    e.preventDefault();
-                    move(to);
-                  } else if (e.key === "Delete" || e.key === "Backspace") {
-                    e.preventDefault();
-                    if (!e.repeat) onRemove(j.key);
-                  }
-                }}
-                className="flex h-7 min-w-0 items-center gap-1.5 rounded-[8px] pr-7 pl-1 outline-none"
+      <ul ref={box} aria-label={title} className="relative -m-1 flex max-h-[108px] min-w-0 flex-1 flex-wrap gap-1.5 overflow-y-auto overscroll-contain p-1">
+        <AnimatePresence mode="popLayout" initial={false}>
+          {jots.map((j, i) => {
+            const name = nameOf(j.form);
+            const on = many.loaded?.key === j.key || asking === j.key;
+            return (
+              <m.li
+                key={j.key}
+                {...itemMotion(moves, place)}
+                className={cn(
+                  "group relative inline-flex max-w-full items-center rounded-[8px] bg-surface text-[13px] font-semibold has-[button:focus-visible]:outline-[2.5px] has-[button:focus-visible]:outline-offset-1 has-[button:focus-visible]:outline-pine",
+                  on && "shadow-[0_0_0_2px_var(--pine)]",
+                )}
               >
-                <span className="num flex h-[18px] min-w-[18px] shrink-0 items-center justify-center rounded-full bg-mint px-1 text-[11px] font-extrabold text-pine">{i + 1}</span>
-                <span className="max-w-40 truncate">{name}</span>
-              </button>
-              {/* 마우스를 올리거나 초점이 갈 때만 보인다. 자리는 늘 있어 알약 폭이 바뀌지 않는다. 키보드로는 Delete. */}
-              <button
-                type="button"
-                tabIndex={-1}
-                aria-label={`${name} 빼기`}
-                title="빼기"
-                onClick={() => onRemove(j.key)}
-                className="absolute top-1/2 right-1 flex size-5 -translate-y-1/2 items-center justify-center rounded-full bg-line2 text-mut opacity-0 group-hover:opacity-100 group-has-[button:focus-visible]:opacity-100 hover:bg-line3 hover:text-forest focus-visible:opacity-100 pointer-coarse:opacity-100"
-              >
-                <Icon name="x" size={12} />
-              </button>
-            </li>
-          );
-        })}
+                <button
+                  type="button"
+                  data-jot={j.key}
+                  tabIndex={j.key === stop ? 0 : -1}
+                  aria-current={on || undefined}
+                  aria-keyshortcuts="Enter Delete"
+                  title={name}
+                  onFocus={() => setActive(j.key)}
+                  onClick={() => onLoad(j.key)}
+                  onKeyDown={(e) => {
+                    if (!plainKey(e)) return;
+                    const to = e.key === "ArrowLeft" ? i - 1 : e.key === "ArrowRight" ? i + 1 : e.key === "Home" ? 0 : e.key === "End" ? jots.length - 1 : null;
+                    if (to !== null) {
+                      e.preventDefault();
+                      move(to);
+                    } else if (e.key === "Delete" || e.key === "Backspace") {
+                      e.preventDefault();
+                      if (!e.repeat) onRemove(j.key);
+                    }
+                  }}
+                  className="flex h-7 min-w-0 items-center gap-1.5 rounded-[8px] pr-7 pl-1 outline-none"
+                >
+                  <span className="num flex h-[18px] min-w-[18px] shrink-0 items-center justify-center rounded-full bg-mint px-1 text-[11px] font-extrabold text-pine">{i + 1}</span>
+                  <span className="max-w-40 truncate">{name}</span>
+                </button>
+                {/* 마우스를 올리거나 초점이 갈 때만 보인다. 자리는 늘 있어 알약 폭이 바뀌지 않는다. 키보드로는 Delete. */}
+                <button
+                  type="button"
+                  tabIndex={-1}
+                  aria-label={`${name} 빼기`}
+                  title="빼기"
+                  onClick={() => onRemove(j.key)}
+                  className="absolute top-1/2 right-1 flex size-5 -translate-y-1/2 items-center justify-center rounded-full bg-line2 text-mut opacity-0 group-hover:opacity-100 group-has-[button:focus-visible]:opacity-100 hover:bg-line3 hover:text-forest focus-visible:opacity-100 pointer-coarse:opacity-100"
+                >
+                  <Icon name="x" size={12} />
+                </button>
+              </m.li>
+            );
+          })}
+        </AnimatePresence>
       </ul>
     </div>
   );

@@ -1,6 +1,7 @@
 import { createContext, useContext, useId, type PointerEvent, type ReactNode } from "react";
 import { Link } from "react-router";
 import { Icon, GiftBox } from "../../components/Icon";
+import { RollingNumber } from "../../components/RollingNumber";
 import { cn } from "../../lib/cn";
 import { formatCount } from "../../lib/format";
 import { rem } from "../../lib/textSize";
@@ -81,11 +82,11 @@ export function Big({ value, unit, size = "lg", children }: { value: number; uni
       <p className="flex items-baseline gap-1.5 whitespace-nowrap">
         <b
           className={cn(
-            "num leading-[1.1] font-extrabold tracking-[-0.03em]",
+            "num relative leading-[1.1] font-extrabold tracking-[-0.03em]",
             size === "lg" ? (compact ? "text-[44px]" : "text-[52px]") : size === "sm" ? "text-[40px]" : "text-[32px]",
           )}
         >
-          {formatCount(value)}
+          <RollingNumber value={value} />
         </b>
         <span className={cn("font-bold text-ink2", size === "xs" ? "text-[16px]" : "text-[20px]")}>{unit}</span>
       </p>

@@ -1,10 +1,12 @@
-import { useCallback, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
+import * as m from "motion/react-m";
+import { useCallback, useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import { TODAY_CARDS, useDashboard, useSaveToday, type Dashboard, type TodayCard, type TodayExtra, type TodaySettings } from "../../api/dashboard";
 import { useActiveMe } from "../../app/Gate";
 import { Button } from "../../components/Button";
 import { ErrorBox } from "../../components/ErrorBox";
 import { Icon } from "../../components/Icon";
 import { Kbd } from "../../components/Kbd";
+import { placeMotion, useMoves } from "../../components/Motion";
 import { PageHeader } from "../../components/PageHeader";
 import { toastError, toastSuccess } from "../../components/toast";
 import { cn } from "../../lib/cn";
@@ -60,6 +62,12 @@ export function DashboardPage() {
     [mutateAsync],
   );
   const compact = settings.extras.length > 0;
+  // 카드가 부드럽게 옮겨 가는 때: 차례나 켠 카드가 바뀔 때만. 저장된 자리를 처음 받아 그리는 순간은 옮기는 것이 아니라 바로 그 자리에.
+  const [settled, setSettled] = useState(!!d);
+  useEffect(() => {
+    if (d) setSettled(true);
+  }, [d]);
+  const place = settled ? `${settings.order.join()}/${settings.extras.join()}` : "";
 
   return (
     <div className="@container flex min-h-[calc(100dvh-36px)] flex-col">
@@ -87,6 +95,7 @@ export function DashboardPage() {
           <CardGrid<TodayCard>
             order={settings.order}
             onSwap={(order) => void move({ order })}
+            place={place}
             movable={!!d}
             compact={compact}
             d={d}
@@ -102,6 +111,7 @@ export function DashboardPage() {
             <CardGrid<TodayExtra>
               order={settings.extras}
               onSwap={(extras) => void move({ extras })}
+              place={place}
               movable={!!d}
               compact
               d={d}
@@ -129,6 +139,7 @@ export function DashboardPage() {
 function CardGrid<K extends TodayCard | TodayExtra>({
   order,
   onSwap,
+  place,
   movable,
   compact,
   d,
@@ -137,6 +148,8 @@ function CardGrid<K extends TodayCard | TodayExtra>({
 }: {
   order: readonly K[];
   onSwap: (next: K[]) => void;
+  /** 두 묶음의 카드 배치. 바뀌면 카드가 새 자리로 옮겨 간다. */
+  place: string;
   /** 설정을 받기 전에는 옮기지 않는다(처음 배치로 저장된 자리를 덮지 않게). */
   movable: boolean;
   compact: boolean;
@@ -148,7 +161,7 @@ function CardGrid<K extends TodayCard | TodayExtra>({
   return (
     <div ref={gridRef} className={cn("grid gap-3.5", className)}>
       {order.map((k) => (
-        <Slot key={k} name={k} state={drag?.from === k ? "from" : drag?.to === k ? "to" : null} onKeyDown={movable ? (e) => onKeyDown(k, e) : undefined}>
+        <Slot key={k} name={k} place={place} state={drag?.from === k ? "from" : drag?.to === k ? "to" : null} onKeyDown={movable ? (e) => onKeyDown(k, e) : undefined}>
           <SlotContext value={{ onGrip: movable ? (e) => onGrip(k, e) : undefined, compact }}>
             <TodayCardBody k={k} d={d} manager={manager} />
           </SlotContext>
@@ -158,14 +171,17 @@ function CardGrid<K extends TodayCard | TodayExtra>({
   );
 }
 
-function Slot({ name, state, onKeyDown, children }: { name: string; state: "from" | "to" | null; onKeyDown?: (e: KeyboardEvent<HTMLElement>) => void; children: ReactNode }) {
+function Slot({ name, place, state, onKeyDown, children }: { name: string; place: string; state: "from" | "to" | null; onKeyDown?: (e: KeyboardEvent<HTMLElement>) => void; children: ReactNode }) {
+  const moves = useMoves();
   return (
-    <div
+    <m.div
+      {...placeMotion(moves, place)}
       data-slot={name}
       data-drag={state ?? undefined}
       onKeyDown={onKeyDown}
       className={cn(
-        "relative flex min-w-0",
+        // 자리를 바꾸는 동안 고른 카드가 위로 지나간다.
+        "relative flex min-w-0 focus-within:z-10",
         // 집어 든 카드: 떠서 손을 따라온다. 놓을 카드: 옅어지고 바탕이 초록으로.
         state === "from" && "z-20 [&>section]:pointer-events-none [&>section]:shadow-dialog [&>section]:ring-2 [&>section]:ring-pine [&_[data-grip]]:text-pine",
         state === "to" && "[&>section]:bg-mint2 [&>section]:shadow-none [&>section>*]:opacity-35",
@@ -185,7 +201,7 @@ function Slot({ name, state, onKeyDown, children }: { name: string; state: "from
           </span>
         </>
       )}
-    </div>
+    </m.div>
   );
 }
 

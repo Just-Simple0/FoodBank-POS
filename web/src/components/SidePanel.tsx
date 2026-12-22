@@ -1,6 +1,7 @@
 import { Dialog } from "radix-ui";
-import { useEffect, useId, useRef, type FormEvent, type KeyboardEvent, type ReactNode } from "react";
+import { useEffect, useId, useLayoutEffect, useRef, type FormEvent, type KeyboardEvent, type ReactNode, type RefObject } from "react";
 import { cn } from "../lib/cn";
+import { slideIn, slideOutRemoved } from "../lib/motion";
 import { IconButton } from "./Button";
 import { Icon } from "./Icon";
 import { overlayClass } from "./Modal";
@@ -16,13 +17,45 @@ export function FillPage({ children, className }: { children: ReactNode; classNa
 /**
  * 왼쪽 목록 + 오른쪽 판(600px). panel이 없으면 목록이 다 쓴다.
  * 창이 1200px보다 좁으면(FHD 반 화면) 나란히 두지 않고, 판이 열린 동안 목록 자리를 판이 쓴다.
+ * 판은 열릴 때 오른쪽에서 짧게 들어오고 닫을 때 더 짧게 나간다. 목록 폭은 바로 바뀐다(표를 다시 짜는 일을 되풀이하지 않게).
  */
 export function SplitView({ panel, children, className }: { panel: ReactNode; children: ReactNode; className?: string }) {
   const open = !!panel;
+  const box = useRef<HTMLDivElement>(null);
+  // 이 화면이 떠 있는 동안에만 움직인다: 처음부터 판이 열린 주소로 왔거나 다른 화면으로 떠날 때는 그대로.
+  // 안쪽의 효과가 먼저 돌아서 처음 그릴 때는 아직 false이고, 정리는 바깥이 먼저라 떠날 때도 false다.
+  const settled = useRef(false);
+  useLayoutEffect(() => {
+    settled.current = true;
+    return () => {
+      settled.current = false;
+    };
+  }, []);
   return (
-    <div className={cn("grid min-h-0 flex-1 grid-rows-[minmax(0,1fr)] gap-5", open && "min-[1200px]:grid-cols-[minmax(0,1fr)_600px]", className)}>
+    <div ref={box} className={cn("relative grid min-h-0 flex-1 grid-rows-[minmax(0,1fr)] gap-5", open && "min-[1200px]:grid-cols-[minmax(0,1fr)_600px]", className)}>
       <div className={cn("flex min-h-0 min-w-0 flex-col gap-3.5", open && "max-[1199px]:hidden")}>{children}</div>
-      {panel}
+      {open && (
+        <PanelSlot box={box} settled={settled}>
+          {panel}
+        </PanelSlot>
+      )}
+    </div>
+  );
+}
+
+/** 판의 자리. 판이 있는 동안 그대로라, 다른 줄을 열어 내용만 바뀔 때는 움직이지 않는다. */
+function PanelSlot({ box, settled, children }: { box: RefObject<HTMLDivElement | null>; settled: RefObject<boolean>; children: ReactNode }) {
+  const ref = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    const el = ref.current;
+    if (settled.current) slideIn(el);
+    return () => {
+      if (settled.current && el && box.current) slideOutRemoved(el, box.current);
+    };
+  }, [box, settled]);
+  return (
+    <div ref={ref} className="grid min-h-0 min-w-0 grid-cols-[minmax(0,1fr)] grid-rows-[minmax(0,1fr)]">
+      {children}
     </div>
   );
 }
@@ -150,7 +183,7 @@ export function SidePanel(props: SidePanelProps) {
             }
           }}
           className={cn(
-            "side-panel fixed inset-y-[18px] right-[22px] z-50 flex w-[min(600px,calc(100vw-44px))] flex-col rounded-panel bg-surface shadow-dialog outline-none",
+            "side-panel panel-in fixed inset-y-[18px] right-[22px] z-50 flex w-[min(600px,calc(100vw-44px))] flex-col rounded-panel bg-surface shadow-dialog outline-none",
             props.className,
           )}
         >
@@ -234,7 +267,7 @@ export function PanelBar({ title, items, children, tone = "yellow" }: { title: s
     <div
       role="group"
       aria-labelledby={id}
-      className={cn("flex flex-col gap-2.5 rounded-[15px] px-4 py-3.5", tone === "red" ? "bg-redbg text-red" : "bg-warnbg text-warn2")}
+      className={cn("bar-in flex flex-col gap-2.5 rounded-[15px] px-4 py-3.5", tone === "red" ? "bg-redbg text-red" : "bg-warnbg text-warn2")}
     >
       <p id={id} role="alert" className="flex items-center gap-2 text-[16px] font-bold">
         <Icon name="alert" size={20} />

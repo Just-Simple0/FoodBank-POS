@@ -1,10 +1,11 @@
-import { useEffect, useRef, useState, type Dispatch, type ReactNode } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type Dispatch, type ReactNode } from "react";
 import { Button, IconButton } from "../../components/Button";
 import { CategoryTag } from "../../components/CategoryTag";
 import { EmptyState } from "../../components/EmptyState";
 import { Icon } from "../../components/Icon";
 import { Tag } from "../../components/Tag";
 import { cn } from "../../lib/cn";
+import { DUR, play } from "../../lib/motion";
 import { formatPoints, fromTenths, isEan13, toTenths, type Violation } from "../../lib/points";
 import { maxQty, type Cart, type CartAction, type CartLine } from "./cart";
 import { KeyHint } from "./CustomerSearch";
@@ -25,6 +26,7 @@ export function CartTable({
   dispatch,
   violations,
   original,
+  added,
   onBarcode,
   onLostFocus,
 }: {
@@ -32,6 +34,8 @@ export function CartTable({
   dispatch: Dispatch<CartAction>;
   violations: readonly Violation[];
   original?: readonly CartLine[];
+  /** 방금 담은 줄. 담을 때마다 새 객체로 준다(같은 상품을 또 담아도 다시 번쩍인다). */
+  added?: { key: string } | null;
   /** 수량 칸에 바코드가 찍혔을 때 상품 칸으로 넘긴다. */
   onBarcode: (code: string) => void;
   /** 누른 단추가 사라지거나 꺼져 초점을 둘 곳이 없을 때(상품 칸으로). */
@@ -50,6 +54,28 @@ export function CartTable({
       ]
     : lines.map((line) => ({ line }));
 
+  const rowOf = (key: string) => tableRef.current?.querySelector<HTMLElement>(`[data-row="${key}"]`);
+  // 담은 줄은 보이는 곳까지 넘기고 바탕을 한 번 번쩍인다. 담은 것이 그려진 바로 그때라 앞 장면이 끼지 않는다.
+  useLayoutEffect(() => {
+    const row = added && rowOf(added.key);
+    if (!row) return;
+    row.scrollIntoView?.({ block: "nearest" });
+    play(row, [{ backgroundColor: "var(--mint)" }, { backgroundColor: "var(--mint)", offset: 0.3 }], DUR.tint);
+  }, [added]);
+
+  // 줄을 빼면 그 줄은 바로 사라지고, 아래 줄들이 있던 자리에서 올라와 채운다.
+  const before = useRef<Map<string, number> | null>(null);
+  const tops = () => new Map([...(tableRef.current?.querySelectorAll<HTMLElement>("[data-row]") ?? [])].map((r) => [r.dataset.row!, r.getBoundingClientRect().top]));
+  useLayoutEffect(() => {
+    const was = before.current;
+    before.current = null;
+    if (!was) return;
+    for (const [key, top] of tops()) {
+      const dy = (was.get(key) ?? top) - top;
+      if (Math.abs(dy) > 0.5) play(rowOf(key), [{ transform: `translateY(${dy}px)` }, { transform: "none" }], DUR.base);
+    }
+  }, [lines]);
+
   function focusLater(selector: string | null) {
     requestAnimationFrame(() => {
       const el = selector && tableRef.current?.querySelector<HTMLElement>(selector);
@@ -60,6 +86,7 @@ export function CartTable({
   function remove(l: CartLine) {
     const i = lines.indexOf(l);
     const next = lines[i + 1] ?? lines[i - 1];
+    before.current = tops();
     dispatch({ type: "remove", key: l.key });
     // 누른 단추가 사라지니, 교환은 그 자리의 '다시 넣기'로, 제공은 옆 줄의 빼기로, 없으면 상품 칸으로 초점을 옮긴다.
     if (original?.some((o) => o.key === l.key)) focusLater(`[data-restore="${l.key}"]`);

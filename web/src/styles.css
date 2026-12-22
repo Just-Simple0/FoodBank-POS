@@ -105,7 +105,15 @@
 
   /* 간격은 Tailwind 기본(4px 단위, p-3.5 = 14px처럼 반 칸까지)으로 4판 값(4·6·8·10·12·14·16·18·20·22·24)을 그대로 쓴다. */
 
+  /* 움직임의 곡선. 튕기지 않는다. */
   --ease-out-quick: cubic-bezier(0.23, 1, 0.32, 1);
+}
+
+/* 움직임의 시간. 코드에서 쓰는 같은 값은 web/src/lib/motion.ts의 DUR(시험이 둘을 견준다). */
+:root {
+  --dur-fast: 100ms; /* 나갈 때 */
+  --dur-base: 160ms; /* 들어올 때, 자리를 옮길 때 */
+  --dur-slow: 200ms; /* 가운데 창 · 짧은 알림 · 큰 숫자 */
 }
 
 @theme inline {
@@ -343,9 +351,46 @@
   }
 }
 
+/* 굴러가는 숫자(NumberFlow)는 위아래로 흐리게 지우는 자리를 갖는다. 그만큼 당겨 보통 글자와 같은 높이로 둔다. */
+number-flow-react {
+  margin-block: calc(round(nearest, 0.125em, 1px) * -1);
+}
+
+/* 확인 띠: 단추 줄 자리에서 짧게 올라온다. 초점은 움직임을 기다리지 않는다. */
+@keyframes bar-in {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+}
+.bar-in {
+  animation: bar-in var(--dur-base) var(--ease-out-quick);
+}
+/* 다른 화면 위에 뜬 오른쪽 판(목록 옆 판은 lib/motion.ts의 slideIn과 같은 모양). */
+@keyframes panel-in {
+  from {
+    opacity: 0;
+    transform: translateX(16px);
+  }
+}
+.panel-in {
+  animation: panel-in var(--dur-base) var(--ease-out-quick);
+}
+@media (prefers-reduced-motion: reduce) {
+  .bar-in,
+  .panel-in {
+    animation: none;
+  }
+}
+
 /* 모달: 살짝 떠오르며 나타난다. 닫힐 때는 더 빠르게. 움직임 줄이기면 서서히 나타나기만. */
 @keyframes overlay-in {
   from {
+    opacity: 0;
+  }
+}
+@keyframes overlay-out {
+  to {
     opacity: 0;
   }
 }
@@ -362,10 +407,10 @@
   }
 }
 .overlay[data-state="open"] {
-  animation: overlay-in 160ms var(--ease-out-quick);
+  animation: overlay-in var(--dur-base) var(--ease-out-quick);
 }
 .overlay[data-state="closed"] {
-  animation: overlay-in 120ms var(--ease-out-quick) reverse;
+  animation: overlay-out var(--dur-fast) var(--ease-out-quick);
 }
 .dialog {
   translate: none;
@@ -383,17 +428,17 @@
   }
 }
 .dialog[data-state="open"] {
-  animation: dialog-in 200ms var(--ease-out-quick);
+  animation: dialog-in var(--dur-slow) var(--ease-out-quick);
 }
 .dialog[data-state="closed"] {
-  animation: dialog-out 120ms var(--ease-out-quick);
+  animation: dialog-out var(--dur-fast) var(--ease-out-quick);
 }
 @media (prefers-reduced-motion: reduce) {
   .dialog[data-state="open"] {
-    animation: overlay-in 160ms ease;
+    animation: overlay-in var(--dur-base) var(--ease-out-quick);
   }
   .dialog[data-state="closed"] {
-    animation: overlay-in 100ms ease reverse;
+    animation: overlay-out var(--dur-fast) var(--ease-out-quick);
   }
   .progress-bar {
     animation: none !important;

@@ -1,30 +1,51 @@
+import * as m from "motion/react-m";
 import { Tabs } from "radix-ui";
-import type { ComponentProps, ReactNode } from "react";
+import { createContext, useContext, useId, type ComponentProps, type ReactNode } from "react";
 import { cn } from "../lib/cn";
+import { markMotion, useMoves } from "./Motion";
+
+/** 밑줄이 같은 묶음 안에서만 옮겨 가게 하는 이름. */
+const LineContext = createContext("");
 
 /**
  * 페이지 안 나눔(4판): 제목 줄 오른쪽의 밑줄 탭. 고른 탭은 숲색 굵은 글자에 솔색 밑줄.
  * radix Tabs.Root 안에서 쓴다. 키보드: ←→로 옮기고 Enter·Space로 연다(activationMode="manual").
  */
 export function PageTabList({ className, ...rest }: ComponentProps<typeof Tabs.List>) {
-  return <Tabs.List className={cn("flex gap-[22px] overflow-x-auto", className)} {...rest} />;
+  return (
+    <LineContext value={useId()}>
+      <Tabs.List className={cn("flex gap-[22px] overflow-x-auto", className)} {...rest} />
+    </LineContext>
+  );
 }
 
 export function PageTab({ className, children, ...rest }: ComponentProps<typeof Tabs.Trigger>) {
   return (
     <Tabs.Trigger
+      asChild
       className={cn(
         "relative inline-flex shrink-0 items-center px-0.5 pt-1 pb-2.5 text-[15px] font-semibold whitespace-nowrap text-mut transition-colors duration-150 ease-out hover:text-forest",
         // 줄이 가로로 넘칠 때 스크롤하는 상자라 바깥에 그린 초점 테두리는 위아래가 잘린다. 안쪽에 그린다.
         "focus-visible:-outline-offset-[2.5px]",
         "data-[state=active]:font-extrabold data-[state=active]:text-forest",
-        "data-[state=active]:after:absolute data-[state=active]:after:inset-x-0 data-[state=active]:after:bottom-0 data-[state=active]:after:h-[3px] data-[state=active]:after:rounded-t-[3px] data-[state=active]:after:bg-pine",
         className,
       )}
       {...rest}
     >
-      {children}
+      <TabButton>{children}</TabButton>
     </Tabs.Trigger>
+  );
+}
+
+/** 탭 단추. 고른 탭인지는 radix가 넘겨주는 data-state로 안다. */
+function TabButton({ children, ...rest }: ComponentProps<"button"> & { "data-state"?: string }) {
+  const line = useContext(LineContext);
+  const moves = useMoves();
+  return (
+    <button {...rest}>
+      {children}
+      {rest["data-state"] === "active" && <m.span aria-hidden className="absolute inset-x-0 bottom-0 h-[3px] rounded-t-[3px] bg-pine" {...markMotion(moves, `${line}-line`, line)} />}
+    </button>
   );
 }
 

@@ -1,10 +1,11 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Link, NavLink, Outlet, useMatch } from "react-router";
 import { useWaitingCount } from "../api/admin";
 import { displayNameOf, ROLE_LABEL } from "../api/me";
 import { Icon, GiftBox } from "../components/Icon";
 import { Kbd } from "../components/Kbd";
 import { cn } from "../lib/cn";
+import { DUR, play } from "../lib/motion";
 import { rem } from "../lib/textSize";
 import { useActiveMe } from "./Gate";
 import { useLockNow } from "./PinScreens";
@@ -71,6 +72,18 @@ export function AppShell() {
   const narrow = useNarrowWindow();
   const collapsed = stored || narrow;
   const width = collapsed ? RAIL_WIDTH : OPEN_WIDTH;
+
+  // 폭은 바로 바뀌고(본문을 여러 번 다시 짜지 않게), 바뀐 메뉴만 짧게 나타난다. 접을 때는 더 짧게.
+  const side = useRef<HTMLElement>(null);
+  const folded = useRef(collapsed);
+  useLayoutEffect(() => {
+    if (folded.current === collapsed) return;
+    folded.current = collapsed;
+    for (const el of side.current?.children ?? []) {
+      if (collapsed) play(el, [{ opacity: 0 }, { opacity: 1 }], DUR.fast);
+      else play(el, [{ opacity: 0, transform: "translateX(-8px)" }, { opacity: 1, transform: "none" }], DUR.base);
+    }
+  }, [collapsed]);
 
   const [finding, setFinding] = useState(false);
   const findFrom = useRef<HTMLElement | null>(null);
@@ -158,6 +171,7 @@ export function AppShell() {
         본문으로 건너뛰기
       </a>
       <aside
+        ref={side}
         id={SIDE_ID}
         style={{ width: rem(width) }}
         className={cn(

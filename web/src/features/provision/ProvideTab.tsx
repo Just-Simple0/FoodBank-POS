@@ -1,4 +1,6 @@
 import { useQueryClient } from "@tanstack/react-query";
+import { AnimatePresence, useIsPresent } from "motion/react";
+import * as m from "motion/react-m";
 import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from "react";
 import { ApiError } from "../../api/client";
 import {
@@ -19,6 +21,7 @@ import { Checkbox } from "../../components/Check";
 import { ConfirmDialog } from "../../components/ConfirmDialog";
 import { EmptyState } from "../../components/EmptyState";
 import { GiftBox, Icon } from "../../components/Icon";
+import { itemMotion, useMoves } from "../../components/Motion";
 import { Note } from "../../components/Note";
 import { PointBox } from "../../components/PointBox";
 import { Tag } from "../../components/Tag";
@@ -29,7 +32,7 @@ import { formatDateTime, formatDay, formatPhone, todayKst } from "../../lib/form
 import { josa } from "../../lib/josa";
 import { categoryViolations, formatPoints, POINT_LIMIT, type Violation } from "../../lib/points";
 import { CartTable } from "./CartTable";
-import { cartCount, cartReducer, cartTotal, emptyCart, type Cart, type CartAction } from "./cart";
+import { cartCount, cartReducer, cartTotal, emptyCart, lineKey, type Cart, type CartAction } from "./cart";
 import { CustomerSearch, type CustomerSearchHandle, type Refusal } from "./CustomerSearch";
 import { draftKey, loadDraft, saveDraft } from "./draft";
 import { limitChips, pointParts, type ServerWarnings } from "./limits";
@@ -207,23 +210,27 @@ export function ProvideTab() {
         {queue.visitors.length > 0 ? (
           <ul
             aria-label="대기 고객"
-            className="-m-1 flex min-h-0 min-w-0 gap-2 overflow-x-auto overscroll-contain p-1 @min-[1180px]:flex-1 @min-[1180px]:flex-col @min-[1180px]:overflow-x-visible @min-[1180px]:overflow-y-auto"
+            className="relative -m-1 flex min-h-0 min-w-0 gap-2 overflow-x-auto overscroll-contain p-1 @min-[1180px]:flex-1 @min-[1180px]:flex-col @min-[1180px]:overflow-x-visible @min-[1180px]:overflow-y-auto"
           >
-            {queue.visitors.map((v) => (
-              <QueueItem
-                key={v.customerId}
-                visitor={v}
-                selected={v.customerId === queue.active}
-                onSelect={() => {
-                  if (v.customerId === queue.active) return focusEntry();
-                  if (panelBusy) return toastInfo(panelBusy);
-                  focusAfterQueue(focusEntry);
-                  dispatch({ type: "select", customerId: v.customerId });
-                }}
-                removeLocked={panelBusy !== null && v.customerId === queue.active}
-                onRemove={() => removeVisitor(v.customerId)}
-              />
-            ))}
+            {/* 화면을 열 때 이미 있던 고객은 움직이지 않는다. */}
+            <AnimatePresence mode="popLayout" initial={startEmpty}>
+              {queue.visitors.map((v) => (
+                <QueueItem
+                  key={v.customerId}
+                  place={queue.visitors.map((x) => x.customerId).join()}
+                  visitor={v}
+                  selected={v.customerId === queue.active}
+                  onSelect={() => {
+                    if (v.customerId === queue.active) return focusEntry();
+                    if (panelBusy) return toastInfo(panelBusy);
+                    focusAfterQueue(focusEntry);
+                    dispatch({ type: "select", customerId: v.customerId });
+                  }}
+                  removeLocked={panelBusy !== null && v.customerId === queue.active}
+                  onRemove={() => removeVisitor(v.customerId)}
+                />
+              ))}
+            </AnimatePresence>
           </ul>
         ) : (
           <div className="flex items-center justify-center gap-2.5 rounded-toast bg-surface px-2 py-3 text-center text-[13.5px] text-mut @min-[1180px]:flex-col @min-[1180px]:py-7">
@@ -272,12 +279,15 @@ export function ProvideTab() {
 
 function QueueItem({
   visitor,
+  place,
   selected,
   removeLocked,
   onSelect,
   onRemove,
 }: {
   visitor: Visitor;
+  /** 대기 차례. 바뀌면 남은 고객이 자리를 채운다. */
+  place: string;
   selected: boolean;
   removeLocked: boolean;
   onSelect: () => void;
@@ -288,13 +298,17 @@ function QueueItem({
   const [confirm, setConfirm] = useState(false);
   const afterRemove = useRef<(() => void) | null>(null);
   const removeRef = useRef<HTMLButtonElement>(null);
+  const moves = useMoves();
+  // 뺀 뒤 사라지는 잠깐 동안은 false. 확인 창은 그때 바로 닫아 초점이 다음 고객으로 곧장 가게 한다.
+  const present = useIsPresent();
   const name = status.data?.customer.name ?? (status.isError ? "찾을 수 없는 고객" : "불러오는 중…");
   const called = status.data ? `${status.data.customer.name}님` : "이 고객";
   const { lines } = visitor.cart;
   const count = cartCount(lines);
   const total = cartTotal(lines);
   return (
-    <li
+    <m.li
+      {...itemMotion(moves, place)}
       className={cn(
         "relative w-[220px] shrink-0 rounded-toast transition-colors duration-150 ease-out @min-[1180px]:w-auto",
         selected ? "bg-mint shadow-[inset_3px_0_0_var(--pine)]" : "bg-surface shadow-card hover:bg-off",
@@ -333,24 +347,26 @@ function QueueItem({
           else requestAnimationFrame(onRemove());
         }}
       />
-      <ConfirmDialog
-        open={confirm}
-        onOpenChange={setConfirm}
-        title={`${josa(called, "을/를")} 대기에서 뺄까요?`}
-        description={`담아 둔 물품 ${lines.length}가지도 함께 지워져요. 다시 넣으면 처음부터 담아요.`}
-        confirmLabel="대기에서 빼기"
-        initialFocus="confirm"
-        onConfirm={() => {
-          afterRemove.current = onRemove();
-        }}
-        restoreFocus={() => {
-          const run = afterRemove.current;
-          afterRemove.current = null;
-          if (run) run();
-          else removeRef.current?.focus();
-        }}
-      />
-    </li>
+      {present && (
+        <ConfirmDialog
+          open={confirm}
+          onOpenChange={setConfirm}
+          title={`${josa(called, "을/를")} 대기에서 뺄까요?`}
+          description={`담아 둔 물품 ${lines.length}가지도 함께 지워져요. 다시 넣으면 처음부터 담아요.`}
+          confirmLabel="대기에서 빼기"
+          initialFocus="confirm"
+          onConfirm={() => {
+            afterRemove.current = onRemove();
+          }}
+          restoreFocus={() => {
+            const run = afterRemove.current;
+            afterRemove.current = null;
+            if (run) run();
+            else removeRef.current?.focus();
+          }}
+        />
+      )}
+    </m.li>
   );
 }
 
@@ -529,10 +545,10 @@ function VisitorPanel({
     focusEntry,
   });
 
+  const [added, setAdded] = useState<{ key: string } | null>(null);
   function add(p: Product, quantity: number) {
     edit({ type: "add", line: { productId: p.id, name: p.name, category: p.category, price: p.price }, quantity });
-    // 담은 줄이 표 밖에 있으면 보이게.
-    requestAnimationFrame(() => document.querySelector(`[data-row="p${p.id}"]`)?.scrollIntoView?.({ block: "nearest" }));
+    if (!lockedRef.current) setAdded({ key: lineKey({ productId: p.id }) });
   }
 
   return (
@@ -569,7 +585,7 @@ function VisitorPanel({
         )}
         <CustomerCard status={s} failed={status.isError} />
         <ProductEntry ref={entryRef} customerName={name} onAdd={add} onBusyChange={setEntryBusy} />
-        <CartTable cart={visitor.cart} dispatch={edit} violations={violations} onBarcode={(code) => entryRef.current?.scan(code)} onLostFocus={focusEntry} />
+        <CartTable cart={visitor.cart} dispatch={edit} violations={violations} added={added} onBarcode={(code) => entryRef.current?.scan(code)} onLostFocus={focusEntry} />
       </fieldset>
 
       <aside aria-label="점수와 기록" className="flex min-h-0 min-w-0 flex-col gap-3">
