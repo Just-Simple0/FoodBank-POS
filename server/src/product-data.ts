@@ -12,6 +12,12 @@ export function isPrice(v: number): boolean {
   return Number.isFinite(v) && v >= 0 && v <= PRICE_MAX && Number.isInteger(v * 2);
 }
 
+/** 글자로 적은 점수를 수로. 사람이 적는 소수만 받는다(Number()는 1e2나 0x10도 수로 읽는다. 화면 validate.ts와 같은 규칙). */
+export function readPrice(s: string): number | undefined {
+  const v = /^(\d+\.?\d*|\.\d+)$/.test(s) ? Number(s) : NaN;
+  return isPrice(v) ? v : undefined;
+}
+
 /** 바코드 칸의 띄어쓰기·하이픈을 뗀다. 빈 값은 null. */
 export function tidyBarcode(s: string): string | null {
   const v = s.replace(/[\s-]/g, "");

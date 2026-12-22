@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import { z } from "zod";
 import { tidyName, tidyNameSql } from "./customer-data.js";
 import type { Queryable } from "./db.js";
-import { CATEGORY_MAX, COLUMN, isPrice, NAME_MAX, tidyBarcode, type ProductFields } from "./product-data.js";
+import { CATEGORY_MAX, COLUMN, readPrice, NAME_MAX, tidyBarcode, type ProductFields } from "./product-data.js";
 import { isEan13 } from "./points.js";
 
 /** 한 번에 올릴 수 있는 줄 수. */
@@ -96,9 +96,8 @@ export function normalizeProductRow(r: ProductImportRow): Normalized {
   let price: number | undefined;
   const p = r.price.trim();
   if (p !== "") {
-    const v = Number(p);
-    if (isPrice(v)) price = v;
-    else errors.push("점수는 0부터 999.5까지 0.5점 단위로 적으세요(예: 1, 1.5).");
+    price = readPrice(p);
+    if (price === undefined) errors.push("점수는 0부터 999.5까지 0.5점 단위로 적으세요(예: 1, 1.5).");
   }
 
   const barcode = tidyBarcode(r.barcode);
