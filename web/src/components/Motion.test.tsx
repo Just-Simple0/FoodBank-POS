@@ -118,20 +118,16 @@ describe("들고 나는 줄", () => {
       </MotionProvider>,
     );
 
-  it("새 줄은 들어오고 있던 줄은 그대로다. 빠지는 줄은 바로 누를 수 없게 되고 더 짧게 사라진다", async () => {
+  it("새 줄만 나타나는 움직임이 있고, 빠지는 줄은 움직임을 기다리지 않고 바로 없어진다", async () => {
     show();
     await screen.findByText("움직임");
+    expect(stub.played).toHaveLength(0);
     act(() => set(["나", "다"]));
-    const li = screen.getByText("가").closest("li")!;
-    expect(li).toHaveAttribute("inert");
-    expect(screen.getByText("나").closest("li")).not.toHaveAttribute("inert");
+    expect(screen.queryByText("가")).not.toBeInTheDocument();
     const of = (name: string) => stub.played.filter((p) => p.el.textContent === name);
-    await waitFor(() => expect(of("가")).toHaveLength(1));
-    expect(of("나")).toHaveLength(0);
+    expect(of("다")).toHaveLength(1);
     expect(of("다")[0]!.ms).toBeLessThanOrEqual(200);
-    expect(of("가")[0]!.ms).toBeLessThan(of("다")[0]!.ms);
-    of("가")[0]!.finish();
-    await waitFor(() => expect(li).not.toBeInTheDocument());
+    expect(of("나")).toHaveLength(0);
   });
 
   it("움직임 줄이기면 기능을 받지 않고 바로 빠진다", async () => {

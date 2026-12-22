@@ -1,5 +1,4 @@
 import { useQueryClient } from "@tanstack/react-query";
-import { useIsPresent } from "motion/react";
 import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from "react";
 import { ApiError } from "../../api/client";
 import {
@@ -301,8 +300,6 @@ function QueueItem({
   const [confirm, setConfirm] = useState(false);
   const afterRemove = useRef<(() => void) | null>(null);
   const removeRef = useRef<HTMLButtonElement>(null);
-  // 뺀 뒤 사라지는 잠깐 동안은 false. 확인 창은 그때 바로 닫아 초점이 다음 고객으로 곧장 가게 한다.
-  const present = useIsPresent();
   const name = status.data?.customer.name ?? (status.isError ? "찾을 수 없는 고객" : "불러오는 중…");
   const called = status.data ? `${status.data.customer.name}님` : "이 고객";
   const { lines } = visitor.cart;
@@ -349,25 +346,23 @@ function QueueItem({
           else requestAnimationFrame(onRemove());
         }}
       />
-      {present && (
-        <ConfirmDialog
-          open={confirm}
-          onOpenChange={setConfirm}
-          title={`${josa(called, "을/를")} 대기에서 뺄까요?`}
-          description={`담아 둔 물품 ${lines.length}가지도 함께 지워져요. 다시 넣으면 처음부터 담아요.`}
-          confirmLabel="대기에서 빼기"
-          initialFocus="confirm"
-          onConfirm={() => {
-            afterRemove.current = onRemove();
-          }}
-          restoreFocus={() => {
-            const run = afterRemove.current;
-            afterRemove.current = null;
-            if (run) run();
-            else removeRef.current?.focus();
-          }}
-        />
-      )}
+      <ConfirmDialog
+        open={confirm}
+        onOpenChange={setConfirm}
+        title={`${josa(called, "을/를")} 대기에서 뺄까요?`}
+        description={`담아 둔 물품 ${lines.length}가지도 함께 지워져요. 다시 넣으면 처음부터 담아요.`}
+        confirmLabel="대기에서 빼기"
+        initialFocus="confirm"
+        onConfirm={() => {
+          afterRemove.current = onRemove();
+        }}
+        restoreFocus={() => {
+          const run = afterRemove.current;
+          afterRemove.current = null;
+          if (run) run();
+          else removeRef.current?.focus();
+        }}
+      />
     </MotionItem>
   );
 }

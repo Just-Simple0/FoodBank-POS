@@ -67,6 +67,8 @@ export function slideOutRemoved(el: HTMLElement, box: HTMLElement) {
       width: `${at.width}px`,
       height: `${at.height}px`,
       pointerEvents: "none",
+      // 붙어 있는 표 머리 줄보다 위로.
+      zIndex: "20",
       // 움직임이 끝나고 지우기까지 한 장면이 비어도 다시 보이지 않게.
       opacity: "0",
     });

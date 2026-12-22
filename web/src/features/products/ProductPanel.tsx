@@ -23,7 +23,7 @@ import { ErrorBox } from "../../components/ErrorBox";
 import { Note } from "../../components/Note";
 import { PanelBar, SidePanel } from "../../components/SidePanel";
 import { toastError, toastInfo, toastSuccess } from "../../components/toast";
-import { useAddMany, useBatchSave } from "../../lib/addMany";
+import { useAddMany, useBatchSave, twinOf } from "../../lib/addMany";
 import { formatCount, formatDateTime, formatDay, todayKst } from "../../lib/format";
 import { josa } from "../../lib/josa";
 import { formatPoints } from "../../lib/points";
@@ -491,7 +491,10 @@ function PanelFor({ target, manager, onClose, onOpen, onCreated, onCreatedMany, 
           editTitle={(n) => `${n}번째 상품 고치기`}
           editor={(key, finish) => {
             const j = many.jots.find((x) => x.key === key)!;
-            return <RowEditor form={j.form} barcodeOwner={found.get(askKey(askOf(j.form)))?.barcodeOwner?.name} finish={finish} onSave={(f) => many.update(key, f)} />;
+            const owner = found.get(askKey(askOf(j.form)))?.barcodeOwner?.name;
+            const twin = twinOf(many.jots.map((x) => x.form.barcode.trim() || null), many.jots.indexOf(j));
+            const barcodeProblem = owner ? `${josa(`‘${owner}’`, "이/가")} 쓰는 바코드예요.` : twin >= 0 ? `적어 둔 ${twin + 1}번째 상품과 바코드가 같아요.` : undefined;
+            return <RowEditor form={j.form} barcodeProblem={barcodeProblem} taken={!!owner} finish={finish} onSave={(f) => many.update(key, f)} />;
           }}
           onRemove={many.remove}
           onBack={many.toWrite}
@@ -654,15 +657,15 @@ function PanelFor({ target, manager, onClose, onOpen, onCreated, onCreatedMany, 
 }
 
 /** 점검에서 펼친 줄. 고치기 끝(finish)을 누르면 빈 칸·형식을 보고, 맞으면 그 자리에 돌려놓는다. */
-function RowEditor({ form: from, barcodeOwner, finish, onSave }: { form: ProductForm; barcodeOwner?: string; finish: RefObject<(() => boolean) | null>; onSave: (f: ProductForm) => void }) {
+function RowEditor({ form: from, barcodeProblem, taken, finish, onSave }: { form: ProductForm; /** 다른 상품과 겹친 바코드일 때 칸에 보일 말. */ barcodeProblem?: string; /** 이미 등록된 상품이 쓰는 바코드인가. */ taken: boolean; finish: RefObject<(() => boolean) | null>; onSave: (f: ProductForm) => void }) {
   const uid = useId();
   const [form, setForm] = useState(from);
-  /** 빈 칸·형식과, 점검에서 찾은 남의 바코드(바코드를 바꾸지 않은 동안). */
-  const check = (f: ProductForm): ProductErrors => {
+  /** 빈 칸·형식과, 점검에서 찾은 겹친 바코드(바코드를 바꾸지 않은 동안). */
+  const check = (f: ProductForm, problem: string | undefined): ProductErrors => {
     const e = validateProduct(f).errors;
-    return e.barcode || !barcodeOwner || f.barcode.trim() !== from.barcode.trim() ? e : { ...e, barcode: `${josa(`‘${barcodeOwner}’`, "이/가")} 쓰는 바코드예요.` };
+    return e.barcode || !problem || f.barcode.trim() !== from.barcode.trim() ? e : { ...e, barcode: problem };
   };
-  const [errors, setErrors] = useState<ProductErrors>(() => check(from));
+  const [errors, setErrors] = useState<ProductErrors>(() => check(from, barcodeProblem));
   const [madeCode, setMadeCode] = useState<string | null>(null);
   const focusFirst = (e: ProductErrors) => document.getElementById(productFieldId(uid, FIELDS.find((k) => e[k]) ?? "name"))?.focus();
   useEffect(() => {
@@ -672,7 +675,8 @@ function RowEditor({ form: from, barcodeOwner, finish, onSave }: { form: Product
   }, []);
   useEffect(() => {
     finish.current = () => {
-      const e = check(form);
+      // 적어 둔 것끼리 겹친 것은 다른 줄에서 고칠 수도 있어 막지 않는다.
+      const e = check(form, taken ? barcodeProblem : undefined);
       if (Object.keys(e).length > 0) {
         setErrors(e);
         focusFirst(e);

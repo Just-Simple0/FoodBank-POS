@@ -299,7 +299,7 @@ function CustomerList({ target }: { target: EditorTarget | null }) {
         title="고객"
         actions={
           <>
-            <Button icon="dl" className="[&>svg]:rotate-180" onClick={goImport}>
+            <Button icon="ul" onClick={goImport}>
               엑셀 올리기
             </Button>
             <Button icon="dl" pending={exporting} onClick={() => void doExport()}>

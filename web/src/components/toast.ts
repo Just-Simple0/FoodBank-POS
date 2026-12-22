@@ -32,8 +32,10 @@ function show(kind: Kind, message: string, options: ExternalToast, id = `t${++se
   toast[kind](message, { ...options, id, onDismiss: done, onAutoClose: done });
 }
 
-export function toastSuccess(message: string) {
-  show("success", message, { duration: 3000 });
+/** key가 같은 알림은 쌓지 않고 그 자리에서 바뀐다(카드를 잇달아 옮길 때처럼 같은 말이 이어질 때). */
+export function toastSuccess(message: string, key?: string) {
+  if (key) forget(key);
+  show("success", message, { duration: 3000 }, key);
 }
 
 /** 되돌리기가 있는 알림(잘못 뺐을 때 다시 넣기). 누를 틈이 있게 조금 더 오래 둔다. 되돌릴 수 없게 되면 돌려준 번호로 거둔다. */

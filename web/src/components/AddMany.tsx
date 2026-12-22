@@ -212,7 +212,8 @@ export function CheckPanel(p: CheckPanelProps) {
       want.current = null;
       return;
     }
-    if (waiting && !firstError) {
+    // 등록된 것과 견준 뒤에 정한다(앞쪽 줄에서 오류가 더 나올 수 있다).
+    if (waiting) {
       if (lost && resting.current !== null) rowEl(resting.current)?.focus();
       return;
     }
@@ -257,11 +258,11 @@ export function CheckPanel(p: CheckPanelProps) {
 
   const act = p.request ? "요청할" : "추가할";
   const [message, tone] = editing
-    ? [`고치는 줄을 닫으면 ${act} 수 있어요.`, "text-mut"]
+    ? [`고치는 줄을 닫으면 ${act} 수\u00a0있어요.`, "text-mut"]
     : unsure
       ? ["저장됐는지 아직 몰라요. 다시 누르면 앞서 보낸 것부터 확인해요. 고치기와 빼기는 그다음에 할 수 있어요.", "font-semibold text-warn"]
       : n.error
-        ? [`오류 ${formatCount(n.error)}${unit}을 고치거나 빼면 ${act} 수 있어요.`, "font-semibold text-red"]
+        ? [`오류 ${formatCount(n.error)}${unit}을 고치거나 빼면 ${act} 수\u00a0있어요.`, "font-semibold text-red"]
         : p.failed
           ? ["등록된 것과 견주지 못했어요. 다시 살펴봐 주세요.", "font-semibold text-red"]
           : p.request

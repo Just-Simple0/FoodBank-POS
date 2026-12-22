@@ -52,7 +52,7 @@ export function DashboardPage() {
       const n = ++saves.current;
       try {
         await mutateAsync(patch);
-        toastSuccess("카드 자리를 바꿨어요.");
+        toastSuccess("카드 자리를 바꿨어요.", "today-move");
       } catch (err) {
         toastError(err, "카드 자리를 저장하지 못했어요. 잠시 뒤 다시 옮겨 주세요.");
       } finally {

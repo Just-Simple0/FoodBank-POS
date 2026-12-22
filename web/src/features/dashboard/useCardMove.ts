@@ -106,8 +106,10 @@ export function useCardMove<K extends string>(order: readonly K[], onSwap: (next
       if (lifted && target !== null && now.includes(from) && now.includes(target)) swap(swapped(now, from, target));
     };
     const up = (ev: globalThis.PointerEvent) => {
-      // 놓는 순간의 자리로 정한다(마지막 움직임이 오지 않았을 수 있다).
-      if (ev.pointerId === pointerId) stop(lifted ? over(ev.clientX, ev.clientY) : null);
+      if (ev.pointerId !== pointerId) return;
+      // 놓는 순간의 자리로 정한다(빠르게 끌면 마지막 움직임이 오지 않았을 수 있다).
+      move(ev);
+      stop(lifted ? over(ev.clientX, ev.clientY) : null);
     };
     const cancel = () => stop(null);
     const onKey = (ev: globalThis.KeyboardEvent) => {
