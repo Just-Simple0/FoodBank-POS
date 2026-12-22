@@ -33,9 +33,9 @@ function ApproveDescription({ a }: { a: Approval }) {
   );
 }
 
-/** 일괄 승인 창에서 고객 수정·엑셀 올리기 요청마다 바뀌는 것을 모두 보인다(목록에서 잘린 것까지). 새 고객은 바뀌는 것이 아니라 뺀다. */
+/** 일괄 승인 창에서 요청마다 바뀌는 것(새 고객은 적은 칸)을 모두 보인다(목록에서 잘린 것까지). */
 function BulkChanges({ targets }: { targets: readonly Approval[] }) {
-  const withChanges = targets.filter((a) => a.type !== "customer_add").map((a) => ({ a, changes: approvalChanges(a) })).filter((x) => x.changes.length > 0);
+  const withChanges = targets.map((a) => ({ a, changes: approvalChanges(a) })).filter((x) => x.changes.length > 0);
   if (withChanges.length === 0) return null;
   return (
     <span className="mt-2 block max-h-64 overflow-y-auto rounded-ctl bg-chip/60 px-3 py-2 text-sm" tabIndex={0} aria-label="바뀌는 내용">
