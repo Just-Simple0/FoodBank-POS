@@ -257,7 +257,8 @@ export function DataTable<T>({
                           </span>
                         </button>
                       ) : (
-                        content
+                        // 정렬 단추가 있는 칸과 글자 높이를 맞춘다.
+                        content && <span className="inline-flex items-center py-0.5 align-middle">{content}</span>
                       )}
                     </th>
                   );
