@@ -192,6 +192,16 @@ export function DataTable<T>({
   }
   const colCount = table.getVisibleLeafColumns().length;
 
+  // 쪽·줄 수·정렬·거르기를 바꾸면 맨 윗줄부터 보인다(넘기던 자리에 그대로 있으면 앞줄을 놓친다). 처음 그릴 때는 그대로.
+  const scrollRef = useRef<HTMLDivElement>(null);
+  const view = `${String(pageResetKey)}/${pageIndex}/${pageSize}/${JSON.stringify(sorting)}`;
+  const shownView = useRef(view);
+  useLayoutEffect(() => {
+    if (shownView.current === view) return;
+    shownView.current = view;
+    if (scrollRef.current) scrollRef.current.scrollTop = 0;
+  }, [view]);
+
   // 줄 옮기기: Tab으로는 표에 한 번만 들어오고(고른 줄, 없으면 첫 줄), 안에서는 ↑↓로 옮긴다.
   const bodyRef = useRef<HTMLTableSectionElement>(null);
   const pageRows = loading ? [] : table.getRowModel().rows;
@@ -227,14 +237,15 @@ export function DataTable<T>({
       }
     } else if (e.key === "Enter" && onOpenRow) {
       e.preventDefault();
-      onOpenRow(row);
+      // 누르고 있어 되풀이된 Enter로 연 것을 또 열지 않는다.
+      if (!e.repeat) onOpenRow(row);
     }
   };
 
   return (
     <BeforeChange {...beforeRemoval}>
       <div className={cn("overflow-hidden rounded-panel bg-surface shadow-card", fill && "flex min-h-0 flex-1 flex-col")}>
-        <div className={cn("relative overflow-x-auto", fill && "min-h-0 flex-1 overflow-y-auto overscroll-contain")}>
+        <div ref={scrollRef} className={cn("relative overflow-x-auto", fill && "min-h-0 flex-1 overflow-y-auto overscroll-contain")}>
           {refreshing && !loading && (
             <div role="status" aria-label="새로 불러오는 중" className="sticky inset-x-0 top-0 left-0 z-20 -mb-0.5 h-0.5 overflow-hidden bg-mint">
               <div className="progress-bar h-full w-1/3 animate-[progress_1.1s_linear_infinite] bg-forest" />
@@ -370,6 +381,40 @@ export function DataTable<T>({
   );
 }
 
+/**
+ * 초점이 있던 줄이 목록에서 빠지면(저장해서 거르기에 맞지 않게 된 줄 등) 그 자리에 온 줄로 초점을 옮긴다. 줄이 하나도 없으면 orElse(찾기 칸)로.
+ * view는 그 목록을 물은 조건. 조건이 바뀌어 달라진 것은 자리를 이어 쓰지 않는다. 돌려주는 함수는 빠진 줄의 자리에 온 줄을 찾는다(판을 닫을 때).
+ */
+export function useRowPlace(list: RefObject<HTMLElement | null>, ids: readonly string[], view: string, orElse: () => void) {
+  const places = useRef({ view, at: new Map<string, number>() });
+  /** 마지막으로 초점이 간 줄. 다른 곳으로 옮겼으면 null. */
+  const focused = useRef<string | null>(null);
+  useEffect(() => {
+    const onFocus = (e: FocusEvent) => {
+      focused.current = e.target instanceof HTMLElement && list.current?.contains(e.target) ? (e.target.dataset.row ?? null) : null;
+    };
+    document.addEventListener("focusin", onFocus);
+    return () => document.removeEventListener("focusin", onFocus);
+  }, [list]);
+  const inPlaceOf = (id: string): HTMLElement | undefined => {
+    const i = places.current.at.get(id);
+    const rows = list.current?.querySelectorAll<HTMLElement>("tr[data-row]");
+    return i === undefined || !rows ? undefined : rows[Math.min(i, rows.length - 1)];
+  };
+  const key = ids.join();
+  useLayoutEffect(() => {
+    if (places.current.view !== view) places.current = { view, at: new Map() };
+    ids.forEach((id, i) => places.current.at.set(id, i));
+    const was = focused.current;
+    if (was === null || ids.includes(was) || document.activeElement !== document.body) return;
+    const row = inPlaceOf(was);
+    if (row) row.focus();
+    else orElse();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [key, view]);
+  return inPlaceOf;
+}
+
 /** 줄이 빠질 때: 빠지는 줄은 옅어지는 그림만 남고, 아래 줄이 있던 자리에서 올라온다. view가 바뀐 것(거르기·정렬·쪽)은 그냥 바뀐다. */
 function useRowsClosing(on: boolean, body: RefObject<HTMLElement | null>, ids: readonly string[], view: string) {
   const key = ids.join();
@@ -438,13 +483,19 @@ function Pager({
   onPage: (i: number) => void;
   hidden: boolean;
 }) {
+  // 누르던 단추가 꺼지면(끝 쪽에 닿음) 초점이 사라지니 지금 쪽 번호로 옮긴다.
+  const nav = useRef<HTMLElement>(null);
+  useLayoutEffect(() => {
+    const at = document.activeElement;
+    if (at instanceof HTMLButtonElement && at.disabled && nav.current?.contains(at)) nav.current.querySelector<HTMLElement>('[aria-current="page"]')?.focus();
+  }, [pageIndex, pageCount]);
   if (hidden) return null;
   const from = total === 0 ? 0 : pageIndex * pageSize + 1;
   const to = Math.min(total, (pageIndex + 1) * pageSize);
   const first = pageIndex === 0;
   const last = pageIndex >= pageCount - 1;
   return (
-    <nav aria-label="쪽 이동" className="flex min-h-[50px] shrink-0 flex-wrap items-center justify-between gap-3 border-t border-line py-2 pr-3 pl-4 text-[13.5px]">
+    <nav ref={nav} aria-label="쪽 이동" className="flex min-h-[50px] shrink-0 flex-wrap items-center justify-between gap-3 border-t border-line py-2 pr-3 pl-4 text-[13.5px]">
       {hint && !compact && <div className="text-mut max-xl:hidden">{hint}</div>}
       <p className={cn("num text-mut", hint && !compact && "xl:ml-auto")}>
         {countText && typeof countText !== "function" ? (

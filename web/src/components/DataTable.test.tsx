@@ -1,5 +1,5 @@
 import { createColumnHelper } from "@tanstack/react-table";
-import { act, render, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { DUR } from "../lib/motion";
@@ -148,11 +148,60 @@ describe("줄 옮기고 열기", () => {
     expect(focus.current!("없는 줄")).toBe(false);
   });
 
+  it("Enter를 누르고 있어 되풀이된 것으로는 다시 열지 않는다", () => {
+    const onOpenRow = vi.fn();
+    render(<DataTable label="표" columns={columns} data={rows.slice(0, 3)} onOpenRow={onOpenRow} />);
+    const [row] = bodyRows();
+    row!.focus();
+    fireEvent.keyDown(row!, { key: "Enter" });
+    fireEvent.keyDown(row!, { key: "Enter", repeat: true });
+    expect(onOpenRow).toHaveBeenCalledTimes(1);
+  });
+
   it("아래 줄의 건수 글과 덧붙일 칸을 직접 정할 수 있다", () => {
     render(<DataTable label="표" columns={columns} data={rows} countText={(r) => `오늘 ${r.total}건 중 ${r.from}–${r.to}`} footExtra={<button type="button">덧붙임</button>} />);
     const nav = screen.getByRole("navigation", { name: "쪽 이동" });
     expect(nav).toHaveTextContent("오늘 120건 중 1–50");
     expect(within(nav).getByRole("button", { name: "덧붙임" })).toBeInTheDocument();
+  });
+});
+
+describe("쪽을 넘길 때", () => {
+  const scroller = () => screen.getByRole("table").parentElement!;
+
+  it("쪽·한 쪽의 줄 수·정렬·거르기를 바꾸면 맨 위부터 보인다. 같은 목록을 다시 받을 때는 보던 자리 그대로", async () => {
+    const server = { total: 120, pageIndex: 0, onPageChange: () => {}, sorting: [], onSortingChange: () => {} };
+    const table = (over: object, more: object = {}) => <DataTable label="표" fill columns={columns} data={rows.slice(0, 50)} pageResetKey="a" server={{ ...server, ...over }} {...more} />;
+    const { rerender } = render(table({}));
+    const down = () => {
+      scroller().scrollTop = 700;
+    };
+    down();
+    rerender(table({ total: 121 }, { data: [...rows.slice(0, 50)] }));
+    expect(scroller().scrollTop).toBe(700);
+    rerender(table({ pageIndex: 1 }));
+    expect(scroller().scrollTop).toBe(0);
+    down();
+    rerender(table({ pageIndex: 1 }, { pageSize: 20 }));
+    expect(scroller().scrollTop).toBe(0);
+    down();
+    rerender(table({ pageIndex: 1, sorting: [{ id: "name", desc: true }] }, { pageSize: 20 }));
+    expect(scroller().scrollTop).toBe(0);
+    down();
+    rerender(table({ pageIndex: 1, sorting: [{ id: "name", desc: true }] }, { pageSize: 20, pageResetKey: "b" }));
+    expect(scroller().scrollTop).toBe(0);
+  });
+
+  it("누르던 쪽 단추가 꺼지면 초점은 지금 쪽 번호로 옮긴다", async () => {
+    const user = userEvent.setup();
+    render(<DataTable label="표" columns={columns} data={rows} />);
+    await user.click(screen.getByRole("button", { name: "다음 쪽" }));
+    expect(screen.getByRole("button", { name: "다음 쪽" })).toHaveFocus();
+    await user.keyboard("{Enter}");
+    expect(screen.getByRole("button", { name: "다음 쪽" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "3쪽" })).toHaveFocus();
+    await user.click(screen.getByRole("button", { name: "맨 처음" }));
+    expect(screen.getByRole("button", { name: "1쪽" })).toHaveFocus();
   });
 });
 
