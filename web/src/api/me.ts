@@ -98,19 +98,6 @@ export function useMyApprovals() {
   });
 }
 
-/**
- * 처리된(승인·거부) 요청을 열어 봤다고 알린다. 그 요청의 내 알림이 확인 처리된다.
- * 보는 데 꼭 필요한 일이 아니라, 실패해도 화면에 알리지 않는다.
- */
-export async function markApprovalSeen(qc: QueryClient, id: number): Promise<void> {
-  try {
-    await api.post(`/api/me/approvals/${id}/seen`);
-  } catch {
-    return;
-  }
-  void qc.invalidateQueries({ queryKey: ["me", "notifications"] });
-}
-
 export function useCancelMyApproval() {
   const qc = useQueryClient();
   return useMutation({
