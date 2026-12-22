@@ -111,4 +111,30 @@ describe("줄 옮기고 열기", () => {
     await user.click(screen.getByText("나"));
     expect(onOpenRow).toHaveBeenLastCalledWith({ n: "나" });
   });
+
+  it("열 것이 없어도 ↑↓로 줄을 고르고, 줄의 키를 먼저 받을 수 있다. 줄 id로도 초점을 옮긴다", async () => {
+    const user = userEvent.setup();
+    const onRowKey = vi.fn((e: { key: string; preventDefault: () => void }) => e.key === "Delete" && e.preventDefault());
+    const focus: { current: ((id?: string) => boolean | void) | null } = { current: null };
+    render(<DataTable label="표" columns={columns} data={rows.slice(0, 3)} getRowId={(r) => String(r.id)} rowNav onRowKey={onRowKey} focusRowsRef={focus} rowClass={(r) => (r.id === 2 ? "mark" : undefined)} />);
+    act(() => void focus.current!());
+    await user.keyboard("{ArrowDown}{Delete}{Enter}");
+    const second = screen.getByRole("row", { name: /고객002/ });
+    expect(second).toHaveFocus();
+    expect(second).toHaveClass("mark");
+    expect(second).toHaveAttribute("data-active");
+    expect(onRowKey).toHaveBeenLastCalledWith(expect.objectContaining({ key: "Enter" }), rows[1]);
+    let found: boolean | void = undefined;
+    act(() => void (found = focus.current!("3")));
+    expect(found).toBe(true);
+    expect(screen.getByRole("row", { name: /고객003/ })).toHaveFocus();
+    expect(focus.current!("없는 줄")).toBe(false);
+  });
+
+  it("아래 줄의 건수 글과 덧붙일 칸을 직접 정할 수 있다", () => {
+    render(<DataTable label="표" columns={columns} data={rows} countText={(r) => `오늘 ${r.total}건 중 ${r.from}–${r.to}`} footExtra={<button type="button">덧붙임</button>} />);
+    const nav = screen.getByRole("navigation", { name: "쪽 이동" });
+    expect(nav).toHaveTextContent("오늘 120건 중 1–50");
+    expect(within(nav).getByRole("button", { name: "덧붙임" })).toBeInTheDocument();
+  });
 });

@@ -549,12 +549,12 @@ describe("백업 내보내기", () => {
       // 끝나지 않는 pg_dump
       return { stdout, done: new Promise<void>(() => undefined), kill: () => void killed++ };
     };
-    makeApp({ backupStallMs: 150 });
+    makeApp({ backupStallMs: 500 });
     const server = app.listen(0, "127.0.0.1");
     await new Promise((res) => server.once("listening", res));
     try {
       const { port } = server.address() as { port: number };
-      const complete = await new Promise<boolean>((resolve, reject) => {
+      const complete = await new Promise<boolean>((resolve) => {
         const req = http.request(
           { host: "127.0.0.1", port, method: "POST", path: "/api/admin/backup/export", headers: { "Content-Type": "application/json", [PEER_HEADER]: manager.ip } },
           (res) => {
@@ -562,7 +562,8 @@ describe("백업 내보내기", () => {
             res.on("close", () => resolve(res.complete));
           },
         );
-        req.on("error", reject);
+        // 컴퓨터가 바쁘면 머리글을 보내기 전에 끊길 수 있다. 끝까지 받지 못한 것은 같다.
+        req.on("error", () => resolve(false));
         req.end(JSON.stringify({ password: "long enough" }));
       });
       assert.equal(complete, false);

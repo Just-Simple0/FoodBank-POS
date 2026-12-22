@@ -1,10 +1,14 @@
 import type { SortingState } from "@tanstack/react-table";
-import { useEffect, useId, useRef, useState, type ReactNode, type Ref } from "react";
+import { useEffect, useRef, useState, type KeyboardEvent, type ReactNode, type Ref, type RefObject } from "react";
 import { PAGE_SIZES, type SearchParams } from "../../api/stats";
+import { Button, IconButton } from "../../components/Button";
+import { Checkbox } from "../../components/Check";
+import { inputClass, selectClass, smallSelectClass } from "../../components/Field";
+import { Icon } from "../../components/Icon";
 import { cn } from "../../lib/cn";
-import { inputClass } from "../../components/Field";
+import { formatCount } from "../../lib/format";
 
-const EMPTY_SEARCH: SearchParams = { q: "", field: "", fq: "", exact: false };
+const EMPTY_SEARCH: SearchParams = { q: "", field: "", exact: false };
 
 /**
  * 표 하나의 검색·정렬·쪽 상태. 검색어는 잠깐 멈췄을 때 반영한다.
@@ -18,16 +22,15 @@ export function useListState<S extends string>(defaultSort: S, defaultDir: "asc"
   const [pageSize, setPageSize] = useState<number>(20);
 
   useEffect(() => {
-    const next = { ...draft, q: draft.q.trim(), fq: draft.fq.trim() };
-    if (next.q === search.q && next.fq === search.fq && next.field === search.field && next.exact === search.exact) return;
+    const next = { ...draft, q: draft.q.trim() };
+    if (next.q === search.q && next.field === search.field && next.exact === search.exact) return;
     // 칸·정확히 일치만 바꾼 것은 바로, 글자는 잠깐 멈췄을 때.
-    const typing = next.q !== search.q || next.fq !== search.fq;
     const t = setTimeout(
       () => {
         setSearch(next);
         setPage(1);
       },
-      typing ? 250 : 0,
+      next.q !== search.q ? 250 : 0,
     );
     return () => clearTimeout(t);
   }, [draft, search]);
@@ -37,10 +40,10 @@ export function useListState<S extends string>(defaultSort: S, defaultDir: "asc"
     draft,
     setDraft: (patch: Partial<SearchParams>) => setDraft((d) => ({ ...d, ...patch })),
     search,
-    /** 내려받기 등에서 아직 반영 전인 검색어까지 쓰려고. */
+    /** 찾기 칸의 Enter, 내려받기 등에서 아직 반영 전인 검색어까지 쓰려고. */
     flush: () => {
-      const next = { ...draft, q: draft.q.trim(), fq: draft.fq.trim() };
-      if (next.q !== search.q || next.fq !== search.fq || next.field !== search.field || next.exact !== search.exact) {
+      const next = { ...draft, q: draft.q.trim() };
+      if (next.q !== search.q || next.field !== search.field || next.exact !== search.exact) {
         setSearch(next);
         setPage(1);
       }
@@ -71,132 +74,124 @@ export function useListState<S extends string>(defaultSort: S, defaultDir: "asc"
 
 type ListState = ReturnType<typeof useListState>;
 
-/** 통합 검색 + 상세 검색(칸 고르기, 정확히 일치). 칸 목록은 예전 앱의 '목록 선택'과 같다. */
-export function SearchBar({
+/** 찾기 줄(4판). 넓으면 한 줄, 좁으면 다음 줄로 넘어간다. */
+export function ToolRow({ children }: { children: ReactNode }) {
+  return <div className="flex shrink-0 flex-wrap items-center gap-x-3 gap-y-2.5">{children}</div>;
+}
+
+/** 찾기 칸. ↓로 표의 첫 줄, Enter로 바로 찾기. 탭에 들어오면 커서가 여기 있다(판이 열린 채 들어온 때는 빼고). */
+export function SearchField({
   state,
-  fields,
-  placeholder,
-  trailing,
   inputRef,
+  focusRowsRef,
+  autoFocus,
 }: {
-  state: Pick<ListState, "draft" | "setDraft" | "pageSize" | "setPageSize">;
-  fields: { id: string; label: string }[];
-  placeholder: string;
-  trailing?: ReactNode;
-  /** 줄을 지운 뒤 초점을 돌려줄 곳으로 쓴다. */
-  inputRef?: Ref<HTMLInputElement>;
+  state: Pick<ListState, "draft" | "setDraft" | "flush">;
+  inputRef: RefObject<HTMLInputElement | null>;
+  focusRowsRef: RefObject<((id?: string) => boolean | void) | null>;
+  autoFocus: boolean;
 }) {
-  const id = useId();
-  const [detail, setDetail] = useState(state.draft.field !== "");
-  const fieldRef = useRef<HTMLSelectElement>(null);
-  const { draft, setDraft } = state;
+  const first = useRef(autoFocus);
+  useEffect(() => {
+    if (first.current) inputRef.current?.focus({ preventScroll: true });
+  }, [inputRef]);
+  const onKeyDown = (e: KeyboardEvent<HTMLInputElement>) => {
+    if (e.nativeEvent.isComposing) return;
+    if (e.key === "Enter") {
+      e.preventDefault();
+      state.flush();
+    } else if (e.key === "ArrowDown") {
+      e.preventDefault();
+      focusRowsRef.current?.();
+    }
+  };
   return (
-    <div className="mb-4 space-y-3">
-      <div className="flex flex-wrap items-center gap-3">
-        <div className="min-w-0 flex-1 basis-64">
-          <label htmlFor={`${id}-q`} className="sr-only">
-            통합 검색
-          </label>
-          <input
-            ref={inputRef}
-            id={`${id}-q`}
-            type="search"
-            autoComplete="off"
-            spellCheck={false}
-            placeholder={placeholder}
-            value={draft.q}
-            onChange={(e) => setDraft({ q: e.target.value })}
-            className={inputClass(false)}
-          />
-        </div>
-        <button
-          type="button"
-          aria-expanded={detail}
-          aria-controls={`${id}-detail`}
+    <div role="search" className="relative min-w-[200px] flex-1 basis-[240px]">
+      <Icon name="search" size={18} className="pointer-events-none absolute top-1/2 left-3.5 -translate-y-1/2 text-mut" />
+      <input
+        ref={inputRef}
+        type="text"
+        role="searchbox"
+        aria-label="기록 검색하기"
+        aria-keyshortcuts="/"
+        autoComplete="off"
+        spellCheck={false}
+        maxLength={60}
+        placeholder="기록 검색하기"
+        value={state.draft.q}
+        onChange={(e) => state.setDraft({ q: e.target.value })}
+        onKeyDown={onKeyDown}
+        className={inputClass(false, "pr-11 pl-[42px]")}
+      />
+      {state.draft.q !== "" && (
+        <IconButton
+          icon="x"
+          size="sm"
+          label="검색어 지우기"
+          className="absolute top-1/2 right-2.5 -translate-y-1/2"
           onClick={() => {
-            const open = !detail;
-            setDetail(open);
-            if (open) requestAnimationFrame(() => fieldRef.current?.focus());
-            else setDraft({ field: "", fq: "", exact: false });
+            state.setDraft({ q: "" });
+            inputRef.current?.focus();
           }}
-          className={cn(
-            "h-10 rounded-ctl border px-3 text-[15px] font-semibold transition-[background-color,color,border-color] duration-150 ease-out",
-            detail ? "border-pine bg-mint text-forest" : "border-line bg-surface text-mut hover:bg-chip hover:text-ink",
-          )}
-        >
-          상세 검색
-        </button>
-        <label className="flex items-center gap-2 text-sm text-mut">
-          <span className="sr-only">한 쪽에 보일 줄 수</span>
-          <select
-            value={state.pageSize}
-            onChange={(e) => state.setPageSize(Number(e.target.value))}
-            className="h-10 rounded-ctl border border-line bg-surface px-2 text-[15px] text-ink hover:border-mut"
-          >
-            {PAGE_SIZES.map((n) => (
-              <option key={n} value={n}>
-                {n}개씩
-              </option>
-            ))}
-          </select>
-        </label>
-        {trailing}
-      </div>
-      {detail && (
-        <div id={`${id}-detail`} className="flex flex-wrap items-center gap-3 rounded-panel border border-line bg-surface p-3">
-          <label htmlFor={`${id}-field`} className="text-sm font-semibold">
-            찾을 칸
-          </label>
-          <select
-            ref={fieldRef}
-            id={`${id}-field`}
-            value={draft.field}
-            onChange={(e) => setDraft({ field: e.target.value })}
-            className="h-10 rounded-ctl border border-line bg-surface px-2 text-[15px] text-ink hover:border-mut"
-          >
-            <option value="">목록 선택</option>
-            {fields.map((f) => (
-              <option key={f.id} value={f.id}>
-                {f.label}
-              </option>
-            ))}
-          </select>
-          <div className="min-w-0 flex-1 basis-48">
-            <label htmlFor={`${id}-fq`} className="sr-only">
-              찾을 말
-            </label>
-            <input
-              id={`${id}-fq`}
-              type="search"
-              autoComplete="off"
-              spellCheck={false}
-              disabled={!draft.field}
-              placeholder={draft.field ? "찾을 말…" : "먼저 칸을 고르세요"}
-              value={draft.fq}
-              onChange={(e) => setDraft({ fq: e.target.value })}
-              className={inputClass(false, "disabled:bg-chip disabled:text-mut")}
-            />
-          </div>
-          <label className="flex min-h-10 cursor-pointer items-center gap-2 text-[15px]">
-            <input type="checkbox" checked={draft.exact} onChange={(e) => setDraft({ exact: e.target.checked })} className="size-4 accent-pine" />
-            정확히 일치
-          </label>
-        </div>
+        />
       )}
     </div>
   );
 }
 
-/** 표 위의 거르기 줄(기간·연도 등)과 오른쪽 버튼. */
-export function FilterRow({ children, actions }: { children: ReactNode; actions?: ReactNode }) {
+/** 찾을 칸 + 정확히 일치. '모든 칸'이면 어느 칸에서든, 칸을 고르면 그 칸에서만 찾는다. */
+export function FieldSelect({ state, fields }: { state: Pick<ListState, "draft" | "setDraft">; fields: { id: string; label: string }[] }) {
   return (
-    <div className="mb-3 flex flex-wrap items-end justify-between gap-3">
-      <div className="flex flex-wrap items-end gap-3">{children}</div>
-      {actions && <div className="flex flex-wrap gap-2">{actions}</div>}
-    </div>
+    <>
+      <select aria-label="찾을 칸" value={state.draft.field} onChange={(e) => state.setDraft({ field: e.target.value })} className={selectClass("w-[150px]")}>
+        <option value="">모든 칸</option>
+        {fields.map((f) => (
+          <option key={f.id} value={f.id}>
+            {f.label}
+          </option>
+        ))}
+      </select>
+      <Checkbox checked={state.draft.exact} onChange={(e) => state.setDraft({ exact: e.target.checked })} className="text-[14px] font-semibold whitespace-nowrap">
+        정확히 일치
+      </Checkbox>
+    </>
   );
 }
 
+/** 엑셀 내려받기. 내려받을 것이 없으면 흐리게, 만드는 동안은 도는 표시. */
+export function ExportButton({ pending, disabled, onClick }: { pending: boolean; disabled: boolean; onClick: () => void }) {
+  return (
+    <Button icon="dl" pending={pending} disabled={disabled && !pending} onClick={onClick} className="ml-auto">
+      엑셀 내려받기
+    </Button>
+  );
+}
+
+export function PageSizeSelect({ state }: { state: Pick<ListState, "pageSize" | "setPageSize"> }) {
+  return (
+    <select aria-label="한 쪽에 보일 줄 수" value={state.pageSize} onChange={(e) => state.setPageSize(Number(e.target.value))} className={cn(smallSelectClass, "w-[104px]")}>
+      {PAGE_SIZES.map((n) => (
+        <option key={n} value={n}>
+          {n}개씩
+        </option>
+      ))}
+    </select>
+  );
+}
+
+/** 건수: 한 쪽에 다 보이면 "42건", 넘치면 "42건 중 1–20". */
+export function countOf(r: { from: number; to: number; total: number }, unit: string): string {
+  return `${formatCount(r.total)}${unit}${r.total > r.to - r.from + 1 ? ` 중 ${formatCount(r.from)}–${formatCount(r.to)}` : ""}`;
+}
+
+/** 비었거나 못 불러왔을 때 표 자리를 그대로 채우는 흰 판. */
+export function StateCard({ children, ref }: { children: ReactNode; ref?: Ref<HTMLDivElement> }) {
+  return (
+    <div ref={ref} className="flex min-h-0 flex-1 flex-col items-center justify-center overflow-y-auto rounded-panel bg-surface p-4 shadow-card">
+      {children}
+    </div>
+  );
+}
 
 /** 보던 쪽이 없어지면(지운 뒤 등) 마지막 쪽으로. */
 export function useClampPage(data: { total: number; pageSize: number } | undefined, page: number, setPage: (n: number) => void) {

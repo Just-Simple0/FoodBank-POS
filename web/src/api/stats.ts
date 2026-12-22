@@ -22,9 +22,9 @@ interface MonthDays {
 
 export interface SearchParams {
   q: string;
-  /** 상세 검색 칸. ""이면 상세 검색 없음. */
+  /** 찾을 칸. ""이면 모든 칸. */
   field: string;
-  fq: string;
+  /** 정확히 일치(글자가 똑같은 것만). */
   exact: boolean;
 }
 
@@ -84,10 +84,13 @@ interface Paged {
 export const PAGE_SIZES = [10, 20, 50, 100] as const;
 const statsKey = ["stats"] as const;
 
-/** 제공을 고치거나 지운 뒤 다시 불러올 것: 통계, 고객(제공 현황), 교환할 제공 목록. */
-export function refreshAfterProvisionChange(qc: QueryClient) {
+/**
+ * 제공을 고치거나 지운 뒤 다시 불러올 것: 통계, 고객(제공 현황), 교환할 제공 목록.
+ * removedId: 지워진 제공. 아직 열려 있는 판이 없어진 제공을 다시 묻지 않게 뺀다.
+ */
+export function refreshAfterProvisionChange(qc: QueryClient, removedId?: number) {
   return Promise.all([
-    qc.invalidateQueries({ queryKey: statsKey }),
+    qc.invalidateQueries({ queryKey: statsKey, predicate: ({ queryKey: k }) => removedId === undefined || k[1] !== "provision" || k[2] !== removedId }),
     qc.invalidateQueries({ queryKey: ["customers"] }),
     qc.invalidateQueries({ queryKey: ["provisions"] }),
   ]);
@@ -115,7 +118,8 @@ function qs(o: Record<string, string | number | boolean | undefined>): string {
   return out ? `?${out}` : "";
 }
 
-const searchQs = (p: SearchParams) => ({ q: p.q, ...(p.field && p.fq ? { field: p.field, fq: p.fq, exact: p.exact } : {}) });
+/** 서버는 모든 칸에서 찾을 말(q)과 고른 칸에서 찾을 말(fq)을 따로 받는다. */
+const searchQs = (p: SearchParams) => (p.q ? { ...(p.field ? { field: p.field, fq: p.q } : { q: p.q }), exact: p.exact } : {});
 
 export function useOverview() {
   return useQuery({ queryKey: [...statsKey, "overview"], queryFn: () => api.get<Overview>("/api/stats/overview") });
@@ -149,17 +153,65 @@ export function useProvisionList(p: ProvisionQuery & PageParams, enabled = true)
 export const exportProvisions = (p: ProvisionQuery & { dir: "asc" | "desc" }) =>
   api.get<{ provisions: ProvisionRow[] }>(`/api/stats/provisions/export${provisionQs(p)}`).then((r) => r.provisions);
 
+/** 제공을 받은 고객의 지금 정보(지워진 고객이면 null). */
+interface ProvisionCustomer {
+  id: number;
+  gender: string | null;
+  phone: string | null;
+}
+
+/** 판에 띄울 제공 한 건. 열 때마다 새로 받고, 받는 동안은 목록에 있던 줄(seed)을 보여 준다. */
+export function useProvision(id: number | null, seed?: ProvisionRow) {
+  return useQuery({
+    queryKey: [...statsKey, "provision", id],
+    queryFn: () => api.get<{ provision: ProvisionRow; customer: ProvisionCustomer | null }>(`/api/stats/provisions/${id}`),
+    enabled: id !== null,
+    placeholderData: seed ? { provision: seed, customer: null } : undefined,
+    staleTime: 0,
+  });
+}
+
+export interface Candidate {
+  id: number;
+  name: string;
+  birth: string | null;
+  gender: string | null;
+  phone: string | null;
+  /** 이 제공의 달에 이미 받은 날. 있으면 이 고객으로는 옮길 수 없다. */
+  receivedOn: string | null;
+}
+/** 이 제공을 옮겨 줄 고객 찾기(이름 앞부분, 지원 중인 고객만). */
+export function useCandidates(provisionId: number, q: string) {
+  return useQuery({
+    queryKey: [...statsKey, "provision", provisionId, "candidates", q],
+    queryFn: () => api.get<{ customers: Candidate[] }>(`/api/stats/provisions/${provisionId}/candidates${qs({ q })}`).then((r) => r.customers),
+    enabled: q !== "",
+    staleTime: 0,
+  });
+}
+
+/** 그 고객이 그날 받은 제공(시각 순). */
+export function useVisitDay(customerId: number | null, day: string | null) {
+  return useQuery({
+    queryKey: [...statsKey, "visitDay", customerId, day],
+    queryFn: () => api.get<{ provisions: ProvisionRow[] }>(`/api/stats/visits/day${qs({ customerId: customerId ?? "", day: day ?? "" })}`).then((r) => r.provisions),
+    enabled: customerId !== null && day !== null,
+  });
+}
+
 interface VisitQuery extends SearchParams {
-  fy: string;
+  from: string;
+  to: string;
   sort: VisitSort;
 }
-const visitQs = (p: VisitQuery & Partial<PageParams>) => qs({ fy: p.fy, sort: p.sort, dir: p.dir, page: p.page, pageSize: p.pageSize, ...searchQs(p) });
+const visitQs = (p: VisitQuery & Partial<PageParams>) => qs({ from: p.from, to: p.to, sort: p.sort, dir: p.dir, page: p.page, pageSize: p.pageSize, ...searchQs(p) });
 
-export function useVisitList(p: VisitQuery & PageParams) {
+export function useVisitList(p: VisitQuery & PageParams, enabled = true) {
   return useQuery({
     queryKey: [...statsKey, "visits", p],
     queryFn: () => api.get<Paged & { visits: VisitRow[] }>(`/api/stats/visits${visitQs(p)}`),
     placeholderData: keepPreviousData,
+    enabled,
   });
 }
 export const exportVisits = (p: VisitQuery & { dir: "asc" | "desc" }) =>

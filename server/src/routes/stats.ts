@@ -1,17 +1,19 @@
 import { Router, type Request } from "express";
 import { z } from "zod";
-import { nameNormSql, normalizeName } from "../customer-data.js";
+import { NAME_NORM_SQL, nameNormSql, normalizeName } from "../customer-data.js";
 import { readSnapshot as snapshot, type Pool, type Queryable } from "../db.js";
 import { HttpError } from "../errors.js";
 import { requireAccess, type AccessDeps } from "../gate.js";
 import { addDays, businessDays, type HolidayCalendar } from "../holidays.js";
 import { dayKey, kstDate, kstStartSql, monthRange } from "../kst.js";
 import { text } from "../text.js";
+import { monthVisit } from "./customers.js";
+import { escapeLike } from "./products.js";
 
 /**
  * 통계(6단계). 예전 앱의 통계 화면과 같은 숫자·표를 낸다.
  * - 상단 숫자: 기준일(오늘 또는 바로 앞 영업일)의 방문 인원·제공 수량과 그 앞 영업일 비교, 그 달 방문 인원, 방문률.
- * - 표: 기간별 제공 내역, 회계연도별 고객 방문 일자, 분기별 생명사랑 제공.
+ * - 표: 기간별 제공 내역, 기간별 고객 방문 일자, 분기별 생명사랑 제공.
  * 담당자는 지원 중인 고객의 기록만 본다(설계 3장). 합계 숫자는 사람을 드러내지 않으므로 모두 센다.
  */
 
@@ -22,7 +24,7 @@ export const EXPORT_MAX = 50_000;
 
 const searchQuery = {
   q: text().pipe(z.string().trim().max(60)).default(""),
-  /** 상세 검색: 고를 칸과 찾을 말. 정확히 일치는 상세 검색에만 쓴다(예전 앱과 같음). */
+  /** 상세 검색: 고를 칸과 찾을 말. 정확히 일치는 모든 칸(q)과 고른 칸(fq)에 모두 쓴다. */
   field: z.string().max(20).default(""),
   fq: text().pipe(z.string().trim().max(60)).default(""),
   exact: z.enum(["0", "1"]).default("0"),
@@ -34,7 +36,12 @@ const searchQuery = {
 const provisionQuery = z
   .object({ from: day, to: day, sort: z.enum(["date", "name", "handler"]).default("date"), ...searchQuery })
   .refine((v) => v.from <= v.to, { message: "시작일이 끝일보다 늦어요.", path: ["to"] });
-const visitQuery = z.object({ fy: z.string().regex(/^\d{2}-\d{2}$/), sort: z.enum(["name", "birth", "dates"]).default("name"), ...searchQuery });
+const visitQuery = z
+  .object({ from: day, to: day, sort: z.enum(["name", "birth", "dates"]).default("name"), ...searchQuery })
+  .refine((v) => v.from <= v.to, { message: "시작일이 끝일보다 늦어요.", path: ["to"] });
+const visitDayQuery = z.object({ customerId: z.coerce.number().int().positive(), day });
+const idParam = z.object({ id: z.coerce.number().int().positive() });
+const candidateQuery = z.object({ q: text().pipe(z.string().trim().min(1).max(30)) });
 const lifeQuery = z.object({ quarter: z.string().regex(/^\d{4}-Q[1-4]$/), sort: z.enum(["date", "name", "birth"]).default("date"), ...searchQuery });
 const monthQuery = z.object({ month: z.string().regex(/^\d{4}-(0[1-9]|1[0-2])$/) });
 
@@ -68,7 +75,7 @@ interface SearchField {
 }
 
 /**
- * 통합 검색(모든 칸 중 하나라도 포함)과 상세 검색(고른 칸, 정확히 일치 또는 포함)을 WHERE 조각으로.
+ * 통합 검색(모든 칸 중 하나라도 포함, 정확히 일치면 하나라도 같음)과 상세 검색(고른 칸, 정확히 일치 또는 포함)을 WHERE 조각으로.
  * 목록 칸(품목 이름, 방문일)은 배열 식이라 unnest로 본다. 칸 이름은 이 목록에 있는 것만 받는다.
  */
 function searchWhere(p: SearchParams, fields: Record<string, SearchField>, params: unknown[]): string {
@@ -79,25 +86,30 @@ function searchWhere(p: SearchParams, fields: Record<string, SearchField>, param
   };
   const onField = (f: SearchField, cond: (e: string) => string) =>
     f.array ? `EXISTS (SELECT 1 FROM unnest(${f.expr}) AS x(v) WHERE ${cond("x.v")})` : cond(f.expr);
+  /** 한 칸이 찾을 말($i)과 맞는지: 정확히 일치 또는 포함. */
+  const match = (f: SearchField, i: string) => {
+    const ne = f.date ? nd : n;
+    return p.exact === "1"
+      ? onField(f, (e) => (f.exact ? `(${ne(e)} = ${i} OR ${ne(f.exact)} = ${i})` : `${ne(e)} = ${i}`))
+      : onField(f, (e) => `strpos(${ne(e)}, ${i}) > 0`);
+  };
   if (norm(p.q)) {
     const text = param(norm(p.q));
     const date = normDate(p.q) === norm(p.q) ? text : param(normDate(p.q));
-    const ors = Object.values(fields).map((f) => onField(f, (e) => (f.date ? `strpos(${nd(e)}, ${date}) > 0` : `strpos(${n(e)}, ${text}) > 0`)));
+    const ors = Object.values(fields).map((f) => match(f, f.date ? date : text));
     parts.push(`(${ors.join(" OR ")})`);
   }
   const f = Object.hasOwn(fields, p.field) ? fields[p.field] : undefined;
   const fq = f ? (f.date ? normDate(p.fq) : norm(p.fq)) : "";
   if (f && fq) {
-    const i = param(fq);
-    const ne = f.date ? nd : n;
-    parts.push(
-      p.exact === "1"
-        ? onField(f, (e) => (f.exact ? `(${ne(e)} = ${i} OR ${ne(f.exact)} = ${i})` : `${ne(e)} = ${i}`))
-        : onField(f, (e) => `strpos(${ne(e)}, ${i}) > 0`),
-    );
+    parts.push(match(f, param(fq)));
   }
   return parts.length ? parts.join(" AND ") : "true";
 }
+
+const provisionNotFound = () => new HttpError(404, "PROVISION_NOT_FOUND", "제공 기록을 찾지 못했어요.");
+/** 고객 찾기 목록의 최대 줄 수(창구의 고객 찾기와 같다). */
+const CANDIDATE_MAX = 20;
 
 const isManager = (req: Request) => req.access!.user.role === "manager";
 /** 'YYYY-MM-DD' 0시(KST)의 시각 식. */
@@ -119,6 +131,8 @@ interface ProvisionListRow {
   lifelove: boolean;
   version: number;
   note: string;
+}
+interface ProvisionPageRow extends ProvisionListRow {
   item_count: number;
   total_rows: number;
 }
@@ -170,6 +184,16 @@ function provisionSql(req: Request, qy: z.infer<typeof provisionQuery>, paged: b
   return { sql, params };
 }
 
+/** 조건에 맞는 제공 몇 건(한 건 보기, 방문한 날 보기). 담당자는 지원 중인 고객 것만. */
+function fewProvisionsSql(req: Request, where: string): string {
+  const join = isManager(req) ? "" : "JOIN customers c ON c.id = p.customer_id AND c.status = '지원'";
+  return `
+    SELECT p.id, p.customer_id, p.customer_name, p.customer_birth::text AS customer_birth, p.provided_at, p.handled_by, p.total, p.lifelove, p.version, p.note
+      FROM provisions p ${join}
+     WHERE ${where}
+     ORDER BY p.provided_at, p.id`;
+}
+
 async function provisionItems(db: Queryable, ids: number[]) {
   const m = new Map<number, { name: string; category: string; price: number; quantity: number }[]>();
   if (!ids.length) return m;
@@ -217,7 +241,7 @@ interface VisitRow {
 }
 
 function visitSql(req: Request, qy: z.infer<typeof visitQuery>, paged: boolean, max = EXPORT_MAX) {
-  const params: unknown[] = [qy.fy];
+  const params: unknown[] = [qy.from, qy.to];
   // 지워진 고객의 방문은 이름 없이(예전 앱의 '-') 지우기 전 고객 번호(옮겨 온 기록은 예전 앱 고객 번호)별로 묶는다. 담당자에게는 보이지 않는다.
   const join = isManager(req) ? "LEFT JOIN customers c ON c.id = v.customer_id" : "JOIN customers c ON c.id = v.customer_id AND c.status = '지원'";
   const where = searchWhere(qy, { name: { expr: "g.name" }, birth: { expr: "g.birth_text", date: true }, dates: { expr: "g.date_texts", array: true, date: true } }, params);
@@ -239,7 +263,7 @@ function visitSql(req: Request, qy: z.infer<typeof visitQuery>, paged: boolean, 
              array_agg(DISTINCT ${dot("v.visit_date")}) AS date_texts,
              max(v.visit_date) AS last_date
         FROM visits v ${join}
-       WHERE v.period_key = $1
+       WHERE v.visit_date >= $1::date AND v.visit_date <= $2::date
        GROUP BY 1, 2
     )
     SELECT g.key, g.customer_id, g.name, g.birth, g.dates, count(*) OVER () AS total_rows
@@ -331,6 +355,13 @@ export function statsRouter(pool: Pool, deps: AccessDeps, now: () => Date, holid
   const r = Router();
   r.use(requireAccess(deps));
 
+  /** 방문 일자의 기간. 오늘 뒤는 받지 않는다. */
+  const visitRange = (req: Request) => {
+    const qy = visitQuery.parse(req.query);
+    if (qy.to > dayKey(kstDate(now()))) throw new HttpError(400, "FUTURE_DAY", "오늘 뒤의 날짜는 고를 수 없어요.");
+    return qy;
+  };
+
   // 상단 숫자. 방문 인원은 고객마다 하루 한 번(방문 기록), 월 방문은 그 달 날마다의 방문 인원을 더한 것(예전 앱과 같음).
   r.get("/overview", async (_req, res) => {
     const today = dayKey(kstDate(now()));
@@ -373,7 +404,7 @@ export function statsRouter(pool: Pool, deps: AccessDeps, now: () => Date, holid
     const qy = provisionQuery.parse(req.query);
     const { sql, params } = provisionSql(req, qy, true);
     const out = await snapshot(pool, async (c) => {
-      const { rows } = await c.query<ProvisionListRow>(sql, params);
+      const { rows } = await c.query<ProvisionPageRow>(sql, params);
       return { provisions: await provisionRows(c, rows), total: rows[0]?.total_rows ?? (await countOnly(c, sql, params)) };
     });
     res.json({ ...out, page: qy.page, pageSize: qy.pageSize });
@@ -383,7 +414,7 @@ export function statsRouter(pool: Pool, deps: AccessDeps, now: () => Date, holid
     const qy = provisionQuery.parse(req.query);
     const { sql, params } = provisionSql(req, qy, false, exportMax);
     const provisions = await snapshot(pool, async (c) => {
-      const { rows } = await c.query<ProvisionListRow>(sql, params);
+      const { rows } = await c.query<ProvisionPageRow>(sql, params);
       // 품목을 읽기 전에 엑셀 줄 수로 막는다(제공 한 건이 품목 줄과 소계 줄로 펼쳐진다).
       if (rows.length > exportMax || provisionSheetLines(rows) > exportMax) throw tooMany(exportMax, "줄", "기간을 줄이거나 검색으로 좁혀 주세요.");
       return provisionRows(c, rows);
@@ -391,18 +422,67 @@ export function statsRouter(pool: Pool, deps: AccessDeps, now: () => Date, holid
     res.json({ provisions });
   });
 
+  // 제공 한 건(주소로 바로 연 판, 방문 일자에서 연 제공).
+  r.get("/provisions/:id", async (req, res) => {
+    const { id } = idParam.parse(req.params);
+    const out = await snapshot(pool, async (c) => {
+      const { rows } = await c.query<ProvisionListRow>(fewProvisionsSql(req, "p.id = $1"), [id]);
+      const provision = (await provisionRows(c, rows))[0];
+      if (!provision) throw provisionNotFound();
+      const cust = await c.query<{ id: number; gender: string | null; phone: string | null }>("SELECT id, gender, phone_primary AS phone FROM customers WHERE id = $1", [provision.customerId]);
+      return { provision, customer: cust.rows[0] ?? null };
+    });
+    res.json(out);
+  });
+
+  // 이 제공을 옮겨 줄 고객 찾기: 이름 앞부분으로 지원 중인 고객만. 이 제공의 달에 이미 받은 고객은 그 날짜(receivedOn)를 함께 준다.
+  r.get("/provisions/:id/candidates", async (req, res) => {
+    const { id } = idParam.parse(req.params);
+    const { q } = candidateQuery.parse(req.query);
+    const name = normalizeName(q);
+    const customers = await snapshot(pool, async (c) => {
+      const target = (await c.query<ProvisionListRow>(fewProvisionsSql(req, "p.id = $1"), [id])).rows[0];
+      if (!target) throw provisionNotFound();
+      if (!name) return [];
+      const { rows } = await c.query<{ id: number; name: string; birth: string | null; gender: string | null; phone: string | null }>(
+        `SELECT id, name, birth::text AS birth, gender, phone_primary AS phone
+           FROM customers
+          WHERE status = '지원' AND id IS DISTINCT FROM $3 AND ${NAME_NORM_SQL} LIKE $1 || '%'
+          ORDER BY ${NAME_NORM_SQL} = $2 DESC, name COLLATE "C", birth NULLS LAST, id
+          LIMIT ${CANDIDATE_MAX}`,
+        [escapeLike(name), name, target.customer_id],
+      );
+      const out = [];
+      // 저장할 때와 같은 규칙(checkNewCustomerLimits)으로 본다.
+      for (const x of rows) out.push({ ...x, receivedOn: await monthVisit(c, x.id, target.provided_at) });
+      return out;
+    });
+    res.json({ customers });
+  });
+
   r.get("/visits", async (req, res) => {
-    const qy = visitQuery.parse(req.query);
+    const qy = visitRange(req);
     const { sql, params } = visitSql(req, qy, true);
     const { rows } = await pool.query<VisitRow>(sql, params);
     res.json({ visits: rows.map(visitView), total: rows[0]?.total_rows ?? (await countOnly(pool, sql, params)), page: qy.page, pageSize: qy.pageSize });
   });
 
+  // 그 고객이 그날 받은 제공(시각 순). 하루에 둘이면 모두, 없으면 빈 목록. 담당자에게 지원 중이 아닌 고객은 없는 고객과 똑같이 빈 목록.
+  r.get("/visits/day", async (req, res) => {
+    const qy = visitDayQuery.parse(req.query);
+    const provisions = await snapshot(pool, async (c) => {
+      const where = `p.customer_id = $1 AND p.provided_at >= ${kstStartSql(2)} AND p.provided_at < ${kstStartSql(3)}`;
+      const { rows } = await c.query<ProvisionListRow>(fewProvisionsSql(req, where), [qy.customerId, qy.day, addDays(qy.day, 1)]);
+      return provisionRows(c, rows);
+    });
+    res.json({ provisions });
+  });
+
   r.get("/visits/export", async (req, res) => {
-    const qy = visitQuery.parse(req.query);
+    const qy = visitRange(req);
     const { sql, params } = visitSql(req, qy, false, exportMax);
     const { rows } = await pool.query<VisitRow>(sql, params);
-    if (rows.length > exportMax) throw tooMany(exportMax, "명", "검색으로 좁혀 주세요.");
+    if (rows.length > exportMax) throw tooMany(exportMax, "명", "기간을 줄이거나 검색으로 좁혀 주세요.");
     res.json({ visits: rows.map(visitView) });
   });
 

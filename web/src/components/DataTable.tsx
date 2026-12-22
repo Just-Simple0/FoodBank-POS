@@ -26,6 +26,8 @@ declare module "@tanstack/react-table" {
 
 const PAGE_SIZE = 50;
 
+type CountText = ReactNode | ((r: { from: number; to: number; total: number }) => ReactNode);
+
 interface DataTableProps<T> {
   /** 화면 읽기 프로그램이 읽을 표 이름. */
   label: string;
@@ -54,14 +56,25 @@ interface DataTableProps<T> {
   onOpenRow?: (row: T) => void;
   /** ↑↓·Home·End로 다른 줄에 갔을 때(판이 옆에 열려 있으면 그 줄을 이어서 보여 주는 화면에서). 초점은 표에 그대로 있다. */
   onMoveRow?: (row: T) => void;
-  /** 찾기 칸에서 ↓로 첫 줄에 들어오게 할 때 쓴다: 표가 여기에 첫 줄로 초점을 옮기는 함수를 넣는다. */
-  focusRowsRef?: RefObject<(() => void) | null>;
+  /** 열 것은 없어도 ↑↓로 줄을 고르는 표(고른 줄에만 단추가 보이는 생명사랑 등). */
+  rowNav?: boolean;
+  /** 줄에서 누른 키를 표보다 먼저 받는다(←→, Delete 등). preventDefault하면 표의 ↑↓·Enter는 하지 않는다. */
+  onRowKey?: (e: KeyboardEvent<HTMLTableRowElement>, row: T) => void;
+  /** 줄에 더할 클래스(방금 고친 줄 표시 등). */
+  rowClass?: (row: T) => string | undefined;
+  /**
+   * 찾기 칸에서 ↓로 첫 줄에 들어오게 할 때 쓴다: 표가 여기에 줄로 초점을 옮기는 함수를 넣는다.
+   * 줄 id를 주면 그 줄로(판을 닫은 뒤 등). 그런 줄이 없으면 false.
+   */
+  focusRowsRef?: RefObject<((id?: string) => boolean | void) | null>;
   /** 아래 줄 왼쪽 끝에 두는 키 안내. */
   footHint?: ReactNode;
   /** 판이 옆에 열려 좁을 때 쪽 이동 줄을 짧게("1–50 / 312명"). */
   compactPager?: boolean;
-  /** 아래 줄의 건수 글을 바꿀 때(예: "겹친 상품 2개 · 바코드 1개"). */
-  countText?: ReactNode;
+  /** 아래 줄의 건수 글을 바꿀 때(예: "겹친 상품 2개 · 바코드 1개"). 함수면 지금 쪽의 처음·끝 번호와 전체 건수를 받는다(짧은 줄에서는 쓰지 않는다). */
+  countText?: CountText;
+  /** 아래 줄의 건수와 쪽 단추 사이(한 쪽 줄 수 고르기 등). 짧은 줄에서는 숨긴다. */
+  footExtra?: ReactNode;
   /** 서버가 정렬하고 쪽을 나눌 때. data는 지금 쪽의 줄만, total은 전체 건수. */
   server?: ServerPaging;
 }
@@ -93,10 +106,14 @@ export function DataTable<T>({
   fill = false,
   onOpenRow,
   onMoveRow,
+  rowNav = !!onOpenRow,
+  onRowKey: onKeyFirst,
+  rowClass,
   focusRowsRef,
   footHint,
   compactPager = false,
   countText,
+  footExtra,
   server,
 }: DataTableProps<T>) {
   const [localSorting, setSorting] = useState<SortingState>(initialSorting);
@@ -159,19 +176,26 @@ export function DataTable<T>({
   const bodyRef = useRef<HTMLTableSectionElement>(null);
   const pageRows = loading ? [] : table.getRowModel().rows;
   const [activeId, setActiveId] = useState<string | null>(null);
-  const tabStop = !onOpenRow
+  const tabStop = !rowNav
     ? null
     : (pageRows.find((r) => r.id === activeId)?.id ?? pageRows.find((r) => isSelected?.(r.original))?.id ?? pageRows[0]?.id ?? null);
   const focusRow = (i: number) => bodyRef.current?.querySelectorAll<HTMLElement>("tr[data-row]")[i]?.focus();
   useEffect(() => {
     if (!focusRowsRef) return;
-    focusRowsRef.current = () => focusRow(0);
+    focusRowsRef.current = (id) => {
+      const all = [...(bodyRef.current?.querySelectorAll<HTMLElement>("tr[data-row]") ?? [])];
+      const el = id === undefined ? all[0] : all.find((r) => r.dataset.row === id);
+      el?.focus();
+      return !!el;
+    };
     return () => {
       focusRowsRef.current = null;
     };
   }, [focusRowsRef]);
   const onRowKey = (e: KeyboardEvent<HTMLTableRowElement>, i: number, row: T) => {
     if (e.target !== e.currentTarget || e.ctrlKey || e.metaKey || e.altKey || e.shiftKey) return;
+    onKeyFirst?.(e, row);
+    if (e.defaultPrevented) return;
     const to = e.key === "ArrowDown" ? i + 1 : e.key === "ArrowUp" ? i - 1 : e.key === "Home" ? 0 : e.key === "End" ? pageRows.length - 1 : null;
     if (to !== null) {
       e.preventDefault();
@@ -179,9 +203,9 @@ export function DataTable<T>({
         focusRow(to);
         if (to !== i) onMoveRow?.(pageRows[to]!.original);
       }
-    } else if (e.key === "Enter") {
+    } else if (e.key === "Enter" && onOpenRow) {
       e.preventDefault();
-      onOpenRow?.(row);
+      onOpenRow(row);
     }
   };
 
@@ -215,7 +239,7 @@ export function DataTable<T>({
                           type="button"
                           onClick={h.column.getToggleSortingHandler()}
                           className={cn(
-                            "group -mx-1.5 inline-flex items-center gap-1 rounded-key px-1.5 py-0.5 font-bold hover:bg-fill hover:text-forest",
+                            "group -mx-1.5 inline-flex items-center gap-1 align-middle rounded-key px-1.5 py-0.5 font-bold hover:bg-fill hover:text-forest",
                             meta?.align === "right" && "flex-row-reverse",
                           )}
                         >
@@ -224,7 +248,8 @@ export function DataTable<T>({
                           <span
                             aria-hidden
                             className={cn(
-                              "text-[11px]",
+                              // 정렬을 바꿔도 열 너비가 움직이지 않게 자리를 같게 둔다.
+                              "w-[22px] text-left text-[11px]",
                               sorted ? "text-forest" : "text-mut opacity-0 group-hover:opacity-60 group-focus-visible:opacity-60",
                             )}
                           >
@@ -232,7 +257,8 @@ export function DataTable<T>({
                           </span>
                         </button>
                       ) : (
-                        content
+                        // 정렬 단추가 있는 칸과 글자 높이를 맞춘다.
+                        content && <span className="inline-flex items-center py-0.5 align-middle">{content}</span>
                       )}
                     </th>
                   );
@@ -261,16 +287,23 @@ export function DataTable<T>({
                   key={row.id}
                   className={cn(
                     isSelected?.(row.original) ? "bg-sprout" : "hover:bg-off",
-                    onOpenRow && "cursor-pointer scroll-mt-[42px] focus-visible:outline-[2.5px] focus-visible:-outline-offset-3 focus-visible:outline-pine",
+                    onOpenRow && "cursor-pointer",
+                    rowNav && "group/row scroll-mt-[42px] focus-visible:outline-[2.5px] focus-visible:-outline-offset-3 focus-visible:outline-pine",
+                    rowClass?.(row.original),
                   )}
                   aria-selected={isSelected ? isSelected(row.original) : undefined}
-                  {...(onOpenRow
+                  {...(rowNav
                     ? {
-                        // 줄 번호(getRowId). 판을 닫은 뒤 그 줄로 초점을 돌려줄 때 찾는다.
                         "data-row": row.id,
+                        // 고른 줄(Tab으로 들어오는 줄). 안의 단추를 이 줄에서만 보이게 할 때 쓴다(group-data-active/row).
+                        "data-active": row.id === tabStop ? "" : undefined,
                         tabIndex: row.id === tabStop ? 0 : -1,
                         onFocus: () => setActiveId(row.id),
                         onKeyDown: (e: KeyboardEvent<HTMLTableRowElement>) => onRowKey(e, i, row.original),
+                      }
+                    : {})}
+                  {...(onOpenRow
+                    ? {
                         onClick: (e: { target: EventTarget }) => {
                           if (e.target instanceof Element && e.target.closest("button, a, input, select, textarea, label")) return;
                           // 글자를 끌어 고르는 중이면 열지 않는다(전화번호 복사 등).
@@ -303,6 +336,7 @@ export function DataTable<T>({
         hint={footHint}
         compact={compactPager}
         countText={countText}
+        extra={footExtra}
         onPage={(i) => table.setPageIndex(i)}
         hidden={loading}
       />
@@ -326,6 +360,7 @@ function Pager({
   hint,
   compact,
   countText,
+  extra,
   onPage,
   hidden,
 }: {
@@ -336,7 +371,8 @@ function Pager({
   unit: string;
   hint?: ReactNode;
   compact: boolean;
-  countText?: ReactNode;
+  countText?: CountText;
+  extra?: ReactNode;
   onPage: (i: number) => void;
   hidden: boolean;
 }) {
@@ -349,13 +385,15 @@ function Pager({
     <nav aria-label="쪽 이동" className="flex min-h-[50px] shrink-0 flex-wrap items-center justify-between gap-3 border-t border-line py-2 pr-3 pl-4 text-[13.5px]">
       {hint && !compact && <div className="text-mut max-xl:hidden">{hint}</div>}
       <p className={cn("num text-mut", hint && !compact && "xl:ml-auto")}>
-        {countText ? (
+        {countText && typeof countText !== "function" ? (
           countText
         ) : compact ? (
           <>
             {formatCount(from)}–{formatCount(to)} / {formatCount(total)}
             {unit}
           </>
+        ) : typeof countText === "function" ? (
+          countText({ from, to, total })
         ) : (
           <>
             모두 <strong className="font-semibold text-ink">{formatCount(total)}</strong>
@@ -370,6 +408,7 @@ function Pager({
           </>
         )}
       </p>
+      {!compact && extra}
       {pageCount > 1 && (
         <div className="flex flex-wrap items-center gap-0.5">
           <IconButton icon="first" label="맨 처음" disabled={first} onClick={() => onPage(0)} />

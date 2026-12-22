@@ -1,160 +1,220 @@
-import { useState, type ReactNode } from "react";
+import { useRef, useState, type ReactNode } from "react";
 import { useMonthDays, useOverview } from "../../api/stats";
 import { Button } from "../../components/Button";
+import { ErrorBox } from "../../components/ErrorBox";
+import { Icon } from "../../components/Icon";
 import { Modal } from "../../components/Modal";
 import { cn } from "../../lib/cn";
 import { formatCount, todayKst } from "../../lib/format";
-import { addMonths, dayWithWeekday } from "./periods";
-import { ErrorBox } from "../../components/ErrorBox";
+import { josa } from "../../lib/josa";
+import { addMonths, shortDayWeek } from "./periods";
 
-/** 앞 영업일과 견준 변화. 예전 앱과 같이 백분율은 소수 한 자리, 앞 값이 0이면 0%. */
+/** 앞 문 연 날과 견준 변화. 예전 앱과 같이 백분율은 소수 한 자리, 앞 값이 0이면 0%. */
 export function changeOf(now: number, prev: number): { kind: "up" | "down" | "same"; diff: number; pct: string } {
   const diff = now - prev;
   const pct = prev === 0 ? "0" : (Math.round((Math.abs(diff) / prev) * 1000) / 10).toFixed(1).replace(/\.0$/, "");
   return { kind: diff > 0 ? "up" : diff < 0 ? "down" : "same", diff: Math.abs(diff), pct };
 }
 
-export function Change({ now, prev, unit }: { now: number; prev: number; unit: string }) {
+/** 화살표와 말로만 알린다. 늘어도 줄어도 좋고 나쁨이 아니라 색은 쓰지 않는다. */
+function Change({ now, prev, prevDay, unit }: { now: number; prev: number; prevDay: string; unit: string }) {
   const c = changeOf(now, prev);
-  if (c.kind === "same") return <p className="mt-1 text-sm text-mut">변동 없음</p>;
+  const day = shortDayWeek(prevDay);
+  if (c.kind === "same") return <p className={deltaClass}>{josa(day, "와/과")} 같아요</p>;
   return (
-    <p className={cn("num mt-1 text-sm font-semibold", c.kind === "up" ? "text-rise" : "text-fall")}>
-      <span aria-hidden="true">{c.kind === "up" ? "▲" : "▼"} </span>
-      {formatCount(c.diff)}
-      {unit} ({c.pct}%) {c.kind === "up" ? "증가" : "감소"}
+    <p className={deltaClass}>
+      <Icon name={c.kind === "up" ? "up" : "down"} size={14} />
+      {/* 앞 값이 0이면 몇 %인지 말할 수 없어 뺀다. */}
+      {day}보다 {formatCount(c.diff)}
+      {unit}
+      {prev !== 0 && `(${c.pct}%)`} {c.kind === "up" ? "늘었어요" : "줄었어요"}
     </p>
   );
 }
+const deltaClass = "num flex items-center gap-1 text-[13px] text-mut";
 
-function Card({ label, value, unit, children }: { label: string; value: number | undefined; unit: string; children?: ReactNode }) {
+function Card({ label, sub, value, unit, failed, action, children }: { label: string; sub?: string; value: number | undefined; unit: string; failed: boolean; action?: ReactNode; children?: ReactNode }) {
   return (
-    <section className="rounded-panel border border-line bg-surface px-5 py-4" aria-label={label} aria-busy={value === undefined}>
-      <h2 className="text-sm font-semibold text-mut">{label}</h2>
-      <p className="num mt-1 text-[30px] leading-tight font-bold tracking-tight">
-        {value === undefined ? (
-          <span className="inline-block h-8 w-20 animate-pulse rounded bg-chip align-middle">
-            <span className="sr-only">불러오는 중…</span>
-          </span>
-        ) : (
-          formatCount(value)
-        )}
-        {value !== undefined && <span className="ml-1 text-lg font-semibold text-mut">{unit}</span>}
-      </p>
-      {children}
+    <section className="flex min-w-0 items-center justify-between gap-3 rounded-panel bg-surface px-[18px] py-3 shadow-card" aria-label={label} aria-busy={value === undefined && !failed}>
+      <div className="flex min-w-0 flex-col gap-0.5">
+        <h2 className="text-[13px] font-bold text-mut">
+          {label}
+          {sub && <span className="num ml-1.5 font-medium text-mut">{sub}</span>}
+        </h2>
+        <p className="num text-[28px] leading-[1.15] font-extrabold tracking-[-0.02em] text-forest">
+          {failed ? (
+            <>
+              <span aria-hidden>—</span>
+              <span className="sr-only">불러오지 못함</span>
+            </>
+          ) : value === undefined ? (
+            <span className="inline-block h-7 w-20 animate-pulse rounded-key bg-fillh align-middle">
+              <span className="sr-only">불러오는 중…</span>
+            </span>
+          ) : (
+            <>
+              {formatCount(value)}
+              <span className="ml-0.5 text-[15px] font-bold">{unit}</span>
+            </>
+          )}
+        </p>
+        {/* 숫자가 온 뒤 카드 높이가 바뀌어 표가 밀리지 않게 줄 자리를 비워 둔다. */}
+        {children ?? <p className={deltaClass}>&nbsp;</p>}
+      </div>
+      {action}
     </section>
   );
 }
 
-/** 상단 숫자 세 개(예전 앱과 같음). 기준일은 오늘 또는 바로 앞 영업일. */
+/** 위쪽 숫자 세 개. 기준일은 가장 최근 문 연 날, 견준 날은 그 앞 문 연 날. 담당자에게도 모든 고객을 센 숫자다. */
 export function StatCards() {
   const ov = useOverview();
   const [month, setMonth] = useState<string | null>(null);
+  const openRef = useRef<HTMLButtonElement>(null);
   const d = ov.data;
+  const failed = ov.isError && !d;
+  const rate = d && d.supportCustomers > 0 ? Math.round((d.month.visitors / d.supportCustomers) * 100) : 0;
+  const refDay = d && shortDayWeek(d.refDay);
 
-  if (ov.isError) {
-    return (
-      <ErrorBox className="mb-8" title="통계 숫자를 불러오지 못했어요" onRetry={() => void ov.refetch()} retrying={ov.isFetching} />
-    );
-  }
-
-  const rate = d && d.supportCustomers > 0 ? (Math.round((d.month.visitors / d.supportCustomers) * 1000) / 10).toFixed(1).replace(/\.0$/, "") : "0";
   return (
-    <div className="mb-8">
-      <div className="grid gap-3 md:grid-cols-3">
-        <Card label="일일 방문 인원" value={d?.daily.visitors} unit="명">
-          {d && <Change now={d.daily.visitors} prev={d.daily.prevVisitors} unit="명" />}
-        </Card>
-        <Card label="일일 제공 수량" value={d?.daily.items} unit="개">
-          {d && <Change now={d.daily.items} prev={d.daily.prevItems} unit="개" />}
-        </Card>
-        <Card label={d ? `월간 방문 인원 (${Number(d.month.month.slice(5))}월)` : "월간 방문 인원"} value={d?.month.visitors} unit="명">
-          {d && (
-            <div className="mt-1 flex items-center justify-between gap-2">
-              <p className="num text-sm text-mut">방문률 {rate}%</p>
-              <Button size="sm" variant="quiet" onClick={() => setMonth(d.month.month)}>
-                날짜별 보기
+    <div className="shrink-0">
+      <div className="grid grid-cols-3 gap-3.5 max-[719px]:grid-cols-1">
+        <Card
+          label="일일 방문 인원"
+          sub={refDay}
+          value={d?.daily.visitors}
+          unit="명"
+          failed={failed}
+          action={
+            failed && (
+              <Button size="sm" icon="refresh" pending={ov.isFetching} onClick={() => void ov.refetch()} aria-label="숫자 다시 불러오기">
+                다시 불러오기
               </Button>
-            </div>
+            )
+          }
+        >
+          {d && <Change now={d.daily.visitors} prev={d.daily.prevVisitors} prevDay={d.prevDay} unit="명" />}
+        </Card>
+        <Card label="일일 제공 수량" sub={refDay} value={d?.daily.items} unit="개" failed={failed}>
+          {d && <Change now={d.daily.items} prev={d.daily.prevItems} prevDay={d.prevDay} unit="개" />}
+        </Card>
+        <Card
+          label="월간 방문 인원"
+          sub={d && `${Number(d.month.month.slice(5))}월`}
+          value={d?.month.visitors}
+          unit="명"
+          failed={failed}
+          action={
+            <Button ref={openRef} size="sm" icon="cal" onClick={() => setMonth(d?.month.month ?? todayKst().slice(0, 7))}>
+              날짜별 보기
+            </Button>
+          }
+        >
+          {d && (
+            <p className={cn(deltaClass, "whitespace-nowrap")}>
+              방문률 {rate}%<span className="max-[1399px]:hidden"> · 지원 고객 {formatCount(d.supportCustomers)}명 중</span>
+            </p>
           )}
         </Card>
       </div>
-      {d && (
-        <p className="mt-2 text-sm text-mut">
-          기준일 {dayWithWeekday(d.refDay)}, 견준 날 {dayWithWeekday(d.prevDay)}. 주말·공휴일은 건너뛰어요.
-          {d.holidaysUnknown && " 공휴일 목록을 받아오지 못해 이번에는 주말과 근로자의 날만 건너뛰었어요."}
-        </p>
-      )}
-      <MonthModal month={month} onMonthChange={setMonth} />
+      {d?.holidaysUnknown && <p className="mt-2 text-[13px] text-mut">공휴일 목록을 받아오지 못해 이번에는 주말과 근로자의 날만 건너뛰었어요.</p>}
+      <MonthModal month={month} onMonthChange={setMonth} restoreFocus={() => openRef.current?.focus()} />
     </div>
   );
 }
 
-/** 월별 일일 방문(예전 앱의 '월별 일일 방문' 창). */
-function MonthModal({ month, onMonthChange }: { month: string | null; onMonthChange: (m: string | null) => void }) {
+const headClass = "h-[34px] bg-surface2 px-4 text-[13px] font-bold text-mut";
+
+function DayTable({ rows }: { rows: { day: string; visitors: number }[] }) {
+  return (
+    <div className="overflow-hidden rounded-note ring-1 ring-line">
+      <table className="w-full text-[14.5px]">
+        <thead>
+          <tr>
+            <th scope="col" className={cn(headClass, "text-left")}>
+              일자
+            </th>
+            <th scope="col" className={cn(headClass, "text-right")}>
+              방문 인원
+            </th>
+          </tr>
+        </thead>
+        <tbody>
+          {rows.map((r) => (
+            <tr key={r.day}>
+              <td className="num h-[33px] border-t border-line2 px-4">{shortDayWeek(r.day, r.day)}</td>
+              <td className="num h-[33px] border-t border-line2 px-4 text-right">{formatCount(r.visitors)}명</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
+  );
+}
+
+/** 월별 일일 방문(숫자 카드의 '날짜별 보기'). 문 연 날만 두 줄로 나눠 보인다. */
+function MonthModal({ month, onMonthChange, restoreFocus }: { month: string | null; onMonthChange: (m: string | null) => void; restoreFocus: () => void }) {
   const q = useMonthDays(month);
   const thisMonth = todayKst().slice(0, 7);
+  const closeRef = useRef<HTMLButtonElement>(null);
   const shown = q.data;
+  // 문 연 날 = 다녀간 분이 있는 날.
+  const open = shown?.days.filter((d) => d.visitors > 0) ?? [];
+  const half = Math.ceil(open.length / 2);
+  const m = shown ? Number(shown.month.slice(5)) : month ? Number(month.slice(5)) : 0;
   return (
     <Modal
       open={month !== null}
       onOpenChange={(o) => !o && onMonthChange(null)}
       title="월별 일일 방문"
-      className="w-[min(92vw,26rem)]"
-      footer={<Button onClick={() => onMonthChange(null)}>닫기</Button>}
+      closeButton
+      className="w-[min(92vw,560px)]"
+      initialFocus={() => closeRef.current}
+      restoreFocus={restoreFocus}
+      footer={
+        <Button ref={closeRef} variant="primary" keys={["Esc"]} onClick={() => onMonthChange(null)}>
+          닫기
+        </Button>
+      }
     >
       {month && (
         <div className="mb-3 flex items-center justify-between">
-          <Button size="sm" variant="quiet" onClick={() => onMonthChange(addMonths(month, -1))}>
-            ‹ 이전 달
+          <Button size="sm" icon="left" onClick={() => onMonthChange(addMonths(month, -1))}>
+            이전 달
           </Button>
-          <p className="num font-bold" aria-live="polite">
+          <p className="num text-[17px] font-bold text-forest" aria-live="polite">
             {month.slice(0, 4)}년 {Number(month.slice(5))}월
           </p>
-          <Button size="sm" variant="quiet" disabled={month >= thisMonth} onClick={() => onMonthChange(addMonths(month, 1))}>
-            다음 달 ›
+          <Button size="sm" disabled={month >= thisMonth} onClick={() => onMonthChange(addMonths(month, 1))}>
+            다음 달
+            <Icon name="right" size={16} />
           </Button>
         </div>
       )}
       {q.isError ? (
-        <div role="alert" className="py-6 text-center">
-          <p className="text-mut">날짜별 방문을 불러오지 못했어요.</p>
-          <Button className="mt-3" size="sm" onClick={() => void q.refetch()}>
-            다시 불러오기
-          </Button>
+        <ErrorBox className="max-w-none!" title={`${month ? Number(month.slice(5)) : m}월 방문 기록을 불러오지 못했어요`} onRetry={() => void q.refetch()} retrying={q.isFetching} />
+      ) : !shown ? (
+        <div role="status" className="flex flex-col gap-2">
+          <span className="sr-only">불러오는 중…</span>
+          {Array.from({ length: 6 }, (_, i) => (
+            <span key={i} className="h-6 animate-pulse rounded-key bg-fillh" />
+          ))}
         </div>
-      ) : q.isPending ? (
-        <p className="py-6 text-center text-mut" aria-live="polite">
-          불러오는 중…
-        </p>
+      ) : open.length === 0 ? (
+        <p className="py-8 text-center text-mut">이 달에는 방문 기록이 없어요.</p>
       ) : (
-        <table className={cn("w-full text-[15px]", q.isFetching && "opacity-60")}>
-          <thead>
-            <tr className="border-b border-line text-left text-sm text-mut">
-              <th scope="col" className="py-2 font-semibold">
-                일자
-              </th>
-              <th scope="col" className="py-2 text-right font-semibold">
-                방문 인원
-              </th>
-            </tr>
-          </thead>
-          <tbody>
-            {(shown?.days ?? []).map((r) => (
-              <tr key={r.day} className="border-b border-line/60">
-                <td className="num py-1.5">{dayWithWeekday(r.day)}</td>
-                <td className={cn("num py-1.5 text-right", r.visitors === 0 && "text-mut")}>{formatCount(r.visitors)}명</td>
-              </tr>
-            ))}
-          </tbody>
-          {shown && (
-            <tfoot>
-              <tr className="font-bold">
-                <td className="py-2">합계</td>
-                <td className="num py-2 text-right">{formatCount(shown.total)}명</td>
-              </tr>
-            </tfoot>
-          )}
-        </table>
+        <div className={cn(q.isPlaceholderData && "opacity-50")} aria-busy={q.isPlaceholderData || undefined}>
+          <div className="grid grid-cols-2 items-start gap-3">
+            <DayTable rows={open.slice(0, half)} />
+            {open.length > half && <DayTable rows={open.slice(half)} />}
+          </div>
+          <p className="num mt-2.5 flex justify-between rounded-ctl bg-surface2 px-3.5 py-2.5 text-[15px] font-bold text-forest">
+            <span>
+              {m}월 합계 · 문 연 날 {open.length}일
+            </span>
+            <span>{formatCount(shown.total)}명</span>
+          </p>
+        </div>
       )}
     </Modal>
   );

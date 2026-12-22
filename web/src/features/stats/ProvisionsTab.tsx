@@ -1,324 +1,397 @@
 import type { ColumnDef } from "@tanstack/react-table";
 import { useQueryClient } from "@tanstack/react-query";
-import { useMemo, useRef, useState } from "react";
-import { deleteProvision, exportProvisions, goneMessage, refreshAfterProvisionChange, useProvisionList, type ProvisionRow, type ProvisionSort } from "../../api/stats";
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useLocation, useNavigate } from "react-router";
+import { ApiError } from "../../api/client";
+import { exportProvisions, goneMessage, refreshAfterProvisionChange, useProvision, useProvisionList, type ProvisionRow, type ProvisionSort } from "../../api/stats";
 import { Button } from "../../components/Button";
-import { ConfirmDialog } from "../../components/ConfirmDialog";
 import { DataTable } from "../../components/DataTable";
+import { DateRangePicker, type DateRange } from "../../components/DateRangePicker";
+import { EmptyState } from "../../components/EmptyState";
+import { ErrorBox } from "../../components/ErrorBox";
+import { Kbd } from "../../components/Kbd";
+import { Note } from "../../components/Note";
+import { Segmented } from "../../components/Segmented";
+import { SidePanel, SplitView } from "../../components/SidePanel";
+import { Tag } from "../../components/Tag";
 import { toastError, toastInfo, toastSuccess } from "../../components/toast";
 import { cn } from "../../lib/cn";
 import { formatCount, formatDateTime, formatDay, todayKst } from "../../lib/format";
-import { inputClass } from "../../components/Field";
-import { EditProvisionDialog, REQUESTED } from "./EditProvisionDialog";
+import { josa } from "../../lib/josa";
+import { useSlashFocus } from "../../lib/useSlashFocus";
 import { download, provisionSheet } from "./exports";
-import { FilterRow, SearchBar, useClampPage, useListState } from "./ListControls";
-import { QUICK_RANGES, quickRange } from "./periods";
-import { ErrorBox } from "../../components/ErrorBox";
-
+import { countOf, ExportButton, FieldSelect, PageSizeSelect, SearchField, StateCard, ToolRow, useClampPage, useListState } from "./ListControls";
+import { EXPORT_FAILED, points, withFallback } from "./messages";
+import { QUICK_RANGES, quickRange, rangeText, shortDay } from "./periods";
+import { ProvisionPanel } from "./ProvisionPanel";
 
 const FIELDS = [
   { id: "date", label: "제공일" },
   { id: "name", label: "고객명" },
   { id: "birth", label: "생년월일" },
-  { id: "items", label: "가져간 품목" },
+  { id: "items", label: "받은 것" },
   { id: "handler", label: "처리자" },
 ];
 
-const money = (n: number) => formatCount(Math.round(n * 10) / 10);
+/** 고친 줄을 옅은 초록으로 보이는 시간. */
+const FLASH_MS = 2000;
 
-/** 품목 줄들을 칸마다 한 줄씩. 품목이 둘 이상이면 아래에 소계(예전 앱의 품목별 줄 + 소계 줄). */
-function Lines({ row, pick, total, align = "left" }: { row: ProvisionRow; pick: (it: ProvisionRow["items"][number]) => string; total?: string; align?: "left" | "right" }) {
+/** 품목 줄들을 칸마다 한 줄씩. 품목이 둘 이상이면 아래에 소계. 칸끼리 줄 높이를 맞춘다. */
+function Lines({ row, pick, total, right = false }: { row: ProvisionRow; pick: (it: ProvisionRow["items"][number]) => string; total?: string; right?: boolean }) {
   return (
-    <ul className={cn("space-y-0.5", align === "right" && "text-right")}>
+    <ul className={cn(right && "num text-right")}>
       {row.items.map((it, i) => (
-        <li key={i} className="truncate">
+        <li key={i} className="h-[27px] truncate leading-[27px]">
           {pick(it)}
         </li>
       ))}
-      {row.items.length > 1 && (
-        <li className="border-t border-line pt-0.5 font-semibold">{total ?? <span className="text-mut">소계</span>}</li>
-      )}
+      {row.items.length > 1 && <li className="mt-[3px] h-[27px] border-t border-dashed border-line leading-[27px] font-extrabold text-forest">{total}</li>}
     </ul>
   );
 }
+const line = "leading-[27px]";
+// 품목이 여럿이면 칸이 길어지므로 위에 맞추고, 한 줄짜리는 가운데로 보이게 위아래 여백을 준다.
+const tall = "align-top py-[11px]!";
+const top = `${tall} whitespace-nowrap`;
 
-export function ProvisionsTab({ manager }: { manager: boolean }) {
+function CustomerName({ row }: { row: ProvisionRow }) {
+  return (
+    <span className={cn("flex items-center gap-2", line)}>
+      <b className="max-w-36 truncate font-bold">{row.customerName}</b>
+      {row.lifelove && <Tag tone="green">생명사랑</Tag>}
+    </span>
+  );
+}
+
+// 좁은 창에서는 덜 중요한 칸부터 감춘다: 생년월일 → 비고 → 점수 → 처리자(모두 오른쪽 판에서 볼 수 있다).
+const wideColumns: ColumnDef<ProvisionRow>[] = [
+  { id: "date", accessorFn: (r) => r.providedAt, header: "제공일시", meta: { className: top }, cell: ({ row }) => <span className={cn("num", line)}>{formatDateTime(row.original.providedAt)}</span> },
+  { id: "name", accessorFn: (r) => r.customerName, header: "고객", meta: { className: top }, cell: ({ row }) => <CustomerName row={row.original} /> },
+  {
+    id: "birth",
+    header: "생년월일",
+    enableSorting: false,
+    meta: { className: cn(top, "max-[1559px]:hidden") },
+    cell: ({ row }) => <span className={cn("num text-mut", line)}>{formatDay(row.original.customerBirth)}</span>,
+  },
+  {
+    id: "items",
+    header: "받은 것",
+    enableSorting: false,
+    meta: { className: cn(tall, "max-w-64 min-w-32") },
+    cell: ({ row }) => <Lines row={row.original} pick={(it) => it.name} total="소계" />,
+  },
+  {
+    id: "qty",
+    header: "수량",
+    enableSorting: false,
+    meta: { align: "right", className: top },
+    cell: ({ row }) => <Lines row={row.original} right pick={(it) => formatCount(it.quantity)} total={formatCount(row.original.items.reduce((a, it) => a + it.quantity, 0))} />,
+  },
+  {
+    id: "price",
+    header: "점수",
+    enableSorting: false,
+    meta: { align: "right", className: cn(top, "max-[1279px]:hidden") },
+    cell: ({ row }) => <Lines row={row.original} right pick={(it) => points(it.price)} total=" " />,
+  },
+  {
+    id: "total",
+    header: "합계",
+    enableSorting: false,
+    meta: { align: "right", className: top },
+    cell: ({ row }) => <Lines row={row.original} right pick={(it) => points(it.price * it.quantity)} total={points(row.original.total)} />,
+  },
+  {
+    id: "handler",
+    accessorFn: (r) => r.handledBy,
+    header: "처리자",
+    meta: { className: cn(top, "max-[1099px]:hidden") },
+    cell: ({ row }) => <span className={cn("block max-w-56 truncate max-[1599px]:max-w-40", line)} title={row.original.handledBy ?? undefined}>{row.original.handledBy ?? "-"}</span>,
+  },
+  {
+    id: "note",
+    header: "비고",
+    enableSorting: false,
+    meta: { className: cn(tall, "min-w-32 max-w-[262px] max-[1439px]:hidden") },
+    // 두 줄까지 보이고 넘치면 줄인다. 전체는 오른쪽 판에서 본다.
+    cell: ({ row }) =>
+      row.original.note && (
+        <span className="mt-[3px] line-clamp-2 text-[13.5px] leading-[1.45] break-words text-mut" title={row.original.note}>
+          {row.original.note}
+        </span>
+      ),
+  },
+];
+
+/** 판이 열렸을 때의 좁은 목록: 한 제공 = 한 줄. */
+const brief = (r: ProvisionRow) => (r.items.length > 1 ? `${r.items[0]!.name} 외 ${r.items.length - 1}개` : (r.items[0]?.name ?? "-"));
+const narrowColumns: ColumnDef<ProvisionRow>[] = [
+  { id: "date", accessorFn: (r) => r.providedAt, header: "제공일시", meta: { className: "whitespace-nowrap" }, cell: ({ row }) => <ShortWhen iso={row.original.providedAt} /> },
+  { id: "name", accessorFn: (r) => r.customerName, header: "고객", meta: { className: "whitespace-nowrap" }, cell: ({ row }) => <CustomerName row={row.original} /> },
+  { id: "items", header: "받은 것", enableSorting: false, meta: { className: "max-w-56 max-[1499px]:hidden" }, cell: ({ row }) => <span className="block truncate">{brief(row.original)}</span> },
+  { id: "total", header: "합계", enableSorting: false, meta: { align: "right", className: "max-[1349px]:hidden" }, cell: ({ row }) => <span className="num">{points(row.original.total)}</span> },
+];
+
+function ShortWhen({ iso }: { iso: string }) {
+  const full = formatDateTime(iso);
+  const day = todayKst(new Date(iso));
+  return (
+    <span className="num">
+      <span className="text-mut">{shortDay(day)}</span> {full.slice(-5)}
+    </span>
+  );
+}
+
+/** 제공 내역(REC-01~04). 열린 제공은 주소(/records/:id)에 남는다. */
+export function ProvisionsTab({ manager, openId }: { manager: boolean; openId: number | null }) {
   const qc = useQueryClient();
-  const [range, setRange] = useState(() => quickRange("today"));
-  const s = useListState<ProvisionSort>("date");
-  const params = { ...range, ...s.search, sort: s.sort.id, dir: s.sort.dir, page: s.page, pageSize: s.pageSize };
-  const rangeInvalid = range.from > range.to;
-  const list = useProvisionList(params, !rangeInvalid);
-  // 날짜 칸은 다 고친 뒤(칸을 떠나거나 Enter) 반영한다. 연도를 치는 동안 요청·검색 비우기가 일어나지 않게.
-  const [dateDraft, setDateDraft] = useState(range);
-  const searchRef = useRef<HTMLInputElement>(null);
-  const data = list.data;
-  useClampPage(data, s.page, s.setPage);
-  const [editing, setEditing] = useState<ProvisionRow | null>(null);
-  // 닫힌 뒤에도 창을 잠깐 남겨 두어야 초점을 돌려줄 수 있어서, 대상과 열림을 따로 둔다.
-  const [deleting, setDeleting] = useState<ProvisionRow | null>(null);
-  const [deleteOpen, setDeleteOpen] = useState(false);
-  const [exporting, setExporting] = useState(false);
-
-  const changeRange = (r: { from: string; to: string }) => {
-    setDateDraft(r);
-    if (r.from === range.from && r.to === range.to) return;
-    setRange(r);
-    s.resetSearch();
-  };
-  const commitDates = () => {
-    const r = { from: dateDraft.from || range.from, to: dateDraft.to || range.to };
-    changeRange(r);
-  };
+  const navigate = useNavigate();
   const today = todayKst();
+  // 방문 일자에서 연 제공이면 그날 목록부터(그 줄이 왼쪽에 보이게).
+  const startDay = (useLocation().state as { day?: string } | null)?.day;
+  const [range, setRange] = useState<DateRange>(() => (openId !== null && startDay ? { from: startDay, to: startDay } : quickRange("today")));
+  const s = useListState<ProvisionSort>("date", "desc");
+  const inverted = range.from > range.to;
+  const list = useProvisionList({ ...range, ...s.search, sort: s.sort.id, dir: s.sort.dir, page: s.page, pageSize: s.pageSize }, !inverted);
+  const data = inverted ? undefined : list.data;
+  useClampPage(data, s.page, s.setPage);
+  const rows = data?.provisions;
 
-  const columns = useMemo<ColumnDef<ProvisionRow>[]>(
-    () => [
-      {
-        id: "date",
-        accessorFn: (r) => r.providedAt,
-        header: "제공일시",
-        cell: ({ row }) => <span className="num whitespace-nowrap">{formatDateTime(row.original.providedAt)}</span>,
-      },
-      {
-        id: "name",
-        accessorFn: (r) => r.customerName,
-        header: "고객명",
-        cell: ({ row }) => (
-          <span className="flex items-center gap-1.5 font-semibold">
-            <span className="max-w-32 truncate">{row.original.customerName}</span>
-            {row.original.lifelove && <span className="rounded-full bg-mint px-1.5 text-xs font-semibold text-forest">생명사랑</span>}
-          </span>
-        ),
-      },
-      { id: "birth", header: "생년월일", enableSorting: false, cell: ({ row }) => <span className="num whitespace-nowrap">{formatDay(row.original.customerBirth)}</span> },
-      {
-        id: "items",
-        header: "가져간 품목",
-        enableSorting: false,
-        meta: { className: "max-w-56" },
-        cell: ({ row }) => <Lines row={row.original} pick={(it) => it.name} />,
-      },
-      {
-        id: "qty",
-        header: "수량",
-        enableSorting: false,
-        meta: { align: "right" },
-        cell: ({ row }) => (
-          <span className="num">
-            <Lines row={row.original} align="right" pick={(it) => formatCount(it.quantity)} total={formatCount(row.original.items.reduce((a, it) => a + it.quantity, 0))} />
-          </span>
-        ),
-      },
-      {
-        id: "price",
-        header: "단가",
-        enableSorting: false,
-        meta: { align: "right" },
-        cell: ({ row }) => (
-          <span className="num">
-            <Lines row={row.original} align="right" pick={(it) => money(it.price)} total=" " />
-          </span>
-        ),
-      },
-      {
-        id: "total",
-        header: "총가격",
-        enableSorting: false,
-        meta: { align: "right" },
-        cell: ({ row }) =>
-          row.original.items.length > 1 ? (
-            <span className="num">
-              <Lines row={row.original} align="right" pick={(it) => money(it.price * it.quantity)} total={money(row.original.total)} />
-            </span>
-          ) : (
-            <span className="num">{money(row.original.total)}</span>
-          ),
-      },
-      { id: "handler", accessorFn: (r) => r.handledBy, header: "처리자", cell: ({ row }) => <span className="block max-w-40 truncate">{row.original.handledBy ?? "-"}</span> },
-      {
-        id: "note",
-        header: "비고",
-        enableSorting: false,
-        meta: { className: "min-w-32 max-w-56" },
-        // 두 줄까지 보이고 넘치면 줄인다. 전체는 고치기 창(제공 내역 판)에서 본다.
-        cell: ({ row }) =>
-          row.original.note ? (
-            <span className="line-clamp-2 break-words" title={row.original.note}>
-              {row.original.note}
-            </span>
-          ) : (
-            <span className="text-mut">-</span>
-          ),
-      },
-      {
-        id: "actions",
-        header: "관리",
-        enableSorting: false,
-        meta: { align: "center" },
-        cell: ({ row }) => (
-          <div className="flex justify-center gap-1">
-            <Button size="sm" variant="quiet" onClick={() => setEditing(row.original)} aria-label={`${row.original.customerName} ${formatDateTime(row.original.providedAt)} 제공 내역 고치기`}>
-              고치기
-            </Button>
-            <Button
-              size="sm"
-              variant="quiet"
-              className="text-red hover:text-red2"
-              onClick={() => {
-                setDeleting(row.original);
-                setDeleteOpen(true);
-              }}
-              aria-label={`${row.original.customerName} ${formatDateTime(row.original.providedAt)} 제공 내역 지우기`}
-            >
-              지우기
-            </Button>
-          </div>
-        ),
-      },
-    ],
+  const searchRef = useRef<HTMLInputElement>(null);
+  const focusRows = useRef<((id?: string) => boolean | void) | null>(null);
+  useSlashFocus(searchRef);
+  const [exporting, setExporting] = useState(false);
+  const [flash, setFlash] = useState<number | null>(null);
+  useEffect(() => {
+    if (flash === null) return;
+    const t = setTimeout(() => setFlash(null), FLASH_MS);
+    return () => clearTimeout(t);
+  }, [flash]);
+
+  const changeRange = useCallback(
+    (r: DateRange) => {
+      setRange(r);
+      s.resetSearch();
+    },
+    // resetSearch는 상태 설정 함수만 쓴다.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
     [],
   );
 
+  // ── 오른쪽 판 ──
+  const seed = rows?.find((r) => r.id === openId);
+  const one = useProvision(openId, seed);
+  const gone = one.isError ? goneMessage(one.error) : null;
+  // 새로 받지 못해도(연결이 잠깐 끊김 등) 목록에 있는 줄이면 그 내용으로 보인다. 저장할 때 서버가 판 번호를 다시 본다.
+  const opened = one.data?.provision ?? (gone ? undefined : seed);
+  const open = (r: ProvisionRow) => r.id !== openId && void navigate(`/records/${r.id}`, { replace: openId !== null });
+  const close = () => void navigate("/records", { replace: true });
+
+  // 주소로 바로 연 제공이 지금 기간 밖이면 그날로 옮겨, 왼쪽 목록에 그 줄이 보이게 한다(처음 한 번만).
+  const arriving = useRef(openId);
+  useEffect(() => {
+    if (arriving.current === null || !opened) return;
+    if (opened.id === arriving.current) {
+      const day = todayKst(new Date(opened.providedAt));
+      if (day < range.from || day > range.to) changeRange({ from: day, to: day });
+    }
+    arriving.current = null;
+  }, [opened, range, changeRange]);
+
+  // 닫으면 초점은 그 줄로(지웠으면 다음 줄로). 그 줄이 목록에 없으면 찾기 칸으로.
+  const lastOpen = useRef(openId);
+  const focusNext = useRef<string | null>(null);
+  useEffect(() => {
+    const was = lastOpen.current;
+    lastOpen.current = openId;
+    if (was === null || openId !== null) return;
+    const id = focusNext.current ?? String(was);
+    focusNext.current = null;
+    if (!focusRows.current?.(id)) searchRef.current?.focus();
+  }, [openId]);
+  const neighbor = () => {
+    const i = rows?.findIndex((r) => r.id === openId) ?? -1;
+    const n = i < 0 ? undefined : (rows![i + 1] ?? rows![i - 1]);
+    return n ? String(n.id) : null;
+  };
+  // 지우고 나면 목록을 다시 받은 뒤라, 다음 줄은 지우기 전에 알아 둔다.
+  const nextRow = useRef<string | null>(null);
+  if (rows?.some((r) => r.id === openId)) nextRow.current = neighbor();
+
+  useEffect(() => {
+    if (!gone) return;
+    toastError(undefined, gone);
+    void navigate("/records", { replace: true });
+    void refreshAfterProvisionChange(qc, openId ?? undefined);
+  }, [gone, navigate, qc, openId]);
+
   async function doExport() {
-    if (exporting || rangeInvalid) return;
+    if (exporting || inverted) return;
     setExporting(true);
     try {
       const search = s.flush();
-      const rows = await exportProvisions({ ...range, ...search, sort: s.sort.id, dir: s.sort.dir });
-      if (!rows.length) toastInfo("내려받을 제공 내역이 없어요.");
-      else await download(provisionSheet(rows));
+      const all = await exportProvisions({ ...range, ...search, sort: s.sort.id, dir: s.sort.dir });
+      if (!all.length) toastInfo("내려받을 제공 내역이 없어요.");
+      else {
+        const sheet = provisionSheet(all);
+        await download(sheet);
+        toastSuccess(`${sheet.filename}를 내려받았어요.`);
+      }
     } catch (err) {
-      toastError(err, "내려받지 못했어요. 잠시 뒤 다시 시도하세요.");
+      toastError(withFallback(err, EXPORT_FAILED));
     } finally {
       setExporting(false);
     }
   }
 
-  const filtered = s.search.q !== "" || (s.search.field !== "" && s.search.fq !== "");
-  return (
-    <>
-      <FilterRow
-        actions={
-          <Button pending={exporting} disabled={rangeInvalid} onClick={() => void doExport()}>
-            엑셀 내려받기
-          </Button>
-        }
-      >
-        <div>
-          <label htmlFor="prov-from" className="mb-1.5 block text-sm font-semibold">
-            시작일
-          </label>
-          <input
-            id="prov-from"
-            type="date"
-            max={today}
-            value={dateDraft.from}
-            onChange={(e) => setDateDraft({ ...dateDraft, from: e.target.value })}
-            onBlur={commitDates}
-            onKeyDown={(e) => e.key === "Enter" && commitDates()}
-            className={inputClass(rangeInvalid, "num w-40")}
-          />
-        </div>
-        <div>
-          <label htmlFor="prov-to" className="mb-1.5 block text-sm font-semibold">
-            끝일
-          </label>
-          <input
-            id="prov-to"
-            type="date"
-            max={today}
-            value={dateDraft.to}
-            onChange={(e) => setDateDraft({ ...dateDraft, to: e.target.value })}
-            onBlur={commitDates}
-            onKeyDown={(e) => e.key === "Enter" && commitDates()}
-            className={inputClass(rangeInvalid, "num w-40")}
-          />
-        </div>
-        <div role="group" aria-label="기간 바로 고르기" className="flex flex-wrap gap-1">
-          {QUICK_RANGES.map((r) => {
-            const v = quickRange(r.id, today);
-            const on = v.from === range.from && v.to === range.to;
-            return (
-              <button
-                key={r.id}
-                type="button"
-                aria-pressed={on}
-                onClick={() => changeRange(v)}
-                className={cn(
-                  "h-10 rounded-ctl px-3 text-[15px] font-semibold transition-[background-color,color] duration-150 ease-out",
-                  on ? "bg-forest text-on" : "text-mut hover:bg-chip hover:text-ink",
-                )}
-              >
-                {r.label}
-              </button>
-            );
-          })}
-        </div>
-      </FilterRow>
-      {rangeInvalid && (
-        <p role="alert" className="mb-3 text-sm font-medium text-red">
-          시작일이 끝일보다 늦어요. 기간을 다시 고르세요.
-        </p>
-      )}
+  const quicks = QUICK_RANGES.map((q) => ({ ...q, ...quickRange(q.id, today) }));
+  const quick = quicks.find((q) => q.from === range.from && q.to === range.to)?.id ?? "";
+  const splitOpen = openId !== null && !gone;
+  const clearSearch = () => {
+    s.resetSearch();
+    searchRef.current?.focus();
+  };
 
-      <SearchBar state={s} fields={FIELDS} placeholder="고객명, 생년월일, 품목, 처리자…" inputRef={searchRef} />
-
-      {list.isError && !rangeInvalid ? (
+  let body: ReactNode;
+  if (inverted)
+    body = (
+      <StateCard>
+        <EmptyState title="기간을 다시 골라 주세요">
+          {`시작일 ${josa(shortDay(range.from), "이/가")} 끝일 ${shortDay(range.to)}보다 늦어요.\n날짜를 고치거나 기간 바로 고르기를 눌러요.`}
+        </EmptyState>
+      </StateCard>
+    );
+  else if (list.isError)
+    body = (
+      <StateCard>
         <ErrorBox title="제공 내역을 불러오지 못했어요" onRetry={() => void list.refetch()} retrying={list.isFetching} />
-      ) : (
-        <DataTable
-          label="물품 제공 내역"
-          columns={columns}
-          data={rangeInvalid ? [] : data?.provisions}
-          getRowId={(p) => String(p.id)}
-          loading={list.isPending && !rangeInvalid}
-          refreshing={list.isFetching && !list.isPending}
-          pageSize={s.pageSize}
-          empty={
-            <span>
-              조건에 맞는 제공 내역이 없어요.
-              <span className="mt-1 block text-sm text-mut">{filtered ? "검색어를 바꾸거나 기간을 다시 골라 보세요." : "기간을 다시 골라 보세요."}</span>
-            </span>
-          }
-          server={{
-            total: rangeInvalid ? 0 : (data?.total ?? 0),
-            pageIndex: s.page - 1,
-            onPageChange: (i) => s.setPage(i + 1),
-            sorting: s.sorting,
-            onSortingChange: s.onSortingChange,
-          }}
-        />
-      )}
-
-      <EditProvisionDialog target={editing} manager={manager} onClose={() => setEditing(null)} />
-      {deleting && (
-        <ConfirmDialog
-          open={deleteOpen}
-          onOpenChange={setDeleteOpen}
-          title={manager ? "이 제공 내역을 지울까요?" : "제공 내역 삭제를 요청할까요?"}
-          description={
-            <>
-              {deleting.customerName}, {formatDateTime(deleting.providedAt)} 제공 내역이에요.{" "}
-              {manager ? "지우면 되돌릴 수 없어요. 그날 이 고객의 다른 제공이 없으면 방문 기록도 함께 지워져요." : "책임자가 승인하면 지워져요."}
-            </>
-          }
-          confirmLabel={manager ? "제공 내역 지우기" : "삭제 요청"}
-          destructive
-          restoreFocus={manager ? () => searchRef.current?.focus() : undefined}
-          onConfirm={async () => {
-            try {
-              const r = await deleteProvision(deleting.id, deleting.version);
-              toastSuccess(r.kind === "requested" ? REQUESTED : "제공 내역을 지웠어요.");
-            } catch (err) {
-              const gone = goneMessage(err);
-              if (!gone) throw err;
-              toastError(undefined, gone);
+      </StateCard>
+    );
+  else if (data && data.total === 0)
+    body = (
+      <StateCard>
+        {s.search.q ? (
+          <EmptyState
+            title={`${josa(`‘${s.search.q}’`, "(으)로")} 찾은 제공 내역이 없어요`}
+            action={
+              <Button size="sm" onClick={clearSearch}>
+                검색어 지우기
+              </Button>
             }
-            await refreshAfterProvisionChange(qc);
+          >
+            검색어를 바꾸거나 기간을 다시 골라 보세요.
+          </EmptyState>
+        ) : (
+          <EmptyState title="이 기간에 제공 내역이 없어요">기간을 다시 골라 보세요. 주말·공휴일엔 제공이 없어요.</EmptyState>
+        )}
+      </StateCard>
+    );
+  else
+    body = (
+      <DataTable
+        fill
+        label="제공 내역"
+        columns={splitOpen ? narrowColumns : wideColumns}
+        data={rows}
+        getRowId={(p) => String(p.id)}
+        loading={list.isPending}
+        refreshing={list.isFetching && !list.isPending}
+        pageSize={s.pageSize}
+        onOpenRow={open}
+        isSelected={(r) => r.id === openId}
+        rowClass={(r) => (r.id === flash ? "bg-mint2! transition-colors duration-150" : undefined)}
+        focusRowsRef={focusRows}
+        compactPager={splitOpen}
+        footHint={
+          <span className="flex items-center gap-1">
+            <Kbd keys={["↑", "↓"]} /> 옮기기 · <Kbd keys={["Enter"]} /> 열기 · <Kbd keys={["/"]} /> 찾기
+          </span>
+        }
+        countText={(r) => `${rangeText(range, today)} ${manager ? "" : "지원 고객 "}${countOf(r, "건")}`}
+        footExtra={<PageSizeSelect state={s} />}
+        server={{
+          total: data?.total ?? 0,
+          pageIndex: s.page - 1,
+          onPageChange: (i) => s.setPage(i + 1),
+          sorting: s.sorting,
+          onSortingChange: s.onSortingChange,
+        }}
+      />
+    );
+
+  let panel: ReactNode = null;
+  if (splitOpen) {
+    if (opened)
+      panel = (
+        <ProvisionPanel
+          key={opened.id}
+          provision={opened}
+          customer={one.data?.customer ?? null}
+          manager={manager}
+          onClose={close}
+          onSaved={(changed) => {
+            if (changed) setFlash(opened.id);
+            close();
+          }}
+          onDeleted={(removed) => {
+            if (removed) focusNext.current = nextRow.current;
+            close();
+          }}
+          onGone={() => {
+            focusNext.current = nextRow.current;
+            close();
           }}
         />
+      );
+    else
+      panel = (
+        <SidePanel key={openId} title="제공 내역" onClose={close}>
+          {one.isError ? (
+            <ErrorBox title="제공 내역을 불러오지 못했어요" onRetry={() => void one.refetch()} retrying={one.isFetching}>
+              {one.error instanceof ApiError && one.error.status >= 400 && one.error.status < 500 ? one.error.message : undefined}
+            </ErrorBox>
+          ) : (
+            <PanelSkeleton />
+          )}
+        </SidePanel>
+      );
+  }
+
+  return (
+    <SplitView panel={panel}>
+      <ToolRow>
+        <SearchField state={s} inputRef={searchRef} focusRowsRef={focusRows} autoFocus={openId === null} />
+        {!splitOpen && <FieldSelect state={s} fields={FIELDS} />}
+        <DateRangePicker value={range} onChange={changeRange} quicks={quicks} />
+        {!splitOpen && (
+          <>
+            <Segmented label="기간 바로 고르기" hideLabel value={quick} options={quicks.map((q) => ({ value: q.id as string, label: q.label }))} onChange={(id) => changeRange(pickRange(quicks, id))} />
+            <ExportButton pending={exporting} disabled={!data?.total} onClick={() => void doExport()} />
+          </>
+        )}
+      </ToolRow>
+      {!manager && !splitOpen && (
+        <Note className="shrink-0">지원 중인 고객의 내역만 보여요. 고치기·지우기는 책임자가 승인하면 반영돼요. 위 숫자는 모든 고객을 세요.</Note>
       )}
-    </>
+      {body}
+    </SplitView>
+  );
+}
+
+/** 바로 고르기 목록에서 고른 기간. */
+export function pickRange(quicks: readonly { id: string; from: string; to: string }[], id: string): DateRange {
+  const q = quicks.find((x) => x.id === id)!;
+  return { from: q.from, to: q.to };
+}
+
+export function PanelSkeleton() {
+  return (
+    <div role="status" className="flex flex-col gap-3 pt-2">
+      <span className="sr-only">불러오는 중…</span>
+      {["w-1/2", "w-full", "w-5/6", "w-2/3"].map((w) => (
+        <span key={w} className={cn("h-7 animate-pulse rounded-key bg-fillh", w)} />
+      ))}
+    </div>
   );
 }

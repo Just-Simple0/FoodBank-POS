@@ -79,12 +79,6 @@
   --shadow4: rgba(10, 30, 14, 0.24); /* 가운데 창 · 알림 */
   --scrim: rgba(22, 61, 32, 0.32); /* 창 뒤 가림막 */
   --glow: rgba(64, 173, 73, 0.22); /* 초점 번짐 */
-  /*
-   * 4판 묶음에 없는 앱 쪽 이름. 기록 탭의 늘고 줄어듦(예전 앱처럼 늘면 빨강, 줄면 파랑, 글자로도 '증가·감소').
-   * 기록 탭 PR에서 다시 본다.
-   */
-  --rise: var(--red);
-  --fall: #1d4e89;
 }
 
 @theme {
@@ -168,8 +162,6 @@
   --color-info: var(--info);
   --color-scrim: var(--scrim);
   --color-glow: var(--glow);
-  --color-rise: var(--rise);
-  --color-fall: var(--fall);
 }
 
 @layer base {
