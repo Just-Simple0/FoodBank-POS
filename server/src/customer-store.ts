@@ -2,6 +2,8 @@ import { audit, notify } from "./access.js";
 import {
   COLUMN,
   CUSTOMER_COLS,
+  digestWithoutNote,
+  fieldsOf,
   NAME_NORM_SQL,
   normalizeName,
   type Changes,
@@ -9,7 +11,7 @@ import {
   type CustomerFields,
   type FieldName,
 } from "./customer-data.js";
-import { applyImport, planImport, sameSummary, type ImportMode, type ImportRow, type ImportSummary } from "./customer-import.js";
+import { applyImport, planImport, sameSummary, type ImportMode, type ImportRow, type ImportSummary, type StopView } from "./customer-import.js";
 import type { Client, Queryable } from "./db.js";
 import { HttpError } from "./errors.js";
 import type { ProvisionChanges } from "./provision-store.js";
@@ -58,14 +60,15 @@ export async function insertCustomer(db: Queryable, v: CustomerFields, actor: st
   return rows[0]!.id;
 }
 
-export async function updateCustomer(db: Queryable, id: number, changes: Changes, actor: string): Promise<void> {
+/** 바뀐 칸만 고치고 새 판(version)을 돌려준다. */
+export async function updateCustomer(db: Queryable, id: number, changes: Changes, actor: string): Promise<string> {
   const keys = Object.keys(changes) as FieldName[];
   const sets = keys.map((k, i) => `${COLUMN[k]} = $${i + 2}`);
-  await db.query(`UPDATE customers SET ${sets.join(", ")}, updated_at = clock_timestamp(), updated_by = $${keys.length + 2} WHERE id = $1`, [
-    id,
-    ...keys.map((k) => changes[k]!.to),
-    actor,
-  ]);
+  const { rows } = await db.query<{ version: string }>(
+    `UPDATE customers SET ${sets.join(", ")}, updated_at = clock_timestamp(), updated_by = $${keys.length + 2} WHERE id = $1 RETURNING updated_at::text AS version`,
+    [id, ...keys.map((k) => changes[k]!.to), actor],
+  );
+  return rows[0]!.version;
 }
 
 /**
@@ -81,9 +84,9 @@ export async function deleteCustomer(db: Queryable, id: number): Promise<void> {
 
 type ApprovalPayload =
   | { type: "customer_add"; payload: { customer: CustomerFields; allowDuplicate: boolean } }
-  | { type: "customer_update"; targetId: number; payload: { version: string; allowDuplicate: boolean }; changes: Changes }
+  | { type: "customer_update"; targetId: number; payload: { version: string; allowDuplicate: boolean; /** 비고를 뺀 칸을 줄인 값(digestWithoutNote) */ rest: string }; changes: Changes }
   | { type: "customer_delete"; targetId: number; payload: { version: string; name: string; birth: string | null } }
-  | { type: "customer_bulk_upload"; payload: { rows: ImportRow[]; mode: ImportMode; summary: ImportSummary } }
+  | { type: "customer_bulk_upload"; payload: { rows: ImportRow[]; mode: ImportMode; summary: ImportSummary; /** 중단될 고객(승인 화면에 보일 이름) */ stop: StopView[] } }
   // 통계 화면의 제공 기록 고치기·지우기·생명사랑 취소(6단계). summary는 승인 화면에 보일 이름·제공일시.
   | { type: "provision_update"; targetId: number; payload: { version: number; summary: ProvisionSummary }; changes: ProvisionChanges }
   | { type: "provision_delete"; targetId: number; payload: { version: number; summary: ProvisionSummary } }
@@ -152,10 +155,11 @@ export async function applyApproval(c: Client, a: ApprovalRow, actor: string, to
     }
     case "customer_update": {
       const id = Number(a.target_id);
-      const p = a.payload as { version: string };
+      const p = a.payload as { version: string; rest?: string };
       const cur = await lockCustomer(c, id);
       if (!cur) throw targetGone();
-      if (cur.version !== p.version) throw stale();
+      // 요청한 뒤 비고만 바뀌었으면 반영한다. 요청에는 비고가 없으니 그 비고는 그대로 남는다.
+      if (cur.version !== p.version && (!p.rest || digestWithoutNote(fieldsOf(cur)) !== p.rest)) throw stale();
       const changes = (a.changes ?? {}) as Changes;
       if ((changes.name || changes.birth) && !allowDuplicate) {
         const name = (changes.name?.to as string | undefined) ?? cur.name;
@@ -176,10 +180,11 @@ export async function applyApproval(c: Client, a: ApprovalRow, actor: string, to
       return { customerId: id };
     }
     case "customer_bulk_upload": {
-      const p = a.payload as { rows: ImportRow[]; mode: ImportMode; summary: ImportSummary };
+      const p = a.payload as { rows: ImportRow[]; mode: ImportMode; summary: ImportSummary; stop?: StopView[] };
       await c.query("LOCK TABLE customers IN SHARE ROW EXCLUSIVE MODE");
       // 여러 줄 올리기는 담당자만 승인 요청을 하므로 담당자 규칙으로 다시 계획한다.
-      const plan = await planImport(c, p.rows, p.mode, today, { staff: true });
+      // stop이 없으면 상태·구분·분류를 읽지 않던 때(#35 전)의 요청이라, 책임자와 담당자가 그때 본 결과로 계획한다.
+      const plan = await planImport(c, p.rows, p.mode, today, { staff: true, ignoreHidden: p.stop === undefined });
       if (!sameSummary(plan.summary, p.summary)) {
         throw new HttpError(409, "PREVIEW_STALE", "요청한 뒤 고객 정보가 바뀌어 결과가 달라졌어요. 거절하고 다시 올려 달라고 하세요.", { summary: plan.summary });
       }

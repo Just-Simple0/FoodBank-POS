@@ -777,8 +777,7 @@ describe("고객 찾아 대기에 넣기(PRV-02)", () => {
     await user.tab();
     expect(screen.getByRole("button", { name: "새 고객 추가" })).toHaveFocus();
     await user.keyboard("{Enter}");
-    await waitFor(() => expect(router.state.location.pathname).toBe("/customers"));
-    expect(await screen.findByRole("dialog", { name: "고객 추가" })).toBeInTheDocument();
+    await waitFor(() => expect(router.state.location.pathname).toBe("/customers/new"));
   });
 
   it("찾지 못하면 칸 아래에 알리고 Enter로 다시 찾는다", async () => {

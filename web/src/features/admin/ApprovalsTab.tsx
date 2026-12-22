@@ -14,7 +14,7 @@ import { APPROVAL_STATUS_LABEL, approvalChanges, approvalResultPerson, approvalS
 import { LoadError, runEach, type Ask } from "./ui";
 
 const requester = (a: Approval) => a.requestedByName ?? a.requestedBy;
-/** 승인 확인 창 글. 고객 고치기는 바뀌는 칸을 모두 보인다. */
+/** 승인 확인 창 글. 고객 고치기는 바뀌는 칸을, 고객 추가는 적은 칸을, 엑셀 올리기는 상태 처리 방식과 중단될 고객을 모두 보인다. */
 function ApproveDescription({ a }: { a: Approval }) {
   const changes = approvalChanges(a);
   return (
@@ -33,7 +33,7 @@ function ApproveDescription({ a }: { a: Approval }) {
   );
 }
 
-/** 일괄 승인 창에서 고객 수정 요청마다 바뀌는 칸을 모두 보인다(목록에서 잘린 것까지). */
+/** 일괄 승인 창에서 요청마다 바뀌는 것(새 고객은 적은 칸)을 모두 보인다(목록에서 잘린 것까지). */
 function BulkChanges({ targets }: { targets: readonly Approval[] }) {
   const withChanges = targets.map((a) => ({ a, changes: approvalChanges(a) })).filter((x) => x.changes.length > 0);
   if (withChanges.length === 0) return null;

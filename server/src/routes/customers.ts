@@ -4,15 +4,19 @@ import { audit } from "../access.js";
 import {
   customerInput,
   diffFields,
+  digestWithoutNote,
+  FIELD_NAMES,
   fieldsOf,
+  LIST_HIDDEN_FIELDS,
+  listFields,
   NAME_NORM_SQL,
   nameNormSql,
   normalizeName,
   STATUSES,
-  visibleFields,
-  type CustomerFields,
+  type Changes,
+  type FieldName,
 } from "../customer-data.js";
-import { applyImport, importBody, planImport, planView, sameSummary, summarySchema } from "../customer-import.js";
+import { applyImport, assertApplicable, importBody, planImport, planView, stopView, sameSummary, summarySchema } from "../customer-import.js";
 import {
   deleteCustomer,
   duplicateError,
@@ -50,7 +54,13 @@ const listQuery = z.object({
 });
 const createBody = (today: () => string) => z.object({ customer: customerInput(today), allowDuplicate: z.boolean().default(false) });
 const updateBody = (today: () => string) =>
-  z.object({ version: z.string().min(1).max(64), customer: customerInput(today), allowDuplicate: z.boolean().default(false) });
+  z.object({
+    version: z.string().min(1).max(64),
+    customer: customerInput(today),
+    allowDuplicate: z.boolean().default(false),
+    /** 화면에서 고친 칸. 적혀 있으면 그 칸만 본다. */
+    fields: z.array(z.enum(FIELD_NAMES as [FieldName, ...FieldName[]])).min(1).max(FIELD_NAMES.length).optional(),
+  });
 const deleteBody = z.object({ version: z.string().min(1).max(64) });
 /** 엑셀 올리기 본문(5,000줄)은 다른 요청보다 크게 받는다. 신원·권한 확인을 지난 뒤에만 읽는다. */
 const importJson = express.json({ limit: "8mb" });
@@ -179,7 +189,7 @@ export function customersRouter(pool: Pool, deps: AccessDeps, now: () => Date): 
     params.push(EXPORT_LIMIT + 1);
     const { rows } = await pool.query<ListRow>(`${listSql(where)} ORDER BY c.name COLLATE "C", c.birth NULLS LAST, c.id LIMIT $${params.length}`, params);
     if (rows.length > EXPORT_LIMIT) {
-      throw new HttpError(400, "EXPORT_TOO_LARGE", `한 번에 ${EXPORT_LIMIT.toLocaleString("ko-KR")}명까지 내보낼 수 있어요. 검색으로 좁혀 주세요.`);
+      throw new HttpError(400, "EXPORT_TOO_LARGE", `한 번에 ${EXPORT_LIMIT.toLocaleString("ko-KR")}명까지 내보낼 수 있어요. 찾는 조건으로 좁혀 주세요.`);
     }
     await audit(pool, "customer_export", actor(req), { count: rows.length });
     res.json({ customers: rows.map((c) => listView(c, manager(req))) });
@@ -189,7 +199,7 @@ export function customersRouter(pool: Pool, deps: AccessDeps, now: () => Date): 
   r.post("/import/preview", importJson, async (req, res) => {
     const body = importBody.parse(req.body);
     const plan = await planImport(pool, body.rows, body.mode, today(), { staff: !manager(req) });
-    res.json(planView(plan, manager(req)));
+    res.json(planView(plan));
   });
 
   // 엑셀 올리기 반영. 미리 본 결과(expected)와 지금 결과가 다르면 다시 보게 한다. 담당자는 승인 요청으로.
@@ -206,7 +216,12 @@ export function customersRouter(pool: Pool, deps: AccessDeps, now: () => Date): 
         throw new HttpError(400, "NOTHING_TO_IMPORT", "새로 넣거나 고칠 고객이 없어요.");
       }
       if (!manager(req)) {
-        const id = await requestApproval(c, { type: "customer_bulk_upload", payload: { rows: body.rows, mode: body.mode, summary: plan.summary } }, actor(req));
+        assertApplicable(plan, body.mode);
+        const id = await requestApproval(
+          c,
+          { type: "customer_bulk_upload", payload: { rows: body.rows, mode: body.mode, summary: plan.summary, stop: stopView(plan) } },
+          actor(req),
+        );
         return { status: 202, body: { approval: { id } } };
       }
       const result = await applyImport(c, plan, body.mode, actor(req));
@@ -221,13 +236,13 @@ export function customersRouter(pool: Pool, deps: AccessDeps, now: () => Date): 
     const { rows } = await pool.query<ListRow>(`${listSql("c.id = $1")}`, [id]);
     const c = rows[0];
     if (!c || (!manager(req) && c.status !== "지원")) throw notFound();
-    res.json({ customer: detailView(c, manager(req)) });
+    res.json({ customer: detailView(c) });
   });
 
-  // 한 명 추가. 이름·생년월일이 같은 고객이 있으면 확인을 받는다. 담당자는 승인 요청으로.
+  // 한 명 추가. 이름·생년월일이 같은 고객이 있으면 확인을 받는다. 담당자는 적은 칸 모두(상태·구분·분류·비고까지) 승인 요청으로.
   r.post("/", async (req, res) => {
     const body = createBody(today).parse(req.body);
-    const v: CustomerFields = manager(req) ? body.customer : { ...body.customer, status: "지원", userType: "", category: "" };
+    const v = body.customer;
     const out = await withTx(pool, async (c) => {
       if (!body.allowDuplicate) {
         const dups = await findDuplicates(c, v.name, v.birth, { supportOnly: !manager(req) });
@@ -244,7 +259,8 @@ export function customersRouter(pool: Pool, deps: AccessDeps, now: () => Date): 
     res.status(out.status).json(out.body);
   });
 
-  // 고치기. 불러온 뒤 다른 자리에서 고쳤으면(version) 막는다. 담당자는 숨긴 칸을 바꿀 수 없고, 승인 요청으로.
+  // 고치기. 불러온 뒤 다른 자리에서 고쳤으면(version) 막는다.
+  // 담당자는 나눠 처리한다(#34): 비고는 바로 저장하고, 나머지 바뀐 칸만 승인 요청으로. 한 트랜잭션이라 한쪽만 되지 않는다.
   r.patch("/:id", async (req, res) => {
     const { id } = idParam.parse(req.params);
     const body = updateBody(today).parse(req.body);
@@ -253,10 +269,13 @@ export function customersRouter(pool: Pool, deps: AccessDeps, now: () => Date): 
       if (!cur || (!manager(req) && cur.status !== "지원")) throw notFound();
       if (cur.version !== body.version) throw stale();
       const before = fieldsOf(cur);
-      // 담당자가 보낸 숨긴 칸 값은 쓰지 않는다.
-      const after: CustomerFields = manager(req)
-        ? body.customer
-        : { ...body.customer, status: before.status, userType: before.userType, category: before.category };
+      const after = { ...body.customer };
+      // 업데이트 전에 열어 둔 담당자 화면은 fields를 보내지 않고, 보이지 않던 상태·구분·분류를 빈 값으로 보낸다. 그 칸은 지금 값을 둔다.
+      const phone = (k: FieldName) => k === "phonePrimary" || k === "phoneSecondary";
+      // 대표 번호를 비우면 보조가 올라오니 두 전화 칸은 늘 함께 본다.
+      const sent = (k: FieldName) => body.fields!.includes(k) || (phone(k) && body.fields!.some(phone));
+      const keep = body.fields ? FIELD_NAMES.filter((k) => !sent(k)) : manager(req) ? [] : LIST_HIDDEN_FIELDS;
+      for (const k of keep) Object.assign(after, { [k]: before[k] });
       const changes = diffFields(before, after);
       if (Object.keys(changes).length === 0) throw new HttpError(400, "NO_CHANGES", "바뀐 내용이 없어요.");
       if ((changes.name || changes.birth) && !body.allowDuplicate) {
@@ -264,12 +283,25 @@ export function customersRouter(pool: Pool, deps: AccessDeps, now: () => Date): 
         if (dups.length) throw duplicateError(dups);
       }
       if (!manager(req)) {
+        const { note, ...rest }: Changes = changes;
+        let version = cur.version;
+        if (note) {
+          version = await updateCustomer(c, id, { note }, actor(req));
+          // 승인을 거치지 않으니 누가 무엇을 무엇으로 바꿨는지 값까지 남긴다(제공 비고와 같은 예외).
+          await audit(c, "customer_note_changed", actor(req), { customerId: id, from: note.from, to: note.to });
+        }
+        if (Object.keys(rest).length === 0) return { status: 200, body: { customer: { id }, noteSaved: true } };
         const aid = await requestApproval(
           c,
-          { type: "customer_update", targetId: id, payload: { version: cur.version, allowDuplicate: body.allowDuplicate }, changes },
+          {
+            type: "customer_update",
+            targetId: id,
+            payload: { version, allowDuplicate: body.allowDuplicate, rest: digestWithoutNote(before) },
+            changes: rest,
+          },
           actor(req),
         );
-        return { status: 202, body: { approval: { id: aid } } };
+        return { status: 202, body: { approval: { id: aid }, noteSaved: note !== undefined } };
       }
       await updateCustomer(c, id, changes, actor(req));
       await audit(c, "customer_update", actor(req), { customerId: id, fields: Object.keys(changes) });
@@ -362,16 +394,12 @@ function listFilter(q: string, status: string, isManager: boolean): { where: str
 }
 
 function listView(c: ListRow, isManager: boolean) {
-  return detailView(c, isManager);
+  return { ...listFields(detailView(c), isManager) };
 }
 
-function detailView(c: CustomerWithVersion & { last_visit: string | null }, isManager: boolean) {
-  return {
-    id: c.id,
-    ...visibleFields(fieldsOf(c), isManager),
-    lastVisit: c.last_visit,
-    version: c.version,
-  };
+/** 고객 정보 판. 담당자도 모든 칸을 본다(#35). 볼 수 있는 고객인지는 부르는 쪽이 먼저 본다. */
+function detailView(c: CustomerWithVersion & { last_visit: string | null }) {
+  return { id: c.id, ...fieldsOf(c), lastVisit: c.last_visit, version: c.version };
 }
 
 function searchView(c: CustomerRow) {

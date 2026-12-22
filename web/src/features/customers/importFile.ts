@@ -140,7 +140,7 @@ export interface ParsedFile {
 
 export function rowsFromSheet(sheet: SheetRow[]): ParsedFile {
   const columns = findColumns(sheet);
-  if (!columns) throw new XlsxError("이름 칸(성명·이름)을 찾지 못했어요. 양식을 내려받아 칸 이름을 맞춰 주세요.");
+  if (!columns) throw new XlsxError("이름 칸(성명·이름)을 찾지 못했어요. 빈 양식을 받아 칸 이름을 맞춰 주세요.");
   const { fields } = columns;
   // 주민번호는 어느 칸에 있든 지우고 보낸다(이름표가 '생년월일'이어도 주민번호를 적는 명단이 많다).
   const raw = (r: SheetRow, i: number | undefined) => (i === undefined ? "" : (r.cells[i] ?? ""));
@@ -208,16 +208,14 @@ export async function parseCustomerFile(file: File): Promise<ParsedFile> {
 }
 
 // 내보내기와 같은 칸 이름(대표·보조 전화). 내보낸 파일을 고쳐 다시 올려도 순서가 바뀌지 않는다.
-const TEMPLATE_STAFF = ["이름", "생년월일", "성별", "행정구역", "주소", "전화번호", "보조 전화번호", "비고"];
-const TEMPLATE_MANAGER = ["이름", "생년월일", "성별", "상태", "행정구역", "주소", "전화번호", "보조 전화번호", "이용자구분", "이용자분류", "비고"];
+const TEMPLATE = ["이름", "생년월일", "성별", "상태", "행정구역", "주소", "전화번호", "보조 전화번호", "이용자구분", "이용자분류", "비고"];
 
 /** 빈 양식. 예시 줄을 두면 지우지 않고 올리는 일이 생겨 머리줄만 둔다. */
-export function templateFile(manager: boolean): Uint8Array {
-  const header = manager ? TEMPLATE_MANAGER : TEMPLATE_STAFF;
+export function templateFile(): Uint8Array {
   return writeSheet({
     sheetName: "고객",
-    header,
+    header: TEMPLATE,
     rows: [],
-    widths: header.map((h) => (h === "주소" ? 36 : h === "비고" ? 28 : 14)),
+    widths: TEMPLATE.map((h) => (h === "주소" ? 36 : h === "비고" ? 28 : 14)),
   });
 }

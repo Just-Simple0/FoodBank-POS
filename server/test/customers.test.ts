@@ -286,26 +286,33 @@ describe("고객 추가·수정·삭제", () => {
     assert.equal((await as(manager).post("/api/customers", { customer: form({ name: " " }) })).status, 400);
   });
 
-  it("담당자의 추가는 승인 요청이 되고, 숨긴 칸은 쓰지 않는다. 승인하면 들어간다", async () => {
-    const r = await as(staff).post("/api/customers", { customer: form({ status: "사망", userType: "차상위계층" }) });
+  it("담당자의 추가는 승인 요청이 되고, 상태·구분·분류·비고까지 모두 담긴다. 승인하면 들어간다", async () => {
+    const r = await as(staff).post("/api/customers", { customer: form({ status: "중단", userType: "차상위계층", category: "독거어르신", note: "오전만" }) });
     assert.equal(r.status, 202);
     assert.equal(await count("SELECT count(*) AS n FROM customers"), 0);
     assert.equal(await count("SELECT count(*) AS n FROM notifications WHERE kind = 'pending_approval' AND resolved_at IS NULL"), 1);
 
     const mine = await as(staff).get("/api/me/approvals");
     assert.equal(mine.body.approvals[0].status, "pending");
-    assert.equal(mine.body.approvals[0].payload.customer.status, "지원");
-    assert.equal(mine.body.approvals[0].payload.customer.userType, "");
+    const asked = mine.body.approvals[0].payload.customer;
+    assert.deepEqual([asked.status, asked.userType, asked.category, asked.note], ["중단", "차상위계층", "독거어르신", "오전만"]);
 
     // 담당자는 승인할 수 없다
     assert.equal((await as(staff).post(`/api/admin/approvals/${r.body.approval.id}/approve`)).status, 403);
     const ok = await as(manager).post(`/api/admin/approvals/${r.body.approval.id}/approve`);
     assert.equal(ok.status, 200);
     assert.equal(ok.body.approval.status, "approved");
-    assert.equal(await count("SELECT count(*) AS n FROM customers WHERE status = '지원' AND user_type = ''"), 1);
+    assert.equal(await count("SELECT count(*) AS n FROM customers WHERE status = '중단' AND user_type = '차상위계층' AND category = '독거어르신' AND note = '오전만'"), 1);
     assert.equal(await count("SELECT count(*) AS n FROM notifications WHERE kind = 'pending_approval' AND resolved_at IS NULL"), 0);
     // 두 번 승인하지 않는다
     assert.equal((await as(manager).post(`/api/admin/approvals/${r.body.approval.id}/approve`)).status, 409);
+  });
+
+  it("담당자가 상태를 고르지 않으면 지원으로 요청한다", async () => {
+    const { status: _, ...rest } = form();
+    assert.equal((await as(staff).post("/api/customers", { customer: rest })).status, 202);
+    const mine = await as(staff).get("/api/me/approvals");
+    assert.equal(mine.body.approvals[0].payload.customer.status, "지원");
   });
 
   it("담당자의 중복 확인은 지원 고객만 보고, 승인 때 다시 본다", async () => {
@@ -359,18 +366,23 @@ describe("고객 추가·수정·삭제", () => {
     assert.equal((await as(manager).patch(`/api/customers/${id}`, { version: now.version, customer: edit })).body.error, "NO_CHANGES");
   });
 
-  it("담당자의 수정은 승인 요청. 숨긴 칸은 바꾸지 못하고, 그사이 고쳐졌으면 승인 때 막는다", async () => {
+  it("담당자의 수정은 승인 요청(상태·구분도 담긴다). 그사이 다른 칸이 고쳐졌으면 승인 때 막는다", async () => {
     const id = await customer({ user_type: "차상위계층" });
     const c = (await as(staff).get(`/api/customers/${id}`)).body.customer;
+    assert.deepEqual([c.status, c.userType, c.category], ["지원", "차상위계층", ""]);
     const edit = form({ name: "김하늘", birth: "1948-03-12", phonePrimary: "01000000009", region1: "가나동", gender: null, status: "사망", userType: "" });
-    const r = await as(staff).patch(`/api/customers/${id}`, { version: c.version, customer: edit });
+    const r = await as(staff).patch(`/api/customers/${id}`, { version: c.version, customer: edit, fields: ["status", "phonePrimary", "userType"] });
     assert.equal(r.status, 202);
     const a = await pool.query<{ changes: Record<string, unknown> }>("SELECT changes FROM approvals WHERE id = $1", [r.body.approval.id]);
-    assert.deepEqual(Object.keys(a.rows[0]!.changes), ["phonePrimary"]);
+    assert.deepEqual(a.rows[0]!.changes, {
+      status: { from: "지원", to: "사망" },
+      phonePrimary: { from: "01000000001", to: "01000000009" },
+      userType: { from: "차상위계층", to: "" },
+    });
 
     // 책임자가 먼저 고치면 요청은 반영되지 않는다
     const m = (await as(manager).get(`/api/customers/${id}`)).body.customer;
-    await as(manager).patch(`/api/customers/${id}`, { version: m.version, customer: { ...form({ ...m, phoneSecondary: "", note: "메모" }) } });
+    await as(manager).patch(`/api/customers/${id}`, { version: m.version, customer: { ...form({ ...m, phoneSecondary: "", region1: "새동", note: "메모" }) } });
     const late = await as(manager).post(`/api/admin/approvals/${r.body.approval.id}/approve`);
     assert.equal(late.status, 409);
     assert.equal(late.body.error, "STALE");
@@ -386,6 +398,101 @@ describe("고객 추가·수정·삭제", () => {
     assert.deepEqual(mine.target, { name: "김하늘", birth: "1948-03-12" });
     // 남이 보낸 요청은 내 목록에 없다
     assert.equal((await as(manager).get("/api/me/approvals")).body.approvals.length, 0);
+  });
+
+  /** 있던 고객의 값을 그대로 두고 몇 칸만 바꾼 저장 요청. */
+  async function patchAs(who: { ip: string }, id: number, over: Record<string, unknown>) {
+    const c = (await as(who).get(`/api/customers/${id}`)).body.customer;
+    return as(who).patch(`/api/customers/${id}`, { version: c.version, customer: { ...form({ ...c, phoneSecondary: c.phoneSecondary ?? "" }), ...over }, fields: Object.keys(over) });
+  }
+  const noteOf = async (id: number) => (await pool.query<{ note: string }>("SELECT note FROM customers WHERE id = $1", [id])).rows[0]!.note;
+  const noteLogs = async () =>
+    (await pool.query<{ actor: string; data: Record<string, unknown> }>("SELECT actor, data FROM audit_logs WHERE type = 'customer_note_changed' ORDER BY id")).rows;
+
+  it("담당자가 비고만 고치면 바로 저장하고, 이전 값과 새 값을 감사 기록에 남긴다", async () => {
+    const id = await customer({ note: "휠체어" });
+    const r = await patchAs(staff, id, { note: "오전에만 방문" });
+    assert.equal(r.status, 200);
+    assert.deepEqual(r.body, { customer: { id }, noteSaved: true });
+    assert.equal(await noteOf(id), "오전에만 방문");
+    assert.equal(await count("SELECT count(*) AS n FROM approvals"), 0);
+    assert.equal(await count("SELECT count(*) AS n FROM notifications"), 0);
+    assert.deepEqual(await noteLogs(), [{ actor: staff.login, data: { customerId: id, from: "휠체어", to: "오전에만 방문" } }]);
+    // 책임자는 감사 로그의 고객 묶음에서 본다
+    const logs = await as(manager).get("/api/admin/audit-logs").query({ group: "customers" });
+    assert.equal(logs.body.logs[0].type, "customer_note_changed");
+  });
+
+  it("업데이트 전에 열어 둔 담당자 화면(고친 칸을 알리지 않음)이 빈 값으로 보낸 구분·분류는 지우지 않는다", async () => {
+    const id = await customer({ user_type: "차상위계층", category: "독거어르신" });
+    const c = (await as(staff).get(`/api/customers/${id}`)).body.customer;
+    const old = { ...form({ ...c, phoneSecondary: "" }), region1: "새동", userType: "", category: "" };
+    const r = await as(staff).patch(`/api/customers/${id}`, { version: c.version, customer: old });
+    assert.equal(r.status, 202);
+    const a = await pool.query<{ changes: Record<string, unknown> }>("SELECT changes FROM approvals WHERE id = $1", [r.body.approval.id]);
+    assert.deepEqual(a.rows[0]!.changes, { region1: { from: "가나동", to: "새동" } });
+  });
+
+  it("고친 칸을 알리면 그 칸만 보고, 대표 전화를 비우면 보조가 올라온다", async () => {
+    const id = await customer({ phone_primary: "01000000001", phone_secondary: "01000000002" });
+    const c = (await as(manager).get(`/api/customers/${id}`)).body.customer;
+    const r = await as(manager).patch(`/api/customers/${id}`, {
+      version: c.version,
+      customer: { ...form(c), phonePrimary: "", phoneSecondary: "01000000002", region1: "보내지 않은 동" },
+      fields: ["phonePrimary"],
+    });
+    assert.equal(r.status, 200, JSON.stringify(r.body));
+    const { rows } = await pool.query("SELECT region1, phone_primary, phone_secondary FROM customers WHERE id = $1", [id]);
+    assert.deepEqual(rows[0], { region1: "가나동", phone_primary: "01000000002", phone_secondary: null });
+  });
+
+  it("담당자가 비고와 다른 칸을 함께 고치면 비고는 바로, 나머지만 승인 요청. 승인할 때 그사이 바뀐 비고를 되돌리지 않는다", async () => {
+    const id = await customer({ note: "휠체어" });
+    const r = await patchAs(staff, id, { note: "오전에만 방문", region1: "새동", category: "독거어르신" });
+    assert.equal(r.status, 202);
+    assert.equal(r.body.noteSaved, true);
+    assert.equal(await noteOf(id), "오전에만 방문");
+    const a = await pool.query<{ changes: Record<string, unknown> }>("SELECT changes FROM approvals WHERE id = $1", [r.body.approval.id]);
+    assert.deepEqual(a.rows[0]!.changes, { region1: { from: "가나동", to: "새동" }, category: { from: "", to: "독거어르신" } });
+    const mine = (await as(staff).get("/api/me/approvals")).body.approvals[0];
+    assert.ok(!JSON.stringify(mine).includes("오전에만 방문"));
+
+    // 기다리는 동안 비고가 또 바뀌어도(담당자·책임자 모두) 요청은 살아 있고, 비고는 마지막 값이 남는다
+    assert.equal((await patchAs(staff, id, { note: "오후에만 방문" })).status, 200);
+    assert.equal((await patchAs(manager, id, { note: "보호자 연락 먼저" })).status, 200);
+    const ok = await as(manager).post(`/api/admin/approvals/${r.body.approval.id}/approve`);
+    assert.equal(ok.status, 200, JSON.stringify(ok.body));
+    const { rows } = await pool.query("SELECT region1, category, note FROM customers WHERE id = $1", [id]);
+    assert.deepEqual(rows[0], { region1: "새동", category: "독거어르신", note: "보호자 연락 먼저" });
+  });
+
+  it("담당자의 저장이 막히면(먼저 고침·같은 고객) 비고도 저장하지 않는다", async () => {
+    const id = await customer({ note: "휠체어" });
+    await customer({ name: "박구름", birth: "1950-07-01" });
+    const c = (await as(staff).get(`/api/customers/${id}`)).body.customer;
+    const dup = await patchAs(staff, id, { name: "박구름", birth: "1950-07-01", note: "새 비고" });
+    assert.equal(dup.body.error, "DUPLICATE");
+    assert.equal(await noteOf(id), "휠체어");
+
+    await patchAs(manager, id, { region1: "다른동" });
+    const old = await as(staff).patch(`/api/customers/${id}`, { version: c.version, customer: form({ ...c, phoneSecondary: "", note: "새 비고" }) });
+    assert.equal(old.status, 409);
+    assert.equal(old.body.error, "STALE");
+    assert.equal(await noteOf(id), "휠체어");
+    assert.equal(await count("SELECT count(*) AS n FROM approvals"), 0);
+    assert.equal((await noteLogs()).length, 0);
+    // 주민번호 모양은 바로 저장하는 비고에도 받지 않는다
+    assert.equal((await patchAs(staff, id, { note: "500701-2000000" })).status, 400);
+  });
+
+  it("담당자가 지원이 아닌 상태로 고쳐 달라는 요청을 승인하면 반영된다", async () => {
+    const id = await customer();
+    const r = await patchAs(staff, id, { status: "사망" });
+    assert.equal(r.status, 202);
+    assert.equal(r.body.noteSaved, false);
+    assert.equal((await as(manager).post(`/api/admin/approvals/${r.body.approval.id}/approve`)).status, 200);
+    assert.equal(await count("SELECT count(*) AS n FROM customers WHERE status = '사망'"), 1);
+    assert.equal((await as(staff).get(`/api/customers/${id}`)).status, 404);
   });
 
   it("내 요청 목록은 요청 뒤 비지원으로 바뀐 고객의 지금 이름·생년월일을 보내지 않는다(이력과 결과는 남음)", async () => {
@@ -650,22 +757,21 @@ describe("엑셀 올리기", () => {
     assert.match(p.body.rows[0].errors[0], /여럿/);
   });
 
-  it("담당자: 상태·구분 칸은 읽지 않고, 지원이 아닌 고객과 겹치면 오류, 올리기는 승인 요청", async () => {
+  it("담당자: 상태·구분·분류 칸도 읽고, 지원이 아닌 고객과 겹치면 오류, 올리기는 승인 요청", async () => {
     await customer({ name: "박구름", birth: "1950-07-01", region1: "다라동", phone_primary: "01000000002", user_type: "" });
     await customer({ name: "최별", birth: "1952-01-01", status: "중단" });
     const rows = [
       row({ status: "사망", gender: "", userType: "차상위계층", region1: "새동" }),
-      row({ row: 3, name: "새사람", birth: "1960-06-06", status: "보류", category: "가" }),
+      row({ row: 3, name: "새사람", birth: "1960-06-06", category: "독거어르신" }),
       row({ row: 4, name: "최별", birth: "1952-01-01" }),
     ];
     const p = await as(staff).post("/api/customers/import/preview", { rows, mode: "file" });
     assert.deepEqual(counts(p.body.summary), { total: 3, new: 1, update: 1, same: 0, error: 1, stop: 0 });
-    assert.deepEqual(p.body.rows[0].values, { region1: "새동" });
+    assert.deepEqual(p.body.rows[0].values, { status: "사망", region1: "새동", userType: "차상위계층" });
+    assert.deepEqual(p.body.rows[0].before, { status: "지원", region1: "다라동", userType: "" });
     assert.equal(p.body.rows[1].action, "new");
-    assert.equal(p.body.rows[1].values.status, undefined);
+    assert.equal(p.body.rows[1].values.status, "지원");
     assert.match(p.body.rows[2].errors[0], /지원 중이 아닌/);
-    // 상태를 한꺼번에 바꾸는 방식은 책임자만
-    assert.equal((await as(staff).post("/api/customers/import/preview", { rows, mode: "all-support" })).status, 403);
 
     const r = await as(staff).post("/api/customers/import", { rows, mode: "file", expected: p.body.summary });
     assert.equal(r.status, 202);
@@ -678,10 +784,62 @@ describe("엑셀 올리기", () => {
     assert.deepEqual(ok.body.approval.result, { created: 1, updated: 1, stopped: 0 });
     const st = await pool.query("SELECT name, status, user_type, category, region1 FROM customers ORDER BY id");
     assert.deepEqual(st.rows, [
-      { name: "박구름", status: "지원", user_type: "", category: "", region1: "새동" },
+      { name: "박구름", status: "사망", user_type: "차상위계층", category: "", region1: "새동" },
       { name: "최별", status: "중단", user_type: "", category: "", region1: "가나동" },
-      { name: "새사람", status: "지원", user_type: "", category: "", region1: "다라동" },
+      { name: "새사람", status: "지원", user_type: "", category: "독거어르신", region1: "다라동" },
     ]);
+  });
+
+  it("상태·구분·분류를 읽지 않던 때 접수한 요청은 그때 본 결과대로 반영한다", async () => {
+    const id = await customer({ name: "박구름", birth: "1950-07-01", region1: "다라동", phone_primary: "01000000002" });
+    const seen = [row({ region1: "새동" })];
+    const p = await as(staff).post("/api/customers/import/preview", { rows: seen, mode: "file" });
+    // 예전 서버는 원래 줄을 그대로 저장하고, 그 칸들을 뺀 결과를 붙였다(중단될 고객 목록은 없었다).
+    const raw = [{ ...seen[0]!, status: "사망", userType: "차상위계층", category: "독거어르신" }];
+    const { rows } = await pool.query<{ id: number }>("INSERT INTO approvals(type, payload, requested_by) VALUES ('customer_bulk_upload', $1, $2) RETURNING id", [
+      JSON.stringify({ rows: raw, mode: "file", summary: p.body.summary }),
+      staff.login,
+    ]);
+    const ok = await as(manager).post(`/api/admin/approvals/${rows[0]!.id}/approve`);
+    assert.equal(ok.status, 200, JSON.stringify(ok.body));
+    const c = await pool.query("SELECT region1, status, user_type, category FROM customers WHERE id = $1", [id]);
+    assert.deepEqual(c.rows[0], { region1: "새동", status: "지원", user_type: "", category: "" });
+  });
+
+  it("담당자도 '명단에 없는 지원 고객은 중단'을 요청할 수 있고, 방식과 중단될 고객이 요청에 담겨 승인하면 반영된다", async () => {
+    await customer({ name: "박구름", birth: "1950-07-01", region1: "다라동", phone_primary: "01000000002" });
+    const gone = await customer({ name: "문이슬", birth: "1949-10-21" });
+    const rows = [row({ row: 2, status: "중단", gender: "" })];
+    const mode = "all-support-stop-others";
+    const p = await as(staff).post("/api/customers/import/preview", { rows, mode });
+    assert.equal(p.status, 200);
+    assert.deepEqual(counts(p.body.summary), { total: 1, new: 0, update: 0, same: 1, error: 0, stop: 1 });
+    assert.deepEqual(p.body.stop, [{ id: gone, name: "문이슬", birth: "1949-10-21" }]);
+    const r = await as(staff).post("/api/customers/import", { rows, mode, expected: p.body.summary });
+    assert.equal(r.status, 202);
+
+    const asked = (await as(manager).get("/api/admin/approvals")).body.approvals[0].payload;
+    assert.equal(asked.mode, mode);
+    assert.deepEqual(asked.stop, p.body.stop);
+    // 담당자의 내 요청에는 중단될 고객의 이름이 없다(수만)
+    const mine = (await as(staff).get("/api/me/approvals")).body.approvals[0].payload;
+    assert.equal(mine.stop, undefined);
+    assert.equal(mine.summary.stop, 1);
+
+    const ok = await as(manager).post(`/api/admin/approvals/${r.body.approval.id}/approve`);
+    assert.deepEqual(ok.body.approval.result, { created: 0, updated: 0, stopped: 1 });
+    assert.equal(await count("SELECT count(*) AS n FROM customers WHERE id = $1 AND status = '중단'", [gone]), 1);
+  });
+
+  it("담당자: 오류 줄이 있으면 중단까지 하는 방식은 요청도 막는다", async () => {
+    await customer({ name: "문이슬", birth: "1949-10-21" });
+    const rows = [row(), row({ row: 3, name: "이바다", birth: "" })];
+    const mode = "all-support-stop-others";
+    const p = await as(staff).post("/api/customers/import/preview", { rows, mode });
+    const r = await as(staff).post("/api/customers/import", { rows, mode, expected: p.body.summary });
+    assert.equal(r.status, 400);
+    assert.equal(r.body.error, "IMPORT_HAS_ERRORS");
+    assert.equal(await count("SELECT count(*) AS n FROM approvals"), 0);
   });
 
   it("줄 수와 본문 크기 제한", async () => {

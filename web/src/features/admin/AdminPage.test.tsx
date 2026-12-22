@@ -486,7 +486,7 @@ describe("승인 요청", () => {
     expect(ask).toHaveTextContent("이용자분류: 예전 category → 새 category");
   });
 
-  it("일괄 승인 창에도 고객 수정 요청마다 바뀌는 칸을 모두 보인다", async () => {
+  it("일괄 승인 창에도 요청마다 바뀌는 칸과 새 고객의 적은 칸을 모두 보인다", async () => {
     const u = userEvent.setup();
     const changes = Object.fromEntries(["name", "address", "phonePrimary", "note", "region1", "category"].map((k) => [k, { from: `예전 ${k}`, to: `새 ${k}` }]));
     base({
@@ -502,7 +502,7 @@ describe("승인 요청", () => {
     const box = within(await screen.findByRole("alertdialog", { name: "일괄 승인" })).getByLabelText("바뀌는 내용");
     expect(box).toHaveTextContent("고객 수정(김하늘)");
     expect(box).toHaveTextContent("이용자분류: 예전 category → 새 category");
-    expect(box).not.toHaveTextContent("박구름");
+    expect(box).toHaveTextContent("고객 등록(박구름");
   });
 
   it("목록을 불러오지 못하면 알리고 다시 불러온다", async () => {

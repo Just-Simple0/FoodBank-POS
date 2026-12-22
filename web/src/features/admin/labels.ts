@@ -1,4 +1,5 @@
 import type { Approval, AuditGroup, AuditLog, Notification, RecordCounts, UpdateRun } from "../../api/admin";
+import { IMPORT_MODE_TITLE } from "../../api/customers";
 import { ROLE_LABEL } from "../../api/me";
 import { formatCount, formatDateTime, formatDay } from "../../lib/format";
 import { formatPoints } from "../../lib/points";
@@ -49,6 +50,7 @@ const AUDIT_TYPE_LABEL: Record<string, string> = {
   approval_cancelled: "요청 취소",
   customer_create: "고객 등록",
   customer_update: "고객 수정",
+  customer_note_changed: "고객 비고 수정",
   customer_delete: "고객 삭제",
   customer_import: "고객 엑셀 올리기",
   customer_export: "고객 엑셀 내려받기",
@@ -204,7 +206,7 @@ export function approvalSummary(a: Approval): string {
   switch (a.type) {
     case "customer_add": {
       const c = obj(p.customer);
-      return `새 고객 · ${shown(c.status)}`;
+      return ["새 고객", shown(c.status), str(c.userType), str(c.category)].filter(Boolean).join(" · ");
     }
     case "customer_update": {
       const keys = Object.keys(a.changes ?? {});
@@ -221,7 +223,8 @@ export function approvalSummary(a: Approval): string {
       const s = obj(p.summary);
       const n = (k: string) => formatCount(Number(s[k]) || 0);
       const stop = Number(s.stop) > 0 ? `, 중단 ${n("stop")}` : "";
-      return `새 고객 ${n("new")}, 고침 ${n("update")}${stop}`;
+      const mode = p.mode === "file" ? undefined : ownLabel(IMPORT_MODE_TITLE, p.mode);
+      return `새 고객 ${n("new")}, 고침 ${n("update")}${stop}${mode ? ` · ${mode}` : ""}`;
     }
     case "provision_update": {
       const s = obj(p.summary);
@@ -242,8 +245,23 @@ export function approvalSummary(a: Approval): string {
   }
 }
 
-/** 고객 고치기 요청(과 예전 앱 요청)의 바뀌는 칸 모두(전 → 후). 승인 확인 창과 칸 풍선 도움말에 쓴다. */
+/**
+ * 승인하면 무엇이 되는지 한 줄씩. 승인 확인 창과 칸 풍선 도움말에 쓴다.
+ * 고객 고치기(와 예전 앱 요청)는 바뀌는 칸 모두(전 → 후), 고객 추가는 적은 칸 모두, 엑셀 올리기는 고른 방식과 중단될 고객.
+ */
 export function approvalChanges(a: Approval): string[] {
+  const p = obj(a.payload);
+  if (a.type === "customer_add") {
+    const c = obj(p.customer);
+    return Object.keys(CUSTOMER_FIELD_LABEL)
+      .filter((k) => str(c[k]) !== "")
+      .map((k) => `${fieldLabel(k)}: ${k === "birth" ? formatDay(str(c[k])) : str(c[k])}`);
+  }
+  if (a.type === "customer_bulk_upload") {
+    const mode = ownLabel(IMPORT_MODE_TITLE, p.mode);
+    const stop = Array.isArray(p.stop) ? p.stop.map((s) => nameBirth(obj(s).name, obj(s).birth)) : [];
+    return [...(mode ? [`상태 처리: ${mode}`] : []), ...(stop.length ? [`중단될 고객 ${formatCount(stop.length)}명: ${stop.join(", ")}`] : [])];
+  }
   if (a.type !== "customer_update" && !isLegacy(a)) return [];
   return changeLines(a);
 }
@@ -313,6 +331,7 @@ export function auditDetail(l: AuditLog): string {
     case "approval_cancelled":
       return `${approvalTypeLabel(str(d.type))} · 요청 ${str(d.approvalId)}번`;
     case "provision_note_changed":
+    case "customer_note_changed":
       return `${shown(d.from)} → ${shown(d.to)}`;
     case "customer_update":
       return Array.isArray(d.fields) ? d.fields.map((f) => fieldLabel(str(f))).join(", ") : "";

@@ -20,14 +20,14 @@ export interface CustomerFields {
   note: string;
 }
 
-/** 담당자에게는 status·userType·category가 오지 않는다. */
+/** 목록의 한 줄. 담당자에게는 status·userType·category가 오지 않는다(고객 하나를 열면 온다). */
 export type CustomerView = Omit<CustomerFields, "status" | "userType" | "category"> &
   Partial<Pick<CustomerFields, "status" | "userType" | "category">> & {
     id: number;
     lastVisit: string | null;
   };
 
-export type CustomerDetail = CustomerView & { version: string };
+export type CustomerDetail = CustomerFields & { id: number; lastVisit: string | null; version: string };
 
 export type SortKey = "name" | "birth" | "region1" | "lastVisit";
 
@@ -46,6 +46,9 @@ export interface CustomerPage {
   page: number;
   pageSize: number;
 }
+
+/** asked: 이 결과를 물은 조건. 새로 찾는 동안 앞 결과를 둘 때 "‘박가’로 찾은 …" 같은 글이 앞서 바뀌지 않게. */
+export type CustomerList = CustomerPage & { asked: ListParams };
 
 /** 엑셀 한 줄. 모두 글자 그대로 보내고 서버가 정리한다. 주민번호는 보내지 않는다. */
 export interface ImportRow {
@@ -71,6 +74,13 @@ export interface ImportRow {
 export const IMPORT_MODES = ["file", "all-support", "all-support-stop-others"] as const;
 export type ImportMode = (typeof IMPORT_MODES)[number];
 
+/** 올리는 화면과 승인 화면이 같은 말로 적는다. */
+export const IMPORT_MODE_TITLE: Record<ImportMode, string> = {
+  file: "파일의 상태를 따르기",
+  "all-support": "모두 지원으로",
+  "all-support-stop-others": "모두 지원으로, 명단에 없는 지원 고객은 중단",
+};
+
 export interface ImportSummary {
   total: number;
   new: number;
@@ -89,6 +99,8 @@ export interface ImportPreview {
     action: "new" | "update" | "same" | "error";
     customerId?: number;
     values: Partial<CustomerFields>;
+    /** 있던 고객이면 바뀌는 칸의 지금 값. */
+    before?: Partial<CustomerFields>;
     errors: string[];
     warnings: string[];
   }[];
@@ -116,7 +128,7 @@ const customerKey = (id: number) => ["customers", id, "detail"] as const;
 export function useCustomerList(p: ListParams) {
   return useQuery({
     queryKey: customerListKey(p),
-    queryFn: () => api.get<CustomerPage>(`/api/customers${listQuery(p)}`),
+    queryFn: () => api.get<CustomerPage>(`/api/customers${listQuery(p)}`).then((r): CustomerList => ({ ...r, asked: p })),
     placeholderData: keepPreviousData,
   });
 }
@@ -126,7 +138,7 @@ export function useCustomer(id: number | null) {
     queryKey: customerKey(id ?? 0),
     queryFn: () => api.get<{ customer: CustomerDetail }>(`/api/customers/${id}`).then((r) => r.customer),
     enabled: id !== null,
-    // 고치기 창을 열 때마다 새로 받는다. 다른 자리에서 고쳤을 수 있다.
+    // 고객 정보 판을 열 때마다 새로 받는다. 다른 자리에서 고쳤을 수 있다.
     staleTime: 0,
   });
 }
@@ -143,9 +155,10 @@ export async function createCustomer(customer: CustomerFields, allowDuplicate = 
   return applied(r);
 }
 
-export async function updateCustomer(id: number, version: string, customer: CustomerFields, allowDuplicate = false) {
-  const r = await api.patch<Maybe202<{ customer: { id: number } }>>(`/api/customers/${id}`, { version, customer, allowDuplicate });
-  return applied(r);
+/** noteSaved: 담당자의 비고는 승인 없이 바로 저장된다. 다른 칸도 고쳤으면 승인 요청(kind "requested")과 함께 온다. */
+export async function updateCustomer(id: number, version: string, customer: CustomerFields, fields: (keyof CustomerFields)[], allowDuplicate = false) {
+  const r = await api.patch<Maybe202<{ customer: { id: number } }> & { noteSaved?: boolean }>(`/api/customers/${id}`, { version, customer, fields, allowDuplicate });
+  return { ...applied(r), noteSaved: r.noteSaved === true };
 }
 
 export async function deleteCustomer(id: number, version: string) {

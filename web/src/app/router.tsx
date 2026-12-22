@@ -24,7 +24,12 @@ export const routes = [
     children: [
       { index: true, element: <DashboardPage /> },
       { path: "provision", element: <ProvisionPage /> },
-      { path: "customers", element: <CustomersPage /> },
+      {
+        path: "customers",
+        element: <CustomersPage />,
+        // 열린 고객·추가·엑셀 올리기가 주소에 남는다. 무엇을 그릴지는 CustomersPage가 주소를 보고 정한다(목록이 그대로 남게).
+        children: [{ index: true }, { path: ":sub" }],
+      },
       { path: "products", element: <ProductsPage /> },
       { path: "statistics", element: <StatisticsPage /> },
       { path: "me", element: <MePage /> },

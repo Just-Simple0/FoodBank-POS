@@ -52,6 +52,8 @@ interface DataTableProps<T> {
   fill?: boolean;
   /** 줄을 열 수 있을 때(4판). ↑↓·Home·End로 줄을 옮기고 Enter로 연다. 줄을 눌러도 열린다(안의 단추·링크·칸을 누른 것은 빼고). */
   onOpenRow?: (row: T) => void;
+  /** ↑↓·Home·End로 다른 줄에 갔을 때(판이 옆에 열려 있으면 그 줄을 이어서 보여 주는 화면에서). 초점은 표에 그대로 있다. */
+  onMoveRow?: (row: T) => void;
   /** 찾기 칸에서 ↓로 첫 줄에 들어오게 할 때 쓴다: 표가 여기에 첫 줄로 초점을 옮기는 함수를 넣는다. */
   focusRowsRef?: RefObject<(() => void) | null>;
   /** 아래 줄 왼쪽 끝에 두는 키 안내. */
@@ -88,6 +90,7 @@ export function DataTable<T>({
   pageResetKey,
   fill = false,
   onOpenRow,
+  onMoveRow,
   focusRowsRef,
   footHint,
   compactPager = false,
@@ -169,7 +172,10 @@ export function DataTable<T>({
     const to = e.key === "ArrowDown" ? i + 1 : e.key === "ArrowUp" ? i - 1 : e.key === "Home" ? 0 : e.key === "End" ? pageRows.length - 1 : null;
     if (to !== null) {
       e.preventDefault();
-      if (to >= 0 && to < pageRows.length) focusRow(to);
+      if (to >= 0 && to < pageRows.length) {
+        focusRow(to);
+        if (to !== i) onMoveRow?.(pageRows[to]!.original);
+      }
     } else if (e.key === "Enter") {
       e.preventDefault();
       onOpenRow?.(row);
@@ -257,7 +263,8 @@ export function DataTable<T>({
                   aria-selected={isSelected ? isSelected(row.original) : undefined}
                   {...(onOpenRow
                     ? {
-                        "data-row": "",
+                        // 줄 번호(getRowId). 판을 닫은 뒤 그 줄로 초점을 돌려줄 때 찾는다.
+                        "data-row": row.id,
                         tabIndex: row.id === tabStop ? 0 : -1,
                         onFocus: () => setActiveId(row.id),
                         onKeyDown: (e: KeyboardEvent<HTMLTableRowElement>) => onRowKey(e, i, row.original),
@@ -376,7 +383,7 @@ function Pager({
           ))}
           <IconButton icon="right" label="다음 쪽" disabled={last} onClick={() => onPage(pageIndex + 1)} />
           <IconButton icon="last" label="맨 끝" disabled={last} onClick={() => onPage(pageCount - 1)} />
-          <span className="num ml-2.5 text-mut">{formatCount(pageCount)}쪽</span>
+          {!compact && <span className="num ml-2.5 text-mut">{formatCount(pageCount)}쪽</span>}
         </div>
       )}
     </nav>
