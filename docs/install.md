@@ -2,6 +2,8 @@
 
 사무실 메인 PC(Windows) 한 대에 FoodBank POS를 설치하고, 매일 밤 백업과 업데이트를 하는 방법입니다. 메인 PC는 서버를 겸하면서 여러 직원이 업무를 보는 PC입니다. 다른 직원 PC·폰에는 Tailscale만 설치하고 브라우저로 접속합니다.
 
+컴퓨터에 익숙하지 않은 분은 인쇄해서 옆에 두고 따라 할 수 있는 쉬운 설명서를 보세요: [메인 PC 준비하기](guide/메인PC.md), [직원 PC 준비하기](guide/직원PC.md). 이 문서는 운영자·개발자용으로 자세히 적은 것입니다.
+
 설치는 GitHub Releases의 **설치 파일(.exe)** 로 합니다. 마법사가 처음 설정과 서비스 등록까지 하고, 업데이트도 책임자 화면에서 누르면 됩니다. 예전 버전에서 Scoop으로 깔았거나 `tailscale serve`를 쓰던 PC는 아래 "예전 설정에서 옮기기"를 먼저 보세요.
 
 개발자가 메인 PC가 아닌 시험 PC에 깔아 합성 데이터로 화면을 확인하는 순서는 [시험 PC에 깔아 보기](try-on-windows.md)에 있습니다. 거기서 쓰는 시험 설치(`/TESTINSTALL=1`, `pos setup --test-install`)는 실제 메인 PC에서 쓰지 마세요.
@@ -10,11 +12,27 @@
 
 ## 준비
 
+아래에서 절전 끄기와 Tailscale 준비는 설치 마법사가 물어보면서 대신 합니다(아래 "메인 PC 준비 마법사"). 직접 해 두었으면 건너뜁니다.
+
 - 절전·최대 절전을 끄고, Windows 업데이트 재부팅은 업무 시간 밖으로 정하세요.
 - 디스크 암호화(BitLocker)를 켜세요.
 - 자동 백업을 받을 외장 디스크를 꽂아 두세요. 드라이브 문자가 바뀌지 않게 정해 두면 좋습니다(예: `E:`).
 - [Tailscale](https://tailscale.com/download/windows)을 공식 설치 파일로 설치하고, **사무실 공용 계정**으로 로그인하세요. 책임자 본인 계정으로 로그인하면 메인 PC를 쓰는 모든 사람이 책임자가 됩니다(아래 "메인 PC를 여러 직원이 쓸 때").
 - 그 계정의 [Tailscale 관리 콘솔](https://login.tailscale.com/admin/dns) → DNS에서 **MagicDNS**와 **HTTPS 인증서**를 켜세요. 앱이 이 이름으로 HTTPS 인증서를 받습니다.
+- **Run unattended를 켜세요.** Windows의 Tailscale은 기본으로 로그인한 Windows 사용자 안에서 돌아, 그 사람이 로그아웃하거나 PC가 다시 시작되면 끊깁니다. Tailscale 아이콘 → Preferences → **Run unattended**, 또는 `tailscale set --unattended=true`. 켠 Windows 계정이 이 PC의 Tailscale 설정을 갖게 되어 다른 계정에서는 바꿀 수 없으니 관리자 계정에서 켜세요([Tailscale 문서](https://tailscale.com/docs/how-to/run-unattended)).
+- **노드 키 만료를 끄세요.** 기기 로그인(노드 키)은 기본 **180일** 뒤 만료되고, 그러면 모든 직원이 접속하지 못합니다. 관리 콘솔 → [Machines](https://login.tailscale.com/admin/machines) → 메인 PC 줄의 ⋯ → **Disable key expiry**. 믿는 기기에만 쓰는 설정이라 메인 PC만 끕니다. 직원 PC는 그대로 두고, 만료되면 본인이 다시 로그인합니다.
+
+### 메인 PC 준비 마법사(pos prepare)
+
+설치 파일이 여는 검은 창(`pos setup`)이 맨 앞에서 차례로 확인합니다. 이미 된 것은 건너뛰고, 바꾸는 것은 `y`를 눌렀을 때만 합니다. 나중에 남은 것만 다시 하려면 관리자 권한 PowerShell에서 `pos prepare`.
+
+1. 절전·최대 절전(전원에 꽂혀 있을 때) 끄기
+2. Tailscale이 없으면 설치: winget의 `Tailscale.Tailscale`, 안 되면 pkgs.tailscale.com의 공식 MSI를 받아 Tailscale Inc. 서명을 확인한 뒤 설치합니다. 서명이 다르면 설치하지 않습니다.
+3. 로그인 화면을 열고 기다린 뒤 Run unattended 켜기
+4. MagicDNS와 HTTPS 인증서: 인증서를 한 번 받아 보고, 안 되면 관리 콘솔의 DNS 페이지를 열고 기다립니다.
+5. 노드 키 만료: 켜져 있으면 관리 콘솔의 Machines 페이지를 열고 기다립니다.
+
+끝내지 못한 것이 있어도 설치는 이어지고, 남은 일을 화면에 보여 줍니다. 조용한 설치(`/VERYSILENT`), 업데이트, 입력을 받을 수 없는 창에서는 아무것도 묻거나 바꾸지 않습니다.
 
 ## 설치 파일(.exe)로 설치
 
@@ -73,6 +91,20 @@ pos service install
 메인 PC의 브라우저에서 "tailnet에서 이 기기를 찾지 못했어요"가 뜨면 메인 PC가 자기 주소로 들어온 요청을 못 알아본 것이니 개발자에게 알려 주세요.
 
 첫 책임자는 **본인 기기**(책임자 계정으로 Tailscale에 로그인한 PC·폰)에서 이 주소로 접속합니다. 그러면 그 기기가 자동 등록됩니다. 메인 PC는 공용 계정이라 첫 책임자 기기가 될 수 없습니다.
+
+## 직원 PC 준비
+
+직원 PC에는 이 앱을 깔지 않습니다. 메인 PC가 만든 준비 파일을 직원 PC에서 더블클릭하면 Tailscale 설치·본인 계정 로그인·초대 받기·연결 확인·바탕화면 바로가기까지 차례로 합니다([직원 PC 준비하기](guide/직원PC.md)).
+
+```powershell
+pos staff-kit                 # 메인 PC의 공용 바탕화면에 직원PC-준비.cmd
+pos staff-kit E:\             # USB에 바로
+```
+
+- 설치 마법사도 마지막에 만들지 물어봅니다. 메인 PC 이름이나 `HTTPS_PORT`를 바꿨으면 다시 만들어 나눠 주세요.
+- 파일에는 메인 PC 주소만 들어 있고 비밀값·초대 링크·직원 이름은 없습니다. 메일은 `.cmd` 첨부를 막는 곳이 많으니 USB로 옮기세요.
+- 관리자 권한은 Tailscale 설치에만 씁니다. 직원이 표준 계정이어도 로그인과 바로가기는 직원 계정에 남습니다. 이미 된 단계는 건너뛰므로 여러 번 실행해도 됩니다.
+- 그 전에 관리 콘솔 → Machines → 메인 PC → ⋯ → **Share**에서 직원에게 초대를 보내 두세요. 초대는 받는 사람이 직접 수락해야 하고, 쓰지 않으면 30일 뒤 만료됩니다.
 
 ## 예전 설정에서 옮기기
 
