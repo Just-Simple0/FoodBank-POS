@@ -67,6 +67,15 @@ function get(port: number): Promise<{ status: number; body: string }> {
   });
 }
 
+// 느린 컴퓨터(CI의 Windows 등)에서도 흔들리지 않게 시간을 재지 않고 될 때까지 기다린다.
+async function waitUntil(done: () => boolean, what: string): Promise<void> {
+  for (let i = 0; i < 500; i++) {
+    if (done()) return;
+    await new Promise((r) => setTimeout(r, 10));
+  }
+  assert.fail(`5초를 기다려도 되지 않았어요: ${what}`);
+}
+
 describe("메인 PC의 tailnet 주소·이름", () => {
   it("status에서 IPv4 tailnet 주소와 ts.net 이름을 꺼낸다(끝 점·대문자 정리)", () => {
     assert.deepEqual(parseSelf(RUNNING), { ip: "100.64.0.7", dnsName: "main-pc.example.ts.net" });
@@ -131,8 +140,7 @@ describe("direct 방식 HTTPS", () => {
     try {
       await h.ready;
       const port = h.port()!;
-      await new Promise((r) => setTimeout(r, 60));
-      assert.ok(calls.filter((c) => c[0] === "cert").length >= 3);
+      await waitUntil(() => calls.filter((c) => c[0] === "cert").length >= 3, "인증서를 두 번 더 받기");
       assert.equal((await get(port)).body, "ok");
       assert.equal(h.port(), port);
     } finally {
@@ -148,7 +156,8 @@ describe("direct 방식 HTTPS", () => {
     const { exec } = fakeExec([RUNNING]);
     const h = startDirectHttps({ handler: (_req, res) => res.end("ok"), exec, dir: tempDir(), port, bindHost: "127.0.0.1", log: (m) => logs.push(m), retryMs: 5 });
     try {
-      await new Promise((r) => setTimeout(r, 40));
+      await waitUntil(() => logs.length > 0, "포트를 못 연다고 알리기");
+      await new Promise((r) => setTimeout(r, 40)); // 다시 해 봐도 같은 말을 되풀이하지 않는지
       assert.equal(h.port(), null);
       assert.equal(logs.length, 1);
       assert.ok(logs[0]?.includes("tailscale serve"));
