@@ -896,6 +896,28 @@ describe("막힌 바코드와 등록 칸(PRV-01·03)", () => {
 });
 
 describe("이대로 기록할까요 띠(PRV-04)", () => {
+  it("띠가 뜬 채 처음 보는 바코드 칸이 열리면, Esc는 등록 칸부터 닫는다", async () => {
+    routes({
+      "GET /api/products/barcode/2000000000015": () => ({ body: { product: { ...ramen, barcode: "2000000000015" } } }),
+      "GET /api/products/barcode/2000000099026": () => ({ status: 404, body: { error: "PRODUCT_NOT_FOUND", message: "등록되지 않은 바코드예요." } }),
+      "POST /api/provisions": () => ({
+        status: 409,
+        body: { error: "CONFIRM_REQUIRED", message: "확인이 필요한 내용이 있어요.", details: { violations: [{ category: "라면", mode: "category", limit: 2, quantity: 3 }], lifeloveRepeat: null } },
+      }),
+    });
+    const user = await addCustomer();
+    await user.clear(screen.getByRole("textbox", { name: "수량" }));
+    await user.type(screen.getByRole("textbox", { name: "수량" }), "3");
+    await user.type(entry(), "2000000000015{Enter}");
+    await screen.findByText("라면 6점 · 1개 넘음");
+    await user.click(screen.getByRole("button", { name: /제공 기록/ }));
+    await recordBar();
+    await user.type(entry(), "2000000099026{Enter}");
+    await user.type(await screen.findByLabelText("상품 이름"), "콩나물{Escape}");
+    expect(screen.queryByLabelText("상품 이름")).not.toBeInTheDocument();
+    expect(await recordBar()).toBeInTheDocument();
+  });
+
   async function askedBar(onPost: (body: { note: string; confirm: { categoryLimits?: unknown[] } }) => void = () => {}) {
     routes({
       "GET /api/products/barcode/2000000000015": () => ({ body: { product: { ...ramen, barcode: "2000000000015" } } }),

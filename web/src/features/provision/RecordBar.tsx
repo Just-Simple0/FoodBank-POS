@@ -34,6 +34,8 @@ export const RecordBar = forwardRef<
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.key !== "Escape" || e.defaultPrevented || e.isComposing || latest.current.pending) return;
+      // 띠가 뜬 채 처음 보는 바코드를 찍어 등록 칸이 열렸으면, 적던 등록 칸이 먼저 닫힌다.
+      if (document.querySelector("[data-new-product]")) return;
       e.preventDefault();
       latest.current.onBack();
     };
