@@ -376,6 +376,11 @@ number-flow-react {
 .panel-in {
   animation: panel-in var(--dur-base) var(--ease-out-quick);
 }
+/* 닫히며 나가는 판(lib/motion.ts의 slideOutRemoved): 다시 문서에 붙으며 안쪽 효과가 처음부터 돌지 않게. */
+[data-leaving] * {
+  animation: none !important;
+  transition: none !important;
+}
 @media (prefers-reduced-motion: reduce) {
   .bar-in,
   .panel-in {

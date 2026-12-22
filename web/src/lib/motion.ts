@@ -54,10 +54,12 @@ export function slideOutRemoved(el: HTMLElement, box: HTMLElement) {
   const scrolled = [...el.querySelectorAll("*")].filter((n) => n.scrollTop > 0).map((n) => [n, n.scrollTop] as const);
   queueMicrotask(() => {
     if (el.isConnected || !box.isConnected) return;
-    el.inert = true;
+    el.setAttribute("inert", "");
     el.setAttribute("aria-hidden", "true");
-    // 바로 다시 연 판과 id가 겹치지 않게.
+    el.dataset.leaving = "";
+    // 이미 닫힌 판이다. id나 판 이름으로 찾는 코드(초점 옮기기 등)에 잡히지 않게.
     for (const n of el.querySelectorAll("[id]")) n.removeAttribute("id");
+    for (const n of el.querySelectorAll(".side-panel")) n.classList.remove("side-panel");
     Object.assign(el.style, {
       position: "absolute",
       left: `${at.left - from.left}px`,
@@ -75,3 +77,6 @@ export function slideOutRemoved(el: HTMLElement, box: HTMLElement) {
     a.onfinish = a.oncancel = () => el.remove();
   });
 }
+
+/** 나가던 것을 바로 치운다(그 자리에 새 판이 열릴 때 둘이 겹쳐 보이지 않게). */
+export const clearLeaving = (box: HTMLElement | null) => box?.querySelectorAll(":scope > [data-leaving]").forEach((el) => el.remove());

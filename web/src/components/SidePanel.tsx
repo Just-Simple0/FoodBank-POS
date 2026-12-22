@@ -1,7 +1,7 @@
 import { Dialog } from "radix-ui";
 import { useEffect, useId, useLayoutEffect, useRef, type FormEvent, type KeyboardEvent, type ReactNode, type RefObject } from "react";
 import { cn } from "../lib/cn";
-import { slideIn, slideOutRemoved } from "../lib/motion";
+import { clearLeaving, slideIn, slideOutRemoved } from "../lib/motion";
 import { IconButton } from "./Button";
 import { Icon } from "./Icon";
 import { overlayClass } from "./Modal";
@@ -48,6 +48,7 @@ function PanelSlot({ box, settled, children }: { box: RefObject<HTMLDivElement |
   const ref = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {
     const el = ref.current;
+    clearLeaving(box.current);
     if (settled.current) slideIn(el);
     return () => {
       if (settled.current && el && box.current) slideOutRemoved(el, box.current);

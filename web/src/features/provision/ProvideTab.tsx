@@ -1,6 +1,5 @@
 import { useQueryClient } from "@tanstack/react-query";
-import { AnimatePresence, useIsPresent } from "motion/react";
-import * as m from "motion/react-m";
+import { useIsPresent } from "motion/react";
 import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from "react";
 import { ApiError } from "../../api/client";
 import {
@@ -21,7 +20,7 @@ import { Checkbox } from "../../components/Check";
 import { ConfirmDialog } from "../../components/ConfirmDialog";
 import { EmptyState } from "../../components/EmptyState";
 import { GiftBox, Icon } from "../../components/Icon";
-import { itemMotion, useMoves } from "../../components/Motion";
+import { MotionItem, MotionList } from "../../components/Motion";
 import { Note } from "../../components/Note";
 import { PointBox } from "../../components/PointBox";
 import { Tag } from "../../components/Tag";
@@ -150,6 +149,11 @@ export function ProvideTab() {
   useEffect(() => {
     if (!startEmpty) focusEntry();
   }, [startEmpty]);
+  /** 화면을 연 뒤인지. 열 때 이미 기다리던 고객은 움직이지 않고, 그 뒤에 넣은 고객만(빈 대기의 첫 고객도) 움직여 들어온다. */
+  const opened = useRef(false);
+  useEffect(() => {
+    opened.current = true;
+  }, []);
 
   /** 대기에 넣기. 넣을 수 없으면 까닭을 돌려준다(찾기 칸에 뜬다). 이미 대기에 있으면 그 고객으로 바꾼다. */
   async function addVisitor(c: CustomerHit, isCurrent: () => boolean): Promise<Refusal | void> {
@@ -212,8 +216,7 @@ export function ProvideTab() {
             aria-label="대기 고객"
             className="relative -m-1 flex min-h-0 min-w-0 gap-2 overflow-x-auto overscroll-contain p-1 @min-[1180px]:flex-1 @min-[1180px]:flex-col @min-[1180px]:overflow-x-visible @min-[1180px]:overflow-y-auto"
           >
-            {/* 화면을 열 때 이미 있던 고객은 움직이지 않는다. */}
-            <AnimatePresence mode="popLayout" initial={startEmpty}>
+            <MotionList initial={opened.current}>
               {queue.visitors.map((v) => (
                 <QueueItem
                   key={v.customerId}
@@ -230,7 +233,7 @@ export function ProvideTab() {
                   onRemove={() => removeVisitor(v.customerId)}
                 />
               ))}
-            </AnimatePresence>
+            </MotionList>
           </ul>
         ) : (
           <div className="flex items-center justify-center gap-2.5 rounded-toast bg-surface px-2 py-3 text-center text-[13.5px] text-mut @min-[1180px]:flex-col @min-[1180px]:py-7">
@@ -298,7 +301,6 @@ function QueueItem({
   const [confirm, setConfirm] = useState(false);
   const afterRemove = useRef<(() => void) | null>(null);
   const removeRef = useRef<HTMLButtonElement>(null);
-  const moves = useMoves();
   // 뺀 뒤 사라지는 잠깐 동안은 false. 확인 창은 그때 바로 닫아 초점이 다음 고객으로 곧장 가게 한다.
   const present = useIsPresent();
   const name = status.data?.customer.name ?? (status.isError ? "찾을 수 없는 고객" : "불러오는 중…");
@@ -307,8 +309,8 @@ function QueueItem({
   const count = cartCount(lines);
   const total = cartTotal(lines);
   return (
-    <m.li
-      {...itemMotion(moves, place)}
+    <MotionItem
+      place={place}
       className={cn(
         "relative w-[220px] shrink-0 rounded-toast transition-colors duration-150 ease-out @min-[1180px]:w-auto",
         selected ? "bg-mint shadow-[inset_3px_0_0_var(--pine)]" : "bg-surface shadow-card hover:bg-off",
@@ -366,7 +368,7 @@ function QueueItem({
           }}
         />
       )}
-    </m.li>
+    </MotionItem>
   );
 }
 

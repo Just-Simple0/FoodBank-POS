@@ -17,7 +17,7 @@ export function RollingNumber({ value, quick = false }: { value: number; quick?:
   if (!useCanMove()) return text;
   return (
     <>
-      <NumberFlow aria-hidden value={value} locales="ko-KR" format={FORMAT} {...(quick ? QUICK : CALM)} />
+      <NumberFlow aria-hidden="true" value={value} locales="ko-KR" format={FORMAT} {...(quick ? QUICK : CALM)} />
       <span className="sr-only">{text}</span>
     </>
   );

@@ -1,5 +1,6 @@
-import { LazyMotion } from "motion/react";
-import { createContext, startTransition, useContext, useEffect, useState, type ReactNode } from "react";
+import { AnimatePresence, LazyMotion, useIsPresent } from "motion/react";
+import * as m from "motion/react-m";
+import { createContext, startTransition, useContext, useEffect, useState, type ComponentProps, type ReactNode } from "react";
 import { DUR, EASE, useCanMove } from "../lib/motion";
 
 type Features = typeof import("../lib/motionFeatures").domLayout;
@@ -41,11 +42,28 @@ const LEAVE = { duration: DUR.fast / 1000, ease };
 /** 자리만 옮긴다(크기는 바로 바뀐다). place가 바뀐 때만 자리를 잰다. */
 export const placeMotion = (moves: boolean, place: string) => (moves ? { layout: "position" as const, layoutDependency: place, transition: MOVE } : {});
 
-/** 목록의 한 줄: 들어올 때 살짝 올라오며 나타나고, 빠질 때 더 짧게 사라지고, 남은 줄은 자리를 채운다. AnimatePresence(popLayout) 안에서 쓴다. */
-export const itemMotion = (moves: boolean, place: string) =>
-  moves
-    ? { ...placeMotion(moves, place), initial: { opacity: 0, y: 6 }, animate: { opacity: 1, y: 0 }, exit: { opacity: 0, transition: LEAVE } }
-    : {};
+/** 들고 나는 줄(MotionItem)의 묶음. ul은 자리를 잡는 기준이 되게 relative로 둔다. 묶음과 함께 처음 그려진 줄은 initial일 때만 움직인다. */
+export const MotionList = ({ initial = false, children }: { initial?: boolean; children: ReactNode }) => (
+  <AnimatePresence mode="popLayout" initial={initial}>
+    {children}
+  </AnimatePresence>
+);
+
+/**
+ * 목록의 한 줄(li): 들어올 때 살짝 올라오며 나타나고, 빠질 때 더 짧게 사라지고, 남은 줄은 자리를 채운다.
+ * place는 줄들의 차례. 빠지는 잠깐 동안은 누를 수도 초점이 갈 수도 없다.
+ */
+export function MotionItem({ place, ...rest }: ComponentProps<typeof m.li> & { place: string }) {
+  const moves = useMoves();
+  const present = useIsPresent();
+  return (
+    <m.li
+      inert={!present}
+      {...(moves && { ...placeMotion(moves, place), initial: { opacity: 0, y: 6 }, animate: { opacity: 1, y: 0 }, exit: { opacity: 0, transition: LEAVE } })}
+      {...rest}
+    />
+  );
+}
 
 /** 고른 것의 표시(탭 밑줄, 조각 바탕)가 앞 자리에서 옮겨 온다. */
 export const markMotion = (moves: boolean, id: string, place: string) => (moves ? { layoutId: id, layoutDependency: place, transition: MOVE } : {});

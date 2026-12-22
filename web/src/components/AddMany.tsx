@@ -1,5 +1,3 @@
-import { AnimatePresence } from "motion/react";
-import * as m from "motion/react-m";
 import { useEffect, useRef, useState, type KeyboardEvent, type ReactNode, type RefObject } from "react";
 import { cn } from "../lib/cn";
 import { countResults, type CheckResult, type Many } from "../lib/addMany";
@@ -9,7 +7,7 @@ import { Button, IconButton } from "./Button";
 import { EmptyState } from "./EmptyState";
 import { Icon } from "./Icon";
 import { Kbd } from "./Kbd";
-import { itemMotion, useMoves } from "./Motion";
+import { MotionItem, MotionList } from "./Motion";
 import { PanelBar, SidePanel } from "./SidePanel";
 
 /** 이어 쓰는 칸의 이름표 옆 꼬리표. */
@@ -32,7 +30,6 @@ export function JotTray<F extends object>({ many, asking, onLoad, onRemove }: { 
   const [active, setActive] = useState<number | null>(null);
   const stop = jots.find((j) => j.key === active)?.key ?? jots.at(-1)?.key;
   const box = useRef<HTMLUListElement>(null);
-  const moves = useMoves();
   const place = jots.map((j) => j.key).join();
   const title = `적어 둔 ${formatCount(jots.length)}${words.unit}`;
   const move = (i: number) => {
@@ -46,14 +43,14 @@ export function JotTray<F extends object>({ many, asking, onLoad, onRemove }: { 
       </b>
       {/* 많이 쌓이면 세 줄까지만 보이고 안에서 넘긴다. 바깥 여백은 초점 테두리가 잘리지 않을 만큼. */}
       <ul ref={box} aria-label={title} className="relative -m-1 flex max-h-[108px] min-w-0 flex-1 flex-wrap gap-1.5 overflow-y-auto overscroll-contain p-1">
-        <AnimatePresence mode="popLayout" initial={false}>
+        <MotionList>
           {jots.map((j, i) => {
             const name = nameOf(j.form);
             const on = many.loaded?.key === j.key || asking === j.key;
             return (
-              <m.li
+              <MotionItem
                 key={j.key}
-                {...itemMotion(moves, place)}
+                place={place}
                 className={cn(
                   "group relative inline-flex max-w-full items-center rounded-[8px] bg-surface text-[13px] font-semibold has-[button:focus-visible]:outline-[2.5px] has-[button:focus-visible]:outline-offset-1 has-[button:focus-visible]:outline-pine",
                   on && "shadow-[0_0_0_2px_var(--pine)]",
@@ -95,10 +92,10 @@ export function JotTray<F extends object>({ many, asking, onLoad, onRemove }: { 
                 >
                   <Icon name="x" size={12} />
                 </button>
-              </m.li>
+              </MotionItem>
             );
           })}
-        </AnimatePresence>
+        </MotionList>
       </ul>
     </div>
   );
