@@ -1,6 +1,10 @@
 import "@testing-library/jest-dom/vitest";
-import { cleanup } from "@testing-library/react";
+import { cleanup, configure } from "@testing-library/react";
 import { afterEach } from "vitest";
+
+// 화면 시험은 앱을 통째로 띄우고 첫 자료를 기다린다. 기본 1초는 느린 PC(Windows 자동 검사)에서 띄우는 데만 다 쓰이기도 해 넉넉히 둔다.
+// 찾는 것이 나오면 바로 넘어가므로 통과하는 시험은 느려지지 않는다.
+configure({ asyncUtilTimeout: 5_000 });
 
 // 사무실 PC는 모두 FHD. 시험 창(jsdom 기본 폭 1024)도 넓은 창처럼 보이게, 화면 폭 조건은 모두 맞지 않는 것으로 둔다.
 // 좁은 창을 보는 시험은 vi.stubGlobal("matchMedia", …)로 바꿔 쓴다.
