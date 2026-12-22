@@ -79,6 +79,8 @@ export interface SetupDeps {
   /** 마이그레이션과 첫 책임자 계정. */
   prepareApp: (appUrl: string, manager: { login: string; name: string }) => Promise<void>;
   now: () => Date;
+  /** 메인 PC 준비 마법사(main-pc.ts). 물어볼 수 있는 창에서만 준다. 못 끝낸 것이 있어도 설정은 이어서 한다. */
+  prepare?: () => Promise<void>;
   /** .exe 설치 폴더. 설치 파일로 깐 곳이 아니면 null(아무것도 하지 않고 멈춘다). */
   install: InstallPaths | null;
 }
@@ -171,6 +173,8 @@ export async function runSetup(o: SetupOptions, d: SetupDeps): Promise<number> {
     return 1;
   }
   const bin = g.pgBin;
+
+  await d.prepare?.();
 
   // 첫 책임자 계정
   let login = o.manager ? normalizeLogin(o.manager) : "";

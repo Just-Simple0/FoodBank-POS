@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import { createInterface } from "node:readline/promises";
 import { pipeline } from "node:stream/promises";
@@ -16,8 +17,10 @@ import { createManager } from "./manager.js";
 import { migrate, pendingMigrations } from "./migrate.js";
 import { serviceInstall, serviceStatus, serviceUninstall, type ServiceDeps } from "./ops/service.js";
 import { provisionDatabase, runSetup, setupThenService } from "./ops/setup.js";
+import { prepareMainPc, isYes } from "./ops/main-pc.js";
+import { defaultKitDir, parseKitAddress, writeStaffKit } from "./ops/staff-kit.js";
 import { downloadInstaller, pruneInstallers } from "./ops/installer-download.js";
-import { appHosts, dataLayout, installPaths, listeningOnAny, portInUse, spawnRunner, waitForHealth, type InstallPaths } from "./ops/system.js";
+import { appHosts, dataLayout, installPaths, listeningOnAny, portInUse, spawnRunner, isElevated, readEnvFile, waitForHealth, type InstallPaths } from "./ops/system.js";
 import { DEFAULT_RELEASES_URL, fetchLatestVersion, runUpdate, type UpdateStatus } from "./ops/update.js";
 import { copyRunnerNode, launchUpdateTask, pruneRunnerDirs, samePath, updateLogName, withQueuedCleanup } from "./ops/update-launch.js";
 import { notify } from "./access.js";
@@ -32,7 +35,7 @@ import { verifyLegacy } from "./legacy/verify.js";
 import { createPrivateDir, PrivateFileError, publishNoOverwrite, sealPrivateFile } from "./private-file.js";
 import { runRetentionChecks } from "./retention.js";
 import { directUrl, startDirectHttps } from "./tailscale/https.js";
-import { cliExec } from "./tailscale/self.js";
+import { cliExec, defaultTailscaleBin, findTailscaleExe, readSelf } from "./tailscale/self.js";
 import { cliWhoIs, WhoIsUnavailableError } from "./tailscale/whois.js";
 
 const cliFile = fileURLToPath(import.meta.url);
@@ -58,6 +61,11 @@ const HELP = `pos <명령>
   setup [--manager <계정>] [--name <이름>] [--backup-dir <폴더>] [--pg-port <번호>] [--port <번호>] [--service] [--test-install]
                                 처음 한 번: 데이터 폴더·DB·설정 파일(pos.env)·첫 책임자 계정
                                 (--service: 끝나면 이어서 서비스 등록, --test-install: 개발자 확인용 시험 설치로 표시)
+  prepare                       메인 PC 준비 확인: 절전 끄기, Tailscale 설치·로그인·Run unattended, MagicDNS·HTTPS 인증서,
+                                로그인 만료 끄기(이미 된 것은 건너뜀. setup을 창에서 하면 먼저 물어봄)
+  staff-kit [<폴더>] [--url <메인 PC 주소>]
+                                직원 PC에서 더블클릭할 준비 파일(직원PC-준비.cmd) 만들기
+                                (폴더를 빼면 이 PC의 공용 바탕화면, 주소를 빼면 Tailscale에서 읽음)
   service install|status|uninstall
                                 PostgreSQL과 앱을 Windows 서비스로 등록·상태 보기·등록 지우기
   update [--check] [--yes]      새 버전 확인 → 백업 → 새 버전 설치 파일 실행 → 구조 변경 → 다시 시작
@@ -177,6 +185,64 @@ function loadEnv(file: string): boolean {
 
 const log = (m: string) => console.log(m);
 const errLog = (m: string) => console.error(m);
+
+/** 메인 PC 준비 마법사를 돌리고 남은 일을 보여 준다. 다 됐으면 true. 예상 못 한 오류가 나도 던지지 않는다(설치를 막지 않게). */
+async function runPrepare(ask: (q: string) => Promise<string>): Promise<boolean> {
+  let left: string[];
+  try {
+    left = await prepareMainPc({
+      run: spawnRunner,
+      log,
+      ask,
+      findTailscale: () => process.env.TAILSCALE_BIN?.trim() || findTailscaleExe(),
+      exec: cliExec,
+      sleep: (ms) => new Promise((r) => setTimeout(r, ms)),
+      tempDir: () => {
+        const dir = createPrivateDir(os.tmpdir());
+        return { dir, remove: () => fs.rmSync(dir, { recursive: true, force: true }) };
+      },
+    });
+  } catch (e) {
+    errLog(`메인 PC 준비 확인이 도중에 멈췄어요: ${e instanceof Error ? e.message : String(e)}`);
+    left = ["메인 PC 준비 확인"];
+  }
+  log("");
+  if (left.length) {
+    log("아직 남은 일이 있어요:");
+    for (const l of left) log(`  - ${l}`);
+    log("나중에 관리자 권한 PowerShell에서 pos prepare를 하면 남은 것만 이어서 해요.");
+  } else log("메인 PC 준비가 다 됐어요.");
+  log("");
+  return left.length === 0;
+}
+
+/** 직원 PC 준비 파일을 만들고 다음에 할 일을 알린다. */
+async function makeStaffKit(dir: string | undefined, url: string | undefined, httpsPort: string | undefined): Promise<number> {
+  let address = url;
+  if (address === undefined) {
+    const s = await readSelf(cliExec(defaultTailscaleBin()));
+    if ("problem" in s) {
+      errLog(`이 PC의 주소를 읽지 못했어요: ${s.problem}`);
+      errLog("pos prepare로 Tailscale 준비를 먼저 끝내세요.");
+      return 1;
+    }
+    address = `https://${s.self.dnsName}:${httpsPort?.trim() || "443"}/`;
+  }
+  if (!parseKitAddress(address)) {
+    errLog("메인 PC 주소가 올바르지 않아요. 예: --url https://main-pc.example.ts.net/");
+    return 2;
+  }
+  try {
+    const file = writeStaffKit(path.resolve(dir ?? defaultKitDir(process.env, process.platform, process.cwd())), address);
+    log(`직원 PC 준비 파일을 만들었어요: ${file}`);
+    log("USB에 담아 직원 PC로 옮긴 뒤 더블클릭하세요(메일은 .cmd 파일을 막는 곳이 많아요). 비밀값은 들어 있지 않아요.");
+    log("그 전에 Tailscale 관리 콘솔 → Machines → 이 PC → Share에서 직원에게 초대를 보내세요(docs/guide/메인PC.md).");
+    return 0;
+  } catch (e) {
+    errLog(`준비 파일을 만들지 못했어요: ${e instanceof Error ? e.message : String(e)}`);
+    return 1;
+  }
+}
 
 function serviceDeps(): ServiceDeps {
   return {
@@ -517,6 +583,9 @@ async function main(argv: string[]): Promise<number> {
         "test-install": { type: "boolean" },
       },
     });
+    const ask = lineAsker();
+    // 답할 사람이 창을 보고 있을 때만 메인 PC 준비를 묻는다(CI·스크립트로 돌리면 묻지도 바꾸지도 않는다).
+    const guide = process.stdout.isTTY ? ask : null;
     let code = await runSetup(
       {
         manager: values.manager,
@@ -533,7 +602,8 @@ async function main(argv: string[]): Promise<number> {
         err: errLog,
         platform: process.platform,
         env: process.env,
-        ask: lineAsker(),
+        ask,
+        prepare: guide ? async () => void (await runPrepare(guide)) : undefined,
         portInUse: (port) => portInUse(port),
         provision: provisionDatabase,
         prepareApp: async (url, m) => {
@@ -553,11 +623,33 @@ async function main(argv: string[]): Promise<number> {
       log("");
       log("이어서 서비스 등록…");
       code = await setupThenService(code, () => serviceInstall(serviceDeps()), errLog);
+      // 현장에서 명령을 치지 않아도 되게, 창에서 한 설치는 직원 PC 준비 파일까지 만들어 둔다.
+      if (code === 0 && guide && isYes(await guide("\n직원 PC 준비 파일을 이 PC의 바탕화면에 만들까요? (y를 누르고 Enter): "))) {
+        await makeStaffKit(undefined, undefined, readEnvFile(dataLayout().envFile).HTTPS_PORT);
+      }
     }
     if (values.pause && process.stdin.isTTY) {
       await lineAsker()!(code === 0 ? "\n다 됐어요. Enter를 누르면 창이 닫혀요. " : "\nEnter를 누르면 창이 닫혀요. ");
     }
     return code;
+  }
+
+  // 메인 PC 준비만 다시 본다. 사람이 답할 창에서만 하고, 아니면 아무것도 바꾸지 않는다.
+  if (cmd === "prepare") {
+    if (process.platform !== "win32") {
+      console.error("pos prepare는 Windows 메인 PC에서 써요.");
+      return 2;
+    }
+    const ask = process.stdout.isTTY ? lineAsker() : null;
+    if (!ask) {
+      console.error("pos prepare는 물어보면서 하니 창에서 직접 실행하세요. 아무것도 바꾸지 않았어요.");
+      return 2;
+    }
+    if (!(await isElevated(spawnRunner))) {
+      console.error("관리자 권한 PowerShell에서 실행하세요(시작 메뉴에서 PowerShell을 오른쪽 클릭 → 관리자 권한으로 실행).");
+      return 1;
+    }
+    return (await runPrepare(ask)) ? 0 : 1;
   }
 
   // 서비스 등록은 설치 폴더의 설정 파일을 직접 본다.
@@ -613,6 +705,21 @@ async function main(argv: string[]): Promise<number> {
   const envFile = envFilePath();
   if (!loadEnv(envFile)) return 1;
 
+  // 직원 PC 준비 파일은 DB 없이 만든다. 설정 파일에서는 HTTPS 포트만 쓴다.
+  if (cmd === "staff-kit") {
+    let parsed;
+    try {
+      parsed = parseArgs({ args: rest, allowPositionals: true, options: { url: { type: "string" } } });
+    } catch {
+      parsed = null;
+    }
+    if (!parsed || parsed.positionals.length > 1) {
+      console.error("사용법: pos staff-kit [<폴더>] [--url <메인 PC 주소>]");
+      return 2;
+    }
+    return makeStaffKit(parsed.positionals[0], parsed.values.url, process.env.HTTPS_PORT);
+  }
+
   // whois는 DB 없이 Tailscale만 확인한다(처음 설치할 때 .env 없이도 쓰도록).
   if (cmd === "whois") {
     const ip = rest[0];
@@ -620,7 +727,7 @@ async function main(argv: string[]): Promise<number> {
       console.error("사용법: pos whois <tailnet IP>");
       return 2;
     }
-    const bin = (process.env.TAILSCALE_BIN ?? "tailscale").trim() || "tailscale";
+    const bin = defaultTailscaleBin();
     // 설정 파일에서 읽은 비밀값은 쓰지 않으니 지운다(tailscale에도 물려주지 않음).
     delete process.env.BACKUP_PASSWORD;
     const r = await cliWhoIs(bin).lookup(ip);

@@ -1,4 +1,6 @@
 import { execFile } from "node:child_process";
+import fs from "node:fs";
+import path from "node:path";
 import { childEnv } from "../ops/system.js";
 import { isTailnetIp } from "../net.js";
 
@@ -12,6 +14,28 @@ export interface TailnetSelf {
 
 /** tailscale CLI를 부른 결과. 테스트에서 바꿔 끼운다. */
 export type TailscaleExec = (args: string[], timeoutMs: number) => Promise<{ code: number; stdout: string; stderr: string }>;
+
+/** Tailscale을 까는 자리(%ProgramFiles%\\Tailscale)의 tailscale.exe. 없으면 null. */
+export function findTailscaleExe(env: NodeJS.ProcessEnv = process.env, exists: (file: string) => boolean = fs.existsSync): string | null {
+  for (const base of [env.ProgramFiles, env.ProgramW6432]) {
+    if (!base) continue;
+    const file = path.win32.join(base, "Tailscale", "tailscale.exe");
+    if (exists(file)) return file;
+  }
+  return null;
+}
+
+/**
+ * 쓸 tailscale 실행 파일. TAILSCALE_BIN이 먼저다.
+ * Windows에서는 PATH보다 설치 자리를 먼저 본다: 방금 깐 Tailscale은 PC를 다시 시작하기 전까지 서비스의 PATH에 없을 수 있다.
+ */
+export function defaultTailscaleBin(
+  env: NodeJS.ProcessEnv = process.env,
+  platform: NodeJS.Platform = process.platform,
+  exists: (file: string) => boolean = fs.existsSync,
+): string {
+  return env.TAILSCALE_BIN?.trim() || (platform === "win32" ? findTailscaleExe(env, exists) : null) || "tailscale";
+}
 
 export function cliExec(bin: string): TailscaleExec {
   return (args, timeoutMs) =>
@@ -62,7 +86,7 @@ export async function fetchCert(exec: TailscaleExec, dnsName: string, certFile: 
   const r = await exec(["cert", "--cert-file", certFile, "--key-file", keyFile, dnsName], 120_000);
   if (r.code === 0) return null;
   const why = r.stderr.trim() || `코드 ${r.code}`;
-  return /https|cert.*(disabled|not enabled)|feature/i.test(why)
+  return /https|cert.*(disabled|not enabled)|does not support|feature/i.test(why)
     ? `인증서를 받지 못했어요(${why}). Tailscale 관리 콘솔 → DNS에서 HTTPS 인증서를 켜세요.`
     : `인증서를 받지 못했어요(${why}).`;
 }
