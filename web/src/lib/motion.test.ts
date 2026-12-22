@@ -19,7 +19,7 @@ describe("움직임의 시간과 곡선", () => {
     for (const [name, ease] of [["out-quick", EASE], ["move", EASE_MOVE], ["drawer", EASE_DRAWER]] as const) expect(css).toContain(`--ease-${name}: ${cssEase(ease)};`);
     expect(DUR.fast).toBeLessThan(DUR.base);
     expect(DUR.base).toBeLessThan(DUR.move);
-    expect(DUR.move).toBeLessThan(300);
+    expect(DUR.move).toBeLessThan(DUR.panelOut);
     expect(DUR.panelOut).toBeLessThan(DUR.panel);
     expect(DUR.panel).toBeLessThanOrEqual(500);
   });

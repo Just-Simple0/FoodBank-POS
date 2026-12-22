@@ -194,7 +194,12 @@ function Slot({ name, place, late, state, onKeyDown, children }: { name: string;
     const dw = slot.offsetWidth - was.current.w;
     const dh = slot.offsetHeight - was.current.h;
     was.current = null;
-    if (dw || dh) play(slot.querySelector("section"), [{ marginRight: `${dw}px`, marginBottom: `${dh}px` }, { marginRight: "0px", marginBottom: "0px" }], DUR.move);
+    // 크기가 같아도 자리는 옮긴다. 옮기는 동안 화면 밖으로 걸친 카드 때문에 스크롤 막대가 생기지 않게 본문 밖은 자른다.
+    const a = play(slot.querySelector("section"), [{ marginRight: `${dw}px`, marginBottom: `${dh}px` }, { marginRight: "0px", marginBottom: "0px" }], DUR.move);
+    const main = slot.closest("main");
+    if (!a || !main) return;
+    main.style.overflow = "clip";
+    a.onfinish = a.oncancel = () => main.style.removeProperty("overflow");
   }, [place]);
   // 오늘 설정에서 켠 카드는 있던 카드들이 자리를 비켜 준 뒤에 나타난다.
   useLayoutEffect(() => {
