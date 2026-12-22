@@ -115,9 +115,9 @@
 :root {
   --dur-fast: 160ms; /* 작은 것이 사라질 때 */
   --dur-base: 220ms; /* 작은 것이 나타날 때, 펼친 달력 */
-  --dur-move: 280ms; /* 자리를 옮길 때, 가운데 창 */
-  --dur-panel: 380ms; /* 오른쪽 판이 들어올 때 */
-  --dur-panel-out: 280ms; /* 오른쪽 판이 나갈 때 */
+  --dur-move: 320ms; /* 자리를 옮길 때, 가운데 창 */
+  --dur-panel: 480ms; /* 오른쪽 판이 들어올 때 */
+  --dur-panel-out: 340ms; /* 오른쪽 판이 나갈 때 */
 }
 
 @theme inline {

@@ -129,8 +129,16 @@ function joinList(was: ListBefore, list: HTMLElement, box: HTMLElement, open: bo
 
   // 줄 높이가 달라지는 표(제공 내역)는 칸을 옮기면 엇갈려 보인다. 두 모습을 짧게 갈아 끼운다.
   if (!sameRows || !cells.some((el) => was.places.has(el))) {
-    if (open) play(list, [{ opacity: 0 }, { opacity: 1 }], DUR.fast);
-    else {
+    if (open) {
+      play(list, [{ opacity: 0 }, { opacity: 1 }], DUR.fast);
+      // 판이 덮기 전 옆에 남는 자리에 옛 줄이 보이지 않게 그림의 글은 함께 옅어진다(바탕은 남는다).
+      for (const el of was.places.keys()) {
+        const twin = was.pairs.get(el);
+        if (!twin) continue;
+        twin.style.opacity = "0";
+        play(twin, [{ opacity: 1 }, { opacity: 0 }], DUR.fast);
+      }
+    } else {
       leaveBehind(was.copy, box, was.at, [{}, { opacity: 0 }], DUR.fast, undefined, 1);
       was.restore();
     }
