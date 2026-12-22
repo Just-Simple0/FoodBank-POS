@@ -205,9 +205,9 @@ describe("전체 찾기(Ctrl+K)", () => {
     expect(await screen.findByRole("dialog", { name: "상품 정보" })).toBeInTheDocument();
   });
 
-  it("맞는 게 없으면 고객 등록을 권하고, Enter로 고객 추가 창을 연다", async () => {
+  it("맞는 게 없으면 책임자에게는 고객 등록을 권하고, Enter로 찾던 이름을 적어 둔 고객 추가 창을 연다", async () => {
     mockFetch({
-      "GET /api/me": () => ({ body: staff() }),
+      "GET /api/me": () => ({ body: me() }),
       "GET /api/customers?q=%EA%B9%80%EB%B0%94%EB%8B%A4": () => ({ body: page([]) }),
       "GET /api/products/search?q=%EA%B9%80%EB%B0%94%EB%8B%A4": () => ({ body: { products: [] } }),
     });
@@ -216,8 +216,45 @@ describe("전체 찾기(Ctrl+K)", () => {
     ctrlK();
     await userEvent.type(await finder(), "김바다");
     expect(await screen.findByText("‘김바다’와 맞는 것이 없어요")).toBeInTheDocument();
+    // 고를 줄이 없으면 옮기기 안내도 없다.
+    expect(screen.queryByText("옮기기")).not.toBeInTheDocument();
     await userEvent.keyboard("{Enter}");
+    const panel = await screen.findByRole("dialog", { name: "고객 추가" });
+    expect(await within(panel).findByLabelText(/^이름/)).toHaveValue("김바다");
+    // 옮겨 적은 이름만 있으면 고친 것이 아니라서 묻지 않고 닫힌다.
+    await userEvent.keyboard("{Escape}");
+    await waitFor(() => expect(screen.queryByRole("dialog", { name: "고객 추가" })).not.toBeInTheDocument());
+  });
+
+  it("담당자에게는 지원이 멈춘 분일 수 있다고 알리고, Enter로는 등록하지 않는다. 직접 누르면 연다", async () => {
+    mockFetch({
+      "GET /api/me": () => ({ body: staff() }),
+      "GET /api/customers?q=%EA%B9%80%EB%B0%94%EB%8B%A4": () => ({ body: page([]) }),
+      "GET /api/products/search?q=%EA%B9%80%EB%B0%94%EB%8B%A4": () => ({ body: { products: [] } }),
+    });
+    renderApp();
+    await screen.findByRole("navigation", { name: "메뉴" });
+    ctrlK();
+    // 답이 오기 전에 누른 Enter도 등록으로 이어지지 않는다.
+    await userEvent.type(await finder(), "김바다{Enter}");
+    expect(await screen.findByText(/전에 오셨던 분이면 등록하지 말고 책임자에게 먼저 물어보세요/)).toBeInTheDocument();
+    await userEvent.keyboard("{Enter}");
+    expect(screen.queryByRole("dialog", { name: "고객 추가" })).not.toBeInTheDocument();
+    await userEvent.click(screen.getByRole("button", { name: "고객 등록하기" }));
     expect(await screen.findByRole("dialog", { name: "고객 추가" })).toBeInTheDocument();
+  });
+
+  it("고객만 없으면 조사를 받침에 맞춰 적는다", async () => {
+    mockFetch({
+      "GET /api/me": () => ({ body: me() }),
+      "GET /api/customers?q=%EC%95%8C%EB%A6%BC": () => ({ body: page([]) }),
+      "GET /api/products/search?q=%EC%95%8C%EB%A6%BC": () => ({ body: { products: [] } }),
+    });
+    renderApp();
+    await screen.findByRole("navigation", { name: "메뉴" });
+    ctrlK();
+    await userEvent.type(await finder(), "알림");
+    expect(await screen.findByText("‘알림’과 맞는 고객이 없어요")).toBeInTheDocument();
   });
 
   it.each([
@@ -302,11 +339,13 @@ describe("전체 찾기(Ctrl+K)", () => {
     await screen.findByRole("navigation", { name: "메뉴" });
     ctrlK();
     await userEvent.type(await finder(), "김바다");
-    await screen.findByText("‘김바다’와 맞는 것이 없어요");
-    await userEvent.keyboard("{Enter}");
+    await userEvent.click(await screen.findByRole("button", { name: "고객 등록하기" }));
     await screen.findByRole("dialog", { name: "고객 추가" });
     ctrlK();
     expect(screen.queryByRole("combobox", { name: "고객 · 상품 · 화면 찾기" })).not.toBeInTheDocument();
+    // 창 뒤의 옆 줄도 접히지 않는다.
+    fireEvent.keyDown(window, { key: "\\", code: "Backslash", ctrlKey: true });
+    expect(localStorage.getItem("fbpos.sidebar")).toBeNull();
   });
 });
 
@@ -325,6 +364,25 @@ describe("옆 줄 접기", () => {
     fireEvent.keyDown(window, { key: "\\", code: "Backslash", ctrlKey: true });
     expect(await screen.findByRole("button", { name: "옆 줄 접기" })).toBeInTheDocument();
     expect(localStorage.getItem("fbpos.sidebar")).toBeNull();
+  });
+
+  it("키보드로 접고 펴도 초점이 그 단추에, 내 정보 줄에서 Ctrl+\\를 누르면 내 정보에 남는다", async () => {
+    mockFetch({ "GET /api/me": () => ({ body: staff() }) });
+    renderApp();
+    (await screen.findByRole("button", { name: "옆 줄 접기" })).focus();
+    await userEvent.keyboard("{Enter}");
+    expect(screen.getByRole("button", { name: "옆 줄 펴기" })).toHaveFocus();
+    await userEvent.keyboard("{Enter}");
+    expect(screen.getByRole("button", { name: "옆 줄 접기" })).toHaveFocus();
+    screen.getByRole("link", { name: /내 정보/ }).focus();
+    fireEvent.keyDown(document.activeElement!, { key: "\\", code: "Backslash", ctrlKey: true });
+    await screen.findByRole("button", { name: "옆 줄 펴기" });
+    expect(screen.getByRole("link", { name: /내 정보/ })).toHaveFocus();
+    // 메뉴처럼 그대로 있는 것의 초점은 건드리지 않는다.
+    screen.getByRole("link", { name: "상품" }).focus();
+    fireEvent.keyDown(document.activeElement!, { key: "\\", code: "Backslash", ctrlKey: true });
+    await screen.findByRole("button", { name: "옆 줄 접기" });
+    expect(screen.getByRole("link", { name: "상품" })).toHaveFocus();
   });
 
   it("창이 좁으면 기억한 선택과 상관없이 접고, 넓히면 기억한 대로 연다", async () => {

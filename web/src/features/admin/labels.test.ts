@@ -233,7 +233,7 @@ describe("알림 내용", () => {
     // 오래된 비활성 고객은 기록 알림에 함께(#45)
     expect(notificationText(n("old_records", { cutoff: "2023-12-16", provisions: 4, visits: 6, customers: 3 }), name).text).toBe("2023. 12. 16. 이전 기록 10건과 오래된 비활성 고객 3명을 정리할 수 있어요.");
     expect(notificationText(n("old_records", { cutoff: "2023-12-16", customers: 3 }), name).text).toBe("2023. 12. 16. 기준 오래된 비활성 고객 3명을 정리할 수 있어요.");
-    expect(notificationText(n("idle_device", { deviceId: 5, userId: 9, nodeName: "old-laptop" }), name).text).toContain("어떤 계정의 기기 old-laptop");
+    expect(notificationText(n("idle_device", { deviceId: 5, userId: 9, nodeName: "old-laptop" }), name).text).toContain("어떤 계정의 old-laptop 기기를");
   });
 
   it("자동 백업 실패는 이유와 할 일을 함께", () => {

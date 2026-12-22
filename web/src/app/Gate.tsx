@@ -3,6 +3,7 @@ import { createContext, useContext, useLayoutEffect, useState, type ReactNode } 
 import { ApiError } from "../api/client";
 import { meKey, useMe, type Me } from "../api/me";
 import { ErrorScreen } from "./ErrorScreen";
+import { useNoHeldPress } from "./heldKeys";
 import { usePinLocked } from "./pinLocal";
 import { PinChangeScreen, PinIdleLock, PinPickScreen } from "./PinScreens";
 import { AccessStateScreen, Checking } from "./StateScreen";
@@ -13,6 +14,7 @@ const MeContext = createContext<ActiveMe | null>(null);
 
 /** 승인되고 등록된 기기만 안쪽 화면을 본다. 그 밖에는 상태 안내 화면. */
 export function Gate({ children }: { children: ReactNode }) {
+  useNoHeldPress();
   const me = useMe();
   const qc = useQueryClient();
   const data = me.data;
@@ -37,13 +39,13 @@ export function Gate({ children }: { children: ReactNode }) {
   // 신원 오류(4xx)는 다른 사람이 같은 기기를 쓰게 됐을 수도 있으니 바로 안내 화면으로.
   const identityError = me.error instanceof ApiError && me.error.status >= 400 && me.error.status < 500;
   if (!data || identityError) {
-    return <ErrorScreen error={me.error} onRetry={() => void me.refetch()} retrying={me.isFetching} />;
+    return <ErrorScreen error={me.error} onRetry={() => me.refetch()} retrying={me.isFetching} />;
   }
   if (data.state === "pin_required" || (data.state === "ok" && pinLocked)) {
     return <PinPickScreen me={data} lastUserId={shown === null ? null : Number(shown.split(":")[0])} />;
   }
   if (data.state !== "ok" || !data.device) {
-    return <AccessStateScreen me={data} onRetry={() => void me.refetch()} retrying={me.isFetching} />;
+    return <AccessStateScreen me={data} onRetry={() => me.refetch()} retrying={me.isFetching} failed={me.isError} />;
   }
   // 사람이 바뀐 직후 한 번은 캐시를 비우기 전이라 안쪽을 그리지 않는다(그리기 전에 비워진다).
   if (identity !== shown) return <Checking me={data} />;

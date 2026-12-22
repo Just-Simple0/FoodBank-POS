@@ -64,10 +64,10 @@ function writeParams(p: ListParams, manager: boolean): URLSearchParams {
 /** 고객 탭. 열린 판은 주소에 남는다: /customers/:id(고객 정보), /customers/new(추가), /customers/import(엑셀 올리기). */
 export function CustomersPage() {
   const sub = useMatch("/customers/:sub")?.params.sub;
-  const { search } = useLocation();
+  const { search, state } = useLocation();
   if (sub === "import") return <ImportPage />;
   if (sub !== undefined && sub !== "new" && !/^[1-9]\d{0,14}$/.test(sub)) return <Navigate to={{ pathname: "/customers", search }} replace />;
-  return <CustomerList target={sub === undefined ? null : sub === "new" ? { kind: "new" } : { kind: "edit", id: Number(sub) }} />;
+  return <CustomerList target={sub === undefined ? null : sub === "new" ? { kind: "new", name: (state as { name?: string } | null)?.name } : { kind: "edit", id: Number(sub) }} />;
 }
 
 function CustomerList({ target }: { target: EditorTarget | null }) {

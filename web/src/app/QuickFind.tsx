@@ -33,6 +33,9 @@ type Item =
   | { kind: "screen"; key: string; screen: Screen }
   | { kind: "more"; key: string; what: "customers" | "products"; label: string };
 
+/** 고객 추가 판을 연다. 찾던 이름을 이름 칸에 옮겨 적는다. */
+type NewCustomer = { kind: "new-customer"; name: string };
+
 const ENTER_LABEL: Record<Item["kind"], string> = {
   customer: "고객 정보 열기",
   product: "상품 고치기",
@@ -96,7 +99,7 @@ export function QuickFind({
     (document.querySelector<HTMLElement>("[data-find-button]") ?? document.getElementById("main"))?.focus();
   };
 
-  const choose = (item: Item | { kind: "new-customer" }) => {
+  const choose = (item: Item | NewCustomer) => {
     chosen.current = true;
     onOpenChange(false);
     switch (item.kind) {
@@ -104,7 +107,7 @@ export function QuickFind({
         setCustomerTarget({ kind: "edit", id: item.customer.id });
         break;
       case "new-customer":
-        setCustomerTarget({ kind: "new" });
+        setCustomerTarget({ kind: "new", name: item.name });
         break;
       case "product":
         setProductTarget({ kind: "edit", id: item.product.id });
@@ -185,7 +188,7 @@ export function QuickFind({
   );
 }
 
-function Finder({ manager, onChoose }: { manager: boolean; onChoose: (item: Item | { kind: "new-customer" }) => void }) {
+function Finder({ manager, onChoose }: { manager: boolean; onChoose: (item: Item | NewCustomer) => void }) {
   const id = useId();
   const [q, setQ] = useState("");
   const typed = q.trim();
@@ -226,7 +229,8 @@ function Finder({ manager, onChoose }: { manager: boolean; onChoose: (item: Item
         name: "고객",
         count: custData ? custTotal : null,
         items: ci,
-        empty: `‘${typed}’와 맞는 고객이 없어요`,
+        // 담당자에게는 지원 중인 고객만 온다.
+        empty: `${josa(`‘${typed}’`, "와/과")} 맞는 ${manager ? "" : "지원 "}고객이 없어요`,
         loading: !custData && !custFailed,
         failed: custFailed,
       });
@@ -244,7 +248,7 @@ function Finder({ manager, onChoose }: { manager: boolean; onChoose: (item: Item
     out.push({ name: "화면", count: showData ? screens.length : null, items: screens.map((s) => ({ kind: "screen", key: `s${s.to}`, screen: s })) });
     // 결과가 있는 묶음을 먼저, 없는 묶음은 뒤로(순서는 고객 → 상품 → 화면).
     return showData ? [...out.filter((g) => g.items.length), ...out.filter((g) => !g.items.length && g.name !== "화면")] : out;
-  }, [showData, custData, custList, custTotal, prodData, prodList, screens, custFailed, prodFailed, typed]);
+  }, [showData, custData, custList, custTotal, prodData, prodList, screens, custFailed, prodFailed, typed, manager]);
 
   const items = useMemo(() => groups.flatMap((g) => g.items), [groups]);
   /** 두 검색이 모두 잘 끝났다. */
@@ -255,6 +259,12 @@ function Finder({ manager, onChoose }: { manager: boolean; onChoose: (item: Item
   /** 숫자만 쳤으면 새 고객 이름이 아니라 바코드(나 전화 끝자리)다. 스캐너가 뒤에 보내는 Enter로 고객 추가 판이 열리지 않게 등록을 권하지 않는다. */
   const digits = /^\d+$/.test(typed);
   const canRegister = nothing && !digits;
+  /**
+   * Enter로 바로 등록하는 것은 책임자만. 담당자의 찾기에는 지원이 멈춘 고객이 나오지 않고, 있는지도 알려 주지 않는다(설계 3장).
+   * 전에 오신 분을 무심코 새로 등록하지 않게, 담당자는 안내를 읽고 단추를 직접 누른다.
+   */
+  const registerOnEnter = canRegister && manager;
+  const registerNew = () => onChoose({ kind: "new-customer", name: typed });
 
   /** 아직 답을 기다리는 검색이 있다(한쪽이 먼저 실패해도 다른 쪽을 기다린다). */
   const pending = showData && !settled && !failed;
@@ -287,7 +297,7 @@ function Finder({ manager, onChoose }: { manager: boolean; onChoose: (item: Item
         return;
       }
       if (current) onChoose(current);
-      else if (canRegister) onChoose({ kind: "new-customer" });
+      else if (registerOnEnter) registerNew();
     }
   };
 
@@ -303,12 +313,12 @@ function Finder({ manager, onChoose }: { manager: boolean; onChoose: (item: Item
     // 한쪽이라도 실패했으면 무엇이 맨 위였을지 알 수 없으니 저절로 고르지 않는다. 보이는 목록에서 다시 고르면 된다.
     if (failed) return;
     if (items[0]) onChoose(items[0]);
-    else if (canRegister) onChoose({ kind: "new-customer" });
+    else if (registerOnEnter) registerNew();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [enterWaiting, pending, typed]);
 
   const preview = current?.kind === "customer" ? current.customer : null;
-  const enterLabel = current ? ENTER_LABEL[current.kind] : canRegister ? "고객 등록하기" : null;
+  const enterLabel = current ? ENTER_LABEL[current.kind] : registerOnEnter ? "고객 등록하기" : null;
 
   return (
     <>
@@ -343,8 +353,12 @@ function Finder({ manager, onChoose }: { manager: boolean; onChoose: (item: Item
               <b className="num text-[16px] text-forest">{isEan13(typed) ? `없는 바코드예요(${typed})` : `${josa(`‘${typed}’`, "와/과")} 맞는 것이 없어요`}</b>
               {canRegister ? (
                 <>
-                  <p className="mb-2 text-[14px] text-mut">새로 오신 분이면 지금 고객으로 등록할 수 있어요.</p>
-                  <Button variant="secondary" size="sm" icon="plus" onClick={() => onChoose({ kind: "new-customer" })}>
+                  <p className="keep-lines mb-2 text-[14px] text-mut">
+                    {manager
+                      ? "새로 오신 분이면 지금 고객으로 등록할 수 있어요."
+                      : "여기에는 지원 중인 고객만 나와요.\n전에 오셨던 분이면 등록하지 말고 책임자에게 먼저 물어보세요."}
+                  </p>
+                  <Button variant="secondary" size="sm" icon="plus" onClick={registerNew}>
                     고객 등록하기
                   </Button>
                 </>
@@ -384,9 +398,11 @@ function Finder({ manager, onChoose }: { manager: boolean; onChoose: (item: Item
               ))}
           </div>
           <div aria-hidden className="mt-1 flex shrink-0 gap-4 border-t border-line2 px-3 pt-2 pb-1 text-[12.5px] text-mut">
-            <span>
-              <Kbd keys={["↑", "↓"]} /> 옮기기
-            </span>
+            {items.length > 1 && (
+              <span>
+                <Kbd keys={["↑", "↓"]} /> 옮기기
+              </span>
+            )}
             {enterLabel && (
               <span>
                 <Kbd keys={["Enter"]} /> {enterLabel}
@@ -397,6 +413,8 @@ function Finder({ manager, onChoose }: { manager: boolean; onChoose: (item: Item
             </span>
           </div>
         </div>
+        {/* 찾은 고객이 있으면 상품이나 '더 보기'로 옮겨도 미리보기 자리를 남겨 둔다. 목록 폭이 바뀌면 줄 끝의 꼬리표가 튄다. */}
+        {!preview && custList.length > 0 && <div aria-hidden className="hidden w-[240px] shrink-0 min-[1000px]:block" />}
         {preview && (
           <aside aria-label="고른 고객" className="hidden w-[240px] shrink-0 flex-col gap-1.5 self-start min-[1000px]:flex rounded-[12px] bg-surface2 px-4 py-3.5 text-[14px] text-ink2">
             <b className="text-[16px] text-forest">{preview.name}</b>

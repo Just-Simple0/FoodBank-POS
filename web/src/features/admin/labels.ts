@@ -558,9 +558,9 @@ export function notificationText(n: Pick<Notification, "kind" | "detail">, userN
     case "request_rejected":
       return { text: "직원이 보낸 요청이 거부됐다고 알렸어요.", tab: null };
     case "idle_device":
-      return { text: `${who(d.userId)}의 기기 ${josa(str(d.nodeName), "을/를")} 90일 넘게 쓰지 않았어요. 필요 없으면 해제하세요.`, tab: "users" };
+      return { text: `${who(d.userId)}의 ${str(d.nodeName)} 기기를 90일 넘게 쓰지 않았어요. 필요 없으면 해제하세요.`, tab: "users" };
     case "device_self_revoked":
-      return { text: `${josa(who(d.user_id), "이/가")} 기기 ${josa(str(d.node_name), "을/를")} 직접 해제했어요.`, tab: "users" };
+      return { text: `${josa(who(d.user_id), "이/가")} ${str(d.node_name)} 기기를 직접 해제했어요.`, tab: "users" };
     case "backup_exported":
       return { text: `${josa(who(d.userId), "이/가")} 전체 백업 파일${typeof d.size === "number" ? `(${formatBytes(d.size)})` : ""}을 내려받았어요.`, tab: null };
     case "backup_failed": {

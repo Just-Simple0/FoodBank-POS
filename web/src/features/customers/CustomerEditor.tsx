@@ -28,7 +28,8 @@ import { askKey, askOf, checkCustomers } from "./check";
 import { customerFieldId, customerFields, focusCustomerField, Row } from "./CustomerFields";
 import { changedKeys, columnsOf, emptyForm, FIELDS, formOf, nameFields, parseBirth, validate, type CustomerForm, type FormErrors } from "./form";
 
-export type EditorTarget = { kind: "new" } | { kind: "edit"; id: number };
+/** name은 찾던 이름(찾다가 새 고객 추가로 왔을 때). 이름 칸에 미리 적어 둔다. */
+export type EditorTarget = { kind: "new"; name?: string } | { kind: "edit"; id: number };
 
 export const REQUESTED = "승인 요청을 보냈어요. 책임자가 승인하면 반영돼요.";
 const SAVE_FAILED = "저장하지 못했어요. 잠시 뒤 다시 눌러 주세요.";
@@ -159,7 +160,7 @@ export function CustomerEditor({
   }, [stacked]);
 
   function seed(k: string, c: CustomerDetail | null, focus: boolean) {
-    const f = c ? formOf(c) : emptyForm();
+    const f = c ? formOf(c) : { ...emptyForm(), name: (target.kind === "new" && target.name) || "" };
     setForm(f);
     setBase({ form: f, version: c?.version ?? null });
     setSecondPhone(f.phoneSecondary !== "");
