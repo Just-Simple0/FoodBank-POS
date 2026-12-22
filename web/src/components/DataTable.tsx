@@ -236,7 +236,7 @@ export function DataTable<T>({
               <div className="progress-bar h-full w-1/3 animate-[progress_1.1s_linear_infinite] bg-forest" />
             </div>
           )}
-          {/* 칸의 줄이 줄과 함께 움직이게 칸마다 따로 긋는다(border-collapse면 표에 붙어 남는다). */}
+          {/* 나눔 선은 줄(tr)에 긋는다. border-collapse면 줄이 움직일 때 표에 남고, 칸마다 그으면 칸이 옮겨 갈 때 끊긴다. */}
           <table className="w-full border-separate border-spacing-0 text-[14.5px]" aria-label={label} aria-busy={loading || refreshing || undefined}>
             <thead className={cn(fill && "sticky top-0 z-10")}>
               {table.getHeaderGroups().map((hg) => (
@@ -306,6 +306,7 @@ export function DataTable<T>({
                   <tr
                     key={row.id}
                     className={cn(
+                      "shadow-[inset_0_1px_0_var(--line2)]",
                       isSelected?.(row.original) ? "bg-sprout" : "hover:bg-off",
                       onOpenRow && "cursor-pointer",
                       rowNav && "group/row scroll-mt-[42px] focus-visible:outline-[2.5px] focus-visible:-outline-offset-3 focus-visible:outline-pine",
@@ -336,7 +337,7 @@ export function DataTable<T>({
                     {row.getVisibleCells().map((cell) => {
                       const meta = cell.column.columnDef.meta;
                       return (
-                        <td key={cell.id} className={cn("h-[50px] border-t border-line2 px-4 py-1.5", alignClass[meta?.align ?? "left"], meta?.className)}>
+                        <td key={cell.id} className={cn("h-[50px] px-4 py-1.5", alignClass[meta?.align ?? "left"], meta?.className)}>
                           {render(cell.column.columnDef.cell, cell.getContext())}
                         </td>
                       );
