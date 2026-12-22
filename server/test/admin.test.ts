@@ -311,6 +311,10 @@ describe("승인 요청 판(4판)", () => {
   it("엑셀 올리기 요청은 파일 이름과 줄 미리 보기(중단·새 고객·바뀌는 칸)를 준다", async () => {
     const { id, a, b } = await bulk();
     assert.equal((await list())[0].payload.fileName, "12월 명단.xlsx");
+    // 보낸 담당자의 내 요청에도 파일 이름은 주되, 올린 줄과 중단될 고객 이름은 주지 않는다.
+    const mine = (await as(staff).get("/api/me/approvals")).body.approvals[0].payload;
+    assert.equal(mine.fileName, "12월 명단.xlsx");
+    assert.deepEqual([mine.rowCount, mine.rows, mine.stop], [2, undefined, undefined]);
     const r = await as(manager).get(`/api/admin/approvals/${id}`);
     assert.equal(r.status, 200);
     assert.equal(r.body.approval.payload.rows, undefined);

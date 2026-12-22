@@ -148,7 +148,7 @@ export function NotificationsTab({ onGo }: { onGo: (tab: AdminTab) => void }) {
       className={cn(
         "grid min-h-0 flex-1 gap-5",
         !versions && "grid-rows-[minmax(0,1fr)]",
-        versions && "min-[1280px]:grid-cols-[minmax(360px,560px)_minmax(0,1.9fr)] min-[1280px]:grid-rows-[minmax(0,1fr)] max-[1279px]:grid-rows-[auto_minmax(360px,1fr)] max-[1279px]:overflow-y-auto",
+        versions && "min-[1280px]:grid-cols-[clamp(340px,34%,560px)_minmax(0,1fr)] min-[1280px]:grid-rows-[minmax(0,1fr)] max-[1279px]:grid-rows-[auto_minmax(360px,1fr)] max-[1279px]:overflow-y-auto",
       )}
     >
       {versions && <UpdateCard info={update.data ?? undefined} failed={update.isError} retrying={update.isFetching} onRetry={() => void update.refetch()} />}

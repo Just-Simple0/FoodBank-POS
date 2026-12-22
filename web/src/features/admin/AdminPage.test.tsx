@@ -289,6 +289,20 @@ describe("사용자 관리", () => {
     await waitFor(() => expect(document.activeElement).toHaveTextContent("박사무"));
   });
 
+  it("들어오면 찾기 칸에서 시작하고, 마우스로 고른 뒤에도 ↑↓·Space가 이어진다", async () => {
+    const u = userEvent.setup();
+    base();
+    renderApp("/admin/users");
+    const table = await screen.findByRole("table", { name: "계정 목록" });
+    await within(table).findByText("이사무");
+    expect(screen.getByRole("searchbox", { name: "사용자 검색하기" })).toHaveFocus();
+    await u.click(within(table).getByRole("checkbox", { name: "이사무 고르기" }));
+    expect(within(table).getByRole("row", { name: /이사무/ })).toHaveFocus();
+    await u.keyboard("{ArrowDown} ");
+    expect(within(table).getByRole("checkbox", { name: "박사무 고르기" })).toBeChecked();
+    expect(screen.getByRole("region", { name: "고른 계정 한꺼번에 바꾸기" })).toHaveTextContent("2명 고름");
+  });
+
   const devices = [
     { id: 5, name: "office-desk-2", os: "windows", status: "active", firstSeen: "2026-11-01T00:00:00.000Z", lastSeen: "2026-12-16T01:00:00.000Z", revokedAt: null, blocked: false },
     { id: 6, name: "old-tablet", os: "android", status: "revoked", firstSeen: "2026-11-01T00:00:00.000Z", lastSeen: "2026-11-16T01:00:00.000Z", revokedAt: "2026-11-20T01:00:00.000Z", blocked: true },
@@ -416,7 +430,9 @@ describe("메인 PC와 PIN", () => {
     await u.click(within(dialog).getByRole("button", { name: "무작위로" }));
     const value = (within(dialog).getByLabelText("임시 PIN") as HTMLInputElement).value;
     expect(value).toMatch(/^\d{6}$/);
-    await u.click(within(dialog).getByRole("button", { name: /임시 PIN 주기/ }));
+    // 이어서 누른 Enter는 번호를 또 바꾸지 않고 저장한다
+    expect(within(dialog).getByLabelText("임시 PIN")).toHaveFocus();
+    await u.keyboard("{Enter}");
     await waitFor(() => expect(sent(calls, "POST", "/api/admin/users/9/pin")).toEqual([{ pin: value }]));
 
     await u.click(within(table).getByText("이사무"));
@@ -489,6 +505,17 @@ describe("메인 PC와 PIN", () => {
 });
 
 describe("감사 기록", () => {
+  it("들어오면 찾기 칸에서 시작하고 ↓로 첫 줄에 간다", async () => {
+    const u = userEvent.setup();
+    base({ "GET /api/admin/audit-logs": () => auditBody([log(1), log(2)]) });
+    renderApp("/admin/audit");
+    const table = await screen.findByRole("table", { name: "감사 기록" });
+    await waitFor(() => expect(within(table).getAllByRole("row")).toHaveLength(3));
+    expect(screen.getByRole("searchbox", { name: "감사 기록 검색하기" })).toHaveFocus();
+    await u.keyboard("{ArrowDown}{ArrowDown}");
+    expect(within(table).getAllByRole("row")[2]).toHaveFocus();
+  });
+
   it("적는 대로 조건에 맞춰 찾고, 20개씩 쪽을 넘긴다", async () => {
     const u = userEvent.setup();
     const calls = base({
@@ -581,6 +608,46 @@ describe("승인 요청", () => {
     await u.click(within(again).getByRole("button", { name: "그래도 승인" }));
     await waitFor(() => expect(posted(calls, 11, "approve")).toEqual([{ allowDuplicate: false }, { allowDuplicate: true }]));
     expect(await screen.findByText("승인했어요.")).toBeInTheDocument();
+  });
+
+  it("들어오면 첫 줄에서 시작하고, 마우스로 고른 뒤에도 ↑↓·Space가 이어진다", async () => {
+    const u = userEvent.setup();
+    server([approval({}), sea]);
+    renderApp("/admin");
+    const table = await screen.findByRole("table", { name: "승인 요청" });
+    await waitFor(() => expect(within(table).getByRole("row", { name: /박구름/ })).toHaveFocus());
+    await u.click(within(table).getByRole("checkbox", { name: "고객 등록(박구름) 고르기" }));
+    expect(within(table).getByRole("checkbox", { name: "고객 등록(박구름) 고르기" })).toBeChecked();
+    expect(within(table).getByRole("row", { name: /박구름/ })).toHaveFocus();
+    await u.keyboard("{ArrowDown} ");
+    expect(screen.getByRole("region", { name: "고른 요청 한꺼번에 처리" })).toHaveTextContent("2건 고름");
+    // 머리줄의 모두 고르기는 거기에 초점이 남아 Space로 다시 바꾼다
+    const all = within(table).getByRole("checkbox", { name: "보이는 요청 모두 고르기" });
+    await u.click(all);
+    expect(all).toHaveFocus();
+    expect(all).not.toBeChecked();
+    await u.keyboard(" ");
+    expect(all).toBeInTheDocument();
+    expect(all).toHaveFocus();
+    expect(all).toBeChecked();
+  });
+
+  it("판을 연 채 상태를 바꾸면 판을 닫고, 초점은 상태 고르기에 둔다", async () => {
+    const u = userEvent.setup();
+    server([approval({}), sea]);
+    const { router } = renderApp("/admin");
+    const table = await screen.findByRole("table", { name: "승인 요청" });
+    await u.click(await within(table).findByText("박구름"));
+    await screen.findByRole("complementary", { name: "고객 등록 요청" });
+    await u.click(screen.getByRole("radio", { name: "거부" }));
+    expect(await screen.findByText("거부한 요청이 없어요")).toBeInTheDocument();
+    expect(router.state.location.pathname + router.state.location.search).toBe("/admin?status=rejected");
+    expect(screen.queryByRole("complementary", { name: "고객 등록 요청" })).not.toBeInTheDocument();
+    expect(screen.getByRole("radio", { name: "거부" })).toHaveFocus();
+    // 앞 목록으로 돌아와도 닫힌 채다
+    await u.click(screen.getByRole("radio", { name: /대기/ }));
+    expect(await screen.findByText("박구름")).toBeInTheDocument();
+    expect(router.state.location.pathname + router.state.location.search).toBe("/admin");
   });
 
   it("승인하면 판이 다음 대기 요청으로 넘어가고, 마지막이면 닫힌다", async () => {
@@ -1072,17 +1139,26 @@ describe("데이터 관리", () => {
     expect(dialog).toHaveTextContent("삭제 요청 기록 2건");
     const people = await within(dialog).findByRole("table", { name: "지울 고객" });
     expect(await within(people).findAllByText("등록 2020. 1. 1.")).toHaveLength(3);
-    expect(within(dialog).getByRole("radio", { name: "지울 고객 3" })).toHaveFocus();
-    // 줄에서 →로 다음 종류
-    act(() => within(people).getByText("정바람").closest("tr")!.focus());
+    // 안내(↑↓ 줄 옮기기)대로 첫 줄부터. 줄에서 →로 다음 종류의 첫 줄로
+    await waitFor(() => expect(within(people).getByText("정바람").closest("tr")).toHaveFocus());
     await u.keyboard("{ArrowRight}");
     const given = await within(dialog).findByRole("table", { name: "물품 제공 내역" });
     expect(await within(given).findByText("가상1-0")).toBeInTheDocument();
-    expect(within(given).getAllByText("쌀 10kg 외 1개")).toHaveLength(20);
+    await waitFor(() => expect(within(given).getByText("가상1-0").closest("tr")).toHaveFocus());
+    await u.keyboard("{ArrowDown}");
+    expect(within(given).getByText("가상1-1").closest("tr")).toHaveFocus();
+    // 받아 둔 종류로 되돌아가도 첫 줄로
+    await u.keyboard("{ArrowLeft}");
+    await waitFor(() => expect(within(dialog).getByText("정바람").closest("tr")).toHaveFocus());
+    await u.keyboard("{ArrowRight}");
+    await waitFor(() => expect(within(dialog).getByText("가상1-0").closest("tr")).toHaveFocus());
+    expect(within(dialog).getAllByText("쌀 10kg 외 1개")).toHaveLength(20);
     await u.click(within(dialog).getByRole("button", { name: "다음 쪽" }));
-    expect(await within(given).findByText("가상2-0")).toBeInTheDocument();
+    expect(await within(dialog).findByText("가상2-0")).toBeInTheDocument();
+    // 종류를 눌러 고르면 초점은 거기에
     await u.click(within(dialog).getByRole("radio", { name: "방문 기록 0" }));
     expect(await within(dialog).findByText("이 종류는 지울 것이 없어요.")).toBeInTheDocument();
+    expect(within(dialog).getByRole("radio", { name: "방문 기록 0" })).toHaveFocus();
     expect(calls.some((c) => c.init?.method === "POST")).toBe(false);
   });
 

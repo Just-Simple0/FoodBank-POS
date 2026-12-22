@@ -53,7 +53,7 @@ export function requestTarget(a: Approval): RequestTarget {
       // 지원이 아니게 바뀌었거나 지워진 고객. 어느 쪽인지는 표에서 드러내지 않는다. 지우기 요청에는 요청할 때의 이름이 남아 있다.
       return str(p.name) ? { name: str(p.name), meta: [day(p.birth), "지금 볼 수 없음"].filter(Boolean).join(" · ") } : { name: null, meta: "" };
     case "customer_bulk_upload":
-      return { name: "고객 명단", meta: `${num(p.rowCount)}명` };
+      return { name: str(p.fileName) || "고객 명단", meta: `${num(p.rowCount)}명` };
     case "product_delete":
       return { name: str(p.name) || "-", meta: [str(p.category), p.price !== undefined ? `${formatPoints(Number(p.price) || 0)}점` : ""].filter(Boolean).join(" · ") };
     case "provision_update":

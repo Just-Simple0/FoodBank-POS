@@ -10,6 +10,7 @@ import { Tag } from "../../components/Tag";
 import { cn } from "../../lib/cn";
 import { formatCount, formatDay, todayKst } from "../../lib/format";
 import { josa } from "../../lib/josa";
+import { osName } from "../../lib/osName";
 import { ROLE_OPTIONS } from "./AddStaffPanel";
 import { shortWhen, USER_STATUS_LABEL } from "./labels";
 import { Block, Hint, Quiet, Skeleton } from "./ui";
@@ -286,7 +287,7 @@ function Devices({ devices, busy, onRevoke, onUnblock }: { devices: readonly Dev
                 <b translate="no" className="block break-all">
                   {d.name}
                 </b>
-                <span className="block text-[12.5px] text-mut">{d.os || "-"}</span>
+                <span className="block text-[12.5px] text-mut">{osName(d.os)}</span>
               </td>
               <td className="border-t border-line2 px-4 py-2">
                 <DeviceStatus d={d} />

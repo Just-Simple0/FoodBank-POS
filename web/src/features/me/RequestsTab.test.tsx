@@ -204,6 +204,18 @@ describe("내가 보낸 승인 요청", () => {
     expect(within(panel).getByText("다시 올리려면 고객 탭의 ‘엑셀 올리기’를 써요.")).toBeInTheDocument();
   });
 
+  it("엑셀 올리기 요청은 올린 파일 이름으로 보인다", async () => {
+    const u = userEvent.setup();
+    const bulk = approval({ id: 33, type: "customer_bulk_upload", payload: { mode: "file", rowCount: 2, fileName: "12월 명단.xlsx", summary: { new: 1, update: 1, stop: 0 } } });
+    mockFetch({ "GET /api/me": () => ({ body: staff() }), "GET /api/me/approvals": () => ({ body: { approvals: [bulk] } }) });
+    renderApp("/me/requests");
+    const table = await screen.findByRole("table", { name: "내가 보낸 승인 요청" });
+    await u.click(await within(table).findByText("12월 명단.xlsx"));
+    const panel = await screen.findByRole("complementary", { name: "고객 엑셀 올리기 요청" });
+    expect(within(panel).getByText("12월 명단.xlsx")).toBeInTheDocument();
+    expect(within(panel).getByText("올린 줄 2명")).toBeInTheDocument();
+  });
+
   it("주소로 바로 연 요청이 목록에 없으면 판에 알린다", async () => {
     mockFetch({ "GET /api/me": () => ({ body: staff() }), "GET /api/me/approvals": () => ({ body: { approvals: [approval({})] } }) });
     renderApp("/me/requests/999");

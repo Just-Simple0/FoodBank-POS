@@ -17,6 +17,10 @@ export function useAdminNav(base: string) {
     open(pathname: string, replace: boolean) {
       void navigate({ pathname, search }, replace ? { replace: true, state } : { state: { from: search } satisfies OpenedFrom });
     },
+    /** 판을 닫으면서 목록의 조건을 바꾼다(다른 상태의 목록에는 연 요청이 없다). */
+    leave(to: string) {
+      void navigate({ pathname: base, search: to }, { replace: true });
+    },
     close() {
       if (opened && opened.from === search) void navigate(-1);
       else void navigate({ pathname: base, search }, { replace: true });

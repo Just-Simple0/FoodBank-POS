@@ -26,6 +26,7 @@ import { Kbd } from "../../components/Kbd";
 import { SidePanel, SplitView } from "../../components/SidePanel";
 import { Tag } from "../../components/Tag";
 import { toastError, toastInfo, toastSuccess } from "../../components/toast";
+import { cn } from "../../lib/cn";
 import { formatCount } from "../../lib/format";
 import { josa } from "../../lib/josa";
 import { useSlashFocus } from "../../lib/useSlashFocus";
@@ -76,6 +77,11 @@ export function UsersTab({ target }: { target: UserTarget | null }) {
   const [pinOpen, setPinOpen] = useState(false);
   const searchRef = useRef<HTMLInputElement>(null);
   useSlashFocus(searchRef);
+  // 들어오면 커서는 찾기 칸에(↓로 표의 첫 줄, 기록 탭과 같다). 판을 연 주소로 들어왔으면 판에 둔다.
+  const enter = useRef(target === null);
+  useEffect(() => {
+    if (enter.current) searchRef.current?.focus({ preventScroll: true });
+  }, []);
 
   const openId = target?.kind === "edit" ? target.id : null;
   const adding = target?.kind === "new";
@@ -125,6 +131,12 @@ export function UsersTab({ target }: { target: UserTarget | null }) {
       else n.delete(id);
       return n;
     });
+  };
+  /** 네모를 누른 뒤에도 ↑↓·Space·Enter를 이어 쓰게 초점은 줄에. */
+  const pickByMouse = (id: number, on: boolean) => {
+    toggle(id, on);
+    lastRow.current = id;
+    focusRow(id);
   };
   const resetFilters = () => {
     setQ("");
@@ -370,7 +382,7 @@ export function UsersTab({ target }: { target: UserTarget | null }) {
           ),
           cell: ({ row: { original: u } }) =>
             u.status !== "pending" && (
-              <Checkbox tabIndex={-1} aria-label={`${nameOf(u)} 고르기`} checked={selected.has(u.id)} disabled={busy} onChange={(e) => toggle(u.id, e.target.checked)} />
+              <Checkbox tabIndex={-1} aria-label={`${nameOf(u)} 고르기`} checked={selected.has(u.id)} disabled={busy} onChange={(e) => pickByMouse(u.id, e.target.checked)} />
             ),
         },
         nameColumn,
@@ -450,6 +462,7 @@ export function UsersTab({ target }: { target: UserTarget | null }) {
     );
   }
 
+  const filterClass = cn("w-[132px]", split && "max-[1399px]:flex-1");
   const filtered = !!(q.trim() || role || status);
   const waiting = (all ?? []).filter((u) => u.status === "pending").length;
   let body: ReactNode;
@@ -527,7 +540,8 @@ export function UsersTab({ target }: { target: UserTarget | null }) {
     <>
       <SplitView panel={panel}>
         <div className="flex shrink-0 flex-wrap items-center gap-x-3 gap-y-2.5">
-          <div role="search" className="relative min-w-[180px] flex-1 basis-[200px]">
+          {/* 판이 열려 목록이 좁으면 고르기 하나만 떨어지지 않게, 찾기 칸 한 줄 · 고르기 둘 한 줄로. */}
+          <div role="search" className={cn("relative min-w-[180px] flex-1 basis-[200px]", split && "max-[1399px]:basis-full")}>
             <Icon name="search" size={18} className="pointer-events-none absolute top-1/2 left-3.5 -translate-y-1/2 text-mut" />
             <input
               ref={searchRef}
@@ -561,12 +575,12 @@ export function UsersTab({ target }: { target: UserTarget | null }) {
               />
             )}
           </div>
-          <select aria-label="역할" className={selectClass("w-[132px]")} value={role} onChange={(e) => filter(setRole)(e.target.value as RoleFilter)}>
+          <select aria-label="역할" className={selectClass(filterClass)} value={role} onChange={(e) => filter(setRole)(e.target.value as RoleFilter)}>
             <option value="">모든 역할</option>
             <option value="staff">{ROLE_LABEL.staff}</option>
             <option value="manager">{ROLE_LABEL.manager}</option>
           </select>
-          <select aria-label="상태" className={selectClass("w-[132px]")} value={status} onChange={(e) => filter(setStatus)(e.target.value as StatusFilter)}>
+          <select aria-label="상태" className={selectClass(filterClass)} value={status} onChange={(e) => filter(setStatus)(e.target.value as StatusFilter)}>
             <option value="">모든 상태</option>
             <option value="pending">{USER_STATUS_LABEL.pending}</option>
             <option value="active">{USER_STATUS_LABEL.active}</option>

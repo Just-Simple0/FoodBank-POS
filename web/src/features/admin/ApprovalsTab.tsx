@@ -1,5 +1,5 @@
 import type { ColumnDef } from "@tanstack/react-table";
-import { useRef, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { useSearchParams } from "react-router";
 import { useApproval, useApprovals, useSummary, type Approval, type ApprovalStatus } from "../../api/admin";
 import { Button } from "../../components/Button";
@@ -45,13 +45,22 @@ export function ApprovalsTab({ openId }: { openId: number | null }) {
   const opened = one.data?.approval ?? seed;
 
   const focusTop = () => (document.querySelector<HTMLElement>("#approval-status input:checked") ?? document.getElementById("main"))?.focus();
-  const { open: openRequest, close, follow, neighbor, focusRow, focusRowsRef, takeFocus, onPanelKey } = usePanelList({
+  const { open: openRequest, close, leave, follow, neighbor, focusRow, focusRowsRef, takeFocus, onPanelKey } = usePanelList({
     base: "/admin",
     pathOf: (id) => `/admin/requests/${id}`,
     openId,
     panelFocus: panelButton,
     focusTop,
   });
+
+  // 들어오면(다른 칸에 초점이 없으면) 첫 줄부터: 옆 줄 메뉴, 관리의 탭, 알림의 ‘승인 요청으로’.
+  const arrived = useRef(openId !== null);
+  useEffect(() => {
+    if (arrived.current || !rows) return;
+    arrived.current = true;
+    const at = document.activeElement;
+    if (!at || at === document.body || at.closest("#side-nav, [role=tab][aria-selected=true]")) focusRowsRef.current?.();
+  }, [rows, focusRowsRef]);
 
   // ── 고르기 ──
   const [selected, setSelected] = useState<ReadonlySet<number>>(new Set());
@@ -104,29 +113,44 @@ export function ApprovalsTab({ openId }: { openId: number | null }) {
 
   const split = openId !== null;
   const base: ColumnDef<Approval>[] = [
-    { id: "at", header: "요청 시각", accessorFn: (a) => a.requestedAt, cell: ({ row }) => <span className="num whitespace-nowrap">{shortWhen(row.original.requestedAt)}</span> },
+    {
+      id: "at",
+      header: "요청 시각",
+      accessorFn: (a) => a.requestedAt,
+      meta: { className: split ? "max-[1439px]:hidden" : undefined },
+      cell: ({ row }) => <span className="num whitespace-nowrap">{shortWhen(row.original.requestedAt)}</span>,
+    },
     {
       id: "by",
       header: "요청자",
       accessorFn: requester,
-      meta: { className: split ? "max-[1599px]:hidden" : "max-[1099px]:hidden" },
-      cell: ({ row }) => <span className="block max-w-32 truncate">{requester(row.original)}</span>,
+      meta: { className: split ? "max-[1599px]:hidden" : pending ? "max-[1099px]:hidden" : "max-[1439px]:hidden" },
+      // 이름을 적지 않은 사람은 이메일이라 길다. 넓은 창에서는 다 보이게.
+      cell: ({ row }) => (
+        <span className="block max-w-60 truncate max-[1759px]:max-w-32" title={requester(row.original)}>
+          {requester(row.original)}
+        </span>
+      ),
     },
     {
       id: "type",
       header: "유형",
       accessorFn: (a) => approvalTypeLabel(a.type),
+      meta: { className: split ? "max-[1279px]:hidden" : undefined },
       cell: ({ row }) => <Tag tone={approvalTone(row.original.type)}>{approvalTypeLabel(row.original.type)}</Tag>,
     },
     {
       id: "target",
       header: "대상",
       enableSorting: false,
+      // 판이 열려 있으면 남는 너비를 이 칸이 쓴다. 넘치면 이름부터 줄이고 생년월일은 다 보인다.
+      meta: { className: split ? "w-full max-w-0" : undefined },
       cell: ({ row }) => {
         const who = approvalWho(row.original);
         return (
-          <span className={cn("block max-w-72 truncate", split ? "max-[1599px]:max-w-40 max-[1279px]:max-w-28" : "max-[1279px]:max-w-44")} title={[who.name, who.meta].filter(Boolean).join(" ")}>
-            <b className="font-bold">{who.name}</b> <span className="num text-mut">{who.meta}</span>
+          <span className={cn("flex items-baseline gap-1.5", !split && "max-w-72 max-[1439px]:max-w-52")} title={[who.name, who.meta].filter(Boolean).join(" ")}>
+            <b className="min-w-0 truncate font-bold">{who.name}</b>{" "}
+            {who.meta && <span className="num shrink-0 whitespace-nowrap text-mut">{who.meta}</span>}
           </span>
         );
       },
@@ -137,7 +161,7 @@ export function ApprovalsTab({ openId }: { openId: number | null }) {
     header: "내용",
     enableSorting: false,
     // 남는 너비를 모두 쓰고, 넘치면 줄인다(전체는 판에서).
-    meta: { className: "w-full max-w-0" },
+    meta: { className: cn("w-full max-w-0", !pending && "max-[1199px]:hidden") },
     cell: ({ row }) => {
       const { text, sub } = approvalBrief(row.original);
       return (
@@ -173,7 +197,12 @@ export function ApprovalsTab({ openId }: { openId: number | null }) {
                 aria-label={`${approvalName(row.original)} 고르기`}
                 checked={selected.has(row.original.id)}
                 disabled={busy}
-                onChange={(e) => pick(row.original.id, e.target.checked)}
+                onChange={(e) => {
+                  pick(row.original.id, e.target.checked);
+                  // 누른 뒤에도 ↑↓·Space·Enter를 이어 쓰게 초점은 줄에.
+                  lastRow.current = row.original.id;
+                  focusRow(row.original.id);
+                }}
               />
             ),
           },
@@ -221,7 +250,14 @@ export function ApprovalsTab({ openId }: { openId: number | null }) {
                   </span>
                 </span>
                 {a.status === "rejected" && (
-                  <span className={a.note ? "mt-1 block max-w-[420px] text-[13.5px] leading-[1.45] break-words text-red" : "mt-1 block text-[13.5px] text-mut"}>
+                  // w-max: 옆의 ‘내용’ 칸이 남는 너비를 다 가져가 좁게 접히지 않게, 사유 길이만큼(한도까지) 자리를 잡는다. 다 못 보인 글은 판에서.
+                  <span
+                    title={a.note ?? undefined}
+                    className={cn(
+                      "mt-1 line-clamp-2 w-max max-w-[420px] text-[13.5px] leading-[1.45] break-words max-[1599px]:max-w-[320px] max-[1279px]:max-w-[250px]",
+                      a.note ? "text-red" : "text-mut",
+                    )}
+                  >
                     {a.note ? `사유: ${a.note}` : "사유를 적지 않았어요."}
                   </span>
                 )}
@@ -322,7 +358,9 @@ export function ApprovalsTab({ openId }: { openId: number | null }) {
               options={STATUSES.map((s) => ({ value: s, label: s === "pending" && waiting > 0 ? `대기 ${formatCount(waiting)}` : APPROVAL_STATUS_LABEL[s] }))}
               onChange={(s) => {
                 clearPicks();
-                setParams(s === "pending" ? {} : { status: s }, { replace: true });
+                // 연 요청은 바꾼 목록에 없으니 판을 닫는다. 거부 사유는 창에서만 적으므로 여기서 버릴 글은 없다.
+                if (split) leave(s === "pending" ? "" : `?status=${s}`);
+                else setParams(s === "pending" ? {} : { status: s }, { replace: true });
               }}
               disabled={busy}
             />

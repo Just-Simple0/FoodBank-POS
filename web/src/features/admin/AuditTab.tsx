@@ -76,6 +76,8 @@ export function AuditTab() {
   const inputRef = useRef<HTMLInputElement>(null);
   const focusRows = useRef<((id?: string) => boolean | void) | null>(null);
   useSlashFocus(inputRef);
+  // 들어오면 커서는 찾기 칸에(↓로 표의 첫 줄). 기록 탭과 같다.
+  useEffect(() => inputRef.current?.focus({ preventScroll: true }), []);
 
   const change = (patch: Partial<AuditQuery>) => {
     setQuery((q) => ({ ...q, ...patch }));

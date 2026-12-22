@@ -1,5 +1,5 @@
 import { focusManager } from "@tanstack/react-query";
-import { screen, waitFor, within } from "@testing-library/react";
+import { cleanup, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { device, me } from "../test/fixtures";
@@ -45,6 +45,18 @@ describe("접속 상태별 화면", () => {
     state = me();
     await userEvent.keyboard("{Enter}");
     expect(await screen.findByRole("navigation", { name: "메뉴" })).toBeInTheDocument();
+  });
+
+  it("기기 수 초과 안내는 역할마다 실제로 있는 길을 적는다(책임자의 내 정보에는 탭이 없다)", async () => {
+    let state = me({ state: "device_limit", device: null, activeDevices: 3 });
+    mockFetch({ "GET /api/me": () => ({ body: state }) });
+    renderApp();
+    expect(await screen.findByText(/내 정보의 ‘내 기기’로 가서/)).toHaveTextContent("다른 책임자에게 해제를 요청하세요.");
+    expect(screen.queryByText(/계정·기기/)).not.toBeInTheDocument();
+    cleanup();
+    state = { ...state, user: staff().user };
+    renderApp();
+    expect(await screen.findByText(/내 정보 → 계정·기기로 가서/)).toBeInTheDocument();
   });
 
   it("등록된 기기 수를 모르면 다 찼다고만 적는다", async () => {

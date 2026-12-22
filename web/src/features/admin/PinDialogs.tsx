@@ -43,9 +43,18 @@ export function TempPinField({ value, onChange, error, inputRef }: { value: stri
             onChange={(e) => onChange(e.target.value.replace(/\D/g, "").slice(0, 6))}
             aria-invalid={!!error || undefined}
             aria-describedby={error ? `${id}-error` : `${id}-hint`}
-            className={inputClass(!!error, "num tracking-[0.2em]")}
+            className={inputClass(!!error, value ? "num tracking-[0.2em]" : "num")}
           />
-          <Button icon="refresh" onClick={() => onChange(randomPin())}>무작위로</Button>
+          <Button
+            icon="refresh"
+            onClick={() => {
+              onChange(randomPin());
+              // 이어서 누른 Enter가 번호를 또 바꾸지 않고 칸에서 하던 대로 저장으로 가게.
+              document.getElementById(id)?.focus();
+            }}
+          >
+            무작위로
+          </Button>
         </div>
       </Field>
       {!error && (

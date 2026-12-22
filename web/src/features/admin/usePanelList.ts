@@ -41,6 +41,13 @@ export function usePanelList({ base, pathOf, openId, panelFocus, focusTop }: Opt
     clearTimeout(timer.current);
     nav.close();
   };
+  /** 판을 닫아도 초점을 옮기지 않는다: 목록 위의 고르는 칸을 쓰는 중이다. */
+  const stay = useRef(false);
+  const leave = (search: string) => {
+    clearTimeout(timer.current);
+    stay.current = true;
+    nav.leave(search);
+  };
   const latest = useRef({ open, focusRow });
   useEffect(() => {
     latest.current = { open, focusRow };
@@ -48,7 +55,10 @@ export function usePanelList({ base, pathOf, openId, panelFocus, focusTop }: Opt
 
   const was = useRef(openId);
   useEffect(() => {
-    if (was.current !== null && openId === null) latest.current.focusRow(was.current);
+    if (was.current !== null && openId === null) {
+      if (!stay.current) latest.current.focusRow(was.current);
+      stay.current = false;
+    }
     was.current = openId;
   }, [openId]);
 
@@ -64,6 +74,7 @@ export function usePanelList({ base, pathOf, openId, panelFocus, focusTop }: Opt
     nav,
     open,
     close,
+    leave,
     neighbor,
     focusRow,
     focusRowsRef,
