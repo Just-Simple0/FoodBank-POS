@@ -13,7 +13,8 @@ import { StatusTag } from "../features/customers/StatusTag";
 import { ProductPanel, type ProductTarget } from "../features/products/ProductPanel";
 import { cn } from "../lib/cn";
 import { formatDay, formatPhone } from "../lib/format";
-import { formatPoints } from "../lib/points";
+import { josa } from "../lib/josa";
+import { formatPoints, isEan13 } from "../lib/points";
 import { matchScreens, type Screen } from "./screens";
 
 /** 묶음마다 보여 줄 수. 더 있으면 '더 보기'로 그 탭의 검색으로 넘긴다. */
@@ -248,6 +249,9 @@ function Finder({ manager, onChoose }: { manager: boolean; onChoose: (item: Item
   /** 두 검색이 모두 끝났는데(성공이든 실패든) 하나라도 실패했다. */
   const failed = showData && (custData !== undefined || custFailed) && (prodData !== undefined || prodFailed) && (custFailed || prodFailed);
   const nothing = showData && settled && items.length === 0;
+  /** 숫자만 쳤으면 새 고객 이름이 아니라 바코드(나 전화 끝자리)다. 스캐너가 뒤에 보내는 Enter로 고객 추가 판이 열리지 않게 등록을 권하지 않는다. */
+  const digits = /^\d+$/.test(typed);
+  const canRegister = nothing && !digits;
 
   /** 아직 답을 기다리는 검색이 있다(한쪽이 먼저 실패해도 다른 쪽을 기다린다). */
   const pending = showData && !settled && !failed;
@@ -280,7 +284,7 @@ function Finder({ manager, onChoose }: { manager: boolean; onChoose: (item: Item
         return;
       }
       if (current) onChoose(current);
-      else if (nothing) onChoose({ kind: "new-customer" });
+      else if (canRegister) onChoose({ kind: "new-customer" });
     }
   };
 
@@ -296,12 +300,12 @@ function Finder({ manager, onChoose }: { manager: boolean; onChoose: (item: Item
     // 한쪽이라도 실패했으면 무엇이 맨 위였을지 알 수 없으니 저절로 고르지 않는다. 보이는 목록에서 다시 고르면 된다.
     if (failed) return;
     if (items[0]) onChoose(items[0]);
-    else if (nothing) onChoose({ kind: "new-customer" });
+    else if (canRegister) onChoose({ kind: "new-customer" });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [enterWaiting, pending, typed]);
 
   const preview = current?.kind === "customer" ? current.customer : null;
-  const enterLabel = current ? ENTER_LABEL[current.kind] : nothing ? "고객 등록하기" : null;
+  const enterLabel = current ? ENTER_LABEL[current.kind] : canRegister ? "고객 등록하기" : null;
 
   return (
     <>
@@ -333,11 +337,23 @@ function Finder({ manager, onChoose }: { manager: boolean; onChoose: (item: Item
         <div className="flex min-h-0 min-w-0 flex-1 flex-col">
           {nothing && (
             <div role="status" className="flex flex-col items-center gap-1.5 px-3 pt-7 pb-6 text-center">
-              <b className="text-[16px] text-forest">‘{typed}’와 맞는 것이 없어요</b>
-              <p className="mb-2 text-[14px] text-mut">새로 오신 분이면 지금 고객으로 등록할 수 있어요.</p>
-              <Button variant="secondary" size="sm" icon="plus" onClick={() => onChoose({ kind: "new-customer" })}>
-                고객 등록하기
-              </Button>
+              <b className="num text-[16px] text-forest">{isEan13(typed) ? `없는 바코드예요(${typed})` : `${josa(`‘${typed}’`, "와/과")} 맞는 것이 없어요`}</b>
+              {canRegister ? (
+                <>
+                  <p className="mb-2 text-[14px] text-mut">새로 오신 분이면 지금 고객으로 등록할 수 있어요.</p>
+                  <Button variant="secondary" size="sm" icon="plus" onClick={() => onChoose({ kind: "new-customer" })}>
+                    고객 등록하기
+                  </Button>
+                </>
+              ) : (
+                <p className="keep-lines text-[14px] text-mut">
+                  {isEan13(typed)
+                    ? "이 바코드로 등록한 상품이 아직 없어요.\n다시 찍거나 상품 이름으로 찾아 주세요."
+                    : typed.length === 13
+                      ? "바코드 숫자가 맞지 않아요.\n다시 찍거나 상품 이름으로 찾아 주세요."
+                      : "바코드 숫자나 전화 끝 4자리를 다시 확인해 주세요."}
+                </p>
+              )}
             </div>
           )}
           <div id={`${id}-list`} role="listbox" aria-label="찾은 것" className={cn("min-h-0 flex-1 overflow-y-auto overscroll-contain", nothing && "hidden")}>

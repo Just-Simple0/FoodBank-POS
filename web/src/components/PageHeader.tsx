@@ -3,6 +3,7 @@ import { useDocumentTitle } from "../lib/useDocumentTitle";
 
 /**
  * 화면 제목 줄(4판): 왼쪽에 제목, 오른쪽에 밑줄 탭(tabs)이나 단추(actions). 아래에 나눔 줄.
+ * 단추나 탭이 있든 없든 높이가 같다(가장 높은 보통 단추 줄 기준). 탭을 옮길 때 아래 내용이 오르내리지 않게.
  * 브라우저 탭 제목도 같이 바꾼다.
  */
 export function PageHeader({
@@ -19,7 +20,7 @@ export function PageHeader({
 }) {
   useDocumentTitle(title);
   return (
-    <header className="mb-5 flex flex-wrap items-end justify-between gap-x-8 gap-y-2 border-b border-line">
+    <header className="mb-5 flex min-h-[53px] flex-wrap items-end justify-between gap-x-8 gap-y-2 border-b border-line">
       <div className="min-w-0 pb-2.5">
         <h1 className="text-[24px] leading-tight font-extrabold tracking-[-0.03em] text-balance text-forest">{title}</h1>
         {description && <p className="keep-lines mt-1 text-[14px] text-mut">{description}</p>}

@@ -10,9 +10,20 @@ export function inputClass(invalid: boolean, extra?: string) {
   return cn("field w-full", defaults(extra, "h-11.5", "px-3.5", /(^|\s)px-/), invalid && "is-invalid", extra);
 }
 
-/** 고르는 칸. 입력 칸과 같은 식구(화살표는 브라우저 것). */
+/**
+ * 고르는 칸. 입력 칸과 같은 식구(화살표는 브라우저 것).
+ * 브라우저는 화살표를 안쪽 여백과 상관없이 테두리 바로 안에 그리므로, 투명한 오른쪽 테두리로 끝에서 띄운다.
+ */
 export function selectClass(extra?: string) {
-  return cn("field", defaults(extra, "h-11.5", "pr-2 pl-3", /(^|\s)(px|pl|pr)-/), extra);
+  return cn("field border-r-[10px] border-transparent", defaults(extra, "h-11.5", "pr-0 pl-3", /(^|\s)(px|pl|pr)-/), extra);
+}
+
+/** 직접 칠 수도 있는 고르는 칸(datalist)에 붙이는 클래스. ComboArrow와 함께 relative 상자 안에 둔다. */
+export const comboClass = "combo pr-10";
+
+/** comboClass 칸의 화살표. 누르면 그 아래 있는 브라우저 화살표(투명)가 눌려 목록이 열린다. */
+export function ComboArrow() {
+  return <Icon name="down" className="pointer-events-none absolute top-1/2 right-3.5 -translate-y-1/2 text-mut" />;
 }
 
 /**
@@ -29,7 +40,7 @@ function defaults(extra: string | undefined, height: string, padding: string, pa
 }
 
 /** 표 줄 안처럼 좁은 곳의 고르는 칸. */
-export const smallSelectClass = "field h-8.5 rounded-ctl-sm pr-1 pl-2 text-[13.5px]";
+export const smallSelectClass = "field h-8.5 rounded-ctl-sm border-r-[6px] border-transparent pr-0 pl-2 text-[13.5px]";
 
 /** 이름표 + 입력 칸 + 오류. 오류는 칸 바로 아래에 빨간 글로, 고칠 방법을 적는다. extra는 이름표 옆 꼬리표(예: "승인 요청"). */
 export function Field({

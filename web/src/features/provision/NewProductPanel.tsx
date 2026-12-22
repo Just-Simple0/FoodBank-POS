@@ -2,7 +2,7 @@ import { useEffect, useId, useRef, useState, type FormEvent, type KeyboardEvent 
 import { ApiError } from "../../api/client";
 import { useCategories, useCreateProduct, type Product } from "../../api/provision";
 import { Button } from "../../components/Button";
-import { inputClass } from "../../components/Field";
+import { ComboArrow, comboClass, inputClass } from "../../components/Field";
 import { Icon } from "../../components/Icon";
 import { isEan13 } from "../../lib/points";
 import { validateProduct, type ProductErrors, type ProductForm } from "../products/validate";
@@ -132,19 +132,22 @@ export function NewProductPanel({
       <label htmlFor={`${id}-${f}`} className="text-[13.5px] font-bold">
         {label}
       </label>
-      <input
-        id={`${id}-${f}`}
-        data-field={f}
-        name={`product-${f}`}
-        autoComplete="off"
-        aria-invalid={!!errors[f] || undefined}
-        aria-describedby={[errors[f] && `${id}-${f}-error`, hint && `${id}-${f}-hint`].filter(Boolean).join(" ") || undefined}
-        className={inputClass(!!errors[f], f === "price" || f === "barcode" ? "num" : undefined)}
-        value={form[f]}
-        readOnly={pending}
-        onChange={(e) => change(f, e.target.value)}
-        {...extra}
-      />
+      <div className="relative">
+        <input
+          id={`${id}-${f}`}
+          data-field={f}
+          name={`product-${f}`}
+          autoComplete="off"
+          aria-invalid={!!errors[f] || undefined}
+          aria-describedby={[errors[f] && `${id}-${f}-error`, hint && `${id}-${f}-hint`].filter(Boolean).join(" ") || undefined}
+          className={inputClass(!!errors[f], f === "price" || f === "barcode" ? "num" : extra?.list ? comboClass : undefined)}
+          value={form[f]}
+          readOnly={pending}
+          onChange={(e) => change(f, e.target.value)}
+          {...extra}
+        />
+        {extra?.list && <ComboArrow />}
+      </div>
       {hint && (
         <small id={`${id}-${f}-hint`} className="text-[12.5px] text-mut">
           {hint}

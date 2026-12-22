@@ -17,12 +17,12 @@ import { useCategories, type Product } from "../../api/provision";
 import { Button } from "../../components/Button";
 import { ConfirmDialog } from "../../components/ConfirmDialog";
 import { ErrorBox } from "../../components/ErrorBox";
-import { Field, inputClass } from "../../components/Field";
+import { ComboArrow, comboClass, Field, inputClass } from "../../components/Field";
 import { Icon } from "../../components/Icon";
 import { Note } from "../../components/Note";
 import { PanelBar, SidePanel } from "../../components/SidePanel";
 import { toastError, toastInfo, toastSuccess } from "../../components/toast";
-import { formatDay, todayKst } from "../../lib/format";
+import { formatDateTime, formatDay, todayKst } from "../../lib/format";
 import { josa } from "../../lib/josa";
 import { formatPoints, isEan13 } from "../../lib/points";
 import { BARCODE_REQUIRED, tidyBarcode, validateProduct, type ProductErrors, type ProductForm } from "./validate";
@@ -44,16 +44,6 @@ const formOf = (p: Product): ProductForm => ({ name: p.name, category: p.categor
 const LABEL: Record<keyof ProductForm, string> = { name: "상품 이름", category: "분류", price: "점수", barcode: "바코드" };
 const FIELDS = Object.keys(LABEL) as (keyof ProductForm)[];
 const changedFields = (a: ProductForm, b: ProductForm) => FIELDS.filter((k) => a[k] !== b[k]);
-
-const registered = new Intl.DateTimeFormat("ko-KR", {
-  year: "numeric",
-  month: "numeric",
-  day: "numeric",
-  hour: "numeric",
-  minute: "2-digit",
-  hour12: true,
-  timeZone: "Asia/Seoul",
-});
 
 interface Props {
   target: ProductTarget;
@@ -328,7 +318,7 @@ function PanelFor({ target, manager, onClose, onOpen, onCreated, onDeleted, take
       scannedFirst && form.barcode !== "" && left.length > 0
         ? `바코드를 읽었어요. ${left.length === 2 ? "상품 이름과 점수를" : josa(left[0]!, "을/를")} 적어 주세요.`
         : "상품 이름, 점수, 바코드를 모두 적어요.";
-  } else if (loaded && p) description = `등록 ${registered.format(new Date(p.createdAt))}`;
+  } else if (loaded && p) description = `등록 ${formatDateTime(p.createdAt)}`;
 
   let bar: ReactNode;
   if (ask?.kind === "discard") {
@@ -486,19 +476,22 @@ function PanelFor({ target, manager, onClose, onOpen, onCreated, onDeleted, take
             </Field>
             <div className="grid grid-cols-[1.4fr_1fr] items-start gap-3.5">
               <Field id={fieldId("category")} label={LABEL.category} hint="비워도 돼요" error={errors.category}>
-                <input
-                  id={fieldId("category")}
-                  name="product-category"
-                  autoComplete="off"
-                  list={`${uid}-categories`}
-                  maxLength={40}
-                  placeholder="고르거나 적어요"
-                  value={form.category}
-                  onChange={(e) => set("category", e.target.value)}
-                  aria-invalid={!!errors.category || undefined}
-                  aria-describedby={errors.category ? `${fieldId("category")}-error` : undefined}
-                  className={inputClass(!!errors.category)}
-                />
+                <div className="relative">
+                  <input
+                    id={fieldId("category")}
+                    name="product-category"
+                    autoComplete="off"
+                    list={`${uid}-categories`}
+                    maxLength={40}
+                    placeholder="고르거나 적어요"
+                    value={form.category}
+                    onChange={(e) => set("category", e.target.value)}
+                    aria-invalid={!!errors.category || undefined}
+                    aria-describedby={errors.category ? `${fieldId("category")}-error` : undefined}
+                    className={inputClass(!!errors.category, comboClass)}
+                  />
+                  <ComboArrow />
+                </div>
                 <datalist id={`${uid}-categories`}>
                   {categories.data?.map((c) => (
                     <option key={c} value={c} />

@@ -14,7 +14,7 @@ import {
 import { Button, IconButton } from "../../components/Button";
 import { ConfirmDialog } from "../../components/ConfirmDialog";
 import { ErrorBox } from "../../components/ErrorBox";
-import { Field, inputClass } from "../../components/Field";
+import { ComboArrow, comboClass, Field, inputClass } from "../../components/Field";
 import { Note } from "../../components/Note";
 import { Segmented } from "../../components/Segmented";
 import { PanelBar, SidePanel } from "../../components/SidePanel";
@@ -372,8 +372,9 @@ export function CustomerEditor({
             aria-required={k === "name" || k === "birth" || undefined}
             aria-invalid={!!errors[k]}
             aria-describedby={describedBy(k)}
-            className={inputClass(!!errors[k], cn((phone || k === "birth") && "num", o.tail ? "pr-11" : undefined))}
+            className={inputClass(!!errors[k], cn((phone || k === "birth") && "num", o.options ? comboClass : o.tail ? "pr-11" : undefined))}
           />
+          {o.options && <ComboArrow />}
           {o.tail}
         </div>
       </Field>

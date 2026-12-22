@@ -22,6 +22,15 @@ const variants: Record<ButtonVariant, string> = {
   quiet: "bg-transparent text-pine hover:bg-fill",
 };
 
+/** 처리 중에 글자를 가린 단추의 도는 표시 색(위의 글자 색과 같게). */
+const spinnerColor: Record<ButtonVariant, string> = {
+  primary: "text-on",
+  secondary: "text-forest",
+  danger: "text-on",
+  "danger-soft": "text-red",
+  quiet: "text-pine",
+};
+
 const sizes: Record<Size, string> = {
   md: "h-10.5 gap-[7px] rounded-ctl px-4 text-[14.5px]",
   sm: "h-8.5 gap-1.5 rounded-ctl-sm px-3 text-[13.5px]",
@@ -35,7 +44,7 @@ interface ButtonProps extends ButtonHTMLAttributes<HTMLButtonElement> {
   icon?: IconName;
   /** 단축키 꼬리표(예: ["Ctrl", "Enter"]). 글자 뒤에 보이고 aria-keyshortcuts로도 알린다. 키 처리는 화면이 따로 한다. */
   keys?: readonly string[];
-  /** 처리 중. 누를 수 없고, 글자는 그대로 둔 채 아이콘 자리에 도는 표시가 붙는다. */
+  /** 처리 중. 누를 수 없고 도는 표시가 보인다. 옆 단추가 밀리지 않게 폭은 그대로다(아이콘 → 키 꼬리표 → 글자 자리 차례로 있는 곳에 돈다). */
   pending?: boolean;
 }
 
@@ -44,6 +53,9 @@ export const Button = forwardRef<HTMLButtonElement, ButtonProps>(function Button
   ref,
 ) {
   const dark = variant === "primary" || variant === "danger";
+  const iconSize = size === "sm" ? 16 : 18;
+  /** 아이콘도 키 꼬리표도 없는 단추는 글자를 가리고(이름은 남는다) 그 위에서 돈다. */
+  const overText = pending && !icon && !keys?.length;
   // 처리 중에는 disabled 대신 aria-disabled로 막는다. disabled로 바꾸면 초점이 버튼에서 빠져 키보드로 이어 쓰기 어렵다.
   return (
     <button
@@ -68,13 +80,24 @@ export const Button = forwardRef<HTMLButtonElement, ButtonProps>(function Button
         sizes[size],
         variant === "quiet" && (size === "sm" ? "px-2" : "px-2.5"),
         "disabled:bg-off disabled:text-dis disabled:scale-100 aria-disabled:scale-100",
+        overText && "relative text-transparent!",
         className,
       )}
       {...rest}
     >
-      {pending ? <Spinner /> : icon && <Icon name={icon} size={size === "sm" ? 16 : 18} />}
+      {icon && (pending ? <Spinner className={size === "sm" ? undefined : "size-4.5!"} /> : <Icon name={icon} size={iconSize} />)}
       {children}
-      {keys?.length ? <Kbd keys={keys} onDark={dark && !disabled} className="ml-0.5" /> : null}
+      {keys?.length ? (
+        pending && !icon ? (
+          <span className="relative ml-0.5 inline-flex">
+            <Kbd keys={keys} onDark={dark && !disabled} className="invisible" />
+            <Spinner className="absolute inset-0 m-auto" />
+          </span>
+        ) : (
+          <Kbd keys={keys} onDark={dark && !disabled} className="ml-0.5" />
+        )
+      ) : null}
+      {overText && <Spinner className={cn("absolute inset-0 m-auto", spinnerColor[variant])} />}
     </button>
   );
 });
