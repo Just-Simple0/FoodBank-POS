@@ -698,6 +698,7 @@ describe("방문 일자", () => {
     await waitFor(() => expect(screen.getByRole("row", { name: /한가람/ })).toHaveFocus());
 
     await user.click(screen.getByRole("button", { name: "2026. 12. 16. 받은 것 보기" }));
+    expect(screen.getByRole("row", { name: /김하늘/ })).toHaveFocus();
     panel = await screen.findByRole("complementary", { name: "김하늘 고객 12. 16.(수) 방문" });
     await within(panel).findByText("10:05");
     await user.keyboard("{Enter}");
