@@ -424,6 +424,40 @@ describe("고객 추가·수정·삭제", () => {
     assert.equal(logs.body.logs[0].type, "customer_note_changed");
   });
 
+  it("생년월일이 없는 옛 고객은 비운 채로 비고와 다른 칸을 고칠 수 있다. 있던 생년월일을 비우거나 새 고객을 생년월일 없이 넣지는 못한다", async () => {
+    const id = await customer({ birth: null, note: "휠체어" });
+    const birthOf = async (n: number) => (await pool.query<{ birth: string | null }>("SELECT birth FROM customers WHERE id = $1", [n])).rows[0]!.birth;
+    const send = async (who: typeof staff, n: number, over: Record<string, unknown>) => {
+      const c = (await as(who).get(`/api/customers/${n}`)).body.customer;
+      return as(who).patch(`/api/customers/${n}`, { version: c.version, customer: { ...form(c), phoneSecondary: "", ...over }, fields: Object.keys(over) });
+    };
+    const note = await send(staff, id, { note: "오전에만 방문" });
+    assert.equal(note.status, 200, JSON.stringify(note.body));
+    assert.equal(await noteOf(id), "오전에만 방문");
+    // 다른 칸은 승인 요청이고, 승인해도 생년월일은 빈 채로 남는다
+    const ask = await send(staff, id, { region1: "새동" });
+    assert.equal(ask.status, 202, JSON.stringify(ask.body));
+    assert.equal((await as(manager).post(`/api/admin/approvals/${ask.body.approval.id}/approve`)).status, 200);
+    assert.equal((await send(manager, id, { address: "가짜로 1" })).status, 200);
+    assert.equal(await birthOf(id), null);
+    // 고친 칸을 알리지 않는 옛 화면도 같다
+    const c = (await as(manager).get(`/api/customers/${id}`)).body.customer;
+    assert.equal((await as(manager).patch(`/api/customers/${id}`, { version: c.version, customer: { ...form(c), phoneSecondary: "", birth: "", note: "" } })).status, 200);
+    // 적으면 들어가고, 한번 있으면 비우지 못한다
+    assert.equal((await send(manager, id, { birth: "가나다" })).status, 400);
+    assert.equal((await send(manager, id, { birth: "19480312" })).status, 200);
+    for (const birth of [null, "", " "]) {
+      const r = await send(manager, id, { birth });
+      assert.deepEqual([r.status, r.body.error], [400, "BIRTH_REQUIRED"], JSON.stringify(birth));
+    }
+    assert.equal(await birthOf(id), "1948-03-12");
+    // 새 고객은 한 명도, 여러 명도 꼭 적는다
+    for (const birth of [null, ""]) {
+      assert.equal((await as(manager).post("/api/customers", { customer: form({ birth }) })).status, 400);
+      assert.equal((await as(manager).post("/api/customers/batch", { requestId: randomUUID(), customers: [form({ birth })] })).status, 400);
+    }
+  });
+
   it("업데이트 전에 열어 둔 담당자 화면(고친 칸을 알리지 않음)이 빈 값으로 보낸 구분·분류는 지우지 않는다", async () => {
     const id = await customer({ user_type: "차상위계층", category: "독거어르신" });
     const c = (await as(staff).get(`/api/customers/${id}`)).body.customer;

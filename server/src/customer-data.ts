@@ -213,12 +213,19 @@ const phone = z
   .nullable()
   .default(null);
 
-/** 화면에서 한 명을 추가·수정할 때 받는 값. 생년월일은 필수(예전 앱과 같음). */
-export function customerInput(today: () => string) {
+/**
+ * 화면에서 한 명을 추가·수정할 때 받는 값. 생년월일은 필수(예전 앱과 같음).
+ * emptyBirth는 고치기에서만: 옛 고객의 빈 생년월일은 비운 채 두게 받는다. 있던 것을 비우는지는 부르는 쪽이 막는다.
+ */
+export function customerInput(today: () => string, { emptyBirth = false } = {}) {
+  const empty = (s: string | null) => emptyBirth && !s?.trim();
   return z
     .object({
       name: text().pipe(z.string().transform(tidyName).pipe(z.string().min(1, "이름을 적으세요.").max(40))).refine(noRrn, NO_RRN),
-      birth: z.string().refine((s) => parseBirth(s, today()) !== null, "생년월일이 올바르지 않아요."),
+      birth: z
+        .string()
+        .nullable()
+        .refine((s) => empty(s) || parseBirth(s ?? "", today()) !== null, "생년월일이 올바르지 않아요."),
       gender: z.enum(GENDERS).nullable().default(null),
       status: z.enum(STATUSES).default("지원"),
       region1: short(40).default(""),
@@ -230,7 +237,7 @@ export function customerInput(today: () => string) {
       note: short(500).default(""),
     })
     .transform((v): CustomerFields => {
-      const birth = parseBirth(v.birth, today())!;
+      const birth = parseBirth(v.birth ?? "", today());
       // 보조 번호만 적었으면 대표로 올린다. 같은 번호를 두 번 적으면 하나만.
       let { phonePrimary, phoneSecondary } = v;
       if (!phonePrimary && phoneSecondary) [phonePrimary, phoneSecondary] = [phoneSecondary, null];

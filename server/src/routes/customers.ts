@@ -61,7 +61,7 @@ const createBody = (today: () => string) => z.object({ customer: customerInput(t
 const updateBody = (today: () => string) =>
   z.object({
     version: z.string().min(1).max(64),
-    customer: customerInput(today),
+    customer: customerInput(today, { emptyBirth: true }),
     allowDuplicate: z.boolean().default(false),
     /** 화면에서 고친 칸. 적혀 있으면 그 칸만 본다. */
     fields: z.array(z.enum(FIELD_NAMES as [FieldName, ...FieldName[]])).min(1).max(FIELD_NAMES.length).optional(),
@@ -338,6 +338,8 @@ export function customersRouter(pool: Pool, deps: AccessDeps, now: () => Date): 
       const sent = (k: FieldName) => body.fields!.includes(k) || (phone(k) && body.fields!.some(phone));
       const keep = body.fields ? FIELD_NAMES.filter((k) => !sent(k)) : manager(req) ? [] : LIST_HIDDEN_FIELDS;
       for (const k of keep) Object.assign(after, { [k]: before[k] });
+      // 생년월일이 없던 옛 고객은 비운 채로 고칠 수 있지만(비고만 고칠 때 등), 있던 것을 비우지는 못한다.
+      if (before.birth && !after.birth) throw new HttpError(400, "BIRTH_REQUIRED", "생년월일을 적어 주세요.");
       const changes = diffFields(before, after);
       if (Object.keys(changes).length === 0) throw new HttpError(400, "NO_CHANGES", "바뀐 내용이 없어요.");
       if ((changes.name || changes.birth) && !body.allowDuplicate) {

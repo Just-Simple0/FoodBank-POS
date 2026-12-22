@@ -134,14 +134,16 @@ function parsePhone(raw: string): string | null | undefined {
   return /^0\d{8,10}$/.test(d) ? d : undefined;
 }
 
-export function validate(f: CustomerForm, today: string): { fields?: CustomerFields; errors: FormErrors } {
+/** base는 고치는 고객을 불러온 값. 옛 고객의 빈 생년월일은 비운 채 두어도 저장된다(비고만 고칠 때 막히지 않게). 서버와 같은 규칙. */
+export function validate(f: CustomerForm, today: string, base?: CustomerForm): { fields?: CustomerFields; errors: FormErrors } {
   const errors: FormErrors = {};
   const name = f.name.trim();
   if (!name) errors.name = "이름을 적어 주세요.";
   else if (name.length > 40) errors.name = "이름은 40자까지 적을 수 있어요.";
   const birth = parseBirth(f.birth, today);
-  if (!f.birth.trim()) errors.birth = "생년월일을 적어 주세요.";
-  else if (!birth) errors.birth = "1948-03-12처럼 네 자리 연도로 적어 주세요.";
+  if (!f.birth.trim()) {
+    if (!base || base.birth !== "") errors.birth = "생년월일을 적어 주세요.";
+  } else if (!birth) errors.birth = "1948-03-12처럼 네 자리 연도로 적어 주세요.";
   const p1 = parsePhone(f.phonePrimary);
   const p2 = parsePhone(f.phoneSecondary);
   if (p1 === undefined) errors.phonePrimary = "0으로 시작하는 전화번호를 적어 주세요.";
@@ -163,7 +165,7 @@ export function validate(f: CustomerForm, today: string): { fields?: CustomerFie
     errors,
     fields: {
       name,
-      birth: birth!,
+      birth,
       gender: f.gender || null,
       status: f.status,
       region1: f.region1.trim(),
