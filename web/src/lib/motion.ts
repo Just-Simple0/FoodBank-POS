@@ -65,11 +65,13 @@ export function leaveBehind(el: HTMLElement, box: HTMLElement, at: DOMRect, fram
     for (const a of ["id", "name", "data-row"]) n.removeAttribute(a);
     n.classList.remove("side-panel");
   }
+  // 화면 전체에 띄운 것은 밖으로 밀려나도 스크롤 막대가 생기지 않게 화면에 붙인다.
+  const pinned = box === document.body;
   Object.assign(el.style, {
-    position: "absolute",
+    position: pinned ? "fixed" : "absolute",
     margin: "0",
-    left: `${at.left - from.left - box.clientLeft + box.scrollLeft}px`,
-    top: `${at.top - from.top - box.clientTop + box.scrollTop}px`,
+    left: `${pinned ? at.left : at.left - from.left - box.clientLeft + box.scrollLeft}px`,
+    top: `${pinned ? at.top : at.top - from.top - box.clientTop + box.scrollTop}px`,
     width: `${at.width}px`,
     height: `${at.height}px`,
     transform: "none",
