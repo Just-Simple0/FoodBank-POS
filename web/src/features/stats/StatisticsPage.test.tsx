@@ -736,7 +736,7 @@ describe("방문 일자", () => {
     expect(await screen.findByText("이날 받은 것을 불러오지 못했어요")).toBeInTheDocument();
     const n = calls.filter((c) => c.url.pathname === "/api/stats/visits/day").length;
     await user.click(screen.getByRole("button", { name: "2026. 3. 6. 받은 것 보기" }));
-    expect(await screen.findByRole("complementary", { name: "지워진 고객 3. 6.(금) 방문" })).toHaveTextContent("이날 받은 것 기록이 없어요.");
+    expect(await screen.findByRole("complementary", { name: "지워진 고객 3. 6.(금) 방문" })).toHaveTextContent("제공 내역에서 날짜로 찾을 수 있어요");
     expect(calls.filter((c) => c.url.pathname === "/api/stats/visits/day")).toHaveLength(n);
   });
 

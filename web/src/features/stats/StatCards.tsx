@@ -39,7 +39,7 @@ function Card({ label, sub, value, unit, failed, action, children }: { label: st
       <div className="flex min-w-0 flex-col gap-0.5">
         <h2 className="text-[13px] font-bold text-mut">
           {label}
-          {sub && <span className="num ml-1.5 font-semibold text-mut2">{sub}</span>}
+          {sub && <span className="num ml-1.5 font-medium text-mut">{sub}</span>}
         </h2>
         <p className="num text-[28px] leading-[1.15] font-extrabold tracking-[-0.02em] text-forest">
           {failed ? (

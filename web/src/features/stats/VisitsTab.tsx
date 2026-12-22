@@ -299,7 +299,7 @@ export function VisitsTab({ manager }: { manager: boolean }) {
     panel = (
       <SidePanel
         title={`${open.row.name === null ? "지워진 고객" : `${open.row.name} 고객`} ${shortDayWeek(open.day, today)} 방문`}
-        description={found ? `이날 제공 ${found.length}건` : day.isError ? undefined : "불러오는 중…"}
+        description={deleted ? "고객이 지워져 어느 제공인지 알 수 없어요." : found ? `이날 제공 ${found.length}건` : day.isError ? undefined : "불러오는 중…"}
         onClose={close}
         // 목록에 초점을 그대로 두어 ←→·↑↓로 이어서 넘겨 본다. 목록이 가려지는 좁은 창에서만 판으로 옮긴다.
         initialFocus={() => {
@@ -330,7 +330,7 @@ export function VisitsTab({ manager }: { manager: boolean }) {
             <PanelSkeleton />
           )
         ) : found.length === 0 ? (
-          <Note>이날 받은 것 기록이 없어요.</Note>
+          <Note>{deleted ? "제공 기록이 남아 있으면 제공 내역에서 날짜로 찾을 수 있어요." : "이날 받은 것 기록이 없어요."}</Note>
         ) : (
           found.map((p, i) => (
             <section key={p.id} aria-label={`${formatDateTime(p.providedAt).slice(-5)} 제공`} className={cn("flex flex-col gap-2", i > 0 && "mt-2 border-t border-line2 pt-4")}>
