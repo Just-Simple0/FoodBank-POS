@@ -184,7 +184,8 @@ export async function applyApproval(c: Client, a: ApprovalRow, actor: string, to
       const p = a.payload as BulkPayload;
       await c.query("LOCK TABLE customers IN SHARE ROW EXCLUSIVE MODE");
       const plan = await planBulkRequest(c, p, today);
-      if (!sameSummary(plan.summary, p.summary) && !(expected && sameSummary(plan.summary, expected))) {
+      // 책임자가 마지막으로 본 숫자 하나와만 견준다(새 숫자를 보고 승인했으면 요청할 때의 숫자로 돌아와도 다시 묻는다).
+      if (!sameSummary(plan.summary, expected ?? p.summary)) {
         throw new HttpError(409, "PREVIEW_STALE", "요청한 뒤 고객 정보가 바뀌어 결과가 달라졌어요. 새 숫자를 보고 다시 승인하거나 거부해 주세요.", { summary: plan.summary });
       }
       return await applyImport(c, plan, p.mode, actor);

@@ -360,7 +360,8 @@ export interface OldData {
   cutoff: string;
   counts: RecordCounts;
   phrase: string;
-  customers: { total: number; first: OldCustomer[]; targets: PurgeTarget[] };
+  /** total: 이번에 지울 수. more: 한 번에 다 못 지워 다음에 이어서 지울 수. */
+  customers: { total: number; more?: number; first: OldCustomer[]; targets: PurgeTarget[] };
 }
 
 export function useOldData() {

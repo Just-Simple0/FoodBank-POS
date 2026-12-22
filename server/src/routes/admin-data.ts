@@ -139,7 +139,9 @@ export function adminDataRouter(pool: Pool, deps: AccessDeps, now: () => Date, o
       targets: await oldCustomerTargets(c, cutoff),
       first: (await listOldCustomers(c, cutoff, CUSTOMER_PREVIEW)).customers,
     }));
-    res.json({ cutoff, counts: out.counts, phrase: PURGE_PHRASE, customers: { total: out.targets.length, first: out.first, targets: out.targets.slice(0, MAX_PURGE_CUSTOMERS) } });
+    // total은 이번에 실제로 지울 수. 한 번에 다 못 지우면 남는 수를 more로 알린다.
+    const targets = out.targets.slice(0, MAX_PURGE_CUSTOMERS);
+    res.json({ cutoff, counts: out.counts, phrase: PURGE_PHRASE, customers: { total: targets.length, more: out.targets.length - targets.length, first: out.first, targets } });
   });
 
   // 지울 것을 종류마다 실제 줄로(읽기만).

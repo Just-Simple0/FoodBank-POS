@@ -7,7 +7,7 @@ import request from "supertest";
 import { createApp } from "../src/app.js";
 import { createDecryptor, DumpFailedError, DumpUnavailableError, type DumpRun, type DumpSource } from "../src/backup.js";
 import type { Pool } from "../src/db.js";
-import { runRetentionChecks } from "../src/retention.js";
+import { purgeOldData, runRetentionChecks } from "../src/retention.js";
 import { createTestDb } from "./helpers/db.js";
 import { FakeTailnet, PEER_HEADER, peerFromHeader } from "./helpers/fake.js";
 
@@ -348,6 +348,17 @@ describe("승인 요청 판(4판)", () => {
     assert.deepEqual(ok.body.approval.result, { created: 1, updated: 1, stopped: 2 });
     assert.equal((await pool.query("SELECT status FROM customers WHERE id = $1", [late])).rows[0].status, "중단");
   });
+
+  it("새 숫자를 보고 승인했는데 요청할 때의 숫자로 되돌아왔으면, 그것도 다시 묻는다", async () => {
+    const { id } = await bulk();
+    const late = await customer("늦게 온 고객");
+    const { summary } = (await as(manager).post(`/api/admin/approvals/${id}/approve`)).body.details;
+    await pool.query("DELETE FROM customers WHERE id = $1", [late]);
+    const back = await as(manager).post(`/api/admin/approvals/${id}/approve`, { expected: summary });
+    assert.equal(back.status, 409);
+    assert.equal(back.body.error, "PREVIEW_STALE");
+    assert.equal((await as(manager).post(`/api/admin/approvals/${id}/approve`, { expected: back.body.details.summary })).status, 200);
+  });
 });
 
 describe("알림 목록(#44)", () => {
@@ -495,7 +506,7 @@ describe("오래된 비활성 고객(#45: 기록 정리에 합침)", () => {
     id: number;
     version: string;
   }
-  const seen = async () => (await as(manager).get("/api/admin/cleanup/records")).body.customers as { total: number; first: { id: number; lastVisit: string | null; createdAt: string }[]; targets: Target[] };
+  const seen = async () => (await as(manager).get("/api/admin/cleanup/records")).body.customers as { total: number; more: number; first: { id: number; lastVisit: string | null; createdAt: string }[]; targets: Target[] };
   const purge = (customers?: Target[]) => as(manager).post("/api/admin/cleanup/records", { cutoff: "2023-12-16", confirm: "DELETE-DATA", customers });
   const left = async () => (await pool.query<{ id: number }>("SELECT id FROM customers ORDER BY id")).rows.map((x) => x.id);
 
@@ -571,6 +582,24 @@ describe("오래된 비활성 고객(#45: 기록 정리에 합침)", () => {
     assert.deepEqual(await left(), [a]);
     const open = (await pool.query("SELECT kind, detail FROM notifications WHERE resolved_at IS NULL")).rows;
     assert.deepEqual(open.map((n) => [n.kind, n.detail.customers]), [["old_records", 1]]);
+  });
+
+  it("한 번에 다 못 지우면 남는 고객의 옛 방문은 남겨, 다음에도 대상으로 나온다", async () => {
+    const a = await customer("가", "중단");
+    const b = await customer("나", "중단");
+    // 옮겨 온 고객처럼 등록일은 최근이라, 옛 방문이 없으면 대상이 아니다
+    await pool.query("UPDATE customers SET created_at = '2026-12-01'");
+    await visit(a, "2022-05-01");
+    await visit(b, "2022-06-01");
+    const s = await seen();
+    assert.equal(s.more, 0);
+    const mine = s.targets.filter((t: { id: number }) => t.id === a);
+    const { id } = (await pool.query<{ id: number }>("SELECT id FROM users WHERE tailscale_login = 'manager@example.com'")).rows[0]!;
+    const out = await purgeOldData(pool, "2023-12-16", mine, clock, { id, login: "manager@example.com" }, 1);
+    assert.deepEqual(out.customers, { deleted: 1, skipped: 0 });
+    assert.deepEqual(await left(), [b]);
+    assert.deepEqual((await pool.query("SELECT customer_id FROM visits")).rows, [{ customer_id: b }]);
+    assert.deepEqual((await seen()).targets.map((t: { id: number }) => t.id), [b]);
   });
 
   it("중간에 실패하면 기록도 고객도 하나도 지우지 않는다", async () => {
@@ -650,7 +679,7 @@ describe("지울 것 자세히 보기(#45)", () => {
     assert.deepEqual(p.rows[0].items, [{ name: "쌀", quantity: 1 }]);
     assert.equal(p.rows[0].total, 1);
     assert.deepEqual((await rows("visits")).rows.map((v: { day: string; name: string | null; customerRef: string | null }) => [v.day, v.name, v.customerRef]), [
-      ["2023-12-15", "가나다", null],
+      ["2023-12-15", "가나다", String(c)],
       ["2020-01-01", null, "legacy-1"],
     ]);
     const a = await rows("approvals");

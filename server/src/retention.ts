@@ -157,6 +157,7 @@ export async function purgeOldData(
   seen: PurgeTarget[],
   now: Date,
   actor: { id: number; login: string },
+  max = MAX_PURGE_CUSTOMERS,
 ): Promise<{ records: RecordCounts; customers: { deleted: number; skipped: number } }> {
   if (day !== cutoffDay(now)) throw new HttpError(409, "CUTOFF_CHANGED", "그사이 날짜가 바뀌어 지울 기록이 달라졌어요. 건수를 다시 확인하세요.");
   const versionOf = new Map(seen.map((s) => [s.id, s.version]));
@@ -178,10 +179,20 @@ export async function purgeOldData(
       );
       go = rows.filter((r) => versionOf.get(r.id) === r.version).map((r) => r.id);
     }
+    // 한 번에 다 못 지워 다음으로 넘어가는 고객의 방문·제공은 남긴다. 지우면 마지막 방문을 알 수 없어 다음 대상에서 빠진다.
+    let later: number[] = [];
+    if (ids.length >= max) {
+      const { rows } = await c.query<{ id: number }>(`SELECT c.id ${OLD_CUSTOMER_FROM} AND c.id <> ALL($3::bigint[])`, [day, INACTIVE_STATUSES, ids]);
+      later = rows.map((r) => r.id);
+    }
     const records = {} as RecordCounts;
     for (const t of RECORD_TABLES) {
       const { where, param } = bindOne(t, day);
-      const { rowCount } = await c.query(`DELETE FROM ${t.table} WHERE ${where}`, [param]);
+      const keep = later.length > 0 && (t.key === "visits" || t.key === "provisions");
+      const { rowCount } = await c.query(
+        `DELETE FROM ${t.table} WHERE ${where}${keep ? " AND (customer_id IS NULL OR customer_id <> ALL($2::bigint[]))" : ""}`,
+        keep ? [param, later] : [param],
+      );
       records[t.key] = rowCount ?? 0;
     }
     for (const id of go) await deleteCustomer(c, id);

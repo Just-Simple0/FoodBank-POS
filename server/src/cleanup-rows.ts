@@ -23,7 +23,7 @@ const LOAD: Record<Exclude<CleanupKind, "customers">, (db: Queryable, ids: numbe
   visits: async (db, ids) =>
     (
       await db.query(
-        `SELECT v.id, v.visit_date AS day, c.name, c.birth, COALESCE(v.former_customer_id::text, v.legacy_customer_id) AS "customerRef"
+        `SELECT v.id, v.visit_date AS day, c.name, c.birth, COALESCE(v.customer_id::text, v.former_customer_id::text, v.legacy_customer_id) AS "customerRef"
            FROM visits v LEFT JOIN customers c ON c.id = v.customer_id
           WHERE v.id = ANY($1::bigint[]) ORDER BY array_position($1::bigint[], v.id)`,
         [ids],

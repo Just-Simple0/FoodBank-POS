@@ -315,6 +315,9 @@ function OldDataCard() {
                 {customers > data.customers.first.length && <li className="px-1 py-[5px] text-mut">외 {formatCount(customers - data.customers.first.length)}명</li>}
               </ul>
             )}
+            {!!data.customers.more && (
+              <p className="num text-[13.5px] text-mut">한 번에 {formatCount(customers)}명까지 지워요. 남은 {formatCount(data.customers.more)}명과 그 기록은 정리한 뒤 이어서 지울 수 있어요.</p>
+            )}
           </div>
           <div className="flex min-w-0 flex-col gap-3.5">
             <WarnBox>{"지운 기록과 고객은 되돌릴 수 없어요. \n먼저 엑셀 백업이나 전체 백업 파일을 받아 두세요."}</WarnBox>
