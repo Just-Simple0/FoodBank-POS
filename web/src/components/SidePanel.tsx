@@ -33,14 +33,14 @@ const offscreen = (box: HTMLElement, left: number) => (box.closest("main") ?? bo
  * 왼쪽 목록 + 오른쪽 판(600px). panel이 없으면 목록이 다 쓴다.
  * 창이 1200px보다 좁으면(FHD 반 화면) 나란히 두지 않고, 판이 열린 동안 목록 자리를 판이 쓴다.
  *
- * 판은 화면 오른쪽 끝에서 밀려 들어오고 나간다. 목록 폭은 곧바로 바뀌고(표를 여러 번 다시 짜지 않게),
- * 바뀌기 전 목록의 그림이 그 위에서 옅어지며 두 모습을 잇는다. 첫 칸(이름)은 두 모습에서 같은 자리라 가만히 있는 것처럼 보인다.
+ * 판은 화면 오른쪽 끝에서 밀려 들어오고 나가며, 목록의 오른쪽 끝이 그 앞에서 같은 빠르기로 물러나고 따라 나온다.
+ * 목록 자체는 곧바로 끝 모습으로 짠다(표를 장면마다 다시 짜지 않게). 그 위에서 자르는 자리(clip-path)와 칸의 자리(transform)만 움직인다.
  */
 export function SplitView({ panel, children, className }: { panel: ReactNode; children: ReactNode; className?: string }) {
   const open = !!panel;
   const box = useRef<HTMLDivElement>(null);
   const list = useRef<HTMLDivElement>(null);
-  const before = useRef<{ el: HTMLElement; at: DOMRect; restore: () => void } | null>(null);
+  const before = useRef<ListBefore | null>(null);
   // 이 화면이 떠 있는 동안에만 움직인다: 처음부터 판이 열린 주소로 왔거나 다른 화면으로 떠날 때는 그대로.
   // 안쪽의 효과가 먼저 돌아서 처음 그릴 때는 아직 false이고, 정리는 바깥이 먼저라 떠날 때도 false다.
   const settled = useRef(false);
@@ -51,30 +51,21 @@ export function SplitView({ panel, children, className }: { panel: ReactNode; ch
     };
   }, []);
 
-  function capture() {
-    const el = list.current;
-    before.current = null;
-    if (!el || !canMove()) return;
-    const at = el.getBoundingClientRect();
-    if (at.width === 0) return;
-    const copy = el.cloneNode(true) as HTMLElement;
-    before.current = { el: copy, at, restore: keepScroll(el, copy) };
-  }
   useLayoutEffect(() => {
     const was = before.current;
     before.current = null;
-    if (!was || !box.current) return;
-    if (!open) clearLeaving(box.current);
-    // 좁은 창에서 열 때는 아래에 목록이 없다. 판이 다 덮을 때까지 그대로 둔다.
-    const covered = open && list.current?.getBoundingClientRect().width === 0;
-    leaveBehind(was.el, box.current, was.at, covered ? [{}, {}] : [{}, { opacity: 0 }], covered ? DUR.panel : DUR.base, undefined, 15);
-    was.restore();
+    if (was && box.current && list.current) joinList(was, list.current, box.current, open);
   }, [open]);
 
   return (
-    <BeforeToggle open={open} onToggle={capture}>
+    <BeforeToggle
+      open={open}
+      onToggle={() => {
+        before.current = list.current && canMove() ? captureList(list.current, open) : null;
+      }}
+    >
       <div ref={box} className={cn("relative grid min-h-0 flex-1 grid-rows-[minmax(0,1fr)] gap-5", open && "min-[1200px]:grid-cols-[minmax(0,1fr)_600px]", className)}>
-        <div ref={list} className={cn("flex min-h-0 min-w-0 flex-col gap-3.5", open && "max-[1199px]:hidden")}>
+        <div ref={list} className={cn("relative z-[1] flex min-h-0 min-w-0 flex-col gap-3.5", open && "max-[1199px]:hidden")}>
           {children}
         </div>
         {open && (
@@ -85,6 +76,85 @@ export function SplitView({ panel, children, className }: { panel: ReactNode; ch
       </div>
     </BeforeToggle>
   );
+}
+
+interface ListBefore {
+  at: DOMRect;
+  /** 칸과 도구 줄 조각이 있던 자리. 같은 요소가 남아 있으면 거기서부터 옮겨 온다. */
+  places: Map<Element, number>;
+  /** 열 때만: 줄어들며 없어지는 오른쪽을 판이 올 때까지 채울 그림. */
+  copy: { el: HTMLElement; restore: () => void; /** 진짜 요소마다 그림 속의 짝. */ pairs: Map<Element, HTMLElement> } | null;
+}
+
+/** 보이는 줄의 칸과, 표 위 도구 줄의 조각들. 스크롤로 가려진 줄은 움직여도 보이지 않으니 뺀다. */
+function parts(list: HTMLElement): Element[] {
+  const view = list.getBoundingClientRect();
+  const rows = [...list.querySelectorAll("tr")].filter((tr) => {
+    const r = tr.getBoundingClientRect();
+    return r.bottom > view.top && r.top < view.bottom;
+  });
+  const tools = [...list.children].filter((el) => !(el.matches("table") || el.querySelector("table"))).flatMap((el) => [...el.children]);
+  return [...rows.flatMap((tr) => [...tr.children]), ...tools];
+}
+/** 글이 붙은 쪽의 자리(오른쪽으로 맞춘 칸은 오른쪽 끝). */
+const edge = (el: Element, r = el.getBoundingClientRect()) => (getComputedStyle(el).textAlign === "right" ? r.right : r.left);
+
+function captureList(list: HTMLElement, opening: boolean): ListBefore {
+  const places = new Map<Element, number>();
+  for (const el of parts(list)) {
+    const r = el.getBoundingClientRect();
+    if (r.width > 0) places.set(el, edge(el, r));
+  }
+  let copy: ListBefore["copy"] = null;
+  if (opening) {
+    const el = list.cloneNode(true) as HTMLElement;
+    const from = [...list.querySelectorAll<HTMLElement>("*")];
+    const to = [...el.querySelectorAll<HTMLElement>("*")];
+    copy = { el, restore: keepScroll(list, el), pairs: new Map(from.map((n, i) => [n, to[i]!])) };
+  }
+  return { at: list.getBoundingClientRect(), places, copy };
+}
+
+/** 오른쪽만 자른다. 나머지는 그림자와 초점 테두리만큼 남긴다. */
+const clip = (right: number) => ({ clipPath: `inset(-8px ${right}px -8px -8px round 0 16px 16px 0)` });
+
+function joinList(was: ListBefore, list: HTMLElement, box: HTMLElement, open: boolean) {
+  const now = list.getBoundingClientRect();
+  if (!open) clearLeaving(box);
+  if (was.copy) {
+    // 좁은 창에서는 판이 목록 자리를 통째로 덮는다(now가 0). 넓은 창에서는 판에 밀리듯 오른쪽 끝부터 걷힌다.
+    const narrow = now.width === 0;
+    leaveBehind(was.copy.el, box, was.at, narrow ? [{}, {}] : [clip(-8), clip(was.at.width - now.width)], DUR.panel, EASE_DRAWER, 0);
+    was.copy.restore();
+    if (narrow) return;
+    // 고른 줄의 바탕이 자른 자리에서 끊기지 않게.
+    for (const tr of list.querySelectorAll('tr[aria-selected="true"]')) was.copy.pairs.get(tr)?.classList.add("bg-sprout");
+  } else if (was.at.width > 0 && now.width > was.at.width) {
+    play(list, [clip(now.width - was.at.width), clip(-8)], DUR.panelOut, EASE_DRAWER);
+  } else return;
+
+  const ms = open ? DUR.panel : DUR.panelOut;
+  let last: Animation | null = null;
+  for (const el of parts(list)) {
+    const r = el.getBoundingClientRect();
+    if (r.width === 0) continue;
+    const from = was.places.get(el);
+    const twin = was.copy?.pairs.get(el);
+    if (from === undefined) last = play(el, [{ opacity: 0 }, { opacity: 1 }], ms);
+    else {
+      const dx = from - edge(el, r);
+      if (Math.abs(dx) > 0.5) last = play(el, [{ transform: `translateX(${dx}px)` }, { transform: "none" }], ms, EASE_DRAWER);
+      // 옮겨 가는 것이 둘로 보이지 않게 그림 쪽은 감춘다. 폭이 줄어든 것(찾기 칸)은 줄어든 자리에서 옅어진다.
+      if (twin && Math.abs(dx) > 0.5) twin.style.opacity = "0";
+      else if (twin) play(twin, [{ opacity: 1 }, { opacity: 0 }], ms);
+    }
+  }
+  // 옮겨 오는 칸이 잠깐 바깥에 걸쳐도 가로 스크롤 막대가 생기지 않게.
+  const scroller = list.querySelector("table")?.parentElement;
+  if (last && scroller) {
+    scroller.style.overflowX = "hidden";
+    last.onfinish = last.oncancel = () => scroller.style.removeProperty("overflow-x");
+  }
 }
 
 /** 판의 자리. 판이 있는 동안 그대로라, 다른 줄을 열어 내용만 바뀔 때는 움직이지 않는다. */
@@ -109,14 +179,14 @@ function PanelSlot({ box, settled, children }: { box: RefObject<HTMLDivElement |
       // 지워지기 직전이다. React가 지운 뒤 그림으로만 되돌려 놓는다. 정말 지워지지 않았으면(StrictMode의 되감기) 아무 일도 하지 않는다.
       queueMicrotask(() => {
         if (el.isConnected || !b.isConnected) return;
-        leaveBehind(el, b, at, [{ transform: "none" }, { transform: `translateX(${offscreen(b, at.left)}px)` }], DUR.panelOut, EASE_DRAWER, 16);
+        leaveBehind(el, b, at, [{ transform: "none" }, { transform: `translateX(${offscreen(b, at.left)}px)` }], DUR.panelOut, EASE_DRAWER, 2);
         restore();
       });
     };
   }, [box, settled]);
   return (
-    // 옅어지는 목록 그림(15)보다 위.
-    <div ref={ref} data-panel-slot className="relative z-[16] grid min-h-0 min-w-0 grid-cols-[minmax(0,1fr)] grid-rows-[minmax(0,1fr)]">
+    // 목록(1)과 걷히는 그림(0)보다 위.
+    <div ref={ref} data-panel-slot className="relative z-[2] grid min-h-0 min-w-0 grid-cols-[minmax(0,1fr)] grid-rows-[minmax(0,1fr)]">
       {children}
     </div>
   );

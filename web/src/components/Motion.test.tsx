@@ -48,7 +48,7 @@ describe("목록 옆 판의 들고 남", () => {
     expect(ghost()).toBeNull();
   });
 
-  it("목록은 바로 바뀌고, 바뀌기 전 모습은 읽히지 않는 그림으로 옅어진다", () => {
+  it("목록은 바로 바뀌고, 바뀌기 전 모습은 읽히지 않는 그림으로만 걷힌다", () => {
     const { rerender } = render(view(null));
     rerender(view("김하나"));
     const old = document.querySelector<HTMLElement>("[data-leaving]")!;
