@@ -79,9 +79,10 @@ export function CartTable({
         </div>
       ) : (
         // 줄이 늘어 스크롤 막대가 생겨도 칸이 밀리지 않게 그 자리를 비워 둔다(머리 줄 높이만큼은 머리 줄 색으로).
-        <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain bg-[linear-gradient(var(--surface2)_42px,transparent_42px)] [scrollbar-gutter:stable]">
-          {/* 숫자 칸 폭은 정해 두고 남는 폭은 모두 상품 칸이 쓴다. 꼬리표가 붙거나 물품을 담아도 숫자가 좌우로 움직이지 않는다. */}
-          <table className="w-full table-fixed border-collapse text-left text-[14.5px]">
+        <div className="min-h-0 flex-1 overflow-auto overscroll-contain bg-[linear-gradient(var(--surface2)_42px,transparent_42px)] [scrollbar-gutter:stable]">
+          {/* 숫자 칸 폭은 정해 두고 남는 폭은 모두 상품 칸이 쓴다. 꼬리표가 붙거나 물품을 담아도 숫자가 좌우로 움직이지 않는다.
+              960px보다 좁은 창에서는 상품 이름이 사라지지 않게 최소 폭을 두고 옆으로 넘긴다. */}
+          <table className="w-full min-w-[460px] table-fixed border-collapse text-left text-[14.5px]">
             <caption className="sr-only">담은 물품</caption>
             <thead className="sticky top-0 z-10 bg-surface2">
               <tr>
