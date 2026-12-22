@@ -112,7 +112,9 @@ export function RequestsTab({ openId }: { openId: number | null }) {
   useEffect(() => {
     if (listed) seen.current = listed;
   }, [listed]);
-  const opened = listed ?? one.data ?? (seen.current?.id === openId ? seen.current : undefined);
+  // 없다고 확인된 것(404)만 지운다. 잠깐 못 읽은 것이면 보던 것을 두고, 처음 여는 것이면 다시 부르게 한다.
+  const gone = !listed && one.error instanceof ApiError && one.error.status === 404;
+  const opened = listed ?? (gone ? undefined : (one.data ?? (seen.current?.id === openId ? seen.current : undefined)));
   const split = openId !== null;
 
   const focusRows = useRef<((id?: string) => boolean | void) | null>(null);
@@ -182,7 +184,9 @@ export function RequestsTab({ openId }: { openId: number | null }) {
             <RequestPanel key={opened.id} approval={opened} onClose={close} onCancel={() => ask(opened)} />
           ) : (
             <SidePanel key="none" title="승인 요청" onClose={close}>
-              {failed ? errorBox : rows && !one.isLoading ? <EmptyState title="이 요청을 찾지 못했어요">없는 요청이거나 내가 보낸 요청이 아니에요.</EmptyState> : <PanelSkeleton />}
+              {failed ? errorBox : one.isError && !gone ? (
+                <ErrorBox title="이 요청을 불러오지 못했어요" onRetry={() => void one.refetch()} retrying={one.isFetching} />
+              ) : gone ? <EmptyState title="이 요청을 찾지 못했어요">없는 요청이거나 내가 보낸 요청이 아니에요.</EmptyState> : <PanelSkeleton />}
             </SidePanel>
           ))
         }
