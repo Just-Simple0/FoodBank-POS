@@ -162,7 +162,7 @@ describe("내가 보낸 승인 요청", () => {
     await waitFor(() => expect(within(table).getByRole("row", { name: /한여름/ })).toHaveFocus());
     await u.keyboard("{Enter}");
     const panel = await screen.findByRole("complementary", { name: "고객 수정 요청" });
-    expect(within(panel).getByRole("status")).toHaveTextContent("책임자가 아직 처리하지 않았어요. 승인 전까지는 예전 값 그대로예요.");
+    expect(within(panel).getByRole("status")).toHaveTextContent("책임자가 아직 처리하지 않았어요. 이 요청의 내용은 승인하면 반영돼요.");
     expect(await within(panel).findByText("남 · 1961. 11. 30. · 010-0000-4471")).toBeInTheDocument();
     expect(within(panel).getByRole("row", { name: "전화번호 010-0000-4471 010-0000-4479" })).toBeInTheDocument();
     expect(within(panel).getByRole("columnheader", { name: "요청할 때 값" })).toBeInTheDocument();

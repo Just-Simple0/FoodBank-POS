@@ -70,7 +70,7 @@ function Result({ a }: { a: Approval }) {
   const when = decidedText(a, shortWhen);
   const box = { pending: "bg-warnbg2", approved: "bg-mint2", rejected: "bg-redbg", cancelled: "bg-surface2" }[a.status];
   const text = {
-    pending: "책임자가 아직 처리하지 않았어요. 승인 전까지는 예전 값 그대로예요.",
+    pending: "책임자가 아직 처리하지 않았어요. 이 요청의 내용은 승인하면 반영돼요.",
     approved: `${when}에 승인해서 반영됐어요.`,
     rejected: `${when}에 거부했어요.`,
     cancelled: when,
