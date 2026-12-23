@@ -469,7 +469,8 @@ export const ProductEntry = forwardRef<
           <p className="num text-mut">바코드를 찾는 중이에요… {pending.join(", ")}</p>
         ) : waiting ? (
           <p className="text-mut">찾는 중이에요. 결과가 오면 이어서 담을게요…</p>
-        ) : failed ? (
+        ) : failed && !message?.qty ? (
+          // 수량 칸이 빨간 동안에는 그 까닭이 먼저다. 찾기가 늦게 실패해도 덮지 않는다.
           <p className="font-semibold text-red">{NOT_FOUND_NOW}</p>
         ) : !message && creating && queued.length > 0 ? (
           <p className="keep-lines num text-ink2">

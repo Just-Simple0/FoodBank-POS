@@ -279,7 +279,7 @@ export function approvalChanges(a: Approval): string[] {
     const c = obj(p.customer);
     return Object.keys(CUSTOMER_FIELD_LABEL)
       .filter((k) => str(c[k]) !== "")
-      .map((k) => `${fieldLabel(k)}: ${k === "birth" ? formatDay(str(c[k])) : str(c[k])}`);
+      .map((k) => `${fieldLabel(k)}: ${fieldValue(k, c[k])}`);
   }
   if (a.type === "customer_bulk_upload") {
     const mode = ownLabel(IMPORT_MODE_TITLE, p.mode);

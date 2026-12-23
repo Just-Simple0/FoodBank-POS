@@ -101,7 +101,8 @@ describe("내가 보낸 승인 요청", () => {
     act(() => row.focus());
     await u.keyboard("{ArrowDown}");
     await waitFor(() => expect(router.state.location.pathname).toBe("/me/requests/12"));
-    expect(screen.getByRole("complementary", { name: "고객 등록 요청" })).toHaveTextContent("최바다");
+    // 주소가 먼저 바뀌고 판은 그다음 그리기에서 바뀐다.
+    await waitFor(() => expect(screen.getByRole("complementary", { name: "고객 등록 요청" })).toHaveTextContent("최바다"));
     // 초점은 목록에 남아 이어서 넘긴다
     expect(within(table).getByRole("row", { name: /최바다/ })).toHaveFocus();
     await u.keyboard("{Delete}");

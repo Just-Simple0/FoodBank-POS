@@ -1577,6 +1577,8 @@ describe("창구에서 손이 미끄러질 때", () => {
     routes();
     const user = await addCustomer();
     await user.type(entry(), "두유");
+    // 찾기가 실패해도 수량의 까닭을 덮지 않는다(느린 PC에서는 수량을 치는 사이에 실패가 온다).
+    await screen.findByText(/찾지 못했어요/);
     const clock = scannerClock();
     const qty = screen.getByRole("textbox", { name: "수량" });
     await user.clear(qty);
