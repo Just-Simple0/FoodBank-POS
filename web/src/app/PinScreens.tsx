@@ -85,7 +85,7 @@ function StaffTag({ staff: s }: { staff: PinStaff }) {
 function PinBoxes({ id, value, onChange, invalid, describedBy, inputRef }: { id: string; value: string; onChange: (v: string) => void; invalid: boolean; describedBy?: string; inputRef: Ref<HTMLInputElement> }) {
   const at = Math.min(value.length, PIN_LENGTH - 1);
   return (
-    <div className="group relative w-fit">
+    <div className="group relative w-fit max-w-full">
       <div aria-hidden className="flex gap-3 max-[1099px]:gap-2">
         {Array.from({ length: PIN_LENGTH }, (_, i) => (
           <span
