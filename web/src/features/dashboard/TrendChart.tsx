@@ -26,7 +26,7 @@ export default function TrendChart({ data }: { data: VisitPoint[] }) {
             // 자리가 모자라면 하루 걸러 하루처럼 고르게 건너뛰고, 마지막 날(기준일)은 늘 적는다.
             interval="equidistantPreserveEnd"
             minTickGap={6 * k}
-            tick={{ fill: "var(--mut2)", fontSize: 12.5 * k }}
+            tick={{ fill: "var(--mut)", fontSize: 12.5 * k }}
             tickFormatter={(d: string) => shortDay(d)}
           />
           <YAxis hide domain={[0, "dataMax"]} allowDecimals={false} />
