@@ -358,7 +358,7 @@ function Preview({
     setCommitting(true);
     onCommitting(true);
     try {
-      const r = await commitImport(parsed.rows, step.mode, s);
+      const r = await commitImport(parsed.rows, step.mode, s, step.file);
       void qc.invalidateQueries({ queryKey: customersKey });
       if (r.kind === "requested") toastSuccess(REQUESTED);
       else {

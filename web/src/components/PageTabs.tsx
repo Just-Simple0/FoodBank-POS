@@ -15,6 +15,8 @@ export function PageTab({ className, children, ...rest }: ComponentProps<typeof 
     <Tabs.Trigger
       className={cn(
         "relative inline-flex shrink-0 items-center px-0.5 pt-1 pb-2.5 text-[15px] font-semibold whitespace-nowrap text-mut transition-colors duration-150 ease-out hover:text-forest",
+        // 줄이 가로로 넘칠 때 스크롤하는 상자라 바깥에 그린 초점 테두리는 위아래가 잘린다. 안쪽에 그린다.
+        "focus-visible:-outline-offset-[2.5px]",
         "data-[state=active]:font-extrabold data-[state=active]:text-forest",
         "data-[state=active]:after:absolute data-[state=active]:after:inset-x-0 data-[state=active]:after:bottom-0 data-[state=active]:after:h-[3px] data-[state=active]:after:rounded-t-[3px] data-[state=active]:after:bg-pine",
         className,

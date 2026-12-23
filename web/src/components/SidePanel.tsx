@@ -153,7 +153,7 @@ function PanelBody({ title, description, onClose, onSubmit, top, children, info,
   const titleClass = "text-[20px] leading-snug font-extrabold tracking-[-0.02em] text-forest";
   const inner = (
     <>
-      {top && <div className="mr-5 ml-6 mt-2 flex shrink-0 flex-col items-stretch gap-2">{top}</div>}
+      {top && <div className="mx-6 mt-2 flex shrink-0 flex-col items-stretch gap-2">{top}</div>}
       <div className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto overscroll-contain px-6 pt-3 pb-3">{children}</div>
       {info && <div className="mr-5 mb-2.5 ml-6 shrink-0">{info}</div>}
       {bar ? (

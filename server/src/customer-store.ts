@@ -11,7 +11,7 @@ import {
   type CustomerFields,
   type FieldName,
 } from "./customer-data.js";
-import { applyImport, planImport, sameSummary, type ImportMode, type ImportRow, type ImportSummary, type StopView } from "./customer-import.js";
+import { applyImport, planImport, sameSummary, stopView, type ImportMode, type ImportRow, type ImportSummary, type StopView } from "./customer-import.js";
 import type { Client, Queryable } from "./db.js";
 import { HttpError } from "./errors.js";
 import type { ProvisionChanges } from "./provision-store.js";
@@ -86,7 +86,7 @@ type ApprovalPayload =
   | { type: "customer_add"; payload: { customer: CustomerFields; allowDuplicate: boolean } }
   | { type: "customer_update"; targetId: number; payload: { version: string; allowDuplicate: boolean; /** 비고를 뺀 칸을 줄인 값(digestWithoutNote) */ rest: string; /** 같이 고친 비고를 바로 저장했으면 true(#34) */ noteSaved?: true }; changes: Changes }
   | { type: "customer_delete"; targetId: number; payload: { version: string; name: string; birth: string | null } }
-  | { type: "customer_bulk_upload"; payload: { rows: ImportRow[]; mode: ImportMode; summary: ImportSummary; /** 중단될 고객(승인 화면에 보일 이름) */ stop: StopView[] } }
+  | { type: "customer_bulk_upload"; payload: { rows: ImportRow[]; mode: ImportMode; summary: ImportSummary; /** 중단될 고객(승인 화면에 보일 이름) */ stop: StopView[]; /** 올린 파일 이름(승인 화면에 보임) */ fileName?: string } }
   // 통계 화면의 제공 기록 고치기·지우기·생명사랑 취소(6단계). summary는 승인 화면에 보일 이름·제공일시.
   | { type: "provision_update"; targetId: number; payload: { version: number; summary: ProvisionSummary }; changes: ProvisionChanges }
   | { type: "provision_delete"; targetId: number; payload: { version: number; summary: ProvisionSummary } }
@@ -139,9 +139,10 @@ export interface ApprovalRow {
 
 /**
  * 승인한 요청을 실제로 반영한다(요청을 잠근 트랜잭션 안에서).
- * 요청 뒤 고객이 바뀌었거나 지워졌으면 반영하지 않고 까닭을 돌려준다. 책임자는 거절하고 다시 요청받으면 된다.
+ * 요청 뒤 고객이 바뀌었거나 지워졌으면 반영하지 않고 까닭을 돌려준다. 책임자는 거부하고 다시 요청받으면 된다.
+ * 엑셀 올리기는 반영할 숫자가 달라졌으면 새 숫자를 돌려주고, 책임자가 그 숫자를 보고 다시 승인하면(expected) 반영한다.
  */
-export async function applyApproval(c: Client, a: ApprovalRow, actor: string, today: string, allowDuplicate: boolean): Promise<Record<string, unknown>> {
+export async function applyApproval(c: Client, a: ApprovalRow, actor: string, today: string, allowDuplicate: boolean, expected?: ImportSummary): Promise<Record<string, unknown>> {
   switch (a.type) {
     case "customer_add": {
       // 담당자의 allowDuplicate는 담당자가 본 '지원' 고객에 대한 것이라, 승인할 때는 모든 고객과 다시 비교한다.
@@ -159,7 +160,7 @@ export async function applyApproval(c: Client, a: ApprovalRow, actor: string, to
       const cur = await lockCustomer(c, id);
       if (!cur) throw targetGone();
       // 요청한 뒤 비고만 바뀌었으면 반영한다. 요청에는 비고가 없으니 그 비고는 그대로 남는다.
-      if (cur.version !== p.version && (!p.rest || digestWithoutNote(fieldsOf(cur)) !== p.rest)) throw stale();
+      if (cur.version !== p.version && (!p.rest || digestWithoutNote(fieldsOf(cur)) !== p.rest)) throw changedSince();
       const changes = (a.changes ?? {}) as Changes;
       if ((changes.name || changes.birth) && !allowDuplicate) {
         const name = (changes.name?.to as string | undefined) ?? cur.name;
@@ -175,18 +176,17 @@ export async function applyApproval(c: Client, a: ApprovalRow, actor: string, to
       const p = a.payload as { version: string };
       const cur = await lockCustomer(c, id);
       if (!cur) throw targetGone();
-      if (cur.version !== p.version) throw stale();
+      if (cur.version !== p.version) throw changedSince();
       await deleteCustomer(c, id);
       return { customerId: id };
     }
     case "customer_bulk_upload": {
-      const p = a.payload as { rows: ImportRow[]; mode: ImportMode; summary: ImportSummary; stop?: StopView[] };
+      const p = a.payload as BulkPayload;
       await c.query("LOCK TABLE customers IN SHARE ROW EXCLUSIVE MODE");
-      // 여러 줄 올리기는 담당자만 승인 요청을 하므로 담당자 규칙으로 다시 계획한다.
-      // stop이 없으면 상태·구분·분류를 읽지 않던 때(#35 전)의 요청이라, 책임자와 담당자가 그때 본 결과로 계획한다.
-      const plan = await planImport(c, p.rows, p.mode, today, { staff: true, ignoreHidden: p.stop === undefined });
-      if (!sameSummary(plan.summary, p.summary)) {
-        throw new HttpError(409, "PREVIEW_STALE", "요청한 뒤 고객 정보가 바뀌어 결과가 달라졌어요. 거절하고 다시 올려 달라고 하세요.", { summary: plan.summary });
+      const plan = await planBulkRequest(c, p, today);
+      // 책임자가 마지막으로 본 숫자 하나와만 견준다(새 숫자를 보고 승인했으면 요청할 때의 숫자로 돌아와도 다시 묻는다).
+      if (!sameSummary(plan.summary, expected ?? p.summary)) {
+        throw new HttpError(409, "PREVIEW_STALE", "요청한 뒤 고객 정보가 바뀌어 결과가 달라졌어요. 새 숫자를 보고 다시 승인하거나 거부해 주세요.", { summary: plan.summary, stop: stopView(plan) });
       }
       return await applyImport(c, plan, p.mode, actor);
     }
@@ -195,4 +195,21 @@ export async function applyApproval(c: Client, a: ApprovalRow, actor: string, to
   }
 }
 
-const targetGone = () => new HttpError(409, "TARGET_GONE", "요청한 고객이 이미 지워졌어요. 거절해 주세요.");
+const targetGone = () => new HttpError(409, "TARGET_GONE", "요청한 고객이 이미 지워졌어요. 거부해 주세요.");
+const changedSince = () => new HttpError(409, "STALE", "요청한 뒤에 이 고객이 고쳐졌어요. 거부하고, 바뀐 내용을 보고 다시 요청하게 해 주세요.");
+
+export interface BulkPayload {
+  rows: ImportRow[];
+  mode: ImportMode;
+  summary: ImportSummary;
+  stop?: StopView[];
+}
+
+/**
+ * 담당자의 엑셀 올리기 요청을 지금 고객과 다시 맞춰 본다(승인과 승인 화면의 미리 보기가 같은 규칙).
+ * 여러 줄 올리기는 담당자만 승인 요청을 하므로 담당자 규칙으로 계획한다.
+ * stop이 없으면 상태·구분·분류를 읽지 않던 때(#35 전)의 요청이라, 책임자와 담당자가 그때 본 결과로 계획한다.
+ */
+export function planBulkRequest(db: Queryable, p: BulkPayload, today: string) {
+  return planImport(db, p.rows, p.mode, today, { staff: true, ignoreHidden: p.stop === undefined });
+}

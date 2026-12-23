@@ -1,7 +1,7 @@
-import type { Approval, AuditGroup, AuditLog, Notification, RecordCounts, UpdateRun } from "../../api/admin";
+import type { Approval, AuditGroup, AuditLog, BulkRequest, Notification, RecordCounts, UpdateRun } from "../../api/admin";
 import { IMPORT_MODE_TITLE } from "../../api/customers";
 import { ROLE_LABEL } from "../../api/me";
-import { formatCount, formatDateTime, formatDay } from "../../lib/format";
+import { formatCount, formatDateTime, formatDay, formatPhone, todayKst } from "../../lib/format";
 import { formatPoints } from "../../lib/points";
 import { josa } from "../../lib/josa";
 
@@ -13,6 +13,15 @@ import { josa } from "../../lib/josa";
  */
 function ownLabel(map: Readonly<Record<string, string>>, key: unknown): string | undefined {
   return typeof key === "string" && Object.prototype.hasOwnProperty.call(map, key) ? map[key] : undefined;
+}
+
+/** 표에 적는 짧은 시각: 올해면 "12. 18. 16:05", 다른 해면 "2025. 12. 18. 16:05". 없으면 "-". */
+export function shortWhen(iso: string | null | undefined, today = todayKst()): string {
+  const full = formatDateTime(iso);
+  if (full === "-") return full;
+  const day = todayKst(new Date(iso!));
+  const text = `${Number(day.slice(5, 7))}. ${Number(day.slice(8, 10))}. ${full.slice(-5)}`;
+  return day.slice(0, 4) === today.slice(0, 4) ? text : `${day.slice(0, 4)}. ${text}`;
 }
 
 export const USER_STATUS_LABEL = { pending: "승인 대기", active: "사용 중", disabled: "사용 중지" } as const;
@@ -97,9 +106,9 @@ const APPROVAL_TYPE_LABEL: Record<string, string> = {
 };
 export const approvalTypeLabel = (type: string) => typeLabel(APPROVAL_TYPE_LABEL, type);
 
-/** 유형 표의 색: 등록은 초록, 지우기는 빨강, 나머지는 기본(예전 앱과 같은 구분). */
+/** 유형 꼬리표의 색: 등록·올리기는 초록, 지우기·취소는 빨강, 나머지는 기본. */
 export function approvalTone(type: string): "green" | "red" | "neutral" {
-  if (type.endsWith("_add")) return "green";
+  if (type.endsWith("_add") || type.endsWith("_bulk_upload")) return "green";
   if (type.endsWith("_delete")) return "red";
   return "neutral";
 }
@@ -117,7 +126,7 @@ const CUSTOMER_FIELD_LABEL: Record<string, string> = {
   category: "이용자분류",
   note: "비고",
 };
-const fieldLabel = (k: string) => ownLabel(CUSTOMER_FIELD_LABEL, k) ?? k;
+export const fieldLabel = (k: string) => ownLabel(CUSTOMER_FIELD_LABEL, k) ?? k;
 
 const str = (v: unknown) => (typeof v === "string" ? v : typeof v === "number" ? String(v) : "");
 const shown = (v: unknown) => {
@@ -266,6 +275,115 @@ export function approvalChanges(a: Approval): string[] {
   return changeLines(a);
 }
 
+/** 고객 칸의 값 하나를 화면 글로. 날짜와 전화번호는 다른 화면과 같은 모양으로. */
+export function fieldValue(k: string, v: unknown): string {
+  const s = str(v).trim();
+  if (!s) return "비움";
+  if (k === "birth") return formatDay(s);
+  return k === "phonePrimary" || k === "phoneSecondary" ? formatPhone(s) : s;
+}
+
+export const isBulk = (a: Approval) => a.type === "customer_bulk_upload";
+export const bulkOf = (a: Approval) => obj(a.payload) as BulkRequest;
+const isProvision = (a: Approval) => ["provision_update", "provision_delete", "lifelove_delete"].includes(a.type);
+
+/** 승인 표와 판의 '대상': 이름(굵게)과 덧붙이는 말. */
+export function approvalWho(a: Approval): { name: string; meta: string } {
+  if (isLegacy(a)) return { name: legacyTarget(a), meta: "" };
+  const p = obj(a.payload);
+  const birth = (v: unknown) => (str(v) ? formatDay(str(v)) : "");
+  if (a.type === "customer_add") {
+    const c = obj(p.customer);
+    return { name: str(c.name) || "이름 없음", meta: birth(c.birth) };
+  }
+  if (a.type === "customer_update" || a.type === "customer_delete") {
+    if (a.target) return { name: a.target.name, meta: birth(a.target.birth) };
+    // 담당자가 지금 볼 수 없는 고객은 지워진 것이 아니다(approvalTarget과 같게).
+    const [state, unnamed] = a.targetHidden ? ["지금 볼 수 없음", "지금 볼 수 없는 고객"] : ["지워짐", "지워진 고객"];
+    return p.name ? { name: str(p.name), meta: [birth(p.birth), state].filter(Boolean).join(" · ") } : { name: unnamed, meta: "" };
+  }
+  if (isBulk(a)) {
+    const b = bulkOf(a);
+    const rows = `${formatCount(Number(b.rowCount) || 0)}명`;
+    return b.fileName ? { name: b.fileName, meta: rows } : { name: `명단 ${rows}`, meta: "" };
+  }
+  if (a.type === "product_delete") {
+    const price = Number(p.price);
+    return { name: str(p.name) || "-", meta: [str(p.category), p.price != null && Number.isFinite(price) ? `${formatPoints(price)}점` : ""].filter(Boolean).join(" · ") };
+  }
+  if (isProvision(a)) {
+    const s = obj(p.summary);
+    return { name: str(s.customerName) || "-", meta: str(s.providedAt) ? `${shortWhen(str(s.providedAt))} 제공` : "" };
+  }
+  return { name: approvalTarget(a), meta: "" };
+}
+
+/** 창 제목·단추 이름에 쓰는 이름: "고객 수정(한여름)". */
+export const approvalName = (a: Approval) => `${approvalTypeLabel(a.type)}(${approvalWho(a).name})`;
+
+/** 받은 것 한 줄: "쌀 10kg 외 1개". */
+export function itemsBrief(items: readonly { name: string }[]): string {
+  return items.length > 1 ? `${items[0]!.name} 외 ${formatCount(items.length - 1)}개` : (items[0]?.name ?? "품목 없음");
+}
+
+/** 고치기 요청의 바뀌는 칸(칸 · 지금 값 · 요청한 값). */
+export function approvalDiff(a: Approval): { key: string; label: string; from: string; to: string }[] {
+  const ch = obj(a.changes);
+  if (a.type === "provision_update") {
+    const s = obj(obj(a.payload).summary);
+    return [
+      ...(ch.customerId ? [{ key: "customerId", label: "고객", from: str(s.customerName) || "-", to: str(s.newCustomerName) || "-" }] : []),
+      ...(ch.handledBy ? [{ key: "handledBy", label: "처리자", from: str(obj(ch.handledBy).from) || "없음", to: str(obj(ch.handledBy).to) }] : []),
+    ];
+  }
+  return Object.entries(ch).map(([k, c]) => ({ key: k, label: fieldLabel(k), from: fieldValue(k, obj(c).from), to: fieldValue(k, obj(c).to) }));
+}
+
+/** 승인 표의 '내용': 바뀌는 것 요약과 둘째 줄의 꼬리말. */
+export function approvalBrief(a: Approval): { text: string; sub: string } {
+  if (isLegacy(a)) return { text: legacySummary(a), sub: "" };
+  const p = obj(a.payload);
+  const sub: string[] = [];
+  let text = approvalSummary(a);
+  if (a.type === "customer_add") {
+    const c = obj(p.customer);
+    text = ["새 고객", str(c.region1), str(c.status), str(c.userType), str(c.category)].filter(Boolean).join(" · ");
+    const at = a.batch?.findIndex((b) => b.id === a.id) ?? -1;
+    if (at >= 0) sub.push(`함께 보낸 ${formatCount(a.batch!.length)}명 중 ${formatCount(at + 1)}`);
+  } else if (a.type === "customer_update" || a.type === "provision_update") {
+    text = approvalDiff(a).map((d) => `${d.label} ${d.from} → ${d.to}`).join(" · ") || "-";
+    if (a.savedNote !== undefined) sub.push("같이 고친 비고는 바로 저장됨");
+    if (obj(p.confirm).lifeloveRepeat === true) sub.push("분기 생명사랑 중복 확인함");
+  } else if (a.type === "customer_delete") text = "고객 지우기";
+  else if (a.type === "product_delete") text = "상품 지우기";
+  else if (a.type === "lifelove_delete") text = "생명사랑 표시만 떼기";
+  else if (a.type === "provision_delete") text = a.provision ? `${itemsBrief(a.provision.items)} · ${formatPoints(Number(a.provision.total))}점` : "제공 내역 지우기";
+  else if (isBulk(a)) {
+    const { summary: s, mode } = bulkOf(a);
+    const title = mode && mode !== "file" ? ` · ${IMPORT_MODE_SHORT[mode]}` : "";
+    text = `새 ${formatCount(Number(s?.new) || 0)}명 · 고칠 ${formatCount(Number(s?.update) || 0)}명${title}`;
+    if (Number(s?.stop) > 0) sub.push(`명단에 없는 지원 고객 ${formatCount(Number(s!.stop))}명 중단`);
+  }
+  if (a.fromMainPc) sub.push("메인 PC에서");
+  return { text, sub: sub.join(" · ") };
+}
+const IMPORT_MODE_SHORT = { file: "", "all-support": "상태: 모두 지원으로", "all-support-stop-others": "상태: 모두 지원으로" } as const;
+
+/** 고객 등록 요청에 적은 칸 모두(빈 칸은 비고만 '없음'으로). */
+export function customerAddRows(a: Approval): { label: string; value: string }[] {
+  const c = obj(obj(a.payload).customer);
+  const join = (...keys: string[]) => keys.map((k) => (str(c[k]).trim() ? fieldValue(k, c[k]) : "")).filter(Boolean).join(" · ");
+  return [
+    { label: "이름", value: join("name") },
+    { label: "생년월일 · 성별", value: join("birth", "gender") },
+    { label: "상태", value: join("status") },
+    { label: "행정구역 · 주소", value: join("region1", "address") },
+    { label: "전화번호", value: join("phonePrimary", "phoneSecondary") },
+    { label: "이용자구분 · 분류", value: join("userType", "category") },
+    { label: "비고", value: join("note") },
+  ];
+}
+
 /** 승인하면 생길(바뀔) 고객의 이름·생년월일. 같은 고객 재확인에 쓴다. */
 export function approvalResultPerson(a: Approval): string {
   const p = obj(a.payload);
@@ -301,9 +419,12 @@ export const RECORD_LABEL: Record<keyof RecordCounts, string> = {
   deletedRequests: "삭제 요청 기록",
 };
 
-export const sumCounts = (c: Partial<RecordCounts>) => Object.values(c).reduce<number>((s, n) => s + (Number(n) || 0), 0);
+/** 기록 건수의 합. 감사 기록·알림에는 고객 수나 기기 번호도 함께 있으므로 기록 칸만 더한다. */
+export const sumCounts = (c: Partial<Record<keyof RecordCounts, unknown>>) => (Object.keys(RECORD_LABEL) as (keyof RecordCounts)[]).reduce((s, k) => s + (Number(c[k]) || 0), 0);
 
-/** 감사 로그의 '내용' 칸. 짧게, 알 수 있는 것만. */
+const PRODUCT_FIELD_LABEL: Record<string, string> = { name: "이름", category: "분류", price: "점수", barcode: "바코드" };
+
+/** 감사 기록에서 한 일의 자세한 것. 짧게, 알 수 있는 것만. */
 export function auditDetail(l: AuditLog): string {
   const d = l.data ?? {};
   switch (l.type) {
@@ -339,12 +460,14 @@ export function auditDetail(l: AuditLog): string {
       return `새 고객 ${formatCount(Number(d.created) || 0)}, 고침 ${formatCount(Number(d.updated) || 0)}${Number(d.stopped) ? `, 중단 ${formatCount(Number(d.stopped))}` : ""}`;
     case "customer_export":
       return `${formatCount(Number(d.count) || 0)}명`;
+    case "product_updated":
+      return (Array.isArray(d.fields) ? d.fields : [])
+        .map((f) => `${ownLabel(PRODUCT_FIELD_LABEL, f) ?? str(f)} ${shown(obj(d.before)[str(f)])} → ${shown(obj(d.after)[str(f)])}`)
+        .join(", ");
     case "product_deleted":
       return str(d.name);
-    case "records_purged": {
-      const { cutoff, ...counts } = d;
-      return `${formatDay(str(cutoff))} 이전 ${formatCount(sumCounts(counts as Partial<RecordCounts>))}건`;
-    }
+    case "records_purged":
+      return `${formatDay(str(d.cutoff))} 이전 ${formatCount(sumCounts(d))}건${Number(d.customers) ? `, 고객 ${formatCount(Number(d.customers))}명` : ""}`;
     case "customers_purged":
       return `${formatDay(str(d.cutoff))} 기준 ${formatCount(Number(d.count) || 0)}명`;
     case "backup_exported":
@@ -352,6 +475,30 @@ export function auditDetail(l: AuditLog): string {
     default:
       return "";
   }
+}
+
+/** 감사 기록의 '종류' 꼬리표. */
+export const auditGroupLabel = (g: AuditLog["group"]) => (g === "legacy" ? "예전 앱" : g === null ? "그 밖" : AUDIT_GROUP_LABEL[g]);
+
+/** 감사 기록의 '대상': 계정, 요청(유형 · 이름), 고객·상품·제공의 지금 이름. */
+export function auditTarget(l: AuditLog): string {
+  const d = l.data ?? {};
+  if (l.group === "approvals") return [approvalTypeLabel(str(d.type)), l.subject].filter(Boolean).join(" · ");
+  if (l.subject) return l.subject;
+  if (l.target) return l.target.name ?? l.target.login ?? "-";
+  if (l.group === "customers" && d.customerId !== undefined) return "지워진 고객";
+  if (l.group === "provisions") return "지워진 제공 내역";
+  if (l.group === "products" && d.product_id !== undefined) return "지워진 상품";
+  return "-";
+}
+
+/** 감사 기록의 '내용': 한 일과 자세한 것. 메인 PC에서 고른 직원으로 한 일이면 그렇다고 덧붙인다. */
+export function auditContent(l: AuditLog): string {
+  const d = l.data ?? {};
+  const what = l.group === "legacy" ? auditTypeLabel(l.type).replace(/^예전 앱: /, "") : auditTypeLabel(l.type);
+  const detail = l.group === "approvals" ? `요청 ${str(d.approvalId)}번` : l.type === "product_deleted" ? "" : auditDetail(l);
+  const at = d.shared_device_id !== undefined && l.type !== "pin_login" ? "메인 PC에서" : "";
+  return [what, l.device ?? "", detail, at].filter(Boolean).join(" · ");
 }
 
 /** 자동 백업 실패 이유별 안내(다음에 할 일까지). */
@@ -365,7 +512,7 @@ const BACKUP_FAIL_TEXT: Record<string, string> = {
 };
 const backupFailText = (reason: string) => ownLabel(BACKUP_FAIL_TEXT, reason) ?? "메인 PC에서 pos backup으로 다시 해 보세요.";
 
-export type AdminTab = "users" | "approvals" | "notifications" | "data";
+export type AdminTab = "approvals" | "users" | "alerts" | "data" | "audit";
 
 const NOTIFICATION_LABEL: Record<string, string> = {
   pending_user: "승인 대기 계정",
@@ -384,7 +531,7 @@ const NOTIFICATION_LABEL: Record<string, string> = {
 export const notificationLabel = (kind: string) => ownLabel(NOTIFICATION_LABEL, kind) ?? kind;
 
 /** 알림 내용과 보러 갈 탭. 개인 정보(고객 이름 등)는 담지 않는다. */
-export function notificationText(n: Notification, userName: (id: number) => string | null): { text: string; tab: AdminTab | null } {
+export function notificationText(n: Pick<Notification, "kind" | "detail">, userName: (id: number) => string | null): { text: string; tab: AdminTab | null } {
   const d = n.detail ?? {};
   const who = (v: unknown) => userName(Number(v)) ?? "어떤 계정";
   switch (n.kind) {
@@ -393,8 +540,11 @@ export function notificationText(n: Notification, userName: (id: number) => stri
     case "pending_approval":
       return { text: `${approvalTypeLabel(str(d.type))} 승인 요청이 왔어요.`, tab: "approvals" };
     case "old_records": {
-      const { cutoff, ...counts } = d;
-      return { text: `${formatDay(str(cutoff))} 이전 기록 ${formatCount(sumCounts(counts as Partial<RecordCounts>))}건을 정리할 수 있어요.`, tab: "data" };
+      // 3년 지난 기록과 오래된 비활성 고객을 한 알림으로(#45). 기록 없이 고객만 있을 수도 있다.
+      const records = sumCounts(d);
+      const customers = Number(d.customers) || 0;
+      const what = [records > 0 || customers === 0 ? `이전 기록 ${formatCount(records)}건` : "", customers > 0 ? `오래된 비활성 고객 ${formatCount(customers)}명` : ""].filter(Boolean).join("과 ");
+      return { text: `${formatDay(str(d.cutoff))} ${records > 0 || customers === 0 ? "" : "기준 "}${what}을 정리할 수 있어요.`, tab: "data" };
     }
     case "old_customers":
       return { text: `3년 넘게 오지 않은 비활성 고객 ${formatCount(Number(d.count) || 0)}명을 정리할 수 있어요.`, tab: "data" };
@@ -420,7 +570,7 @@ export function notificationText(n: Notification, userName: (id: number) => stri
       };
     case "update_available":
       return {
-        text: `새 버전 ${josa(str(d.version), "이/가")} 나왔어요(지금 ${str(d.current)}). 이 화면 위의 프로그램 버전에서 업데이트할 수 있어요.`,
+        text: `새 버전 ${josa(str(d.version), "이/가")} 나왔어요(지금 ${str(d.current)}). 이 화면의 ‘프로그램 버전’에서 업데이트할 수 있어요.`,
         tab: null,
       };
     case "update_failed": {

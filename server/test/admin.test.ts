@@ -7,7 +7,7 @@ import request from "supertest";
 import { createApp } from "../src/app.js";
 import { createDecryptor, DumpFailedError, DumpUnavailableError, type DumpRun, type DumpSource } from "../src/backup.js";
 import type { Pool } from "../src/db.js";
-import { runRetentionChecks } from "../src/retention.js";
+import { purgeOldData, runRetentionChecks } from "../src/retention.js";
 import { createTestDb } from "./helpers/db.js";
 import { FakeTailnet, PEER_HEADER, peerFromHeader } from "./helpers/fake.js";
 
@@ -102,7 +102,7 @@ const count = async (table: string) => (await pool.query<{ n: number }>(`SELECT 
 
 describe("관리 화면 권한", () => {
   it("담당자는 관리 API를 못 쓴다", async () => {
-    for (const p of ["/api/admin/summary", "/api/admin/audit-logs", "/api/admin/cleanup/records", "/api/admin/cleanup/customers"]) {
+    for (const p of ["/api/admin/summary", "/api/admin/audit-logs", "/api/admin/cleanup/records", "/api/admin/cleanup/rows?kind=customers", "/api/admin/notifications", "/api/admin/approvals", "/api/admin/approvals/1"]) {
       assert.equal((await as(staff).get(p)).status, 403, p);
     }
     assert.equal((await as(staff).get("/api/admin/backup/visits", { from: "2026-12-01", to: "2026-12-16" })).status, 403);
@@ -143,7 +143,9 @@ describe("감사 로그", () => {
     assert.equal(upd.actorName, "관리 나");
     assert.equal(upd.target.login, "staff@example.com");
     assert.equal(upd.target.name, "사무 가");
-    assert.equal(r.body.next, null);
+    assert.equal(r.body.total, 4);
+    // 종류 묶음, 옮겨 온 기록은 예전 앱
+    assert.deepEqual(r.body.logs.map((l: { group: string }) => l.group), ["legacy", "approvals", "customers", "accounts"]);
   });
 
   it("종류 묶음과 행위자·대상 검색", async () => {
@@ -168,19 +170,56 @@ describe("감사 로그", () => {
     }
     const all = await as(manager).get("/api/admin/audit-logs");
     assert.equal(all.body.logs[0].target, null);
-    assert.equal((await as(manager).get("/api/admin/audit-logs", { before: "1e20" })).status, 400);
+    assert.equal((await as(manager).get("/api/admin/audit-logs", { page: "1e20" })).status, 400);
   });
 
-  it("50개씩 더 보기", async () => {
+  it("20개씩 쪽으로 넘겨 본다", async () => {
     await pool.query("INSERT INTO audit_logs(type, actor) SELECT 'product_updated', 'manager@example.com' FROM generate_series(1, 60)");
-    const first = await as(manager).get("/api/admin/audit-logs");
-    assert.equal(first.body.logs.length, 50);
-    assert.ok(first.body.next);
-    const second = await as(manager).get("/api/admin/audit-logs", { before: first.body.next });
-    assert.equal(second.body.logs.length, 14);
-    assert.equal(second.body.next, null);
-    const ids = [...first.body.logs, ...second.body.logs].map((l: { id: number }) => l.id);
+    const pages = await Promise.all([1, 2, 3, 4, 5].map((page) => as(manager).get("/api/admin/audit-logs", { page })));
+    assert.deepEqual(pages.map((r) => r.body.logs.length), [20, 20, 20, 4, 0]);
+    assert.deepEqual([pages[0]!.body.total, pages[0]!.body.pageSize], [64, 20]);
+    const ids = pages.flatMap((r) => r.body.logs.map((l: { id: number }) => l.id));
     assert.equal(new Set(ids).size, 64);
+  });
+
+  it("번호만 남은 고객·상품·제공·요청·기기는 지금 이름을 붙이고, 그 이름으로도 찾는다", async () => {
+    await pool.query("DELETE FROM audit_logs");
+    const c = await customer("하늘소리");
+    const p = await prov(c, "2026-12-01T01:00:00Z");
+    await pool.query("UPDATE provisions SET customer_name = '하늘소리' WHERE id = $1", [p]);
+    const prod = (await pool.query<{ id: number }>("INSERT INTO products(name, price) VALUES ('두유', 1) RETURNING id")).rows[0]!.id;
+    const req = (
+      await pool.query<{ id: number }>("INSERT INTO approvals(type, requested_by, payload) VALUES ('customer_add', 'staff@example.com', '{\"customer\":{\"name\":\"새소리\"}}') RETURNING id")
+    ).rows[0]!.id;
+    const dev = (await pool.query<{ id: number; node_name: string }>("SELECT id, node_name FROM devices ORDER BY id LIMIT 1")).rows[0]!;
+    const add = (type: string, data: object) => pool.query("INSERT INTO audit_logs(type, actor, data) VALUES ($1, 'manager@example.com', $2)", [type, JSON.stringify(data)]);
+    await add("customer_update", { customerId: c });
+    await add("customer_delete", { customerId: 999_999 });
+    await add("provision_created", { provision_id: p });
+    await add("product_updated", { product_id: prod });
+    await add("product_deleted", { product_id: 999_999, name: "지운 상품" });
+    // 승인 기록에는 고객 번호도 같이 있지만 요청에 담긴 이름이 먼저
+    await add("approval_approved", { approvalId: req, type: "customer_add", customerId: c });
+    await add("device_revoked", { user_id: 1, device_id: dev.id });
+    const r = await as(manager).get("/api/admin/audit-logs");
+    assert.deepEqual(
+      r.body.logs.map((l: { type: string; subject: string | null; device: string | null }) => [l.type, l.subject, l.device]),
+      [
+        ["device_revoked", null, dev.node_name],
+        ["approval_approved", "새소리", null],
+        ["product_deleted", "지운 상품", null],
+        ["product_updated", "두유", null],
+        ["provision_created", "하늘소리", null],
+        ["customer_delete", null, null],
+        ["customer_update", "하늘소리", null],
+      ],
+    );
+    const types = async (q: object) => (await as(manager).get("/api/admin/audit-logs", q)).body.logs.map((l: { type: string }) => l.type);
+    assert.deepEqual(await types({ q: "하늘소리", who: "target" }), ["approval_approved", "provision_created", "customer_update"]);
+    assert.deepEqual(await types({ q: "새소리" }), ["approval_approved"]);
+    assert.deepEqual(await types({ q: "두유" }), ["product_updated"]);
+    assert.deepEqual(await types({ q: "지운 상" }), ["product_deleted"]);
+    assert.deepEqual(await types({ q: "하늘소리", who: "actor" }), []);
   });
 });
 
@@ -208,6 +247,141 @@ describe("승인 요청 목록", () => {
   });
 });
 
+describe("승인 요청 판(4판)", () => {
+  const cust = (over: object = {}) => ({
+    name: "하늘", birth: "1950-01-02", gender: "여", status: "지원", region1: "가나동", address: "", phonePrimary: "01000000001", phoneSecondary: "", userType: "", category: "", note: "", ...over,
+  });
+  const list = async () => (await as(manager).get("/api/admin/approvals")).body.approvals;
+
+  it("담당자가 비고를 같이 고친 요청에는 저장된 비고가, 비고를 안 고친 요청에는 없다", async () => {
+    const id = await customer("하늘");
+    const ver = async () => (await as(staff).get(`/api/customers/${id}`)).body.customer.version;
+    const send = async (customer: object, fields: string[]) => as(staff).patch(`/api/customers/${id}`, { version: await ver(), customer, fields });
+    assert.equal((await send(cust({ region1: "다라동", note: "둘째 주 화요일" }), ["region1", "note"])).status, 202);
+    assert.equal((await send(cust({ region1: "마바동", note: "둘째 주 화요일" }), ["region1"])).status, 202);
+    const [second, first] = await list();
+    assert.equal(first.savedNote, "둘째 주 화요일");
+    assert.equal("savedNote" in second, false);
+    assert.equal((await as(manager).get(`/api/admin/approvals/${first.id}`)).body.approval.savedNote, "둘째 주 화요일");
+    // 담당자의 내 요청에는 싣지 않는다
+    assert.equal("savedNote" in (await as(staff).get("/api/me/approvals")).body.approvals[1], false);
+  });
+
+  it("한 번에 함께 보낸 고객 등록은 서로 이어 준다", async () => {
+    await pool.query(
+      `INSERT INTO approvals(type, requested_by, payload, status) VALUES
+         ('customer_add', 'staff@example.com', '{"customer":{"name":"가"}}', 'pending'), ('customer_add', 'staff@example.com', '{"customer":{"name":"나"}}', 'approved'),
+         ('customer_delete', 'staff@example.com', '{"name":"다"}', 'pending')`,
+    );
+    await pool.query(`INSERT INTO approvals(type, requested_by, payload) VALUES ('customer_add', 'staff@example.com', '{"customer":{"name":"라"}}')`);
+    const all = await list();
+    const by = (n: string) => all.find((a: { payload: { customer?: { name: string } } }) => a.payload.customer?.name === n);
+    assert.deepEqual(by("가").batch.map((b: { name: string; status: string }) => [b.name, b.status]), [["가", "pending"], ["나", "approved"]]);
+    assert.equal("batch" in by("라"), false);
+  });
+
+  it("제공 요청에는 지금 제공 내역이, 대상이 지워졌으면 그렇다고 온다", async () => {
+    const c = await customer("하늘");
+    const p = await prov(c, "2026-12-01T01:00:00Z");
+    await pool.query(
+      `INSERT INTO approvals(type, target_id, requested_by, payload) VALUES
+         ('provision_delete', $1, 'staff@example.com', '{}'), ('provision_delete', '999999', 'staff@example.com', '{}'), ('product_delete', '999999', 'staff@example.com', '{}'), ('customer_delete', $2, 'staff@example.com', '{}')`,
+      [String(p), String(c)],
+    );
+    const all = (await list()).reverse();
+    assert.deepEqual(all[0].provision, { handledBy: null, total: 1, items: [{ name: "쌀", quantity: 1 }] });
+    assert.deepEqual(all.map((a: { targetGone?: boolean }) => a.targetGone === true), [false, true, true, false]);
+  });
+
+  const row = (over: object) => ({
+    row: 2, name: "", birth: "", gender: "", status: "", region1: "", address: "", mobile: "", tel: "", phone1: "", phone2: "", userType: "", category: "", note: "", broken: [], ...over,
+  });
+  async function bulk() {
+    const a = await customer("하늘"); // 명단에 있음, 행정구역이 바뀜
+    const b = await customer("바다"); // 명단에 없음 → 중단
+    await visit(b, "2026-11-05");
+    const rows = [row({ name: "하늘", birth: "1950-01-02", region1: "새동" }), row({ row: 3, name: "새별", birth: "1960-03-04", region1: "가나동", userType: "일반" })];
+    const mode = "all-support-stop-others";
+    const p = await as(staff).post("/api/customers/import/preview", { rows, mode });
+    const r = await as(staff).post("/api/customers/import", { rows, mode, expected: p.body.summary, fileName: "12월 명단.xlsx" });
+    assert.equal(r.status, 202);
+    return { id: r.body.approval.id as number, a, b };
+  }
+
+  it("엑셀 올리기 요청은 파일 이름과 줄 미리 보기(중단·새 고객·바뀌는 칸)를 준다", async () => {
+    const { id, a, b } = await bulk();
+    assert.equal((await list())[0].payload.fileName, "12월 명단.xlsx");
+    // 보낸 담당자의 내 요청에도 파일 이름은 주되, 올린 줄과 중단될 고객 이름은 주지 않는다.
+    const mine = (await as(staff).get("/api/me/approvals")).body.approvals[0].payload;
+    assert.equal(mine.fileName, "12월 명단.xlsx");
+    assert.deepEqual([mine.rowCount, mine.rows, mine.stop], [2, undefined, undefined]);
+    const r = await as(manager).get(`/api/admin/approvals/${id}`);
+    assert.equal(r.status, 200);
+    assert.equal(r.body.approval.payload.rows, undefined);
+    const { summary, ...rest } = r.body.preview;
+    assert.deepEqual([summary.new, summary.update, summary.stop], [1, 1, 1]);
+    assert.deepEqual(rest, {
+      stop: [{ id: b, name: "바다", birth: "1950-01-02", region1: "", lastVisit: "2026-11-05" }],
+      added: [{ row: 3, name: "새별", birth: "1960-03-04", region1: "가나동", userType: "일반" }],
+      updated: [{ id: a, name: "하늘", birth: "1950-01-02", changes: { region1: { from: "", to: "새동" } } }],
+    });
+    await as(manager).post(`/api/admin/approvals/${id}/reject`);
+    const after = await as(manager).get(`/api/admin/approvals/${id}`);
+    assert.equal(after.body.approval.status, "rejected");
+    assert.equal(after.body.preview, undefined);
+    assert.equal((await as(manager).get("/api/admin/approvals/999999")).status, 404);
+  });
+
+  it("그사이 고객이 바뀌어 숫자가 달라지면 막고, 책임자가 새 숫자를 보고 승인하면 반영한다", async () => {
+    const { id } = await bulk();
+    const late = await customer("늦게 온 고객");
+    const blocked = await as(manager).post(`/api/admin/approvals/${id}/approve`);
+    assert.equal(blocked.status, 409);
+    assert.equal(blocked.body.error, "PREVIEW_STALE");
+    assert.equal(blocked.body.details.summary.stop, 2);
+    assert.ok(blocked.body.details.stop.length === 2 && blocked.body.details.stop.some((s: { name: string }) => s.name === "늦게 온 고객"));
+    // 본 숫자가 또 달라졌으면 또 막는다
+    const stopped = await customer("더 늦게 온 고객");
+    assert.equal((await as(manager).post(`/api/admin/approvals/${id}/approve`, { expected: blocked.body.details.summary })).status, 409);
+    await pool.query("DELETE FROM customers WHERE id = $1", [stopped]);
+    const ok = await as(manager).post(`/api/admin/approvals/${id}/approve`, { expected: blocked.body.details.summary });
+    assert.equal(ok.status, 200);
+    assert.deepEqual(ok.body.approval.result, { created: 1, updated: 1, stopped: 2 });
+    assert.equal((await pool.query("SELECT status FROM customers WHERE id = $1", [late])).rows[0].status, "중단");
+  });
+
+  it("새 숫자를 보고 승인했는데 요청할 때의 숫자로 되돌아왔으면, 그것도 다시 묻는다", async () => {
+    const { id } = await bulk();
+    const late = await customer("늦게 온 고객");
+    const { summary } = (await as(manager).post(`/api/admin/approvals/${id}/approve`)).body.details;
+    await pool.query("DELETE FROM customers WHERE id = $1", [late]);
+    const back = await as(manager).post(`/api/admin/approvals/${id}/approve`, { expected: summary });
+    assert.equal(back.status, 409);
+    assert.equal(back.body.error, "PREVIEW_STALE");
+    assert.equal((await as(manager).post(`/api/admin/approvals/${id}/approve`, { expected: back.body.details.summary })).status, 200);
+  });
+});
+
+describe("알림 목록(#44)", () => {
+  it("모든 알림은 최근 30일만, 확인 안 한 알림은 기간·개수와 상관없이", async () => {
+    // 지금은 2026-12-16 10:00 KST
+    await pool.query(
+      `INSERT INTO notifications(kind, created_at, resolved_at) VALUES
+         ('pin_locked', '2026-11-15T01:00:00Z', '2026-11-15T02:00:00Z'),
+         ('pending_user', '2026-11-15T01:00:00Z', NULL),
+         ('backup_failed', '2026-11-17T01:00:00Z', '2026-12-01T00:00:00Z')`,
+    );
+    const kinds = async (q: object) => (await as(manager).get("/api/admin/notifications", q)).body.notifications.map((n: { kind: string }) => n.kind);
+    assert.deepEqual(await kinds({}), ["backup_failed", "pending_user"]);
+    assert.deepEqual(await kinds({ open: 1 }), ["pending_user"]);
+    // 목록에서만 빠지고 지우지 않는다
+    assert.equal(await count("notifications"), 3);
+    await pool.query("INSERT INTO notifications(kind, created_at) SELECT 'idle_device', '2026-12-01' FROM generate_series(1, 250)");
+    assert.equal((await kinds({ open: 1 })).length, 251);
+    assert.equal((await as(manager).get("/api/admin/summary")).body.openNotifications, 251);
+  });
+});
+
 describe("방문 기록 백업", () => {
   it("끝일 포함, 날짜·이름 순, 지워진 고객과 옮겨 온 방문도 한 줄씩", async () => {
     const a = await customer("가나다");
@@ -229,6 +403,18 @@ describe("방문 기록 백업", () => {
     assert.equal((await as(manager).get("/api/admin/backup/visits", { from: "2026-12-16", to: "2026-12-01" })).status, 400);
     // 없는 날짜는 400(DB 오류로 500이 나지 않게)
     assert.equal((await as(manager).get("/api/admin/backup/visits", { from: "2026-02-30", to: "2026-03-01" })).status, 400);
+  });
+
+  it("고객을 지워도 방문은 지우기 전 고객 번호로 묶여 남는다", async () => {
+    const a = await customer("가");
+    await visit(a, "2026-05-01");
+    const p = await prov(a, "2026-05-01T01:00:00Z");
+    const { version } = (await as(manager).get(`/api/customers/${a}`)).body.customer;
+    assert.equal((await as(manager).post(`/api/customers/${a}/delete`, { version })).status, 200);
+    assert.deepEqual((await pool.query("SELECT customer_id, former_customer_id FROM visits")).rows, [{ customer_id: null, former_customer_id: a }]);
+    assert.equal((await pool.query("SELECT customer_id FROM provisions WHERE id = $1", [p])).rows[0].customer_id, null);
+    const r = await as(manager).get("/api/admin/backup/visits", { from: "2026-05-01", to: "2026-05-01" });
+    assert.deepEqual(r.body.visits, [{ day: "2026-05-01", customerId: null, customerRef: String(a), name: null }]);
   });
 
   it("너무 많으면 413", async () => {
@@ -302,7 +488,8 @@ describe("오래된 기록 정리(3년)", () => {
     assert.deepEqual((await pool.query("SELECT status FROM approvals ORDER BY id")).rows.map((x) => x.status), ["pending", "rejected"]);
     const log = (await pool.query("SELECT actor, data FROM audit_logs WHERE type = 'records_purged'")).rows[0];
     assert.equal(log.actor, "manager@example.com");
-    assert.deepEqual(log.data, { cutoff: "2023-12-16", ...ONE_EACH });
+    assert.deepEqual(log.data, { cutoff: "2023-12-16", ...ONE_EACH, customers: 0 });
+    assert.deepEqual(r.body.customers, { deleted: 0, skipped: 0 });
     // 열린 정리 알림은 닫힌다(다른 열린 알림은 그대로)
     assert.deepEqual(
       (await pool.query("SELECT kind FROM notifications WHERE resolved_at IS NULL ORDER BY id")).rows.map((x) => x.kind),
@@ -315,7 +502,15 @@ describe("오래된 기록 정리(3년)", () => {
   });
 });
 
-describe("오래된 비활성 고객", () => {
+describe("오래된 비활성 고객(#45: 기록 정리에 합침)", () => {
+  interface Target {
+    id: number;
+    version: string;
+  }
+  const seen = async () => (await as(manager).get("/api/admin/cleanup/records")).body.customers as { total: number; more: number; first: { id: number; lastVisit: string | null; createdAt: string }[]; targets: Target[] };
+  const purge = (customers?: Target[]) => as(manager).post("/api/admin/cleanup/records", { cutoff: "2023-12-16", confirm: "DELETE-DATA", customers });
+  const left = async () => (await pool.query<{ id: number }>("SELECT id FROM customers ORDER BY id")).rows.map((x) => x.id);
+
   it("중단·제외·사망이고 마지막 방문(없으면 등록)이 3년보다 앞선 고객만", async () => {
     const oldVisit = await customer("가 오래 방문", "중단");
     await visit(oldVisit, "2023-12-15");
@@ -330,60 +525,184 @@ describe("오래된 비활성 고객", () => {
     const recentProv = await customer("바 최근 제공", "중단");
     await visit(recentProv, "2020-01-01");
     await prov(recentProv, "2023-12-15T15:00:00Z");
-    const r = await as(manager).get("/api/admin/cleanup/customers");
-    assert.equal(r.status, 200);
-    assert.equal(r.body.cutoff, "2023-12-16");
-    assert.equal(r.body.total, 2);
+    const s = await seen();
+    assert.equal(s.total, 2);
+    assert.deepEqual(s.targets.map((t) => t.id), [oldVisit, never]);
     assert.deepEqual(
-      r.body.customers.map((c: { id: number; lastVisit: string | null; createdAt: string }) => [c.id, c.lastVisit, c.createdAt]),
+      s.first.map((c) => [c.id, c.lastVisit, c.createdAt]),
       [
         [oldVisit, "2023-12-15", "2020-01-01"],
         [never, null, "2023-12-15"],
       ],
     );
+    // 정리하면 두 사람만 지워진다. 지원 고객은 3년 방문이 없어도, 중단 고객은 3년 안에 방문했으면 남는다.
+    const before = await left();
+    const r = await purge(s.targets);
+    assert.equal(r.status, 200);
+    assert.deepEqual(r.body.customers, { deleted: 2, skipped: 0 });
+    assert.deepEqual(await left(), before.filter((id) => id !== oldVisit && id !== never));
   });
 
-  const listed = async () =>
-    new Map<number, string>((await as(manager).get("/api/admin/cleanup/customers")).body.customers.map((c: { id: number; version: string }) => [c.id, c.version]));
-
-  it("고른 고객을 지우고, 그사이 대상이 아니게 됐거나 고쳐진 고객은 건너뛴다. 기록은 남는다", async () => {
-    const a = await customer("가", "중단");
+  it("옮겨 온 고객처럼 등록일이 최근이어도, 마지막 방문 기록을 같이 지우면서 대상에서 빠지지 않는다", async () => {
+    const a = await customer("가", "중단", "2026-12-01T00:00:00Z");
     await visit(a, "2022-05-01");
-    const p = await prov(a, "2022-05-01T01:00:00Z");
+    await prov(a, "2022-05-01T01:00:00Z");
+    const r = await purge((await seen()).targets);
+    assert.deepEqual(r.body.customers, { deleted: 1, skipped: 0 });
+    assert.deepEqual([r.body.deleted.provisions, r.body.deleted.visits], [1, 1]);
+    assert.deepEqual(await left(), []);
+    const log = (await pool.query("SELECT data FROM audit_logs WHERE type = 'records_purged'")).rows;
+    assert.equal(log.length, 1);
+    assert.equal(log[0].data.customers, 1);
+  });
+
+  it("그사이 방문했거나 고쳤거나 새로 대상이 된 고객은 남기고, 남긴 수를 알린다", async () => {
+    const a = await customer("가", "중단");
     const b = await customer("나", "중단");
     const d = await customer("라", "중단");
     const e = await customer("마", "중단");
-    await pool.query(`INSERT INTO notifications(kind, detail) VALUES ('old_customers', '{"count": 9}')`);
-    const v = await listed();
-    // 그사이 나는 다시 지원으로, 라는 제외로(여전히 대상이지만 고른 뒤 바뀜)
+    const f = await customer("바", "지원");
+    const s = await seen();
+    assert.equal(s.total, 4);
+    // 나는 다시 지원으로, 라는 제외로(여전히 대상이지만 본 뒤 바뀜), 마는 방문, 바는 이제 막 중단(화면이 본 적 없음)
     await pool.query("UPDATE customers SET status = '지원', updated_at = clock_timestamp() WHERE id = $1", [b]);
     await pool.query("UPDATE customers SET status = '제외', updated_at = clock_timestamp() WHERE id = $1", [d]);
-    const pick = (id: number) => ({ id, version: v.get(id)! });
-    const r = await as(manager).post("/api/admin/cleanup/customers", { cutoff: "2023-12-16", customers: [pick(b), pick(a), pick(a), pick(d)] });
-    assert.equal(r.status, 200);
-    assert.deepEqual(r.body, { deleted: 1, skipped: 2 });
-    assert.deepEqual((await pool.query("SELECT id FROM customers ORDER BY id")).rows.map((x) => x.id), [b, d, e]);
-    // 열린 알림의 건수는 남은 대상(라·마)에 맞춘다
-    assert.equal((await pool.query("SELECT detail FROM notifications WHERE kind = 'old_customers' AND resolved_at IS NULL")).rows[0].detail.count, 2);
-    await as(manager).post("/api/admin/cleanup/customers", { cutoff: "2023-12-16", customers: [pick(e), { id: d, version: (await listed()).get(d)! }] });
-    // 방문은 지운 고객 번호로 묶여 남고, 제공은 고객 칸만 비워진다
-    assert.deepEqual((await pool.query("SELECT customer_id, former_customer_id FROM visits")).rows, [{ customer_id: null, former_customer_id: a }]);
-    assert.equal((await pool.query("SELECT customer_id FROM provisions WHERE id = $1", [p])).rows[0].customer_id, null);
-    const log = (await pool.query("SELECT data FROM audit_logs WHERE type = 'customers_purged' ORDER BY id")).rows[0];
-    assert.deepEqual(log.data, { cutoff: "2023-12-16", count: 1 });
-    assert.equal((await pool.query("SELECT 1 FROM notifications WHERE kind = 'old_customers' AND resolved_at IS NULL")).rowCount, 0);
-    // 방문 기록 백업에는 지우기 전 고객 번호로 남는다
-    const vb = await as(manager).get("/api/admin/backup/visits", { from: "2022-05-01", to: "2022-05-01" });
-    assert.deepEqual(vb.body.visits, [{ day: "2022-05-01", customerId: null, customerRef: String(a), name: null }]);
+    await visit(e, "2026-12-16");
+    await pool.query("UPDATE customers SET status = '중단', updated_at = clock_timestamp() WHERE id = $1", [f]);
+    const r = await purge([...s.targets, s.targets[0]!]);
+    assert.deepEqual(r.body.customers, { deleted: 1, skipped: 3 });
+    assert.deepEqual(await left(), [b, d, e, f]);
+    assert.ok(!(await left()).includes(a));
+  });
+
+  it("고객을 보내지 않으면(예전 화면) 기록만 지우고, 남은 대상은 알림에 남는다", async () => {
+    const a = await customer("가", "중단");
+    await pool.query(`INSERT INTO notifications(kind, detail) VALUES ('old_customers', '{"count": 9}')`);
+    const r = await purge();
+    assert.deepEqual(r.body.customers, { deleted: 0, skipped: 0 });
+    assert.deepEqual(await left(), [a]);
+    const open = (await pool.query("SELECT kind, detail FROM notifications WHERE resolved_at IS NULL")).rows;
+    assert.deepEqual(open.map((n) => [n.kind, n.detail.customers]), [["old_records", 1]]);
+  });
+
+  it("지울 고객이 없다고 보고 정리하는 사이 새로 대상이 된 고객의 옛 방문은 남긴다", async () => {
+    const a = await customer("가", "중단");
+    await pool.query("UPDATE customers SET created_at = '2026-12-01'");
+    await visit(a, "2022-05-01");
+    assert.deepEqual((await purge([])).body.customers, { deleted: 0, skipped: 0 });
+    assert.deepEqual((await seen()).targets.map((t: { id: number }) => t.id), [a]);
+  });
+
+  it("한 번에 다 못 지우면 남는 고객의 옛 방문은 남겨, 다음에도 대상으로 나온다", async () => {
+    const a = await customer("가", "중단");
+    const b = await customer("나", "중단");
+    // 옮겨 온 고객처럼 등록일은 최근이라, 옛 방문이 없으면 대상이 아니다
+    await pool.query("UPDATE customers SET created_at = '2026-12-01'");
+    await visit(a, "2022-05-01");
+    await visit(b, "2022-06-01");
+    const s = await seen();
+    assert.equal(s.more, 0);
+    const mine = s.targets.filter((t: { id: number }) => t.id === a);
+    const { id } = (await pool.query<{ id: number }>("SELECT id FROM users WHERE tailscale_login = 'manager@example.com'")).rows[0]!;
+    const out = await purgeOldData(pool, "2023-12-16", mine, clock, { id, login: "manager@example.com" });
+    assert.deepEqual(out.customers, { deleted: 1, skipped: 0 });
+    assert.deepEqual(await left(), [b]);
+    assert.deepEqual((await pool.query("SELECT customer_id FROM visits")).rows, [{ customer_id: b }]);
+    assert.deepEqual((await seen()).targets.map((t: { id: number }) => t.id), [b]);
+  });
+
+  it("중간에 실패하면 기록도 고객도 하나도 지우지 않는다", async () => {
+    const a = await customer("가", "중단");
+    await visit(a, "2022-05-01");
+    const { targets } = await seen();
+    await pool.query(`CREATE FUNCTION stop_delete() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'stop'; END $$`);
+    await pool.query("CREATE TRIGGER stop_delete BEFORE DELETE ON customers FOR EACH ROW EXECUTE FUNCTION stop_delete()");
+    try {
+      assert.equal((await purge(targets)).status, 500);
+    } finally {
+      await pool.query("DROP TRIGGER stop_delete ON customers; DROP FUNCTION stop_delete()");
+    }
+    assert.deepEqual(await left(), [a]);
+    assert.equal(await count("visits"), 1);
+    assert.equal((await pool.query("SELECT 1 FROM audit_logs WHERE type = 'records_purged'")).rowCount, 0);
+  });
+
+  it("지우는 순간 들어오던 제공이 끝나기를 기다렸다가 그 고객은 남긴다", async () => {
+    const a = await customer("가", "중단");
+    const { targets } = await seen();
+    // 창구의 제공처럼 고객 줄을 잡고 방문을 적는 중
+    const c = await pool.connect();
+    let done;
+    try {
+      await c.query("BEGIN");
+      await c.query("SELECT id FROM customers WHERE id = $1 FOR UPDATE", [a]);
+      await c.query("INSERT INTO visits(customer_id, visit_date, period_key) VALUES ($1, '2026-12-16', '26-27')", [a]);
+      done = purge(targets).then((r) => r);
+      for (let i = 0; i < 100; i++) {
+        const w = await pool.query("SELECT 1 FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock'");
+        if (w.rowCount) break;
+        await new Promise((r) => setTimeout(r, 20));
+      }
+      await c.query("COMMIT");
+    } finally {
+      c.release();
+    }
+    assert.deepEqual((await done!).body.customers, { deleted: 0, skipped: 1 });
+    assert.deepEqual(await left(), [a]);
   });
 
   it("값이 틀리면 400, 기준일이 바뀌었으면 409, 담당자는 403", async () => {
-    assert.equal((await as(staff).post("/api/admin/cleanup/customers", { cutoff: "2023-12-16", customers: [{ id: 1, version: "x" }] })).status, 403);
-    assert.equal((await as(manager).post("/api/admin/cleanup/customers", { cutoff: "2023-12-16", customers: [] })).status, 400);
-    assert.equal((await as(manager).post("/api/admin/cleanup/customers", { cutoff: "2023-12-16", ids: [1] })).status, 400);
-    const r = await as(manager).post("/api/admin/cleanup/customers", { cutoff: "2023-12-15", customers: [{ id: 1, version: "x" }] });
+    const body = { cutoff: "2023-12-16", confirm: "DELETE-DATA" };
+    assert.equal((await as(staff).post("/api/admin/cleanup/records", { ...body, customers: [{ id: 1, version: "x" }] })).status, 403);
+    assert.equal((await as(manager).post("/api/admin/cleanup/records", { ...body, customers: [1] })).status, 400);
+    const r = await as(manager).post("/api/admin/cleanup/records", { ...body, cutoff: "2023-12-15", customers: [{ id: 1, version: "x" }] });
     assert.equal(r.status, 409);
     assert.equal(r.body.error, "CUTOFF_CHANGED");
+  });
+});
+
+describe("지울 것 자세히 보기(#45)", () => {
+  const rows = async (kind: string, page = 1) => (await as(manager).get("/api/admin/cleanup/rows", { kind, page })).body;
+
+  it("종류마다 실제 줄을 20개씩, 지우는 조건과 같게", async () => {
+    await pool.query("DELETE FROM audit_logs");
+    const c = await customer("가나다", "중단");
+    await prov(c, "2023-12-15T14:00:00Z");
+    await prov(c, "2023-12-10T01:00:00Z");
+    await prov(await customer("최근"), "2026-12-15T14:00:00Z");
+    await visit(c, "2023-12-15");
+    await pool.query("INSERT INTO visits(legacy_customer_id, visit_date, period_key) VALUES ('legacy-1', '2020-01-01', '19-20')");
+    await pool.query(
+      `INSERT INTO approvals(type, requested_by, status, requested_at, decided_at, payload) VALUES
+         ('customer_delete', 'staff@example.com', 'rejected', '2023-01-01', '2023-01-02', '{"name":"가짜"}'), ('customer_add', 'staff@example.com', 'pending', '2023-01-01', NULL, '{}')`,
+    );
+    await pool.query("INSERT INTO audit_logs(type, actor, created_at) VALUES ('user_updated', 'manager@example.com', '2023-01-01')");
+    await pool.query("INSERT INTO login_events(user_id, at, providers) SELECT 1, '2020-01-01'::timestamptz + n * interval '1 day', '{google}' FROM generate_series(1, 25) n");
+    await pool.query("INSERT INTO notifications(kind, detail, created_at, resolved_at) VALUES ('idle_device', '{}', '2020-01-01', '2020-01-02'), ('idle_device', '{}', '2020-01-01', NULL)");
+
+    const cust = await rows("customers");
+    assert.equal(cust.cutoff, "2023-12-16");
+    assert.deepEqual(cust.rows, [{ id: c, name: "가나다", birth: "1950-01-02", status: "중단", region1: "", lastVisit: "2023-12-15", createdAt: "2020-01-01" }]);
+    const p = await rows("provisions");
+    assert.deepEqual(p.rows.map((x: { providedAt: string }) => x.providedAt), ["2023-12-15T14:00:00.000Z", "2023-12-10T01:00:00.000Z"]);
+    assert.deepEqual(p.rows[0].items, [{ name: "쌀", quantity: 1 }]);
+    assert.equal(p.rows[0].total, 1);
+    assert.deepEqual((await rows("visits")).rows.map((v: { day: string; name: string | null; customerRef: string | null }) => [v.day, v.name, v.customerRef]), [
+      ["2023-12-15", "가나다", String(c)],
+      ["2020-01-01", null, "legacy-1"],
+    ]);
+    const a = await rows("approvals");
+    assert.deepEqual(a.rows.map((x: { status: string; requestedByName: string }) => [x.status, x.requestedByName]), [["rejected", "사무 가"]]);
+    assert.deepEqual((await rows("auditLogs")).rows.map((x: { type: string; actorName: string }) => [x.type, x.actorName]), [["user_updated", "관리 나"]]);
+    const l1 = await rows("loginEvents");
+    const l2 = await rows("loginEvents", 2);
+    assert.deepEqual([l1.total, l1.rows.length, l2.rows.length], [25, 20, 5]);
+    assert.equal(l1.rows[0].at, "2020-01-26T00:00:00.000Z");
+    assert.equal((await rows("notifications")).total, 1);
+    // 판에 보인 건수와 같다
+    const counts = (await as(manager).get("/api/admin/cleanup/records")).body.counts;
+    for (const k of ["provisions", "visits", "approvals", "auditLogs", "loginEvents", "notifications"]) assert.equal((await rows(k)).total, counts[k], k);
+    assert.equal((await as(manager).get("/api/admin/cleanup/rows", { kind: "users" })).status, 400);
   });
 });
 
@@ -398,15 +717,28 @@ describe("정리 알림 확인", () => {
     assert.ok(first.oldRecords >= 1);
     await runRetentionChecks(pool, clock);
     const open = (await pool.query("SELECT kind, detail FROM notifications WHERE resolved_at IS NULL ORDER BY id")).rows;
-    assert.deepEqual(open.map((n) => n.kind), ["old_records", "old_customers", "idle_device"]);
-    assert.equal(open[1].detail.count, 1);
-    assert.deepEqual(Object.keys(open[2].detail).sort(), ["deviceId", "nodeName", "userId"]);
-    // 기기를 다시 쓰면 그 알림은 닫힌다. 고객이 대상에서 빠지면 그 알림도 닫힌다(정리하지 않았으므로 확인한 사람은 없음).
+    // 오래된 비활성 고객은 따로 알리지 않고 3년 정리 알림에 수를 함께 적는다(#45)
+    assert.deepEqual(open.map((n) => n.kind), ["old_records", "idle_device"]);
+    assert.equal(open[0].detail.customers, 1);
+    assert.deepEqual(Object.keys(open[1].detail).sort(), ["deviceId", "nodeName", "userId"]);
+    // 기기를 다시 쓰면 그 알림은 닫힌다. 지울 것이 없어지면 정리 알림도 닫힌다(정리하지 않았으므로 확인한 사람은 없음).
     await pool.query("UPDATE devices SET last_seen = now()");
     await pool.query("UPDATE customers SET status = '지원' WHERE id = $1", [c]);
     await runRetentionChecks(pool, clock);
+    assert.equal((await pool.query("SELECT detail FROM notifications WHERE kind = 'old_records'")).rows[0].detail.customers, 0);
+    await pool.query("DELETE FROM provisions");
+    await runRetentionChecks(pool, clock);
     assert.equal((await pool.query("SELECT 1 FROM notifications WHERE kind = 'idle_device' AND resolved_at IS NULL")).rowCount, 0);
-    assert.deepEqual((await pool.query("SELECT resolved_by FROM notifications WHERE kind = 'old_customers'")).rows, [{ resolved_by: null }]);
+    assert.deepEqual((await pool.query("SELECT resolved_by FROM notifications WHERE kind = 'old_records'")).rows, [{ resolved_by: null }]);
+  });
+
+  it("예전 버전이 따로 남긴 비활성 고객 알림은 닫고, 고객만 있어도 정리 알림을 남긴다", async () => {
+    await pool.query("DELETE FROM audit_logs");
+    await customer("가", "중단");
+    await pool.query(`INSERT INTO notifications(kind, detail) VALUES ('old_customers', '{"count": 1}')`);
+    assert.deepEqual(await runRetentionChecks(pool, clock), { oldRecords: 0, oldCustomers: 1, idleDevices: 0 });
+    const open = (await pool.query("SELECT kind, detail FROM notifications WHERE resolved_at IS NULL")).rows;
+    assert.deepEqual(open.map((n) => [n.kind, n.detail.customers]), [["old_records", 1]]);
   });
 
   it("지울 것이 없으면 알림이 없다", async () => {

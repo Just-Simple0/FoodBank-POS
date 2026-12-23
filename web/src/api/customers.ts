@@ -170,11 +170,12 @@ export function previewImport(rows: ImportRow[], mode: ImportMode) {
   return api.post<ImportPreview>("/api/customers/import/preview", { rows, mode });
 }
 
-export async function commitImport(rows: ImportRow[], mode: ImportMode, expected: ImportSummary) {
+export async function commitImport(rows: ImportRow[], mode: ImportMode, expected: ImportSummary, fileName?: string) {
   const r = await api.post<Maybe202<{ result: { created: number; updated: number; stopped: number } }>>("/api/customers/import", {
     rows,
     mode,
     expected,
+    fileName,
   });
   return applied(r);
 }

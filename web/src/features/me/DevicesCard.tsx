@@ -13,6 +13,7 @@ import { Note } from "../../components/Note";
 import { Tag } from "../../components/Tag";
 import { toastError, toastInfo, toastSuccess } from "../../components/toast";
 import { formatDateTime, formatDay, todayKst } from "../../lib/format";
+import { osName } from "../../lib/osName";
 import { withFallback } from "../stats/messages";
 import { Card } from "./Card";
 
@@ -49,7 +50,7 @@ export function DevicesCard() {
           </span>
         ),
       },
-      { id: "os", accessorKey: "os", header: "운영체제", meta: { className: "max-[1559px]:hidden" }, cell: ({ row }) => <span className="text-mut">{row.original.os || "-"}</span> },
+      { id: "os", accessorKey: "os", header: "운영체제", meta: { className: "max-[1559px]:hidden" }, cell: ({ row }) => <span className="text-mut">{osName(row.original.os)}</span> },
       { id: "status", header: "상태", enableSorting: false, cell: ({ row }) => <DeviceStatus d={row.original} /> },
       {
         id: "lastSeen",

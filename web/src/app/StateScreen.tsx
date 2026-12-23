@@ -208,7 +208,10 @@ export function AccessStateScreen({ me, onRetry, retrying }: { me: Me; onRetry: 
                 이 계정에 이미 <b className="num font-extrabold text-ink">{formatCount(me.activeDevices)}</b>대가 등록돼 있어요.
               </>
             ),
-            "등록된 다른 기기에서 내 정보 → 계정·기기로 가서 쓰지 않는 기기를 해제하거나,\n책임자에게 해제를 요청하세요. 해제한 뒤 다시 확인을 누르세요.",
+            // 책임자의 내 정보에는 탭이 없고 기기 목록이 바로 보인다.
+            me.user.role === "manager"
+              ? "등록된 다른 기기에서 내 정보의 ‘내 기기’로 가서 쓰지 않는 기기를 해제하거나,\n다른 책임자에게 해제를 요청하세요. 해제한 뒤 다시 확인을 누르세요."
+              : "등록된 다른 기기에서 내 정보 → 계정·기기로 가서 쓰지 않는 기기를 해제하거나,\n책임자에게 해제를 요청하세요. 해제한 뒤 다시 확인을 누르세요.",
           ]}
         >
           {retry}

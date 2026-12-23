@@ -1,420 +1,399 @@
-import { useQueryClient } from "@tanstack/react-query";
 import type { ColumnDef } from "@tanstack/react-table";
-import { useRef, useState } from "react";
-import { approveRequest, isDuplicate, REJECT_NOTE_MAX, refreshAdmin, rejectRequest, useApprovals, type Approval, type ApprovalStatus } from "../../api/admin";
-import { refreshAfterProvisionChange } from "../../api/stats";
+import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useSearchParams } from "react-router";
+import { useApproval, useApprovals, useSummary, type Approval, type ApprovalStatus } from "../../api/admin";
 import { Button } from "../../components/Button";
-import { ConfirmDialog } from "../../components/ConfirmDialog";
+import { Checkbox } from "../../components/Check";
 import { DataTable } from "../../components/DataTable";
+import { EmptyState } from "../../components/EmptyState";
+import { ErrorBox } from "../../components/ErrorBox";
+import { Kbd } from "../../components/Kbd";
+import { Segmented } from "../../components/Segmented";
+import { SplitView } from "../../components/SidePanel";
 import { Tag } from "../../components/Tag";
-import { toastSuccess } from "../../components/toast";
-import { formatCount, formatDateTime } from "../../lib/format";
-import { inputClass, selectClass } from "../../components/Field";
-import { APPROVAL_STATUS_LABEL, approvalChanges, approvalResultPerson, approvalSummary, approvalTarget, approvalTone, approvalTypeLabel } from "./labels";
-import { LoadError, runEach, type Ask } from "./ui";
+import { cn } from "../../lib/cn";
+import { formatCount } from "../../lib/format";
+import { StateCard } from "../products/StateCard";
+import { usePageKeys } from "../products/usePageKeys";
+import { useApprovalDialogs } from "./ApprovalDialogs";
+import { ApprovalPanel, panelButton, requester } from "./ApprovalPanel";
+import { APPROVAL_STATUS_LABEL, approvalBrief, approvalName, approvalTone, approvalTypeLabel, approvalWho, shortWhen } from "./labels";
+import { PickBar, RowActions } from "./ui";
+import { usePanelList } from "./usePanelList";
 
-const requester = (a: Approval) => a.requestedByName ?? a.requestedBy;
-/** 승인 확인 창 글. 고객 고치기는 바뀌는 칸을, 고객 추가는 적은 칸을, 엑셀 올리기는 상태 처리 방식과 중단될 고객을 모두 보인다. */
-function ApproveDescription({ a }: { a: Approval }) {
-  const changes = approvalChanges(a);
-  return (
-    <>
-      {label(a)} 요청을 승인할까요? 바로 반영돼요.
-      {changes.length > 0 && (
-        <span className="mt-2 block max-h-48 overflow-y-auto rounded-ctl bg-chip/60 px-3 py-2 text-sm" tabIndex={0} aria-label="바뀌는 내용">
-          {changes.map((c) => (
-            <span key={c} className="block break-words">
-              {c}
-            </span>
-          ))}
-        </span>
-      )}
-    </>
-  );
-}
-
-/** 일괄 승인 창에서 요청마다 바뀌는 것(새 고객은 적은 칸)을 모두 보인다(목록에서 잘린 것까지). */
-function BulkChanges({ targets }: { targets: readonly Approval[] }) {
-  const withChanges = targets.map((a) => ({ a, changes: approvalChanges(a) })).filter((x) => x.changes.length > 0);
-  if (withChanges.length === 0) return null;
-  return (
-    <span className="mt-2 block max-h-64 overflow-y-auto rounded-ctl bg-chip/60 px-3 py-2 text-sm" tabIndex={0} aria-label="바뀌는 내용">
-      {withChanges.map(({ a, changes }) => (
-        <span key={a.id} className="mb-2 block last:mb-0">
-          <span className="block font-semibold">{label(a)}</span>
-          {changes.map((c) => (
-            <span key={c} className="block break-words">
-              {c}
-            </span>
-          ))}
-        </span>
-      ))}
-    </span>
-  );
-}
-
-/** 거부 확인 창의 사유 칸. 적지 않아도 거부할 수 있다. */
-function RejectNote({ value, onChange }: { value: string; onChange: (v: string) => void }) {
-  return (
-    <>
-      <label htmlFor="reject-note" className="block text-sm font-semibold">
-        거부 사유 <span className="font-normal text-mut">(적지 않아도 돼요)</span>
-      </label>
-      <textarea
-        id="reject-note"
-        name="rejectNote"
-        rows={2}
-        maxLength={REJECT_NOTE_MAX}
-        autoComplete="off"
-        value={value}
-        onChange={(e) => onChange(e.target.value)}
-        aria-describedby="reject-note-hint"
-        className={inputClass(false, "mt-1.5 h-auto min-h-16 w-full py-2")}
-      />
-      <p id="reject-note-hint" className="mt-1 text-sm text-mut">
-        요청한 사람이 내 정보 화면에서 봐요. <span className="num">{value.length}</span>/{REJECT_NOTE_MAX}자
-      </p>
-    </>
-  );
-}
-
-const label = (a: Approval) => `${approvalTypeLabel(a.type)}(${approvalTarget(a)})`;
-
-function Truncated({ text, title }: { text: string; title?: string }) {
-  return (
-    <span className="block max-w-64 truncate" title={title ?? text}>
-      {text}
-    </span>
-  );
-}
+const STATUSES = Object.keys(APPROVAL_STATUS_LABEL) as ApprovalStatus[];
+const STATUS_TONE = { pending: "yellow", approved: "green", rejected: "red", cancelled: "neutral" } as const;
 
 /**
- * 담당자가 보낸 승인 요청(예전 앱의 승인 요청 탭). 승인하면 바로 반영된다.
- * 거부할 때 사유를 적을 수 있고(고르지 않아도 됨), 요청한 사람이 내 정보에서 본다.
- * 처리한 요청도 지우지 않고 남겨 두어 상태를 바꿔 볼 수 있다.
+ * 담당자가 보낸 승인 요청(AD-01~06). 승인하면 바로 반영된다. 처리한 요청도 지우지 않고 남겨 두어 상태를 바꿔 볼 수 있다.
+ * 연 요청은 주소(/admin/requests/:id)에, 고른 상태는 ?status=에 남는다.
  */
-export function ApprovalsTab() {
-  const qc = useQueryClient();
-  const [status, setStatus] = useState<ApprovalStatus>("pending");
-  const list = useApprovals(status);
-  const [selected, setSelected] = useState<Set<number>>(new Set());
-  /** 진행 중인 일. "3:approve"처럼 요청과 종류를, 한꺼번에 하는 일은 "bulk:approve"처럼. */
-  const [busy, setBusy] = useState<string | null>(null);
-  const [ask, setAsk] = useState<Ask | null>(null);
-  const [askOpen, setAskOpen] = useState(false);
-  /** 거부 사유. 확인 창의 실행 함수가 누를 때의 값을 읽도록 ref에도 둔다. */
-  const [note, setNote] = useState("");
-  const noteRef = useRef("");
-  const changeNote = (v: string) => {
-    noteRef.current = v;
-    setNote(v);
-  };
-  /** 같은 고객이 있어 다시 물을 요청. 첫 확인 창이 닫힌 뒤 따로 묻는다. */
-  const duplicateOf = useRef<Approval | null>(null);
-  const [dup, setDup] = useState<Approval | null>(null);
-  const [dupOpen, setDupOpen] = useState(false);
-
+export function ApprovalsTab({ openId }: { openId: number | null }) {
+  const [params, setParams] = useSearchParams();
+  const raw = params.get("status") as ApprovalStatus | null;
+  const status: ApprovalStatus = raw && STATUSES.includes(raw) ? raw : "pending";
   const pending = status === "pending";
-  const rows = list.data ?? [];
-  const picked = pending ? rows.filter((a) => selected.has(a.id)) : [];
-  const allPicked = pending && rows.length > 0 && rows.every((a) => selected.has(a.id));
+  const list = useApprovals(status);
+  const summary = useSummary();
+  const rows = list.data;
+  // 대기 수는 배지와 같은 값. 아직 못 받았으면 목록의 수.
+  const waiting = summary.data?.pendingApprovals ?? (pending ? rows?.length : undefined) ?? 0;
 
-  const refresh = () => Promise.all([refreshAdmin(qc), refreshAfterProvisionChange(qc)]);
-  const confirm = (a: Ask) => {
-    changeNote("");
-    setAsk(a);
-    setAskOpen(true);
-  };
-  const focusStatus = () => document.getElementById("approval-status")?.focus();
-  const unpick = (id: number) =>
-    setSelected((s) => {
-      const n = new Set(s);
-      n.delete(id);
-      return n;
-    });
+  const seed = rows?.find((a) => a.id === openId);
+  const one = useApproval(openId, seed);
+  // 새로 받지 못해도(연결이 잠깐 끊김 등) 목록에 있는 줄이면 그 내용으로 보인다. 처리할 때 서버가 다시 본다.
+  const opened = one.data?.approval ?? seed;
 
-  /** 일을 하고, 목록을 다시 받은 뒤에 버튼을 푼다. 실패하면 확인 창 안에 이유가 뜬다. */
-  async function act(key: string, fn: () => Promise<unknown>) {
-    setBusy(key);
-    try {
-      await fn();
-    } finally {
-      await refresh();
-      setBusy(null);
-    }
-  }
+  const focusTop = () => (document.querySelector<HTMLElement>("#approval-status input:checked") ?? document.getElementById("main"))?.focus();
+  const { open: openRequest, close, leave, follow, neighbor, focusRow, focusRowsRef, takeFocus, onPanelKey } = usePanelList({
+    base: "/admin",
+    pathOf: (id) => `/admin/requests/${id}`,
+    openId,
+    panelFocus: panelButton,
+    focusTop,
+  });
 
-  function approve(a: Approval) {
-    confirm({
-      title: "승인 확인",
-      description: <ApproveDescription a={a} />,
-      confirmLabel: "승인",
-      restoreFocus: focusStatus,
-      run: () =>
-        act(`${a.id}:approve`, async () => {
-          try {
-            await approveRequest(a.id);
-          } catch (err) {
-            if (!isDuplicate(err)) throw err;
-            // 같은 고객이 있으면 이 창을 닫고 따로 묻는다.
-            duplicateOf.current = a;
-            return;
-          }
-          unpick(a.id);
-          toastSuccess("승인했어요.");
-        }),
-    });
-  }
+  // 들어오면(다른 칸에 초점이 없으면) 첫 줄부터: 옆 줄 메뉴, 관리의 탭, 알림의 ‘승인 요청으로’.
+  const arrived = useRef(openId !== null);
+  useEffect(() => {
+    if (arrived.current || !rows) return;
+    arrived.current = true;
+    const at = document.activeElement;
+    if (!at || at === document.body || at.closest("#side-nav, [role=tab][aria-selected=true]")) focusRowsRef.current?.();
+  }, [rows, focusRowsRef]);
 
-  function reject(a: Approval) {
-    confirm({
-      title: "거부 확인",
-      description: `${label(a)} 요청을 거부할까요? 거부한 요청은 반영되지 않아요.`,
-      confirmLabel: "거부",
-      destructive: true,
-      fields: true,
-      restoreFocus: focusStatus,
-      run: () =>
-        act(`${a.id}:reject`, async () => {
-          await rejectRequest(a.id, noteRef.current.trim());
-          unpick(a.id);
-          toastSuccess("거부했어요.");
-        }),
-    });
-  }
-
-  function bulk(kind: "approve" | "reject") {
-    const targets = picked;
-    // 같은 창에서 다시 누르면 처리한 요청은 건너뛰고 이어 한다.
-    const done = new Set<Approval>();
-    const verb = kind === "approve" ? "승인" : "거부";
-    confirm({
-      title: `일괄 ${verb}`,
-      description: (
-        <>
-          고른 {formatCount(targets.length)}건을 하나씩 {verb}해요. 처리하지 못한 요청이 나오면 거기서 멈춰요.
-          {kind === "approve" && " 같은 고객이 있는 요청은 하나씩 승인하세요."}
-          {kind === "approve" && <BulkChanges targets={targets} />}
-        </>
-      ),
-      confirmLabel: `${formatCount(targets.length)}건 ${verb}`,
-      destructive: kind === "reject",
-      fields: kind === "reject",
-      restoreFocus: focusStatus,
-      run: () =>
-        act(`bulk:${kind}`, async () => {
-          // 일괄 거부는 고른 요청 모두에 같은 사유를 남긴다.
-          const why = noteRef.current.trim();
-          const n = await runEach(targets, (a) => (kind === "approve" ? approveRequest(a.id) : rejectRequest(a.id, why)), label, "건", done);
-          toastSuccess(`${formatCount(n)}건을 ${verb}했어요.`);
-          setSelected(new Set());
-        }),
-    });
-  }
-
-  const toggle = (id: number, on: boolean) =>
+  // ── 고르기 ──
+  const [selected, setSelected] = useState<ReadonlySet<number>>(new Set());
+  const [stopped, setStopped] = useState<string | null>(null);
+  const picked = pending ? (rows ?? []).filter((a) => selected.has(a.id)) : [];
+  const allPicked = !!rows?.length && picked.length === rows.length;
+  const pick = (id: number, on: boolean) => {
+    setStopped(null);
     setSelected((s) => {
       const n = new Set(s);
       if (on) n.add(id);
       else n.delete(id);
       return n;
     });
+  };
+  const clearPicks = () => {
+    setSelected(new Set());
+    setStopped(null);
+  };
 
-  const columns: ColumnDef<Approval>[] = [
-    ...(pending
-      ? [
-          {
-            id: "pick",
-            enableSorting: false,
-            meta: { className: "w-10" },
-            header: () => (
-              <input
-                type="checkbox"
-                aria-label="요청 모두 고르기"
-                className="size-4 accent-pine"
-                checked={allPicked}
-                disabled={rows.length === 0}
-                onChange={(e) => setSelected(e.target.checked ? new Set(rows.map((a) => a.id)) : new Set())}
-              />
-            ),
-            cell: ({ row }) => (
-              <input
-                type="checkbox"
-                aria-label={`${label(row.original)} 고르기`}
-                className="size-4 accent-pine"
-                checked={selected.has(row.original.id)}
-                onChange={(e) => toggle(row.original.id, e.target.checked)}
-              />
-            ),
-          } satisfies ColumnDef<Approval>,
-        ]
-      : []),
+  /** 처리하고 나면 볼 줄: 아래 줄, 없으면 위 줄. */
+  const after = useRef<number | undefined>(undefined);
+  /** 마지막으로 다룬 줄(창을 취소하면 돌아갈 곳). */
+  const lastRow = useRef<number | null>(null);
+
+  const { busy, dialog, askApprove, askReject, askBulk } = useApprovalDialogs({
+    onDecided: (a) => {
+      pick(a.id, false);
+      after.current = neighbor(a.id);
+      if (openId === null) return;
+      if (after.current !== undefined) openRequest(after.current);
+      else close();
+    },
+    onBulk: (done, why) => {
+      setStopped(why);
+      setSelected((s) => {
+        const n = new Set(s);
+        for (const a of done) n.delete(a.id);
+        return n;
+      });
+      after.current = undefined;
+    },
+    focusBack: () => {
+      if (document.querySelector("aside.side-panel")) panelButton()?.focus();
+      else focusRow(after.current ?? lastRow.current);
+      after.current = undefined;
+    },
+  });
+  usePageKeys({ onEscape: picked.length > 0 && openId === null && !busy ? () => (clearPicks(), focusRow(lastRow.current)) : undefined });
+
+  const split = openId !== null;
+  const base: ColumnDef<Approval>[] = [
     {
       id: "at",
       header: "요청 시각",
       accessorFn: (a) => a.requestedAt,
-      cell: ({ row }) => <span className="num whitespace-nowrap">{formatDateTime(row.original.requestedAt)}</span>,
+      meta: { className: split ? "max-[1439px]:hidden" : undefined },
+      cell: ({ row }) => <span className="num whitespace-nowrap">{shortWhen(row.original.requestedAt)}</span>,
     },
-    { id: "by", header: "요청자", accessorFn: requester, cell: ({ row }) => <Truncated text={requester(row.original)} /> },
+    {
+      id: "by",
+      header: "요청자",
+      accessorFn: requester,
+      meta: { className: split ? "max-[1599px]:hidden" : pending ? "max-[1099px]:hidden" : "max-[1439px]:hidden" },
+      // 이름을 적지 않은 사람은 이메일이라 길다. 넓은 창에서는 다 보이게.
+      cell: ({ row }) => (
+        <span className="block max-w-60 truncate max-[1759px]:max-w-32" title={requester(row.original)}>
+          {requester(row.original)}
+        </span>
+      ),
+    },
     {
       id: "type",
       header: "유형",
       accessorFn: (a) => approvalTypeLabel(a.type),
+      meta: { className: split ? "max-[1279px]:hidden" : undefined },
       cell: ({ row }) => <Tag tone={approvalTone(row.original.type)}>{approvalTypeLabel(row.original.type)}</Tag>,
     },
-    { id: "target", header: "대상", enableSorting: false, cell: ({ row }) => <Truncated text={approvalTarget(row.original)} /> },
     {
-      id: "summary",
-      header: "내용",
+      id: "target",
+      header: "대상",
       enableSorting: false,
-      cell: ({ row }) => <Truncated text={approvalSummary(row.original)} title={approvalChanges(row.original).join("\n") || undefined} />,
+      // 판이 열려 있으면 남는 너비를 이 칸이 쓴다. 넘치면 이름부터 줄이고 생년월일은 다 보인다.
+      meta: { className: split ? "w-full max-w-0" : undefined },
+      cell: ({ row }) => {
+        const who = approvalWho(row.original);
+        return (
+          <span className={cn("flex items-baseline gap-1.5", !split && "max-w-72 max-[1439px]:max-w-52")} title={[who.name, who.meta].filter(Boolean).join(" ")}>
+            <b className="min-w-0 truncate font-bold">{who.name}</b>{" "}
+            {who.meta && <span className="num shrink-0 whitespace-nowrap text-mut">{who.meta}</span>}
+          </span>
+        );
+      },
     },
-    pending
-      ? {
-          id: "actions",
-          enableSorting: false,
-          header: () => <span className="sr-only">승인·거부</span>,
-          meta: { align: "right" },
-          cell: ({ row }) => {
-            const a = row.original;
-            return (
-              <div className="flex justify-end gap-1">
-                <Button
-                  size="sm"
-                  variant="primary"
-                  pending={busy === `${a.id}:approve`}
-                  disabled={busy !== null && busy !== `${a.id}:approve`}
-                  onClick={() => approve(a)}
-                  aria-label={`${label(a)} 승인`}
-                >
-                  승인
-                </Button>
-                <Button
-                  size="sm"
-                  pending={busy === `${a.id}:reject`}
-                  disabled={busy !== null && busy !== `${a.id}:reject`}
-                  onClick={() => reject(a)}
-                  aria-label={`${label(a)} 거부`}
-                >
-                  거부
-                </Button>
-              </div>
-            );
-          },
-        }
-      : {
-          id: "decided",
-          header: "처리",
-          accessorFn: (a) => a.decidedAt ?? "",
-          cell: ({ row }) => {
-            const a = row.original;
-            return (
-              <div className="flex items-center gap-2 whitespace-nowrap">
-                <Tag tone={a.status === "approved" ? "green" : a.status === "rejected" ? "red" : "neutral"}>{APPROVAL_STATUS_LABEL[a.status]}</Tag>
-                <span className="num text-sm text-mut">
-                  {a.decidedByName ?? a.decidedBy ?? "-"} · {formatDateTime(a.decidedAt)}
-                </span>
-                {a.note && <Truncated text={`사유: ${a.note}`} />}
-              </div>
-            );
-          },
-        },
   ];
+  const summaryColumn: ColumnDef<Approval> = {
+    id: "summary",
+    header: "내용",
+    enableSorting: false,
+    // 남는 너비를 모두 쓰고, 넘치면 줄인다(전체는 판에서).
+    meta: { className: cn("w-full max-w-0", !pending && "max-[1199px]:hidden") },
+    cell: ({ row }) => {
+      const { text, sub } = approvalBrief(row.original);
+      return (
+        <span className="num block py-1" title={text}>
+          <span className="block truncate">{text}</span>
+          {sub && <span className="block truncate text-[12.5px] text-mut">{sub}</span>}
+        </span>
+      );
+    },
+  };
+  const columns: ColumnDef<Approval>[] = split
+    ? base
+    : pending
+      ? [
+          {
+            id: "pick",
+            enableSorting: false,
+            meta: { className: "w-[54px] pr-0" },
+            header: () => (
+              <Checkbox
+                aria-label="보이는 요청 모두 고르기"
+                checked={allPicked}
+                disabled={!rows?.length || busy}
+                onChange={(e) => {
+                  setStopped(null);
+                  setSelected(e.target.checked ? new Set(rows!.map((a) => a.id)) : new Set());
+                }}
+              />
+            ),
+            cell: ({ row }) => (
+              <Checkbox
+                tabIndex={-1}
+                aria-label={`${approvalName(row.original)} 고르기`}
+                checked={selected.has(row.original.id)}
+                disabled={busy}
+                onChange={(e) => {
+                  pick(row.original.id, e.target.checked);
+                  // 누른 뒤에도 ↑↓·Space·Enter를 이어 쓰게 초점은 줄에.
+                  lastRow.current = row.original.id;
+                  focusRow(row.original.id);
+                }}
+              />
+            ),
+          },
+          ...base,
+          summaryColumn,
+          {
+            id: "actions",
+            enableSorting: false,
+            header: () => <span className="sr-only">승인·거부</span>,
+            // 좁은 창에서는 줄 끝 단추 대신 판에서 처리한다.
+            meta: { align: "right", className: "w-[150px] max-[1279px]:hidden" },
+            cell: ({ row }) =>
+              picked.length === 0 && (
+                <RowActions>
+                  <Button size="sm" variant="danger-soft" tabIndex={-1} disabled={busy} onClick={() => ((lastRow.current = row.original.id), askReject(row.original))} aria-label={`${approvalName(row.original)} 거부`}>
+                    거부
+                  </Button>
+                  <Button
+                    size="sm"
+                    variant="primary"
+                    tabIndex={-1}
+                    disabled={busy || row.original.targetGone}
+                    onClick={() => ((lastRow.current = row.original.id), askApprove(row.original))}
+                    aria-label={`${approvalName(row.original)} 승인`}
+                  >
+                    승인
+                  </Button>
+                </RowActions>
+              ),
+          },
+        ]
+      : [
+          ...base,
+          summaryColumn,
+          {
+            id: "decided",
+            header: "처리",
+            accessorFn: (a) => a.decidedAt ?? "",
+            cell: ({ row: { original: a } }) => (
+              <span className="block py-1.5">
+                <span className="inline-flex items-center gap-2 whitespace-nowrap">
+                  <Tag tone={STATUS_TONE[a.status]}>{APPROVAL_STATUS_LABEL[a.status]}</Tag>
+                  <span className="num text-[13.5px] text-mut">
+                    {a.status === "cancelled" ? requester(a) : (a.decidedByName ?? a.decidedBy ?? "-")} · {shortWhen(a.decidedAt)}
+                  </span>
+                </span>
+                {a.status === "rejected" && (
+                  // w-max: 옆의 ‘내용’ 칸이 남는 너비를 다 가져가 좁게 접히지 않게, 사유 길이만큼(한도까지) 자리를 잡는다. 다 못 보인 글은 판에서.
+                  <span
+                    title={a.note ?? undefined}
+                    className={cn(
+                      "mt-1 line-clamp-2 w-max max-w-[420px] text-[13.5px] leading-[1.45] break-words max-[1599px]:max-w-[320px] max-[1279px]:max-w-[250px]",
+                      a.note ? "text-red" : "text-mut",
+                    )}
+                  >
+                    {a.note ? `사유: ${a.note}` : "사유를 적지 않았어요."}
+                  </span>
+                )}
+              </span>
+            ),
+          },
+        ];
 
-  return (
-    <>
-      <div className="mb-4 flex flex-wrap items-center gap-3">
-        <label htmlFor="approval-status" className="text-sm font-semibold">
-          상태
-        </label>
-        <select
-          id="approval-status"
-          className={selectClass()}
-          value={status}
-          onChange={(e) => {
-            setStatus(e.target.value as ApprovalStatus);
-            setSelected(new Set());
-          }}
-        >
-          {(Object.keys(APPROVAL_STATUS_LABEL) as ApprovalStatus[]).map((s) => (
-            <option key={s} value={s}>
-              {APPROVAL_STATUS_LABEL[s]}
-            </option>
-          ))}
-        </select>
-        <Button size="sm" variant="quiet" pending={list.isFetching && !list.isPending} onClick={() => void list.refetch()}>
-          새로 고침
-        </Button>
-        {picked.length > 0 && (
-          <div className="ml-auto flex items-center gap-2">
-            <span className="font-semibold">
-              <span className="num">{formatCount(picked.length)}</span>건 고름
-            </span>
-            <Button size="sm" variant="primary" pending={busy === "bulk:approve"} disabled={busy !== null && busy !== "bulk:approve"} onClick={() => bulk("approve")}>
-              고른 요청 승인
-            </Button>
-            <Button size="sm" pending={busy === "bulk:reject"} disabled={busy !== null && busy !== "bulk:reject"} onClick={() => bulk("reject")}>
-              고른 요청 거부
-            </Button>
-          </div>
+  let body: ReactNode;
+  if (list.isError && !rows)
+    body = (
+      <StateCard>
+        <ErrorBox title="승인 요청을 불러오지 못했어요" onRetry={() => void list.refetch()} retrying={list.isFetching} />
+      </StateCard>
+    );
+  else if (rows?.length === 0)
+    body = (
+      <StateCard>
+        {pending ? (
+          <EmptyState title="기다리는 승인 요청이 없어요">{"담당자가 승인을 요청하면 여기에 쌓이고, \n‘관리’에 숫자가 붙어요."}</EmptyState>
+        ) : (
+          <EmptyState title={`${status === "approved" ? "승인한" : status === "rejected" ? "거부한" : "취소된"} 요청이 없어요`} />
         )}
-      </div>
-      {list.isError && !list.data ? (
-        <LoadError what="승인 요청" onRetry={() => void list.refetch()} retrying={list.isFetching} />
-      ) : (
+      </StateCard>
+    );
+  else
+    body = (
       <DataTable
+        fill
         label="승인 요청"
         columns={columns}
         data={rows}
         getRowId={(a) => String(a.id)}
         loading={list.isPending}
-        refreshing={list.isFetching}
+        refreshing={list.isFetching && !list.isPending}
         pageResetKey={status}
-        empty={pending ? "기다리는 승인 요청이 없어요." : `${APPROVAL_STATUS_LABEL[status]}된 요청이 없어요.`}
+        onOpenRow={(a) => openRequest(a.id)}
+        onMoveRow={split ? (a) => follow(a.id) : undefined}
+        onRowKey={(e, a) => {
+          lastRow.current = a.id;
+          if (e.key !== " " || split || !pending) return;
+          e.preventDefault();
+          if (!e.repeat && !busy) pick(a.id, !selected.has(a.id));
+        }}
+        isSelected={split ? (a) => a.id === openId : undefined}
+        rowClass={(a) => (!split && selected.has(a.id) ? "bg-mint2!" : undefined)}
+        focusRowsRef={focusRowsRef}
+        compactPager={split}
+        footHint={
+          <span className="flex items-center gap-1">
+            <Kbd keys={["↑", "↓"]} /> 옮기기 ·{" "}
+            {pending && (
+              <>
+                <Kbd keys={["Space"]} /> 고르기 ·{" "}
+              </>
+            )}
+            <Kbd keys={["Enter"]} /> 자세히 보기
+          </span>
+        }
+        countText={
+          (rows?.length ?? 0) > 50
+            ? undefined
+            : `${APPROVAL_STATUS_LABEL[status]} ${formatCount(rows?.length ?? 0)}건${pending ? (picked.length ? ` · ${formatCount(picked.length)}건 고름` : "") : " · 최근 200건까지"}`
+        }
       />
-      )}
-      {!pending && <p className="mt-2 text-sm text-mut">최근 200건까지 보여요.</p>}
-      {ask && (
-        <ConfirmDialog
-          open={askOpen}
-          onOpenChange={(o) => {
-            setAskOpen(o);
-            const d = duplicateOf.current;
-            if (!o && d) {
-              duplicateOf.current = null;
-              setTimeout(() => {
-                setDup(d);
-                setDupOpen(true);
-              }, 0);
-            }
-          }}
-          title={ask.title}
-          description={ask.description}
-          confirmLabel={ask.confirmLabel}
-          destructive={ask.destructive}
-          onConfirm={ask.run}
-          restoreFocus={ask.restoreFocus}
-        >
-          {ask.fields && <RejectNote value={note} onChange={changeNote} />}
-        </ConfirmDialog>
-      )}
-      {dup && (
-        <ConfirmDialog
-          open={dupOpen}
-          onOpenChange={setDupOpen}
-          title="같은 고객이 이미 있어요"
-          description={`${label(dup)} 요청: 승인하면 ${approvalResultPerson(dup)} 고객이 되는데, 이름과 생년월일이 같은 고객이 이미 있어요. 다른 사람이 맞으면 그래도 승인하세요.`}
-          confirmLabel="그래도 승인"
-          restoreFocus={focusStatus}
-          onConfirm={() =>
-            act(`${dup.id}:approve`, async () => {
-              await approveRequest(dup.id, true);
-              unpick(dup.id);
-              toastSuccess("승인했어요.");
-            })
-          }
-        />
-      )}
+    );
+
+  return (
+    <>
+      <SplitView
+        panel={
+          split && (
+            <div className="contents" onKeyDown={onPanelKey}>
+              <ApprovalPanel
+                key={openId}
+                approval={opened}
+                preview={one.data?.preview}
+                loaded={!one.isPlaceholderData && !one.isPending}
+                error={one.error}
+                retrying={one.isFetching}
+                onRetry={() => void one.refetch()}
+                onClose={close}
+                onApprove={(a) => askApprove(a, one.data?.preview)}
+                onReject={askReject}
+                busy={busy}
+                takeFocus={takeFocus}
+              />
+            </div>
+          )
+        }
+      >
+        <div className="flex shrink-0 flex-wrap items-center gap-x-3 gap-y-2.5">
+          <div id="approval-status">
+            <Segmented
+              label="상태 고르기"
+              hideLabel
+              value={status}
+              options={STATUSES.map((s) => ({ value: s, label: s === "pending" && waiting > 0 ? `대기 ${formatCount(waiting)}` : APPROVAL_STATUS_LABEL[s] }))}
+              onChange={(s) => {
+                clearPicks();
+                // 연 요청은 바꾼 목록에 없으니 판을 닫는다. 거부 사유는 창에서만 적으므로 여기서 버릴 글은 없다.
+                if (split) leave(s === "pending" ? "" : `?status=${s}`);
+                else setParams(s === "pending" ? {} : { status: s }, { replace: true });
+              }}
+              disabled={busy}
+            />
+          </div>
+          {!split && <span className="text-[14px] text-mut">{pending ? "오래 기다린 요청이 아래에 있어요." : "최근 200건까지 보여요."}</span>}
+          <Button icon="refresh" className="ml-auto" pending={list.isFetching && !list.isPending} onClick={() => void Promise.all([list.refetch(), summary.refetch()])}>
+            새로 고침
+          </Button>
+        </div>
+        {picked.length > 0 && !split && (
+          <PickBar
+            label="고른 요청 한꺼번에 처리"
+            count={picked.length}
+            unit="건"
+            message={stopped}
+            hint="같은 고객이 든 요청은 하나씩 승인하세요."
+            disabled={busy}
+            onClear={() => {
+              clearPicks();
+              focusRow(lastRow.current);
+            }}
+          >
+            <Button size="sm" variant="danger-soft" disabled={busy} onClick={() => askBulk("bulk-reject", picked)}>
+              고른 {formatCount(picked.length)}건 거부
+            </Button>
+            <Button size="sm" variant="primary" disabled={busy} onClick={() => askBulk("bulk-approve", picked)}>
+              고른 {formatCount(picked.length)}건 승인
+            </Button>
+          </PickBar>
+        )}
+        {body}
+      </SplitView>
+      {dialog}
     </>
   );
 }

@@ -70,7 +70,7 @@ describe("전체 찾기(Ctrl+K)", () => {
     await userEvent.type(await finder(), "알림");
     expect(options()).toEqual(["관리 › 알림"]);
     await userEvent.keyboard("{Enter}");
-    await waitFor(() => expect(router.state.location.pathname + router.state.location.search).toBe("/admin?tab=notifications"));
+    await waitFor(() => expect(router.state.location.pathname + router.state.location.search).toBe("/admin/alerts"));
     expect(screen.queryByRole("combobox", { name: "고객 · 상품 · 화면 찾기" })).not.toBeInTheDocument();
   });
 

@@ -58,7 +58,10 @@ export function VisitsTab({ manager }: { manager: boolean }) {
   const openRow = open && (rows?.find((r) => r.key === open.row.key) ?? open.row);
   const day = useVisitDay(open?.row.customerId ?? null, open?.day ?? null);
 
+  // 판을 닫고 초점을 옮기기 전에 다른 날을 열면 앞의 옮기기는 하지 않는다(뒤늦게 초점을 빼앗지 않게).
+  const refocus = useRef(0);
   const show = (row: VisitRow, d: string) => {
+    cancelAnimationFrame(refocus.current);
     setCursor({ key: row.key, day: d });
     setOpen({ row, day: d });
   };
@@ -66,7 +69,7 @@ export function VisitsTab({ manager }: { manager: boolean }) {
     const key = open?.row.key;
     setOpen(null);
     // 판이 사라진 뒤(좁은 창에서는 목록이 다시 보인 뒤)에 옮긴다.
-    requestAnimationFrame(() => {
+    refocus.current = requestAnimationFrame(() => {
       if (!key || !focusRows.current?.(key)) searchRef.current?.focus();
     });
   };

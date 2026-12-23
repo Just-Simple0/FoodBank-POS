@@ -1,4 +1,4 @@
-import { act, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { Candidate, LifeRow, Overview, ProvisionRow, VisitRow } from "../../api/stats";
@@ -706,6 +706,23 @@ describe("방문 일자", () => {
     expect(router.state.location.pathname).toBe("/records/7");
     const list = lastCall(calls, "/api/stats/provisions")!.url.searchParams;
     expect([list.get("from"), list.get("to")]).toEqual(["2026-12-16", "2026-12-16"]);
+  });
+
+  it("판을 닫자마자 다른 날짜를 누르면 초점이 앞 줄로 되돌아가지 않는다", async () => {
+    const user = userEvent.setup();
+    base(me(), {
+      "GET /api/stats/visits": () => ({ body: { visits: [visit(), visit({ key: "c4", customerId: 4, name: "한가람", dates: ["2026-12-03"] })], total: 2, page: 1, pageSize: 20 } }),
+    });
+    renderApp("/records/visits");
+    await screen.findByText("김하늘");
+    await user.click(screen.getByRole("button", { name: "2026. 12. 3. 받은 것 보기" }));
+    await screen.findByRole("complementary", { name: "한가람 고객 12. 3.(목) 방문" });
+    fireEvent.keyDown(document.activeElement!, { key: "Escape" });
+    const day = screen.getByRole("button", { name: "2026. 12. 16. 받은 것 보기" });
+    fireEvent.click(day);
+    await screen.findByRole("complementary", { name: "김하늘 고객 12. 16.(수) 방문" });
+    await act(() => new Promise((r) => setTimeout(r, 50)));
+    expect(screen.getByRole("row", { name: /김하늘/ })).toHaveFocus();
   });
 
   it("하루에 둘이면 시각 순으로 모두 보이고, 고른 제공을 연다", async () => {

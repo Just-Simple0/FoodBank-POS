@@ -1,6 +1,9 @@
-import { keepPreviousData, useInfiniteQuery, useQuery, type QueryClient } from "@tanstack/react-query";
+import { keepPreviousData, useQuery, type QueryClient } from "@tanstack/react-query";
 import { ApiError, api } from "./client";
+import type { ImportMode, ImportSummary } from "./customers";
 import type { Device, Role } from "./me";
+import { policiesKey, productsKey } from "./products";
+import { refreshAfterProvisionChange } from "./stats";
 
 /** 관리 화면(7단계). 책임자만 쓴다. 가짜 데이터로만 시험한다. */
 
@@ -9,6 +12,18 @@ export const adminKey = ["admin"] as const;
 /** 계정·요청·알림을 바꾼 뒤 다시 받을 것. 탭 배지와 메뉴 배지도 함께. */
 export function refreshAdmin(qc: QueryClient) {
   return qc.invalidateQueries({ queryKey: adminKey });
+}
+
+/**
+ * 승인하면 고객·상품·제공이 바뀐다. 이 앱의 다른 화면이 들고 있던 목록·판도 함께 다시 받는다(#22).
+ * 승인하지 못했을 때도 부른다: 그사이 다른 자리에서 바뀐 것이 까닭일 때가 많다.
+ */
+export function refreshAfterApproval(qc: QueryClient) {
+  return Promise.all([
+    refreshAdmin(qc),
+    refreshAfterProvisionChange(qc),
+    ...[productsKey, policiesKey, ["dashboard"], ["me", "approvals"]].map((queryKey) => qc.invalidateQueries({ queryKey })),
+  ]);
 }
 
 // ── 알림 ──
@@ -102,9 +117,9 @@ export function useSummary() {
   return useQuery(summaryQuery);
 }
 
-/** 책임자 메뉴 옆에 띄울 확인 안 한 알림 수. 관리 화면 탭 배지와 같은 값을 1분마다, 창으로 돌아올 때마다 다시 센다. */
-export function useOpenNotificationCount(enabled: boolean) {
-  return useQuery({ ...summaryQuery, select: (s: Summary) => s.openNotifications, enabled });
+/** 책임자 메뉴 옆에 띄울 처리할 일 수(기다리는 승인 요청 + 승인 대기 계정). 관리 화면 탭 배지와 같은 값을 1분마다, 창으로 돌아올 때마다 다시 센다. */
+export function useWaitingCount(enabled: boolean) {
+  return useQuery({ ...summaryQuery, select: (s: Summary) => s.pendingApprovals + s.pendingUsers, enabled });
 }
 
 // ── 사용자 ──
@@ -120,6 +135,8 @@ export interface AdminUser {
   role: Role;
   status: UserStatus;
   approvedAt: string | null;
+  /** 승인한(메인 PC 전용 직원이면 만든) 책임자. */
+  approvedByName?: string;
   createdAt: string;
   lastSeenAt: string | null;
   activeDevices: number;
@@ -127,6 +144,8 @@ export interface AdminUser {
   sharedAccount: boolean;
   /** 메인 PC에서 고를 때 쓰는 PIN: 받았는지, 임시 PIN인지, 틀려서 잠겼는지. */
   pin: { set: boolean; mustChange: boolean; locked: boolean };
+  /** PIN이 잠긴 때. */
+  pinLockedAt?: string;
 }
 
 export function useUsers() {
@@ -156,7 +175,7 @@ export const setSharedAccount = (id: number, shared: boolean) => api.post<{ user
 export const revokeDevice = (id: number) => api.post<{ device: Device }>(`/api/admin/devices/${id}/revoke`);
 export const unblockDevice = (id: number) => api.post<{ device: Device }>(`/api/admin/devices/${id}/unblock`);
 
-// ── 감사 로그 ──
+// ── 감사 기록 ──
 
 export const AUDIT_GROUPS = ["all", "accounts", "approvals", "customers", "products", "provisions", "data"] as const;
 export type AuditGroup = (typeof AUDIT_GROUPS)[number];
@@ -168,7 +187,13 @@ export interface AuditLog {
   at: string;
   actor: string | null;
   actorName: string | null;
+  /** 종류 묶음. 옮겨 온 예전 앱 기록은 "legacy", 모르는 종류는 null. */
+  group: AuditGroup | "legacy" | null;
   target: { id: number; login: string | null; name: string | null } | null;
+  /** 고객·상품·제공·요청의 지금 이름(지워졌으면 null). */
+  subject: string | null;
+  /** 기기 기록이면 기기 이름. */
+  device: string | null;
   data: Record<string, unknown>;
   source: string;
 }
@@ -179,24 +204,29 @@ export interface AuditQuery {
   q: string;
 }
 
-export function auditPath(p: AuditQuery, before: number | null): string {
+export interface AuditPage {
+  logs: AuditLog[];
+  total: number;
+  page: number;
+  pageSize: number;
+}
+
+export function auditPath(p: AuditQuery, page: number): string {
   const s = new URLSearchParams();
   if (p.group !== "all") s.set("group", p.group);
   if (p.q) {
     s.set("q", p.q);
     if (p.who !== "all") s.set("who", p.who);
   }
-  if (before !== null) s.set("before", String(before));
+  if (page > 1) s.set("page", String(page));
   const qs = s.toString();
   return `/api/admin/audit-logs${qs ? `?${qs}` : ""}`;
 }
 
-export function useAuditLogs(p: AuditQuery) {
-  return useInfiniteQuery({
-    queryKey: [...adminKey, "audit", p],
-    initialPageParam: null as number | null,
-    queryFn: ({ pageParam }) => api.get<{ logs: AuditLog[]; next: number | null }>(auditPath(p, pageParam)),
-    getNextPageParam: (last) => last.next,
+export function useAuditLogs(p: AuditQuery, page: number) {
+  return useQuery({
+    queryKey: [...adminKey, "audit", p, page],
+    queryFn: () => api.get<AuditPage>(auditPath(p, page)),
     placeholderData: keepPreviousData,
   });
 }
@@ -222,6 +252,17 @@ export interface Approval {
   result: Record<string, unknown> | null;
   /** 고객 고치기·지우기 요청의 지금 고객. 이미 지워졌으면 null. */
   target?: { name: string; birth: string | null } | null;
+  // ── 책임자의 승인 화면에만 오는 것 ──
+  /** 담당자가 이 요청과 함께 고쳐 바로 저장된 비고(#34). 비웠으면 "". */
+  savedNote?: string;
+  /** 메인 PC에서 고른 직원으로 보낸 요청. */
+  fromMainPc?: boolean;
+  /** 한 번에 함께 보낸 고객 등록 모두(이 요청도 들어 있다, #38). */
+  batch?: { id: number; name: string | null; status: ApprovalStatus }[];
+  /** 제공 요청의 지금 제공 내역. */
+  provision?: { handledBy: string | null; total: number; items: { name: string; quantity: number }[] };
+  /** 대상(고객·상품·제공)이 그사이 지워졌다. */
+  targetGone?: boolean;
   /** 내 요청 목록에서, 대상 고객이 지금 내가 볼 수 없는 고객(담당자에게 비지원)이면 true. 이때 target은 null. */
   targetHidden?: boolean;
 }
@@ -230,12 +271,44 @@ export function useApprovals(status: ApprovalStatus) {
   return useQuery({
     queryKey: [...adminKey, "approvals", status],
     queryFn: () => api.get<{ approvals: Approval[] }>(`/api/admin/approvals?status=${status}`).then((r) => r.approvals),
-    // 상태를 바꾸면 이전 목록(승인·거부 버튼이 달린)을 잠깐이라도 보여 주지 않는다.
+    // 새 요청이나 다른 책임자의 처리를 놓치지 않게 1분마다, 창으로 돌아올 때마다 다시 받는다.
+    refetchInterval: 60_000,
+    staleTime: 0,
+    // 상태를 바꾸면 이전 목록(승인·거부 단추가 달린)을 잠깐이라도 보여 주지 않는다.
   });
 }
 
-export const approveRequest = (id: number, allowDuplicate = false) =>
-  api.post<{ approval: Approval }>(`/api/admin/approvals/${id}/approve`, { allowDuplicate });
+/** 엑셀 올리기 요청을 지금 승인하면 반영될 줄. */
+export interface BulkPreview {
+  summary: ImportSummary;
+  stop: { id: number; name: string; birth: string | null; region1: string; lastVisit: string | null }[];
+  added: { row: number; name: string; birth: string | null; region1: string; userType: string }[];
+  updated: { id: number; name: string; birth: string | null; changes: Record<string, { from: unknown; to: unknown }> }[];
+}
+/** 엑셀 올리기 요청에 담긴 것. */
+export interface BulkRequest {
+  rowCount?: number;
+  mode?: ImportMode;
+  fileName?: string;
+  summary?: ImportSummary;
+  stop?: { id: number; name: string; birth: string | null }[];
+}
+
+/** 판에 띄울 요청 하나. 받는 동안은 목록에 있던 줄(seed)을 보여 준다. 그사이 다른 책임자가 처리하면 판에서 알 수 있게 1분마다 다시 받는다. */
+export function useApproval(id: number | null, seed?: Approval) {
+  return useQuery({
+    queryKey: [...adminKey, "approvals", "one", id],
+    queryFn: () => api.get<{ approval: Approval; preview?: BulkPreview }>(`/api/admin/approvals/${id}`),
+    enabled: id !== null,
+    placeholderData: seed ? { approval: seed } : undefined,
+    staleTime: 0,
+    refetchInterval: 60_000,
+  });
+}
+
+/** expected: 엑셀 올리기에서 요청할 때와 숫자가 달라졌을 때, 화면에서 보고 승인하는 새 결과. */
+export const approveRequest = (id: number, allowDuplicate = false, expected?: ImportSummary) =>
+  api.post<{ approval: Approval }>(`/api/admin/approvals/${id}/approve`, { allowDuplicate, expected });
 /** 거부 사유는 고르지 않아도 된다(200자까지). 요청을 보낸 사람이 내 정보에서 본다. */
 export const rejectRequest = (id: number, note = "") => api.post<{ approval: Approval }>(`/api/admin/approvals/${id}/reject`, { note });
 export const REJECT_NOTE_MAX = 200;
@@ -266,36 +339,57 @@ export interface RecordCounts {
   deletedRequests: number;
 }
 
-export function useOldRecords() {
-  return useQuery({
-    queryKey: [...adminKey, "cleanup", "records"],
-    queryFn: () => api.get<{ cutoff: string; counts: RecordCounts; phrase: string }>("/api/admin/cleanup/records"),
-  });
-}
-
-export const purgeOldRecords = (cutoff: string, confirm: string) =>
-  api.post<{ cutoff: string; deleted: RecordCounts }>("/api/admin/cleanup/records", { cutoff, confirm });
-
 export interface OldCustomer {
   id: number;
-  /** 명단을 볼 때의 판. 지울 때 그대로 보내, 그사이 고쳐진 고객은 서버가 건너뛴다. */
-  version: string;
   name: string;
   birth: string | null;
   status: string;
+  region1: string;
   lastVisit: string | null;
   createdAt: string;
 }
 
-export function useOldCustomers() {
-  return useQuery({
-    queryKey: [...adminKey, "cleanup", "customers"],
-    queryFn: () => api.get<{ cutoff: string; total: number; customers: OldCustomer[] }>("/api/admin/cleanup/customers"),
-  });
+/** 지울 고객 하나와 화면이 본 판. 정리할 때 그대로 보내, 그사이 방문했거나 고친 고객은 서버가 남긴다. */
+export interface PurgeTarget {
+  id: number;
+  version: string;
 }
 
-export const purgeOldCustomers = (cutoff: string, customers: { id: number; version: string }[]) =>
-  api.post<{ deleted: number; skipped: number }>("/api/admin/cleanup/customers", { cutoff, customers });
+/** 3년 지난 기록 정리(#45): 지울 기록 건수와 함께 지울 고객. */
+export interface OldData {
+  cutoff: string;
+  counts: RecordCounts;
+  phrase: string;
+  /** total: 이번에 지울 수. more: 한 번에 다 못 지워 다음에 이어서 지울 수. */
+  customers: { total: number; more?: number; first: OldCustomer[]; targets: PurgeTarget[] };
+}
+
+export function useOldData() {
+  return useQuery({ queryKey: [...adminKey, "cleanup", "records"], queryFn: () => api.get<OldData>("/api/admin/cleanup/records") });
+}
+
+export const purgeOldData = (cutoff: string, confirm: string, customers: PurgeTarget[]) =>
+  api.post<{ cutoff: string; deleted: RecordCounts; customers: { deleted: number; skipped: number } }>("/api/admin/cleanup/records", { cutoff, confirm, customers });
+
+/** 자세히 보기의 종류마다 한 줄. */
+export interface CleanupRowOf {
+  customers: OldCustomer;
+  provisions: { id: number; providedAt: string; customerName: string; handledBy: string | null; total: number; items: { name: string; quantity: number }[] };
+  visits: { id: number; day: string; name: string | null; birth: string | null; customerRef: string | null };
+  approvals: Approval;
+  auditLogs: AuditLog;
+  loginEvents: { id: number; at: string; name: string | null; providers: string[] | null };
+  notifications: Notification;
+}
+export type CleanupKind = keyof CleanupRowOf;
+
+export function useCleanupRows<K extends CleanupKind>(kind: K, page: number) {
+  return useQuery({
+    queryKey: [...adminKey, "cleanup", "rows", kind, page],
+    queryFn: () => api.get<{ cutoff: string; total: number; pageSize: number; rows: CleanupRowOf[K][] }>(`/api/admin/cleanup/rows?kind=${kind}&page=${page}`),
+    placeholderData: keepPreviousData,
+  });
+}
 
 /**
  * 전체 백업 파일을 받는다. 서버가 암호로 잠근 파일을 흘려보내므로 JSON이 아니라 파일로 받는다.

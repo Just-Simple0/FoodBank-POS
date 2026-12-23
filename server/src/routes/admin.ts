@@ -16,6 +16,8 @@ const patchBody = z
   .object({ role: roleSchema.optional(), status: z.enum(["active", "disabled"]).optional() })
   .refine((b) => b.role !== undefined || b.status !== undefined, "role 또는 status가 필요해요.");
 const notificationsQuery = z.object({ open: z.enum(["0", "1"]).optional() });
+/** 모든 알림에 보이는 기간(일). */
+const NOTIFICATION_DAYS = 30;
 const pinBody = z.object({ pin: z.string().max(32) });
 const sharedBody = z.object({ shared: z.boolean() });
 const mainPcUserBody = z.object({
@@ -28,6 +30,8 @@ type UserListRow = UserRow & {
   approved_at?: Date | null;
   created_at?: Date;
   last_seen_at?: Date | null;
+  approved_by_name?: string | null;
+  pin_locked_at?: Date | null;
   active_devices?: number;
   has_pin?: boolean;
   pin_must_change?: boolean;
@@ -44,6 +48,8 @@ function userView(u: UserListRow) {
     role: u.role,
     status: u.status,
     approvedAt: u.approved_at ?? null,
+    /** 승인한(메인 PC 전용 직원이면 만든) 책임자. */
+    ...(u.approved_by_name ? { approvedByName: u.approved_by_name } : {}),
     createdAt: u.created_at,
     lastSeenAt: u.last_seen_at ?? null,
     activeDevices: u.active_devices,
@@ -51,6 +57,7 @@ function userView(u: UserListRow) {
     sharedAccount: u.shared_account,
     // 메인 PC(공용 계정의 기기)에서 고를 수 있는지: PIN이 있고, 임시 PIN인지, 틀려서 잠겼는지.
     pin: u.has_pin === undefined ? undefined : { set: u.has_pin, mustChange: !!u.pin_must_change, locked: !!u.pin_locked },
+    ...(u.pin_locked_at ? { pinLockedAt: u.pin_locked_at } : {}),
   };
 }
 
@@ -89,8 +96,9 @@ export function adminRouter(pool: Pool, deps: AccessDeps, now: () => Date = () =
     const { rows } = await pool.query(
       `SELECT u.id, u.tailscale_login, u.display_name, u.role, u.status, u.main_pc_only, u.shared_account, u.approved_at, u.created_at, u.last_seen_at,
               (SELECT count(*) FROM devices d WHERE d.user_id = u.id AND d.status = 'active') AS active_devices,
-              u.pin_hash IS NOT NULL AS has_pin, u.pin_must_change, u.pin_locked_at IS NOT NULL AS pin_locked
-         FROM users u
+              u.pin_hash IS NOT NULL AS has_pin, u.pin_must_change, u.pin_locked_at IS NOT NULL AS pin_locked, u.pin_locked_at,
+              ab.display_name AS approved_by_name
+         FROM users u LEFT JOIN users ab ON ab.id = u.approved_by
         WHERE u.tailscale_login IS NOT NULL
         ORDER BY u.status = 'pending' DESC, u.created_at`,
     );
@@ -323,13 +331,15 @@ export function adminRouter(pool: Pool, deps: AccessDeps, now: () => Date = () =
     res.json({ device: deviceView(device) });
   });
 
+  // 확인 안 한 알림은 기간·개수와 상관없이 확인할 때까지 보인다. 모든 알림은 최근 30일까지만 보이고, 지난 것도 지우지는 않는다(#44).
   r.get("/notifications", async (req, res) => {
     const { open } = notificationsQuery.parse(req.query);
     const { rows } = await pool.query(
       `SELECT id, kind, detail, created_at, resolved_by, resolved_at FROM notifications
         WHERE ($1::boolean IS NULL OR (resolved_at IS NULL) = $1)
-        ORDER BY created_at DESC LIMIT 200`,
-      [open === undefined ? null : open === "1"],
+          AND (resolved_at IS NULL OR created_at >= $2)
+        ORDER BY created_at DESC, id DESC`,
+      [open === undefined ? null : open === "1", new Date(now().getTime() - NOTIFICATION_DAYS * 86_400_000)],
     );
     res.json({
       notifications: rows.map((n) => ({

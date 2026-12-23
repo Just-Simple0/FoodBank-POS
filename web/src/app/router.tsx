@@ -53,7 +53,8 @@ export const routes = [
         ],
       },
       {
-        path: "admin",
+        // 탭(users·alerts·data·audit)과 연 요청·계정이 주소에 남는다. 판을 열고 닫아도 목록이 그대로 있게 한 화면이 맡는다.
+        path: "admin/*",
         element: (
           <RequireManager>
             <AdminPage />

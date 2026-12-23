@@ -1,0 +1,97 @@
+import { useEffect, useRef, type KeyboardEvent } from "react";
+import { useAdminNav } from "./useAdminNav";
+
+/** ↑↓를 누르고 있을 때 지나가는 줄마다 새로 받지 않게, 잠깐 멈춘 줄만 판에 연다. */
+const FOLLOW_MS = 120;
+
+interface Options {
+  /** 판을 닫으면 돌아갈 목록 주소와, 줄을 열 주소. */
+  base: string;
+  pathOf: (id: number) => string;
+  /** 지금 열린 줄. */
+  openId: number | null;
+  /** 판에서 처음 초점을 둘 단추. */
+  panelFocus: () => HTMLElement | null;
+  /** 돌아갈 줄이 없을 때 초점을 둘 곳. */
+  focusTop: () => void;
+}
+
+/**
+ * 목록과 오른쪽 판을 오가는 길(승인 요청·사용자). 줄을 열고 닫기, 목록에서 ↑↓를 누르면 판이 따라오기,
+ * 판의 단추에 초점이 있어도 ↑↓로 이웃 줄로 가기, 닫으면 그 줄로 초점 돌리기.
+ */
+export function usePanelList({ base, pathOf, openId, panelFocus, focusTop }: Options) {
+  const nav = useAdminNav(base);
+  const focusRowsRef = useRef<((id?: string) => boolean | void) | null>(null);
+  /** 판이 열릴 때 초점을 가져갈지. ↑↓로 목록을 넘겨 보는 동안에는 초점을 목록에 둔다. */
+  const takeFocus = useRef(true);
+  const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
+  useEffect(() => () => clearTimeout(timer.current), []);
+
+  const focusRow = (id: number | null | undefined) => {
+    if (id == null || !focusRowsRef.current?.(String(id))) focusTop();
+  };
+  const open = (id: number, focus = true) => {
+    clearTimeout(timer.current);
+    takeFocus.current = focus;
+    if (id !== openId) nav.open(pathOf(id), openId !== null);
+    else if (focus) panelFocus()?.focus();
+  };
+  const close = () => {
+    clearTimeout(timer.current);
+    nav.close();
+  };
+  /** 판을 닫아도 초점을 옮기지 않는다: 목록 위의 고르는 칸을 쓰는 중이다. */
+  const stay = useRef(false);
+  const leave = (search: string) => {
+    clearTimeout(timer.current);
+    stay.current = true;
+    nav.leave(search);
+  };
+  const latest = useRef({ open, focusRow });
+  useEffect(() => {
+    latest.current = { open, focusRow };
+  });
+
+  const was = useRef(openId);
+  useEffect(() => {
+    if (was.current !== null && openId === null) {
+      if (!stay.current) latest.current.focusRow(was.current);
+      stay.current = false;
+    }
+    was.current = openId;
+  }, [openId]);
+
+  /** 목록에서 그 줄의 이웃. step이 없으면 아래 줄, 없으면 위 줄(처리해서 빠질 줄 다음에 볼 것). 정렬해 둔 순서를 따르도록 화면에 놓인 줄에서 찾는다. */
+  const neighbor = (id: number, step?: 1 | -1): number | undefined => {
+    const ids = [...document.querySelectorAll<HTMLElement>("tr[data-row]")].map((tr) => Number(tr.dataset.row));
+    const i = ids.indexOf(id);
+    if (i < 0) return undefined;
+    return step ? ids[i + step] : (ids[i + 1] ?? ids[i - 1]);
+  };
+
+  return {
+    nav,
+    open,
+    close,
+    leave,
+    neighbor,
+    focusRow,
+    focusRowsRef,
+    takeFocus,
+    /** 목록에서 ↑↓로 옮긴 줄을 판에 이어서 연다. */
+    follow: (id: number) => {
+      clearTimeout(timer.current);
+      timer.current = setTimeout(() => latest.current.open(id, false), FOLLOW_MS);
+    },
+    /** 판을 감싼 자리의 onKeyDown. 좁은 창에서는 목록이 가려져 있어 판에서도 넘길 수 있어야 한다. */
+    onPanelKey: (e: KeyboardEvent) => {
+      if ((e.key !== "ArrowDown" && e.key !== "ArrowUp") || e.defaultPrevented || e.ctrlKey || e.metaKey || e.altKey || e.shiftKey || openId === null) return;
+      if (!(e.target instanceof HTMLElement) || !e.target.closest("aside") || e.target.closest("table, [role=radiogroup], input, textarea, select")) return;
+      const to = neighbor(openId, e.key === "ArrowDown" ? 1 : -1);
+      if (to === undefined) return;
+      e.preventDefault();
+      open(to);
+    },
+  };
+}

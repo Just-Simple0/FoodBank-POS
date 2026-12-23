@@ -762,13 +762,13 @@ describe("제공 고객을 바꿀 때 새 고객의 한도(기능 추가 13)", (
     const late = await as(manager).post(`/api/admin/approvals/${r.body.approval.id}/approve`);
     assert.equal(late.status, 409);
     assert.equal(late.body.error, "LIFELOVE_REPEAT");
-    assert.match(late.body.message, /거절/);
+    assert.match(late.body.message, /거부/);
     await pool.query("DELETE FROM provisions WHERE id = $1", [life]);
     // 그사이 같은 달에 제공 → 막는다
     await prov(b, "2026-12-01T01:00:00Z");
     const late2 = await as(manager).post(`/api/admin/approvals/${r.body.approval.id}/approve`);
     assert.equal(late2.body.error, "MONTHLY_LIMIT");
-    assert.match(late2.body.message, /12월 1일.*거절/);
+    assert.match(late2.body.message, /12월 1일.*거부/);
     assert.equal(await version(id), 0);
     assert.equal((await pool.query("SELECT status FROM approvals WHERE id = $1", [r.body.approval.id])).rows[0].status, "pending");
   });

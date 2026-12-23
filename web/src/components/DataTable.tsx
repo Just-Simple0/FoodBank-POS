@@ -1,5 +1,4 @@
 import {
-  flexRender,
   getCoreRowModel,
   getPaginationRowModel,
   getSortedRowModel,
@@ -86,6 +85,14 @@ interface ServerPaging {
   onPageChange: (pageIndex: number) => void;
   sorting: SortingState;
   onSortingChange: (sorting: SortingState) => void;
+}
+
+/**
+ * 칸 내용을 그린다. flexRender는 cell 함수를 컴포넌트로 그려서, 칸 정의를 새로 만들 때마다(고른 줄이 바뀔 때 등) 칸을 통째로 지우고
+ * 다시 그린다. 그러면 칸 안의 고르기 네모나 단추에 있던 초점이 사라지므로 함수로 불러 내용만 바꾼다. 그래서 cell·header 안에서는 훅을 쓰지 않는다.
+ */
+function render<C extends object>(def: ReactNode | ((ctx: C) => ReactNode), ctx: C): ReactNode {
+  return typeof def === "function" ? def(ctx) : def;
 }
 
 const alignClass = { left: "text-left", right: "text-right", center: "text-center" } as const;
@@ -226,7 +233,7 @@ export function DataTable<T>({
                   const align = alignClass[meta?.align ?? "left"];
                   const sorted = h.column.getIsSorted();
                   const canSort = h.column.getCanSort();
-                  const content = h.isPlaceholder ? null : flexRender(h.column.columnDef.header, h.getContext());
+                  const content = h.isPlaceholder ? null : render(h.column.columnDef.header, h.getContext());
                   return (
                     <th
                       key={h.id}
@@ -317,7 +324,7 @@ export function DataTable<T>({
                     const meta = cell.column.columnDef.meta;
                     return (
                       <td key={cell.id} className={cn("h-[50px] border-t border-line2 px-4 py-1.5", alignClass[meta?.align ?? "left"], meta?.className)}>
-                        {flexRender(cell.column.columnDef.cell, cell.getContext())}
+                        {render(cell.column.columnDef.cell, cell.getContext())}
                       </td>
                     );
                   })}

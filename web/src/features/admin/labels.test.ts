@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import type { Approval, AuditLog, Notification } from "../../api/admin";
 import type { ProvisionRow } from "../../api/stats";
 import { defaultBackupRange, lastYearRange, provisionBackupSheet, visitBackupSheet } from "./backupSheets";
-import { approvalChanges, approvalSummary, approvalTarget, approvalTypeLabel, auditDetail, auditTypeLabel, formatBytes, notificationLabel, notificationText, updateRunText } from "./labels";
+import { approvalBrief, approvalChanges, approvalDiff, approvalName, approvalSummary, approvalTarget, approvalTypeLabel, auditContent, auditDetail, auditGroupLabel, auditTarget, auditTypeLabel, formatBytes, notificationLabel, notificationText, shortWhen, updateRunText } from "./labels";
 
 // 모두 지어낸 가짜 데이터.
 
@@ -106,12 +106,54 @@ const log = (over: Partial<AuditLog>): AuditLog => ({
   actor: "kim.manager@example.com",
   actorName: "김관리",
   target: null,
+  group: "accounts",
+  subject: null,
+  device: null,
   data: {},
   source: "app",
   ...over,
 });
 
+describe("승인 표(4판)", () => {
+  it("내용은 바뀌는 것 요약, 둘째 줄은 같이 저장된 것·보낸 곳", () => {
+    const upd = approval({
+      type: "customer_update",
+      targetId: 3,
+      payload: { version: "1" },
+      changes: { phonePrimary: { from: "01000000001", to: "01000000002" }, note: { from: "", to: "문 앞" } },
+      target: { name: "한여름", birth: "1947-03-02" },
+      savedNote: "문 앞",
+      fromMainPc: true,
+    });
+    expect(approvalName(upd)).toBe("고객 수정(한여름)");
+    expect(approvalDiff(upd).map((d) => [d.label, d.from, d.to])).toEqual([["전화번호", "010-0000-0001", "010-0000-0002"], ["비고", "비움", "문 앞"]]);
+    expect(approvalBrief(upd).sub).toBe("같이 고친 비고는 바로 저장됨 · 메인 PC에서");
+    const batch = [{ id: 1, name: "문가을", status: "pending" as const }, { id: 2, name: "정하린", status: "pending" as const }];
+    expect(approvalBrief(approval({ id: 2, payload: { customer: { name: "정하린", region1: "가나동", status: "지원" } }, batch }))).toEqual({
+      text: "새 고객 · 가나동 · 지원",
+      sub: "함께 보낸 2명 중 2",
+    });
+  });
+
+  it("짧은 시각은 올해면 연도를 뺀다", () => {
+    expect(shortWhen("2026-12-18T07:05:00.000Z", "2026-12-21")).toBe("12. 18. 16:05");
+    expect(shortWhen("2025-12-31T16:30:00.000Z", "2026-12-21")).toBe("1. 1. 01:30");
+    expect(shortWhen("2025-11-20T06:40:00.000Z", "2026-12-21")).toBe("2025. 11. 20. 15:40");
+    expect(shortWhen(null)).toBe("-");
+  });
+});
+
 describe("감사 로그 내용", () => {
+  it("대상은 지금 이름, 지워졌으면 그렇게. 메인 PC에서 한 일은 덧붙인다", () => {
+    expect(auditTarget(log({ group: "customers", type: "customer_updated", subject: "한여름", data: { customerId: 3 } }))).toBe("한여름");
+    expect(auditTarget(log({ group: "customers", type: "customer_updated", data: { customerId: 3 } }))).toBe("지워진 고객");
+    expect(auditTarget(log({ group: "approvals", type: "approval_approved", subject: "박구름", data: { approvalId: 4, type: "provision_update" } }))).toBe("제공 내역 수정 · 박구름");
+    expect(auditTarget(log({ target: { id: 2, login: "lee.staff@example.com", name: null } }))).toBe("lee.staff@example.com");
+    expect(auditContent(log({ type: "user_approved", data: { user_id: 2, role: "staff", shared_device_id: 7 } }))).toMatch(/ · 메인 PC에서$/);
+    expect(auditGroupLabel("legacy")).toBe("예전 앱");
+    expect(auditGroupLabel(null)).toBe("그 밖");
+  });
+
   it("계정 변경은 바뀐 것만", () => {
     expect(auditDetail(log({ data: { user_id: 2, role: ["staff", "manager"], status: ["active", "active"] } }))).toBe("역할 담당자 → 책임자");
     expect(auditDetail(log({ data: { user_id: 2, role: ["staff", "staff"], status: ["active", "disabled"] } }))).toBe("사용 중 → 사용 중지");
@@ -184,6 +226,9 @@ describe("알림 내용", () => {
       text: "2023. 12. 16. 이전 기록 10건을 정리할 수 있어요.",
       tab: "data",
     });
+    // 오래된 비활성 고객은 기록 알림에 함께(#45)
+    expect(notificationText(n("old_records", { cutoff: "2023-12-16", provisions: 4, visits: 6, customers: 3 }), name).text).toBe("2023. 12. 16. 이전 기록 10건과 오래된 비활성 고객 3명을 정리할 수 있어요.");
+    expect(notificationText(n("old_records", { cutoff: "2023-12-16", customers: 3 }), name).text).toBe("2023. 12. 16. 기준 오래된 비활성 고객 3명을 정리할 수 있어요.");
     expect(notificationText(n("idle_device", { deviceId: 5, userId: 9, nodeName: "old-laptop" }), name).text).toContain("어떤 계정의 기기 old-laptop");
   });
 
@@ -202,7 +247,7 @@ describe("알림 내용", () => {
   it("새 버전과 업데이트 실패는 할 일을 함께", () => {
     expect(notificationLabel("update_available")).toBe("새 버전");
     expect(notificationText(n("update_available", { version: "0.2.0", current: "0.1.0" }), name)).toEqual({
-      text: "새 버전 0.2.0이 나왔어요(지금 0.1.0). 이 화면 위의 프로그램 버전에서 업데이트할 수 있어요.",
+      text: "새 버전 0.2.0이 나왔어요(지금 0.1.0). 이 화면의 ‘프로그램 버전’에서 업데이트할 수 있어요.",
       tab: null,
     });
     expect(notificationText(n("update_failed", { from: "0.1.0", to: "0.2.0", at: "2026-12-16T17:00:00.000Z" }), name).text).toBe(

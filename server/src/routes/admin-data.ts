@@ -11,6 +11,8 @@ import {
   type DumpRun,
   type DumpSource,
 } from "../backup.js";
+import { AUDIT_GROUPS, auditLogsByIds, auditSearch } from "../audit-view.js";
+import { CLEANUP_KINDS, CLEANUP_PAGE, cleanupRows } from "../cleanup-rows.js";
 import type { Pool } from "../db.js";
 import { readSnapshot } from "../db.js";
 import { HttpError } from "../errors.js";
@@ -18,29 +20,20 @@ import { requireAccess, requireManager, type AccessDeps } from "../gate.js";
 import {
   countOldRecords,
   cutoffDay,
-  deleteOldCustomers,
+  laterCustomers,
   listOldCustomers,
-  MAX_CUSTOMER_DELETE,
+  MAX_PURGE_CUSTOMERS,
+  oldCustomerTargets,
   PURGE_PHRASE,
-  purgeOldRecords,
+  purgeOldData,
 } from "../retention.js";
 import { text } from "../text.js";
 import { EXPORT_MAX } from "./stats.js";
 
-/** 감사 로그 종류 묶음(화면의 "종류" 고르기). 옮겨 온 예전 로그는 "전체"에서만 보인다. */
-export const AUDIT_GROUPS: Record<string, readonly string[]> = {
-  accounts: [
-    "user_first_access", "user_approved", "user_updated", "device_registered", "device_revoked", "device_unblocked", "manager_created_cli",
-    "user_created_main_pc", "account_shared", "pin_login", "pin_failed", "pin_locked", "pin_lock", "pin_changed", "pin_reset", "pin_unlocked",
-  ],
-  approvals: ["approval_requested", "approval_approved", "approval_rejected", "approval_cancelled"],
-  customers: ["customer_create", "customer_update", "customer_note_changed", "customer_delete", "customer_import", "customer_export"],
-  products: ["product_created", "product_updated", "product_deleted", "product_import", "category_policies_updated"],
-  provisions: ["provision_created", "provision_exchanged", "provision_note_changed", "provision_update", "provision_delete", "lifelove_cancel"],
-  data: ["records_purged", "customers_purged", "backup_exported", "update_started"],
-};
-
-const AUDIT_PAGE = 50;
+/** 감사 기록 한 쪽. */
+const AUDIT_PAGE = 20;
+/** 정리 판에 이름으로 먼저 보이는 고객 수. */
+const CUSTOMER_PREVIEW = 12;
 const day = z
   .string()
   .regex(/^\d{4}-\d{2}-\d{2}$/)
@@ -49,24 +42,22 @@ const auditQuery = z.object({
   group: z.enum(["all", ...Object.keys(AUDIT_GROUPS)] as [string, ...string[]]).default("all"),
   who: z.enum(["all", "actor", "target"]).default("all"),
   q: text().pipe(z.string().trim().max(100)).default(""),
-  /** 이 id보다 앞선 것(더 보기). */
-  before: z.coerce.number().int().positive().max(Number.MAX_SAFE_INTEGER).optional(),
+  page: z.coerce.number().int().min(1).max(100_000).default(1),
 });
 const visitBackupQuery = z
   .object({ from: day, to: day })
   .refine((v) => v.from <= v.to, { message: "시작일이 끝일보다 늦어요.", path: ["to"] });
-const purgeBody = z.object({ cutoff: day, confirm: z.string() });
-const customerDeleteBody = z.object({
+const purgeBody = z.object({
   cutoff: day,
+  confirm: z.string(),
+  /** 화면이 본 지울 고객과 그때의 판. 예전 화면처럼 보내지 않으면 기록만 지운다. */
   customers: z
     .array(z.object({ id: z.number().int().positive(), version: z.string().min(1).max(64) }))
-    .min(1)
-    .max(MAX_CUSTOMER_DELETE),
+    .max(MAX_PURGE_CUSTOMERS)
+    .optional(),
 });
+const cleanupRowsQuery = z.object({ kind: z.enum(CLEANUP_KINDS), page: z.coerce.number().int().min(1).max(100_000).default(1) });
 const backupBody = z.object({ password: z.string().min(MIN_PASSWORD, `암호는 ${MIN_PASSWORD}자 이상이어야 해요.`).max(200) });
-
-/** LIKE에서 %, _, \를 글자 그대로 찾게. */
-const likeEscape = (s: string) => s.replace(/[\\%_]/g, (c) => `\\${c}`);
 
 export interface AdminDataOptions {
   /** 백업 내보내기에 쓸 pg_dump. 없으면 백업 내보내기는 503. */
@@ -78,7 +69,7 @@ export interface AdminDataOptions {
 }
 
 /**
- * 관리 화면(7단계): 탭 배지, 감사 로그, 방문 기록 백업, 오래된 기록·고객 정리, 백업 내보내기.
+ * 관리 화면(7단계): 탭 배지, 감사 기록, 방문 기록 백업, 오래된 기록·고객 정리, 백업 내보내기.
  * 책임자만.
  */
 export function adminDataRouter(pool: Pool, deps: AccessDeps, now: () => Date, opts: AdminDataOptions = {}): Router {
@@ -97,61 +88,27 @@ export function adminDataRouter(pool: Pool, deps: AccessDeps, now: () => Date, o
     res.json({ pendingUsers: s.users, pendingApprovals: s.approvals, openNotifications: s.notifications });
   });
 
-  // 감사 로그. 최근 것부터 50개씩, before로 더 보기.
+  // 감사 기록. 최근 것부터 20개씩 쪽으로.
   r.get("/audit-logs", async (req, res) => {
     const qy = auditQuery.parse(req.query);
     const params: unknown[] = [];
-    const where: string[] = [];
     const p = (v: unknown) => {
       params.push(v);
       return `$${params.length}`;
     };
+    const where: string[] = [];
     if (qy.group !== "all") where.push(`l.type = ANY(${p(AUDIT_GROUPS[qy.group])}::text[])`);
-    if (qy.before) where.push(`l.id < ${p(qy.before)}`);
-    if (qy.q) {
-      const like = p(`%${likeEscape(qy.q)}%`);
-      const people = `SELECT id FROM users WHERE tailscale_login ILIKE ${like} OR display_name ILIKE ${like}`;
-      const actor = `(l.actor ILIKE ${like} OR l.actor IN (SELECT tailscale_login FROM users WHERE display_name ILIKE ${like}))`;
-      const target = `(l.data->>'user_id' IN (SELECT id::text FROM (${people}) t))`;
-      where.push(qy.who === "actor" ? actor : qy.who === "target" ? target : `(${actor} OR ${target})`);
-    }
-    const { rows } = await pool.query<{
-      id: number;
-      type: string;
-      actor: string | null;
-      actor_name: string | null;
-      created_at: Date;
-      data: Record<string, unknown>;
-      source: string;
-      target_id: number | null;
-      target_login: string | null;
-      target_name: string | null;
-    }>(
-      `SELECT l.id, l.type, l.actor, a.display_name AS actor_name, l.created_at, l.data, l.source,
-              t.id AS target_id, t.tailscale_login AS target_login, t.display_name AS target_name
-         FROM audit_logs l
-         LEFT JOIN users a ON a.tailscale_login = l.actor
-         -- 옮겨 온 예전 로그의 user_id는 숫자가 아닐 수 있다. AND로 거르면 Postgres가 형 변환을 먼저 할 수 있어 CASE로 막는다.
-         LEFT JOIN users t ON t.id = CASE WHEN l.data->>'user_id' ~ '^[0-9]{1,18}$' THEN (l.data->>'user_id')::bigint END
-        ${where.length ? `WHERE ${where.join(" AND ")}` : ""}
-        ORDER BY l.id DESC
-        LIMIT ${AUDIT_PAGE + 1}`,
-      params,
-    );
-    const page = rows.slice(0, AUDIT_PAGE);
-    res.json({
-      logs: page.map((l) => ({
-        id: l.id,
-        type: l.type,
-        at: l.created_at,
-        actor: l.actor,
-        actorName: l.actor_name || null,
-        target: l.target_id === null ? null : { id: l.target_id, login: l.target_login, name: l.target_name || null },
-        data: l.data,
-        source: l.source,
-      })),
-      next: rows.length > AUDIT_PAGE ? page[page.length - 1]!.id : null,
+    if (qy.q) where.push(auditSearch(qy.q, qy.who, p));
+    const cond = where.length ? `WHERE ${where.join(" AND ")}` : "";
+    const out = await readSnapshot(pool, async (c) => {
+      const { rows: n } = await c.query<{ n: number }>(`SELECT count(*)::int AS n FROM audit_logs l ${cond}`, params);
+      const { rows } = await c.query<{ id: number }>(
+        `SELECT l.id FROM audit_logs l ${cond} ORDER BY l.created_at DESC, l.id DESC LIMIT ${AUDIT_PAGE} OFFSET ${(qy.page - 1) * AUDIT_PAGE}`,
+        params,
+      );
+      return { total: n[0]!.n, page: qy.page, pageSize: AUDIT_PAGE, logs: await auditLogsByIds(c, rows.map((x) => x.id)) };
     });
+    res.json(out);
   });
 
   // 방문 기록 백업(예전 앱의 데이터 관리 탭). 방문 한 건마다 한 줄. 끝일 포함.
@@ -175,30 +132,32 @@ export function adminDataRouter(pool: Pool, deps: AccessDeps, now: () => Date, o
     res.json({ visits: visits.map((v) => ({ day: v.visit_date, customerId: v.customer_id, customerRef: v.customer_ref_id ?? v.legacy_customer_id, name: v.name })) });
   });
 
-  // 오래된 기록(3년) 건수 미리 보기와 지우기.
+  // 3년 지난 기록 정리(#45): 기록 건수와 함께 지울 고객. targets는 정리할 때 그대로 돌려받아, 화면이 보지 못한 고객은 지우지 않는다.
   r.get("/cleanup/records", async (_req, res) => {
     const cutoff = cutoffDay(now());
-    res.json({ cutoff, counts: await countOldRecords(pool, cutoff), phrase: PURGE_PHRASE });
+    const out = await readSnapshot(pool, async (c) => ({
+      counts: await countOldRecords(c, cutoff, await laterCustomers(c, cutoff)),
+      targets: await oldCustomerTargets(c, cutoff),
+      first: (await listOldCustomers(c, cutoff, CUSTOMER_PREVIEW)).customers,
+    }));
+    // total은 이번에 실제로 지울 수. 한 번에 다 못 지우면 남는 수를 more로 알린다.
+    const targets = out.targets.slice(0, MAX_PURGE_CUSTOMERS);
+    res.json({ cutoff, counts: out.counts, phrase: PURGE_PHRASE, customers: { total: targets.length, more: out.targets.length - targets.length, first: out.first, targets } });
+  });
+
+  // 지울 것을 종류마다 실제 줄로(읽기만).
+  r.get("/cleanup/rows", async (req, res) => {
+    const { kind, page } = cleanupRowsQuery.parse(req.query);
+    const cutoff = cutoffDay(now());
+    res.json({ cutoff, kind, page, pageSize: CLEANUP_PAGE, ...(await cleanupRows(pool, cutoff, kind, page)) });
   });
 
   r.post("/cleanup/records", async (req, res) => {
     const body = purgeBody.parse(req.body);
     if (body.confirm !== PURGE_PHRASE) throw new HttpError(400, "CONFIRM_MISMATCH", "삭제 확인 문구가 일치하지 않아요.");
     const me = req.access!.user;
-    const deleted = await purgeOldRecords(pool, body.cutoff, now(), { id: me.id, login: me.tailscale_login });
-    res.json({ cutoff: body.cutoff, deleted });
-  });
-
-  // 오래된 비활성 고객 명단과 지우기.
-  r.get("/cleanup/customers", async (_req, res) => {
-    const cutoff = cutoffDay(now());
-    res.json({ cutoff, ...(await listOldCustomers(pool, cutoff)) });
-  });
-
-  r.post("/cleanup/customers", async (req, res) => {
-    const body = customerDeleteBody.parse(req.body);
-    const me = req.access!.user;
-    res.json(await deleteOldCustomers(pool, body.customers, body.cutoff, now(), { id: me.id, login: me.tailscale_login }));
+    const out = await purgeOldData(pool, body.cutoff, body.customers, now(), { id: me.id, login: me.tailscale_login });
+    res.json({ cutoff: body.cutoff, deleted: out.records, customers: out.customers });
   });
 
   // 백업 내보내기: 전체 DB를 정한 암호로 암호화한 한 파일. 한 번에 하나만.

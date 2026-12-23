@@ -1,5 +1,5 @@
 import { focusManager } from "@tanstack/react-query";
-import { screen, waitFor, within } from "@testing-library/react";
+import { cleanup, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { device, me } from "../test/fixtures";
@@ -45,6 +45,18 @@ describe("접속 상태별 화면", () => {
     state = me();
     await userEvent.keyboard("{Enter}");
     expect(await screen.findByRole("navigation", { name: "메뉴" })).toBeInTheDocument();
+  });
+
+  it("기기 수 초과 안내는 역할마다 실제로 있는 길을 적는다(책임자의 내 정보에는 탭이 없다)", async () => {
+    let state = me({ state: "device_limit", device: null, activeDevices: 3 });
+    mockFetch({ "GET /api/me": () => ({ body: state }) });
+    renderApp();
+    expect(await screen.findByText(/내 정보의 ‘내 기기’로 가서/)).toHaveTextContent("다른 책임자에게 해제를 요청하세요.");
+    expect(screen.queryByText(/계정·기기/)).not.toBeInTheDocument();
+    cleanup();
+    state = { ...state, user: staff().user };
+    renderApp();
+    expect(await screen.findByText(/내 정보 → 계정·기기로 가서/)).toBeInTheDocument();
   });
 
   it("등록된 기기 수를 모르면 다 찼다고만 적는다", async () => {
@@ -96,15 +108,15 @@ describe("접속 상태별 화면", () => {
 });
 
 describe("메뉴와 역할", () => {
-  it("책임자는 관리 메뉴와 확인 안 한 알림 수를 본다", async () => {
+  it("책임자는 관리 메뉴와 처리할 일(승인 요청 + 승인 대기 계정) 수를 본다", async () => {
     mockFetch({
       "GET /api/me": () => ({ body: me() }),
-      "GET /api/admin/summary": () => ({ body: { pendingUsers: 0, pendingApprovals: 0, openNotifications: 2 } }),
+      "GET /api/admin/summary": () => ({ body: { pendingUsers: 1, pendingApprovals: 2, openNotifications: 9 } }),
     });
     renderApp();
     const nav = await screen.findByRole("navigation", { name: "메뉴" });
     const admin = within(nav).getByRole("link", { name: /관리/ });
-    await waitFor(() => expect(admin).toHaveAccessibleName("관리 확인 안 한 알림 2건"));
+    await waitFor(() => expect(admin).toHaveAccessibleName("관리 처리할 일 3건"));
   });
 
   it("옆 줄 메뉴는 오늘·창구·고객·상품·기록 순서이고, 맨 아래 동그라미가 내 정보로 간다", async () => {
