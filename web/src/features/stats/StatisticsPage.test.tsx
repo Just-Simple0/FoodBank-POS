@@ -1244,7 +1244,7 @@ describe("새로 찾는 동안", () => {
     ["/records/life", "lifelove", "생명사랑 제공 내역", life()],
   ])("%s: 0건이던 화면은 답이 올 때까지 앞에 찾은 말 그대로 둔다", async (path, key, what, found) => {
     const user = userEvent.setup();
-    let answer = () => {};
+    let answer: (() => void) | undefined;
     base(me(), {
       [`GET /api/stats/${key}`]: async (u) => {
         const q = u.searchParams.get("q");
@@ -1259,10 +1259,11 @@ describe("새로 찾는 동안", () => {
     const none = await screen.findByText(`‘박가’로 찾은 ${what}이 없어요`);
     await user.clear(search());
     await user.type(search(), "김하늘");
-    // 새 말로 물었지만 아직 답이 없다
+    // 새 말로 물었지만 아직 답이 없다(적는 사이의 말로 물은 것이 아니라)
+    await waitFor(() => expect(answer).toBeDefined());
     await waitFor(() => expect(none.closest("[aria-busy]")).toHaveAttribute("aria-busy", "true"));
     expect(screen.queryByText(/‘김하늘’(으)?로 찾은/)).toBeNull();
-    act(() => answer());
+    act(() => answer!());
     expect(await screen.findByRole("row", { name: /김하늘/ })).toBeInTheDocument();
   });
 });

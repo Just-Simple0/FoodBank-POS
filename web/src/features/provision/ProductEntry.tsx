@@ -45,7 +45,7 @@ type Message = { tone: "info" | "error" | "done"; text: string; create?: NewProd
 
 /** 담았다는 글이 떠 있는 시간. */
 const DONE_MS = 3000;
-const BAD_BARCODE = "바코드 숫자가 맞지 않아요. 다시 찍거나 이름으로 찾아 주세요.";
+export const BAD_BARCODE = "바코드 숫자가 맞지 않아요. 다시 찍거나 이름으로 찾아 주세요.";
 const NOT_FOUND_NOW = "상품을 찾지 못했어요. 연결을 확인하고 Enter를 다시 눌러 주세요.";
 const BAD_QTY: Message = { tone: "error", text: `수량은 1부터 ${MAX_QTY}까지 적을 수 있어요.`, qty: true };
 /** 한꺼번에 몰아 들어온 숫자가 이만큼이면 바코드로 본다. 사람 손으로는 이렇게 몰아 칠 수 없다. */

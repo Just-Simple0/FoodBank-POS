@@ -971,6 +971,37 @@ describe("고객이 이어서 올 때", () => {
     expect(entry()).toHaveFocus();
   });
 
+  it("찾기 칸에 바코드가 잘못 읽히면 이름으로 찾지 않고 다시 찍으라고 알린다", async () => {
+    const { calls } = routes();
+    const user = await addCustomer();
+    const box = await customerBox();
+    for (const wrong of ["2000000000016", "200000000"]) {
+      const before = rings();
+      await user.type(box, `${wrong}{Enter}`);
+      expect(await screen.findByText(/바코드 숫자가 맞지 않아요/)).toBeInTheDocument();
+      expect(rings()).toBe(before + 1);
+      expect(box).toHaveValue("");
+    }
+    expect(calls.some((c) => c.url.includes("/api/products/barcode/"))).toBe(false);
+    await user.type(box, "2000000000015{Enter}");
+    expect(await screen.findByRole("table", { name: "담은 물품" })).toBeInTheDocument();
+    expect(screen.queryByText(/바코드 숫자가 맞지 않아요/)).not.toBeInTheDocument();
+  });
+
+  it("이미 대기에 있다고 알린 고객을 빼면 그 안내도 사라진다", async () => {
+    routes();
+    const user = userEvent.setup();
+    renderApp("/provision");
+    const box = await customerBox();
+    await pickCustomer(user, box, "김하", "김하늘");
+    await card("김하늘");
+    await pickCustomer(user, box, "김하", "김하늘");
+    expect(await screen.findByText("김하늘님은 이미 대기에 있어요.")).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "김하늘 대기에서 빼기" }));
+    await waitFor(() => expectNoQueue());
+    expect(screen.queryByText("김하늘님은 이미 대기에 있어요.")).not.toBeInTheDocument();
+  });
+
   it("담던 고객을 빼면 다음 고객을 저절로 고르지 않고 찾기 칸으로 간다", async () => {
     routes(sea);
     const user = await addCustomer();

@@ -28,7 +28,7 @@ import { alertBlocked } from "../../lib/alertSound";
 import { cn } from "../../lib/cn";
 import { formatCount, formatDateTime, formatDay, formatPhone, todayKst } from "../../lib/format";
 import { josa } from "../../lib/josa";
-import { categoryViolations, formatPoints, POINT_LIMIT, type Violation } from "../../lib/points";
+import { categoryViolations, formatPoints, isEan13, POINT_LIMIT, type Violation } from "../../lib/points";
 import { CartTable } from "./CartTable";
 import { cartCount, cartReducer, cartTotal, emptyCart, lineKey, type Cart, type CartAction, type CartLine } from "./cart";
 import { CustomerSearch, type CustomerSearchHandle, type Refusal } from "./CustomerSearch";
@@ -36,7 +36,7 @@ import { draftKey, loadDraft, saveDraft } from "./draft";
 import { limitChips, pointParts, type ServerWarnings } from "./limits";
 import { NoteField } from "./NoteField";
 import { focusPanel } from "./NewProductPanel";
-import { panelOpen, panelText, ProductEntry, SEARCHING, type EntryBusy, type ProductEntryHandle } from "./ProductEntry";
+import { BAD_BARCODE, panelOpen, panelText, ProductEntry, SEARCHING, type EntryBusy, type ProductEntryHandle } from "./ProductEntry";
 import { RecordBar, Why, wideButton, type RecordBarHandle } from "./RecordBar";
 import { LimitChips, ScoreCard } from "./ScoreCard";
 import { useCartShortcuts, useStrayDigits } from "./useCartShortcuts";
@@ -190,6 +190,11 @@ export function ProvideTab() {
 
   /** 초점이 찾기 칸에 있을 때 찍힌 바코드. 담는 고객이 있으면 그 고객에게 담고, 없으면 먼저 고르게 한다. */
   function scanned(code: string): Refusal | void {
+    if (!isEan13(code)) {
+      // 상품 칸에서 잘못 읽힌 것과 같다(#40 1).
+      alertBlocked();
+      return { kind: "error", text: BAD_BARCODE };
+    }
     if (!active) {
       return { kind: "note", text: queue.visitors.length > 0 ? "담을 고객을 먼저 골라 주세요.\n빈 찾기 칸에서 ↓로 대기 고객에 가서 Enter를 누르면 돼요." : "고객을 먼저 대기에 넣고 골라 주세요." };
     }
@@ -212,6 +217,8 @@ export function ProvideTab() {
 
   /** 대기에서 뺀 뒤 초점: 담던 고객을 뺐으면 고객 찾기 칸, 다른 고객을 뺐으면 그다음 고객. */
   function removeVisitor(customerId: number) {
+    // "이미 대기에 있어요" 같은 안내가 빠진 고객을 가리킨 채 남지 않게.
+    searchRef.current?.clearNote();
     const i = queue.visitors.findIndex((v) => v.customerId === customerId);
     const next = queue.active === customerId ? undefined : (queue.visitors[i + 1] ?? queue.visitors[i - 1]);
     dispatch({ type: "remove", customerId });

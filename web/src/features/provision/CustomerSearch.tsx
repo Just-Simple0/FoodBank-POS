@@ -11,7 +11,6 @@ import { Note } from "../../components/Note";
 import { cn } from "../../lib/cn";
 import { formatDay, formatPhone } from "../../lib/format";
 import { josa } from "../../lib/josa";
-import { isEan13 } from "../../lib/points";
 
 export interface CustomerSearchHandle {
   focus: () => void;
@@ -143,8 +142,8 @@ export const CustomerSearch = forwardRef<
     setOpen(false);
   }
 
-  /** 이름을 적다 만 뒤에 찍혔을 수도 있으니 끝의 13자리를 본다. */
-  const barcode = onScan ? /\d{13}$/.exec(q.trim())?.[0] : undefined;
+  /** 이름을 적다 만 뒤에 찍혔을 수도 있으니 끝의 13자리를 본다. 숫자뿐이면 이름이 아니라 잘못 읽힌 바코드다. 맞는 바코드인지는 받는 쪽이 본다. */
+  const barcode = onScan ? /\d{13}$|^\d{8,}$/.exec(q.trim())?.[0] : undefined;
   function takeScan(code: string) {
     pickSeq.current++;
     const refused = onScan?.(code);
@@ -165,7 +164,7 @@ export const CustomerSearch = forwardRef<
         // 안내를 읽었으면 다시 목록으로.
         setRefusal(null);
         setOpen(true);
-      } else if (barcode && isEan13(barcode)) takeScan(barcode);
+      } else if (barcode) takeScan(barcode);
       else if (current) void pick(current);
       else if (failed) void search.refetch();
       else {
