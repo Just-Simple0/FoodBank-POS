@@ -15,6 +15,7 @@ import { PageHeader } from "../../components/PageHeader";
 import { Segmented } from "../../components/Segmented";
 import { FillPage, SplitView } from "../../components/SidePanel";
 import { toastError } from "../../components/toast";
+import { useJustAdded } from "../../lib/addMany";
 import { formatDay, formatPhone, todayKst } from "../../lib/format";
 import { josa } from "../../lib/josa";
 import { useSlashFocus } from "../../lib/useSlashFocus";
@@ -76,7 +77,9 @@ function CustomerList({ target }: { target: EditorTarget | null }) {
   const location = useLocation();
   const [sp, setSp] = useSearchParams();
   const params = readParams(sp, manager);
-  const list = useCustomerList(params);
+  // 방금 여러 명을 함께 추가했으면 그 고객들을 맨 앞에 둔다(새 고객은 방문이 없어 보통은 맨 뒤다). 찾는 조건을 바꾸면 푼다.
+  const added = useJustAdded();
+  const list = useCustomerList(added.ids.length ? { ...params, first: added.ids } : params);
   const [exporting, setExporting] = useState(false);
   const openId = target?.kind === "edit" ? target.id : null;
 
@@ -86,6 +89,7 @@ function CustomerList({ target }: { target: EditorTarget | null }) {
   useSlashFocus(searchRef);
 
   const update = (patch: Partial<ListParams>) => {
+    if (patch.page === undefined) added.clear();
     // 판이 열려 있으면 그 판을 연 길(state)을 지킨 채 조건만 바꾼다.
     setSp(writeParams({ ...params, page: 1, ...patch }, manager), { replace: true, state: location.state });
   };
@@ -328,6 +332,10 @@ function CustomerList({ target }: { target: EditorTarget | null }) {
               focusRef={panelFocus}
               restoreFocus={returnFocus}
               onDeleted={onDeleted}
+              onCreatedMany={(ids) => {
+                added.add(ids);
+                nav.closeToAll();
+              }}
             />
           )
         }
@@ -404,6 +412,7 @@ function CustomerList({ target }: { target: EditorTarget | null }) {
                       follow.current = setTimeout(() => openLatest.current(c.id, false), FOLLOW_MS);
                     }
               }
+              rowClass={(c) => added.rowClass(c.id)}
               focusRowsRef={focusRows}
               compactPager={split}
               footHint={

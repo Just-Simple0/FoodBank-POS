@@ -9,7 +9,7 @@ vi.mock("sonner", () => {
   return { toast: { success: make("success"), info: make("info"), error: make("error"), dismiss: (id: string) => calls.dismissed.push(id) } };
 });
 
-import { MAX_TOASTS, resetToastsForTest, toastError, toastInfo, toastSuccess } from "./toast";
+import { dismissToast, MAX_TOASTS, resetToastsForTest, toastError, toastInfo, toastSuccess, toastUndo } from "./toast";
 
 describe("짧은 알림", () => {
   beforeEach(() => {
@@ -52,6 +52,28 @@ describe("짧은 알림", () => {
     toastError(new Error("안 됐어요"));
     expect(calls.shown[0]!.opts.duration).toBe(3000);
     expect(calls.shown[1]!.opts).toMatchObject({ duration: Infinity, closeButton: true });
+  });
+
+  it("되돌리기가 있는 알림은 조금 더 오래 두고, 되돌릴 수 없게 되면 거둘 수 있다", () => {
+    const undo = vi.fn();
+    const id = toastUndo("뺐어요", undo);
+    expect(calls.shown[0]).toMatchObject({ kind: "success", id });
+    const opts = calls.shown[0]!.opts as { duration: number; action: { label: string; onClick: () => void } };
+    expect(opts.duration).toBeGreaterThan(3000);
+    expect(opts.action.label).toBe("되돌리기");
+    opts.action.onClick();
+    expect(undo).toHaveBeenCalledTimes(1);
+    dismissToast(toastUndo("뺐어요", undo));
+    expect(calls.dismissed).toEqual([calls.shown[1]!.id]);
+  });
+
+  it("되돌리기가 있는 알림은 오류 3개가 있어도 가장 오래된 오류 자리에 띄운다", () => {
+    toastError(new Error("a"));
+    toastError(new Error("b"));
+    toastError(new Error("c"));
+    const id = toastUndo("뺐어요", vi.fn());
+    expect(calls.dismissed).toEqual([calls.shown[0]!.id]);
+    expect(calls.shown.at(-1)).toMatchObject({ kind: "success", id });
   });
 
   it("닫히거나 저절로 사라진 알림은 세지 않는다", () => {

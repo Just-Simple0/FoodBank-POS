@@ -1,6 +1,7 @@
 import express, { Router, type Request } from "express";
 import { z } from "zod";
 import { audit } from "../access.js";
+import { assertNoBlocked, batchDone, batchRequestId, batchRows, MAX_BATCH, parseBatch, type BlockedRow } from "../batch.js";
 import {
   customerInput,
   diffFields,
@@ -12,6 +13,7 @@ import {
   NAME_NORM_SQL,
   nameNormSql,
   normalizeName,
+  parseBirth,
   STATUSES,
   type Changes,
   type FieldName,
@@ -25,6 +27,7 @@ import {
   lockCustomer,
   notFound,
   requestApproval,
+  sameCustomers,
   stale,
   updateCustomer,
   type CustomerWithVersion,
@@ -51,6 +54,8 @@ const listQuery = z.object({
   sort: z.enum(["name", "birth", "region1", "lastVisit"]).default("name"),
   dir: z.enum(["asc", "desc"]).default("asc"),
   page: z.coerce.number().int().min(1).max(100000).default(1),
+  /** 맨 앞에 둘 고객 번호(쉼표로). 방금 여러 명을 추가한 뒤 새 고객이 바로 보이게(#38). */
+  first: z.string().regex(/^\d{1,15}(,\d{1,15}){0,49}$/).optional(),
 });
 const createBody = (today: () => string) => z.object({ customer: customerInput(today), allowDuplicate: z.boolean().default(false) });
 const updateBody = (today: () => string) =>
@@ -61,6 +66,14 @@ const updateBody = (today: () => string) =>
     /** 화면에서 고친 칸. 적혀 있으면 그 칸만 본다. */
     fields: z.array(z.enum(FIELD_NAMES as [FieldName, ...FieldName[]])).min(1).max(FIELD_NAMES.length).optional(),
   });
+/** seen: 점검에서 이미 본, 이름·생년월일이 같은 고객. 그사이 더 생겼으면 저장하지 않고 다시 보게 한다. */
+const batchBody = z.object({
+  requestId: batchRequestId,
+  customers: batchRows,
+  seen: z.array(z.array(z.number().int().positive()).max(1000)).max(MAX_BATCH).default([]),
+});
+/** 점검은 덜 적은 줄도 함께 보낸다(빈 칸·형식은 화면이 본다). */
+const batchCheckBody = z.object({ customers: batchRows.pipe(z.array(z.object({ name: text().pipe(z.string().max(200)), birth: z.string().max(40) }))) });
 const deleteBody = z.object({ version: z.string().min(1).max(64) });
 /** 엑셀 올리기 본문(5,000줄)은 다른 요청보다 크게 받는다. 신원·권한 확인을 지난 뒤에만 읽는다. */
 const importJson = express.json({ limit: "8mb" });
@@ -175,9 +188,11 @@ export function customersRouter(pool: Pool, deps: AccessDeps, now: () => Date): 
     const { where, params } = listFilter(qy.q, manager(req) ? qy.status : "지원", manager(req));
     const order = `${SORTS[qy.sort]} ${qy.dir === "asc" ? "ASC" : "DESC"} NULLS LAST, c.name COLLATE "C", c.id`;
     params.push(LIST_PAGE_SIZE, (qy.page - 1) * LIST_PAGE_SIZE);
+    const paging = `LIMIT $${params.length - 1} OFFSET $${params.length}`;
+    const first = qy.first?.split(",").map(Number);
     const { rows } = await pool.query<ListRow>(
-      `${listSql(where)} ORDER BY ${order} LIMIT $${params.length - 1} OFFSET $${params.length}`,
-      params,
+      `${listSql(where)} ORDER BY ${first ? `(c.id = ANY($${params.length + 1}::bigint[])) DESC, ` : ""}${order} ${paging}`,
+      first ? [...params, first] : params,
     );
     const total = rows[0]?.total ?? (qy.page > 1 ? await countList(pool, where, params.slice(0, -2)) : 0);
     res.json({ customers: rows.map((c) => listView(c, manager(req))), total, page: qy.page, pageSize: LIST_PAGE_SIZE });
@@ -256,6 +271,52 @@ export function customersRouter(pool: Pool, deps: AccessDeps, now: () => Date): 
       const id = await insertCustomer(c, v, actor(req));
       await audit(c, "customer_create", actor(req), { customerId: id, duplicate: body.allowDuplicate });
       return { status: 201, body: { customer: { id } } };
+    });
+    res.status(out.status).json(out.body);
+  });
+
+  // 이어서 적은 고객을 저장하기 전 점검(#38): 줄마다 이름·생년월일이 같은 고객. 담당자는 지원 고객만 견준다. 아무것도 바꾸지 않는다.
+  r.post("/batch/check", async (req, res) => {
+    const { customers } = batchCheckBody.parse(req.body);
+    const people = customers.map((p) => ({ name: p.name, birth: parseBirth(p.birth, today()) }));
+    const found = await sameCustomers(pool, people, !manager(req));
+    res.json({ rows: found.map((same) => ({ same })) });
+  });
+
+  // 여러 명을 한 번에 추가(#38). 책임자는 바로, 담당자는 한 명씩 승인 요청(한 트랜잭션이라 요청 시각이 같아 함께 보낸 것으로 묶인다).
+  // 하나라도 막히면 아무것도 저장하지 않는다. 같은 고객은 막지 않지만, 점검에서 보지 못한 고객이 생겼으면(DUPLICATE) 다시 보게 한다.
+  r.post("/batch", async (req, res) => {
+    const body = batchBody.parse(req.body);
+    const people = parseBatch(customerInput(today), body.customers);
+    const isManager = manager(req);
+    const out = await withTx(pool, async (c) => {
+      const reply = (ids: number[]) => (isManager ? { status: 201, body: { ids } } : { status: 202, body: { approvals: ids } });
+      const done = await batchDone(c, body.requestId, actor(req), isManager ? "customer_create" : "approval_requested", isManager ? "customerId" : "approvalId");
+      if (done) return reply(done);
+      // 고객을 바꾸는 다른 일과 같은 순서(표 → 이름·생년월일). 이름은 늘 같은 순서로 잠가 두 묶음이 엇갈려 기다리지 않게 한다.
+      if (isManager) await c.query("LOCK TABLE customers IN ROW EXCLUSIVE MODE");
+      const dups = new Map<number, number[]>();
+      const order = people.map((p, i) => ({ i, key: `${normalizeName(p.name)}|${p.birth}` })).sort((a, b) => (a.key < b.key ? -1 : a.key > b.key ? 1 : a.i - b.i));
+      for (const { i } of order) dups.set(i, await findDuplicates(c, people[i]!.name, people[i]!.birth, { supportOnly: !isManager }));
+      const blocked: BlockedRow[] = [];
+      people.forEach((_, i) => {
+        const unseen = dups.get(i)!.filter((id) => !body.seen[i]?.includes(id));
+        if (unseen.length) blocked.push({ row: i + 1, code: "DUPLICATE", customerIds: dups.get(i)! });
+      });
+      assertNoBlocked(blocked);
+      const ids: number[] = [];
+      const extra = { request_id: body.requestId };
+      for (const [i, v] of people.entries()) {
+        const duplicate = dups.get(i)!.length > 0;
+        if (!isManager) {
+          ids.push(await requestApproval(c, { type: "customer_add", payload: { customer: v, allowDuplicate: duplicate } }, actor(req), extra));
+          continue;
+        }
+        const id = await insertCustomer(c, v, actor(req));
+        await audit(c, "customer_create", actor(req), { customerId: id, duplicate, ...extra });
+        ids.push(id);
+      }
+      return reply(ids);
     });
     res.status(out.status).json(out.body);
   });

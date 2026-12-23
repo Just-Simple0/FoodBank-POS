@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
 import { after, before, beforeEach, describe, it } from "node:test";
 import request from "supertest";
 import { createApp } from "../src/app.js";
@@ -876,5 +877,117 @@ describe("내보내기", () => {
       log.rows.map((x) => x.data),
       [{ count: 1 }, { count: 2 }],
     );
+  });
+});
+
+describe("고객 여러 명 한 번에 추가(#38)", () => {
+  const three = () => [form(), form({ name: "한가람", birth: "1952.4.3" }), form({ name: "오하늘", birth: "19600819", note: "오전만" })];
+
+  it("책임자는 바로 넣고 고객마다 감사 기록을 남긴다. 다시 보내도 한 번만 들어가고, 목록 맨 앞에 둘 수 있다", async () => {
+    const old = await customer();
+    const body = { requestId: randomUUID(), customers: three() };
+    const res = await as(manager).post("/api/customers/batch", body);
+    assert.equal(res.status, 201);
+    assert.equal(res.body.ids.length, 3);
+    const { rows } = await pool.query("SELECT name, birth, phone_primary FROM customers WHERE id = ANY($1::bigint[]) ORDER BY id", [res.body.ids]);
+    assert.deepEqual(rows.map((c) => [c.name, c.birth]), [["박구름", "1950-07-01"], ["한가람", "1952-04-03"], ["오하늘", "1960-08-19"]]);
+    assert.equal(await count("SELECT count(*) AS n FROM audit_logs WHERE type = 'customer_create'"), 3);
+    assert.deepEqual((await as(manager).post("/api/customers/batch", body)).body, res.body);
+    assert.equal(await count("SELECT count(*) AS n FROM customers"), 4);
+
+    await pool.query("INSERT INTO visits(customer_id, visit_date, period_key) VALUES ($1, '2026-12-01', '26-27')", [old]);
+    const list = (q: string) => as(manager).get(`/api/customers?sort=lastVisit&dir=desc${q}`).then((r) => r.body.customers.map((c: { id: number }) => c.id));
+    assert.equal((await list(""))[0], old);
+    assert.equal((await list(`&first=${res.body.ids.join(",")}`))[3], old);
+    assert.equal((await as(manager).get("/api/customers?first=1;2")).status, 400);
+  });
+
+  it("담당자는 같은 시각의 승인 요청 N건이 되고, 한 명씩 승인·거부된다. 다시 보내도 늘지 않는다", async () => {
+    const body = { requestId: randomUUID(), customers: three() };
+    const res = await as(staff).post("/api/customers/batch", body);
+    assert.equal(res.status, 202);
+    assert.equal(res.body.approvals.length, 3);
+    assert.deepEqual((await as(staff).post("/api/customers/batch", body)).body, res.body);
+    assert.equal(await count("SELECT count(*) AS n FROM customers"), 0);
+    assert.equal(await count("SELECT count(*) AS n FROM approvals WHERE status = 'pending' AND type = 'customer_add'"), 3);
+    assert.equal(await count("SELECT count(DISTINCT requested_at) AS n FROM approvals"), 1);
+    assert.equal(await count("SELECT count(*) AS n FROM notifications WHERE kind = 'pending_approval'"), 3);
+    assert.equal(await count("SELECT count(*) AS n FROM audit_logs WHERE type = 'approval_requested'"), 3);
+    // 관리의 「함께 보낸 등록」과 담당자의 오늘 카드 한 줄
+    const list = await as(manager).get("/api/admin/approvals");
+    assert.deepEqual(list.body.approvals[0].batch.map((b: { name: string }) => b.name), ["박구름", "한가람", "오하늘"]);
+    const today = await as(staff).get("/api/dashboard");
+    assert.equal(today.status, 200);
+    assert.deepEqual([today.body.requests.count, today.body.requests.oldest.length, today.body.requests.oldest[0].more], [3, 1, 2]);
+
+    const [a, b] = res.body.approvals;
+    assert.equal((await as(manager).post(`/api/admin/approvals/${a}/approve`)).status, 200);
+    assert.equal((await as(manager).post(`/api/admin/approvals/${b}/reject`)).status, 200);
+    assert.equal(await count("SELECT count(*) AS n FROM customers"), 1);
+    assert.equal(await count("SELECT count(*) AS n FROM approvals WHERE status = 'pending'"), 1);
+  });
+
+  it("한 줄이라도 틀리면 하나도 저장하지 않고 줄 번호와 칸을 알려 준다", async () => {
+    for (const who of [manager, staff]) {
+      const res = await as(who).post("/api/customers/batch", { requestId: randomUUID(), customers: [form(), form({ name: "", birth: "1955-13-02" }), form({ note: "800101-1234567" })] });
+      assert.equal(res.status, 400);
+      assert.equal(res.body.error, "BATCH_BLOCKED");
+      assert.deepEqual(res.body.details.rows, [{ row: 2, code: "BAD_INPUT", fields: ["name", "birth"] }, { row: 3, code: "BAD_INPUT", fields: ["note"] }]);
+    }
+    assert.equal(await count("SELECT count(*) AS n FROM customers"), 0);
+    assert.equal(await count("SELECT count(*) AS n FROM approvals"), 0);
+    const many = Array.from({ length: 51 }, (_, i) => form({ name: `고객${i}` }));
+    assert.equal((await as(manager).post("/api/customers/batch", { requestId: randomUUID(), customers: many })).status, 400);
+  });
+
+  it("점검에서 보지 못한 같은 고객이 있으면 저장하지 않고 다시 보게 하고, 보고 나면 그대로 넣는다", async () => {
+    const id = await customer({ name: "박구름", birth: "1950-07-01" });
+    const stopped = await customer({ name: "한 가람", birth: "1952-04-03", status: "중단" });
+    const send = (who: { ip: string }, seen?: number[][]) => as(who).post("/api/customers/batch", { requestId: randomUUID(), customers: three(), ...(seen ? { seen } : {}) });
+    const res = await send(manager);
+    assert.equal(res.status, 409);
+    assert.deepEqual(res.body.details.rows, [{ row: 1, code: "DUPLICATE", customerIds: [id] }, { row: 2, code: "DUPLICATE", customerIds: [stopped] }]);
+    // 담당자는 볼 수 있는(지원) 고객만 견준다
+    assert.deepEqual((await send(staff)).body.details.rows, [{ row: 1, code: "DUPLICATE", customerIds: [id] }]);
+    assert.equal(await count("SELECT count(*) AS n FROM customers"), 2);
+    assert.equal((await send(manager, [[id], [stopped]])).status, 201);
+    assert.equal(await count("SELECT count(*) AS n FROM customers"), 5);
+    assert.equal(await count("SELECT count(*) AS n FROM audit_logs WHERE type = 'customer_create' AND data->>'duplicate' = 'true'"), 2);
+  });
+
+  it("같은 고객이 열 명이 넘어도, 점검 뒤에 생긴 한 명을 놓치지 않는다", async () => {
+    const one = { name: "박구름", birth: "1950-07-01" };
+    for (let i = 0; i < 10; i++) await customer(one);
+    const check = async () => (await as(manager).post("/api/customers/batch/check", { customers: [one] })).body.rows[0].same.map((x: { id: number }) => x.id) as number[];
+    const send = (seen: number[]) => as(manager).post("/api/customers/batch", { requestId: randomUUID(), customers: [three()[0]!], seen: [seen] });
+    const seen = await check();
+    await customer(one);
+    assert.equal((await send(seen)).status, 409);
+    const again = await check();
+    assert.equal(again.length, 11);
+    assert.equal((await send(again)).status, 201);
+  });
+
+  it("점검은 줄마다 같은 고객의 행정구역·최근 방문을 알려 준다. 담당자에게는 지원 고객만", async () => {
+    const id = await customer({ name: "박구름", birth: "1950-07-01", region1: "가나동" });
+    await customer({ name: "한가람", birth: "1952-04-03", status: "중단" });
+    await pool.query("INSERT INTO visits(customer_id, visit_date, period_key) VALUES ($1, '2026-12-01', '26-27')", [id]);
+    const customers = [{ name: "박 구름", birth: "1950.7.1" }, { name: "한가람", birth: "19520403" }, { name: "", birth: "1955-13-02" }];
+    const boss = await as(manager).post("/api/customers/batch/check", { customers });
+    assert.deepEqual(boss.body.rows.map((r: { same: unknown[] }) => r.same.length), [1, 1, 0]);
+    assert.deepEqual(boss.body.rows[0].same, [{ id, region1: "가나동", lastVisit: "2026-12-01" }]);
+    const mine = await as(staff).post("/api/customers/batch/check", { customers });
+    assert.deepEqual(mine.body.rows.map((r: { same: unknown[] }) => r.same.length), [1, 0, 0]);
+  });
+
+  it("같은 분이 엇갈려 든 두 묶음과 한 명 추가가 동시에 와도 서로 기다리다 멈추지 않는다", async () => {
+    const [x, y, z] = three();
+    const send = (customers: object[]) => as(manager).post("/api/customers/batch", { requestId: randomUUID(), customers });
+    for (let i = 0; i < 5; i++) {
+      await pool.query("DELETE FROM customers");
+      const out = await Promise.all([send([x!, y!, z!]), send([z!, y!, x!]), as(manager).post("/api/customers", { customer: y! })]);
+      assert.ok(out.every((r) => [201, 409].includes(r.status)), JSON.stringify(out.map((r) => r.status)));
+      assert.ok(out.filter((r) => r.status === 201).length >= 1);
+    }
   });
 });

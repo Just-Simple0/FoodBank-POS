@@ -38,6 +38,8 @@ export interface ListParams {
   sort: SortKey;
   dir: "asc" | "desc";
   page: number;
+  /** 맨 앞에 둘 고객(방금 여러 명을 추가한 뒤, #38). */
+  first?: readonly number[];
 }
 
 export interface CustomerPage {
@@ -117,6 +119,7 @@ const listQuery = (p: Partial<ListParams>) => {
   if (p.sort && p.sort !== "name") s.set("sort", p.sort);
   if (p.dir && p.dir !== "asc") s.set("dir", p.dir);
   if (p.page && p.page > 1) s.set("page", String(p.page));
+  if (p.first?.length) s.set("first", p.first.join(","));
   const qs = s.toString();
   return qs ? `?${qs}` : "";
 };
@@ -153,6 +156,37 @@ function applied<T extends object>(r: Maybe202<T>): Applied<T> {
 export async function createCustomer(customer: CustomerFields, allowDuplicate = false) {
   const r = await api.post<Maybe202<{ customer: { id: number } }>>("/api/customers", { customer, allowDuplicate });
   return applied(r);
+}
+
+/** 이름·생년월일이 같은, 이미 있는 고객(저장 전 점검, #38). */
+export interface SameCustomer {
+  id: number;
+  region1: string;
+  lastVisit: string | null;
+}
+
+/**
+ * 이어서 적은 고객들을 있는 고객과 견준다(담당자는 지원 고객만). 줄을 고치거나 빼면 다시 묻고, 답이 올 때까지 앞의 답을 둔다.
+ * asked는 그 답을 물은 줄들(지금 줄과 다를 수 있다).
+ */
+export function useCustomersCheck(rows: { name: string; birth: string }[], enabled: boolean) {
+  return useQuery({
+    queryKey: ["customers", "batch-check", rows],
+    queryFn: () => api.post<{ rows: { same: SameCustomer[] }[] }>("/api/customers/batch/check", { customers: rows }).then((r) => ({ asked: rows, rows: r.rows })),
+    enabled: enabled && rows.length > 0,
+    placeholderData: keepPreviousData,
+    staleTime: 0,
+    gcTime: 0,
+  });
+}
+
+/**
+ * 여러 명을 한 번에 추가한다(담당자는 한 명씩 승인 요청). 하나라도 막히면(BATCH_BLOCKED) 아무것도 저장되지 않는다.
+ * seen은 줄마다 점검에서 이미 본 같은 고객. 그사이 더 생겼으면 서버가 막는다.
+ */
+export async function createCustomers(requestId: string, customers: CustomerFields[], seen: number[][]) {
+  const r = await api.post<{ ids: number[] } | { approvals: number[] }>("/api/customers/batch", { requestId, customers, seen });
+  return "approvals" in r ? { requested: true, ids: r.approvals } : { requested: false, ids: r.ids };
 }
 
 /** noteSaved: 담당자의 비고는 승인 없이 바로 저장된다. 다른 칸도 고쳤으면 승인 요청(kind "requested")과 함께 온다. */

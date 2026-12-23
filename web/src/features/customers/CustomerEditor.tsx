@@ -1,28 +1,31 @@
 import { useQueryClient } from "@tanstack/react-query";
-import { useEffect, useId, useRef, useState, type ReactNode, type RefObject } from "react";
+import { useEffect, useId, useRef, useState, type RefObject } from "react";
 import { ApiError } from "../../api/client";
 import {
   createCustomer,
+  createCustomers,
   customersKey,
   deleteCustomer,
-  STATUSES,
   updateCustomer,
   useCustomer,
+  useCustomersCheck,
   type CustomerDetail,
   type CustomerFields,
 } from "../../api/customers";
+import { CheckPanel, JotTray, KeptTag, LoadBar } from "../../components/AddMany";
 import { Button, IconButton } from "../../components/Button";
 import { ConfirmDialog } from "../../components/ConfirmDialog";
 import { ErrorBox } from "../../components/ErrorBox";
-import { ComboArrow, comboClass, Field, inputClass } from "../../components/Field";
 import { Note } from "../../components/Note";
-import { Segmented } from "../../components/Segmented";
 import { PanelBar, SidePanel } from "../../components/SidePanel";
 import { toastError, toastInfo, toastSuccess } from "../../components/toast";
+import { useAddMany, useBatchSave } from "../../lib/addMany";
 import { cn } from "../../lib/cn";
-import { formatDay, todayKst } from "../../lib/format";
+import { formatCount, formatDay, formatPhone, todayKst } from "../../lib/format";
 import { josa } from "../../lib/josa";
-import { CATEGORIES, changedKeys, emptyForm, FIELD_LABEL, FIELDS, formOf, nameFields, USER_TYPES, validate, type CustomerForm, type FormErrors } from "./form";
+import { askKey, askOf, checkCustomers } from "./check";
+import { customerFieldId, customerFields, focusCustomerField, Row } from "./CustomerFields";
+import { changedKeys, emptyForm, FIELDS, formOf, nameFields, parseBirth, validate, type CustomerForm, type FormErrors } from "./form";
 
 export type EditorTarget = { kind: "new" } | { kind: "edit"; id: number };
 
@@ -30,7 +33,6 @@ export const REQUESTED = "승인 요청을 보냈어요. 책임자가 승인하�
 const SAVE_FAILED = "저장하지 못했어요. 잠시 뒤 다시 눌러 주세요.";
 
 type Problem = { kind: "duplicate"; ids: number[]; fields: CustomerFields } | { kind: "stale" };
-type TextKey = "name" | "birth" | "region1" | "address" | "phonePrimary" | "phoneSecondary" | "userType" | "category";
 
 /**
  * 고객 추가·고객 정보 판(4판). 고객 탭에서는 목록 옆에, 전체 찾기에서는 다른 화면 위에(floating) 뜬다.
@@ -48,6 +50,7 @@ export function CustomerEditor({
   focusRef,
   restoreFocus,
   onDeleted,
+  onCreatedMany,
 }: {
   target: EditorTarget;
   manager: boolean;
@@ -67,10 +70,12 @@ export function CustomerEditor({
   restoreFocus?: () => void;
   /** 지운 뒤 판을 닫기 바로 전. */
   onDeleted?: (id: number) => void;
+  /** 이어서 적은 여러 고객을 한 번에 추가한 뒤(책임자). 없으면 onClose. */
+  onCreatedMany?: (ids: number[]) => void;
 }) {
   const qc = useQueryClient();
   const uid = useId();
-  const fieldId = (k: keyof CustomerForm) => `${uid}-${k}`;
+  const fieldId = (k: keyof CustomerForm) => customerFieldId(uid, k);
   const isNew = target.kind === "new";
   const editId = target.kind === "edit" ? target.id : null;
   const key = editId === null ? "new" : `edit:${editId}`;
@@ -107,19 +112,50 @@ export function CustomerEditor({
   const ready = loadedFrom === key;
   const changed = ready ? changedKeys(form, base.form) : [];
   const dirty = changed.length > 0;
+  const focusField = (k: keyof CustomerForm) => focusCustomerField(uid, k);
+
+  // ── 여러 명 이어서 추가(#38, CUS-09·10) ──
+  const today = todayKst();
+  /** 불러오면 아래 칸에 적던 것이 사라진다고 묻는 중인 알약. */
+  const [askLoad, setAskLoad] = useState<number | null>(null);
+  const many = useAddMany<CustomerForm>({
+    words: { unit: "명", nameless: "이름 없는 분" },
+    empty: emptyForm,
+    carry: ["region1", "userType", "category"],
+    nameOf: (f) => f.name,
+    changed: changedKeys,
+    form,
+    setForm,
+    fill(f) {
+      setForm(f);
+      setBase({ form: f, version: null });
+      setSecondPhone(f.phoneSecondary !== "");
+      setErrors({});
+      setProblem(null);
+      setAskLoad(null);
+      wantFocus.current = true;
+    },
+    focusFirst: () => focusField("name"),
+  });
+  const batch = useBatchSave(many.jots);
+
+  /** 나가면 잃을 것이 있는지(적던 것, 적어 둔 분들). */
+  const unsaved = dirty || many.jots.length > 0;
   useEffect(() => {
     if (!dirtyRef) return;
-    dirtyRef.current = dirty;
+    dirtyRef.current = unsaved;
     return () => {
       dirtyRef.current = false;
     };
-  }, [dirty, dirtyRef]);
-
-  const focusField = (k: keyof CustomerForm) => {
-    const el = document.getElementById(fieldId(k));
-    // 고르기 줄(성별·상태)은 고른 라디오에.
-    (el?.querySelector<HTMLElement>("input:checked") ?? el)?.focus();
-  };
+  }, [unsaved, dirtyRef]);
+  // 새로 고치거나 창을 닫으면 적어 둔 분들이 사라진다. 브라우저가 묻게 한다.
+  const stacked = many.jots.length > 0;
+  useEffect(() => {
+    if (!stacked) return;
+    const warn = (e: BeforeUnloadEvent) => e.preventDefault();
+    window.addEventListener("beforeunload", warn);
+    return () => window.removeEventListener("beforeunload", warn);
+  }, [stacked]);
 
   function seed(k: string, c: CustomerDetail | null, focus: boolean) {
     const f = c ? formOf(c) : emptyForm();
@@ -129,6 +165,8 @@ export function CustomerEditor({
     setLoadedFrom(k);
     setErrors({});
     setProblem(null);
+    many.clear();
+    setAskLoad(null);
     if (focus) wantFocus.current = true;
   }
 
@@ -170,6 +208,7 @@ export function CustomerEditor({
     if (busy.current) return;
     setForm((f) => ({ ...f, [k]: v }));
     if (errors[k]) setErrors((e) => ({ ...e, [k]: undefined }));
+    many.touch(k);
     // 같은 고객 안내는 그때 값에 대한 것이라, 고치면 지운다(다시 저장하면 지금 값으로 다시 확인).
     setProblem((p) => (p?.kind === "duplicate" ? null : p));
   };
@@ -182,7 +221,7 @@ export function CustomerEditor({
 
   /** 고친 것이 있으면 묻고 나서 한다. 목록 옆 판은 주소가 바뀔 때 부르는 쪽이 막고 묻는다(leave). */
   function leaveThen(run: () => void) {
-    if (floating && dirty) setAsking(() => run);
+    if (floating && unsaved) setAsking(() => run);
     else run();
   }
 
@@ -191,25 +230,40 @@ export function CustomerEditor({
   const gone = useRef(false);
   useEffect(() => {
     if (!leave) gone.current = false;
-    else if (!gone.current && ready && !dirty && !pending) {
+    else if (!gone.current && ready && !unsaved && !pending) {
       gone.current = true;
       leave.go();
     }
-  }, [leave, ready, dirty, pending]);
+  }, [leave, ready, unsaved, pending]);
+  const latestLeave = useRef(leave);
+  useEffect(() => {
+    latestLeave.current = leave;
+  });
   const stay = () => {
     discard?.stay();
-    focusField(changed[0] ?? "name");
+    // 점검 중이면 초점은 점검 판이 맡는다.
+    if (!many.checking) focusField(changed[0] ?? "name");
   };
 
   function requestClose() {
     if (discard) return stay();
+    if (askLoad !== null) return stayOnForm();
     if (problem?.kind === "duplicate") {
       if (busy.current) return;
       setProblem(null);
       focusField("name");
       return;
     }
-    if (pending !== "save") leaveThen(onClose);
+    if (pending !== "save" && !batch.saving) leaveThen(onClose);
+  }
+  function stayOnForm() {
+    setAskLoad(null);
+    focusField(changed[0] ?? "name");
+  }
+  /** 불러와 고치는 중의 Esc·「고치지 않기」는 그분만 그대로 두고 빈 칸으로 돌아간다. */
+  function escape() {
+    if (many.loaded && !discard && askLoad === null) many.unload();
+    else requestClose();
   }
 
   /** 저장·새로 받기 하나. 하는 동안 입력과 다른 저장을 막는다. */
@@ -294,6 +348,76 @@ export function CustomerEditor({
     });
   }
 
+  /** 지금 칸의 빈 칸·형식만 본다. 틀렸으면 첫 틀린 칸으로. 같은 분이 이미 있는지는 점검에서 한 번에 본다. */
+  function formOk(): boolean {
+    const v = validate(form, today);
+    setErrors(v.errors);
+    const first = FIELDS.find((k) => v.errors[k]);
+    if (first) {
+      if (first === "phoneSecondary") setSecondPhone(true);
+      focusField(first);
+    }
+    return !first;
+  }
+  /** 「하나 더」(Alt+Enter). */
+  function more() {
+    if (busy.current || !ready || many.loaded || !formOk()) return;
+    many.push();
+  }
+  /** 주 단추(Ctrl+Enter). */
+  function submit() {
+    if (busy.current) return;
+    if (many.loaded) {
+      if (formOk()) many.putBack();
+    } else if (many.jots.length > 0) many.toCheck();
+    else void save();
+  }
+  function loadJot(key: number) {
+    if (busy.current) return;
+    if (many.loaded?.key === key) focusField("name");
+    else if (many.atRisk) {
+      discard?.stay();
+      setAskLoad(key);
+    } else many.load(key);
+  }
+  function removeJot(key: number) {
+    if (busy.current) return;
+    if (askLoad === key) setAskLoad(null);
+    many.remove(key);
+  }
+
+  // 점검: 있는 고객과 견준 결과. 저장됐는지 모르는 동안에는 다시 견주지 않는다(방금 저장된 자기 자신을 같은 분이라 하지 않게).
+  const check = useCustomersCheck(many.jots.map((j) => askOf(j.form, today)), many.checking && !batch.unsure && !batch.saving);
+  const found = new Map(check.data?.asked.map((a, i) => [askKey(a), check.data!.rows[i]!.same]));
+  const results = many.checking ? checkCustomers(many.jots.map((j) => j.form), today, found, batch.blocked) : [];
+
+  async function commit() {
+    const people = many.jots.map((j) => validate(j.form, today).fields);
+    if (people.length === 0 || !people.every((p): p is CustomerFields => p !== undefined)) return;
+    const seen = many.jots.map((j) => (found.get(askKey(askOf(j.form, today))) ?? []).map((c) => c.id));
+    many.dropUndo();
+    await batch.save({
+      payload: people,
+      send: (requestId) => createCustomers(requestId, people, seen),
+      onSaved(r, open) {
+        void refreshOthers();
+        const n = formatCount(r.ids.length);
+        toastSuccess(r.requested ? `${n}명 ${REQUESTED}` : `고객 ${n}명을 추가했어요.`);
+        if (!open || currentKey.current !== key) return;
+        if (dirtyRef) dirtyRef.current = false;
+        // 저장하는 사이 다른 데로 가려다 멈췄으면 가던 곳으로.
+        if (latestLeave.current) latestLeave.current.go();
+        else if (r.requested || !onCreatedMany) onClose();
+        else onCreatedMany(r.ids);
+      },
+      // 같은 분이 그사이 생긴 줄은 막지 않고, 다시 견줘 노랑으로 보여 준 뒤 한 번 더 누르게 한다.
+      reason: (r) => (r.code === "DUPLICATE" ? null : "저장할 수 없는 값이 있어요. 고치기를 눌러 살펴봐 주세요."),
+      onBlocked: async (rows) => {
+        if (rows.some((r) => r.code === "DUPLICATE")) await check.refetch();
+      },
+    });
+  }
+
   async function reload() {
     if (busy.current) return;
     await lock("reload", async () => {
@@ -324,25 +448,27 @@ export function CustomerEditor({
   const missing = detail.error instanceof ApiError && detail.error.status === 404;
   const current = detail.data?.id === editId ? detail.data : null;
   const lastVisit = isNew || !current ? null : `최근 방문 ${current.lastVisit ? formatDay(current.lastVisit) : "기록 없음"}`;
-  const description = isNew
-    ? `${manager ? "" : "추가는 책임자가 승인하면 반영돼요. "}이름과 생년월일만 꼭 적어요.`
-    : [lastVisit, manager ? null : "비고는 바로 저장되고, 다른 칸은 책임자가 승인하면 반영돼요."].filter(Boolean).join(" · ") || "\u00a0";
+  let description: string;
+  if (many.loaded) description = `${many.loadedIndex + 1}번째 분이에요. 고치면 같은 자리로 돌아가요.`;
+  else if (isNew && many.jots.length > 0)
+    description = manager ? "다 적었으면 점검하기로 한 번에 살펴보고 추가해요." : "다 적었으면 점검하기로 살펴봐요. 추가는 책임자가 승인하면 반영돼요.";
+  else if (isNew) description = `${manager ? "" : "추가는 책임자가 승인하면 반영돼요. "}이름과 생년월일만 꼭 적어요.`;
+  else description = [lastVisit, manager ? null : "비고는 바로 저장되고, 다른 칸은 책임자가 승인하면 반영돼요."].filter(Boolean).join(" · ") || "\u00a0";
 
   const staffEdit = !manager && !isNew;
   const noteChanged = changed.includes("note");
   const others = changed.filter((k) => k !== "note");
-  const saveLabel = isNew
-    ? manager
-      ? "추가"
-      : "승인 요청"
-    : manager || others.length === 0
-      ? "저장"
-      : noteChanged
-        ? "저장하고 승인 요청"
-        : "승인 요청";
+  let saveLabel: string;
+  if (many.loaded) saveLabel = "고쳐서 넣기";
+  else if (many.jots.length > 0) saveLabel = `${formatCount(many.count)}명 점검하기`;
+  else if (isNew) saveLabel = manager ? "추가" : "승인 요청";
+  else if (manager || others.length === 0) saveLabel = "저장";
+  else saveLabel = noteChanged ? "저장하고 승인 요청" : "승인 요청";
   /** 담당자가 고친 칸 옆에, 저장하면 무엇이 될지. */
   const chip = (k: keyof CustomerForm) =>
-    staffEdit && changed.includes(k) ? (
+    many.kept.includes(k) ? (
+      <KeptTag id={`${fieldId(k)}-chip`} />
+    ) : staffEdit && changed.includes(k) ? (
       <span
         id={`${fieldId(k)}-chip`}
         className={cn("rounded-key px-[7px] py-0.5 text-[11.5px] leading-snug font-bold", k === "note" ? "bg-mint text-pine" : "bg-warnbg text-warn")}
@@ -350,41 +476,13 @@ export function CustomerEditor({
         {k === "note" ? "바로 저장" : "승인 요청"}
       </span>
     ) : undefined;
-  const describedBy = (k: keyof CustomerForm) =>
-    [errors[k] && `${fieldId(k)}-error`, staffEdit && changed.includes(k) && `${fieldId(k)}-chip`].filter(Boolean).join(" ") || undefined;
+  const parts = customerFields({ uid, form, errors, set, tag: chip });
 
-  const text = (k: TextKey, o: { placeholder?: string; options?: string; tail?: ReactNode } = {}) => {
-    const phone = k === "phonePrimary" || k === "phoneSecondary";
-    return (
-      <Field id={fieldId(k)} label={FIELD_LABEL[k]} extra={chip(k)} error={errors[k]}>
-        <div className="relative">
-          <input
-            id={fieldId(k)}
-            name={k}
-            type={phone ? "tel" : "text"}
-            inputMode={k === "birth" ? "numeric" : phone ? "tel" : undefined}
-            autoComplete="off"
-            spellCheck={false}
-            placeholder={o.placeholder}
-            list={o.options}
-            value={form[k]}
-            onChange={(e) => set(k, e.target.value)}
-            aria-required={k === "name" || k === "birth" || undefined}
-            aria-invalid={!!errors[k]}
-            aria-describedby={describedBy(k)}
-            className={inputClass(!!errors[k], cn((phone || k === "birth") && "num", o.options ? comboClass : o.tail ? "pr-11" : undefined))}
-          />
-          {o.options && <ComboArrow />}
-          {o.tail}
-        </div>
-      </Field>
-    );
-  };
-
+  const askJot = askLoad === null ? undefined : many.jots.find((j) => j.key === askLoad);
   const bar = !ready ? null : discard ? (
     <PanelBar
-      title={isNew ? "적은 내용을 버릴까요?" : "고친 내용을 버릴까요?"}
-      items={[isNew ? "저장하지 않으면 사라져요." : `${josa(nameFields(changed), "을/를")} 고쳤어요. 저장하지 않으면 사라져요.`]}
+      title={many.discard?.title ?? (isNew ? "적은 내용을 버릴까요?" : "고친 내용을 버릴까요?")}
+      items={[batch.unsure ? (manager ? "앞서 보낸 것이 저장됐는지 아직 몰라요. 닫으면 목록에서 들어갔는지 봐 주세요." : "앞서 보낸 승인 요청이 들어갔는지 아직 몰라요. 닫으면 내 정보의 ‘내 요청’에서 봐 주세요.") : many.discard ? many.discard.item : isNew ? "저장하지 않으면 사라져요." : `${josa(nameFields(changed), "을/를")} 고쳤어요. 저장하지 않으면 사라져요.`]}
     >
       <Button
         variant="danger-soft"
@@ -404,6 +502,8 @@ export function CustomerEditor({
         계속 고치기
       </Button>
     </PanelBar>
+  ) : askJot ? (
+    <LoadBar many={many} target={askJot.form} onLoad={() => many.load(askJot.key)} onStay={stayOnForm} />
   ) : problem?.kind === "duplicate" ? (
     <PanelBar title="이름과 생년월일이 같은 고객이 이미 있어요" items={[<SameCustomer key="who" ids={problem.ids} />, "같은 분이면 있는 고객을 열어 고쳐 주세요."]}>
       <Button pending={pending === "save"} onClick={() => void save(true, problem.fields)}>
@@ -434,108 +534,118 @@ export function CustomerEditor({
   const stale = ready && problem?.kind === "stale";
   return (
     <>
-      <SidePanel
-        title={isNew ? "고객 추가" : "고객 정보"}
-        description={description}
-        floating={floating}
-        restoreFocus={restoreFocus}
-        onClose={requestClose}
-        onSubmit={() => void save()}
-        top={
-          stale && (
+      {many.checking ? (
+        <CheckPanel
+          title="추가할 고객 점검"
+          unit="명"
+          listLabel="점검할 고객"
+          empty="점검할 고객이 없어요."
+          rows={many.jots.map((j, i) => ({ ...results[i]!, key: j.key, name: many.nameOf(j.form), meta: metaOf(j.form, today) }))}
+          checking={results.some((r) => r.state === "wait") && !check.isError}
+          failed={check.isError && results.some((r) => r.state === "wait") ? { onRetry: () => void check.refetch(), retrying: check.isFetching } : undefined}
+          saving={batch.saving}
+          unsure={batch.unsure}
+          request={!manager}
+          submitLabel={`${formatCount(many.jots.length)}명 ${manager ? "추가" : "승인 요청"}`}
+          attention={batch.attention}
+          editTitle={(n) => `${n}번째 분 고치기`}
+          editor={(key, finish) => <RowEditor form={many.jots.find((j) => j.key === key)!.form} today={today} finish={finish} onSave={(f) => many.update(key, f)} />}
+          onRemove={many.remove}
+          onBack={many.toWrite}
+          onCommit={() => void commit()}
+          onClose={requestClose}
+          bar={bar}
+          onBarEscape={requestClose}
+        />
+      ) : (
+        <SidePanel
+          title={many.loaded ? "적어 둔 고객 고치기" : isNew ? "고객 추가" : "고객 정보"}
+          description={description}
+          floating={floating}
+          restoreFocus={restoreFocus}
+          onClose={requestClose}
+          onEscape={escape}
+          onSubmit={submit}
+          onMore={isNew && !many.loaded ? more : undefined}
+          top={
+            many.jots.length > 0 ? (
+              <JotTray many={many} asking={askLoad ?? undefined} onLoad={loadJot} onRemove={removeJot} />
+            ) : stale && (
+              <>
+                <Note tone="red" role="alert">
+                  {"다른 자리에서 이 고객을 먼저 고쳤어요. 새 정보를 불러온 뒤 다시 고쳐 주세요. \n지금 적은 내용은 사라져요."}
+                </Note>
+                <Button size="sm" icon="refresh" autoFocus pending={pending === "reload"} onClick={() => void reload()} className="self-start">
+                  새 정보 불러오기
+                </Button>
+              </>
+            )
+          }
+          info={
+            staffEdit && noteChanged && others.length > 0 ? (
+              <Note role="status">{`비고는 바로 저장돼요. ${josa(nameFields(others), "은/는")} 책임자가 승인하면 반영돼요.`}</Note>
+            ) : undefined
+          }
+          bar={bar}
+          footer={
+            failed ? undefined : (
+              <>
+                {isNew ? (
+                  <span />
+                ) : (
+                  <Button ref={deleteButton} variant="danger-soft" size="sm" onClick={() => {
+                    if (!ready || busy.current) return;
+                    setAsked({ name: base.form.name, version: base.version! });
+                    setConfirmDelete(true);
+                  }}>
+                    {manager ? "고객 지우기" : "삭제 요청"}
+                  </Button>
+                )}
+                <span className="flex flex-wrap items-center justify-end gap-2">
+                  <Button keys={["Esc"]} onClick={escape}>
+                    {many.loaded ? "고치지 않기" : "취소"}
+                  </Button>
+                  {isNew && !many.loaded && (
+                    <Button keys={["Alt", "Enter"]} onClick={more}>
+                      하나 더
+                    </Button>
+                  )}
+                  <Button type="submit" variant="primary" keys={["Ctrl", "Enter"]} pending={pending === "save"} disabled={stale}>
+                    {saveLabel}
+                  </Button>
+                </span>
+              </>
+            )
+          }
+        >
+          {failed ? (
+            <div className="flex flex-1 items-center">
+              <ErrorBox title="고객 정보를 불러오지 못했어요" onRetry={missing ? undefined : () => void detail.refetch()} retrying={detail.isFetching}>
+                {missing ? "이미 지워졌거나 볼 수 없는 고객이에요." : undefined}
+              </ErrorBox>
+            </div>
+          ) : !ready ? (
+            <Loading />
+          ) : (
             <>
-              <Note tone="red" role="alert">
-                {"다른 자리에서 이 고객을 먼저 고쳤어요. 새 정보를 불러온 뒤 다시 고쳐 주세요. \n지금 적은 내용은 사라져요."}
-              </Note>
-              <Button size="sm" icon="refresh" autoFocus pending={pending === "reload"} onClick={() => void reload()} className="self-start">
-                새 정보 불러오기
-              </Button>
-            </>
-          )
-        }
-        info={
-          staffEdit && noteChanged && others.length > 0 ? (
-            <Note role="status">{`비고는 바로 저장돼요. ${josa(nameFields(others), "은/는")} 책임자가 승인하면 반영돼요.`}</Note>
-          ) : undefined
-        }
-        bar={bar}
-        footer={
-          failed ? undefined : (
-            <>
-              {isNew ? (
-                <span />
-              ) : (
-                <Button ref={deleteButton} variant="danger-soft" size="sm" onClick={() => {
-                  if (!ready || busy.current) return;
-                  setAsked({ name: base.form.name, version: base.version! });
-                  setConfirmDelete(true);
-                }}>
-                  {manager ? "고객 지우기" : "삭제 요청"}
-                </Button>
-              )}
-              <span className="flex flex-wrap items-center gap-2">
-                <Button keys={["Esc"]} onClick={requestClose}>
-                  취소
-                </Button>
-                <Button type="submit" variant="primary" keys={["Ctrl", "Enter"]} pending={pending === "save"} disabled={stale}>
-                  {saveLabel}
-                </Button>
-              </span>
-            </>
-          )
-        }
-      >
-        {failed ? (
-          <div className="flex flex-1 items-center">
-            <ErrorBox title="고객 정보를 불러오지 못했어요" onRetry={missing ? undefined : () => void detail.refetch()} retrying={detail.isFetching}>
-              {missing ? "이미 지워졌거나 볼 수 없는 고객이에요." : undefined}
-            </ErrorBox>
-          </div>
-        ) : !ready ? (
-          <Loading />
-        ) : (
-          <>
-            <Row>
-              {text("name")}
-              {text("birth", { placeholder: "예: 1948-03-12" })}
-            </Row>
-            <Row className="grid-cols-[minmax(0,1fr)_minmax(0,1.3fr)]">
-              <div id={fieldId("gender")} className="contents">
-                <Segmented
-                  full
-                  label={FIELD_LABEL.gender}
-                  labelExtra={chip("gender")}
-                  value={form.gender}
-                  onChange={(v) => set("gender", v)}
-                  options={[
-                    { value: "", label: "모름" },
-                    { value: "남", label: "남" },
-                    { value: "여", label: "여" },
-                  ]}
-                />
-              </div>
-              <div id={fieldId("status")} className="contents">
-                <Segmented
-                  full
-                  label={FIELD_LABEL.status}
-                  labelExtra={chip("status")}
-                  value={form.status}
-                  onChange={(v) => set("status", v)}
-                  options={STATUSES.map((s) => ({ value: s, label: s }))}
-                />
-              </div>
-            </Row>
-            <Row className="grid-cols-[minmax(0,0.75fr)_minmax(0,1.6fr)]">
-              {text("region1", { placeholder: "예: 가나동" })}
-              {text("address", { placeholder: "도로명 주소" })}
-            </Row>
-            {/* 전화번호 칸은 번호가 하나든 둘이든 같은 칸이라, 추가·빼기 때 다시 만들지 않는다. */}
-            <Row className={secondPhone ? undefined : "grid-cols-[minmax(0,1fr)_auto]"}>
-              {text("phonePrimary", { placeholder: "010-0000-0000" })}
-              {secondPhone ? (
-                text("phoneSecondary", {
-                  placeholder: "010-0000-0000",
-                  tail: (
+              <Row>
+                {parts.text("name")}
+                {parts.text("birth")}
+              </Row>
+              <Row className="grid-cols-[minmax(0,1fr)_minmax(0,1.3fr)]">
+                {parts.gender}
+                {parts.status}
+              </Row>
+              <Row className="grid-cols-[minmax(0,0.75fr)_minmax(0,1.6fr)]">
+                {parts.text("region1")}
+                {parts.text("address")}
+              </Row>
+              {/* 전화번호 칸은 번호가 하나든 둘이든 같은 칸이라, 추가·빼기 때 다시 만들지 않는다. */}
+              <Row className={secondPhone ? undefined : "grid-cols-[minmax(0,1fr)_auto]"}>
+                {parts.text("phonePrimary")}
+                {secondPhone ? (
+                  parts.text(
+                    "phoneSecondary",
                     <IconButton
                       icon="x"
                       size="sm"
@@ -547,45 +657,33 @@ export function CustomerEditor({
                         setSecondPhone(false);
                         focusField("phonePrimary");
                       }}
-                    />
-                  ),
-                })
-              ) : (
-                <Button
-                  icon="plus"
-                  className="mt-[26px] h-11.5"
-                  onClick={() => {
-                    if (busy.current) return;
-                    setSecondPhone(true);
-                    // 새 칸이 그려진 뒤 그 칸으로.
-                    requestAnimationFrame(() => focusField("phoneSecondary"));
-                  }}
-                >
-                  전화번호 추가
-                </Button>
-              )}
-            </Row>
-            <Row>
-              {text("userType", { placeholder: "고르거나 적어요", options: `${uid}-types` })}
-              {text("category", { placeholder: "고르거나 적어요", options: `${uid}-categories` })}
-            </Row>
-            <Field id={fieldId("note")} label={FIELD_LABEL.note} extra={chip("note")} error={errors.note}>
-              <textarea
-                id={fieldId("note")}
-                name="note"
-                placeholder="예: 오전에만 방문 가능"
-                value={form.note}
-                onChange={(e) => set("note", e.target.value)}
-                aria-invalid={!!errors.note}
-                aria-describedby={describedBy("note")}
-                className={inputClass(!!errors.note, "h-24 resize-none py-3")}
-              />
-            </Field>
-            <Options id={`${uid}-types`} values={USER_TYPES} />
-            <Options id={`${uid}-categories`} values={CATEGORIES} />
-          </>
-        )}
-      </SidePanel>
+                    />,
+                  )
+                ) : (
+                  <Button
+                    icon="plus"
+                    className="mt-[26px] h-11.5"
+                    onClick={() => {
+                      if (busy.current) return;
+                      setSecondPhone(true);
+                      // 새 칸이 그려진 뒤 그 칸으로.
+                      requestAnimationFrame(() => focusField("phoneSecondary"));
+                    }}
+                  >
+                    전화번호 추가
+                  </Button>
+                )}
+              </Row>
+              <Row>
+                {parts.text("userType")}
+                {parts.text("category")}
+              </Row>
+              {parts.note}
+              {parts.options}
+            </>
+          )}
+        </SidePanel>
+      )}
 
       {!isNew && (
         <ConfirmDialog
@@ -609,17 +707,95 @@ export function CustomerEditor({
   );
 }
 
-function Row({ children, className = "grid-cols-2" }: { children: ReactNode; className?: string }) {
-  return <div className={cn("grid gap-3.5", className)}>{children}</div>;
+/** 점검 줄의 이름 옆: 생년월일 · 성별 · 행정구역 · 전화번호. */
+function metaOf(f: CustomerForm, today: string): string {
+  const birth = parseBirth(f.birth, today);
+  return [birth ? formatDay(birth) : f.birth.trim() || "생년월일 없음", f.gender, f.region1.trim(), f.phonePrimary.trim() ? formatPhone(f.phonePrimary.trim()) : "전화번호 없음"].filter(Boolean).join(" · ");
 }
 
-function Options({ id, values }: { id: string; values: readonly string[] }) {
+const REST: readonly (keyof CustomerForm)[] = ["phoneSecondary", "status", "userType", "category", "note"];
+
+/** 점검에서 펼친 줄. 자주 고치는 칸만 먼저 보이고 나머지는 펼친다. 고치기 끝(finish)을 누르면 빈 칸·형식을 본다. */
+function RowEditor({ form: from, today, finish, onSave }: { form: CustomerForm; today: string; finish: RefObject<(() => boolean) | null>; onSave: (f: CustomerForm) => void }) {
+  const uid = useId();
+  const [form, setForm] = useState(from);
+  const [errors, setErrors] = useState<FormErrors>(() => validate(from, today).errors);
+  const [full, setFull] = useState(() => REST.some((k) => errors[k]));
+  const want = useRef<keyof CustomerForm | null>(FIELDS.find((k) => errors[k]) ?? "name");
+  // 펼친 칸이 그려진 뒤에 초점을 옮긴다.
+  useEffect(() => {
+    if (!want.current) return;
+    focusCustomerField(uid, want.current);
+    want.current = null;
+  });
+  useEffect(() => {
+    finish.current = () => {
+      const e = validate(form, today).errors;
+      const first = FIELDS.find((k) => e[k]);
+      if (first) {
+        want.current = first;
+        setErrors(e);
+        if (REST.includes(first)) setFull(true);
+        return false;
+      }
+      onSave(form);
+      return true;
+    };
+    return () => {
+      finish.current = null;
+    };
+  });
+  const parts = customerFields({
+    uid,
+    form,
+    errors,
+    set(k, v) {
+      setForm((f) => ({ ...f, [k]: v }));
+      setErrors((e) => ({ ...e, [k]: undefined }));
+    },
+  });
   return (
-    <datalist id={id}>
-      {values.map((v) => (
-        <option key={v} value={v} />
-      ))}
-    </datalist>
+    <div className="flex flex-col gap-3">
+      <Row>
+        {parts.text("name")}
+        {parts.text("birth")}
+      </Row>
+      <Row>
+        {parts.gender}
+        {parts.text("phonePrimary")}
+      </Row>
+      <Row className="grid-cols-[minmax(0,0.75fr)_minmax(0,1.6fr)]">
+        {parts.text("region1")}
+        {parts.text("address")}
+      </Row>
+      {full ? (
+        <>
+          <Row className="grid-cols-[minmax(0,1.3fr)_minmax(0,1fr)]">
+            {parts.status}
+            {parts.text("phoneSecondary")}
+          </Row>
+          <Row>
+            {parts.text("userType")}
+            {parts.text("category")}
+          </Row>
+          {parts.note}
+          {parts.options}
+        </>
+      ) : (
+        <Button
+          size="sm"
+          variant="quiet"
+          icon="down"
+          className="-mt-1 self-start"
+          onClick={() => {
+            want.current = "status";
+            setFull(true);
+          }}
+        >
+          나머지 칸 펼치기(상태·구분·분류·비고)
+        </Button>
+      )}
+    </div>
   );
 }
 

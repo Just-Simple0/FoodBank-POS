@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
 import { after, before, beforeEach, describe, it } from "node:test";
 import request from "supertest";
 import { createApp } from "../src/app.js";
@@ -659,5 +660,82 @@ describe("분류 정책", () => {
       { category: "라면 ", mode: "price", limit: 1, active: true },
     ]);
     assert.equal(dup.status, 400);
+  });
+});
+
+describe("상품 여러 개 한 번에 추가(#38)", () => {
+  const item = (name: string, barcode: string | null, over: Record<string, unknown> = {}) => ({ name, category: "신선", price: 1, barcode, ...over });
+
+  it("담당자도 한 번에 넣고, 감사 기록은 상품마다 남긴다. 응답을 못 받아 다시 보내도 한 번만 들어간다", async () => {
+    const body = { requestId: randomUUID(), products: [item("콩나물 소분", B2), item(" 깍두기  소분 ", B1, { category: "", price: 2.5 })] };
+    const res = await as(staff).post("/api/products/batch", body);
+    assert.equal(res.status, 201);
+    const { rows } = await pool.query("SELECT id, name, category, price, barcode FROM products ORDER BY id");
+    assert.deepEqual(rows.map((p) => [p.name, p.category, Number(p.price), p.barcode]), [["콩나물 소분", "신선", 1, B2], ["깍두기 소분", "", 2.5, B1]]);
+    assert.deepEqual(res.body.ids, rows.map((p) => p.id));
+    assert.equal(await count("SELECT count(*) AS n FROM audit_logs WHERE type = 'product_created' AND actor = $1", [staff.login]), 2);
+    const again = await as(staff).post("/api/products/batch", body);
+    assert.equal(again.status, 201);
+    assert.deepEqual(again.body.ids, res.body.ids);
+    // 같은 요청이 동시에 와도
+    const twin = { requestId: randomUUID(), products: [item("김", B3)] };
+    const [a, b] = await Promise.all([as(staff).post("/api/products/batch", twin), as(staff).post("/api/products/batch", twin)]);
+    assert.deepEqual([a.status, b.status], [201, 201]);
+    assert.deepEqual(a.body.ids, b.body.ids);
+    assert.equal(await count("SELECT count(*) AS n FROM products"), 3);
+  });
+
+  it("한 줄이라도 막히면 하나도 넣지 않고, 막힌 줄의 번호와 까닭을 모두 알려 준다", async () => {
+    const id = await product("참치캔", 1.5, "통조림", B1);
+    const res = await as(manager).post("/api/products/batch", {
+      requestId: randomUUID(),
+      products: [item("가", B2), item("나", B1), item("다", B2), item("라", null)],
+    });
+    assert.equal(res.status, 409);
+    assert.equal(res.body.error, "BATCH_BLOCKED");
+    assert.deepEqual(res.body.details.rows, [
+      { row: 2, code: "BARCODE_EXISTS", product: { id, name: "참치캔", category: "통조림", price: 1.5, barcode: B1 } },
+      { row: 3, code: "BARCODE_REPEATED", sameAs: 1 },
+      { row: 4, code: "BARCODE_REQUIRED" },
+    ]);
+    const bad = await as(manager).post("/api/products/batch", { requestId: randomUUID(), products: [item("가", B2), item("", "123", { price: 1.3 })] });
+    assert.equal(bad.status, 400);
+    assert.deepEqual(bad.body.details.rows, [{ row: 2, code: "BAD_INPUT", fields: ["name", "price", "barcode"] }]);
+    assert.equal(await count("SELECT count(*) AS n FROM products"), 1);
+    assert.equal(await count("SELECT count(*) AS n FROM audit_logs WHERE type = 'product_created'"), 0);
+  });
+
+  it("넣다가 DB 오류가 나도 앞줄까지 모두 되돌린다", async () => {
+    await pool.query("ALTER TABLE products ADD CONSTRAINT test_no_x CHECK (name <> '막힘')");
+    try {
+      const res = await as(staff).post("/api/products/batch", { requestId: randomUUID(), products: [item("가", B1), item("막힘", B2)] });
+      assert.equal(res.status, 500);
+      assert.equal(await count("SELECT count(*) AS n FROM products"), 0);
+    } finally {
+      await pool.query("ALTER TABLE products DROP CONSTRAINT test_no_x");
+    }
+  });
+
+  it("50개까지만 받고, 바코드가 엇갈린 두 묶음이 동시에 와도 멈추지 않고 하나만 들어간다", async () => {
+    const many = Array.from({ length: 51 }, (_, i) => item(`상품${i}`, ean(`2000000001${String(i).padStart(2, "0")}`)));
+    assert.equal((await as(staff).post("/api/products/batch", { requestId: randomUUID(), products: many })).status, 400);
+    assert.equal((await as(staff).post("/api/products/batch", { requestId: randomUUID(), products: [] })).status, 400);
+    const send = (codes: string[]) => as(staff).post("/api/products/batch", { requestId: randomUUID(), products: codes.map((c, i) => item(`상품${i}`, c)) });
+    for (let i = 0; i < 5; i++) {
+      await pool.query("DELETE FROM products");
+      const [a, b] = await Promise.all([send([B1, B2, B3]), send([B3, B2, B1])]);
+      assert.deepEqual([a.status, b.status].sort(), [201, 409]);
+      assert.equal(await count("SELECT count(*) AS n FROM products"), 3);
+    }
+  });
+
+  it("점검은 줄마다 그 바코드를 쓰는 상품과 이름이 같은 상품을 알려 준다(덜 적은 줄도)", async () => {
+    const id = await product("참치캔 150g", 1.5, "통조림", B1);
+    const res = await as(staff).post("/api/products/batch/check", {
+      products: [{ name: "밀가루", barcode: `${B1.slice(0, 3)}-${B1.slice(3)}` }, { name: " 참치캔  150G", barcode: B2 }, { name: "", barcode: "" }],
+    });
+    assert.equal(res.status, 200);
+    const tuna = { id, name: "참치캔 150g", category: "통조림", price: 1.5, barcode: B1 };
+    assert.deepEqual(res.body.rows, [{ barcodeOwner: tuna, sameName: null }, { barcodeOwner: null, sameName: tuna }, { barcodeOwner: null, sameName: null }]);
   });
 });

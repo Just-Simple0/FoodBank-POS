@@ -34,6 +34,10 @@ interface SidePanelProps {
   onClose: () => void;
   /** 주 단추(Ctrl+Enter). 있으면 판이 form이 되고, 주 단추는 type="submit"으로 둔다. 그 단추가 막혀 있거나 처리 중이면 부르지 않는다. */
   onSubmit?: () => void;
+  /** Esc가 닫기와 다른 일을 할 때(적는 곳으로, 고치지 않기 등). 없으면 onClose. 떠 있는 판(floating)에서도 같다. */
+  onEscape?: () => void;
+  /** 둘째 단추(「하나 더」, Alt+Enter). 확인 띠가 떠 있으면 부르지 않는다. */
+  onMore?: () => void;
   /** 제목 아래(안내 띠, 적어 둔 줄 등). 스크롤하지 않는다. */
   top?: ReactNode;
   children: ReactNode;
@@ -92,7 +96,10 @@ export function SidePanel(props: SidePanelProps) {
       if (e.defaultPrevented || e.isComposing || e.repeat || coveredBy(ref.current)) return;
       if (e.key === "Escape" && !latest.current.floating) {
         e.preventDefault();
-        latest.current.onClose();
+        (latest.current.onEscape ?? latest.current.onClose)();
+      } else if (e.key === "Enter" && e.altKey && !e.ctrlKey && !e.metaKey && !e.shiftKey && latest.current.onMore) {
+        e.preventDefault();
+        if (!latest.current.bar) latest.current.onMore();
       } else if (e.key === "Enter" && (e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey && latest.current.onSubmit && !latest.current.bar) {
         e.preventDefault();
         if (!submitBlocked(ref.current)) latest.current.onSubmit();
@@ -130,6 +137,11 @@ export function SidePanel(props: SidePanelProps) {
               e.preventDefault();
               el.focus();
             }
+          }}
+          onEscapeKeyDown={(e) => {
+            if (!props.onEscape) return;
+            e.preventDefault();
+            props.onEscape();
           }}
           onCloseAutoFocus={(e) => {
             if (restoreFocus) {

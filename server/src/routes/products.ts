@@ -2,13 +2,14 @@ import { createHash } from "node:crypto";
 import express, { Router, type Request } from "express";
 import { z } from "zod";
 import { audit, notifyRequester } from "../access.js";
+import { assertNoBlocked, batchDone, batchRequestId, batchRows, parseBatch, type BlockedRow } from "../batch.js";
 import { requestApproval } from "../customer-store.js";
-import { tidyName } from "../customer-data.js";
+import { tidyName, tidyNameSql } from "../customer-data.js";
 import type { Pool, Queryable } from "../db.js";
 import { withTx } from "../db.js";
 import { HttpError } from "../errors.js";
 import { requireAccess, type AccessDeps } from "../gate.js";
-import { CATEGORY_MAX, COLUMN, diffProduct, productInput, type ProductFields } from "../product-data.js";
+import { CATEGORY_MAX, COLUMN, diffProduct, productInput, tidyBarcode, type ProductFields } from "../product-data.js";
 import { text } from "../text.js";
 import {
   applyProductImport,
@@ -56,6 +57,9 @@ const updateBody = z.object({
   product: productInput.extend({ name: looseText, category: looseText.default("") }),
 });
 const deleteBody = z.object({ version });
+const batchBody = z.object({ requestId: batchRequestId, products: batchRows });
+/** 점검은 덜 적은 줄도 함께 보낸다(빈 칸·형식은 화면이 본다). */
+const batchCheckBody = z.object({ products: batchRows.pipe(z.array(z.object({ name: looseText, barcode: text().pipe(z.string().max(40)) }))) });
 const flag = z.enum(["", "1"]).default("");
 const SORTS = {
   name: 'p.name COLLATE "C"',
@@ -214,20 +218,39 @@ async function lockForWrite(c: Queryable) {
   await c.query("LOCK TABLE products IN ROW EXCLUSIVE MODE");
 }
 
-/** 같은 바코드를 동시에 등록·고치지 않게 바코드별로 줄을 세우고, 이미 쓰는 상품이 있으면 409. */
-async function claimBarcode(c: Queryable, barcode: string, exceptId?: number) {
+/** 같은 바코드를 동시에 등록·고치지 않게 바코드별로 줄을 세우고, 이미 쓰는 상품이 있으면 돌려준다. */
+async function lockBarcode(c: Queryable, barcode: string, exceptId?: number) {
   await c.query("SELECT pg_advisory_xact_lock(hashtext('product-barcode:' || $1))", [barcode]);
   const { rows } = await c.query<ProductRow & { created_at: Date }>(
     `SELECT ${PRODUCT_COLS}, created_at FROM products WHERE barcode = $1 AND id <> $2 ORDER BY id LIMIT 1`,
     [barcode, exceptId ?? 0],
   );
-  const other = rows[0];
+  return rows[0];
+}
+
+async function claimBarcode(c: Queryable, barcode: string, exceptId?: number) {
+  const other = await lockBarcode(c, barcode, exceptId);
   if (other) {
     throw new HttpError(409, "BARCODE_EXISTS", "이미 등록된 바코드예요.", {
       product: { ...productView(other), createdAt: other.created_at.toISOString() },
     });
   }
 }
+
+/** 상품 한 개를 넣고 감사 기록을 남긴다. extra는 감사 기록에 덧붙일 것. */
+async function insertProduct(c: Queryable, v: ProductFields, actor: string, extra: Record<string, unknown> = {}): Promise<ProductRow> {
+  const { rows } = await c.query<ProductRow>(
+    `INSERT INTO products(name, category, price, barcode) VALUES ($1, $2, $3, $4) RETURNING ${PRODUCT_COLS}`,
+    [v.name, v.category, v.price, v.barcode],
+  );
+  const p = rows[0]!;
+  // 0점이나 새 분류로 만든 상품도 나중에 찾아볼 수 있게 점수·분류를 함께 남긴다.
+  await audit(c, "product_created", actor, { product_id: p.id, price: Number(p.price), category: p.category, barcode: p.barcode !== null, ...extra });
+  return p;
+}
+
+/** 이름 견주기: 공백·대소문자 무시(엑셀 올리기와 같음). */
+const PRODUCT_NAME_KEY = `lower(${tidyNameSql("p.name")})`;
 
 export function productsRouter(pool: Pool, deps: AccessDeps): Router {
   const r = Router();
@@ -359,21 +382,55 @@ export function productsRouter(pool: Pool, deps: AccessDeps): Router {
     const product = await withTx(pool, async (c) => {
       await lockForWrite(c);
       await claimBarcode(c, barcode);
-      const { rows } = await c.query<ProductRow>(
-        `INSERT INTO products(name, category, price, barcode) VALUES ($1, $2, $3, $4) RETURNING ${PRODUCT_COLS}`,
-        [body.name, body.category, body.price, barcode],
-      );
-      const p = rows[0]!;
-      // 0점이나 새 분류로 만든 상품도 나중에 찾아볼 수 있게 점수·분류를 함께 남긴다.
-      await audit(c, "product_created", actor(req), {
-        product_id: p.id,
-        price: Number(p.price),
-        category: p.category,
-        barcode: p.barcode !== null,
-      });
-      return p;
+      return insertProduct(c, { ...body, barcode }, actor(req));
     });
     res.status(201).json({ product: productView(product) });
+  });
+
+  // 이어서 적은 상품을 저장하기 전 점검(#38): 줄마다 그 바코드를 쓰는 상품과 이름이 같은 상품. 아무것도 바꾸지 않는다.
+  r.post("/batch/check", async (req, res) => {
+    const { products } = batchCheckBody.parse(req.body);
+    const barcodes = products.map((p) => tidyBarcode(p.barcode));
+    const names = products.map((p) => tidyName(p.name).toLowerCase());
+    const [byBarcode, byName] = await Promise.all([
+      pool.query<ProductRow>(`SELECT DISTINCT ON (barcode) ${PRODUCT_COLS} FROM products WHERE barcode = ANY($1::text[]) ORDER BY barcode, id`, [barcodes.filter((b) => b !== null)]),
+      pool.query<ProductRow & { key: string }>(
+        `SELECT DISTINCT ON (key) * FROM (SELECT ${PRODUCT_COLS}, ${PRODUCT_NAME_KEY} AS key FROM products p) s WHERE key = ANY($1::text[]) ORDER BY key, id`,
+        [names.filter((n) => n !== "")],
+      ),
+    ]);
+    const owner = new Map(byBarcode.rows.map((p) => [p.barcode, productView(p)]));
+    const same = new Map(byName.rows.map((p) => [p.key, productView(p)]));
+    res.json({ rows: products.map((_, i) => ({ barcodeOwner: owner.get(barcodes[i] ?? null) ?? null, sameName: same.get(names[i]!) ?? null })) });
+  });
+
+  // 여러 개를 한 번에 추가(#38, 담당자도 바로). 하나라도 막히면 아무것도 넣지 않고 막힌 줄을 모두 알려 준다.
+  r.post("/batch", async (req, res) => {
+    const body = batchBody.parse(req.body);
+    const items = parseBatch(productInput, body.products);
+    const ids = await withTx(pool, async (c) => {
+      const done = await batchDone(c, body.requestId, actor(req), "product_created", "product_id");
+      if (done) return done;
+      const blocked: BlockedRow[] = [];
+      const firstRow = new Map<string, number>();
+      items.forEach((p, i) => {
+        const row = i + 1;
+        if (p.barcode === null) blocked.push({ row, code: "BARCODE_REQUIRED" });
+        else if (firstRow.has(p.barcode)) blocked.push({ row, code: "BARCODE_REPEATED", sameAs: firstRow.get(p.barcode)! });
+        else firstRow.set(p.barcode, row);
+      });
+      // 한 건 추가와 같은 순서(표 → 바코드). 바코드는 늘 같은 순서로 잠가, 두 묶음이 같은 바코드를 엇갈려 기다리지 않게 한다.
+      await lockForWrite(c);
+      for (const barcode of [...firstRow.keys()].sort()) {
+        const other = await lockBarcode(c, barcode);
+        if (other) blocked.push({ row: firstRow.get(barcode)!, code: "BARCODE_EXISTS", product: productView(other) });
+      }
+      assertNoBlocked(blocked.sort((a, b) => a.row - b.row));
+      const out: number[] = [];
+      for (const p of items) out.push((await insertProduct(c, p, actor(req), { request_id: body.requestId })).id);
+      return out;
+    });
+    res.status(201).json({ ids });
   });
 
   r.get("/:id", async (req, res) => {
