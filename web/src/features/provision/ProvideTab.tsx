@@ -1,5 +1,5 @@
 import { useQueryClient } from "@tanstack/react-query";
-import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useReducer, useRef, useState, type KeyboardEvent } from "react";
 import { ApiError } from "../../api/client";
 import {
   fetchProvisionStatus,
@@ -39,11 +39,10 @@ import { focusPanel } from "./NewProductPanel";
 import { panelOpen, panelText, ProductEntry, SEARCHING, type EntryBusy, type ProductEntryHandle } from "./ProductEntry";
 import { RecordBar, Why, wideButton, type RecordBarHandle } from "./RecordBar";
 import { LimitChips, ScoreCard } from "./ScoreCard";
-import { useCartShortcuts } from "./useCartShortcuts";
+import { useCartShortcuts, useStrayDigits } from "./useCartShortcuts";
 import { useCurrentProducts } from "./useCurrentProducts";
 import { useLeaveGuard } from "./useLeaveGuard";
 import { useOverLimitAlert } from "./useOverLimitAlert";
-import { useRecordPause, type RecordPause } from "./useRecordPause";
 
 interface Visitor {
   customerId: number;
@@ -67,18 +66,14 @@ type QueueAction =
 function queueReducer(q: Queue, a: QueueAction): Queue {
   switch (a.type) {
     case "add":
-      if (q.visitors.some((v) => v.customerId === a.customerId)) return { ...q, active: a.customerId };
-      return { visitors: [...q.visitors, { customerId: a.customerId, cart: emptyCart(), lifelove: false, note: "" }], active: a.customerId };
+      // 넣기만 한다. 담을 고객은 직원이 대기에서 고른다(고객이 이어서 와도 담던 고객이 바뀌지 않게).
+      if (q.visitors.some((v) => v.customerId === a.customerId)) return q;
+      return { ...q, visitors: [...q.visitors, { customerId: a.customerId, cart: emptyCart(), lifelove: false, note: "" }] };
     case "select":
       return { ...q, active: a.customerId };
-    case "remove": {
-      const i = q.visitors.findIndex((v) => v.customerId === a.customerId);
-      if (i < 0) return q;
-      const visitors = q.visitors.filter((v) => v.customerId !== a.customerId);
-      // 지금 보던 고객을 빼면 그다음(없으면 앞) 고객으로.
-      const next = q.active === a.customerId ? (visitors[i] ?? visitors[i - 1])?.customerId ?? null : q.active;
-      return { visitors, active: next };
-    }
+    case "remove":
+      // 담던 고객이 빠지면(기록했거나 뺌) 아무도 고르지 않은 채로 둔다. 다음 고객은 직원이 고른다.
+      return { visitors: q.visitors.filter((v) => v.customerId !== a.customerId), active: q.active === a.customerId ? null : q.active };
     case "cart":
       return {
         ...q,
@@ -93,6 +88,8 @@ function queueReducer(q: Queue, a: QueueAction): Queue {
 
 /** 고객을 바꿀 수 없는 까닭(바꾸면 하던 일이 끊긴다). */
 const BUSY = "상품을 찾거나 기록하는 중이에요. 끝난 뒤에 고객을 바꿀 수 있어요.";
+/** 기록을 보내는 중. 이때 담은 것은 이 기록에 들어가지 않는다. */
+const SENDING = "기록하는 중이에요. 끝난 뒤에 고객을 바꿀 수 있어요.";
 
 /** 'YYYY-MM-DD' → '12. 3.' */
 const monthDay = (day: string) => day.split("-").slice(1).map((n) => `${Number(n)}.`).join(" ");
@@ -109,7 +106,7 @@ function initQueue(key: string): Queue {
   const d = loadDraft(key, key.slice(key.lastIndexOf(":") + 1));
   if (!d) return { visitors: [], active: null };
   const visitors = d.visitors.map((v) => ({ customerId: v.customerId, lifelove: v.lifelove, note: v.note, cart: cartOf(key, v.customerId, v.lines) }));
-  const active = visitors.some((v) => v.customerId === d.active) ? d.active : (visitors[0]?.customerId ?? null);
+  const active = visitors.some((v) => v.customerId === d.active) ? d.active : null;
   return { visitors, active };
 }
 
@@ -122,15 +119,8 @@ export function ProvideTab() {
   const searchRef = useRef<CustomerSearchHandle>(null);
   const entryRef = useRef<ProductEntryHandle>(null);
   const qc = useQueryClient();
-  const pause = useRecordPause();
-  // 담는 칸이 바코드를 찾거나 기록을 보내는 중이면 고객을 바꾸지 못하게 한다(바꾸면 그 일이 끊긴다).
+  // 담는 칸이 바코드를 찾거나 기록을 보내는 중이면 고객을 바꾸지 못하게 한다(바꾸면 그 일이 끊긴다). 대기에 넣는 것은 된다.
   const [panelBusy, setPanelBusy] = useState<string | null>(null);
-  // 고객 확인을 기다리는 사이에 바코드 조회가 시작될 수 있으니, 바꾸기 직전에는 이 값을 다시 본다.
-  const panelBusyRef = useRef<string | null>(null);
-  const onPanelBusy = useCallback((why: string | null) => {
-    panelBusyRef.current = why;
-    setPanelBusy(why);
-  }, []);
 
   useEffect(() => {
     lastQueue = { key, visitors: queue.visitors };
@@ -144,6 +134,7 @@ export function ProvideTab() {
   const active = queue.visitors.find((v) => v.customerId === queue.active) ?? null;
 
   const focusEntry = useCallback(() => entryRef.current?.focus(), []);
+  const focusSearch = useCallback(() => searchRef.current?.focus(), []);
   // 대기를 바꾼 뒤(넣기·고르기·끝내기) 초점은 바뀐 화면이 그려진 다음에 옮긴다.
   // 다음 프레임에 옮기면 느린 PC에서 화면이 아직 안 그려져 초점이 그대로 남을 수 있다.
   const afterQueue = useRef<(() => void) | null>(null);
@@ -167,40 +158,67 @@ export function ProvideTab() {
     opened.current = true;
   }, []);
 
-  /** 대기에 넣기. 넣을 수 없으면 까닭을 돌려준다(찾기 칸에 뜬다). 이미 대기에 있으면 그 고객으로 바꾼다. */
+  const cardOf = (customerId: number | undefined) => document.querySelector<HTMLElement>(`[data-visitor="${customerId}"]`);
+
+  /**
+   * 대기에 넣기. 넣을 수 없으면 까닭을 돌려준다(찾기 칸에 뜬다).
+   * 넣기만 하고 고르지는 않는다. 초점은 찾기 칸에 그대로 남아, 고객이 이어서 와도 다음 이름을 바로 친다.
+   */
   async function addVisitor(c: CustomerHit, isCurrent: () => boolean): Promise<Refusal | void> {
-    if (panelBusyRef.current) return { kind: "error", text: panelBusyRef.current };
-    if (!queue.visitors.some((v) => v.customerId === c.id)) {
-      let s: ProvisionStatus;
-      try {
-        s = await qc.fetchQuery({ queryKey: provisionStatusKey(c.id), queryFn: () => fetchProvisionStatus(c.id), staleTime: 0 });
-      } catch (err) {
-        return { kind: "error", text: err instanceof ApiError ? err.message : "고객 정보를 불러오지 못했어요. 다시 찾아 주세요." };
-      }
-      // 막힌 순간(#40) 4: 이번 달에 이미 받은 고객. 대기에 넣지 않고 날짜와 함께 알린다.
-      if (s.visitedThisMonth) {
-        // 그사이 다른 이름을 적었으면 안내도 뜨지 않으니 소리도 내지 않는다.
-        if (isCurrent()) alertBlocked();
-        return { kind: "note", text: `${c.name}님은 이번 달 ${monthDay(s.visitedThisMonth)}에 이미 받아 갔어요.\n한 달에 한 번만 제공할 수 있어요.` };
-      }
-      // 확인하는 사이 찾기 칸에 다른 이름을 적었으면 이 고객은 넣지 않는다.
-      if (!isCurrent()) return;
-      // 기다리는 사이 지금 고객의 바코드 조회나 기록이 시작됐으면 바꾸지 않는다.
-      if (panelBusyRef.current) return { kind: "error", text: panelBusyRef.current };
+    if (queue.visitors.some((v) => v.customerId === c.id)) {
+      cardOf(c.id)?.scrollIntoView?.({ block: "nearest", inline: "nearest" });
+      return { kind: "note", text: `${c.name}님은 이미 대기에 있어요.` };
     }
-    focusAfterQueue(focusEntry);
+    let s: ProvisionStatus;
+    try {
+      s = await qc.fetchQuery({ queryKey: provisionStatusKey(c.id), queryFn: () => fetchProvisionStatus(c.id), staleTime: 0 });
+    } catch (err) {
+      return { kind: "error", text: err instanceof ApiError ? err.message : "고객 정보를 불러오지 못했어요. 다시 찾아 주세요." };
+    }
+    // 막힌 순간(#40) 4: 이번 달에 이미 받은 고객. 대기에 넣지 않고 날짜와 함께 알린다.
+    if (s.visitedThisMonth) {
+      // 그사이 다른 이름을 적었으면 안내도 뜨지 않으니 소리도 내지 않는다.
+      if (isCurrent()) alertBlocked();
+      return { kind: "note", text: `${c.name}님은 이번 달 ${monthDay(s.visitedThisMonth)}에 이미 받아 갔어요.\n한 달에 한 번만 제공할 수 있어요.` };
+    }
+    // 확인하는 사이 찾기 칸에 다른 이름을 적었으면 이 고객은 넣지 않는다.
+    if (!isCurrent()) return;
+    // 대기가 길어 넘치면 방금 넣은 고객이 보이게.
+    focusAfterQueue(() => cardOf(c.id)?.scrollIntoView?.({ block: "nearest", inline: "nearest" }));
     dispatch({ type: "add", customerId: c.id });
   }
 
-  /** 대기에서 뺀 뒤 초점: 그다음 고객, 없으면 고객 찾기 칸. */
+  /** 초점이 찾기 칸에 있을 때 찍힌 바코드. 담는 고객이 있으면 그 고객에게 담고, 없으면 먼저 고르게 한다. */
+  function scanned(code: string): Refusal | void {
+    if (!active) {
+      return { kind: "note", text: queue.visitors.length > 0 ? "담을 고객을 먼저 골라 주세요.\n빈 찾기 칸에서 ↓로 대기 고객에 가서 Enter를 누르면 돼요." : "고객을 먼저 대기에 넣고 골라 주세요." };
+    }
+    if (panelBusy === SENDING || !entryRef.current) return { kind: "note", text: "기록하는 중이라 아직 담지 않았어요. 끝난 뒤에 다시 찍어 주세요." };
+    entryRef.current.scan(code);
+    focusEntry();
+  }
+
+  /** 대기 고객 사이를 화살표로 옮긴다. 첫 고객에서 더 올라가면 찾기 칸. 고르기는 Enter(단추라서 그대로 된다). */
+  function onQueueKeyDown(e: KeyboardEvent<HTMLElement>) {
+    if (e.ctrlKey || e.metaKey || e.altKey || !(e.target instanceof HTMLElement) || e.target.dataset.visitor === undefined) return;
+    // 넓은 창은 세로로, 좁은 창은 가로로 늘어선다. 어느 쪽 화살표로도 옮긴다.
+    const d = e.key === "ArrowDown" || e.key === "ArrowRight" ? 1 : e.key === "ArrowUp" || e.key === "ArrowLeft" ? -1 : 0;
+    if (!d) return;
+    e.preventDefault();
+    const i = queue.visitors.findIndex((v) => String(v.customerId) === (e.target as HTMLElement).dataset.visitor) + d;
+    if (i < 0) focusSearch();
+    else cardOf(queue.visitors[i]?.customerId)?.focus();
+  }
+
+  /** 대기에서 뺀 뒤 초점: 담던 고객을 뺐으면 고객 찾기 칸, 다른 고객을 뺐으면 그다음 고객. */
   function removeVisitor(customerId: number) {
     const i = queue.visitors.findIndex((v) => v.customerId === customerId);
-    const next = queue.visitors[i + 1] ?? queue.visitors[i - 1];
+    const next = queue.active === customerId ? undefined : (queue.visitors[i + 1] ?? queue.visitors[i - 1]);
     dispatch({ type: "remove", customerId });
     return () => {
-      const el = next && document.querySelector<HTMLElement>(`[data-visitor="${next.customerId}"]`);
+      const el = next && cardOf(next.customerId);
       if (el) el.focus();
-      else searchRef.current?.focus();
+      else focusSearch();
     };
   }
 
@@ -219,14 +237,15 @@ export function ProvideTab() {
       >
         <div className="flex shrink-0 flex-col gap-3">
           <h2 id="queue-title" className="flex items-baseline gap-2 text-[16px] font-extrabold text-forest">
-            대기 고객 <span className="num text-[15px] font-normal text-mut">{queue.visitors.length}명</span>
+            대기 고객 <span aria-live="polite" className="num text-[15px] font-normal text-mut">{queue.visitors.length}명</span>
           </h2>
-          <CustomerSearch ref={searchRef} label="고객 찾기" buttonLabel="대기에 넣기" wide onPick={addVisitor} autoFocus={startEmpty} />
+          <CustomerSearch ref={searchRef} label="고객 찾기" buttonLabel="대기에 넣기" wide onPick={addVisitor} onScan={scanned} onDown={() => cardOf(queue.visitors[0]?.customerId)?.focus()} autoFocus={startEmpty} />
         </div>
         {queue.visitors.length > 0 ? (
           <ul
             aria-label="대기 고객"
             data-fade-last=""
+            onKeyDown={onQueueKeyDown}
             className="relative -m-1 flex min-h-0 min-w-0 gap-2 overflow-x-auto overscroll-contain p-1 @min-[1180px]:flex-1 @min-[1180px]:flex-col @min-[1180px]:overflow-x-visible @min-[1180px]:overflow-y-auto"
           >
             <MotionList initial={opened.current}>
@@ -262,36 +281,46 @@ export function ProvideTab() {
           visitor={active}
           entryRef={entryRef}
           focusEntry={focusEntry}
-          onBusyChange={onPanelBusy}
-          pause={pause}
+          onBusyChange={setPanelBusy}
           dispatchCart={(action) => dispatch({ type: "cart", customerId: active.customerId, action })}
           setLifelove={(value) => dispatch({ type: "lifelove", customerId: active.customerId, value })}
           setNote={(value) => dispatch({ type: "note", customerId: active.customerId, value })}
           onDone={() => {
-            const others = queue.visitors.length > 1;
-            pause.start();
-            // 기다리는 고객이 더 있으면 다음 고객을 바로 담게, 없으면 새 고객을 찾게.
-            focusAfterQueue(() => (others ? focusEntry() : searchRef.current?.focus()));
+            // 기다리는 고객이 더 있어도 저절로 고르지 않는다. 고객이 이어서 오면 바로 이름을 치게 찾기 칸으로.
+            focusAfterQueue(focusSearch);
             dispatch({ type: "remove", customerId: active.customerId });
           }}
         />
       ) : (
-        <>
-          <section aria-label="담기" className="flex min-h-0 min-w-0 items-center justify-center rounded-panel bg-surface shadow-card">
-            <EmptyState title="지금 담을 고객이 없어요">{"고객 찾기에서 온 고객 이름을 찾아 대기에 넣으면,\n그 고객에게 담을 수 있어요."}</EmptyState>
-          </section>
-          <aside aria-label="점수와 기록" className="flex min-h-0 min-w-0 flex-col justify-between gap-3">
-            <ScoreCard total={0} parts={[]} ghost />
-            <div>
-              <Why>대기에 고객을 넣으면 기록할 수 있어요.</Why>
-              <Button variant="primary" size="lg" className={wideButton} keys={["Ctrl", "Enter"]} disabled>
-                <span>제공 기록</span>
-              </Button>
-            </div>
-          </aside>
-        </>
+        <NoVisitor waiting={queue.visitors.length > 0} focusSearch={focusSearch} />
       )}
     </div>
+  );
+}
+
+/** 아직 아무도 고르지 않은 화면. waiting이면 기다리는 고객이 있어 고르기만 하면 된다. */
+function NoVisitor({ waiting, focusSearch }: { waiting: boolean; focusSearch: () => void }) {
+  // 단추나 빈 곳에 초점이 있을 때 찍힌 바코드가 사라지거나 고객을 고르지 않게, 찾기 칸이 받아 먼저 고르라고 알린다.
+  useStrayDigits(focusSearch);
+  return (
+    <>
+      <section aria-label="담기" className="flex min-h-0 min-w-0 items-center justify-center rounded-panel bg-surface shadow-card">
+        {waiting ? (
+          <EmptyState title="담을 고객을 골라 주세요">{"대기 고객을 누르거나, 빈 찾기 칸에서 ↓로 가서\nEnter를 누르면 담을 수 있어요."}</EmptyState>
+        ) : (
+          <EmptyState title="지금 담을 고객이 없어요">{"고객 찾기에서 온 고객 이름을 찾아 대기에 넣고 고르면,\n그 고객에게 담을 수 있어요."}</EmptyState>
+        )}
+      </section>
+      <aside aria-label="점수와 기록" className="flex min-h-0 min-w-0 flex-col justify-between gap-3">
+        <ScoreCard total={0} parts={[]} ghost />
+        <div>
+          <Why>{waiting ? "담을 고객을 고르면 기록할 수 있어요." : "대기에 고객을 넣고 고르면 기록할 수 있어요."}</Why>
+          <Button variant="primary" size="lg" className={wideButton} keys={["Ctrl", "Enter"]} disabled>
+            <span>제공 기록</span>
+          </Button>
+        </div>
+      </aside>
+    </>
   );
 }
 
@@ -398,7 +427,6 @@ function VisitorPanel({
   entryRef,
   focusEntry,
   onBusyChange,
-  pause,
   dispatchCart,
   setLifelove,
   setNote,
@@ -409,8 +437,6 @@ function VisitorPanel({
   focusEntry: () => void;
   /** 고객을 바꿀 수 없는 까닭. 없으면 null. */
   onBusyChange: (why: string | null) => void;
-  /** 앞 고객을 기록한 손놀림이 이 고객까지 기록하지 않게. */
-  pause: RecordPause;
   dispatchCart: (a: CartAction) => void;
   setLifelove: (v: boolean) => void;
   setNote: (v: string) => void;
@@ -475,7 +501,7 @@ function VisitorPanel({
     }
   }
   useEffect(
-    () => onBusyChange(panelOpen(entryBusy) ? `${panelText(entryBusy)} 등록하거나 닫은 뒤에 고객을 바꿀 수 있어요.` : entryBusy || locked ? BUSY : null),
+    () => onBusyChange(panelOpen(entryBusy) ? `${panelText(entryBusy)} 등록하거나 닫은 뒤에 고객을 바꿀 수 있어요.` : locked ? SENDING : entryBusy ? BUSY : null),
     [onBusyChange, entryBusy, locked],
   );
   useEffect(() => () => onBusyChange(null), [onBusyChange]);
@@ -592,9 +618,7 @@ function VisitorPanel({
   useCartShortcuts({
     undo: () => edit({ type: "undo" }),
     redo: () => edit({ type: "redo" }),
-    submit: () => {
-      if (!pause.ignoresKey()) submit();
-    },
+    submit,
     focusEntry,
   });
 
@@ -678,9 +702,7 @@ function VisitorPanel({
               size="lg"
               className={wideButton}
               keys={["Ctrl", "Enter"]}
-              onClick={(e) => {
-                if (!pause.ignoresClick(e.detail)) submit();
-              }}
+              onClick={submit}
               pending={locked}
               disabled={!!blocked}
             >

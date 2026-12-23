@@ -16,6 +16,18 @@ function isEmptyEntry(t: EventTarget | null) {
 
 const dialogOpen = () => !!document.querySelector('[role="dialog"], [role="alertdialog"]');
 
+/** 고른 고객이 없을 때: 글자 칸 밖에서 숫자가 들어오면(바코드 스캐너) focus로 초점을 옮겨 그 칸에 찍히게 한다. */
+export function useStrayDigits(focus: () => void) {
+  useEffect(() => {
+    function onKey(e: KeyboardEvent) {
+      if (e.isComposing || e.ctrlKey || e.metaKey || e.altKey || dialogOpen()) return;
+      if (/^[0-9]$/.test(e.key) && !isTyping(e.target)) focus();
+    }
+    window.addEventListener("keydown", onKey, true);
+    return () => window.removeEventListener("keydown", onKey, true);
+  }, [focus]);
+}
+
 /**
  * Ctrl+Z 되돌리기, Ctrl+Y·Ctrl+Shift+Z 다시 하기(글자 칸 밖이나 빈 상품 칸에서), Ctrl+Enter 저장(어디서나, 누를 때마다 한 번).
  * 글자 칸 밖에서 숫자가 들어오면(바코드 스캐너) 상품 칸으로 초점을 옮겨 그 칸에 찍히게 한다.

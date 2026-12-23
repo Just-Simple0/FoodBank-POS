@@ -11,6 +11,7 @@ import { Note } from "../../components/Note";
 import { cn } from "../../lib/cn";
 import { formatDay, formatPhone } from "../../lib/format";
 import { josa } from "../../lib/josa";
+import { isEan13 } from "../../lib/points";
 
 export interface CustomerSearchHandle {
   focus: () => void;
@@ -49,6 +50,10 @@ export const CustomerSearch = forwardRef<
      * 기다리는 동안 찾기 칸이 바뀌었는지 isCurrent()로 확인하고, 바뀌었으면 아무것도 하지 않는다.
      */
     onPick: (c: CustomerHit, isCurrent: () => boolean) => void | Refusal | Promise<void | Refusal>;
+    /** 이 칸에 찍힌 바코드를 받는다(창구). 받으면 칸을 비우고, 받을 수 없으면 까닭을 돌려준다. 없으면 숫자도 이름으로 본다. */
+    onScan?: (code: string) => void | Refusal;
+    /** 빈 칸에서 ↓를 눌렀을 때(창구: 대기 고객으로 간다). */
+    onDown?: () => void;
     label: string;
     /** 이름표를 칸 위에 보일지. 아니면 화면 읽기 프로그램에만. */
     showLabel?: boolean;
@@ -61,7 +66,7 @@ export const CustomerSearch = forwardRef<
     autoFocus?: boolean;
     className?: string;
   }
->(function CustomerSearch({ onPick, label, showLabel = false, buttonLabel, wide = false, keepName, autoFocus = false, className }, ref) {
+>(function CustomerSearch({ onPick, onScan, onDown, label, showLabel = false, buttonLabel, wide = false, keepName, autoFocus = false, className }, ref) {
   const id = useId();
   const navigate = useNavigate();
   const { role } = useActiveMe().user;
@@ -133,6 +138,17 @@ export const CustomerSearch = forwardRef<
     setOpen(false);
   }
 
+  /** 이름을 적다 만 뒤에 찍혔을 수도 있으니 끝의 13자리를 본다. */
+  const barcode = onScan ? /\d{13}$/.exec(q.trim())?.[0] : undefined;
+  function takeScan(code: string) {
+    pickSeq.current++;
+    const refused = onScan?.(code);
+    // 받지 못했어도 비운다. 찍힌 숫자는 이름이 아니고, 비어 있어야 ↓로 대기 고객에 갈 수 있다.
+    setQ("");
+    setOpen(false);
+    if (refused) setRefusal({ ...refused, floating: true });
+  }
+
   function onKeyDown(e: KeyboardEvent<HTMLInputElement>) {
     // 한글을 조합하는 중의 Enter·화살표는 글자를 끝내는 것뿐이다.
     if (e.nativeEvent.isComposing || e.ctrlKey || e.metaKey || e.altKey) return;
@@ -144,7 +160,8 @@ export const CustomerSearch = forwardRef<
         // 안내를 읽었으면 다시 목록으로.
         setRefusal(null);
         setOpen(true);
-      } else if (current) void pick(current);
+      } else if (barcode && isEan13(barcode)) takeScan(barcode);
+      else if (current) void pick(current);
       else if (failed) void search.refetch();
       else {
         // 잠깐 멈추기를 기다리지 않고 바로 찾는다. 결과가 오면 보고 한 번 더 눌러 넣는다.
@@ -152,6 +169,11 @@ export const CustomerSearch = forwardRef<
         if (term) setAsked(term);
       }
     } else if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+      if (e.key === "ArrowDown" && onDown && !q.trim()) {
+        e.preventDefault();
+        onDown();
+        return;
+      }
       if (!open) setOpen(true);
       if (!shown.length) return;
       e.preventDefault();
