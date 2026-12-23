@@ -309,7 +309,7 @@ describe("내가 보낸 승인 요청", () => {
     const old = approval({ id: 5, status: "rejected", note: "사진이 흐려요.", ...decided });
     let rows = [approval({}), old];
     let one: { status?: number; body: unknown } = { body: { approval: old } };
-    mockFetch({
+    const { calls } = mockFetch({
       "GET /api/me": () => ({ body: staff() }),
       "GET /api/me/approvals": () => ({ body: { approvals: rows } }),
       "GET /api/me/approvals/5": () => one,
@@ -327,9 +327,14 @@ describe("내가 보낸 승인 요청", () => {
     await waitFor(() => expect(screen.queryByText("이 요청을 찾지 못했어요")).not.toBeInTheDocument());
     // 다시 열 때 잠깐 못 읽어도 예전 내용은 나오지 않는다.
     one = { status: 500, body: { error: "X", message: "x" } };
+    const asked = () => calls.filter((c) => c.url === "/api/me/approvals/5").length;
+    const before = asked();
     await act(() => router.navigate("/me/requests/5"));
     expect(await screen.findByText("이 요청을 찾지 못했어요")).toBeInTheDocument();
-    await act(() => new Promise((r) => setTimeout(r, 30)));
+    await act(() => qc.invalidateQueries({ queryKey: ["me", "approvals"] }));
+    expect(asked()).toBeGreaterThan(before);
+    expect(qc.getQueryState(["me", "approvals", "one", 5])?.status).toBe("error");
+    expect(screen.getByText("이 요청을 찾지 못했어요")).toBeInTheDocument();
     expect(screen.queryByText("사진이 흐려요.")).not.toBeInTheDocument();
     // 다시 읽히면 보인다.
     one = { body: { approval: old } };
