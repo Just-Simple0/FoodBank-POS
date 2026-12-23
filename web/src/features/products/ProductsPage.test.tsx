@@ -122,6 +122,26 @@ describe("상품 목록", () => {
     expect(await screen.findByText("라면")).toBeInTheDocument();
   });
 
+  it("분류를 건 채 찾은 상품이 없으면 찾던 말은 두고 분류만 풀 수 있다", async () => {
+    const user = userEvent.setup();
+    const q = `q=${encodeURIComponent("두유")}`;
+    const category = `category=${encodeURIComponent("간식")}`;
+    routes({
+      [`GET /api/products?${q}&${category}`]: () => ({ body: page([]) }),
+      [`GET /api/products?${q}`]: () => ({ body: page([prod({ name: "두유 190ml" })]) }),
+      [`GET /api/products?q=zz`]: () => ({ body: page([]) }),
+    });
+    const { router } = renderApp(`/products?${q}&${category}`);
+    await user.click(await screen.findByRole("button", { name: "필터 해제" }));
+    expect(await screen.findByText("두유 190ml")).toBeInTheDocument();
+    expect(router.state.location.search).toBe(`?${q}`);
+    expect(screen.getByRole("searchbox", { name: "상품 찾기" })).toHaveValue("두유");
+    // 거른 것이 없으면 필터 이야기를 하지 않는다
+    await act(() => router.navigate("/products?q=zz"));
+    expect(await screen.findByText(/다른 낱말로 찾아보세요/)).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "필터 해제" })).not.toBeInTheDocument();
+  });
+
   it("다시 받지 못해도 보이던 목록은 그대로 둔다", async () => {
     let fail = false;
     routes({ "GET /api/products": () => (fail ? { status: 500, body: { error: "INTERNAL", message: "x" } } : { body: page([prod()]) }) });
@@ -455,6 +475,18 @@ describe("분류 정책", () => {
     });
     await waitFor(() => expect(within(table).queryByText("옛분류")).not.toBeInTheDocument());
     expect(screen.queryByText(/고친 분류/)).not.toBeInTheDocument();
+  });
+
+  it("정책이 없던 분류를 켰다 다시 끄면 고친 것이 아니다", async () => {
+    const user = userEvent.setup();
+    routes({ "GET /api/category-policies/board": () => ({ body: board() }) });
+    renderApp("/products?tab=policies");
+    const on = await screen.findByRole("switch", { name: "면류 정책 사용" });
+    await user.click(on);
+    expect(screen.getByText(/고친 분류/)).toHaveTextContent("고친 분류 1개");
+    await user.click(on);
+    expect(screen.queryByText(/고친 분류/)).not.toBeInTheDocument();
+    expect(on).toHaveFocus();
   });
 
   it("고치던 정책을 뺐다가 되돌리면 고치던 내용이 그대로 남는다", async () => {

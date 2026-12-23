@@ -373,6 +373,13 @@ function PanelFor({ target, manager, onClose, onOpen, onCreated, onDeleted, take
     }
   }
 
+  // 묻는 사이 고친 것을 손으로 되돌렸으면 버릴 것이 없으니 띠만 거둔다(가던 곳으로 저절로 옮기지 않는다).
+  useEffect(() => {
+    if (ask?.kind !== "discard" || unsaved || pending || leaving.current) return;
+    ask.stay?.();
+    setAsk(null);
+  }, [ask, unsaved, pending]);
+
   const go = (run: () => void) => {
     leaving.current = true;
     run();
@@ -423,6 +430,7 @@ function PanelFor({ target, manager, onClose, onOpen, onCreated, onDeleted, take
     bar = (
       <PanelBar
         key="discard"
+        again={ask}
         title={many.discard?.title ?? (isNew ? "적은 내용을 버릴까요?" : "고친 내용을 버릴까요?")}
         items={[batch.unsure ? "앞서 보낸 것이 저장됐는지 아직 몰라요. 닫으면 목록에서 들어갔는지 봐 주세요." : many.discard ? many.discard.item : isNew || !names.length ? "저장하지 않으면 적은 내용이 사라져요." : `${josa(names.join("·"), "을/를")} 고쳤어요. 저장하지 않으면 사라져요.`]}
       >

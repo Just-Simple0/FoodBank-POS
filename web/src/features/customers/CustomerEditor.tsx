@@ -62,7 +62,7 @@ export function CustomerEditor({
   /** 다른 고객의 판으로 바꾼다(같은 고객 안내에서). */
   onOpen: (id: number) => void;
   /** 고친 채로 다른 곳에 가려다 멈춘 상태(주소가 바뀌는 것을 부르는 쪽이 막았을 때). label은 버리는 단추의 글. */
-  leave?: { go: () => void; stay: () => void; label: string } | null;
+  leave?: { go: () => void; stay: () => void; label: string; /** 가려던 곳. 묻는 사이 다른 곳으로 또 가려 하면 바뀐다. */ at?: unknown } | null;
   /** 고친 내용이 있는지. 부르는 쪽이 주소가 바뀔 때 본다. */
   dirtyRef?: RefObject<boolean>;
   /** false면 고객이 바뀌어도 초점을 가져오지 않는다(표에서 ↑↓로 넘겨 보는 중). */
@@ -233,15 +233,13 @@ export function CustomerEditor({
   }
 
   const discard = leave ?? (asking ? { ...asking, stay: () => setAsking(null) } : null);
-  // 저장하는 동안 다른 곳에 가려다 멈췄는데 저장이 잘 끝났으면, 더 물을 것이 없으니 가던 곳으로 보낸다(한 번만).
+  /** 저장·지우기가 끝나 가던 곳으로 보내는 중. */
   const gone = useRef(false);
+  // 묻는 사이 고친 것을 손으로 되돌렸으면 버릴 것이 없으니 띠만 거둔다. 답한 적이 없으니 가던 곳으로 저절로 옮기지 않는다.
   useEffect(() => {
-    if (!leave) gone.current = false;
-    else if (!gone.current && ready && !unsaved && !pending) {
-      gone.current = true;
-      leave.go();
-    }
-  }, [leave, ready, unsaved, pending]);
+    if (!discard) gone.current = false;
+    else if (!gone.current && ready && !unsaved && !pending) discard.stay();
+  }, [discard, ready, unsaved, pending]);
   const latestLeave = useRef(leave);
   useEffect(() => {
     latestLeave.current = leave;
@@ -306,13 +304,13 @@ export function CustomerEditor({
   }
 
   /**
-   * 고객이 들어간 것(목록, 창구의 고객 정보, 제공 내역의 연락처, 전체 찾기)을 모두 새로 받는다. 이 판이 보고 있는 고객 정보만 빼 두었다가
+   * 고객이 들어간 것(목록, 창구의 고객 정보, 제공 내역의 연락처)을 모두 새로 받는다. 이 판이 보고 있는 고객 정보만 빼 두었다가
    * 판을 닫은 뒤에 받는다(refreshOwn). 같은 고객이 뒤의 판에도 열려 있을 수 있어 그것까지 새로 받아야 한다.
    */
   function refreshOthers() {
     const own = editId === null ? null : hashKey(customerKey(editId));
     void qc.invalidateQueries({ queryKey: customersKey, predicate: (q) => q.queryHash !== own });
-    for (const queryKey of [["stats", "provision"], ["quick-find", "customers"]]) void qc.invalidateQueries({ queryKey });
+    void qc.invalidateQueries({ queryKey: ["stats", "provision"] });
   }
   const refreshOwn = () => editId !== null && void qc.invalidateQueries({ queryKey: customerKey(editId) });
 
@@ -506,6 +504,7 @@ export function CustomerEditor({
   const bar = !ready ? null : discard ? (
     <PanelBar
       title={many.discard?.title ?? (isNew ? "적은 내용을 버릴까요?" : "고친 내용을 버릴까요?")}
+      again={leave?.at}
       items={[batch.unsure ? (manager ? "앞서 보낸 것이 저장됐는지 아직 몰라요. 닫으면 목록에서 들어갔는지 봐 주세요." : "앞서 보낸 승인 요청이 들어갔는지 아직 몰라요. 닫으면 내 정보의 ‘내 요청’에서 봐 주세요.") : many.discard ? many.discard.item : isNew ? "저장하지 않으면 사라져요." : `${josa(nameFields(changed), "을/를")} 고쳤어요. 저장하지 않으면 사라져요.`]}
     >
       <Button
@@ -513,6 +512,7 @@ export function CustomerEditor({
         onClick={() => {
           // 누르던 단추가 사라지니, 다른 고객을 여는 길이면 초점은 새 판이 받는다.
           if (takeFocusRef) takeFocusRef.current = true;
+          gone.current = true;
           if (asking) {
             setAsking(null);
             settle();
@@ -735,7 +735,8 @@ export function CustomerEditor({
 /** 점검 줄의 이름 옆: 생년월일 · 성별 · 행정구역 · 전화번호. */
 function metaOf(f: CustomerForm, today: string): string {
   const birth = parseBirth(f.birth, today);
-  return [birth ? formatDay(birth) : f.birth.trim() || "생년월일 없음", f.gender, f.region1.trim(), f.phonePrimary.trim() ? formatPhone(f.phonePrimary.trim()) : "전화번호 없음"].filter(Boolean).join(" · ");
+  const phone = f.phonePrimary.trim() || f.phoneSecondary.trim();
+  return [birth ? formatDay(birth) : f.birth.trim() || "생년월일 없음", f.gender, f.region1.trim(), phone ? formatPhone(phone) : "전화번호 없음"].filter(Boolean).join(" · ");
 }
 
 const REST: readonly (keyof CustomerForm)[] = ["phoneSecondary", "status", "userType", "category", "note"];

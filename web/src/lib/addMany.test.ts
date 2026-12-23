@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { ProductCheck } from "../api/products";
 import { askKey as customerKey, askOf as customerAsk, checkCustomers } from "../features/customers/check";
-import { emptyForm, type CustomerForm } from "../features/customers/form";
+import { emptyForm, validate, type CustomerForm } from "../features/customers/form";
 import { askKey, askOf, checkProducts } from "../features/products/check";
 import type { ProductForm } from "../features/products/validate";
 import { countResults, twinOf } from "./addMany";
@@ -55,6 +55,35 @@ describe("저장 전 점검 규칙(#38)", () => {
       "이름·생년월일이 같은 고객이 이미 있어요(가나동 · 최근 방문 2026. 12. 18. 외 1명). 다른 분이면 그대로 둬요.",
       "적어 둔 2번째 분과 이름·생년월일이 같아요. 다른 분이면 그대로 둬요.",
     ]);
-    expect(r[2]!.messages).toEqual(["생년월일이 맞지 않아요. 1955-03-02처럼 적어 주세요."]);
+    expect(r[2]!.messages).toEqual(["생년월일이 달력에 없는 날짜예요. 월과 일을 다시 봐 주세요."]);
+  });
+});
+
+describe("고객 칸의 오류 글", () => {
+  const errorsOf = (f: Partial<CustomerForm>) => validate({ ...emptyForm(), name: "서다온", birth: "1955-03-02", ...f }, TODAY).errors;
+
+  it.each([
+    ["480905", /네 자리 연도로 적어 주세요/],
+    ["가나다", /네 자리 연도로 적어 주세요/],
+    ["1948-13-01", /달력에 없는 날짜/],
+    ["1948-02-30", /달력에 없는 날짜/],
+    ["1899-12-31", /1900년보다 앞선 날짜/],
+    ["2026-12-31", /오늘보다 뒤인 날짜/],
+  ])("생년월일 %s는 틀린 까닭을 그대로 말한다", (birth, why) => {
+    expect(errorsOf({ birth }).birth).toMatch(why);
+    const [row] = checkCustomers([{ ...emptyForm(), name: "서다온", birth }], TODAY, new Map(), new Map());
+    expect(row!.messages[0]).toMatch(/^생년월일이 /);
+  });
+
+  it.each([
+    ["12345", /0으로 시작하는/],
+    ["가나다", /0으로 시작하는/],
+    ["1234567890", /0으로 시작하는/],
+    ["010-12", /짧아요/],
+    ["010-0000-000012", /길어요/],
+    ["010-가나-0001", /숫자로 적어/],
+  ])("전화번호 %s는 틀린 까닭을 그대로 말한다", (phone, why) => {
+    expect(errorsOf({ phonePrimary: phone }).phonePrimary).toMatch(why);
+    expect(errorsOf({ phoneSecondary: phone }).phoneSecondary).toMatch(why);
   });
 });

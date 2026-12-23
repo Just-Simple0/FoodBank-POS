@@ -19,7 +19,7 @@ function forget(id: string | number) {
   if (i >= 0) open.splice(i, 1);
 }
 
-function show(kind: Kind, message: string, options: ExternalToast, id = `t${++seq}`) {
+function show(kind: Kind, message: string, options: ExternalToast, id = `t${++seq}`, gone?: () => void) {
   // 오류는 닫을 때까지 남긴다: 오류로 꽉 찼으면 잘 됐다는 알림·안내는 띄우지 않는다.
   if (kind !== "error" && !options.action && open.length >= MAX_TOASTS && open.every((t) => t.kind === "error")) return;
   while (open.length >= MAX_TOASTS) {
@@ -28,7 +28,10 @@ function show(kind: Kind, message: string, options: ExternalToast, id = `t${++se
     toast.dismiss(old.id);
   }
   open.push({ id, kind });
-  const done = () => forget(id);
+  const done = () => {
+    forget(id);
+    gone?.();
+  };
   toast[kind](message, { ...options, id, onDismiss: done, onAutoClose: done });
 }
 
@@ -38,9 +41,13 @@ export function toastSuccess(message: string, key?: string) {
   show("success", message, { duration: 3000 }, key);
 }
 
-/** 되돌리기가 있는 알림(잘못 뺐을 때 다시 넣기). 누를 틈이 있게 조금 더 오래 둔다. 되돌릴 수 없게 되면 돌려준 번호로 거둔다. */
-export function toastUndo(message: string, undo: () => void): string {
-  const id = `t${++seq}`;
+/**
+ * 되돌리기가 있는 알림(잘못 뺐을 때 다시 넣기). 누를 틈이 있게 조금 더 오래 둔다. 되돌릴 수 없게 되면 돌려준 번호로 거둔다.
+ * replace에 떠 있는 알림의 번호를 주면 쌓지 않고 그 자리에서 바뀌며 시간도 처음부터 센다. onGone은 누르지 않은 채 사라졌을 때.
+ */
+export function toastUndo(message: string, undo: () => void, { replace, onGone }: { replace?: string | null; onGone?: () => void } = {}): string {
+  const id = replace && open.some((t) => t.id === replace) ? replace : `t${++seq}`;
+  forget(id);
   const options: ExternalToast = {
     duration: 6000,
     action: {
@@ -51,7 +58,7 @@ export function toastUndo(message: string, undo: () => void): string {
       },
     },
   };
-  show("success", message, options, id);
+  show("success", message, options, id, onGone);
   return id;
 }
 

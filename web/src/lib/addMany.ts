@@ -70,12 +70,52 @@ export function useAddMany<F extends object>(cfg: Config<F>) {
   });
   const focusJot = (key: number) => document.querySelector<HTMLElement>(`[data-jot="${key}"]`)?.focus();
 
-  // 되돌리기 알림은 적던 판이 있는 동안에만 뜻이 있다.
-  const undoToasts = useRef<string[]>([]);
+  // 되돌리기 알림은 적던 판이 있는 동안에만 뜻이 있다. 잇달아 빼도 알림은 하나만 두고 마지막에 뺀 것을 부른다(쌓이면 화면 위의 찾기 칸과 단추를 가린다).
+  // 되돌리면 그 앞에 뺀 것이 이어서 나와 하나씩 모두 되돌릴 수 있다.
+  const removed = useRef<{ list: { jot: Jot<F>; at: number }[]; toast: string | null }>({ list: [], toast: null });
   const dropUndo = () => {
-    undoToasts.current.forEach(dismissToast);
-    undoToasts.current = [];
+    const id = removed.current.toast;
+    removed.current = { list: [], toast: null };
+    if (id !== null) dismissToast(id);
   };
+  function offerUndo() {
+    const r = removed.current;
+    const last = r.list.at(-1);
+    if (!last) return;
+    r.toast = toastUndo(
+      `${josa(`‘${nameOf(last.jot.form)}’`, "을/를")} 뺐어요.`,
+      () => {
+        r.toast = null;
+        r.list.pop();
+        if (putBackRemoved(last.jot, last.at)) offerUndo();
+        else r.list = [];
+      },
+      {
+        replace: r.toast,
+        onGone() {
+          r.list = [];
+          r.toast = null;
+        },
+      },
+    );
+  }
+  /** 뺀 것을 있던 자리에 다시 넣는다. 꽉 찼으면 false. */
+  function putBackRemoved(jot: Jot<F>, i: number): boolean {
+    const now = latest.current;
+    if (now.jots.length >= (now.checking ? MAX_MANY : MAX_MANY - 1)) {
+      toastInfo(`한 번에 ${MAX_MANY}${words.unit}까지라 다시 넣지 못했어요.`);
+      return false;
+    }
+    want.current = () => {
+      // 초점을 놓으면 알림(sonner)이 누르기 전에 있던 자리로 돌려준다. 그 자리가 없어졌으면 다시 넣은 것으로.
+      const el = document.activeElement;
+      if (el instanceof HTMLElement && el.closest("[data-sonner-toaster]")) el.blur();
+      if (document.activeElement === document.body) focusJot(jot.key);
+    };
+    const at = Math.min(i, now.jots.length);
+    setJots([...now.jots.slice(0, at), jot, ...now.jots.slice(at)]);
+    return true;
+  }
   useEffect(() => dropUndo, []);
 
   const blank = (c: Partial<F> = carried): F => ({ ...cfg.empty(), ...c });
@@ -162,23 +202,8 @@ export function useAddMany<F extends object>(cfg: Config<F>) {
       // 불러와 고치던 것을 뺐으면 빈 칸으로 돌아가고, 초점도 첫 칸으로 간다(fill).
       if (key === loadedKey) startBlank();
       else want.current = () => (next ? focusJot(next.key) : checking ? undefined : cfg.focusFirst());
-      const id = toastUndo(`${josa(`‘${nameOf(gone.form)}’`, "을/를")} 뺐어요.`, () => {
-        undoToasts.current = undoToasts.current.filter((t) => t !== id);
-        const now = latest.current;
-        if (now.jots.length >= (now.checking ? MAX_MANY : MAX_MANY - 1)) {
-          toastInfo(`한 번에 ${MAX_MANY}${words.unit}까지라 다시 넣지 못했어요.`);
-          return;
-        }
-        const at = Math.min(i, now.jots.length);
-        want.current = () => {
-          // 초점을 놓으면 알림(sonner)이 누르기 전에 있던 자리로 돌려준다. 그 자리가 없어졌으면 다시 넣은 것으로.
-          const el = document.activeElement;
-          if (el instanceof HTMLElement && el.closest("[data-sonner-toaster]")) el.blur();
-          if (document.activeElement === document.body) focusJot(key);
-        };
-        setJots([...now.jots.slice(0, at), gone, ...now.jots.slice(at)]);
-      });
-      undoToasts.current.push(id);
+      removed.current.list.push({ jot: gone, at: i });
+      offerUndo();
     },
     /** 「N건 점검하기」: 지금 적던 것도 함께(빈 칸·형식은 점검에서 보인다). */
     toCheck() {

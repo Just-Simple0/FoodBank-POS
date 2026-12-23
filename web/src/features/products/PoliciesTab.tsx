@@ -39,7 +39,10 @@ const MODES: { value: Mode; label: string }[] = [
 
 const baseRow = (c: PolicyBoard["categories"][number]): Row | null =>
   c.policy ? { mode: c.policy.mode, limit: String(c.policy.limit), active: c.policy.active } : null;
-const sameRow = (a: Row | null, b: Row | null) => (a === null || b === null ? a === b : a.mode === b.mode && a.limit === b.limit && a.active === b.active);
+/** 정책이 없는 분류가 처음 보이는 모습. 켰다 다시 끄면 이것과 같아 고친 것이 아니다. */
+const NO_POLICY: Row = { mode: "category", limit: "1", active: false };
+const shownRow = (c: PolicyBoard["categories"][number]) => baseRow(c) ?? NO_POLICY;
+const sameRow = (a: Row, b: Row) => a.mode === b.mode && a.limit === b.limit && a.active === b.active;
 const limitError = (r: Row) => {
   const n = Number(r.limit);
   return r.limit !== "" && Number.isInteger(n) && n >= 1 && n <= LIMIT_MAX ? null : LIMIT_ERROR;
@@ -72,7 +75,7 @@ export function PoliciesTab({ onProducts }: { onProducts: () => void }) {
   const changed = [...edits].filter(([cat, d]) => {
     const c = categories.find((x) => x.category === cat);
     if (!c) return false;
-    return d === "removed" ? c.policy !== null : !sameRow(d, baseRow(c));
+    return d === "removed" ? c.policy !== null : !sameRow(d, shownRow(c));
   });
   const dirty = changed.length > 0;
   const outdated = dirty && editVersion !== null && board.data !== undefined && board.data.version !== editVersion;
@@ -97,9 +100,9 @@ export function PoliciesTab({ onProducts }: { onProducts: () => void }) {
     setEdits((m) => {
       const next = new Map(m);
       const cur = m.get(category);
-      const from: Row = cur && cur !== "removed" ? cur : (baseRow(c) ?? { mode: "category", limit: "1", active: false });
+      const from: Row = cur && cur !== "removed" ? cur : shownRow(c);
       const row = { ...from, ...patch };
-      if (sameRow(row, baseRow(c))) next.delete(category);
+      if (sameRow(row, shownRow(c))) next.delete(category);
       else next.set(category, row);
       return next;
     });
@@ -120,7 +123,7 @@ export function PoliciesTab({ onProducts }: { onProducts: () => void }) {
     } else {
       back = beforeRemove.current.get(category);
       beforeRemove.current.delete(category);
-      if (back && c && sameRow(back, baseRow(c))) back = undefined;
+      if (back && c && sameRow(back, shownRow(c))) back = undefined;
     }
     setEdits((m) => {
       const next = new Map(m);
@@ -265,7 +268,8 @@ export function PoliciesTab({ onProducts }: { onProducts: () => void }) {
                 <th scope="col" className={cn(th, "text-left")}>
                   한 번에
                 </th>
-                <th scope="col" className={cn(th, "text-left")}>
+                {/* 빼기를 누르면 생기는 글의 자리를 미리 잡아, 다른 칸과 누른 단추가 옆으로 움직이지 않게 한다. 좁은 창에서는 그 자리가 없어 흐려진 줄과 단추로만 알린다. */}
+                <th scope="col" className={cn(th, "w-[110px] text-left min-[1280px]:w-[300px]")}>
                   <span className="sr-only">빼기</span>
                 </th>
               </tr>
@@ -283,8 +287,7 @@ export function PoliciesTab({ onProducts }: { onProducts: () => void }) {
                 const d = edits.get(c.category);
                 const removed = d === "removed";
                 // 뺄 줄은 고치던 값 그대로 흐리게 둔다.
-                const row: Row = (d && d !== "removed" ? d : removed ? beforeRemove.current.get(c.category) : undefined) ??
-                  baseRow(c) ?? { mode: "category", limit: "1", active: false };
+                const row: Row = (d && d !== "removed" ? d : removed ? beforeRemove.current.get(c.category) : undefined) ?? shownRow(c);
                 const isChanged = changed.some(([cat]) => cat === c.category);
                 const err = row.active && !removed ? limitError(row) : null;
                 const off = !row.active || removed;
@@ -336,7 +339,6 @@ export function PoliciesTab({ onProducts }: { onProducts: () => void }) {
                     <td className={td}>
                       {(removed || (c.products === 0 && c.policy !== null)) && (
                         <span className="flex flex-wrap items-center gap-x-2.5">
-                          {removed && <span className="text-mut">저장하면 이 정책을 빼요.</span>}
                           {/* 누른 뒤에도 같은 단추라 초점이 그대로 있다. */}
                           <Button
                             key="remove"
@@ -347,6 +349,7 @@ export function PoliciesTab({ onProducts }: { onProducts: () => void }) {
                           >
                             {removed ? "되돌리기" : "빼기"}
                           </Button>
+                          {removed && <span className="text-mut max-[1279px]:sr-only">저장하면 이 정책을 빼요.</span>}
                         </span>
                       )}
                     </td>

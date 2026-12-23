@@ -128,7 +128,7 @@ describe("고객 여러 명 이어서 추가(#38)", () => {
     await user.keyboard(ALT_ENTER);
     await user.keyboard("서다온{Enter}1955-13-02");
     await user.keyboard(CTRL_ENTER);
-    expect(await screen.findByText("생년월일이 맞지 않아요. 1955-03-02처럼 적어 주세요.")).toBeInTheDocument();
+    expect(await screen.findByText("생년월일이 달력에 없는 날짜예요. 월과 일을 다시 봐 주세요.")).toBeInTheDocument();
     expect(screen.getByText("오류 1명을 고치거나 빼면 추가할 수 있어요.")).toBeInTheDocument();
     await waitFor(() => expect(rows()[1]).toHaveFocus());
     await user.keyboard("{Enter}");
@@ -278,6 +278,39 @@ describe("고객 여러 명 이어서 추가(#38)", () => {
     await user.keyboard(CTRL_ENTER);
     await user.click(await side().findByRole("button", { name: "적는 곳으로" }));
     expect(await side().findByText("생년월일을 적어 주세요.")).toBeInTheDocument();
+  });
+
+  it("점검에서 잇달아 빼도 되돌리기 알림은 마지막에 뺀 분 하나뿐이고, 되돌리면 그 앞에 뺀 분이 이어서 나온다", async () => {
+    routes();
+    const { user } = await open();
+    for (const n of ["서가온", "서나온", "서다온"]) {
+      await user.keyboard(`${n}{Enter}1955-03-02`);
+      await user.keyboard(ALT_ENTER);
+    }
+    await user.keyboard(CTRL_ENTER);
+    await waitFor(() => expect(rows()).toHaveLength(3));
+    await user.click(screen.getByRole("button", { name: "서가온 빼기" }));
+    await user.click(screen.getByRole("button", { name: "서나온 빼기" }));
+    const undo = () => screen.getAllByRole("button", { name: "되돌리기" }).filter((b) => b.closest("[data-sonner-toast]")!.getAttribute("data-removed") !== "true");
+    expect(undo()).toHaveLength(1);
+    expect(undo()[0]!.closest("[data-sonner-toast]")).toHaveTextContent("‘서나온’을 뺐어요.");
+    await user.click(undo()[0]!);
+    expect(rows().map((r) => r.querySelector("b")!.textContent)).toEqual(["서나온", "서다온"]);
+    await waitFor(() => expect(undo()[0]!.closest("[data-sonner-toast]")).toHaveTextContent("‘서가온’을 뺐어요."));
+    await user.click(undo()[0]!);
+    expect(rows().map((r) => r.querySelector("b")!.textContent)).toEqual(["서가온", "서나온", "서다온"]);
+  });
+
+  it("점검 줄에는 보조 전화번호만 적었어도 그 번호가 보인다", async () => {
+    routes();
+    const { user } = await open();
+    await user.keyboard("서다온{Enter}1955-03-02");
+    await user.click(side().getByRole("button", { name: "전화번호 추가" }));
+    await user.type(await side().findByLabelText("보조 전화번호"), "010-0000-9999");
+    await user.keyboard(ALT_ENTER + CTRL_ENTER);
+    await waitFor(() => expect(rows()).toHaveLength(1));
+    expect(rows()[0]).toHaveTextContent("010-0000-9999");
+    expect(rows()[0]).not.toHaveTextContent("전화번호 없음");
   });
 
   it("점검에서 모두 뺐으면 버릴지 묻지 않고 닫힌다", async () => {

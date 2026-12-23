@@ -235,6 +235,22 @@ describe("상품 여러 개 이어서 추가(#38)", () => {
     expect(posts(calls, "/api/products/batch")[0].products.map((p: Sent) => [p.name, p.barcode])).toEqual([["참치캔", A], ["밀가루", C], ["현미", B]]);
   });
 
+  it("점검에서 모두 좋아요라 초점이 추가 단추에 있어도 ↑↓로 줄에 들어간다", async () => {
+    routes();
+    const { user } = await open();
+    await jot(user, "가지", "1", A);
+    await jot(user, "나물", "1", B);
+    await user.keyboard(CTRL_ENTER);
+    await waitFor(() => expect(screen.getByRole("button", { name: "2건 추가" })).toHaveFocus());
+    await user.keyboard("{ArrowUp}");
+    expect(rows()[1]).toHaveFocus();
+    await user.keyboard("{Delete}");
+    expect(rows()).toHaveLength(1);
+    act(() => screen.getByRole("button", { name: "1건 추가" }).focus());
+    await user.keyboard("{ArrowDown}");
+    expect(rows()[0]).toHaveFocus();
+  });
+
   it("저장하는 사이 바코드를 빼앗겼으면 점검에 남아 그 줄을 오류로 보여 준다", async () => {
     let taken = false;
     routes({

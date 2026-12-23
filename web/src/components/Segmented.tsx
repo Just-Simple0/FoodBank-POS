@@ -36,7 +36,8 @@ export function Segmented<T extends string>({
     <div role="radiogroup" aria-labelledby={`${group}-label`} className={cn("flex min-w-0 flex-col gap-1.5", className)}>
       <span className={hideLabel ? "sr-only" : "flex items-baseline gap-1.5 text-[13.5px] font-bold"}>
         <span id={`${group}-label`}>{label}</span>
-        {labelExtra}
+        {/* 줄 높이가 바뀌지 않게(Field와 같음). */}
+        {labelExtra && <span className="-my-1 flex items-baseline">{labelExtra}</span>}
       </span>
       <div className={cn("isolate gap-0.5 rounded-note bg-fillh p-1", full ? "flex h-11.5" : "inline-flex self-start")}>
         {options.map((o) => (

@@ -66,7 +66,8 @@ export function Field({
           {hint && " "}
           {hint && <span className="text-[12.5px] font-medium text-mut">{hint}</span>}
         </label>
-        {extra}
+        {/* 꼬리표는 글자보다 조금 높다. 위아래를 당겨, 붙고 떨어질 때 이 줄의 높이가 바뀌어 아래 칸이 밀리지 않게 한다. */}
+        {extra && <span className="-my-1 flex items-baseline">{extra}</span>}
       </div>
       {children}
       {error && (

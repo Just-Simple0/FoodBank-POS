@@ -146,6 +146,52 @@ describe("상품 목록과 판", () => {
     expect(await screen.findByText("분류가 있는 상품이 아직 없어요")).toBeInTheDocument();
   });
 
+  it("묻는 사이 고친 것을 되돌려 적으면 띠만 걷히고 판은 그대로다", async () => {
+    const user = userEvent.setup();
+    routes();
+    const { router } = renderApp("/products/1");
+    const price = await field("점수");
+    await waitFor(() => expect(price).toHaveValue("6"));
+    for (const go of [() => user.click(screen.getByText("김치 소분 500g")), () => user.keyboard("{Escape}")]) {
+      await user.type(price, "0");
+      await go();
+      await screen.findByRole("group", { name: "고친 내용을 버릴까요?" });
+      await user.type(price, "{Backspace}");
+      await waitFor(() => expect(screen.queryByRole("group", { name: "고친 내용을 버릴까요?" })).not.toBeInTheDocument());
+      expect(router.state.location.pathname).toBe("/products/1");
+      expect(price).toHaveFocus();
+    }
+  });
+
+  it("띠가 뜬 채 옆 줄의 다른 화면을 누르면 초점은 다시 「계속 고치기」로 온다", async () => {
+    const user = userEvent.setup();
+    routes();
+    renderApp("/products/1");
+    const price = await field("점수");
+    await waitFor(() => expect(price).toHaveValue("6"));
+    await user.type(price, ".5");
+    await user.keyboard("{Escape}");
+    const ask = await screen.findByRole("group", { name: "고친 내용을 버릴까요?" });
+    await user.click(screen.getByRole("link", { name: /고객/ }));
+    expect(await within(ask).findByRole("button", { name: "버리고 이동" })).toBeInTheDocument();
+    expect(within(ask).getByRole("button", { name: "계속 고치기" })).toHaveFocus();
+  });
+
+  it("열 폭은 글 길이로 정하지 않고, 판이 열려도 남는 칸들은 폭이 그대로다", async () => {
+    const user = userEvent.setup();
+    routes();
+    renderApp("/products");
+    await screen.findByText("쌀 10kg");
+    const table = screen.getByRole("table", { name: "상품 목록" });
+    const widths = () => within(table).getAllByRole("columnheader").map((th) => th.className.split(" ").filter((c) => /(^|:)w-/.test(c)).join(" "));
+    expect(table).toHaveClass("table-fixed");
+    const wide = widths();
+    expect(wide.every((w) => w !== "")).toBe(true);
+    await user.click(screen.getByText("쌀 10kg"));
+    await panel();
+    expect(widths()).toEqual(wide.slice(0, 4));
+  });
+
   it("저장하면 판이 닫히고 그 줄에 초점이 간다. 다시 열면 새 판(version)으로 저장하고, 실패하면 닫지 않는다", async () => {
     const user = userEvent.setup();
     let now = rice;

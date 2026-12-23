@@ -245,6 +245,33 @@ describe("키보드와 주소", () => {
     expect(router.state.location.pathname).toBe("/customers/8");
   });
 
+  it("열 폭은 글 길이로 정하지 않는다. 판이 열려도 남는 앞의 칸들은 폭이 그대로다", async () => {
+    const user = userEvent.setup();
+    routes({ "GET /api/customers/7": () => ({ body: { customer: detail() } }) });
+    renderApp("/customers");
+    const table = await screen.findByRole("table", { name: "고객 목록" });
+    await within(table).findByText("김하늘");
+    const widths = () => Object.fromEntries(within(table).getAllByRole("columnheader").map((th) => [th.textContent!.replace(/[▲▼]/g, ""), th.className.split(" ").filter((c) => /^(min-\[\d+px\]:)?w-/.test(c))]));
+    expect(table).toHaveClass("table-fixed");
+    const wide = widths();
+    // 남는 자리는 비고 하나가 갖는다.
+    expect(Object.keys(wide).filter((k) => wide[k]!.length === 0)).toEqual(["비고"]);
+    await user.click(within(table).getByText("김하늘"));
+    await panel();
+    const narrow = widths();
+    for (const k of ["이름", "생년월일", "상태", "행정구역"]) expect(narrow[k]).toEqual(wide[k]);
+    expect(Object.keys(narrow).filter((k) => narrow[k]!.length === 0)).toEqual(["최근 방문"]);
+  });
+
+  it("담당자의 안내 띠는 판이 열려도 그대로 있어 목록이 위아래로 움직이지 않는다", async () => {
+    const user = userEvent.setup();
+    routes({ "GET /api/customers/7": () => ({ body: { customer: detail() } }) }, staffMe());
+    renderApp("/customers");
+    await user.click(await screen.findByText("김하늘"));
+    await panel();
+    expect(screen.getByText(/^지원 중인 고객만 보여요/)).toBeInTheDocument();
+  });
+
   it("판을 연 채 찾는 조건을 바꿔도 판은 그대로고, 닫으면 바꾼 조건의 목록이다", async () => {
     const user = userEvent.setup();
     routes({ ...both, [`GET ${STAFF_LIST}`]: twoRows });
@@ -395,6 +422,37 @@ describe("고친 채 떠나기", () => {
     expect(await label(() => user.click(screen.getByText("이바다")))).toBe("버리고 그 고객 열기");
     expect(await label(() => user.click(screen.getByRole("button", { name: "엑셀 올리기" })))).toBe("버리고 이동");
     expect(await label(() => user.click(screen.getByRole("link", { name: /상품/ })))).toBe("버리고 이동");
+  });
+
+  it("묻는 사이 고친 것을 되돌려 적으면 띠만 걷히고, 가던 고객으로 저절로 넘어가지 않는다", async () => {
+    const user = userEvent.setup();
+    routes(one);
+    const { router } = renderApp("/customers/7");
+    const note = await screen.findByLabelText("비고");
+    await user.type(note, "!");
+    await user.click(screen.getByText("이바다"));
+    await screen.findByRole("group", { name: "고친 내용을 버릴까요?" });
+    await user.type(note, "{Backspace}");
+    await waitFor(() => expect(screen.queryByRole("group", { name: "고친 내용을 버릴까요?" })).not.toBeInTheDocument());
+    expect(router.state.location.pathname).toBe("/customers/7");
+    expect(note).toHaveFocus();
+    // 다시 고치면 또 묻는다
+    await user.type(note, "?");
+    await user.click(screen.getByText("이바다"));
+    expect(await screen.findByRole("group", { name: "고친 내용을 버릴까요?" })).toBeInTheDocument();
+  });
+
+  it("띠가 뜬 채 다른 곳을 또 누르면 단추의 글이 바뀌고, 초점은 다시 「계속 고치기」로 온다", async () => {
+    const user = userEvent.setup();
+    routes(one);
+    renderApp("/customers/7");
+    await user.type(await screen.findByLabelText("비고"), "!");
+    await user.click(screen.getByText("이바다"));
+    const ask = await screen.findByRole("group", { name: "고친 내용을 버릴까요?" });
+    expect(within(ask).getByRole("button", { name: "계속 고치기" })).toHaveFocus();
+    await user.click(screen.getByRole("link", { name: /상품/ }));
+    expect(await within(ask).findByRole("button", { name: "버리고 이동" })).toBeInTheDocument();
+    expect(within(ask).getByRole("button", { name: "계속 고치기" })).toHaveFocus();
   });
 });
 
