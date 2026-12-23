@@ -167,7 +167,7 @@ export function ProvideTab() {
   async function addVisitor(c: CustomerHit, isCurrent: () => boolean): Promise<Refusal | void> {
     if (queue.visitors.some((v) => v.customerId === c.id)) {
       cardOf(c.id)?.scrollIntoView?.({ block: "nearest", inline: "nearest" });
-      return { kind: "note", text: `${c.name}님은 이미 대기에 있어요.` };
+      return { kind: "note", text: `${c.name}님은 이미 대기에 있어요.`, clear: true };
     }
     let s: ProvisionStatus;
     try {

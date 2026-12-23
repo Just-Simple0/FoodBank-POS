@@ -940,6 +940,7 @@ describe("고객이 이어서 올 때", () => {
     expect(await screen.findByText("김바다님은 이미 대기에 있어요.")).toBeInTheDocument();
     expect(screen.getByRole("heading", { name: "김하늘" })).toBeInTheDocument();
     expect(within(screen.getByRole("list", { name: "대기 고객" })).getAllByRole("listitem")).toHaveLength(2);
+    expect(box).toHaveValue("");
     expect(box).toHaveFocus();
   });
 

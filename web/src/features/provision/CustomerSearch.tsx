@@ -21,6 +21,8 @@ export interface CustomerSearchHandle {
 export interface Refusal {
   kind: "note" | "error";
   text: string;
+  /** 적은 이름을 지운다(더 볼 것이 없어 바로 다음 이름을 치게). 아니면 골라 둔 채 남긴다. */
+  clear?: boolean;
 }
 
 const DEBOUNCE_MS = 150;
@@ -131,7 +133,8 @@ export const CustomerSearch = forwardRef<
     if (refused) {
       // 기다리는 사이 다른 칸으로 옮겨 갔으면 그 위를 덮지 않고 칸 아래에 적는다.
       setRefusal({ ...refused, floating: document.activeElement === inputRef.current });
-      inputRef.current?.select();
+      if (refused.clear) setQ("");
+      else inputRef.current?.select();
       return;
     }
     setQ(keepName === undefined ? "" : c.name);
