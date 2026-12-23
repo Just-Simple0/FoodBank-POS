@@ -1009,6 +1009,27 @@ describe("방문 일자", () => {
     await waitFor(() => expect(router.state.location.pathname).toBe("/records/7"));
   });
 
+  it("다른 날을 불러오는 동안에는 앞날의 건수와 빈 안내를 새 날의 것처럼 보이지 않는다", async () => {
+    const user = userEvent.setup();
+    let hold: (() => void) | null = null;
+    base(me(), {
+      "GET /api/stats/visits": () => ({ body: { visits: [visit({ dates: ["2026-11-02", "2026-12-16"] })], total: 1, page: 1, pageSize: 20 } }),
+      "GET /api/stats/visits/day": (u) =>
+        u.searchParams.get("day") === "2026-11-02" ? { body: { provisions: [] } } : new Promise((r) => (hold = () => r({ body: { provisions: [prov()] } }))),
+    });
+    renderApp("/records/visits");
+    await user.click(await screen.findByRole("button", { name: "2026. 11. 2. 받은 것 보기" }));
+    expect(await screen.findByText("이날 받은 것 기록이 없어요.")).toBeInTheDocument();
+    expect(screen.getByText("이날 제공 0건")).toBeInTheDocument();
+    await user.keyboard("{ArrowRight}");
+    const panel = await screen.findByRole("complementary", { name: "김하늘 고객 12. 16.(수) 방문" });
+    expect(within(panel).queryByText("이날 받은 것 기록이 없어요.")).toBeNull();
+    expect(within(panel).queryByText(/^이날 제공/)).toBeNull();
+    expect(within(panel).getAllByText("불러오는 중…").length).toBeGreaterThan(0);
+    await act(async () => hold!());
+    expect(await within(panel).findByText("이날 제공 1건")).toBeInTheDocument();
+  });
+
   it("그날 제공이 없으면 안내만, 지워진 고객은 묻지 않고 안내, 못 불러오면 다시 불러오기", async () => {
     const user = userEvent.setup();
     let mode: "empty" | "fail" = "empty";

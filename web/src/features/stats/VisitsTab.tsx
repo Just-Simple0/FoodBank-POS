@@ -306,11 +306,12 @@ export function VisitsTab({ manager }: { manager: boolean }) {
     const deleted = open.row.customerId === null;
     // 지워진 고객의 방문은 어느 제공의 것인지 이어진 정보가 없다.
     const found = deleted ? [] : day.data;
+    // 앞날 것이 남아 있는 동안에는 건수도 "없어요"도 새 날의 것인 듯 적지 않는다.
     const waiting = !deleted && day.isPlaceholderData;
     panel = (
       <SidePanel
         title={`${open.row.name === null ? "지워진 고객" : `${open.row.name} 고객`} ${shortDayWeek(open.day, today)} 방문`}
-        description={deleted ? "고객이 지워져 어느 제공인지 알 수 없어요." : found ? `이날 제공 ${found.length}건` : day.isError ? undefined : "불러오는 중…"}
+        description={deleted ? "고객이 지워져 어느 제공인지 알 수 없어요." : waiting ? <span className="[animation:overlay-in_160ms_200ms_both]">불러오는 중…</span> : found ? `이날 제공 ${found.length}건` : day.isError ? undefined : "불러오는 중…"}
         onClose={close}
         // 목록에 초점을 그대로 두어 ←→·↑↓로 이어서 넘겨 본다. 목록이 가려지는 좁은 창에서만 판으로 옮긴다.
         initialFocus={() => {
@@ -340,6 +341,8 @@ export function VisitsTab({ manager }: { manager: boolean }) {
           ) : (
             <PanelSkeleton />
           )
+        ) : found.length === 0 && waiting ? (
+          <PanelSkeleton />
         ) : found.length === 0 ? (
           <Note>{deleted ? "제공 기록이 남아 있으면 제공 내역에서 날짜로 찾을 수 있어요." : "이날 받은 것 기록이 없어요."}</Note>
         ) : (
