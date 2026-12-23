@@ -254,7 +254,8 @@ export function approvalSummary(a: Approval): string {
       const s = obj(p.summary);
       const ch = obj(a.changes);
       const parts: string[] = [];
-      if (ch.customerId) parts.push(`고객 → ${str(s.newCustomerName) || "-"}`);
+      if (swapOf(a)) parts.push(swapText(s));
+      else if (ch.customerId) parts.push(`고객 → ${str(s.newCustomerName) || "-"}`);
       if (ch.handledBy) parts.push(`처리자 → ${shown(s.newHandlerName || obj(ch.handledBy).to)}`);
       // 요청한 사람이 '새 고객이 그 분기에 이미 생명사랑을 받음' 경고를 확인하고 보냈다.
       if (obj(p.confirm).lifeloveRepeat === true) parts.push("분기 생명사랑 중복 확인함");
@@ -358,6 +359,17 @@ export function itemsBrief(items: readonly { name: string }[]): string {
   return items.length > 1 ? `${items[0]!.name} 외 ${formatCount(items.length - 1)}개` : (items[0]?.name ?? "품목 없음");
 }
 
+/** 두 제공의 고객을 맞바꾸는 요청(#21)의 상대 제공. 그런 요청이 아니면 null. */
+export function swapOf(a: Approval): { providedAt: string; total: number; items: { name: string }[] } | null {
+  const s = a.type === "provision_update" ? obj(obj(a.payload).swap) : {};
+  if (!str(s.providedAt)) return null;
+  return { providedAt: str(s.providedAt), total: Number(s.total) || 0, items: Array.isArray(s.items) ? s.items.map((i) => ({ name: str(obj(i).name) })) : [] };
+}
+/** 맞바꾸기 요청 한마디: "고객 맞바꾸기 가나다 ↔ 라마바". */
+export const swapText = (summary: Record<string, unknown>) => `고객 맞바꾸기 ${str(summary.customerName) || "-"} ↔ ${str(summary.newCustomerName) || "-"}`;
+/** 맞바꾸기 요청 표의 둘째 줄 이름: 상대 제공의 고객. */
+export const SWAP_OTHER = "맞바꿀 제공의 고객";
+
 /** 고치기 요청의 바뀌는 칸(칸 · 지금 값 · 요청한 값). */
 export function approvalDiff(a: Approval): { key: string; label: string; from: string; to: string }[] {
   const ch = obj(a.changes);
@@ -365,6 +377,7 @@ export function approvalDiff(a: Approval): { key: string; label: string; from: s
     const s = obj(obj(a.payload).summary);
     return [
       ...(ch.customerId ? [{ key: "customerId", label: "고객", from: str(s.customerName) || "-", to: str(s.newCustomerName) || "-" }] : []),
+      ...(swapOf(a) ? [{ key: "swap", label: SWAP_OTHER, from: str(s.newCustomerName) || "-", to: str(s.customerName) || "-" }] : []),
       ...(ch.handledBy ? [{ key: "handledBy", label: "처리자", from: str(s.handlerName) || str(obj(ch.handledBy).from) || "없음", to: str(s.newHandlerName) || str(obj(ch.handledBy).to) }] : []),
     ];
   }
@@ -383,7 +396,9 @@ export function approvalBrief(a: Approval): { text: string; sub: string } {
     const at = a.batch?.findIndex((b) => b.id === a.id) ?? -1;
     if (at >= 0) sub.push(`함께 보낸 ${formatCount(a.batch!.length)}명 중 ${formatCount(at + 1)}`);
   } else if (a.type === "customer_update" || a.type === "provision_update") {
-    text = approvalDiff(a).map((d) => `${d.label} ${d.from} → ${d.to}`).join(" · ") || "-";
+    const swap = swapOf(a);
+    const diff = approvalDiff(a).filter((d) => !swap || d.key === "handledBy");
+    text = [...(swap ? [swapText(obj(p.summary))] : []), ...diff.map((d) => `${d.label} ${d.from} → ${d.to}`)].join(" · ") || "-";
     if (a.savedNote !== undefined) sub.push("같이 고친 비고는 바로 저장됨");
     if (obj(p.confirm).lifeloveRepeat === true) sub.push("분기 생명사랑 중복 확인함");
   } else if (a.type === "customer_delete") text = "고객 지우기";
@@ -486,6 +501,8 @@ export function auditDetail(l: AuditLog): string {
     case "approval_rejected":
     case "approval_cancelled":
       return `${approvalTypeLabel(str(d.type))} · 요청 ${str(d.approvalId)}번`;
+    case "provision_update":
+      return d.swappedProvisionId !== undefined ? "다른 제공과 고객 맞바꾸기" : "";
     case "provision_note_changed":
     case "customer_note_changed":
       return `${shown(d.from)} → ${shown(d.to)}`;

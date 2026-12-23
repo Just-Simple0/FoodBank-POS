@@ -6,7 +6,7 @@ import { SidePanel } from "../../components/SidePanel";
 import { Tag } from "../../components/Tag";
 import { cn } from "../../lib/cn";
 import { formatDateTime, formatDay, formatPhone } from "../../lib/format";
-import { APPROVAL_STATUS_LABEL, approvalTypeLabel, closedByMove } from "../admin/labels";
+import { APPROVAL_STATUS_LABEL, approvalTypeLabel, closedByMove, itemsBrief, swapOf } from "../admin/labels";
 import {
   addedRows,
   changeRows,
@@ -118,11 +118,15 @@ function Asked({ a }: { a: Approval }) {
   const removal = removalText(a);
   if (removal) return <p className="num rounded-ctl bg-surface2 px-3.5 py-2.5 text-[14.5px] text-ink2">{removal}</p>;
   const changes = changeRows(a);
+  const swap = swapOf(a);
   if (changes.length)
     return (
       <>
         {/* 요청에 적어 둔 값이라, 그사이 고객이 고쳐졌으면 지금 값과 다를 수 있다. */}
         <Rows heads={["칸", "요청할 때 값", "요청한 값"]} rows={changes} />
+        {swap && (
+          <Hint>{`맞바꿀 제공은 ${shortWhen(swap.providedAt)} 제공(${itemsBrief(swap.items)})이에요. \n제공일시와 받은 것은 두 제공 모두 그대로예요.`}</Hint>
+        )}
         {noteWasSaved(a) && (
           <>
             <p className="num flex items-baseline gap-2.5 rounded-ctl bg-surface2 px-3.5 py-[9px] text-[14px] text-ink2">

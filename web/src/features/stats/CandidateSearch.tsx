@@ -1,5 +1,5 @@
 import { useEffect, useId, useRef, useState, type KeyboardEvent, type RefObject } from "react";
-import { useCandidates, type Candidate } from "../../api/stats";
+import { useCandidates, type Candidate, type SwapTarget } from "../../api/stats";
 import { IconButton } from "../../components/Button";
 import { inputClass } from "../../components/Field";
 import { Icon } from "../../components/Icon";
@@ -7,13 +7,16 @@ import { Kbd } from "../../components/Kbd";
 import { cn } from "../../lib/cn";
 import { formatDay, formatPhone } from "../../lib/format";
 import { josa } from "../../lib/josa";
+import { itemsBrief, shortWhen } from "../admin/labels";
+import { points } from "./messages";
 
 /** 서버가 한 번에 주는 최대 수. */
 const MAX = 20;
 
 /**
  * 이 제공을 옮겨 줄 고객 찾기: 이름을 치면 칸 아래에 목록. ↑↓ 옮기기, Enter 고르기, Esc 닫기.
- * 이 제공의 달에 이미 받은 고객은 흐린 줄에 까닭을 적고 고를 수 없다.
+ * 이 제공의 달에 이미 받은 고객은 옮길 수 없는 대신, 그달에 받은 제공과 고객을 맞바꿀 수 있다(#21). 맞바꿀 제공마다 한 줄.
+ * 맞바꿀 제공도 없으면 흐린 줄에 까닭을 적고 고를 수 없다.
  */
 export function CandidateSearch({
   provisionId,
@@ -26,7 +29,7 @@ export function CandidateSearch({
   labelledBy: string;
   inputRef: RefObject<HTMLInputElement | null>;
   disabled: boolean;
-  onPick: (c: Candidate) => void;
+  onPick: (c: Candidate, swap: SwapTarget | null) => void;
 }) {
   const id = useId();
   const [text, setText] = useState("");
@@ -43,8 +46,17 @@ export function CandidateSearch({
   const res = useCandidates(provisionId, q);
   // 글자를 막 바꾼 뒤에는 앞 검색어의 결과를 고르지 않는다.
   const hits = q === term ? (res.data ?? []) : [];
-  const pickable = hits.map((h, i) => (h.receivedOn ? -1 : i)).filter((i) => i >= 0);
-  const active = at !== null && pickable.includes(at) ? at : (pickable[0] ?? null);
+  const rows = hits.flatMap((c): Row[] =>
+    c.receivedOn === null
+      ? [{ key: `${c.id}`, c, swap: null, pickable: true }]
+      : c.swaps.length
+        ? c.swaps.map((swap) => ({ key: `${c.id}-${swap.id}`, c, swap, pickable: true }))
+        : [{ key: `${c.id}`, c, swap: null, pickable: false }],
+  );
+  const pickable = rows.flatMap((r, i) => (r.pickable ? [i] : []));
+  // 옮길 수 있는 고객이 있으면 거기서 시작한다. 이어 누른 Enter가 맞바꾸기를 고르지 않게.
+  const first = pickable.find((i) => rows[i]!.swap === null) ?? pickable[0] ?? null;
+  const active = at !== null && pickable.includes(at) ? at : first;
   const shown = open && term !== "" && !disabled;
 
   useEffect(() => {
@@ -66,8 +78,8 @@ export function CandidateSearch({
       setAt(pickable[(i + (e.key === "ArrowDown" ? 1 : -1) + pickable.length) % pickable.length]!);
     } else if (e.key === "Enter") {
       e.preventDefault();
-      const c = active === null ? undefined : hits[active];
-      if (c) onPick(c);
+      const r = active === null ? undefined : rows[active];
+      if (r) onPick(r.c, r.swap);
     } else if (e.key === "Escape") {
       // 판까지 닫히지 않게 여기서 멈춘다.
       e.preventDefault();
@@ -136,30 +148,40 @@ export function CandidateSearch({
                     : `${josa(quoted, "(으)로")} 시작하는 지원 고객 ${hits.length}명`}
           </p>
           <ul id={`${id}-list`} role="listbox" aria-label="고객 목록" className="max-h-[250px] overflow-y-auto overscroll-contain">
-            {hits.map((c, i) => (
+            {rows.map(({ key, c, swap, pickable: can }, i) => (
               <li
-                key={c.id}
+                key={key}
                 id={`${id}-${i}`}
                 role="option"
                 aria-selected={i === active}
-                aria-disabled={c.receivedOn !== null || undefined}
+                aria-disabled={!can || undefined}
                 // 누르는 동안 찾기 칸의 초점을 지킨다.
                 onMouseDown={(e) => e.preventDefault()}
-                onMouseMove={() => c.receivedOn === null && setAt(i)}
-                onClick={() => c.receivedOn === null && onPick(c)}
+                onMouseMove={() => can && setAt(i)}
+                onClick={() => can && onPick(c, swap)}
                 className={cn(
                   "flex items-center justify-between gap-3 rounded-[10px] px-3 py-2.5",
-                  c.receivedOn !== null ? "cursor-not-allowed text-mut" : "cursor-pointer",
+                  can ? "cursor-pointer" : "cursor-not-allowed text-mut",
                   i === active && "bg-mint",
                 )}
               >
                 <span className="min-w-0 break-words">
                   <Marked name={c.name} q={term} />
                   <span className="num ml-1.5 text-[13px] text-mut">
-                    {[c.gender, formatDay(c.birth), c.receivedOn === null ? (c.phone ? formatPhone(c.phone) : "전화번호 없음") : null].filter(Boolean).join(" · ")}
+                    {[c.gender, formatDay(c.birth), can ? (c.phone ? formatPhone(c.phone) : "전화번호 없음") : null].filter(Boolean).join(" · ")}
                   </span>
+                  {swap && (
+                    <span className="num block text-[13px] text-mut">
+                      {`${swapWhen(swap, c.swaps)}에 받음 · ${itemsBrief(swap.items)} · ${points(swap.total)}`}
+                    </span>
+                  )}
                 </span>
-                {c.receivedOn !== null ? (
+                {swap ? (
+                  <span className="flex shrink-0 items-center gap-2 text-[12.5px] font-bold text-forest">
+                    맞바꾸기
+                    {i === active && <Kbd keys={["Enter"]} />}
+                  </span>
+                ) : c.receivedOn !== null ? (
                   <span className="shrink-0 text-[12.5px]">{Number(c.receivedOn.slice(5, 7))}월에 이미 받았어요</span>
                 ) : (
                   i === active && <Kbd keys={["Enter"]} />
@@ -185,6 +207,21 @@ export function CandidateSearch({
       )}
     </div>
   );
+}
+
+/** 맞바꿀 제공의 시각. 하루에 두 번 받은 고객도 가리게 분까지, 같은 분이면 몇 번째인지도 적는다. */
+export function swapWhen(swap: SwapTarget, all: readonly SwapTarget[]): string {
+  const when = shortWhen(swap.providedAt);
+  const same = all.filter((s) => shortWhen(s.providedAt) === when);
+  return same.length > 1 ? `${when}(${same.findIndex((s) => s.id === swap.id) + 1}번째)` : when;
+}
+
+interface Row {
+  key: string;
+  c: Candidate;
+  /** 있으면 이 줄은 옮기기가 아니라 이 제공과 고객 맞바꾸기다. */
+  swap: SwapTarget | null;
+  pickable: boolean;
 }
 
 function Marked({ name, q }: { name: string; q: string }) {

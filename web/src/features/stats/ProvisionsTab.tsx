@@ -364,8 +364,11 @@ export function ProvisionsTab({ manager, openId }: { manager: boolean; openId: n
           waiting={one.data?.waiting ?? null}
           manager={manager}
           onClose={close}
-          onSaved={(columns) => {
-            if (columns) markSaved("provisions", [opened.id], columns);
+          onSaved={(columns, swapped) => {
+            if (columns) {
+              markSaved("provisions", [opened.id], columns);
+              if (swapped !== undefined) markSaved("provisions", [swapped], ["name", "birth"]);
+            }
             close();
           }}
           onAskDelete={(a) => {

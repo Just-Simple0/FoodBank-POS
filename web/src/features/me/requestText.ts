@@ -2,7 +2,7 @@ import type { Approval } from "../../api/admin";
 import { IMPORT_MODE_TITLE } from "../../api/customers";
 import { formatCount, formatDateTime, formatDay, formatPhone, todayKst } from "../../lib/format";
 import { formatPoints } from "../../lib/points";
-import { approvalChanges, approvalSummary, approvalTarget, approvalTypeLabel, closedByMove } from "../admin/labels";
+import { approvalChanges, approvalSummary, approvalTarget, approvalTypeLabel, closedByMove, SWAP_OTHER, swapOf, swapText } from "../admin/labels";
 import { FIELD_LABEL, FIELDS } from "../customers/form";
 
 /** 보낸 승인 요청의 글자들(내 요청 표와 오른쪽 판). 요청에 담긴 것만 쓴다. */
@@ -93,6 +93,7 @@ export function changeRows(a: Approval): ChangeRow[] {
     const s = obj(obj(a.payload).summary);
     const rows: ChangeRow[] = [];
     if (changes.customerId) rows.push(["고객", str(s.customerName), str(s.newCustomerName)]);
+    if (swapOf(a)) rows.push([SWAP_OTHER, str(s.newCustomerName), str(s.customerName)]);
     if (changes.handledBy) rows.push(["처리자", str(s.handlerName) || str(obj(changes.handledBy).from), str(s.newHandlerName) || str(obj(changes.handledBy).to)]);
     return rows;
   }
@@ -166,6 +167,7 @@ export function requestSummary(a: Approval): { text: string; sub?: string } {
     case "customer_update":
     case "provision_update": {
       const rows = changeRows(a);
+      if (swapOf(a)) return { text: swapText(obj(p.summary)), sub: rows.length > 2 ? "처리자도 바꿈" : undefined };
       const [label, from, to] = rows[0] ?? ["", "", ""];
       const text = rows.length ? `${label} ${from || "없음"} → ${to || "없음"}${rows.length > 1 ? ` 외 ${rows.length - 1}칸` : ""}` : "-";
       return { text, sub: noteWasSaved(a) ? "비고는 바로 저장" : undefined };

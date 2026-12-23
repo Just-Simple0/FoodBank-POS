@@ -2,7 +2,8 @@ import { describe, expect, it } from "vitest";
 import type { Approval, AuditLog, Notification } from "../../api/admin";
 import type { ProvisionRow } from "../../api/stats";
 import { defaultBackupRange, lastYearRange, provisionBackupSheet, visitBackupSheet } from "./backupSheets";
-import { approvalBrief, approvalChanges, approvalDiff, approvalName, approvalSummary, approvalTarget, approvalTypeLabel, auditContent, auditDetail, auditGroupLabel, auditTarget, auditTypeLabel, formatBytes, notificationLabel, notificationText, shortWhen, updateRunText } from "./labels";
+import { approvalBrief, approvalChanges, approvalDiff, approvalName, approvalSummary, approvalTarget, approvalTypeLabel, auditContent, auditDetail, auditGroupLabel, auditTarget, auditTypeLabel, formatBytes, notificationLabel, notificationText, shortWhen, swapOf, updateRunText } from "./labels";
+import { changeRows, requestSummary } from "../me/requestText";
 
 // 모두 지어낸 가짜 데이터.
 
@@ -101,6 +102,31 @@ describe("승인 요청 대상·내용", () => {
     const confirmed = { ...a, payload: { ...a.payload, confirm: { lifeloveRepeat: true } }, changes: { customerId: { from: 3, to: 4 } } };
     expect(approvalSummary(confirmed)).toBe("고객 → 박구름, 분기 생명사랑 중복 확인함");
   });
+
+  it("두 제공의 고객을 맞바꾸는 요청은 두 고객을 함께 보인다(#21)", () => {
+    const a = approval({
+      type: "provision_update",
+      targetId: 7,
+      payload: {
+        version: 2,
+        summary: { customerName: "김하늘", providedAt: "2026-12-16T01:05:00.000Z", newCustomerName: "박구름" },
+        swap: { id: 9, version: 0, providedAt: "2026-12-18T01:00:00.000Z", lifelove: false, total: 6, items: [{ name: "쌀", quantity: 1 }, { name: "김", quantity: 2 }] },
+      },
+      changes: { customerId: { from: 3, to: 4 } },
+    });
+    expect(approvalSummary(a)).toBe("고객 맞바꾸기 김하늘 ↔ 박구름");
+    expect(approvalBrief(a).text).toBe("고객 맞바꾸기 김하늘 ↔ 박구름");
+    expect(approvalDiff(a).map((d) => [d.label, d.from, d.to])).toEqual([
+      ["고객", "김하늘", "박구름"],
+      ["맞바꿀 제공의 고객", "박구름", "김하늘"],
+    ]);
+    expect(swapOf(a)).toMatchObject({ total: 6, items: [{ name: "쌀" }, { name: "김" }] });
+    expect(requestSummary(a)).toEqual({ text: "고객 맞바꾸기 김하늘 ↔ 박구름", sub: undefined });
+    expect(changeRows(a)).toEqual([
+      ["고객", "김하늘", "박구름"],
+      ["맞바꿀 제공의 고객", "박구름", "김하늘"],
+    ]);
+  });
 });
 
 const log = (over: Partial<AuditLog>): AuditLog => ({
@@ -164,6 +190,8 @@ describe("감사 로그 내용", () => {
   });
 
   it("정리·백업·요청", () => {
+    expect(auditDetail(log({ type: "provision_update", data: { provisionId: 7, swappedProvisionId: 9 } }))).toBe("다른 제공과 고객 맞바꾸기");
+    expect(auditDetail(log({ type: "provision_update", data: { provisionId: 7, handledBy: true } }))).toBe("");
     expect(auditDetail(log({ type: "records_purged", data: { cutoff: "2023-12-16", provisions: 3, visits: 2, auditLogs: 0 } }))).toBe("2023. 12. 16. 이전 5건");
     expect(auditDetail(log({ type: "backup_exported", data: { size: 3 * 1024 * 1024 } }))).toBe("3MB");
     expect(auditTypeLabel("provision_note_changed")).toBe("제공 비고 수정");

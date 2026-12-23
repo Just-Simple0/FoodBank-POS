@@ -193,8 +193,19 @@ export interface Candidate {
   birth: string | null;
   gender: string | null;
   phone: string | null;
-  /** 이 제공의 달에 이미 받은 날. 있으면 이 고객으로는 옮길 수 없다. */
+  /** 이 제공의 달에 이미 받은 날. 있으면 이 고객으로는 옮길 수 없고, 그달 제공과 고객을 맞바꿀 수만 있다. */
   receivedOn: string | null;
+  /** 고객을 맞바꿀 수 있는 그달의 제공. */
+  swaps: SwapTarget[];
+}
+/** 고객을 맞바꿀 상대 제공(#21). */
+export interface SwapTarget {
+  id: number;
+  version: number;
+  providedAt: string;
+  lifelove: boolean;
+  total: number;
+  items: { name: string; quantity: number }[];
 }
 /** 이 제공을 옮겨 줄 고객 찾기(이름 앞부분, 지원 중인 고객만). */
 export function useCandidates(provisionId: number, q: string) {
@@ -275,7 +286,7 @@ function applied<T extends object>(r: Maybe202<T>): Applied<T> {
 
 export async function editProvision(
   id: number,
-  body: { version: number; customerId?: number; handledBy?: string; confirm?: { lifeloveRepeat: boolean } },
+  body: { version: number; customerId?: number; swapWith?: { id: number; version: number }; handledBy?: string; confirm?: { lifeloveRepeat: boolean } },
 ) {
   return applied(await api.patch<Maybe202<{ provision: { id: number; version: number } }>>(`/api/provisions/${id}`, body));
 }

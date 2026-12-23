@@ -8,7 +8,7 @@ import { requireAccess, type AccessDeps } from "../gate.js";
 import { dayKey, kstDate, periodKey, quarterKey } from "../kst.js";
 import { categoryViolations, fromTenths, POINT_LIMIT, toTenths, type Violation } from "../points.js";
 import { hasRrn } from "../customer-data.js";
-import { requestApproval, type ProvisionSummary } from "../customer-store.js";
+import { requestApproval, type ProvisionSummary, type SwapSummary } from "../customer-store.js";
 import {
   applyDelete,
   applyEdit,
@@ -16,6 +16,8 @@ import {
   checkHandler,
   checkNewCustomer,
   checkNewCustomerLimits,
+  checkSwap,
+  checkSwapLifelove,
   checkVisible,
   handlerNameSql,
   loadTarget,
@@ -94,10 +96,12 @@ const idParam = z.object({ id: z.coerce.number().int().positive() });
 const editBody = z.object({
   version: z.number().int().min(0),
   customerId: z.number().int().positive().optional(),
+  /** 고객을 맞바꿀 제공(같은 달). customerId 대신 보낸다. */
+  swapWith: z.object({ id: z.number().int().positive(), version: z.number().int().min(0) }).optional(),
   handledBy: text().pipe(z.string().trim().max(100)).optional(),
   /** 바꿀 고객이 이 분기에 이미 생명사랑을 받았다는 경고를 화면에서 확인했는지. */
   confirm: z.object({ lifeloveRepeat: z.boolean().default(false) }).default({}),
-});
+}).refine((b) => !(b.customerId !== undefined && b.swapWith), { message: "고객 바꾸기와 맞바꾸기를 함께 보낼 수 없어요.", path: ["swapWith"] });
 const versionBody = z.object({ version: z.number().int().min(0) });
 
 interface Line {
@@ -513,13 +517,23 @@ export function provisionsRouter(pool: Pool, deps: AccessDeps, now: () => Date):
     ...(newName !== undefined ? { newCustomerName: newName } : {}),
   });
 
+  /** 맞바꿀 상대 제공. 판 번호는 승인할 때 다시 보고, 나머지는 승인 화면에 보인다. */
+  const swapSummary = async (c: Client, o: ProvisionTarget): Promise<SwapSummary> => ({
+    id: o.id,
+    version: o.version,
+    providedAt: o.provided_at.toISOString(),
+    lifelove: o.lifelove,
+    total: Number(o.total),
+    items: (await c.query<{ name: string; quantity: number }>("SELECT name, quantity FROM provision_items WHERE provision_id = $1 ORDER BY id", [o.id])).rows,
+  });
+
   /** 처리자를 바꾸는 요청의 요약에 넣을 이름. 요청한 뒤 계정 이름이 바뀌어도 요청할 때 고른 사람으로 보인다. */
   const handlerNames = async (c: Client, from: string | null, to: string) => {
     const { rows } = await c.query<{ name: string | null }>(`SELECT ${handlerNameSql("$1::text")} AS name`, [from]);
     return { ...(rows[0]?.name ? { handlerName: rows[0].name } : {}), newHandlerName: to };
   };
 
-  // 고객·처리자 고치기. 처리자는 비우면 그대로, 바꿀 때는 직원 명단에 있는 사람으로만.
+  // 고객·처리자 고치기. swapWith를 보내면 같은 달의 다른 제공과 고객을 맞바꾼다(#21). 처리자는 비우면 그대로, 바꿀 때는 직원 명단에 있는 사람으로만.
   r.patch("/:id", async (req, res) => {
     const { id } = idParam.parse(req.params);
     const body = editBody.parse(req.body);
@@ -527,16 +541,21 @@ export function provisionsRouter(pool: Pool, deps: AccessDeps, now: () => Date):
     const manager = isManager(me);
     const out = await withTx(pool, async (c) => {
       // 담당자는 요청만 남기므로 잠그지 않는다(실제 반영은 승인할 때 다시 확인).
-      const { target, customers } = await loadTarget(c, id, { newCustomerId: body.customerId, lock: manager });
+      const { target, other, customers } = await loadTarget(c, id, { newCustomerId: body.customerId, swapId: body.swapWith?.id, lock: manager });
       checkVisible(manager, target, customers);
       if (target.version !== body.version) throw provisionStale();
-      const changes = planChanges(target, body);
-      if (!manager) await refuseSecondRequest(c, id);
-      const next = changes.customerId ? checkNewCustomer(manager, changes.customerId.to, customers) : undefined;
+      const swap = body.swapWith && { version: body.swapWith.version, ...checkSwap(manager, target, other, body.swapWith.version, customers) };
+      const changes = planChanges(target, swap ? { ...body, customerId: swap.to.id } : body);
+      if (!manager) await refuseSecondRequest(c, id, swap?.other.id);
+      const next = swap ? swap.to : changes.customerId ? checkNewCustomer(manager, changes.customerId.to, customers) : undefined;
       const handler = changes.handledBy ? await checkHandler(c, changes.handledBy.to) : undefined;
       if (!manager) {
         // 새 고객의 한 달 한 번·분기 생명사랑은 요청할 때 먼저 보고(바로 알리려고), 승인할 때 다시 본다.
-        const limits = next ? await checkNewCustomerLimits(c, target, next.id, body.confirm.lifeloveRepeat) : { lifeloveRepeat: null };
+        const limits = swap
+          ? await checkSwapLifelove(c, target, swap.other, swap, body.confirm.lifeloveRepeat)
+          : next
+            ? await checkNewCustomerLimits(c, target, next.id, body.confirm.lifeloveRepeat)
+            : { lifeloveRepeat: null };
         const approvalId = await requestApproval(
           c,
           {
@@ -545,6 +564,7 @@ export function provisionsRouter(pool: Pool, deps: AccessDeps, now: () => Date):
             payload: {
               version: target.version,
               summary: { ...summaryOf(target, next?.name), ...(handler ? await handlerNames(c, target.handled_by, handler.name) : {}) },
+              ...(swap ? { swap: await swapSummary(c, swap.other) } : {}),
               // 확인받은 경고만 남긴다. 승인하는 책임자 화면에도 보인다.
               ...(limits.lifeloveRepeat !== null ? { confirm: { lifeloveRepeat: true } } : {}),
             },
@@ -554,7 +574,7 @@ export function provisionsRouter(pool: Pool, deps: AccessDeps, now: () => Date):
         );
         return { status: 202, body: { approval: { id: approvalId } } };
       }
-      const result = await applyEdit(c, target, customers, changes, me.user.tailscale_login, now(), { confirmLifelove: body.confirm.lifeloveRepeat });
+      const result = await applyEdit(c, target, customers, changes, me.user.tailscale_login, now(), { confirmLifelove: body.confirm.lifeloveRepeat, swap });
       await audit(c, "provision_update", me.user.tailscale_login, result);
       return { status: 200, body: { provision: { id, version: result.version } } };
     });
