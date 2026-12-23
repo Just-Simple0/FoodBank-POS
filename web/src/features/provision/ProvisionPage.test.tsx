@@ -144,6 +144,20 @@ describe("물품 제공", () => {
     expect(score("8")).toBeInTheDocument();
   });
 
+  it("찾던 중에 칸을 벗어나 목록이 닫혀도, 칸을 다시 누르면 치던 이름의 목록이 다시 열린다", async () => {
+    routes();
+    const user = userEvent.setup();
+    renderApp("/provision");
+    const box = await customerBox();
+    await user.type(box, "김하");
+    await screen.findByRole("option", { name: /김하늘/ });
+    act(() => box.blur());
+    expect(screen.queryByRole("option", { name: /김하늘/ })).not.toBeInTheDocument();
+    await user.click(box);
+    await user.click(await screen.findByRole("option", { name: /김하늘/, selected: true }));
+    expect(await card("김하늘")).toBeInTheDocument();
+  });
+
   it("움직임이 켜져 있어도 연달아 찍은 바코드가 모두 담기고, 찍을 때마다 그 줄이 번쩍인다", async () => {
     const { played, restore } = stubAnimate();
     try {
