@@ -64,7 +64,11 @@ export function useSavedRows(list: SavedList | undefined, body: RefObject<HTMLEl
   useEffect(() => {
     if (!list) return;
     tables.add(look);
-    return () => void tables.delete(look);
+    return () => {
+      tables.delete(look);
+      // 못 받은 채 표를 떠났으면 언제까지나 기다리지는 않는다.
+      for (const [key, w] of waiting) if (key.startsWith(`${list}/`) && w.until === Infinity) w.until = Date.now() + KEEP_MS;
+    };
     // look은 list와 ref만 본다.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [list]);
