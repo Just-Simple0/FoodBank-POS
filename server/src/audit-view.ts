@@ -1,6 +1,6 @@
 import type { Queryable } from "./db.js";
 
-/** 감사 기록 종류 묶음(화면의 '종류' 고르기). 옮겨 온 예전 기록은 '모든 종류'에서만 보인다. */
+/** 감사 기록 종류 묶음(화면의 '종류' 고르기). 옮겨 온 예전 기록은 종류 이름이 정해져 있지 않아 따로 가른다(LEGACY_LOG). */
 export const AUDIT_GROUPS: Record<string, readonly string[]> = {
   accounts: [
     "user_first_access", "user_approved", "user_updated", "device_registered", "device_revoked", "device_unblocked", "manager_created_cli",
@@ -13,6 +13,9 @@ export const AUDIT_GROUPS: Record<string, readonly string[]> = {
   data: ["records_purged", "customers_purged", "backup_exported", "update_started"],
 };
 const GROUP_OF = new Map(Object.entries(AUDIT_GROUPS).flatMap(([g, types]) => types.map((t) => [t, g] as const)));
+
+/** 옮겨 온 예전 앱 기록(l = audit_logs). 아래 auditLogsByIds의 group "legacy"와 같은 뜻이다. */
+export const LEGACY_LOG = "(l.source <> 'app' OR starts_with(l.type, 'legacy_'))";
 
 /** LIKE에서 %, _, \를 글자 그대로 찾게. */
 const likeEscape = (s: string) => s.replace(/[\\%_]/g, (c) => `\\${c}`);

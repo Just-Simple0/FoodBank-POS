@@ -11,7 +11,7 @@ import {
   type DumpRun,
   type DumpSource,
 } from "../backup.js";
-import { AUDIT_GROUPS, auditLogsByIds, auditSearch } from "../audit-view.js";
+import { AUDIT_GROUPS, auditLogsByIds, auditSearch, LEGACY_LOG } from "../audit-view.js";
 import { CLEANUP_KINDS, CLEANUP_PAGE, cleanupRows } from "../cleanup-rows.js";
 import type { Pool } from "../db.js";
 import { readSnapshot } from "../db.js";
@@ -39,7 +39,7 @@ const day = z
   .regex(/^\d{4}-\d{2}-\d{2}$/)
   .refine((s) => !Number.isNaN(Date.parse(`${s}T00:00:00Z`)) && new Date(`${s}T00:00:00Z`).toISOString().startsWith(s), "날짜가 잘못됐어요.");
 const auditQuery = z.object({
-  group: z.enum(["all", ...Object.keys(AUDIT_GROUPS)] as [string, ...string[]]).default("all"),
+  group: z.enum(["all", "legacy", ...Object.keys(AUDIT_GROUPS)] as [string, ...string[]]).default("all"),
   who: z.enum(["all", "actor", "target"]).default("all"),
   q: text().pipe(z.string().trim().max(100)).default(""),
   page: z.coerce.number().int().min(1).max(100_000).default(1),
@@ -97,7 +97,8 @@ export function adminDataRouter(pool: Pool, deps: AccessDeps, now: () => Date, o
       return `$${params.length}`;
     };
     const where: string[] = [];
-    if (qy.group !== "all") where.push(`l.type = ANY(${p(AUDIT_GROUPS[qy.group])}::text[])`);
+    if (qy.group === "legacy") where.push(LEGACY_LOG);
+    else if (qy.group !== "all") where.push(`l.type = ANY(${p(AUDIT_GROUPS[qy.group])}::text[])`);
     if (qy.q) where.push(auditSearch(qy.q, qy.who, p));
     const cond = where.length ? `WHERE ${where.join(" AND ")}` : "";
     const out = await readSnapshot(pool, async (c) => {

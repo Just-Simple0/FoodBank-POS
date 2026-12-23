@@ -1,5 +1,5 @@
 import type { ColumnDef } from "@tanstack/react-table";
-import { useEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from "react";
+import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode, type RefObject } from "react";
 import { useCleanupRows, useUsers, type CleanupKind, type CleanupRowOf, type OldData } from "../../api/admin";
 import { Button } from "../../components/Button";
 import { DataTable } from "../../components/DataTable";
@@ -13,7 +13,7 @@ import { formatCount, formatDay, todayKst } from "../../lib/format";
 import { formatPoints } from "../../lib/points";
 import { countOf, useClampPage } from "../stats/ListControls";
 import { requester } from "./ApprovalPanel";
-import { auditColumns } from "./AuditTab";
+import { AUDIT_TABLE, auditColumns } from "./AuditTab";
 import { APPROVAL_STATUS_LABEL, approvalTone, approvalTypeLabel, approvalWho, itemsBrief, notificationLabel, notificationText, RECORD_LABEL, shortWhen, sumCounts } from "./labels";
 import { Hint } from "./ui";
 
@@ -129,9 +129,18 @@ function Detail({ data, box }: { data: OldData; box: RefObject<HTMLDivElement | 
   const requests = data.counts.deletedRequests;
   /** 줄을 받으면 첫 줄로 초점을 옮길지: 창을 열 때와 줄에서 ←→로 종류를 옮길 때. 종류를 눌러 골랐을 때는 거기에 둔다. */
   const enterRows = useRef(true);
+  // 아래 안내대로 ↓는 종류 고르기에서도 줄로 간다(고르기 칸은 원래 ↑↓로도 옆 칸을 고른다). 줄을 아직 못 받았으면 받는 대로.
+  const onKindKey = (e: KeyboardEvent) => {
+    if ((e.key !== "ArrowDown" && e.key !== "ArrowUp") || e.ctrlKey || e.metaKey || e.altKey || e.shiftKey) return;
+    e.preventDefault();
+    if (e.key === "ArrowUp") return;
+    const row = box.current?.querySelector<HTMLElement>("tr[data-row]");
+    if (row) row.focus();
+    else if (box.current?.querySelector("table[aria-busy]")) enterRows.current = true;
+  };
   return (
     <div ref={box} className="flex flex-col gap-3.5">
-      <div className="-m-1 overflow-x-auto p-1">
+      <div className="-m-1 overflow-x-auto p-1" onKeyDown={onKindKey}>
         <Segmented
           label="종류 고르기"
           hideLabel
@@ -219,6 +228,8 @@ function Rows<K extends CleanupKind>({
         fill
         focusRowsRef={focusRows}
         rowNav
+        // 감사 기록의 칸은 폭을 정해 두었다(AuditTab).
+        tableClass={kind === "auditLogs" ? AUDIT_TABLE : undefined}
         label={label}
         columns={columns}
         data={data?.rows}

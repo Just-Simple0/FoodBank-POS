@@ -182,9 +182,13 @@ describe("감사 로그 내용", () => {
     expect(auditTypeLabel("legacy_setRole")).toBe("예전 앱: 역할 변경");
     expect(auditTypeLabel("legacy_approveUser")).toBe("예전 앱: 계정 승인");
     expect(auditTypeLabel("legacy_deleteUser")).toBe("예전 앱: 계정 삭제");
-    // 모르는 것은 이름 그대로
-    expect(auditTypeLabel("legacy_someJob")).toBe("예전 앱: someJob");
-    expect(auditTypeLabel("legacy___proto__")).toBe("예전 앱: __proto__");
+    // 예전 앱이 고객 기록에 남기던 이름 모두(F246)
+    const old = ["customer_add", "customer_update", "customer_delete", "customer_bulk_deactivate", "provision_update", "provision_delete", "lifelove_delete", "approval_request", "approval_approve", "approval_reject"];
+    for (const type of [...old, "unknown", "admin_action"]) expect(auditTypeLabel(`legacy_${type}`)).not.toMatch(/[a-z]/);
+    expect(auditContent(log({ type: "legacy_customer_add", group: "legacy", data: {} }))).toBe("고객 등록");
+    // 모르는 것도 영어만 보이지 않게
+    expect(auditTypeLabel("legacy_someJob")).toBe("예전 앱: 그 밖의 일(someJob)");
+    expect(auditTypeLabel("legacy___proto__")).toBe("예전 앱: 그 밖의 일(__proto__)");
     expect(auditDetail(log({ type: "legacy_customer_update", data: { fields: ["name"] } }))).toBe("");
   });
 
@@ -328,8 +332,12 @@ describe("엑셀 백업", () => {
   it("처음 기간은 작년 3월 1일부터 올해 2월 말일까지(예전 앱과 같음)", () => {
     expect(defaultBackupRange("2026-12-16")).toEqual({ from: "2025-03-01", to: "2026-02-28" });
     expect(defaultBackupRange("2028-01-05")).toEqual({ from: "2027-03-01", to: "2028-02-29" });
-    expect(lastYearRange("2028-02-29")).toEqual({ from: "2027-02-28", to: "2028-02-29" });
-    expect(lastYearRange("2026-12-16")).toEqual({ from: "2025-12-16", to: "2026-12-16" });
+  });
+
+  it("바로 고르기의 1년은 최근 7일처럼 오늘을 넣어 센다. 하루가 더 들어가지 않는다", () => {
+    expect(lastYearRange("2026-12-23")).toEqual({ from: "2025-12-24", to: "2026-12-23" });
+    expect(lastYearRange("2027-01-01")).toEqual({ from: "2026-01-02", to: "2027-01-01" });
+    expect(lastYearRange("2028-02-29")).toEqual({ from: "2027-03-01", to: "2028-02-29" });
   });
 
   it("크기 표시", () => {
