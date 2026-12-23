@@ -121,6 +121,32 @@ describe("이 PC: 막혔을 때 알림음(#40)", () => {
   });
 });
 
+describe("이 PC: 글자 크기(#41)", () => {
+  it("크게를 고르면 바로 커지고 이 브라우저에만 저장한다. 다시 열어도 크게이고, 보통으로 돌릴 수 있다", async () => {
+    const u = userEvent.setup();
+    const { calls } = open(me());
+    const group = await screen.findByRole("radiogroup", { name: "글자 크기" });
+    expect(within(group).getByRole("radio", { name: "보통" })).toBeChecked();
+    expect(screen.getByText("크게는 모든 화면을 12.5% 키워요")).toBeInTheDocument();
+    await u.click(within(group).getByRole("radio", { name: "크게" }));
+    expect(document.documentElement.style.fontSize).toBe("112.5%");
+    expect(await screen.findByText("이 PC에서 글자를 크게 했어요.")).toBeInTheDocument();
+    expect(localStorage.getItem("fbpos.textSize")).toBe("large");
+    expect(calls.every((c) => (c.init?.method ?? "GET") === "GET")).toBe(true);
+
+    cleanup();
+    open(me());
+    const again = await screen.findByRole("radio", { name: "크게" });
+    expect(again).toBeChecked();
+    again.focus();
+    await u.keyboard("{ArrowLeft}");
+    expect(screen.getByRole("radio", { name: "보통" })).toBeChecked();
+    expect(document.documentElement.style.fontSize).toBe("");
+    expect(await screen.findByText("보통으로 했어요.")).toBeInTheDocument();
+    expect(localStorage.getItem("fbpos.textSize")).toBeNull();
+  });
+});
+
 describe("PIN 바꾸기", () => {
   const fill = async (u: ReturnType<typeof userEvent.setup>, current: string, next: string, again: string) => {
     for (const [label, v] of [["지금 PIN", current], ["새 PIN", next], ["새 PIN 한 번 더", again]] as const) {

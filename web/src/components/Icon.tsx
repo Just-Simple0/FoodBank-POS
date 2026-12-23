@@ -1,7 +1,8 @@
 import type { ReactElement } from "react";
 import { cn } from "../lib/cn";
+import { rem } from "../lib/textSize";
 
-/** 4판 공통 조각의 선 아이콘(24칸, 굵기 2). 글자와 함께 쓰고, 혼자 쓸 때는 단추에 이름표를 단다. */
+/** 4판 공통 조각의 선 아이콘(24칸, 굵기 2). size는 시안의 px이고, 글자 크기를 따라 커진다. 글자와 함께 쓰고, 혼자 쓸 때는 단추에 이름표를 단다. */
 const PATHS = {
   x: <path d="M18 6 6 18M6 6l12 12" />,
   down: <path d="m6 9 6 6 6-6" />,
@@ -127,8 +128,8 @@ export function Icon({ name, size = 18, className }: { name: IconName; size?: nu
     <svg
       aria-hidden
       focusable="false"
-      width={size}
-      height={size}
+      width={rem(size)}
+      height={rem(size)}
       viewBox="0 0 24 24"
       fill="none"
       stroke="currentColor"
@@ -156,7 +157,7 @@ export function GiftBox({ size = 22, outline = false, className }: { size?: numb
     />
   );
   return (
-    <svg aria-hidden focusable="false" width={size} height={size} viewBox="0 0 24 24" className={cn("block shrink-0", className)}>
+    <svg aria-hidden focusable="false" width={rem(size)} height={rem(size)} viewBox="0 0 24 24" className={cn("block shrink-0", className)}>
       {cell(2, 2, 0)}
       {cell(12.5, 2, 1)}
       {cell(2, 12.5, 2)}

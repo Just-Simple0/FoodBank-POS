@@ -16,6 +16,7 @@ import { toastError, toastInfo, toastSuccess } from "../../components/toast";
 import { cn } from "../../lib/cn";
 import { formatDateTime, formatDay, todayKst } from "../../lib/format";
 import { josa } from "../../lib/josa";
+import { maxWidthQuery } from "../../lib/textSize";
 import { useSlashFocus } from "../../lib/useSlashFocus";
 import { download, visitSheet } from "./exports";
 import { countOf, ExportButton, FieldSelect, PageSizeSelect, SearchField, StateCard, ToolRow, useClampPage, useListState } from "./ListControls";
@@ -310,7 +311,7 @@ export function VisitsTab({ manager }: { manager: boolean }) {
         onClose={close}
         // 목록에 초점을 그대로 두어 ←→·↑↓로 이어서 넘겨 본다. 목록이 가려지는 좁은 창에서만 판으로 옮긴다.
         initialFocus={() => {
-          if (window.matchMedia("(max-width: 1199px)").matches) return document.querySelector<HTMLElement>(".side-panel");
+          if (window.matchMedia(maxWidthQuery(1199)).matches) return document.querySelector<HTMLElement>(".side-panel");
           focusRows.current?.(open.row.key);
           return document.activeElement instanceof HTMLElement ? document.activeElement : null;
         }}

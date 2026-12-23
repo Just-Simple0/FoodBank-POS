@@ -15,10 +15,13 @@ import { cn } from "../lib/cn";
 import { formatDay, formatPhone } from "../lib/format";
 import { josa } from "../lib/josa";
 import { formatPoints, isEan13 } from "../lib/points";
+import { rem } from "../lib/textSize";
 import { matchScreens, type Screen } from "./screens";
 
 /** 묶음마다 보여 줄 수. 더 있으면 '더 보기'로 그 탭의 검색으로 넘긴다. */
 const PER_GROUP = 5;
+/** 옆 줄 너비. AppShell이 정한다. */
+const RAIL = `var(--rail-w, ${rem(84)})`;
 /** 치는 동안 서버에 묻지 않고 잠깐 멈췄을 때 묻는다. */
 const DEBOUNCE_MS = 150;
 const NONE_C: CustomerView[] = [];
@@ -126,8 +129,8 @@ export function QuickFind({
             aria-describedby={undefined}
             // 본문(옆 줄 오른쪽) 가운데에, 본문 폭 안에 들어가게. 좁은 창에서는 미리보기를 숨긴다.
             style={{
-              left: "calc(var(--rail-w, 84px) + (100vw - var(--rail-w, 84px)) / 2)",
-              width: "min(820px, calc(100vw - var(--rail-w, 84px) - 32px))",
+              left: `calc(${RAIL} + (100vw - ${RAIL}) / 2)`,
+              width: `min(${rem(820)}, calc(100vw - ${RAIL} - ${rem(32)}))`,
             }}
             className="finder fixed top-[92px] z-50 flex max-h-[min(640px,calc(100dvh-120px))] flex-col rounded-dialog bg-surface p-2 shadow-dialog focus-visible:outline-none"
             onCloseAutoFocus={(e) => {

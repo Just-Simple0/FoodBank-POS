@@ -5,13 +5,14 @@ import { displayNameOf, ROLE_LABEL } from "../api/me";
 import { Icon, GiftBox } from "../components/Icon";
 import { Kbd } from "../components/Kbd";
 import { cn } from "../lib/cn";
+import { rem } from "../lib/textSize";
 import { useActiveMe } from "./Gate";
 import { useLockNow } from "./PinScreens";
 import { NAV } from "./nav";
 import { QuickFind } from "./QuickFind";
 import { useNarrowWindow, useSidebarCollapsed } from "./sidebarPref";
 
-/** 옆 줄 너비. 열면 이름까지 읽히게 넓게, 접으면 예전의 좁은 줄. */
+/** 옆 줄 너비(시안의 px). 열면 이름까지 읽히게 넓게, 접으면 예전의 좁은 줄. */
 const OPEN_WIDTH = 232;
 const RAIL_WIDTH = 84;
 const SIDE_ID = "side-nav";
@@ -82,8 +83,8 @@ export function AppShell() {
   useEffect(() => {
     const root = document.documentElement;
     // 짧은 알림과 찾기 창을 본문 가운데에 두려고 옆 줄 너비를 알린다.
-    root.style.setProperty("--toast-shift", `${width / 2}px`);
-    root.style.setProperty("--rail-w", `${width}px`);
+    root.style.setProperty("--toast-shift", rem(width / 2));
+    root.style.setProperty("--rail-w", rem(width));
     return () => {
       root.style.removeProperty("--toast-shift");
       root.style.removeProperty("--rail-w");
@@ -158,7 +159,7 @@ export function AppShell() {
       </a>
       <aside
         id={SIDE_ID}
-        style={{ width }}
+        style={{ width: rem(width) }}
         className={cn(
           "on-dark sticky top-0 flex h-dvh shrink-0 flex-col overflow-y-auto bg-forest text-on",
           collapsed ? "items-center gap-1 pt-3.5 pb-3" : "gap-1.5 px-3 pt-4 pb-3",
