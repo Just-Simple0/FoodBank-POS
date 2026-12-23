@@ -288,7 +288,7 @@ export function CheckPanel(p: CheckPanelProps) {
               <Chip className={n.error ? "bg-redbg text-red" : undefined}>{`오류 ${formatCount(n.error)}`}</Chip>
             </p>
             <span className="ml-auto text-mut max-[519px]:hidden">
-              <Kbd keys={["↑", "↓"]} /> <Kbd keys={["Enter"]} /> 고치기 <Kbd keys={["Delete"]} /> 빼기
+              <Kbd keys={["↑", "↓"]} /> {unsure ? "옮기기" : <><Kbd keys={["Enter"]} /> 고치기 <Kbd keys={["Delete"]} /> 빼기</>}
             </span>
           </div>
         )
@@ -345,7 +345,7 @@ export function CheckPanel(p: CheckPanelProps) {
                 key={r.key}
                 data-jot={r.key}
                 tabIndex={r.key === stop ? 0 : -1}
-                aria-keyshortcuts="Enter Delete"
+                aria-keyshortcuts={unsure ? undefined : "Enter Delete"}
                 onFocus={() => setActive(r.key)}
                 onKeyDown={(e) => {
                   if (e.target !== e.currentTarget || !plainKey(e)) return;
