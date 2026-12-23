@@ -7,6 +7,7 @@ export interface Played {
   /** lib/motion.ts의 play는 장면 목록, Motion은 값 묶음을 준다. */
   frames: Keyframe[] | PropertyIndexedKeyframes;
   ms: number;
+  delay: number;
   finish: () => void;
   /** 움직이는 가운데(0~1)에 있는 것으로. */
   at: (progress: number) => void;
@@ -30,7 +31,7 @@ export function stubAnimate() {
       finish: () => a.onfinish?.(),
       effect: { getComputedTiming: () => ({ progress }) },
     };
-    played.push({ el: this, frames, ms: Number(opts.duration), finish: () => act(() => a.onfinish?.()), at: (p) => (progress = p), cancelled: () => cancelled });
+    played.push({ el: this, frames, ms: Number(opts.duration), delay: Number(opts.delay ?? 0), finish: () => act(() => a.onfinish?.()), at: (p) => (progress = p), cancelled: () => cancelled });
     return a;
   };
   return { played, restore: () => void delete proto.animate };

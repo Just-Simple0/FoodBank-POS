@@ -127,8 +127,14 @@ function seeList(list: HTMLElement, opening: boolean, moving: ListMove | null): 
   return was;
 }
 
-/** 오른쪽만 자른다. 나머지는 그림자만큼 남긴다. */
-const clip = (right: number) => ({ clipPath: `inset(-8px ${right || -8}px -8px -8px round 0 16px 16px 0)` });
+/**
+ * 오른쪽만 자른다. 나머지는 그림자만큼 남긴다. 모서리는 위아래로 8px 밖에서 시작하므로, 흰 판의 끝에서 16px로 둥글어 보이게 옆으로 길게 둥글린다.
+ */
+const clip = (right: number) => ({ clipPath: `inset(-8px ${right || -8}px -8px -8px round 0 40px 40px 0 / 0 24px 24px 0)` });
+/** 안내 띠(rounded-note)의 오른쪽을 자른다. */
+const clipBand = (right: number) => ({ clipPath: `inset(0px ${right}px 0px 0px round 12px)` });
+/** 두 자리가 겹치는지. */
+const overlap = (a: DOMRect, b: DOMRect) => a.left < b.right && b.left < a.right && a.top < b.bottom && b.top < a.bottom;
 const FADE: Keyframe[] = [{ opacity: 0 }, { opacity: 1 }];
 /** 움직이는 내내 그대로 두는 모습. */
 const hold = (style: Keyframe): Keyframe[] => [style, style];
@@ -138,6 +144,7 @@ const hold = (style: Keyframe): Keyframe[] => [style, style];
  * - 닫을 때: 넓은 새 목록의 오른쪽을 판이 나가는 만큼 드러낸다.
  * - 열 때: 좁은 새 목록 뒤에 글 없는 바탕(줄·머리줄의 띠)만 옛 폭으로 깔고, 판이 들어오는 만큼 줄인다.
  * - 제자리에 있는 글은 가만히 두고, 자리가 바뀐 글은 새 자리에서 스며 나온다. 도구 줄의 조각은 옛 자리에서 옮겨 온다.
+ * - 새로 생기는 조각은 그 자리를 아직 지나는 조각이 있으면 비켜난 뒤에 나타나고, 없어지는 조각은 그 자리로 오는 조각이 있으면 먼저 걷힌다.
  */
 function moveList(was: ListBefore, list: HTMLElement, box: HTMLElement, open: boolean): ListMove | null {
   const now = list.getBoundingClientRect();
@@ -154,8 +161,8 @@ function moveList(was: ListBefore, list: HTMLElement, box: HTMLElement, open: bo
   if (was.at.width === 0) return null;
 
   const played: Animation[] = [];
-  const go = (el: Element | null | undefined, frames: Keyframe[], time: number, ease?: Ease) => {
-    const a = play(el, frames, time, ease);
+  const go = (el: Element | null | undefined, frames: Keyframe[], time: number, ease?: Ease, delay?: number) => {
+    const a = play(el, frames, time, ease, delay);
     if (a) played.push(a);
     return a;
   };
@@ -187,14 +194,30 @@ function moveList(was: ListBefore, list: HTMLElement, box: HTMLElement, open: bo
     }
   }
 
+  // 앞뒤로 다 있는 조각이 옛 자리와 새 자리 가운데 어디든 걸치는지.
+  const stays = [...tools].filter(([el]) => el.parentElement !== list && was.tools.has(el));
+  const crossed = (el: Element, r: DOMRect) => stays.some(([o, to]) => !o.contains(el) && !el.contains(o) && (overlap(was.tools.get(o)!, r) || overlap(to, r)));
   const middle = (r: DOMRect | undefined) => (r ? r.top + r.height / 2 : 0);
   for (const [el, r] of tools) {
     const from = was.tools.get(el);
     const inside = el.parentElement !== list;
     if (!from) {
       // 줄째 새로 생겼으면 그 줄 하나로 나타난다.
-      if (!inside || was.tools.has(el.parentElement!)) go(el, FADE, DUR.base);
+      // 빠르게 시작해 느리게 앉는 곡선이라, 반쯤 지나면 거의 다 비켜났다.
+      if (!inside || was.tools.has(el.parentElement!)) {
+        if (crossed(el, r)) go(el, FADE, DUR.fast, undefined, ms / 2);
+        else go(el, FADE, DUR.base);
+      }
       continue;
+    }
+    // 안내 띠는 흰 판의 오른쪽 끝과 함께 줄고 는다. 줄 때는 흰 판처럼 글 없는 바탕만 뒤에 옛 폭으로 깐다.
+    if ("band" in el.dataset && Math.abs(was.edge - r.width) > 0.5) {
+      if (was.edge > r.width) {
+        const back = document.createElement("div");
+        back.className = el.className;
+        leaveBehind(back, box, new DOMRect(r.left, r.top, was.edge, r.height), [clipBand(0), clipBand(was.edge - r.width)], ms, EASE_DRAWER, 0);
+        go(el, hold({ backgroundColor: "transparent" }), ms);
+      } else go(el, [clipBand(r.width - was.edge), clipBand(0)], ms, EASE_DRAWER);
     }
     // 줄 자체는 폭과 높이만 달라진다. 옆으로 움직이는 것은 그 안의 조각이고, 위아래는 줄과 함께 간다.
     const row = inside ? el.parentElement! : null;
@@ -209,7 +232,7 @@ function moveList(was: ListBefore, list: HTMLElement, box: HTMLElement, open: bo
   }
   for (const [el, r] of was.tools) {
     if (list.contains(el) || (el.parentElement && was.tools.has(el.parentElement))) continue;
-    leaveBehind(el, box, r, [{}, { opacity: 0 }], DUR.fast, undefined, 0);
+    leaveBehind(el, box, r, [{}, { opacity: 0 }], crossed(el, r) ? DUR.fast / 2 : DUR.fast, undefined, 0);
   }
 
   return {

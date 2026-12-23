@@ -4,6 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { stubAnimate, stubReducedMotion } from "../test/motion";
 import { Curtain } from "./Curtain";
 import { MotionItem, MotionList, MotionProvider, useMoves } from "./Motion";
+import { Note } from "./Note";
 import { RollingNumber } from "./RollingNumber";
 import { SidePanel, SplitView } from "./SidePanel";
 
@@ -250,6 +251,77 @@ describe("목록 옆 판의 들고 남", () => {
       expect(of(screen.getByTestId("search")).at(-1)).toEqual([{ marginRight: "600px" }, { marginRight: "0px" }]);
       expect(of(screen.getByTestId("status")).at(-1)).toEqual([{ transform: "translate(-600px, 0px)" }, { transform: "none" }]);
       expect(of(screen.getByRole("button", { name: "내보내기" }))).toEqual([FADE]);
+    });
+
+    describe("기록 탭의 도구 줄과 안내 띠", () => {
+      // 1920 창에서 잰 자리. 판이 닫히면 찾기 칸이 줄고 날짜 칸이 오른쪽으로 물러난 사이에 고르개와 네모가 생긴다.
+      const place: Record<string, (open: boolean) => [left: number, width: number]> = {
+        search: (open) => [0, open ? 642 : 493],
+        field: () => [505, 150],
+        exact: () => [667, 94],
+        dates: (open) => [open ? 654 : 773, 370],
+        quick: () => [1155, 342],
+      };
+      const records = (open: boolean) => (
+        <SplitView panel={open && <SidePanel title="제공 내역" onClose={() => {}}>{null}</SidePanel>}>
+          <div>
+            <i data-testid="search" data-grow />
+            {!open && <i data-testid="field" />}
+            {!open && <i data-testid="exact" />}
+            <i data-testid="dates" />
+            {!open && <i data-testid="quick" />}
+          </div>
+          <Note>지원 중인 고객만 보여요.</Note>
+          <div data-testid="card" className="rounded-panel" />
+        </SplitView>
+      );
+      beforeEach(() => {
+        vi.mocked(Element.prototype.getBoundingClientRect).mockImplementation(function (this: Element) {
+          const open = !!document.querySelector("[data-panel-slot]:not([data-leaving])");
+          const at = place[(this as HTMLElement).dataset?.testid ?? ""]?.(open);
+          if (at) return new DOMRect(at[0], 0, at[1], 46);
+          const top = this.matches("[data-testid=card]") ? 120 : this.closest("[data-band]") ? 60 : 0;
+          return new DOMRect(0, top, open ? N : W, top === 120 ? 600 : 45);
+        });
+      });
+      const played = (el: Element) => stub.played.filter((p) => p.el === el);
+      const band = () => screen.getByText("지원 중인 고객만 보여요.").closest("[data-band]")!;
+
+      it("닫을 때 새 조각은 그 자리를 지나는 찾기·날짜 칸이 비켜난 뒤에 나타난다. 비어 있던 자리면 바로", () => {
+        const { rerender } = render(records(true));
+        rerender(records(false));
+        const ms = played(screen.getByTestId("card"))[0]!.ms;
+        for (const id of ["field", "exact"]) {
+          const [p] = played(screen.getByTestId(id));
+          expect(p).toMatchObject({ frames: FADE, delay: ms / 2 });
+          expect(p!.delay + p!.ms).toBeLessThanOrEqual(ms);
+        }
+        expect(played(screen.getByTestId("quick"))[0]).toMatchObject({ frames: FADE, delay: 0 });
+      });
+
+      it("열 때 찾기·날짜 칸이 덮을 조각은 다른 것보다 먼저 걷힌다", () => {
+        const { rerender } = render(records(false));
+        const [field, exact, quick] = ["field", "exact", "quick"].map((id) => screen.getByTestId(id));
+        rerender(records(true));
+        const ms = played(quick!)[0]!.ms;
+        expect(played(field!)[0]!.ms).toBeLessThan(ms);
+        expect(played(exact!)[0]!.ms).toBeLessThan(ms);
+      });
+
+      it("안내 띠의 오른쪽 끝도 목록과 같은 시간으로 줄고 는다", () => {
+        const { rerender } = render(records(false));
+        rerender(records(true));
+        const back = document.querySelector("[data-leaving].rounded-note")!;
+        expect(back).toHaveTextContent("");
+        expect(back).toHaveStyle({ width: `${W}px`, height: "45px" });
+        const shrink = played(back)[0]!;
+        expect(shrink.frames).toMatchObject([{ clipPath: "inset(0px 0px 0px 0px round 12px)" }, { clipPath: `inset(0px ${W - N}px 0px 0px round 12px)` }]);
+        expect(shrink.ms).toBe(slides()[0]!.ms);
+        shrink.finish();
+        rerender(records(false));
+        const grow = played(band()).find((p) => JSON.stringify(p.frames).includes("clipPath"))!;
+        expect(grow.frames).toEqual([{ clipPath: `inset(0px ${W - N}px 0px 0px round 12px)` }, { clipPath: "inset(0px 0px 0px 0px round 12px)" }]);
+      });
     });
 
     it("닫히는 사이 다시 열면 그때까지 드러난 자리에서부터 되돌아가고, 앞의 움직임은 거둔다", () => {
