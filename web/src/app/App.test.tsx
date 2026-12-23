@@ -11,6 +11,47 @@ afterEach(() => vi.unstubAllGlobals());
 
 const staff = () => me({ user: { id: 2, login: "lee.staff@example.com", displayName: "이사무", role: "staff", status: "active", pinSet: false, mainPcOnly: false } });
 
+/** 기기 화면 크기와, 손가락으로 쓰는 기기인지. */
+function stubDevice(width: number, height: number, coarse: boolean) {
+  vi.stubGlobal("screen", { width, height });
+  vi.stubGlobal("matchMedia", (q: string) => Object.assign(new EventTarget(), { matches: coarse && q === "(pointer: coarse)" }));
+}
+
+describe("휴대폰", () => {
+  it.each([
+    ["세운", 390, 844],
+    ["눕힌", 844, 390],
+  ])("%s 휴대폰에서는 안내만 띄우고 서버에 묻지 않는다", async (_, w, h) => {
+    stubDevice(w, h, true);
+    const { calls } = mockFetch({ "GET /api/me": () => ({ body: me() }) });
+    renderApp("/provision");
+    expect(await screen.findByRole("heading", { name: "PC나 태블릿에서 써 주세요" })).toBeInTheDocument();
+    expect(document.title).toContain("PC나 태블릿에서 써 주세요");
+    expect(calls).toEqual([]);
+  });
+
+  it.each([
+    ["태블릿", 768, 1024, true],
+    ["작은 태블릿", 600, 960, true],
+    ["화면이 작은 PC", 1024, 580, false],
+  ])("%s에서는 그대로 쓴다", async (_, w, h, coarse) => {
+    stubDevice(w, h, coarse);
+    mockFetch({ "GET /api/me": () => ({ body: me() }) });
+    renderApp();
+    expect(await screen.findByRole("navigation", { name: "메뉴" })).toBeInTheDocument();
+  });
+
+  it("접는 휴대폰을 펴면 앱이 열린다", async () => {
+    stubDevice(344, 882, true);
+    mockFetch({ "GET /api/me": () => ({ body: me() }) });
+    renderApp();
+    await screen.findByRole("heading", { name: "PC나 태블릿에서 써 주세요" });
+    vi.stubGlobal("screen", { width: 690, height: 829 });
+    act(() => void window.dispatchEvent(new Event("resize")));
+    expect(await screen.findByRole("navigation", { name: "메뉴" })).toBeInTheDocument();
+  });
+});
+
 describe("접속 상태별 화면", () => {
   it.each([
     ["pending_user", "책임자 승인을 기다리고 있어요"],

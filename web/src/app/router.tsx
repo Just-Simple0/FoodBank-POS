@@ -9,6 +9,7 @@ import { MePage } from "../features/me/MePage";
 import { AdminPage } from "../features/admin/AdminPage";
 import { AppShell } from "./AppShell";
 import { Gate } from "./Gate";
+import { PhoneNotice } from "./PhoneNotice";
 import { RequireManager } from "./RequireManager";
 import { RouteError } from "./RouteError";
 
@@ -16,9 +17,11 @@ export const routes = [
   {
     path: "/",
     element: (
-      <Gate>
-        <AppShell />
-      </Gate>
+      <PhoneNotice>
+        <Gate>
+          <AppShell />
+        </Gate>
+      </PhoneNotice>
     ),
     errorElement: <RouteError />,
     children: [

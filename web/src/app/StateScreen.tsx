@@ -43,7 +43,7 @@ export function DoorFrame({ who, sideNote, wide = false, children }: { who?: Who
     <div className="door flex min-h-dvh max-[759px]:flex-col">
       <aside
         aria-label="접속 정보"
-        className="sticky top-0 h-dvh w-(--door-w) shrink-0 overflow-hidden bg-forest text-on max-[759px]:static max-[759px]:h-auto"
+        className="sticky top-0 h-dvh w-(--door-w) shrink-0 overflow-hidden bg-forest text-on max-[759px]:relative max-[759px]:h-auto"
       >
         <Motif />
         <div className="relative flex h-full flex-col gap-8 overflow-y-auto p-14 pb-[52px] max-[1399px]:p-10 max-[1099px]:p-7 max-[759px]:gap-5">
