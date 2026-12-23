@@ -339,6 +339,7 @@ describe("승인 요청 판(4판)", () => {
     assert.equal(blocked.status, 409);
     assert.equal(blocked.body.error, "PREVIEW_STALE");
     assert.equal(blocked.body.details.summary.stop, 2);
+    assert.ok(blocked.body.details.stop.length === 2 && blocked.body.details.stop.some((s: { name: string }) => s.name === "늦게 온 고객"));
     // 본 숫자가 또 달라졌으면 또 막는다
     const stopped = await customer("더 늦게 온 고객");
     assert.equal((await as(manager).post(`/api/admin/approvals/${id}/approve`, { expected: blocked.body.details.summary })).status, 409);

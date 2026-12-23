@@ -298,7 +298,9 @@ export function approvalWho(a: Approval): { name: string; meta: string } {
   }
   if (a.type === "customer_update" || a.type === "customer_delete") {
     if (a.target) return { name: a.target.name, meta: birth(a.target.birth) };
-    return p.name ? { name: str(p.name), meta: [birth(p.birth), "지워짐"].filter(Boolean).join(" · ") } : { name: "지워진 고객", meta: "" };
+    // 담당자가 지금 볼 수 없는 고객은 지워진 것이 아니다(approvalTarget과 같게).
+    const [state, unnamed] = a.targetHidden ? ["지금 볼 수 없음", "지금 볼 수 없는 고객"] : ["지워짐", "지워진 고객"];
+    return p.name ? { name: str(p.name), meta: [birth(p.birth), state].filter(Boolean).join(" · ") } : { name: unnamed, meta: "" };
   }
   if (isBulk(a)) {
     const b = bulkOf(a);

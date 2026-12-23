@@ -722,7 +722,7 @@ describe("승인 요청", () => {
     let first = true;
     const calls = server([bulk], {
       "POST /api/admin/approvals/20/approve": () =>
-        first ? ((first = false), { status: 409, body: { error: "PREVIEW_STALE", message: "숫자가 달라졌어요.", details: { summary: newer } } }) : { body: { approval: bulk } },
+        first ? ((first = false), { status: 409, body: { error: "PREVIEW_STALE", message: "숫자가 달라졌어요.", details: { summary: newer, stop: [{ id: 2, name: "한구슬", birth: null }] } } }) : { body: { approval: bulk } },
     });
     renderApp("/admin");
     await u.click(await screen.findByRole("button", { name: "고객 엑셀 올리기(12월 명단.xlsx) 승인" }));
@@ -733,6 +733,9 @@ describe("승인 요청", () => {
     const again = await screen.findByText(/숫자가 달라졌어요\. 새 숫자로 다시 확인해 주세요/);
     const dialog = again.closest<HTMLElement>('[role="alertdialog"]')!;
     expect(within(dialog).getByRole("button", { name: /취소/ })).toHaveFocus();
+    // 새로 중단될 고객의 이름도 새것으로 보인다
+    expect(dialog).toHaveTextContent("한구슬");
+    expect(dialog).not.toHaveTextContent("문이슬");
     await u.click(within(dialog).getByRole("button", { name: /승인하고 4명 중단/ }));
     await waitFor(() => expect(posted(calls, 20, "approve")).toEqual([{ allowDuplicate: false }, { allowDuplicate: false, expected: newer }]));
   });

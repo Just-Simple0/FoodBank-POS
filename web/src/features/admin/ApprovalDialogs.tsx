@@ -72,7 +72,8 @@ export function useApprovalDialogs({ onDecided, onBulk, focusBack }: Options) {
       } catch (err) {
         const details = err instanceof ApiError ? err.details : undefined;
         if (isDuplicate(err)) next.current = { kind: "duplicate", a, ids: Array.isArray(details?.customerIds) ? (details.customerIds as number[]) : [], summary };
-        else if (err instanceof ApiError && err.code === "PREVIEW_STALE" && details?.summary) next.current = { kind: "approve", a, summary: details.summary as ImportSummary, moved: true };
+        else if (err instanceof ApiError && err.code === "PREVIEW_STALE" && details?.summary)
+          next.current = { kind: "approve", a, summary: details.summary as ImportSummary, stop: Array.isArray(details.stop) ? (details.stop as BulkPreview["stop"]) : undefined, moved: true };
         else toastFailed(err, "승인하지 못했어요.", err instanceof ApiError && WHOLE.has(err.code));
         return;
       }

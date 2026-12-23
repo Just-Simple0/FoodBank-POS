@@ -11,7 +11,7 @@ import {
   type CustomerFields,
   type FieldName,
 } from "./customer-data.js";
-import { applyImport, planImport, sameSummary, type ImportMode, type ImportRow, type ImportSummary, type StopView } from "./customer-import.js";
+import { applyImport, planImport, sameSummary, stopView, type ImportMode, type ImportRow, type ImportSummary, type StopView } from "./customer-import.js";
 import type { Client, Queryable } from "./db.js";
 import { HttpError } from "./errors.js";
 import type { ProvisionChanges } from "./provision-store.js";
@@ -186,7 +186,7 @@ export async function applyApproval(c: Client, a: ApprovalRow, actor: string, to
       const plan = await planBulkRequest(c, p, today);
       // 책임자가 마지막으로 본 숫자 하나와만 견준다(새 숫자를 보고 승인했으면 요청할 때의 숫자로 돌아와도 다시 묻는다).
       if (!sameSummary(plan.summary, expected ?? p.summary)) {
-        throw new HttpError(409, "PREVIEW_STALE", "요청한 뒤 고객 정보가 바뀌어 결과가 달라졌어요. 새 숫자를 보고 다시 승인하거나 거부해 주세요.", { summary: plan.summary });
+        throw new HttpError(409, "PREVIEW_STALE", "요청한 뒤 고객 정보가 바뀌어 결과가 달라졌어요. 새 숫자를 보고 다시 승인하거나 거부해 주세요.", { summary: plan.summary, stop: stopView(plan) });
       }
       return await applyImport(c, plan, p.mode, actor);
     }
