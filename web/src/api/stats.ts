@@ -44,7 +44,10 @@ export interface ProvisionRow {
   customerName: string;
   customerBirth: string | null;
   providedAt: string;
+  /** 처리한 계정(글자). 화면에는 handlerOf로 이름을 보인다. */
   handledBy: string | null;
+  /** 그 계정의 직원 이름. 맞는 계정이 없는 옛 기록이면 null. */
+  handlerName: string | null;
   total: number;
   lifelove: boolean;
   version: number;
@@ -232,6 +235,18 @@ export function useLifeList(p: LifeQuery & PageParams) {
 }
 export const exportLife = (p: LifeQuery & { dir: "asc" | "desc" }) =>
   api.get<{ lifelove: LifeRow[] }>(`/api/stats/lifelove/export${lifeQs(p)}`).then((r) => r.lifelove);
+
+/** 화면에 보일 처리자. 이름을 모르는 옛 기록은 적힌 그대로, 없으면 null. */
+export const handlerOf = (p: { handledBy: string | null; handlerName: string | null }) => p.handlerName ?? p.handledBy;
+
+export interface Handler {
+  login: string;
+  name: string;
+}
+export const handlersKey = [...statsKey, "handlers"] as const;
+/** 처리자로 고를 수 있는 직원 명단(지금 쓰는 계정). */
+export const useHandlers = () =>
+  useQuery({ queryKey: handlersKey, queryFn: () => api.get<{ handlers: Handler[] }>("/api/stats/handlers").then((r) => r.handlers) });
 
 // ── 고치기·지우기(담당자는 승인 요청, 202) ──
 

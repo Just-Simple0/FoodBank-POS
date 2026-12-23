@@ -318,26 +318,14 @@ export function useBatchSave<F extends object>(jots: readonly Jot<F>[]) {
 
 // ── 추가한 뒤 목록에서 ───────────────────────────────────────────
 
-const FLASH_MS = 4000;
-
-/** 방금 함께 추가한 줄을 목록에서 잠깐 연초록으로. ids는 거르거나 정렬을 바꿀 때까지 남는다. */
+/** 방금 추가한 것. 목록이 맨 위에 보여 주고(first=), 거르거나 정렬을 바꾸면 비운다. 초록으로 물드는 것은 markSaved가 한다. */
 export function useJustAdded() {
   const [ids, setIds] = useState<readonly number[]>([]);
-  const [flash, setFlash] = useState(false);
-  useEffect(() => {
-    if (!flash) return;
-    const t = setTimeout(() => setFlash(false), FLASH_MS);
-    return () => clearTimeout(t);
-  }, [flash, ids]);
   return {
     ids,
-    add(next: readonly number[]) {
-      setIds(next);
-      setFlash(true);
-    },
+    add: setIds,
     clear() {
       if (ids.length) setIds([]);
     },
-    rowClass: (id: number) => (flash && ids.includes(id) ? "bg-mint2! transition-colors duration-150" : undefined),
   };
 }

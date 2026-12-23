@@ -3,6 +3,7 @@ import { useNavigate } from "react-router";
 import type { Approval, BulkPreview } from "../../api/admin";
 import { ApiError } from "../../api/client";
 import { IMPORT_MODE_TITLE, useCustomer } from "../../api/customers";
+import { handlerOf } from "../../api/stats";
 import { Button } from "../../components/Button";
 import { DataTable } from "../../components/DataTable";
 import { ErrorBox } from "../../components/ErrorBox";
@@ -221,7 +222,7 @@ function Body({ a, preview, loaded, error, onRetry, retrying }: Pick<Props, "pre
           <Block label="대상">
             <Who
               name={who.name}
-              meta={[who.meta, pr && `처리 ${pr.handledBy ?? "없음"}`, pr && itemsBrief(pr.items), pr && `${formatPoints(Number(pr.total))}점`].filter(Boolean).join(" · ")}
+              meta={[who.meta, pr && `처리 ${handlerOf(pr) ?? "없음"}`, pr && itemsBrief(pr.items), pr && `${formatPoints(Number(pr.total))}점`].filter(Boolean).join(" · ")}
             />
             {a.targetGone && pending && <Gone>지금은 없는 제공 내역이에요</Gone>}
             {goneNote}

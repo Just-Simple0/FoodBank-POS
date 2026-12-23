@@ -25,8 +25,8 @@ import { StatusTag } from "./StatusTag";
 import { useCustomerNav } from "./useCustomerNav";
 
 const SORTS: SortKey[] = ["name", "birth", "region1", "lastVisit"];
-/** 처음 정렬: 최근 방문 최근순. 주소에는 적지 않는다. */
-const DEFAULT_SORT = { sort: "lastVisit", dir: "desc" } as const;
+/** 처음 순서: 이름 ㄱㄴㄷ순. 주소에는 적지 않는다. */
+const DEFAULT_SORT = { sort: "name", dir: "asc" } as const;
 /** ↑↓를 누르고 있을 때 지나가는 고객마다 새로 받지 않게, 잠깐 멈춘 줄만 판에 연다. */
 const FOLLOW_MS = 120;
 const STATUS_OPTIONS = [{ value: "", label: "전체" }, ...STATUSES.map((s) => ({ value: s, label: s }))] as const;
@@ -77,7 +77,7 @@ function CustomerList({ target }: { target: EditorTarget | null }) {
   const location = useLocation();
   const [sp, setSp] = useSearchParams();
   const params = readParams(sp, manager);
-  // 방금 여러 명을 함께 추가했으면 그 고객들을 맨 앞에 둔다(새 고객은 방문이 없어 보통은 맨 뒤다). 찾는 조건을 바꾸면 푼다.
+  // 방금 추가했으면 그 고객들을 맨 앞에 둔다(이름 순서로는 어디 있는지 찾아야 한다). 찾는 조건을 바꾸면 푼다.
   const added = useJustAdded();
   const list = useCustomerList(added.ids.length ? { ...params, first: added.ids } : params);
   const [exporting, setExporting] = useState(false);
@@ -245,7 +245,6 @@ function CustomerList({ target }: { target: EditorTarget | null }) {
         accessorKey: "lastVisit",
         header: "최근 방문",
         meta: { className: split ? "max-[1439px]:hidden" : undefined },
-        sortDescFirst: true,
         cell: ({ row: { original: c } }) => (
           <span className="num whitespace-nowrap">{c.lastVisit ? formatDay(c.lastVisit) : <span className="text-mut">기록 없음</span>}</span>
         ),
@@ -332,9 +331,9 @@ function CustomerList({ target }: { target: EditorTarget | null }) {
               focusRef={panelFocus}
               restoreFocus={returnFocus}
               onDeleted={onDeleted}
-              onCreatedMany={(ids) => {
+              onCreated={(ids, anyStatus) => {
                 added.add(ids);
-                nav.closeToAll();
+                nav.closeToAdded(anyStatus);
               }}
             />
           )
@@ -396,6 +395,7 @@ function CustomerList({ target }: { target: EditorTarget | null }) {
               fill
               label="고객 목록"
               savedList="customers"
+              stale={list.isError}
               unit="명"
               columns={columns}
               data={data?.customers}
@@ -413,7 +413,6 @@ function CustomerList({ target }: { target: EditorTarget | null }) {
                       follow.current = setTimeout(() => openLatest.current(c.id, false), FOLLOW_MS);
                     }
               }
-              rowClass={(c) => added.rowClass(c.id)}
               focusRowsRef={focusRows}
               compactPager={split}
               footHint={
@@ -428,9 +427,7 @@ function CustomerList({ target }: { target: EditorTarget | null }) {
                 sorting,
                 onSortingChange: (s) => {
                   const first = s[0];
-                  // 세 번째 누르면 정렬이 풀리는데, 서버 목록은 늘 정렬돼 있으니 기본(최근 방문 최근순)으로.
-                  if (!first) update(DEFAULT_SORT);
-                  else update({ sort: first.id as SortKey, dir: first.desc ? "desc" : "asc" });
+                  if (first) update({ sort: first.id as SortKey, dir: first.desc ? "desc" : "asc" });
                 },
               }}
             />

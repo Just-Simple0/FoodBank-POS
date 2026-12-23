@@ -30,6 +30,29 @@ export interface ProvisionTarget {
   total: string;
   version: number;
 }
+/** 제공 기록의 처리자(계정 이름 글자)에 맞는 직원 이름. 맞는 계정이 없는 옛 기록이면 null이고, 화면은 적힌 글자를 그대로 보인다. */
+export const handlerNameSql = (col: string) => `(SELECT NULLIF(hu.display_name, '') FROM users hu WHERE hu.tailscale_login = ${col})`;
+
+export interface Handler {
+  login: string;
+  name: string;
+}
+/** 처리자로 고를 수 있는 직원: 지금 쓰는 계정 모두(담당자·책임자, 메인 PC 전용 포함). 사용 중지·승인 대기·예전 계정과 사무실 공용 계정은 뺀다. */
+export async function listHandlers(db: Pick<Client, "query">): Promise<Handler[]> {
+  const { rows } = await db.query<Handler>(
+    `SELECT tailscale_login AS login, COALESCE(NULLIF(display_name, ''), tailscale_login) AS name FROM users
+      WHERE status = 'active' AND NOT shared_account AND tailscale_login IS NOT NULL
+      ORDER BY COALESCE(NULLIF(display_name, ''), tailscale_login) COLLATE "C", id`,
+  );
+  return rows;
+}
+/** 바꿀 처리자는 직원 명단에 있어야 한다. */
+export async function checkHandler(db: Pick<Client, "query">, login: string): Promise<Handler> {
+  const found = (await listHandlers(db)).find((h) => h.login === login);
+  if (!found) throw new HttpError(400, "HANDLER_NOT_FOUND", "처리자는 직원 명단에 있는 사람만 고를 수 있어요. 새로 고친 뒤 다시 골라 주세요.");
+  return found;
+}
+
 const COLS = "id, customer_id, customer_name, customer_birth::text AS customer_birth, provided_at, handled_by, lifelove, quarter_key, total, version";
 
 interface CustomerRef {

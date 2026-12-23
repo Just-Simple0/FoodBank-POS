@@ -117,6 +117,10 @@ export function changedKeys(form: CustomerForm, base: CustomerForm): (keyof Cust
   return FIELDS.filter((k) => plain(form, k) !== plain(base, k));
 }
 
+/** 그 칸을 보여 주는 고객 표의 열. 표에 없는 칸(주소 등)은 적지 않는다. */
+const COLUMN: Partial<Record<keyof CustomerForm, string>> = { name: "name", birth: "birth", gender: "birth", status: "status", region1: "region1", phonePrimary: "phone", userType: "type", note: "note" };
+export const columnsOf = (keys: readonly (keyof CustomerForm)[]) => keys.flatMap((k) => COLUMN[k] ?? []);
+
 /** 바뀐 칸 이름을 한 줄로. 많으면 셋까지만 적고 나머지는 수로. */
 export function nameFields(keys: readonly (keyof CustomerForm)[]): string {
   const names = keys.map((k) => FIELD_LABEL[k]);

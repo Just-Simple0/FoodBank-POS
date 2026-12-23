@@ -125,6 +125,9 @@ export interface ProvisionSummary {
   providedAt: string;
   /** 고객을 바꾸는 요청이면 새 고객 이름. */
   newCustomerName?: string;
+  /** 처리자를 바꾸는 요청이면 지금 처리자와 새 처리자의 이름. 지금 처리자가 명단에 없는 옛 기록이면 newHandlerName만. */
+  handlerName?: string;
+  newHandlerName?: string;
 }
 
 export const CUSTOMER_APPROVAL_TYPES = ["customer_add", "customer_update", "customer_delete", "customer_bulk_upload"] as const;

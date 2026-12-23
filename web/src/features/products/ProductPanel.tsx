@@ -55,10 +55,8 @@ interface Props {
   manager: boolean;
   onClose: () => void;
   onOpen: (id: number) => void;
-  /** 새로 추가한 상품의 정보 판으로 바꾼다. */
-  onCreated?: (id: number) => void;
-  /** 이어서 적은 여러 상품을 한 번에 추가한 뒤. 없으면 onClose. */
-  onCreatedMany?: (ids: number[]) => void;
+  /** 상품을 추가한 뒤(하나도, 이어서 적은 여러 개도). 없으면 onClose. */
+  onCreated?: (ids: number[]) => void;
   /** 책임자가 지운 뒤. 없으면 onClose. */
   onDeleted?: () => void;
   /** 열 때 칸으로 초점을 옮길지. 표에서 ↑↓로 훑으며 바꿔 여는 동안에는 초점을 표에 둔다. */
@@ -77,7 +75,7 @@ export function ProductPanel(props: Props) {
   return <PanelFor key={props.target.kind === "edit" ? props.target.id : "new"} {...props} />;
 }
 
-function PanelFor({ target, manager, onClose, onOpen, onCreated, onCreatedMany, onDeleted, takeFocus = true, floating = false, restoreFocus }: Props) {
+function PanelFor({ target, manager, onClose, onOpen, onCreated, onDeleted, takeFocus = true, floating = false, restoreFocus }: Props) {
   const qc = useQueryClient();
   const isNew = target.kind === "new";
   const id = target.kind === "edit" ? target.id : null;
@@ -208,6 +206,15 @@ function PanelFor({ target, manager, onClose, onOpen, onCreated, onCreatedMany, 
     void qc.invalidateQueries({ queryKey: policyBoardKey });
   }
 
+  /** 저장이 끝나면 판을 닫는다. 새로 추가했으면(ids) 목록 맨 위에 보여 준다. 저장하는 사이 다른 데로 가려다 멈췄으면 가던 곳으로. */
+  function finish(ids?: number[]) {
+    leaving.current = true;
+    const a = latest.current.ask;
+    if (a?.kind === "discard" && a.stay) a.go();
+    else if (ids && onCreated) onCreated(ids);
+    else onClose();
+  }
+
   async function save() {
     if (locked.current || !base || saveBlocked) return;
     if (!isNew && !dirty) {
@@ -230,29 +237,17 @@ function PanelFor({ target, manager, onClose, onOpen, onCreated, onCreatedMany, 
         markSaved("products", [p.id]);
         toastSuccess("상품을 추가했어요.");
         if (!alive.current) return;
-        leaving.current = true;
-        if (onCreated) onCreated(p.id);
-        else onClose();
+        finish([p.id]);
         return;
       }
       const r = await updateProduct(id, base.version ?? "", v.input);
       // 다시 받기 전까지 옛 정보가 이 판을 되돌리지 않게 캐시부터 새 값으로 둔다.
       qc.setQueryData<ProductView>(productKey(id), (p) => p && { ...p, ...r.product, version: r.version });
       invalidate();
-      markSaved("products", [id]);
+      markSaved("products", [id], changedFields(form, base.form));
       toastSuccess("상품을 저장했어요.");
       if (!alive.current) return;
-      const f = formOf(r.product);
-      setForm(f);
-      setBase({ form: f, version: r.version });
-      setErrors({});
-      setStale(false);
-      setMadeCode(null);
-      // 저장하는 사이 다른 데로 가려던 물음은 더 필요 없다.
-      setAsk((a) => {
-        if (a?.kind === "discard") a.stay?.();
-        return null;
-      });
+      finish();
     } catch (err) {
       if (!alive.current) return;
       if (err instanceof ApiError && err.code === "BARCODE_EXISTS" && err.details?.product) {
@@ -323,11 +318,7 @@ function PanelFor({ target, manager, onClose, onOpen, onCreated, onCreatedMany, 
         markSaved("products", ids);
         toastSuccess(`상품 ${formatCount(ids.length)}개를 추가했어요.`);
         if (!open) return;
-        leaving.current = true;
-        const a = latest.current.ask;
-        // 저장하는 사이 다른 데로 가려다 멈췄으면 가던 곳으로.
-        if (a?.kind === "discard" && a.stay) a.go();
-        else (onCreatedMany ?? onClose)(ids);
+        finish(ids);
       },
       reason(r) {
         if (r.code === "BARCODE_EXISTS") return ownedBy((r.product as Product).name);

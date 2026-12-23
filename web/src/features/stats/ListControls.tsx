@@ -58,8 +58,8 @@ export function useListState<S extends string>(defaultSort: S, defaultDir: "asc"
     sorting,
     onSortingChange: (s: SortingState) => {
       const first = s[0];
-      // 세 번째 누르면 정렬이 풀리는데, 서버 목록은 늘 정렬돼 있으니 기본으로.
-      setSort(first ? { id: first.id as S, dir: first.desc ? "desc" : "asc" } : { id: defaultSort, dir: defaultDir });
+      if (!first) return;
+      setSort({ id: first.id as S, dir: first.desc ? "desc" : "asc" });
       setPage(1);
     },
     page,

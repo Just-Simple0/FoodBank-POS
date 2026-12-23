@@ -240,7 +240,7 @@ export function approvalSummary(a: Approval): string {
       const ch = obj(a.changes);
       const parts: string[] = [];
       if (ch.customerId) parts.push(`고객 → ${str(s.newCustomerName) || "-"}`);
-      if (ch.handledBy) parts.push(`처리자 → ${shown(obj(ch.handledBy).to)}`);
+      if (ch.handledBy) parts.push(`처리자 → ${shown(s.newHandlerName || obj(ch.handledBy).to)}`);
       // 요청한 사람이 '새 고객이 그 분기에 이미 생명사랑을 받음' 경고를 확인하고 보냈다.
       if (obj(p.confirm).lifeloveRepeat === true) parts.push("분기 생명사랑 중복 확인함");
       return parts.join(", ") || "-";
@@ -333,7 +333,7 @@ export function approvalDiff(a: Approval): { key: string; label: string; from: s
     const s = obj(obj(a.payload).summary);
     return [
       ...(ch.customerId ? [{ key: "customerId", label: "고객", from: str(s.customerName) || "-", to: str(s.newCustomerName) || "-" }] : []),
-      ...(ch.handledBy ? [{ key: "handledBy", label: "처리자", from: str(obj(ch.handledBy).from) || "없음", to: str(obj(ch.handledBy).to) }] : []),
+      ...(ch.handledBy ? [{ key: "handledBy", label: "처리자", from: str(s.handlerName) || str(obj(ch.handledBy).from) || "없음", to: str(s.newHandlerName) || str(obj(ch.handledBy).to) }] : []),
     ];
   }
   return Object.entries(ch).map(([k, c]) => ({ key: k, label: fieldLabel(k), from: fieldValue(k, obj(c).from), to: fieldValue(k, obj(c).to) }));

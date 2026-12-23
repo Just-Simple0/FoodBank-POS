@@ -13,9 +13,11 @@ import {
   applyDelete,
   applyEdit,
   applyLifeloveCancel,
+  checkHandler,
   checkNewCustomer,
   checkNewCustomerLimits,
   checkVisible,
+  handlerNameSql,
   loadTarget,
   planChanges,
   provisionStale,
@@ -510,7 +512,13 @@ export function provisionsRouter(pool: Pool, deps: AccessDeps, now: () => Date):
     ...(newName !== undefined ? { newCustomerName: newName } : {}),
   });
 
-  // 고객·처리자 고치기. 처리자는 비우면 그대로.
+  /** 처리자를 바꾸는 요청의 요약에 넣을 이름. 요청한 뒤 계정 이름이 바뀌어도 요청할 때 고른 사람으로 보인다. */
+  const handlerNames = async (c: Client, from: string | null, to: string) => {
+    const { rows } = await c.query<{ name: string | null }>(`SELECT ${handlerNameSql("$1::text")} AS name`, [from]);
+    return { ...(rows[0]?.name ? { handlerName: rows[0].name } : {}), newHandlerName: to };
+  };
+
+  // 고객·처리자 고치기. 처리자는 비우면 그대로, 바꿀 때는 직원 명단에 있는 사람으로만.
   r.patch("/:id", async (req, res) => {
     const { id } = idParam.parse(req.params);
     const body = editBody.parse(req.body);
@@ -523,6 +531,7 @@ export function provisionsRouter(pool: Pool, deps: AccessDeps, now: () => Date):
       if (target.version !== body.version) throw provisionStale();
       const changes = planChanges(target, body);
       const next = changes.customerId ? checkNewCustomer(manager, changes.customerId.to, customers) : undefined;
+      const handler = changes.handledBy ? await checkHandler(c, changes.handledBy.to) : undefined;
       if (!manager) {
         // 새 고객의 한 달 한 번·분기 생명사랑은 요청할 때 먼저 보고(바로 알리려고), 승인할 때 다시 본다.
         const limits = next ? await checkNewCustomerLimits(c, target, next.id, body.confirm.lifeloveRepeat) : { lifeloveRepeat: null };
@@ -533,7 +542,7 @@ export function provisionsRouter(pool: Pool, deps: AccessDeps, now: () => Date):
             targetId: id,
             payload: {
               version: target.version,
-              summary: summaryOf(target, next?.name),
+              summary: { ...summaryOf(target, next?.name), ...(handler ? await handlerNames(c, target.handled_by, handler.name) : {}) },
               // 확인받은 경고만 남긴다. 승인하는 책임자 화면에도 보인다.
               ...(limits.lifeloveRepeat !== null ? { confirm: { lifeloveRepeat: true } } : {}),
             },

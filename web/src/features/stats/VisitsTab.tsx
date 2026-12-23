@@ -1,7 +1,7 @@
 import type { ColumnDef } from "@tanstack/react-table";
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from "react";
 import { useNavigate } from "react-router";
-import { exportVisits, useVisitDay, useVisitList, type VisitRow, type VisitSort } from "../../api/stats";
+import { exportVisits, handlerOf, useVisitDay, useVisitList, type VisitRow, type VisitSort } from "../../api/stats";
 import { Button } from "../../components/Button";
 import { DataTable } from "../../components/DataTable";
 import { DateRangePicker, type DateRange } from "../../components/DateRangePicker";
@@ -344,7 +344,7 @@ export function VisitsTab({ manager }: { manager: boolean }) {
             <section key={p.id} aria-label={`${formatDateTime(p.providedAt).slice(-5)} 제공`} className={cn("flex flex-col gap-2", i > 0 && "mt-2 border-t border-line2 pt-4")}>
               <div className="flex items-center gap-3 pt-1">
                 <b className="num text-[26px] leading-tight font-extrabold text-forest">{formatDateTime(p.providedAt).slice(-5)}</b>
-                <span className="text-[14px] text-mut">처리 {p.handledBy ?? "-"}</span>
+                <span className="text-[14px] text-mut">처리 {handlerOf(p) ?? "-"}</span>
                 {p.lifelove && <Tag tone="green">생명사랑</Tag>}
                 {found.length > 1 && (
                   <Button size="sm" className="ml-auto" keys={i === 0 ? ["Enter"] : undefined} onClick={() => openProvision(p.id)}>

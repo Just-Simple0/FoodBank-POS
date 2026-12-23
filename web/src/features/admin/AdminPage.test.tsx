@@ -1028,6 +1028,7 @@ describe("데이터 관리", () => {
     customerBirth: "1950-01-02",
     providedAt: "2026-12-16T01:05:00.000Z",
     handledBy: "kim.manager@example.com",
+    handlerName: "김관리",
     note: "",
     total: 5,
     lifelove: false,

@@ -1,15 +1,19 @@
 import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import type { Candidate, LifeRow, Overview, ProvisionRow, VisitRow } from "../../api/stats";
+import type { Candidate, Handler, LifeRow, Overview, ProvisionRow, VisitRow } from "../../api/stats";
 import { todayKst } from "../../lib/format";
 import { me } from "../../test/fixtures";
+import { stubGlow } from "../../test/motion";
 import { renderApp } from "../../test/render";
 import { REQUESTED } from "./messages";
 import { addDays, visitRange } from "./periods";
 
 // 모두 지어낸 가짜 데이터.
+let glow: ReturnType<typeof stubGlow> | null = null;
 afterEach(() => {
+  glow?.restore();
+  glow = null;
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
 });
@@ -52,6 +56,7 @@ const prov = (over: Partial<ProvisionRow> = {}): ProvisionRow => ({
   customerBirth: "1950-01-02",
   providedAt: "2026-12-16T01:05:00.000Z",
   handledBy: "kim.manager@example.com",
+  handlerName: "김관리",
   note: "",
   total: 6.5,
   lifelove: true,
@@ -77,6 +82,12 @@ const life = (over: Partial<LifeRow> = {}): LifeRow => ({
 
 const cand = (over: Partial<Candidate> = {}): Candidate => ({ id: 9, name: "이바다", birth: "1960-03-04", gender: "남", phone: "01000000001", receivedOn: null, ...over });
 
+const HANDLERS: Handler[] = [
+  { login: "kim.manager@example.com", name: "김관리" },
+  { login: "park@example.com", name: "박도움" },
+  { login: "main-pc:12", name: "이수아" },
+];
+
 function base(who = me(), extra: Record<string, Route> = {}) {
   return stub({
     "GET /api/me": () => ({ body: who }),
@@ -85,6 +96,7 @@ function base(who = me(), extra: Record<string, Route> = {}) {
     "GET /api/stats/provisions": () => ({ body: { provisions: [prov()], total: 1, page: 1, pageSize: 20 } }),
     "GET /api/stats/provisions/7": () => ({ body: { provision: prov(), customer: { id: 3, gender: "여", phone: "01000002817" } } }),
     "GET /api/stats/provisions/7/candidates": () => ({ body: { customers: [cand()] } }),
+    "GET /api/stats/handlers": () => ({ body: { handlers: HANDLERS } }),
     "GET /api/stats/visits/day": () => ({ body: { provisions: [prov({ note: "문 앞까지 들어 드림" })] } }),
     "GET /api/stats/visits": () => ({ body: { visits: [visit()], total: 1, page: 1, pageSize: 20 } }),
     "GET /api/stats/lifelove": () => ({ body: { lifelove: [life({ userType: "독거노인", category: "기초수급" })], total: 1, page: 1, pageSize: 20 } }),
@@ -201,6 +213,13 @@ describe("제공 내역", () => {
     await waitFor(() => expect(p().get("pageSize")).toBe("50"));
     await user.click(within(screen.getByRole("table", { name: "제공 내역" })).getByRole("button", { name: /고객/ }));
     await waitFor(() => expect(p().get("sort")).toBe("name"));
+    // 처음 순서(제공일시 최신순)로 풀리지 않고 누른 열에서 오름·내림만 오간다
+    const head = (name: RegExp) => within(screen.getByRole("table", { name: "제공 내역" })).getByRole("columnheader", { name });
+    for (const [name, dir] of [[/고객/, "descending"], [/고객/, "ascending"], [/제공일시/, "ascending"], [/제공일시/, "descending"], [/제공일시/, "ascending"]] as const) {
+      await user.click(within(head(name)).getByRole("button"));
+      await waitFor(() => expect(head(name)).toHaveAttribute("aria-sort", dir));
+    }
+    expect(calls.map((c) => c.url.searchParams).some((q) => q.get("sort") === "date" && q.get("dir") === "asc")).toBe(true);
   });
 
   it("이번 제공 비고는 표 끝 칸에 두 줄까지 보이고, 판에서 전부 보되 고치지는 않는다", async () => {
@@ -233,7 +252,10 @@ describe("제공 내역", () => {
     const panel = await screen.findByRole("complementary", { name: "김하늘 고객 제공 내역" });
     expect(router.state.location.pathname).toBe("/records/7");
     expect(within(panel).getByLabelText("처리자")).toHaveFocus();
-    expect(within(panel).getByLabelText("처리자")).toHaveValue("kim.manager@example.com");
+    // 이름으로 보이고, 지금 쓰는 직원 모두에서 고른다
+    await waitFor(() => expect(within(within(panel).getByLabelText("처리자")).getAllByRole("option").map((o) => o.textContent)).toEqual(["김관리", "박도움", "이수아"]));
+    expect(within(panel).getByLabelText("처리자")).toHaveDisplayValue("김관리");
+    expect(within(panel).getByText(/^처리 김관리 · /)).toBeInTheDocument();
     expect(await within(panel).findByText("여 · 1950. 1. 2. · 010-0000-2817")).toBeInTheDocument();
     await user.keyboard("{Escape}");
     await waitFor(() => expect(router.state.location.pathname).toBe("/records"));
@@ -262,6 +284,7 @@ describe("제공 내역", () => {
   });
 
   it("책임자가 고객을 바꿔 고치면 불러온 판으로 바로 저장하고, 그 줄로 돌아온다", async () => {
+    glow = stubGlow();
     const user = userEvent.setup();
     const calls = base(me(), { "PATCH /api/provisions/7": () => ({ body: { provision: { id: 7, version: 2 } } }) });
     const { router } = renderApp("/records");
@@ -275,7 +298,8 @@ describe("제공 내역", () => {
     await waitFor(() => expect(router.state.location.pathname).toBe("/records"));
     const saved = await row(/김하늘/);
     await waitFor(() => expect(saved).toHaveFocus());
-    expect(saved.className).toContain("bg-mint2");
+    await waitFor(() => expect(glow!.ids()).toEqual(["7"]));
+    expect(glow!.columns()).toEqual(["name", "birth"]);
   });
 
   it("이 달에 이미 받은 고객은 까닭과 함께 흐리게 보이고 고를 수 없다", async () => {
@@ -411,19 +435,107 @@ describe("제공 내역", () => {
     expect(within(panel).getByText("바꿀 고객")).toBeInTheDocument();
   });
 
-  it("아무것도 안 바꾸거나 처리자를 비우면 저장할 수 없다", async () => {
+  it("명단에 없는 옛 처리자는 원래 적힌 그대로 보이고, 고르지 않으면 보내지 않는다", async () => {
+    const user = userEvent.setup();
+    const old = prov({ handledBy: "old.staff@example.com", handlerName: null });
+    const calls = base(me(), {
+      "GET /api/stats/provisions/7": () => ({ body: { provision: old, customer: null } }),
+      "PATCH /api/provisions/7": () => ({ body: { provision: { id: 7, version: 2 } } }),
+    });
+    renderApp("/records/7");
+    const panel = await screen.findByRole("complementary", { name: "김하늘 고객 제공 내역" });
+    const handler = within(panel).getByLabelText("처리자");
+    await waitFor(() => expect(within(handler).getAllByRole("option").map((o) => o.textContent)).toEqual(["old.staff@example.com", "김관리", "박도움", "이수아"]));
+    expect(handler).toHaveDisplayValue("old.staff@example.com");
+    // 골랐다가 되돌려도 바뀐 것이 없다
+    await user.selectOptions(handler, "박도움");
+    expect(within(panel).getByRole("button", { name: "저장" })).toBeEnabled();
+    await user.selectOptions(handler, "old.staff@example.com");
+    expect(within(panel).getByRole("button", { name: "저장" })).toBeDisabled();
+    await pickNew(user, panel);
+    await user.click(within(panel).getByRole("button", { name: "저장" }));
+    await waitFor(() => expect(body(calls, "/api/provisions/7")).toEqual({ version: 1, customerId: 9 }));
+  });
+
+  it("명단에 없는 처리자의 이름이 직원과 같으면, 그대로 두는 것이 어느 쪽인지 적는다", async () => {
+    base(me(), {
+      "GET /api/stats/provisions/7": () => ({ body: { provision: prov({ handledBy: "old.staff@example.com", handlerName: "박도움" }), customer: null } }),
+    });
+    renderApp("/records/7");
+    const panel = await screen.findByRole("complementary", { name: "김하늘 고객 제공 내역" });
+    const handler = within(panel).getByLabelText("처리자");
+    await waitFor(() => expect(within(handler).getAllByRole("option").map((o) => o.textContent)).toEqual(["박도움 (지금 기록 그대로)", "김관리", "박도움", "이수아"]));
+    expect(handler).toHaveValue("old.staff@example.com");
+  });
+
+  it("저장한 뒤 판이 닫히기 전에, 내가 고친 것을 다른 자리에서 고쳤다고 알리지 않는다", async () => {
+    const user = userEvent.setup();
+    let now = prov();
+    let release = () => {};
+    base(me(), {
+      // 목록은 늦게 와서, 판이 새 내용을 받고도 잠깐 열려 있다
+      "GET /api/stats/provisions": async () => {
+        if (now.version === 2) await new Promise<void>((r) => (release = r));
+        return { body: { provisions: [now], total: 1, page: 1, pageSize: 20 } };
+      },
+      "GET /api/stats/provisions/7": () => ({ body: { provision: now, customer: null } }),
+      "PATCH /api/provisions/7": () => {
+        now = prov({ version: 2, handledBy: "park@example.com", handlerName: "박도움" });
+        return { body: { provision: { id: 7, version: 2 } } };
+      },
+    });
+    renderApp("/records");
+    const panel = await openPanel(user);
+    const seen: boolean[] = [];
+    const watch = new MutationObserver(() => seen.push(/그사이 다른 자리에서/.test(panel.textContent ?? "")));
+    watch.observe(document.body, { childList: true, subtree: true });
+    await within(panel).findByRole("option", { name: "박도움" });
+    await user.selectOptions(within(panel).getByLabelText("처리자"), "박도움");
+    await user.click(within(panel).getByRole("button", { name: "저장" }));
+    await act(() => new Promise((r) => setTimeout(r, 100)));
+    release();
+    await waitFor(() => expect(screen.queryByRole("complementary", { name: /제공 내역/ })).toBeNull());
+    watch.disconnect();
+    expect(seen).not.toContain(true);
+  });
+
+  it("직원 명단을 못 받으면 알리고 다시 불러온다. 그사이 빠진 직원을 고르면 명단을 새로 받는다", async () => {
+    const user = userEvent.setup();
+    let list: Handler[] | null = null;
+    base(me(), {
+      "GET /api/stats/handlers": () => (list ? { body: { handlers: list } } : { status: 403, body: { error: "FORBIDDEN", message: "안 돼요." } }),
+      "PATCH /api/provisions/7": () => {
+        list = HANDLERS.slice(0, 1);
+        return { status: 400, body: { error: "HANDLER_NOT_FOUND", message: "처리자는 직원 명단에 있는 사람만 고를 수 있어요." } };
+      },
+    });
+    renderApp("/records");
+    const panel = await openPanel(user);
+    expect(await within(panel).findByText("직원 명단을 불러오지 못했어요.")).toBeInTheDocument();
+    list = HANDLERS;
+    await user.click(within(panel).getByRole("button", { name: "다시 불러오기" }));
+    const handler = within(panel).getByLabelText("처리자");
+    await within(handler).findByRole("option", { name: "박도움" });
+    await user.selectOptions(handler, "박도움");
+    await user.click(within(panel).getByRole("button", { name: "저장" }));
+    expect((await screen.findAllByText(/직원 명단에 있는 사람만/)).length).toBeGreaterThan(0);
+    await waitFor(() => expect(within(handler).queryByRole("option", { name: "박도움" })).toBeNull());
+    expect(handler).toHaveDisplayValue("김관리");
+    expect(panel).toBeInTheDocument();
+  });
+
+  it("아무것도 안 바꾸면 저장할 수 없다", async () => {
     const user = userEvent.setup();
     const calls = base();
     renderApp("/records");
     const panel = await openPanel(user);
-    expect(within(panel).getByRole("button", { name: "저장" })).toBeDisabled();
-    await user.clear(within(panel).getByLabelText("처리자"));
     expect(within(panel).getByRole("button", { name: "저장" })).toBeDisabled();
     await user.keyboard("{Control>}{Enter}{/Control}");
     expect(calls.some((c) => c.init?.method === "PATCH")).toBe(false);
   });
 
   it("담당자는 처리자를 고쳐도 승인 요청으로 보낸다", async () => {
+    glow = stubGlow();
     const user = userEvent.setup();
     const calls = base(staffMe(), { "PATCH /api/provisions/7": () => ({ status: 202, body: { approval: { id: 4 } } }) });
     renderApp("/records");
@@ -431,19 +543,21 @@ describe("제공 내역", () => {
     await waitFor(() => expect(screen.getByRole("navigation", { name: "쪽 이동" })).toHaveTextContent("오늘 지원 고객 1건"));
     const panel = await openPanel(user);
     expect(within(panel).getByText("저장하면 책임자에게 승인 요청이 가요.")).toBeInTheDocument();
-    await user.clear(within(panel).getByLabelText("처리자"));
-    await user.type(within(panel).getByLabelText("처리자"), "박도움");
+    await within(panel).findByRole("option", { name: "박도움" });
+    await user.selectOptions(within(panel).getByLabelText("처리자"), "박도움");
     await user.click(within(panel).getByRole("button", { name: "승인 요청" }));
     expect((await screen.findAllByText(REQUESTED)).length).toBeGreaterThan(0);
-    expect(body(calls, "/api/provisions/7")).toEqual({ version: 1, handledBy: "박도움" });
+    expect(body(calls, "/api/provisions/7")).toEqual({ version: 1, handledBy: "park@example.com" });
     // 승인 전엔 줄이 바뀌지 않았으니 고친 표시도 없다
-    expect((await row(/김하늘/)).className).not.toContain("bg-mint2");
+    await row(/김하늘/);
+    await new Promise((r) => setTimeout(r, 80));
+    expect(glow!.ids()).toEqual([]);
   });
 
   it("그사이 바뀌었으면 알리고, 판을 새 내용으로 되돌린다", async () => {
     const user = userEvent.setup();
     let version = 1;
-    const fresh = () => prov(version === 1 ? {} : { version, handledBy: "이수아" });
+    const fresh = () => prov(version === 1 ? {} : { version, handledBy: "main-pc:12", handlerName: "이수아" });
     const calls = base(me(), {
       "GET /api/stats/provisions": () => ({ body: { provisions: [fresh()], total: 1, page: 1, pageSize: 20 } }),
       "GET /api/stats/provisions/7": () => ({ body: { provision: fresh(), customer: null } }),
@@ -456,15 +570,15 @@ describe("제공 내역", () => {
     renderApp("/records");
     const panel = await openPanel(user);
     const handler = within(panel).getByLabelText("처리자");
-    await user.clear(handler);
-    await user.type(handler, "박도움");
+    await within(handler).findByRole("option", { name: "박도움" });
+    await user.selectOptions(handler, "박도움");
     await user.click(within(panel).getByRole("button", { name: "저장" }));
     expect((await screen.findAllByText(/목록을 새로 불러왔으니 다시 확인하세요/)).length).toBeGreaterThan(0);
-    await waitFor(() => expect(handler).toHaveValue("이수아"));
-    await user.clear(handler);
-    await user.type(handler, "박도움");
+    await waitFor(() => expect(handler).toHaveDisplayValue("이수아"));
+    await within(handler).findByRole("option", { name: "박도움" });
+    await user.selectOptions(handler, "박도움");
     await user.click(within(panel).getByRole("button", { name: "저장" }));
-    await waitFor(() => expect(body(calls, "/api/provisions/7")).toEqual({ version: 2, handledBy: "박도움" }));
+    await waitFor(() => expect(body(calls, "/api/provisions/7")).toEqual({ version: 2, handledBy: "park@example.com" }));
   });
 
   it("고친 채로 닫거나 다른 줄·다른 탭으로 가면 먼저 묻고, 버려야 옮겨 간다", async () => {
@@ -571,7 +685,7 @@ describe("제공 내역", () => {
     const panel = await openPanel(user);
     await user.click(within(panel).getByRole("button", { name: "제공 내역 지우기" }));
     const dialog = await screen.findByRole("alertdialog", { name: "김하늘 고객의 제공 내역을 지울까요?" });
-    now = prov({ version: 2, handledBy: "이수아" });
+    now = prov({ version: 2, handledBy: "main-pc:12", handlerName: "이수아" });
     act(() => void window.dispatchEvent(new Event("visibilitychange")));
     await waitFor(() => expect(panel).toHaveTextContent("처리 이수아"));
     await user.click(within(dialog).getByRole("button", { name: "제공 내역 지우기" }));
@@ -585,7 +699,8 @@ describe("제공 내역", () => {
     renderApp("/records");
     const panel = await openPanel(user);
     expect(await within(panel).findByText(/010-0000-2817/)).toBeInTheDocument();
-    await user.type(within(panel).getByLabelText("처리자"), "!");
+    await within(panel).findByRole("option", { name: "박도움" });
+    await user.selectOptions(within(panel).getByLabelText("처리자"), "박도움");
     now = { provision: prov({ version: 2, customerId: 9, customerName: "이바다" }), customer: { id: 9, gender: "남", phone: "01000000001" } };
     act(() => void window.dispatchEvent(new Event("visibilitychange")));
     expect(await within(panel).findByText(/그사이 다른 자리에서 이 제공을 고쳤어요/)).toBeInTheDocument();
@@ -679,7 +794,7 @@ describe("방문 일자", () => {
     const q = () => lastCall(calls, "/api/stats/visits/day")!.url.searchParams;
     expect([q().get("customerId"), q().get("day")]).toEqual(["3", "2026-12-16"]);
     expect(await within(panel).findByText("10:05")).toBeInTheDocument();
-    expect(within(panel).getByText("처리 kim.manager@example.com")).toBeInTheDocument();
+    expect(within(panel).getByText("처리 김관리")).toBeInTheDocument();
     expect(within(panel).getByText("생명사랑")).toBeInTheDocument();
     expect(within(panel).getByText("쌀 10kg")).toBeInTheDocument();
     expect(within(panel).getByText("문 앞까지 들어 드림")).toBeInTheDocument();

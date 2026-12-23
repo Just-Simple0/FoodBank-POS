@@ -60,6 +60,16 @@ function as(u: { ip: string }) {
   };
 }
 
+async function addUser(login: string, name: string, opts: { status?: string; shared?: boolean; mainPcOnly?: boolean } = {}) {
+  await pool.query("INSERT INTO users(tailscale_login, display_name, role, status, shared_account, main_pc_only) VALUES ($1, $2, 'staff', $3, $4, $5)", [
+    login,
+    name,
+    opts.status ?? "active",
+    opts.shared ?? false,
+    opts.mainPcOnly ?? false,
+  ]);
+}
+
 async function makeUser(login: string, role: "staff" | "manager") {
   await pool.query("INSERT INTO users(tailscale_login, display_name, role, status, approved_at) VALUES ($1, 'Test', $2, 'active', now())", [login, role]);
   const ip = net.addDevice(login);
@@ -285,6 +295,13 @@ describe("제공 내역", () => {
     // 생년월일은 하이픈·점 어느 쪽으로도
     assert.deepEqual(names(await as(staff).get("/api/stats/provisions", { ...base, field: "birth", fq: "1960-05-06", exact: "1" })), ["이다라", "이다라"]);
     assert.deepEqual(names(await as(staff).get("/api/stats/provisions", { ...base, q: "1950.03" })), ["김 가나"]);
+    // 처리자는 이름으로도 계정으로도 찾는다
+    await addUser("kim@example.com", "한 처리");
+    assert.deepEqual(names(await as(staff).get("/api/stats/provisions", { ...base, field: "handler", fq: "한처리", exact: "1" })), ["김 가나", "이다라"]);
+    assert.deepEqual(names(await as(staff).get("/api/stats/provisions", { ...base, q: "kim@" })), ["김 가나", "이다라"]);
+    // 이름이 있으면 이름으로 정렬한다
+    assert.deepEqual(names(await as(staff).get("/api/stats/provisions", { ...base, sort: "handler", dir: "desc" })), ["김 가나", "이다라", "이다라"]);
+    await pool.query("DELETE FROM users WHERE tailscale_login = 'kim@example.com'");
     // 처리자 정렬(같으면 날짜순), 내림차순
     const h = await as(staff).get("/api/stats/provisions", { ...base, sort: "handler", dir: "desc" });
     assert.deepEqual(names(h), ["이다라", "김 가나", "이다라"]);
@@ -576,6 +593,35 @@ describe("제공 고치기", () => {
     assert.equal((await as(manager).patch(`/api/provisions/${id}`, { version: 1, customerId: b, handledBy: "staff@example.com" })).body.error, "NO_CHANGES");
   });
 
+  it("처리자는 지금 쓰는 직원 명단에서만 고른다. 명단에 없는 옛 처리자는 그대로 남는다", async () => {
+    await addUser("kim@example.com", "김하나");
+    await addUser("main-pc:77", "가온", { mainPcOnly: true });
+    await addUser("left@example.com", "나간이", { status: "disabled" });
+    await addUser("wait@example.com", "대기자", { status: "pending" });
+    await addUser("office@example.com", "사무실", { shared: true });
+    const list = [
+      { login: "main-pc:77", name: "가온" },
+      { login: "kim@example.com", name: "김하나" },
+    ];
+    for (const u of [staff, manager]) {
+      const r = await as(u).get("/api/stats/handlers");
+      assert.equal(r.status, 200);
+      assert.deepEqual(r.body.handlers.filter((h: { name: string }) => h.name !== "Test"), list);
+    }
+    const a = await customer("가나다");
+    const b = await customer("라마바");
+    const id = await prov(a, "2026-12-10T01:00:00Z", undefined, { handledBy: "old@example.com" });
+    for (const login of ["left@example.com", "wait@example.com", "office@example.com", "김하나"]) {
+      for (const u of [staff, manager]) assert.equal((await as(u).patch(`/api/provisions/${id}`, { version: 0, handledBy: login })).body.error, "HANDLER_NOT_FOUND");
+    }
+    // 화면이 지금 처리자를 그대로 보내도(고객만 바꿀 때) 막지 않고 그대로 둔다
+    assert.equal((await as(manager).patch(`/api/provisions/${id}`, { version: 0, customerId: b, handledBy: "old@example.com" })).status, 200);
+    const row = async () => (await as(staff).get(`/api/stats/provisions/${id}`)).body.provision;
+    assert.deepEqual([(await row()).handledBy, (await row()).handlerName], ["old@example.com", null]);
+    assert.equal((await as(manager).patch(`/api/provisions/${id}`, { version: 1, handledBy: "main-pc:77" })).status, 200);
+    assert.deepEqual([(await row()).handledBy, (await row()).handlerName], ["main-pc:77", "가온"]);
+  });
+
   it("그날 같은 고객의 다른 제공이 있으면 방문 기록을 남긴다(예전 앱의 버그)", async () => {
     const a = await customer("가나다");
     const b = await customer("라마바");
@@ -602,14 +648,16 @@ describe("제공 고치기", () => {
   it("담당자는 승인 요청을 남기고, 책임자가 승인하면 반영된다", async () => {
     const a = await customer("가나다");
     const b = await customer("라마바");
+    await addUser("new@example.com", "새처리자");
     const id = await prov(a, "2026-12-10T01:00:00Z");
-    const r = await as(staff).patch(`/api/provisions/${id}`, { version: 0, customerId: b, handledBy: "새처리자" });
+    const r = await as(staff).patch(`/api/provisions/${id}`, { version: 0, customerId: b, handledBy: "new@example.com" });
     assert.equal(r.status, 202);
     assert.equal(await version(id), 0, "요청만으로는 바뀌지 않는다");
     const mine = (await as(staff).get("/api/me/approvals")).body.approvals[0];
     assert.equal(mine.type, "provision_update");
     assert.equal(mine.targetId, id);
-    assert.deepEqual(mine.changes, { customerId: { from: a, to: b }, handledBy: { from: "staff@example.com", to: "새처리자" } });
+    assert.deepEqual(mine.changes, { customerId: { from: a, to: b }, handledBy: { from: "staff@example.com", to: "new@example.com" } });
+    assert.deepEqual([mine.payload.summary.handlerName, mine.payload.summary.newHandlerName], ["Test", "새처리자"]);
     assert.equal(mine.payload.summary.customerName, "가나다");
     assert.equal(mine.payload.summary.newCustomerName, "라마바");
     const req = (await pool.query("SELECT data FROM audit_logs WHERE type = 'approval_requested'")).rows[0].data;
@@ -617,7 +665,7 @@ describe("제공 고치기", () => {
     const ok = await as(manager).post(`/api/admin/approvals/${r.body.approval.id}/approve`);
     assert.equal(ok.status, 200);
     const p = (await pool.query("SELECT customer_id, handled_by, updated_by, version FROM provisions WHERE id = $1", [id])).rows[0];
-    assert.deepEqual(p, { customer_id: b, handled_by: "새처리자", updated_by: "manager@example.com", version: 1 });
+    assert.deepEqual(p, { customer_id: b, handled_by: "new@example.com", updated_by: "manager@example.com", version: 1 });
     assert.deepEqual(await visitDays(b), ["2026-12-10"]);
   });
 
@@ -630,7 +678,7 @@ describe("제공 고치기", () => {
     assert.equal((await as(manager).post(`/api/admin/approvals/${r1.body.approval.id}/approve`)).body.error, "CUSTOMER_NOT_SUPPORTED");
     await pool.query("UPDATE customers SET status = '지원' WHERE id = $1", [b]);
     const r2 = await as(staff).post(`/api/provisions/${id}/delete`, { version: 0 });
-    assert.equal((await as(manager).patch(`/api/provisions/${id}`, { version: 0, handledBy: "x" })).status, 200);
+    assert.equal((await as(manager).patch(`/api/provisions/${id}`, { version: 0, handledBy: "manager@example.com" })).status, 200);
     assert.equal((await as(manager).post(`/api/admin/approvals/${r2.body.approval.id}/approve`)).body.error, "STALE");
     assert.equal(await version(id), 1);
     await pool.query("DELETE FROM provisions WHERE id = $1", [id]);

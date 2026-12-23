@@ -93,7 +93,7 @@ export function changeRows(a: Approval): ChangeRow[] {
     const s = obj(obj(a.payload).summary);
     const rows: ChangeRow[] = [];
     if (changes.customerId) rows.push(["고객", str(s.customerName), str(s.newCustomerName)]);
-    if (changes.handledBy) rows.push(["처리자", str(obj(changes.handledBy).from), str(obj(changes.handledBy).to)]);
+    if (changes.handledBy) rows.push(["처리자", str(s.handlerName) || str(obj(changes.handledBy).from), str(s.newHandlerName) || str(obj(changes.handledBy).to)]);
     return rows;
   }
   return [];

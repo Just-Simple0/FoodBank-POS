@@ -28,9 +28,12 @@ export interface ProductListParams {
   sort: ProductSort;
   dir: "asc" | "desc";
   page: number;
+  /** 이 상품들을 맨 앞에(방금 추가한 것). */
+  first?: readonly number[];
 }
 
-export const DEFAULT_PRODUCT_SORT: Pick<ProductListParams, "sort" | "dir"> = { sort: "created", dir: "desc" };
+/** 처음 순서: 이름 ㄱㄴㄷ순(서버의 기본과 같음). */
+export const DEFAULT_PRODUCT_SORT: Pick<ProductListParams, "sort" | "dir"> = { sort: "name", dir: "asc" };
 
 export interface ProductPage {
   products: ProductView[];
@@ -104,6 +107,7 @@ function listQuery(p: ProductListParams) {
     s.set("sort", p.sort);
     s.set("dir", p.dir);
   }
+  if (p.first?.length) s.set("first", p.first.join(","));
   if (p.page > 1) s.set("page", String(p.page));
   const qs = s.toString();
   return qs ? `?${qs}` : "";

@@ -4,10 +4,14 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import type { CustomerView, SameCustomer } from "../../api/customers";
 import { mockFetch } from "../../test/fetchMock";
 import { me } from "../../test/fixtures";
+import { stubGlow } from "../../test/motion";
 import { renderApp } from "../../test/render";
 
 // 모두 지어낸 가짜 데이터.
+let glow: ReturnType<typeof stubGlow> | null = null;
 afterEach(() => {
+  glow?.restore();
+  glow = null;
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
 });
@@ -27,7 +31,7 @@ const view = (id: number, name: string): CustomerView => ({
   note: "",
   lastVisit: null,
 });
-const LIST = `/api/customers?status=${encodeURIComponent("지원")}&sort=lastVisit&dir=desc`;
+const LIST = `/api/customers?status=${encodeURIComponent("지원")}`;
 const listed = (customers: CustomerView[]) => ({ body: { customers, total: customers.length, page: 1, pageSize: 50 } });
 const staffMe = () => me({ user: { id: 2, login: "lee.staff@example.com", displayName: "이사무", role: "staff", status: "active", pinSet: false, mainPcOnly: false } });
 type Asked = { name: string; birth: string };
@@ -37,7 +41,7 @@ function routes(extra: Parameters<typeof mockFetch>[0] = {}, who = me()) {
     "GET /api/me": () => ({ body: who }),
     "GET /api/admin/summary": () => ({ body: { pendingUsers: 0, pendingApprovals: 0, openNotifications: 0 } }),
     [`GET ${LIST}`]: () => listed([view(7, "김하늘")]),
-    "GET /api/customers?sort=lastVisit&dir=desc": () => listed([view(7, "김하늘")]),
+    "GET /api/customers": () => listed([view(7, "김하늘")]),
     "POST /api/customers/batch/check": sameAs(() => []),
     ...extra,
   });
@@ -62,9 +66,10 @@ async function open() {
 
 describe("고객 여러 명 이어서 추가(#38)", () => {
   it("행정구역·구분·분류는 앞과 같게 남고 성별·상태는 처음 값으로. 점검해서 한 번에 추가하면 새 고객이 맨 위에 보인다", async () => {
+    glow = stubGlow();
     const { calls } = routes({
       "POST /api/customers/batch": () => ({ status: 201, body: { ids: [21, 22] } }),
-      "GET /api/customers?sort=lastVisit&dir=desc&first=21%2C22": () => listed([view(21, "한가람"), view(22, "오하늘"), view(7, "김하늘")]),
+      "GET /api/customers?first=21%2C22": () => listed([view(21, "한가람"), view(22, "오하늘"), view(7, "김하늘")]),
     });
     const { user, router } = await open();
     await user.keyboard("한가람{Enter}19520403");
@@ -106,7 +111,7 @@ describe("고객 여러 명 이어서 추가(#38)", () => {
       ["한가람", "1952-04-03", "여", "중단", "가나동", "차상위계층", "첫 줄\n둘째 줄"],
       ["오하늘", "1960-08-19", null, "지원", "가나동 1", "차상위계층", ""],
     ]);
-    await waitFor(() => expect(document.querySelector('tr[data-row="21"]')).toHaveClass("bg-mint2!"));
+    await waitFor(() => expect(glow!.ids()).toEqual(["21", "22"]));
     expect(document.querySelector("tr[data-row]")).toHaveAttribute("data-row", "21");
     // 중단인 고객도 보이게 모든 상태를 연다. 찾는 조건을 바꾸면 보통 순서로 돌아간다
     expect(router.state.location.search).toBe("?status=all");

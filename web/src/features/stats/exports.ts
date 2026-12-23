@@ -1,4 +1,4 @@
-import type { LifeRow, ProvisionRow, VisitRow } from "../../api/stats";
+import { handlerOf, type LifeRow, type ProvisionRow, type VisitRow } from "../../api/stats";
 import { todayKst } from "../../lib/format";
 import type { SheetCell } from "../../lib/xlsx";
 import { dotted } from "./periods";
@@ -32,7 +32,7 @@ export function provisionSheet(rows: ProvisionRow[]) {
     const items = p.items.length ? p.items : [{ name: "", price: 0, quantity: 0, category: "" }];
     items.forEach((it, i) => {
       const lead = i === 0 ? head : ["", "", ""];
-      body.push([...lead, it.name, it.quantity, it.price, tenth(it.price * it.quantity), i === 0 ? (p.handledBy ?? "") : "", i === 0 ? p.note : ""]);
+      body.push([...lead, it.name, it.quantity, it.price, tenth(it.price * it.quantity), i === 0 ? (handlerOf(p) ?? "") : "", i === 0 ? p.note : ""]);
     });
     bold.add(body.length);
     body.push(["", "", "", "소계", p.items.reduce((s, it) => s + it.quantity, 0), "", tenth(p.total), "", ""]);

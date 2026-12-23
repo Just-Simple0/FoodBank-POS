@@ -6,6 +6,7 @@ import { HttpError } from "../errors.js";
 import { requireAccess, type AccessDeps } from "../gate.js";
 import { addDays, businessDays, type HolidayCalendar } from "../holidays.js";
 import { dayKey, kstDate, kstStartSql, monthRange } from "../kst.js";
+import { handlerNameSql, listHandlers } from "../provision-store.js";
 import { text } from "../text.js";
 import { monthNumbers } from "../today.js";
 import { monthVisit } from "./customers.js";
@@ -128,6 +129,7 @@ interface ProvisionListRow {
   customer_birth: string | null;
   provided_at: Date;
   handled_by: string | null;
+  handler_name: string | null;
   total: string;
   lifelove: boolean;
   version: number;
@@ -151,14 +153,15 @@ function provisionSql(req: Request, qy: z.infer<typeof provisionQuery>, paged: b
       name: { expr: "b.customer_name" },
       birth: { expr: "b.birth_text", date: true },
       items: { expr: "b.item_names", array: true },
-      handler: { expr: "b.handled_by" },
+      // 화면에 보이는 이름으로도, 적힌 계정으로도 찾는다.
+      handler: { expr: "ARRAY[b.handler_name, b.handled_by]", array: true },
     },
     params,
   );
   const order = {
     date: `b.provided_at ${qy.dir}, b.id ${qy.dir}`,
     name: `b.customer_name COLLATE "C" ${qy.dir}, b.provided_at, b.id`,
-    handler: `b.handled_by COLLATE "C" ${qy.dir} NULLS LAST, b.provided_at, b.id`,
+    handler: `COALESCE(b.handler_name, b.handled_by) COLLATE "C" ${qy.dir} NULLS LAST, b.provided_at, b.id`,
   }[qy.sort];
   let limit = "";
   if (paged) {
@@ -169,7 +172,7 @@ function provisionSql(req: Request, qy: z.infer<typeof provisionQuery>, paged: b
   }
   const sql = `
     WITH b AS (
-      SELECT p.id, p.customer_id, p.customer_name, p.customer_birth::text AS customer_birth, p.provided_at, p.handled_by, p.total, p.lifelove, p.version, p.note,
+      SELECT p.id, p.customer_id, p.customer_name, p.customer_birth::text AS customer_birth, p.provided_at, p.handled_by, ${handlerNameSql("p.handled_by")} AS handler_name, p.total, p.lifelove, p.version, p.note,
              to_char(p.provided_at AT TIME ZONE 'Asia/Seoul', 'YYYY.MM.DD HH24:MI') AS at_text,
              to_char(p.provided_at AT TIME ZONE 'Asia/Seoul', 'YYYY.MM.DD') AS day_text,
              ${dot("p.customer_birth")} AS birth_text,
@@ -177,7 +180,7 @@ function provisionSql(req: Request, qy: z.infer<typeof provisionQuery>, paged: b
         FROM provisions p ${join}
        WHERE p.provided_at >= ${kstStartSql(1)} AND p.provided_at < ${kstStartSql(2)}
     )
-    SELECT b.id, b.customer_id, b.customer_name, b.customer_birth, b.provided_at, b.handled_by, b.total, b.lifelove, b.version, b.note,
+    SELECT b.id, b.customer_id, b.customer_name, b.customer_birth, b.provided_at, b.handled_by, b.handler_name, b.total, b.lifelove, b.version, b.note,
            cardinality(b.item_names) AS item_count, count(*) OVER () AS total_rows
       FROM b WHERE ${where}
      ORDER BY ${order}
@@ -189,7 +192,7 @@ function provisionSql(req: Request, qy: z.infer<typeof provisionQuery>, paged: b
 function fewProvisionsSql(req: Request, where: string): string {
   const join = isManager(req) ? "" : "JOIN customers c ON c.id = p.customer_id AND c.status = '지원'";
   return `
-    SELECT p.id, p.customer_id, p.customer_name, p.customer_birth::text AS customer_birth, p.provided_at, p.handled_by, p.total, p.lifelove, p.version, p.note
+    SELECT p.id, p.customer_id, p.customer_name, p.customer_birth::text AS customer_birth, p.provided_at, p.handled_by, ${handlerNameSql("p.handled_by")} AS handler_name, p.total, p.lifelove, p.version, p.note
       FROM provisions p ${join}
      WHERE ${where}
      ORDER BY p.provided_at, p.id`;
@@ -222,6 +225,7 @@ async function provisionRows(db: Queryable, rows: ProvisionListRow[]) {
     customerBirth: r.customer_birth,
     providedAt: r.provided_at.toISOString(),
     handledBy: r.handled_by,
+    handlerName: r.handler_name,
     total: Number(r.total),
     lifelove: r.lifelove,
     version: r.version,
@@ -419,6 +423,11 @@ export function statsRouter(pool: Pool, deps: AccessDeps, now: () => Date, holid
   });
 
   // 제공 한 건(주소로 바로 연 판, 방문 일자에서 연 제공).
+  // 처리자를 고를 직원 명단(제공 내역 고치기). 이름은 기록에 이미 보이는 것이라 담당자도 본다.
+  r.get("/handlers", async (_req, res) => {
+    res.json({ handlers: await listHandlers(pool) });
+  });
+
   r.get("/provisions/:id", async (req, res) => {
     const { id } = idParam.parse(req.params);
     const out = await snapshot(pool, async (c) => {

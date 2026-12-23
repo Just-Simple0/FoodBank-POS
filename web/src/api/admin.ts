@@ -260,7 +260,7 @@ export interface Approval {
   /** 한 번에 함께 보낸 고객 등록 모두(이 요청도 들어 있다, #38). */
   batch?: { id: number; name: string | null; status: ApprovalStatus }[];
   /** 제공 요청의 지금 제공 내역. */
-  provision?: { handledBy: string | null; total: number; items: { name: string; quantity: number }[] };
+  provision?: { handledBy: string | null; handlerName: string | null; total: number; items: { name: string; quantity: number }[] };
   /** 대상(고객·상품·제공)이 그사이 지워졌다. */
   targetGone?: boolean;
   /** 내 요청 목록에서, 대상 고객이 지금 내가 볼 수 없는 고객(담당자에게 비지원)이면 true. 이때 target은 null. */

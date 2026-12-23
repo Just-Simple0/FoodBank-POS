@@ -42,7 +42,7 @@ describe("DataTable", () => {
     expect(current()).toHaveAccessibleName("1쪽");
   });
 
-  it("머리를 누르면 ▲ 오름차순, 다시 누르면 ▼ 내림차순이고 첫 쪽으로 돌아간다", async () => {
+  it("머리를 누르면 ▲ 오름차순, 다시 누르면 ▼ 내림차순이고 그 둘만 오간다. 첫 쪽으로 돌아간다", async () => {
     render(<DataTable label="표" columns={columns} data={rows} />);
     await userEvent.click(screen.getByRole("button", { name: "2쪽" }));
     const header = screen.getByRole("columnheader", { name: /번호/ });
@@ -55,6 +55,9 @@ describe("DataTable", () => {
     await userEvent.click(within(header).getByRole("button"));
     expect(header).toHaveAttribute("aria-sort", "descending");
     expect(within(bodyRows()[0]!).getByText("120")).toBeInTheDocument();
+
+    await userEvent.click(within(header).getByRole("button"));
+    expect(header).toHaveAttribute("aria-sort", "ascending");
   });
 
   it("같은 목록을 다시 받아도 보던 쪽을 지키고, 줄면 마지막 쪽으로, 조건이 바뀌면 첫 쪽으로", async () => {
@@ -171,7 +174,7 @@ describe("줄의 움직임", () => {
     vi.unstubAllGlobals();
   });
   const some = rows.slice(0, 4);
-  const table = (data: Row[], key = "a") => <DataTable label="표" columns={columns} data={data} getRowId={(r) => String(r.id)} pageResetKey={key} onOpenRow={() => {}} closeGaps savedList="products" />;
+  const table = (data: Row[], key = "a", open?: number) => <DataTable label="표" columns={columns} data={data} getRowId={(r) => String(r.id)} pageResetKey={key} onOpenRow={() => {}} closeGaps savedList="products" isSelected={(r) => r.id === open} />;
   const moved = () => stub.played.filter((p) => p.ms === DUR.move && !p.el.closest("[data-leaving]") && p.el.matches("tr"));
 
   it("처리해서 빠진 줄은 바로 없어져 그림만 옅어지고, 아래 줄만 있던 자리에서 올라온다", () => {
@@ -198,9 +201,10 @@ describe("줄의 움직임", () => {
   it("저장한 줄은 보이는 대로 한 번 초록으로 물들고, 늦게 나타난 줄과 다른 표의 것은 물들지 않는다", () => {
     vi.useFakeTimers();
     const { rerender } = render(table(some));
-    const tinted = () => stub.played.filter((p) => p.ms === DUR.tint).map((p) => (p.el as HTMLElement).dataset.row);
+    const tinted = () => stub.played.filter((p) => p.ms === DUR.saved && p.el.matches("tr")).map((p) => (p.el as HTMLElement).dataset.row);
     markSaved("customers", [1]);
     markSaved("products", [2, 9]);
+    vi.advanceTimersByTime(60);
     expect(tinted()).toEqual(["2"]);
     rerender(table([...some, { id: 9, name: "새 상품" }], "b"));
     expect(tinted()).toEqual(["2", "9"]);
@@ -208,5 +212,54 @@ describe("줄의 움직임", () => {
     vi.setSystemTime(Date.now() + 7000);
     rerender(table([...some, { id: 10, name: "늦은 상품" }], "c"));
     expect(tinted()).toEqual(["2", "9"]);
+  });
+
+  it("목록을 다시 받는 중이면 바뀌기 전 값을 물들이지 않고, 새 값이 온 뒤에 물들인다", () => {
+    vi.useFakeTimers();
+    const at = (data: Row[], refreshing: boolean) => <DataTable label="표" columns={columns} data={data} getRowId={(r) => String(r.id)} savedList="products" onOpenRow={() => {}} refreshing={refreshing} />;
+    const { rerender } = render(at(some, false));
+    markSaved("products", [2], ["name"]);
+    // 다시 받기가 시작됐다고 표가 알기 전에 다시 그려져도(판이 닫힐 때 등) 기다린다
+    rerender(at(some, false));
+    expect(stub.played).toHaveLength(0);
+    rerender(at(some, true));
+    vi.advanceTimersByTime(300);
+    expect(stub.played).toHaveLength(0);
+    const next = some.map((r) => (r.id === 2 ? { ...r, name: "바뀐 이름" } : r));
+    rerender(at(next, false));
+    const tinted = stub.played.filter((p) => p.ms === DUR.saved).map((p) => p.el.textContent);
+    expect(tinted).toHaveLength(2);
+    expect(tinted[1]).toBe("바뀐 이름");
+  });
+
+  it("새로 받지 못해 앞 값이 남아 있으면 물들이지 않고, 나중에 새 값이 오면 물들인다", () => {
+    vi.useFakeTimers();
+    const at = (data: Row[], over: { refreshing?: boolean; stale?: boolean } = {}) => <DataTable label="표" columns={columns} data={data} getRowId={(r) => String(r.id)} savedList="products" onOpenRow={() => {}} {...over} />;
+    const { rerender } = render(at(some));
+    markSaved("products", [2], ["name"]);
+    rerender(at(some, { refreshing: true }));
+    vi.advanceTimersByTime(100);
+    rerender(at(some, { stale: true }));
+    vi.advanceTimersByTime(7000);
+    rerender(at(some, { stale: true, refreshing: true }));
+    expect(stub.played).toHaveLength(0);
+    rerender(at(some.map((r) => (r.id === 2 ? { ...r, name: "바뀐 이름" } : r))));
+    const tinted = stub.played.filter((p) => p.ms === DUR.saved).map((p) => p.el.textContent);
+    expect(tinted).toHaveLength(2);
+    expect(tinted[1]).toBe("바뀐 이름");
+  });
+
+  it("판이 열린 줄은 판이 닫힐 때 물들고, 고친 칸은 더 진하다. 움직임 줄이기여도 보인다", () => {
+    vi.useFakeTimers();
+    stubReducedMotion();
+    const { rerender } = render(table(some, "a", 2));
+    markSaved("products", [2], ["name"]);
+    vi.advanceTimersByTime(60);
+    expect(stub.played).toHaveLength(0);
+    rerender(table(some));
+    expect(stub.played.map((p) => [p.el.tagName, (p.el as HTMLElement).dataset.col, (p.frames as Keyframe[])[0]!.backgroundColor])).toEqual([
+      ["TR", undefined, "var(--saved)"],
+      ["TD", "name", "var(--saved2)"],
+    ]);
   });
 });

@@ -108,8 +108,7 @@ describe("상품 목록", () => {
     assert.equal(all.body.duplicateBarcodes, 2);
     assert.equal(all.body.duplicateBarcodeCodes, 1);
     assert.equal(all.body.missingBarcodes, 2);
-    // 기본은 최근 등록 순
-    assert.equal(all.body.products[0].name, "휴지");
+    assert.deepEqual(all.body.products.map((p: { name: string }) => p.name), ["두유", "라면사리", "매운 라면", "옛 두유", "휴지"]);
     assert.equal(typeof all.body.products[0].version, "string");
 
     const q = await as(staff).get("/api/products").query({ q: "라면", sort: "name", dir: "asc" });
@@ -130,6 +129,18 @@ describe("상품 목록", () => {
     const nobc = await as(staff).get("/api/products").query({ nobc: "1", sort: "name", dir: "asc" });
     assert.deepEqual(nobc.body.products.map((p: { name: string }) => p.name), ["라면사리", "휴지"]);
     assert.equal((await as(staff).get("/api/products/export").query({ nobc: "1" })).body.products.length, 2);
+    // 처음 순서는 이름순: 숫자, 영문, 한글 ㄱㄴㄷ. 방금 추가한 것은 first=로 맨 앞에
+    const ids = new Map<string, number>();
+    for (const name of ["혼합 견과", "3분 카레", "Milk 1L", "가래떡"]) {
+      const { rows } = await pool.query("INSERT INTO products(name, category, price) VALUES ($1, '순서', 1) RETURNING id", [name]);
+      ids.set(name, rows[0]!.id);
+    }
+    const names = async (q: Record<string, string>) => (await as(staff).get("/api/products").query({ category: "순서", ...q })).body.products.map((p: { name: string }) => p.name);
+    assert.deepEqual(await names({}), ["3분 카레", "Milk 1L", "가래떡", "혼합 견과"]);
+    assert.deepEqual(await names({ dir: "desc" }), ["혼합 견과", "가래떡", "Milk 1L", "3분 카레"]);
+    assert.deepEqual(await names({ first: String(ids.get("혼합 견과")) }), ["혼합 견과", "3분 카레", "Milk 1L", "가래떡"]);
+    assert.equal((await as(staff).get("/api/products").query({ first: "1;2" })).status, 400);
+    await pool.query("DELETE FROM products WHERE category = '순서'");
     const byPrice = await as(staff).get("/api/products").query({ sort: "price", dir: "asc" });
     assert.equal(byPrice.body.products[0].name, "라면사리");
     // 글자 그대로 찾는다(LIKE 특수 문자)

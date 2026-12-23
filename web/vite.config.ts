@@ -28,5 +28,7 @@ export default defineConfig({
     globals: true,
     setupFiles: ["./src/test/setup.ts"],
     css: false,
+    // 화면에 나오기를 기다리는 시간(src/test/setup.ts의 5초)보다 길게.
+    testTimeout: 15_000,
   },
 });
