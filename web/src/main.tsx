@@ -7,10 +7,12 @@ import { createRouter } from "./app/router";
 import { MotionProvider } from "./components/Motion";
 import { Toaster } from "./components/Toaster";
 import { startTextSize } from "./lib/textSize";
+import { startKeyboardRoom } from "./lib/touch";
 import "./styles.css";
 
 // 첫 화면부터 이 PC에서 고른 글자 크기로 그린다(그리기 전이라 깜빡이지 않는다).
 startTextSize();
+startKeyboardRoom();
 
 const queryClient = createQueryClient();
 const router = createRouter();

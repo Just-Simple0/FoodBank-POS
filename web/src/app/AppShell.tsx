@@ -10,7 +10,6 @@ import { Kbd } from "../components/Kbd";
 import { cn } from "../lib/cn";
 import { bump, DUR, EASE_MOVE, play } from "../lib/motion";
 import { rem, useTextScale } from "../lib/textSize";
-import { useKeyboardRoom } from "../lib/touch";
 import { useActiveMe } from "./Gate";
 import { useLockNow } from "./PinScreens";
 import { NAV } from "./nav";
@@ -139,7 +138,6 @@ export function AppShell() {
     };
   }, [width]);
 
-  useKeyboardRoom();
 
   const latest = useRef({ stored, narrow, openFind, finding });
   useEffect(() => {

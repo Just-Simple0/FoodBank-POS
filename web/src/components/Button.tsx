@@ -56,6 +56,8 @@ export const Button = forwardRef<HTMLButtonElement, ButtonProps>(function Button
   const iconSize = size === "sm" ? 16 : 18;
   /** 아이콘도 키 꼬리표도 없는 단추는 글자를 가리고(이름은 남는다) 그 위에서 돈다. */
   const overText = pending && !icon && !keys?.length;
+  /** 키 꼬리표 자리에서 돈다. 꼬리표를 숨기는 태블릿에서는 그 자리가 없어 글자 위에서 돈다. */
+  const overKeys = pending && !icon && !!keys?.length;
   // 처리 중에는 disabled 대신 aria-disabled로 막는다. disabled로 바꾸면 초점이 버튼에서 빠져 키보드로 이어 쓰기 어렵다.
   return (
     <button
@@ -81,6 +83,7 @@ export const Button = forwardRef<HTMLButtonElement, ButtonProps>(function Button
         variant === "quiet" && (size === "sm" ? "px-2" : "px-2.5"),
         "disabled:bg-off disabled:text-dis disabled:scale-100 aria-disabled:scale-100",
         overText && "relative text-transparent!",
+        overKeys && "relative touch:text-transparent!",
         className,
       )}
       {...rest}
@@ -88,10 +91,10 @@ export const Button = forwardRef<HTMLButtonElement, ButtonProps>(function Button
       {icon && (pending ? <Spinner className={size === "sm" ? undefined : "size-4.5!"} /> : <Icon name={icon} size={iconSize} />)}
       {children}
       {keys?.length ? (
-        pending && !icon ? (
-          <span className="relative ml-0.5 inline-flex">
+        overKeys ? (
+          <span className="relative ml-0.5 inline-flex touch:absolute touch:inset-0 touch:ml-0">
             <Kbd keys={keys} onDark={dark && !disabled} className="invisible" />
-            <Spinner className="absolute inset-0 m-auto" />
+            <Spinner className={cn("absolute inset-0 m-auto", spinnerColor[variant])} />
           </span>
         ) : (
           <Kbd keys={keys} onDark={dark && !disabled} className="ml-0.5" />

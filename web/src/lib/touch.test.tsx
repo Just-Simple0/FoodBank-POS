@@ -1,6 +1,7 @@
 import { act, render, screen } from "@testing-library/react";
+import { useEffect } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { TOUCH, useKeyboardRoom } from "./touch";
+import { TOUCH, startKeyboardRoom } from "./touch";
 
 /** 보이는 화면. 아이패드는 키보드가 올라와도 innerHeight가 그대로이고, 안드로이드는 함께 준다. */
 class View extends EventTarget {
@@ -15,7 +16,7 @@ class View extends EventTarget {
 }
 
 function Page() {
-  useKeyboardRoom();
+  useEffect(() => startKeyboardRoom(), []);
   return (
     <>
       <input aria-label="고객" />
@@ -121,7 +122,7 @@ describe("태블릿의 화면 키보드", () => {
     expect(vars()).toEqual(NONE);
   });
 
-  it("키보드가 이미 올라온 채 화면이 열려도 알아본다", () => {
+  it("아이패드에서는 키보드가 이미 올라온 채 켜져도 알아본다", () => {
     view.height = 388;
     render(
       <>
@@ -133,7 +134,24 @@ describe("태블릿의 화면 키보드", () => {
     expect(vars()[0]).toBe("388px");
   });
 
-  it("화면을 떠나면 값을 지우고 더 듣지 않는다", () => {
+  it("키보드가 내려가다 다음 화면의 칸에서 다시 올라와도 온 높이를 잊지 않는다", () => {
+    render(<Page />);
+    tap("고객");
+    vi.stubGlobal("innerHeight", 388);
+    view.set({ height: 388 });
+    act(() => screen.getByLabelText<HTMLInputElement>("고객").blur());
+    vi.stubGlobal("innerHeight", 450);
+    view.set({ height: 450 });
+    tap("상품");
+    vi.stubGlobal("innerHeight", 388);
+    view.set({ height: 388 });
+    expect(vars()).toEqual(["388px", "380px", "0px", "0px"]);
+    act(() => screen.getByLabelText<HTMLInputElement>("상품").blur());
+    view.set({ height: 768 });
+    expect(vars()).toEqual(NONE);
+  });
+
+  it("끄면 값을 지우고 더 듣지 않는다", () => {
     const { unmount } = render(<Page />);
     tap("고객");
     view.set({ height: 388 });
