@@ -66,7 +66,7 @@ function Grip({ onPointerDown }: { onPointerDown?: (e: PointerEvent<HTMLElement>
       data-grip
       title="끌어서 자리 옮기기"
       onPointerDown={onPointerDown}
-      className="relative z-[1] flex h-8 w-6 shrink-0 cursor-grab touch-none items-center justify-center rounded-key text-mut2 transition-colors duration-150 ease-out select-none hover:bg-fill hover:text-pine active:cursor-grabbing"
+      className="relative z-[1] flex h-8 w-6 touch:after:absolute touch:after:-inset-x-2.5 touch:after:-inset-y-1.5 shrink-0 cursor-grab touch-none items-center justify-center rounded-key text-mut2 transition-colors duration-150 ease-out select-none hover:bg-fill hover:text-pine active:cursor-grabbing"
     >
       <svg width={rem(12)} height={rem(18)} viewBox="0 0 12 18" fill="currentColor">
         {[3, 9].map((x) => [3, 9, 15].map((y) => <circle key={`${x}-${y}`} cx={x} cy={y} r="1.6" />))}

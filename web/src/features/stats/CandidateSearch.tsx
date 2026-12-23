@@ -189,7 +189,7 @@ export function CandidateSearch({
               </li>
             ))}
           </ul>
-          <p aria-hidden className="mt-1 flex gap-[18px] border-t border-line2 px-3 pt-2 pb-1 text-[12px] text-mut">
+          <p aria-hidden className="mt-1 flex touch:hidden gap-[18px] border-t border-line2 px-3 pt-2 pb-1 text-[12px] text-mut">
             <span className="inline-flex items-center gap-1">
               <Kbd keys={["↑", "↓"]} />
               옮기기

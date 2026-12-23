@@ -76,7 +76,7 @@ export function JotTray<F extends object>({ many, asking, onLoad, onRemove }: { 
                       if (!e.repeat) onRemove(j.key);
                     }
                   }}
-                  className="flex h-7 min-w-0 items-center gap-1.5 rounded-[8px] pr-7 pl-1 outline-none"
+                  className="flex h-7 touch:h-11 min-w-0 items-center gap-1.5 rounded-[8px] pr-7 touch:pr-11 pl-1 touch:pl-3 outline-none"
                 >
                   <span className="num flex h-[18px] min-w-[18px] shrink-0 items-center justify-center rounded-full bg-mint px-1 text-[11px] font-extrabold text-pine">{i + 1}</span>
                   <span className="max-w-40 truncate">{name}</span>
@@ -88,7 +88,7 @@ export function JotTray<F extends object>({ many, asking, onLoad, onRemove }: { 
                   aria-label={`${name} 빼기`}
                   title="빼기"
                   onClick={() => onRemove(j.key)}
-                  className="absolute top-1/2 right-1 flex size-5 -translate-y-1/2 items-center justify-center rounded-full bg-line2 text-mut opacity-0 before:absolute before:-inset-1 group-hover:opacity-100 group-has-[button:focus-visible]:opacity-100 hover:bg-line3 hover:text-forest focus-visible:opacity-100 pointer-coarse:opacity-100"
+                  className="absolute top-1/2 right-1 touch:right-3 flex size-5 -translate-y-1/2 items-center justify-center rounded-full bg-line2 text-mut opacity-0 before:absolute before:-inset-1 touch:before:-inset-3 group-hover:opacity-100 group-has-[button:focus-visible]:opacity-100 hover:bg-line3 hover:text-forest focus-visible:opacity-100 pointer-coarse:opacity-100"
                 >
                   <Icon name="x" size={12} />
                 </button>
@@ -293,7 +293,7 @@ export function CheckPanel(p: CheckPanelProps) {
               <Chip className={n.warn ? "bg-warnbg text-warn" : undefined}>{`살펴볼 것 ${formatCount(n.warn)}`}</Chip>
               <Chip className={n.error ? "bg-redbg text-red" : undefined}>{`오류 ${formatCount(n.error)}`}</Chip>
             </p>
-            <span className="ml-auto text-mut max-[519px]:hidden">
+            <span className="ml-auto text-mut max-[519px]:hidden touch:hidden">
               <Kbd keys={["↑", "↓"]} /> {unsure ? "옮기기" : <><Kbd keys={["Enter"]} /> 고치기 <Kbd keys={["Delete"]} /> 빼기</>}
             </span>
           </div>
@@ -407,9 +407,9 @@ export function CheckPanel(p: CheckPanelProps) {
                     <span className="sr-only">좋아요</span>
                   </span>
                 )}
-                <span className="flex shrink-0 gap-0.5">
-                  <IconButton icon="edit" label={`${r.name} 고치기`} title="고치기" size="sm" disabled={unsure} tabIndex={r.key === stop ? 0 : -1} onClick={() => edit(r.key)} />
-                  <IconButton icon="x" label={`${r.name} 빼기`} title="빼기" size="sm" disabled={unsure} tabIndex={r.key === stop ? 0 : -1} onClick={() => remove(r.key)} />
+                <span className="flex shrink-0 gap-0.5 touch:gap-4">
+                  <IconButton icon="edit" label={`${r.name} 고치기`} title="고치기" size="sm" className="relative" disabled={unsure} tabIndex={r.key === stop ? 0 : -1} onClick={() => edit(r.key)} />
+                  <IconButton icon="x" label={`${r.name} 빼기`} title="빼기" size="sm" className="relative" disabled={unsure} tabIndex={r.key === stop ? 0 : -1} onClick={() => remove(r.key)} />
                 </span>
               </li>
             ),

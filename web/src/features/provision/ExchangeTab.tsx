@@ -234,7 +234,9 @@ function listColumns(onPick: (p: Provision) => void): ColumnDef<Provision>[] {
       cell: ({ row: { original: p } }) => (
         <Button size="sm" tabIndex={-1} data-provision={p.id} aria-label={`${formatDateTime(p.providedAt)} 제공 교환하기`} onClick={() => onPick(p)}>
           교환하기
-          <Kbd keys={["Enter"]} className="ml-0.5 hidden! [tr:focus-visible_&]:inline-flex!" />
+          <span className="contents touch:hidden">
+            <Kbd keys={["Enter"]} className="ml-0.5 hidden! [tr:focus-visible_&]:inline-flex!" />
+          </span>
         </Button>
       ),
     },
@@ -454,7 +456,7 @@ function ExchangeEditor({
           <b className="text-forest">{customer.name}</b> · {formatDateTime(provision.providedAt)} 제공 · 원래 {formatPoints(from)}점
         </h2>
       </div>
-      <div className="grid min-h-0 flex-1 grid-cols-[minmax(0,1fr)_300px] grid-rows-[minmax(0,1fr)] gap-[18px] @min-[1000px]:grid-cols-[minmax(0,1fr)_400px]">
+      <div className="grid min-h-0 flex-1 grid-cols-[minmax(0,1fr)_300px] grid-rows-[minmax(0,1fr)] gap-[18px] @max-[699px]:grid-cols-[minmax(0,1fr)_240px] @max-[699px]:gap-3 @min-[1000px]:grid-cols-[minmax(0,1fr)_400px]">
         <fieldset aria-label="바꿔 담기" disabled={locked} className="m-0 flex min-h-0 min-w-0 flex-col gap-3 border-0 p-0">
           <ProductEntry ref={entryRef} customerName={customer.name} onAdd={add} onBusyChange={setEntryBusy} />
           <CartTable

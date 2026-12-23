@@ -404,7 +404,11 @@ export function SidePanel(props: SidePanelProps) {
           ref={ref}
           tabIndex={-1}
           aria-labelledby={titleId}
-          className={cn("side-panel flex min-h-0 min-w-0 flex-col rounded-panel bg-surface shadow-card outline-none", props.className)}
+          className={cn(
+            // 화면 키보드가 올라와 있으면 보이는 높이까지만 차지해 저장 단추가 가려지지 않게 한다(lib/touch.ts).
+            "side-panel flex min-h-0 touch:max-h-[var(--room,none)] min-w-0 flex-col rounded-panel bg-surface shadow-card outline-none",
+            props.className,
+          )}
         >
           <PanelBody {...props} titleId={titleId} titleTag="h2" />
         </aside>
@@ -443,7 +447,7 @@ export function SidePanel(props: SidePanelProps) {
             }
           }}
           className={cn(
-            "side-panel panel-in fixed inset-y-[18px] right-[22px] z-50 flex w-[min(600px,calc(100vw-44px))] flex-col rounded-panel bg-surface shadow-dialog outline-none",
+            "side-panel panel-in fixed inset-y-[18px] touch:top-[calc(18px+var(--pan,0px))] touch:bottom-[calc(18px+var(--keyboard,0px))] right-[22px] z-50 flex w-[min(600px,calc(100vw-44px))] flex-col rounded-panel bg-surface shadow-dialog outline-none",
             props.className,
           )}
         >

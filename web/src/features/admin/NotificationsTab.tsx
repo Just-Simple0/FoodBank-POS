@@ -200,7 +200,7 @@ export function NotificationsTab({ onGo }: { onGo: (tab: AdminTab, open?: number
       >
         {body}
         <div className="flex shrink-0 flex-wrap items-center justify-between gap-x-4 gap-y-1 px-0.5 text-[13px] text-mut">
-          <span className="flex items-center gap-1">
+          <span className="flex items-center gap-1 touch:hidden">
             <Kbd keys={["↑", "↓"]} /> 옮기기 · <Kbd keys={["Enter"]} /> 그 탭으로 · <Kbd keys={["Space"]} /> 확인
           </span>
           {list.data && (

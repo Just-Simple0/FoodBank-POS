@@ -332,7 +332,7 @@ export function DateRangePicker({
                 root: "",
                 months: "relative grid grid-cols-2 gap-[18px] max-[799px]:grid-cols-1",
                 month: "min-w-0",
-                month_caption: "flex h-[30px] items-center justify-center",
+                month_caption: "flex h-[30px] touch:h-11 items-center justify-center",
                 caption_label: "text-[15px] font-bold text-forest",
                 nav: "pointer-events-none absolute inset-x-0 top-0 z-10 flex justify-between px-0.5",
                 button_previous: navClass,
@@ -340,7 +340,7 @@ export function DateRangePicker({
                 month_grid: "w-full table-fixed border-collapse",
                 weekday: "w-10 py-1.5 text-center text-[12px] font-normal text-mut",
                 day: "p-0 text-center text-[14px]",
-                day_button: "num h-[34px] w-full rounded-ctl-sm not-disabled:hover:bg-fillh",
+                day_button: "num h-[34px] touch:h-11 w-full rounded-ctl-sm not-disabled:hover:bg-fillh",
                 today: "font-extrabold",
                 outside: "invisible",
                 hidden: "invisible",
@@ -364,12 +364,12 @@ export function DateRangePicker({
 }
 
 const navClass =
-  "pointer-events-auto inline-flex size-[30px] items-center justify-center rounded-ctl-sm text-mut transition-colors duration-150 ease-out hover:bg-fill hover:text-forest aria-disabled:cursor-not-allowed aria-disabled:opacity-35";
+  "pointer-events-auto inline-flex size-[30px] touch:size-11 items-center justify-center rounded-ctl-sm text-mut transition-colors duration-150 ease-out hover:bg-fill hover:text-forest aria-disabled:cursor-not-allowed aria-disabled:opacity-35";
 const edgeClass = "[&>button]:bg-forest! [&>button]:font-extrabold [&>button]:text-on";
 
 function Hint({ keys, children }: { keys: readonly string[]; children: string }) {
   return (
-    <span className="inline-flex items-center gap-1 whitespace-nowrap">
+    <span className="inline-flex items-center gap-1 whitespace-nowrap touch:hidden">
       <Kbd keys={keys} />
       {children}
     </span>

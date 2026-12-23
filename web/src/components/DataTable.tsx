@@ -295,14 +295,15 @@ export function DataTable<T>({
                         key={h.id}
                         scope="col"
                         aria-sort={sorted === "asc" ? "ascending" : sorted === "desc" ? "descending" : canSort ? "none" : undefined}
-                        className={cn("h-[42px] px-4 text-[13px] font-bold whitespace-nowrap", sorted ? "text-forest" : "text-mut", align, meta?.className)}
+                        // 여러 줄을 위로 맞춘 표에서도 제목은 가운데에. 손가락용으로 키운 정렬 단추가 있으면 어긋나 보인다.
+                        className={cn("h-[42px] px-4 align-middle! text-[13px] font-bold whitespace-nowrap touch:py-0!", sorted ? "text-forest" : "text-mut", align, meta?.className)}
                       >
                         {canSort ? (
                           <button
                             type="button"
                             onClick={h.column.getToggleSortingHandler()}
                             className={cn(
-                              "group -mx-1.5 inline-flex items-center gap-1 align-middle rounded-key px-1.5 py-0.5 font-bold hover:bg-fill hover:text-forest",
+                              "group -mx-1.5 inline-flex items-center gap-1 align-middle rounded-key px-1.5 py-0.5 touch:py-3 font-bold hover:bg-fill hover:text-forest",
                               meta?.align === "right" && "flex-row-reverse",
                             )}
                           >
@@ -544,7 +545,7 @@ function Pager({
     <nav ref={nav} aria-label="쪽 이동" className="flex min-h-[50px] shrink-0 flex-wrap items-center justify-between gap-3 border-t border-line py-2 pr-3 pl-4 text-[13.5px]">
       {/* 키 안내는 남는 자리에 다 들어갈 때만 보인다. 모자라면 가려진 둘째 줄로 넘어가, 쪽 단추를 아래로 밀지 않는다. */}
       {hint && !compact && (
-        <div className="flex h-[24px] min-w-0 flex-1 flex-wrap content-start overflow-hidden text-mut max-xl:hidden">
+        <div className="flex h-[24px] min-w-0 flex-1 flex-wrap content-start overflow-hidden text-mut max-xl:hidden touch:hidden">
           <span aria-hidden className="h-full w-px" />
           <div className="h-full leading-[24px] whitespace-nowrap">{hint}</div>
         </div>
@@ -585,7 +586,7 @@ function Pager({
               aria-label={`${p + 1}쪽`}
               aria-current={p === pageIndex ? "page" : undefined}
               className={cn(
-                "num inline-flex h-[34px] min-w-[34px] items-center justify-center rounded-ctl-sm px-1.5 transition-colors duration-150 ease-out",
+                "num inline-flex h-[34px] min-w-[34px] items-center justify-center rounded-ctl-sm px-1.5 touch:h-11 touch:min-w-11 transition-colors duration-150 ease-out",
                 p === pageIndex ? "bg-forest font-extrabold text-on" : "font-semibold text-mut hover:bg-fill hover:text-forest",
               )}
               onClick={() => onPage(p)}

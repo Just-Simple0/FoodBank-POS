@@ -2,6 +2,12 @@
 @import "tailwindcss";
 
 /*
+ * touch: 손가락으로 쓰는 기기(태블릿). 누르는 곳은 44px 이상, 키 꼬리표는 숨김. lib/touch.ts의 TOUCH와 같은 조건.
+ * 마우스를 쓰는 사무실 PC와 터치 되는 노트북에는 걸리지 않는다.
+ */
+@custom-variant touch (@media (pointer: coarse));
+
+/*
  * 색 묶음(토큰). 4판 공통 조각(디자인 저장소 src/v4/k4.js)과 같은 이름·값이다.
  * 화면의 모든 색은 이 이름으로만 쓴다(bg-surface, text-mut, border-line …). 색 값을 화면 코드에 바로 적지 않는다.
  * 다크 모드는 나중 일(#42): 같은 이름에 값만 다른 묶음을 하나 더 두면 된다.
@@ -242,6 +248,10 @@
 /* 입력 칸(4판): 옅은 초록 채움, 선 없음. 커서가 들어가면 흰 바탕에 솔색 띠. 초점 표시는 이 띠 하나뿐. */
 @utility field {
   min-width: 0;
+  /* 화면 키보드가 올라와 칸을 위로 올릴 때(lib/touch.ts) 이름표까지 보이게. */
+  @media (pointer: coarse) {
+    scroll-margin-top: 48px;
+  }
   border-radius: var(--radius-ctl);
   background-color: var(--fillh);
   color: var(--ink);
@@ -363,12 +373,11 @@
       pointer-events: auto;
     }
   }
-  @media (pointer: coarse) {
-    tr:focus-within & {
-      visibility: visible;
-      opacity: 1;
-      pointer-events: auto;
-    }
+  /* 손가락으로 쓰는 기기에서는 올려 볼 수 없으니 늘 보인다. */
+  @media (hover: none), (pointer: coarse) {
+    visibility: visible;
+    opacity: 1;
+    pointer-events: auto;
   }
 }
 @utility on-dark {

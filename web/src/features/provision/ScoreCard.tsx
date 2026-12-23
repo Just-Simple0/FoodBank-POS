@@ -32,7 +32,7 @@ export function ScoreCard({ total, parts, original, ghost = false }: { total: nu
   }
   return (
     <div className={cn("flex flex-col gap-3 rounded-panel bg-surface p-[18px] shadow-card", ghost && "opacity-55")}>
-      <div className="flex items-center justify-between gap-2">
+      <div className="flex flex-wrap items-center justify-between gap-2">
         <p className={cn("num relative text-[40px] leading-none font-extrabold tracking-[-0.03em] transition-colors duration-150 ease-out", over ? "text-red" : "text-forest")}>
           <RollingNumber value={total} quick />
           <small className="text-[16px] font-semibold tracking-normal text-mut"> / {POINT_LIMIT}점</small>

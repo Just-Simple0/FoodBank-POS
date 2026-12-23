@@ -307,11 +307,11 @@ export function PinPickScreen({ me, lastUserId = null }: { me: Me; lastUserId?: 
           ))}
         </ul>
         <p className="mt-5 flex flex-wrap items-center gap-x-1.5 gap-y-1 text-[14.5px] text-mut">
-          <span className="inline-flex items-center gap-1">
+          <span className="inline-flex items-center gap-1 touch:hidden">
             <Kbd keys={["Tab"]} />
             으로 옮기고
           </span>
-          <span className="inline-flex items-center gap-1">
+          <span className="inline-flex items-center gap-1 touch:hidden">
             <Kbd keys={["Enter"]} />로 골라요.
           </span>
           잠긴 직원은 고를 수 없어요.

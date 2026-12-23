@@ -29,6 +29,7 @@ import { cn } from "../../lib/cn";
 import { formatCount, formatDateTime, formatDay, formatPhone, todayKst } from "../../lib/format";
 import { josa } from "../../lib/josa";
 import { categoryViolations, formatPoints, isEan13, POINT_LIMIT, type Violation } from "../../lib/points";
+import { isTouch } from "../../lib/touch";
 import { CartTable } from "./CartTable";
 import { cartCount, cartReducer, cartTotal, emptyCart, lineKey, type Cart, type CartAction, type CartLine } from "./cart";
 import { CustomerSearch, type CustomerSearchHandle, type Refusal } from "./CustomerSearch";
@@ -196,7 +197,7 @@ export function ProvideTab() {
       return { kind: "error", text: BAD_BARCODE };
     }
     if (!active) {
-      return { kind: "note", text: queue.visitors.length > 0 ? "담을 고객을 먼저 골라 주세요.\n빈 찾기 칸에서 ↓로 대기 고객에 가서 Enter를 누르면 돼요." : "고객을 먼저 대기에 넣고 골라 주세요." };
+      return { kind: "note", text: queue.visitors.length > 0 ? `담을 고객을 먼저 골라 주세요.\n${isTouch() ? "대기 고객을 누르면 돼요." : "빈 찾기 칸에서 ↓로 대기 고객에 가서 Enter를 누르면 돼요."}` : "고객을 먼저 대기에 넣고 골라 주세요." };
     }
     if (panelBusy === SENDING || !entryRef.current) return { kind: "note", text: "기록하는 중이라 아직 담지 않았어요. 끝난 뒤에 다시 찍어 주세요.", afterRecord: true };
     entryRef.current.scan(code);
@@ -233,6 +234,8 @@ export function ProvideTab() {
     <div
       className={cn(
         "grid min-h-0 flex-1 gap-[18px]",
+        // 세로로 세운 태블릿: 점수 쪽을 더 좁혀, 담은 물품의 빼기 단추가 옆으로 밀려나지 않게 한다.
+        "@max-[699px]:grid-cols-[minmax(0,1fr)_240px] @max-[699px]:gap-3",
         // 좁은 창: 대기 줄이 위에 가로로, 아래에 담기와 점수. 넓으면(FHD) 왼쪽부터 대기 → 담기 → 점수·기록.
         "grid-cols-[minmax(0,1fr)_300px] grid-rows-[auto_minmax(0,1fr)] @min-[1000px]:grid-cols-[minmax(0,1fr)_360px]",
         "@min-[1180px]:grid-cols-[300px_minmax(0,1fr)_400px] @min-[1180px]:grid-rows-[minmax(0,1fr)]",
@@ -315,7 +318,10 @@ function NoVisitor({ waiting, focusSearch }: { waiting: boolean; focusSearch: ()
     <>
       <section aria-label="담기" className="flex min-h-0 min-w-0 items-center justify-center rounded-panel bg-surface shadow-card">
         {waiting ? (
-          <EmptyState title="담을 고객을 골라 주세요">{"대기 고객을 누르거나, 빈 찾기 칸에서 ↓로 가서\nEnter를 누르면 담을 수 있어요."}</EmptyState>
+          <EmptyState title="담을 고객을 골라 주세요">
+            <span className="touch:hidden">{"대기 고객을 누르거나, 빈 찾기 칸에서 ↓로 가서\nEnter를 누르면 담을 수 있어요."}</span>
+            <span className="hidden touch:inline">대기 고객을 누르면 담을 수 있어요.</span>
+          </EmptyState>
         ) : (
           <EmptyState title="지금 담을 고객이 없어요">{"고객 찾기에서 온 고객 이름을 찾아 대기에 넣고 고르면,\n그 고객에게 담을 수 있어요."}</EmptyState>
         )}
