@@ -20,7 +20,7 @@ const NAMES = "white|black|gray|grey|red|green|blue|yellow|orange|purple|pink|br
 const PALETTE = "slate|gray|zinc|neutral|stone|red|orange|amber|yellow|lime|green|emerald|teal|cyan|sky|blue|indigo|violet|purple|fuchsia|pink|rose";
 const LITERAL = [
   // #fff, #ffffffcc. 글자 코드(&#39;), 화면 안 링크(href="#add", to="/x#add"), 그림 조각(url(#fade)), CSS의 id 고르기(#add {)는 아니다.
-  /(?<!&|url\(["']?|\b(?:to=\{?|(?:href|hash)\s*[=:]\s*\{?)["'`][^"'`\s]*)#(?:[0-9a-f]{8}|[0-9a-f]{6}|[0-9a-f]{3,4})\b(?!-)(?![^:;"'`]*\{\s*$)/i,
+  /(?<!&|url\(["']?|\b(?:to=\{?|(?:href|hash)\s*[=:]\s*\{?)["'`][^"'`\s]*)#(?:[0-9a-f]{8}|[0-9a-f]{6}|[0-9a-f]{3,4})\b(?!-)(?![^;"'`]*\{\s*$)/i,
   // rgb(0 0 0), oklch(…)
   /\b(?:rgba?|hsla?|hwb|lab|lch|oklab|oklch|color)\(\s*[\d.]/i,
   // color: "red", fill="white", background: black;
@@ -86,6 +86,7 @@ describe("색 묶음(토큰)", () => {
       `<Link to="/records#face">`,
       `fill="url(#fade)"`,
       `#add {`,
+      `#add:hover {`,
       `&#039;`,
       `backgroundColor: "transparent"`,
     ];
