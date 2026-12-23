@@ -77,6 +77,8 @@ export function leaveBehind(el: HTMLElement, box: HTMLElement, at: DOMRect, fram
   el.setAttribute("inert", "");
   el.setAttribute("aria-hidden", "true");
   el.dataset.leaving = "";
+  // 떠 있는 창이 있는지 보는 코드(단축키를 넘길지 등)가 나가는 그림을 창으로 세지 않게.
+  if (el.matches('[role="dialog"], [role="alertdialog"]')) el.removeAttribute("role");
   // id나 판 이름으로 찾는 코드(초점 옮기기 등)에 잡히지 않게. 고르기 칸(radio)은 이름이 같으면 진짜 칸의 고름을 빼앗는다.
   for (const n of [el, ...el.querySelectorAll("[id], [name], [data-row], .side-panel")]) {
     for (const a of ["id", "name", "data-row"]) n.removeAttribute(a);

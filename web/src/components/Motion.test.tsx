@@ -152,6 +152,24 @@ describe("들고 나는 줄", () => {
     expect(of("나")).toHaveLength(0);
   });
 
+  it("마지막 줄이 빠져 목록째 사라질 때도, 그러기로 한 목록이면 그림이 옅어진다", async () => {
+    for (const fade of [true, false]) {
+      const list = (on: boolean) => (
+        <MotionProvider>
+          <section>{on ? <ul {...(fade && { "data-fade-last": "" })}><MotionItem place="가">가</MotionItem></ul> : <p>아무도 없어요</p>}</section>
+        </MotionProvider>
+      );
+      const parent = vi.spyOn(HTMLElement.prototype, "offsetParent", "get").mockImplementation(function (this: HTMLElement) {
+        return this.closest("section");
+      });
+      const { rerender, unmount } = render(list(true));
+      await act(async () => rerender(list(false)));
+      expect(document.querySelectorAll("section > li[data-leaving]")).toHaveLength(fade ? 1 : 0);
+      parent.mockRestore();
+      unmount();
+    }
+  });
+
   it("움직임 줄이기면 기능을 받지 않고 바로 빠진다", async () => {
     stubReducedMotion();
     show();

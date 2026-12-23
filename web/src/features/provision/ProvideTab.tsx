@@ -202,7 +202,7 @@ export function ProvideTab() {
     >
       <section
         aria-labelledby="queue-title"
-        className="col-span-2 grid min-h-0 min-w-0 grid-cols-[260px_minmax(0,1fr)] gap-3 @min-[1180px]:col-span-1 @min-[1180px]:flex @min-[1180px]:flex-col"
+        className="relative col-span-2 grid min-h-0 min-w-0 grid-cols-[260px_minmax(0,1fr)] gap-3 @min-[1180px]:col-span-1 @min-[1180px]:flex @min-[1180px]:flex-col"
       >
         <div className="flex shrink-0 flex-col gap-3">
           <h2 id="queue-title" className="flex items-baseline gap-2 text-[16px] font-extrabold text-forest">
@@ -213,6 +213,7 @@ export function ProvideTab() {
         {queue.visitors.length > 0 ? (
           <ul
             aria-label="대기 고객"
+            data-fade-last=""
             className="relative -m-1 flex min-h-0 min-w-0 gap-2 overflow-x-auto overscroll-contain p-1 @min-[1180px]:flex-1 @min-[1180px]:flex-col @min-[1180px]:overflow-x-visible @min-[1180px]:overflow-y-auto"
           >
             <MotionList initial={opened.current}>

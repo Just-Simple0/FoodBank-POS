@@ -66,14 +66,20 @@ export function MotionItem({ place, ...rest }: Omit<ComponentProps<typeof m.li>,
     // 자리를 재는 데 끼어들지 않게 투명도만.
     const li = el.current;
     const ul = li?.parentElement;
+    // 마지막 줄이 빠지면 목록째 사라지는 곳(data-fade-last)에서는 그 바깥에 그림을 남긴다. 아래가 바로 올라오는 곳에서는 겹치므로 남기지 않는다.
+    const outside = ul && "fadeLast" in ul.dataset ? ul.offsetParent : null;
     if (shown?.current) play(li, [{ opacity: 0 }, { opacity: 1 }], DUR.base);
     return () => {
       if (!li || !ul) return;
       const at = li.getBoundingClientRect();
       queueMicrotask(() => {
-        if (li.isConnected || !ul.isConnected) return;
-        clearLeaving(ul);
-        leaveBehind(li, ul, at, [{}, { opacity: 0 }], DUR.fast);
+        if (li.isConnected) return;
+        if (ul.isConnected) {
+          clearLeaving(ul);
+          leaveBehind(li, ul, at, [{}, { opacity: 0 }], DUR.fast);
+        } else if (outside instanceof HTMLElement && outside.isConnected && outside !== document.body) {
+          leaveBehind(li, outside, at, [{}, { opacity: 0 }], DUR.fast);
+        }
       });
     };
     // 처음 그려질 때만.
