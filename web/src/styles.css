@@ -264,6 +264,24 @@
 }
 
 /*
+ * 직접 칠 수도 있는 고르는 칸(datalist): 브라우저 화살표는 커서를 올려야 보이고 모양도 달라서, 투명하게 넓혀 누르는 자리로만 쓴다.
+ * 보이는 화살표는 ComboArrow가 그린다.
+ */
+@utility combo {
+  position: relative;
+  &::-webkit-calendar-picker-indicator {
+    position: absolute;
+    inset: 0 0 0 auto;
+    width: 44px;
+    height: 100%;
+    margin: 0;
+    padding: 0;
+    opacity: 0 !important;
+    cursor: pointer;
+  }
+}
+
+/*
  * 문 앞 화면(접속·PIN): 왼쪽 숲색 띠의 너비. 짧은 알림(Toaster)도 오른쪽 안내 가운데에 오게 같은 값을 쓴다.
  * 띠가 위로 올라가는 좁은 창에서는 알림을 화면 가운데에 둔다.
  */

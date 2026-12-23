@@ -1,19 +1,23 @@
-const dateTime = new Intl.DateTimeFormat("ko-KR", {
+const dateTime = new Intl.DateTimeFormat("en-CA", {
   year: "numeric",
   month: "2-digit",
   day: "2-digit",
   hour: "2-digit",
   minute: "2-digit",
-  hour12: false,
+  hourCycle: "h23",
   timeZone: "Asia/Seoul",
 });
 
-/** 서버의 ISO 시각을 한국 시간으로 "2026. 12. 16. 14:05"처럼(기간 거르기·엑셀·검색과 같은 날짜가 되게). 없으면 "-". */
+/**
+ * 서버의 ISO 시각을 한국 시간으로 "2026. 12. 6. 09:05"처럼(기간 거르기·엑셀·검색과 같은 날짜가 되게). 없으면 "-".
+ * 화면의 시각은 모두 이 모양이다: 월·일은 formatDay처럼 0을 붙이지 않고, 시각은 24시간 두 자리.
+ */
 export function formatDateTime(iso: string | null | undefined): string {
   if (!iso) return "-";
   const d = new Date(iso);
   if (Number.isNaN(d.getTime())) return "-";
-  return dateTime.format(d);
+  const p = Object.fromEntries(dateTime.formatToParts(d).map((x) => [x.type, x.value]));
+  return `${p.year}. ${Number(p.month)}. ${Number(p.day)}. ${p.hour}:${p.minute}`;
 }
 
 const count = new Intl.NumberFormat("ko-KR");

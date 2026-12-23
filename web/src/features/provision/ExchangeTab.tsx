@@ -28,7 +28,7 @@ import { cartReducer, cartTotal, emptyCart, lineKey, type CartAction, type CartL
 import { CustomerSearch, KeyHint } from "./CustomerSearch";
 import { limitChips, pointParts, type ServerWarnings } from "./limits";
 import { NoteField } from "./NoteField";
-import { ProductEntry, type EntryBusy, type ProductEntryHandle } from "./ProductEntry";
+import { ProductEntry, SEARCHING, type EntryBusy, type ProductEntryHandle } from "./ProductEntry";
 import { RecordBar, Why, wideButton, type RecordBarHandle } from "./RecordBar";
 import { diffText, LimitChips, ScoreCard } from "./ScoreCard";
 import { useCartShortcuts } from "./useCartShortcuts";
@@ -235,7 +235,8 @@ function listColumns(onPick: (p: Provision) => void): ColumnDef<Provision>[] {
       header: "받은 것",
       enableSorting: false,
       cell: ({ row: { original: p } }) => (
-        <span className="flex min-h-[55px] flex-wrap items-center gap-x-3.5 gap-y-1.5">
+        // 좁은 창에서 막대가 품목 위로 올라가도 줄의 윗선에 붙지 않게 위아래를 띄운다.
+        <span className="flex min-h-[55px] flex-wrap items-center gap-x-3.5 gap-y-1.5 py-2">
           <PointBox line parts={pointParts(p.items, [])} className="w-[150px] shrink-0" />
           <span className="min-w-0 flex-1 basis-[200px]">
             {p.items.map((i) => (i.quantity > 1 ? `${i.name} ×${i.quantity}` : i.name)).join(", ")}
@@ -339,8 +340,8 @@ function ExchangeEditor({
   }, [sending, onSendingChange]);
 
   const blocked =
-    entryBusy === "scan"
-      ? "바코드를 찾는 중이에요. 다 담기면 기록할 수 있어요."
+    entryBusy === "scan" || entryBusy === "search"
+      ? SEARCHING[entryBusy]
       : entryBusy === "create" || entryBusy === "save"
         ? "처음 보는 바코드 칸이 열려 있어요. 등록하거나 닫으면 기록할 수 있어요."
         : lines.length === 0
@@ -494,7 +495,17 @@ function ExchangeEditor({
           ) : (
             <div className="shrink-0">
               <Button variant="primary" size="lg" className={wideButton} keys={["Ctrl", "Enter"]} pending={locked} disabled={!!blocked} onClick={submit}>
-                <span className="num">{noteOnly ? "비고 고치기" : `교환 기록 · ${formatPoints(from)}점 → ${formatPoints(total)}점`}</span>
+                <span className="num min-w-0 truncate">
+                  {noteOnly ? (
+                    "비고 고치기"
+                  ) : (
+                    <>
+                      교환 기록{" "}
+                      {/* 좁은 기둥(300px)에서는 키 꼬리표가 밀려 나가서 뺀다. 두 점수는 위 점수 상자에 있다. */}
+                      <span className="@max-[1000px]:hidden">{`· ${formatPoints(from)}점 → ${formatPoints(total)}점`}</span>
+                    </>
+                  )}
+                </span>
               </Button>
               {blocked && <Why>{blocked}</Why>}
             </div>

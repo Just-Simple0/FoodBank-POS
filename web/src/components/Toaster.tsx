@@ -16,7 +16,8 @@ export function Toaster() {
       gap={10}
       offset={{ top: 14 }}
       containerAriaLabel="알림"
-      style={{ left: "calc(50% + var(--toast-shift, 0px))" }}
+      // 자리는 폭 없는 가운데 선 하나로 두고, 알림마다 제 폭의 절반만큼 왼쪽으로 옮긴다(길이가 달라도 저마다 가운데).
+      style={{ left: "calc(50% + var(--toast-shift, 0px))", right: "auto", width: 0 }}
       icons={{
         success: <Icon name="check" />,
         info: <Icon name="info" />,
@@ -28,7 +29,7 @@ export function Toaster() {
         closeButtonAriaLabel: "닫기",
         classNames: {
           toast:
-            "flex w-max max-w-[min(92vw,40rem)] items-center gap-2.5 rounded-toast bg-forest py-[11px] pr-[18px] pl-4 text-[15px] font-semibold text-on shadow-toast",
+            "left-0! flex w-max! -translate-x-1/2 max-w-[min(92vw,40rem)] items-center gap-2.5 rounded-toast bg-forest py-[11px] pr-[18px] pl-4 text-[15px] font-semibold text-on shadow-toast",
           icon: "flex shrink-0 items-center",
           title: "keep-lines",
           description: "text-on-soft",

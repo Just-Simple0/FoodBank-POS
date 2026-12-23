@@ -77,7 +77,7 @@ export function Big({ value, unit, size = "lg", children }: { value: number; uni
   const compact = useCompact();
   return (
     <div className="flex min-w-0 flex-wrap items-baseline gap-x-1.5 gap-y-1">
-      <p className="flex items-baseline gap-1.5">
+      <p className="flex items-baseline gap-1.5 whitespace-nowrap">
         <b
           className={cn(
             "num leading-[1.1] font-extrabold tracking-[-0.03em]",

@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState, type CSSProperties, type Keyboard
 import { createPortal } from "react-dom";
 import { Link } from "react-router";
 import { useStoreBarcodes, type Product } from "../../api/products";
-import { Button } from "../../components/Button";
+import { Button, IconButton } from "../../components/Button";
 import { Checkbox } from "../../components/Check";
 import { EmptyState } from "../../components/EmptyState";
 import { ErrorBox } from "../../components/ErrorBox";
@@ -141,8 +141,20 @@ export function BarcodePrintPage({ onClose, onAdd }: { onClose: () => void; onAd
                 e.preventDefault();
                 boxes()[0]?.focus();
               }}
-              className={inputClass(false, "pl-[41px]")}
+              className={inputClass(false, "pr-11 pl-[41px] [&::-webkit-search-cancel-button]:hidden")}
             />
+            {q && (
+              <IconButton
+                icon="x"
+                label="찾는 말 지우기"
+                size="sm"
+                className="absolute top-1/2 right-2 -translate-y-1/2"
+                onClick={() => {
+                  setQ("");
+                  searchRef.current?.focus();
+                }}
+              />
+            )}
           </div>
           <div className="flex shrink-0 flex-wrap items-center justify-between gap-x-3 gap-y-1">
             <p role="status" className="text-[13.5px] text-mut">
@@ -202,7 +214,7 @@ export function BarcodePrintPage({ onClose, onAdd }: { onClose: () => void; onAd
                 ? `고른 바코드 ${formatCount(chosen.length)}개 · A4 ${formatCount(sheets.length)}장 · 한 장에 24칸(3×8)`
                 : "인쇄할 바코드를 왼쪽에서 골라 주세요."}
             </p>
-            <span className="flex gap-2">
+            <span className="ml-auto flex gap-2">
               <Button keys={["Esc"]} onClick={onClose}>
                 닫기
               </Button>

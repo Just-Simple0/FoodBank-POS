@@ -451,7 +451,7 @@ function NoCustomers({ asked, manager, onImport, onAdd }: { asked: ListParams; m
     return (
       <div role="status">
         <EmptyState title={`${josa(`‘${asked.q}’`, "(으)로")} 찾은 고객이 없어요`}>
-          {`다른 낱말로 찾아보세요.${asked.status === "지원" ? " \n지원이 아닌 고객은 위에서 ‘전체’를 골라 찾아요." : ""}`}
+          {`다른 낱말로 찾아보세요.${asked.status ? ` \n${josa(asked.status, "이/가")} 아닌 고객은 위에서 ‘전체’를 골라 찾아요.` : ""}`}
         </EmptyState>
       </div>
     );

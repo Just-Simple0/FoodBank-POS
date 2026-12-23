@@ -220,6 +220,29 @@ describe("전체 찾기(Ctrl+K)", () => {
     expect(await screen.findByRole("dialog", { name: "고객 추가" })).toBeInTheDocument();
   });
 
+  it.each([
+    ["8801234567893", "없는 바코드예요(8801234567893)", /이 바코드로 등록한 상품이 아직 없어요/],
+    ["8801234567890", "‘8801234567890’과 맞는 것이 없어요", /바코드 숫자가 맞지 않아요/],
+    ["2817", "‘2817’과 맞는 것이 없어요", /전화 끝 4자리를 다시 확인해/],
+  ])("숫자만(%s) 쳐서 없으면 고객 등록을 권하지 않고, 스캐너의 Enter로 고객 추가 창이 열리지 않는다", async (code, title, help) => {
+    mockFetch({
+      "GET /api/me": () => ({ body: staff() }),
+      [`GET /api/customers?q=${code}`]: () => ({ body: page([]) }),
+      [`GET /api/products/search?q=${code}`]: () => ({ body: { products: [] } }),
+    });
+    renderApp();
+    await screen.findByRole("navigation", { name: "메뉴" });
+    ctrlK();
+    // 스캐너처럼 숫자 뒤에 바로 Enter.
+    await userEvent.type(await finder(), `${code}{Enter}`);
+    expect(await screen.findByText(title)).toBeInTheDocument();
+    expect(screen.getByText(help)).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "고객 등록하기" })).not.toBeInTheDocument();
+    await userEvent.keyboard("{Enter}");
+    expect(screen.getByRole("dialog", { name: "전체 찾기" })).toBeInTheDocument();
+    expect(screen.queryByRole("dialog", { name: "고객 추가" })).not.toBeInTheDocument();
+  });
+
   it("다섯 명이 넘으면 고객 탭에서 더 보기로 넘긴다", async () => {
     const many = Array.from({ length: 7 }, (_, i) => cust({ id: i + 1, name: `김하나${i}` }));
     mockFetch({

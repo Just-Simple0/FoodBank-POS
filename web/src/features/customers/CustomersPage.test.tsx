@@ -147,6 +147,16 @@ describe("고객 목록", () => {
     expect(await screen.findByText("아직 고객이 없어요")).toBeInTheDocument();
   });
 
+  it.each([
+    ["중단", "중단이 아닌 고객은 위에서 ‘전체’를 골라 찾아요"],
+    ["제외", "제외가 아닌 고객은 위에서 ‘전체’를 골라 찾아요"],
+  ])("상태를 %s(으)로 거르고 못 찾으면 거르개 때문일 수 있다고 알린다", async (state, hint) => {
+    routes({ [`GET /api/customers?q=${encodeURIComponent("박가")}&status=${encodeURIComponent(state)}&sort=lastVisit&dir=desc`]: () => ({ body: page([]) }) });
+    renderApp(`/customers?q=${encodeURIComponent("박가")}&status=${encodeURIComponent(state)}`);
+    expect(await screen.findByText("‘박가’로 찾은 고객이 없어요")).toBeInTheDocument();
+    expect(screen.getByText(new RegExp(hint))).toBeInTheDocument();
+  });
+
   it("담당자가 찾는 고객이 없을 때는 지원 아닌 고객 이야기를 하지 않는다", async () => {
     routes({ [`GET /api/customers?q=${encodeURIComponent("박가")}&sort=lastVisit&dir=desc`]: () => ({ body: page([]) }) }, staffMe());
     renderApp(`/customers?q=${encodeURIComponent("박가")}`);

@@ -115,6 +115,8 @@ function Steps({ current }: { current: number }) {
 }
 
 const cardClass = "rounded-panel bg-surface shadow-card";
+/** 파일 고르기의 두 카드. 넓으면 카드 안에서 넘기고, 좁으면 화면째 넘긴다(그때는 내용보다 낮아지지 않게 min-h-0을 두지 않는다). */
+const paneClass = "flex flex-col gap-4 p-6 min-[1100px]:min-h-0 min-[1100px]:overflow-y-auto";
 
 function PickFile({
   mode,
@@ -196,7 +198,7 @@ function PickFile({
 
   return (
     <div className="grid min-h-0 flex-1 gap-5 max-[1099px]:overflow-y-auto max-[1099px]:p-1 min-[1100px]:grid-cols-2 min-[1100px]:grid-rows-[minmax(0,1fr)]">
-      <section aria-labelledby={titleId} className={cn(cardClass, "flex min-h-0 flex-col gap-4 overflow-y-auto p-6 max-[1099px]:overflow-visible")}>
+      <section aria-labelledby={titleId} className={cn(cardClass, paneClass)}>
         <h3 id={titleId} className="text-[17px] font-bold text-forest">
           상태는 어떻게 할까요?
         </h3>
@@ -228,7 +230,7 @@ function PickFile({
         <Note>이름·생년월일이 같은 고객은 있던 고객으로 보고, 빈 칸이 아닌 값만 고쳐요.</Note>
       </section>
 
-      <section aria-label="파일 고르기" className={cn(cardClass, "flex min-h-0 flex-col gap-4 overflow-y-auto p-6 max-[1099px]:overflow-visible")}>
+      <section aria-label="파일 고르기" className={cn(cardClass, paneClass)}>
         <div
           onClick={() => !reading && fileRef.current?.click()}
           onDragOver={(e) => {

@@ -69,7 +69,7 @@ describe("상품 목록과 판", () => {
     await waitFor(() => expect(router.state.location.pathname).toBe("/products/2"));
     expect(await field("상품 이름")).toHaveValue("김치 소분 500g");
     await waitFor(() => expect(screen.getByLabelText("상품 이름")).toHaveFocus());
-    expect(screen.getByText(/등록 2026\. 12\. 18\. 오전 10:12/)).toBeInTheDocument();
+    expect(screen.getByText(/등록 2026\. 12\. 18\. 10:12/)).toBeInTheDocument();
     // 좁아진 표는 등록일을 뺀다
     expect(screen.queryByRole("columnheader", { name: /등록일/ })).not.toBeInTheDocument();
     await user.keyboard("{Escape}");
@@ -356,7 +356,10 @@ describe("바코드 인쇄", () => {
     await user.type(screen.getByLabelText("상품 찾기"), "26호");
     await user.click(screen.getByRole("checkbox", { name: "모두 고르기" }));
     expect(screen.getByText("가게용 바코드 26개 · 고른 것 25개")).toBeInTheDocument();
-    await user.clear(screen.getByLabelText("상품 찾기"));
+    // 앱의 × 로 지우면 커서는 찾기 칸에 남는다.
+    await user.click(screen.getByRole("button", { name: "찾는 말 지우기" }));
+    expect(screen.getByLabelText("상품 찾기")).toHaveValue("");
+    expect(screen.getByLabelText("상품 찾기")).toHaveFocus();
 
     await user.keyboard("{Control>}p{/Control}");
     expect(print).toHaveBeenCalledTimes(1);
