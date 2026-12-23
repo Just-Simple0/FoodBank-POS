@@ -13,6 +13,7 @@ import { Note } from "../../components/Note";
 import { SidePanel, SplitView } from "../../components/SidePanel";
 import { Tag } from "../../components/Tag";
 import { toastError, toastSuccess } from "../../components/toast";
+import { cn } from "../../lib/cn";
 import { formatCount } from "../../lib/format";
 import { APPROVAL_STATUS_LABEL, approvalTypeLabel } from "../admin/labels";
 import { usePanelList } from "../admin/usePanelList";
@@ -25,23 +26,41 @@ import { decidedText, HIDDEN_CUSTOMER, noteWasSaved, requestLabel, requestSummar
 /** 서버가 최근 100건까지만 준다. 쪽을 나누지 않고 한 번에 보인다. */
 const MAX_REQUESTS = 100;
 
-function TargetCell({ a }: { a: Approval }) {
+/**
+ * 판이 열리고 닫혀도 줄 높이가 같게, 높은 줄(꼬리말·거부 사유가 있는 줄)은 양쪽에서 똑같이 한 줄씩 더 둔다. 달라지면 아래 줄이 모두 오르내려 글이 한 번 비었다 나온다.
+ * 꼬리말은 넓을 때 '내용' 칸, 판이 열리면(내용 칸이 없다) '대상' 칸 아래에 있다. 내용 칸이 숨는 창에서는 둘 다 없다.
+ */
+const SUB = "num mt-[3px] truncate text-[12.5px] text-mut";
+
+function TargetCell({ a, split }: { a: Approval; split: boolean }) {
   const t = requestTarget(a);
-  if (t.name === null) return <span className="text-mut">{HIDDEN_CUSTOMER}</span>;
+  const { sub } = requestSummary(a);
   return (
-    <span className="num flex max-w-72 items-baseline gap-1.5" title={[t.name, t.meta].filter(Boolean).join(" ")}>
-      <b className="min-w-0 truncate font-bold">{t.name}</b>{" "}
-      {t.meta && <span className="shrink-0 whitespace-nowrap text-mut">{t.meta}</span>}
-    </span>
+    <>
+      {t.name === null ? (
+        <span className="block truncate text-mut">{HIDDEN_CUSTOMER}</span>
+      ) : (
+        <span className="num flex items-baseline gap-1.5 overflow-hidden" title={[t.name, t.meta].filter(Boolean).join(" ")}>
+          <b className="min-w-0 truncate font-bold">{t.name}</b>{" "}
+          {t.meta && <span className="shrink-0 whitespace-nowrap text-mut">{t.meta}</span>}
+        </span>
+      )}
+      {/* 넓을 때는 자리만 두어, 판을 열 때 이름이 위로 튀지 않게(내용 칸의 첫 줄과도 나란하다). */}
+      {sub && (
+        <span aria-hidden={!split || undefined} className={cn(SUB, "block max-[1439px]:hidden")} title={split ? sub : undefined}>
+          {split ? sub : "\u00a0"}
+        </span>
+      )}
+    </>
   );
 }
 
 function SummaryCell({ a }: { a: Approval }) {
   const { text, sub } = requestSummary(a);
   return (
-    <span className="num block max-w-[26rem]" title={text}>
+    <span className="num block" title={text}>
       <span className="block truncate">{text}</span>
-      {sub && <span className="mt-[3px] block text-[12.5px] text-mut">{sub}</span>}
+      {sub && <span className={cn(SUB, "block")}>{sub}</span>}
     </span>
   );
 }
@@ -51,10 +70,11 @@ function ResultCell({ a, full }: { a: Approval; full: boolean }) {
     <>
       <span className="flex items-center gap-2 whitespace-nowrap">
         <Tag tone={STATUS_TONE[a.status]}>{APPROVAL_STATUS_LABEL[a.status]}</Tag>
-        {full && a.status !== "pending" && <span className="num text-[13.5px] text-mut">{decidedText(a)}</span>}
+        {full && a.status !== "pending" && <span className="num min-w-0 truncate text-[13.5px] text-mut">{decidedText(a)}</span>}
       </span>
-      {full && a.status === "rejected" && (
-        <span className="mt-1 line-clamp-2 max-w-[420px] text-[13.5px] leading-[1.45] break-words text-red" title={a.note ?? undefined}>
+      {a.status === "rejected" && (
+        // 긴 사유는 줄이고, 다 적은 글은 판에서 본다.
+        <span className="mt-1 block truncate text-[13.5px] leading-[1.45] text-red" title={a.note ?? undefined}>
           {a.note ? `사유: ${a.note}` : <span className="text-mut">사유를 적지 않았어요.</span>}
         </span>
       )}
@@ -62,24 +82,30 @@ function ResultCell({ a, full }: { a: Approval; full: boolean }) {
   );
 }
 
-/** 칸. 좁은 창에서는 덜 중요한 칸부터 감춘다(모두 오른쪽 판에서 볼 수 있다). */
+/** 칸. 폭을 적지 않은 칸(내용, 없으면 대상)이 남는 자리를 갖는다. 좁은 창에서는 덜 중요한 칸부터 감춘다(모두 오른쪽 판에서 볼 수 있다). */
 function columnsOf(split: boolean): ColumnDef<Approval>[] {
   return [
     {
       id: "at",
       header: "요청 시각",
       accessorFn: (a) => a.requestedAt,
-      meta: { className: split ? "whitespace-nowrap max-[1339px]:hidden" : "whitespace-nowrap" },
+      meta: { className: cn("w-[132px] whitespace-nowrap", split && "max-[1339px]:hidden") },
       cell: ({ row }) => <span className="num">{shortWhen(row.original.requestedAt)}</span>,
     },
     {
       id: "type",
       header: "유형",
       accessorFn: (a) => approvalTypeLabel(a.type),
-      meta: { className: split ? "max-[1519px]:hidden" : undefined },
+      meta: { className: cn("w-[160px]", split && "max-[1519px]:hidden") },
       cell: ({ row }) => <Tag tone={requestTone(row.original.type)}>{approvalTypeLabel(row.original.type)}</Tag>,
     },
-    { id: "target", header: "대상", enableSorting: false, cell: ({ row }) => <TargetCell a={row.original} /> },
+    {
+      id: "target",
+      header: "대상",
+      enableSorting: false,
+      meta: { className: split ? undefined : "min-[1440px]:w-[340px]" },
+      cell: ({ row }) => <TargetCell a={row.original} split={split} />,
+    },
     ...(split
       ? []
       : [{ id: "summary", header: "내용", enableSorting: false, meta: { className: "max-[1439px]:hidden" }, cell: ({ row }) => <SummaryCell a={row.original} /> } satisfies ColumnDef<Approval>]),
@@ -87,6 +113,7 @@ function columnsOf(split: boolean): ColumnDef<Approval>[] {
       id: "status",
       header: "결과",
       accessorFn: (a) => APPROVAL_STATUS_LABEL[a.status],
+      meta: { className: split ? "w-[272px] max-[1519px]:w-[150px]" : "w-[452px] max-[1439px]:w-[340px] max-[1199px]:w-[290px]" },
       cell: ({ row }) => <ResultCell a={row.original} full={!split} />,
     },
   ];
@@ -208,6 +235,7 @@ export function RequestsTab({ openId }: { openId: number | null }) {
         ) : (
           <DataTable
             fill
+            tableClass="table-fixed"
             label="내가 보낸 승인 요청"
             columns={columns}
             data={rows}

@@ -134,7 +134,7 @@ export function DevicesCard() {
               if (e.key !== "Delete") return;
               e.preventDefault();
               if (e.repeat) return;
-              if (d.current) toastError(null, "지금 쓰는 기기는 해제할 수 없어요.");
+              if (d.current) toastError(null, "지금 쓰는 기기는 해제할 수 없어요.", "device-current");
               else if (canRevoke(d)) {
                 setTarget(d);
                 setAsking(true);
@@ -143,7 +143,14 @@ export function DevicesCard() {
             focusRowsRef={focusRows}
             footHint={
               <span className="flex items-center gap-1">
-                <Kbd keys={["↑", "↓"]} /> 옮기기 · <Kbd keys={["Delete"]} /> 해제
+                <Kbd keys={["↑", "↓"]} /> 옮기기
+                {/* 해제할 수 있는 기기가 있을 때만 알린다(지금 쓰는 기기 하나뿐이면 누를 일이 없다). */}
+                {devices.data?.some(canRevoke) && (
+                  <>
+                    {" "}
+                    · <Kbd keys={["Delete"]} /> 해제
+                  </>
+                )}
               </span>
             }
             countText={active === undefined ? undefined : `등록 ${active}대 · ${me.maxDevices}대까지`}
@@ -154,7 +161,8 @@ export function DevicesCard() {
         open={asking}
         onOpenChange={setAsking}
         title={target ? `${target.name} 기기를 해제할까요?` : ""}
-        description="해제한 기기로는 이 앱에 들어올 수 없어요. 그 기기로 다시 접속하면 자리가 있을 때 다시 등록돼요. 책임자에게 알림이 가요."
+        // 스스로 해제한 기기는 막히지 않는다(막는 것은 책임자의 해제뿐). 접속하면 자리가 있을 때 서버가 다시 등록한다.
+        description="해제하면 등록된 기기에서 빠져 한 자리가 비어요. 그 기기로 다시 접속하면 자리가 있을 때 다시 등록돼요. 책임자에게 알림이 가요."
         confirmLabel="기기 해제"
         destructive
         // 해제하면 단추가 사라지므로 늘 그 기기의 줄로 돌아간다.

@@ -73,10 +73,11 @@ export function toastInfo(message: string, key?: string) {
   show("info", message, { duration: 3000 }, key);
 }
 
-/** 오류는 사람이 읽을 때까지 남겨 둔다. 서버가 준 안내 문구를 그대로 보여 준다. */
-export function toastError(err: unknown, fallback = "처리하지 못했어요. 잠시 뒤 다시 시도하세요.") {
+/** 오류는 사람이 읽을 때까지 남겨 둔다. 서버가 준 안내 문구를 그대로 보여 준다. key는 toastSuccess와 같다(막힌 키를 거듭 누를 때처럼). */
+export function toastError(err: unknown, fallback = "처리하지 못했어요. 잠시 뒤 다시 시도하세요.", key?: string) {
   const message = err instanceof ApiError ? err.message : fallback;
-  show("error", message, { duration: Infinity, closeButton: true });
+  if (key) forget(key);
+  show("error", message, { duration: Infinity, closeButton: true }, key);
 }
 
 /** 시험용: 기억해 둔 알림 목록을 비운다. */

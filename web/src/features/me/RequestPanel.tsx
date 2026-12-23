@@ -40,9 +40,9 @@ function Rows({ heads, rows }: { heads: readonly string[]; rows: readonly (reado
       <table className="w-full text-[14.5px]">
         <thead>
           <tr className="text-left text-[13px] text-mut [&>th]:h-[34px] [&>th]:bg-surface2 [&>th]:px-4 [&>th]:font-bold">
-            {heads.map((h, i) => (
-              <th key={i} scope="col">
-                {h || <span className="sr-only">칸</span>}
+            {heads.map((h) => (
+              <th key={h} scope="col">
+                {h}
               </th>
             ))}
           </tr>
@@ -138,7 +138,7 @@ function Asked({ a }: { a: Approval }) {
   if (a.type === "customer_bulk_upload")
     return (
       <>
-        <Rows heads={["", "요청한 값"]} rows={uploadRows(a)} />
+        <Rows heads={["항목", "요청한 값"]} rows={uploadRows(a)} />
         {(a.status === "rejected" || a.status === "cancelled") && <Hint>다시 올리려면 고객 탭의 ‘엑셀 올리기’를 써요.</Hint>}
       </>
     );

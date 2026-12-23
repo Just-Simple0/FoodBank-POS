@@ -25,7 +25,8 @@ export function PcCard() {
             checked={on}
             onChange={(next) => {
               setOn(next);
-              toastSuccess(next ? "이 PC에서 알림음을 켰어요." : "이 PC에서 알림음을 껐어요.");
+              // 잇달아 바꿔도 지금 것 하나만 보인다.
+              toastSuccess(next ? "이 PC에서 알림음을 켰어요." : "이 PC에서 알림음을 껐어요.", "alert-sound");
             }}
           >
             막혔을 때 알림음
@@ -48,7 +49,7 @@ export function PcCard() {
           options={TEXT_SIZES}
           onChange={(next) => {
             setSize(next);
-            toastSuccess(next === "large" ? "이 PC에서 글자를 크게 했어요." : "보통으로 했어요.");
+            toastSuccess(next === "large" ? "이 PC에서 글자를 크게 했어요." : "이 PC에서 글자를 보통으로 했어요.", "text-size");
           }}
         />
       </div>
