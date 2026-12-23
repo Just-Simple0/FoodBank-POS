@@ -234,7 +234,9 @@ function listColumns(onPick: (p: Provision) => void): ColumnDef<Provision>[] {
       cell: ({ row: { original: p } }) => (
         <Button size="sm" tabIndex={-1} data-provision={p.id} aria-label={`${formatDateTime(p.providedAt)} 제공 교환하기`} onClick={() => onPick(p)}>
           교환하기
-          <Kbd keys={["Enter"]} className="ml-0.5 hidden! [tr:focus-visible_&]:inline-flex!" />
+          <span className="contents touch:hidden">
+            <Kbd keys={["Enter"]} className="ml-0.5 hidden! [tr:focus-visible_&]:inline-flex!" />
+          </span>
         </Button>
       ),
     },

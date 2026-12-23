@@ -295,7 +295,8 @@ export function DataTable<T>({
                         key={h.id}
                         scope="col"
                         aria-sort={sorted === "asc" ? "ascending" : sorted === "desc" ? "descending" : canSort ? "none" : undefined}
-                        className={cn("h-[42px] px-4 text-[13px] font-bold whitespace-nowrap", sorted ? "text-forest" : "text-mut", align, meta?.className)}
+                        // 여러 줄을 위로 맞춘 표에서도 제목은 가운데에. 손가락용으로 키운 정렬 단추가 있으면 어긋나 보인다.
+                        className={cn("h-[42px] px-4 align-middle! text-[13px] font-bold whitespace-nowrap touch:py-0!", sorted ? "text-forest" : "text-mut", align, meta?.className)}
                       >
                         {canSort ? (
                           <button
