@@ -298,7 +298,7 @@ describe("제공 내역", () => {
     await waitFor(() => expect(router.state.location.pathname).toBe("/records"));
     const saved = await row(/김하늘/);
     await waitFor(() => expect(saved).toHaveFocus());
-    expect(glow!.ids()).toEqual(["7"]);
+    await waitFor(() => expect(glow!.ids()).toEqual(["7"]));
     expect(glow!.columns()).toEqual(["name", "birth"]);
   });
 
@@ -457,6 +457,17 @@ describe("제공 내역", () => {
     await waitFor(() => expect(body(calls, "/api/provisions/7")).toEqual({ version: 1, customerId: 9 }));
   });
 
+  it("명단에 없는 처리자의 이름이 직원과 같으면, 그대로 두는 것이 어느 쪽인지 적는다", async () => {
+    base(me(), {
+      "GET /api/stats/provisions/7": () => ({ body: { provision: prov({ handledBy: "old.staff@example.com", handlerName: "박도움" }), customer: null } }),
+    });
+    renderApp("/records/7");
+    const panel = await screen.findByRole("complementary", { name: "김하늘 고객 제공 내역" });
+    const handler = within(panel).getByLabelText("처리자");
+    await waitFor(() => expect(within(handler).getAllByRole("option").map((o) => o.textContent)).toEqual(["박도움 (지금 기록 그대로)", "김관리", "박도움", "이수아"]));
+    expect(handler).toHaveValue("old.staff@example.com");
+  });
+
   it("저장한 뒤 판이 닫히기 전에, 내가 고친 것을 다른 자리에서 고쳤다고 알리지 않는다", async () => {
     const user = userEvent.setup();
     let now = prov();
@@ -539,6 +550,7 @@ describe("제공 내역", () => {
     expect(body(calls, "/api/provisions/7")).toEqual({ version: 1, handledBy: "park@example.com" });
     // 승인 전엔 줄이 바뀌지 않았으니 고친 표시도 없다
     await row(/김하늘/);
+    await new Promise((r) => setTimeout(r, 80));
     expect(glow!.ids()).toEqual([]);
   });
 

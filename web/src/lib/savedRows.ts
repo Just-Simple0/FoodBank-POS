@@ -1,33 +1,38 @@
-import { useEffect, useLayoutEffect, type RefObject } from "react";
+import { useEffect, useLayoutEffect, useRef, type RefObject } from "react";
 import { DUR, glow } from "./motion";
 
 /** 저장한 줄이 있는 표. */
 export type SavedList = "customers" | "products" | "provisions";
 
 // 저장은 판(CustomerEditor 등)이 하고 줄은 표가 그린다. 새 줄은 목록을 다시 받은 뒤에야 생기므로 잠깐 적어 두고 표가 찾아 쓴다.
-const waiting = new Map<string, { until: number; columns: readonly string[] }>();
+const waiting = new Map<string, { from: number; until: number; columns: readonly string[] }>();
 const tables = new Set<() => void>();
 /** 이만큼 지나도 그 줄이 보이지 않으면(다른 쪽에 있음 등) 잊는다. 뒤늦게 물들면 무엇 때문인지 알 수 없다. */
 const KEEP_MS = 6000;
+/** 저장하면 목록을 다시 받는데, 그 시작이 표에 전해지기까지 조금 걸린다. 그 전에 물들이면 바뀌기 전 값을 강조한다. */
+const SETTLE_MS = 50;
 
 /** 방금 저장한 것. 판이 닫혀 목록에 그 줄이 보이면 초록으로 한 번 물든다. 고친 칸(columns, 표의 열 id)은 더 진하게. */
 export function markSaved(list: SavedList, ids: readonly number[], columns: readonly string[] = []) {
-  for (const id of ids) waiting.set(`${list}/${id}`, { until: Date.now() + KEEP_MS, columns });
-  tables.forEach((look) => look());
+  const from = Date.now() + SETTLE_MS;
+  for (const id of ids) waiting.set(`${list}/${id}`, { from, until: Date.now() + KEEP_MS, columns });
+  setTimeout(() => tables.forEach((look) => look()), SETTLE_MS);
 }
 
 /** 시험이 다음 시험에 저장한 줄을 남기지 않게. */
 export const resetSavedRowsForTest = () => waiting.clear();
 
-/** 표가 부른다: 보이는 줄 가운데 방금 저장한 것을 물들인다. */
-export function useSavedRows(list: SavedList | undefined, body: RefObject<HTMLElement | null>) {
+/** 표가 부른다: 보이는 줄 가운데 방금 저장한 것을 물들인다. 다시 받는 중(refreshing)이면 새 값이 온 뒤에. */
+export function useSavedRows(list: SavedList | undefined, body: RefObject<HTMLElement | null>, refreshing: boolean) {
+  const busy = useRef(refreshing);
   const look = () => {
     if (!list || waiting.size === 0) return;
-    for (const [key, { until, columns }] of waiting) {
+    for (const [key, { from, until, columns }] of waiting) {
       if (Date.now() > until) {
         waiting.delete(key);
         continue;
       }
+      if (busy.current || Date.now() < from) continue;
       const [of, id] = key.split("/");
       const row = of === list && body.current?.querySelector<HTMLElement>(`tr[data-row="${id}"]`);
       // 좁은 창에서 판이 목록을 가리고 있으면 판을 닫을 때까지 기다린다.
@@ -39,12 +44,15 @@ export function useSavedRows(list: SavedList | undefined, body: RefObject<HTMLEl
       for (const td of row.children) if (columns.includes((td as HTMLElement).dataset.col ?? "")) glow(td, "var(--saved2)", DUR.saved, true);
     }
   };
-  useLayoutEffect(look);
+  useLayoutEffect(() => {
+    busy.current = refreshing;
+    look();
+  });
   useEffect(() => {
     if (!list) return;
     tables.add(look);
     return () => void tables.delete(look);
-    // look은 list와 body만 본다(body는 늘 같은 ref).
+    // look은 list와 ref만 본다.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [list]);
 }

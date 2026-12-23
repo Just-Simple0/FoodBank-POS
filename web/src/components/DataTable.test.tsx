@@ -204,6 +204,7 @@ describe("줄의 움직임", () => {
     const tinted = () => stub.played.filter((p) => p.ms === DUR.saved && p.el.matches("tr")).map((p) => (p.el as HTMLElement).dataset.row);
     markSaved("customers", [1]);
     markSaved("products", [2, 9]);
+    vi.advanceTimersByTime(60);
     expect(tinted()).toEqual(["2"]);
     rerender(table([...some, { id: 9, name: "새 상품" }], "b"));
     expect(tinted()).toEqual(["2", "9"]);
@@ -213,10 +214,30 @@ describe("줄의 움직임", () => {
     expect(tinted()).toEqual(["2", "9"]);
   });
 
+  it("목록을 다시 받는 중이면 바뀌기 전 값을 물들이지 않고, 새 값이 온 뒤에 물들인다", () => {
+    vi.useFakeTimers();
+    const at = (data: Row[], refreshing: boolean) => <DataTable label="표" columns={columns} data={data} getRowId={(r) => String(r.id)} savedList="products" onOpenRow={() => {}} refreshing={refreshing} />;
+    const { rerender } = render(at(some, false));
+    markSaved("products", [2], ["name"]);
+    // 다시 받기가 시작됐다고 표가 알기 전에 다시 그려져도(판이 닫힐 때 등) 기다린다
+    rerender(at(some, false));
+    expect(stub.played).toHaveLength(0);
+    rerender(at(some, true));
+    vi.advanceTimersByTime(300);
+    expect(stub.played).toHaveLength(0);
+    const next = some.map((r) => (r.id === 2 ? { ...r, name: "바뀐 이름" } : r));
+    rerender(at(next, false));
+    const tinted = stub.played.filter((p) => p.ms === DUR.saved).map((p) => p.el.textContent);
+    expect(tinted).toHaveLength(2);
+    expect(tinted[1]).toBe("바뀐 이름");
+  });
+
   it("판이 열린 줄은 판이 닫힐 때 물들고, 고친 칸은 더 진하다. 움직임 줄이기여도 보인다", () => {
+    vi.useFakeTimers();
     stubReducedMotion();
     const { rerender } = render(table(some, "a", 2));
     markSaved("products", [2], ["name"]);
+    vi.advanceTimersByTime(60);
     expect(stub.played).toHaveLength(0);
     rerender(table(some));
     expect(stub.played.map((p) => [p.el.tagName, (p.el as HTMLElement).dataset.col, (p.frames as Keyframe[])[0]!.backgroundColor])).toEqual([

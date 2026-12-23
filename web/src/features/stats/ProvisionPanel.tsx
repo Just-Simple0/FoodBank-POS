@@ -67,6 +67,9 @@ export function ProvisionPanel({ provision: latest, customer, manager, onClose, 
   const handlers = useHandlers();
   const staff = handlers.data ?? [];
   const now = base.handledBy ?? "";
+  // 명단의 직원과 이름이 같으면 어느 것이 그대로 두는 것인지 알 수 있게 적는다.
+  const was = handlerOf(base);
+  const unlistedLabel = was === null ? "처리자 없음" : staff.some((h) => h.name === was) ? `${was} (지금 기록 그대로)` : was;
   const nextHandler = handler !== null && handler !== now ? handler : undefined;
   const nameOf = (login: string) => staff.find((h) => h.login === login)?.name ?? login;
   const changed = picked !== null || nextHandler !== undefined;
@@ -263,7 +266,7 @@ export function ProvisionPanel({ provision: latest, customer, manager, onClose, 
               className={selectClass("w-full")}
             >
               {/* 명단에 없는 처리자(예전 기록, 그만둔 직원)는 원래 이름 그대로 맨 위에 두어, 고르지 않으면 바뀌지 않는다. */}
-              {!staff.some((h) => h.login === now) && <option value={now}>{handlerOf(base) ?? "처리자 없음"}</option>}
+              {!staff.some((h) => h.login === now) && <option value={now}>{unlistedLabel}</option>}
               {staff.map((h) => (
                 <option key={h.login} value={h.login}>
                   {/* 이름이 같은 직원이 있으면 계정까지 보여 가린다. */}
