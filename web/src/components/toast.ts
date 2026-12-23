@@ -5,7 +5,8 @@ import { ApiError } from "../api/client";
  * 짧은 알림(4판). 화면 위쪽 가운데에 한 번에 3개까지, 새 알림이 맨 위.
  * 잘 됐다는 알림은 3초쯤 뒤 사라지고, 오류는 닫을 때까지 남는다.
  * 4번째가 오면 가장 오래된 잘 됐다는 알림(안내 포함)부터 뺀다. 닫지 않은 오류 3개가 떠 있으면
- * 새 잘 됐다는 알림·안내는 띄우지 않고(오류를 밀어내지 않는다), 새 오류만 가장 오래된 오류 자리에 띄운다.
+ * 새 잘 됐다는 알림·안내는 띄우지 않고(오류를 밀어내지 않는다), 새 오류와 되돌리기가 있는 알림만 가장 오래된 오류 자리에 띄운다.
+ * 되돌리기는 그 알림에만 있어서, 띄우지 않으면 되돌릴 길이 없다.
  */
 export const MAX_TOASTS = 3;
 
@@ -20,7 +21,7 @@ function forget(id: string | number) {
 
 function show(kind: Kind, message: string, options: ExternalToast, id = `t${++seq}`) {
   // 오류는 닫을 때까지 남긴다: 오류로 꽉 찼으면 잘 됐다는 알림·안내는 띄우지 않는다.
-  if (kind !== "error" && open.length >= MAX_TOASTS && open.every((t) => t.kind === "error")) return;
+  if (kind !== "error" && !options.action && open.length >= MAX_TOASTS && open.every((t) => t.kind === "error")) return;
   while (open.length >= MAX_TOASTS) {
     const old = open.find((t) => t.kind !== "error") ?? open[0]!;
     forget(old.id);

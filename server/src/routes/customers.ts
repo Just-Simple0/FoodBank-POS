@@ -70,7 +70,7 @@ const updateBody = (today: () => string) =>
 const batchBody = z.object({
   requestId: batchRequestId,
   customers: batchRows,
-  seen: z.array(z.array(z.number().int().positive()).max(10)).max(MAX_BATCH).default([]),
+  seen: z.array(z.array(z.number().int().positive()).max(1000)).max(MAX_BATCH).default([]),
 });
 /** 점검은 덜 적은 줄도 함께 보낸다(빈 칸·형식은 화면이 본다). */
 const batchCheckBody = z.object({ customers: batchRows.pipe(z.array(z.object({ name: text().pipe(z.string().max(200)), birth: z.string().max(40) }))) });

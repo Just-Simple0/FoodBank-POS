@@ -657,10 +657,12 @@ function PanelFor({ target, manager, onClose, onOpen, onCreated, onCreatedMany, 
 function RowEditor({ form: from, barcodeOwner, finish, onSave }: { form: ProductForm; barcodeOwner?: string; finish: RefObject<(() => boolean) | null>; onSave: (f: ProductForm) => void }) {
   const uid = useId();
   const [form, setForm] = useState(from);
-  const [errors, setErrors] = useState<ProductErrors>(() => {
-    const e = validateProduct(from).errors;
-    return e.barcode || !barcodeOwner ? e : { ...e, barcode: `${josa(`‘${barcodeOwner}’`, "이/가")} 쓰는 바코드예요.` };
-  });
+  /** 빈 칸·형식과, 점검에서 찾은 남의 바코드(바코드를 바꾸지 않은 동안). */
+  const check = (f: ProductForm): ProductErrors => {
+    const e = validateProduct(f).errors;
+    return e.barcode || !barcodeOwner || f.barcode.trim() !== from.barcode.trim() ? e : { ...e, barcode: `${josa(`‘${barcodeOwner}’`, "이/가")} 쓰는 바코드예요.` };
+  };
+  const [errors, setErrors] = useState<ProductErrors>(() => check(from));
   const [madeCode, setMadeCode] = useState<string | null>(null);
   const focusFirst = (e: ProductErrors) => document.getElementById(productFieldId(uid, FIELDS.find((k) => e[k]) ?? "name"))?.focus();
   useEffect(() => {
@@ -670,7 +672,7 @@ function RowEditor({ form: from, barcodeOwner, finish, onSave }: { form: Product
   }, []);
   useEffect(() => {
     finish.current = () => {
-      const e = validateProduct(form).errors;
+      const e = check(form);
       if (Object.keys(e).length > 0) {
         setErrors(e);
         focusFirst(e);

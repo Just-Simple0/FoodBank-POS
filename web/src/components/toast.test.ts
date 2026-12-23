@@ -67,6 +67,15 @@ describe("짧은 알림", () => {
     expect(calls.dismissed).toEqual([calls.shown[1]!.id]);
   });
 
+  it("되돌리기가 있는 알림은 오류 3개가 있어도 가장 오래된 오류 자리에 띄운다", () => {
+    toastError(new Error("a"));
+    toastError(new Error("b"));
+    toastError(new Error("c"));
+    const id = toastUndo("뺐어요", vi.fn());
+    expect(calls.dismissed).toEqual([calls.shown[0]!.id]);
+    expect(calls.shown.at(-1)).toMatchObject({ kind: "success", id });
+  });
+
   it("닫히거나 저절로 사라진 알림은 세지 않는다", () => {
     toastSuccess("1");
     toastSuccess("2");

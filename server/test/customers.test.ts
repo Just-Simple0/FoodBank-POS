@@ -955,6 +955,19 @@ describe("고객 여러 명 한 번에 추가(#38)", () => {
     assert.equal(await count("SELECT count(*) AS n FROM audit_logs WHERE type = 'customer_create' AND data->>'duplicate' = 'true'"), 2);
   });
 
+  it("같은 고객이 열 명이 넘어도, 점검 뒤에 생긴 한 명을 놓치지 않는다", async () => {
+    const one = { name: "박구름", birth: "1950-07-01" };
+    for (let i = 0; i < 10; i++) await customer(one);
+    const check = async () => (await as(manager).post("/api/customers/batch/check", { customers: [one] })).body.rows[0].same.map((x: { id: number }) => x.id) as number[];
+    const send = (seen: number[]) => as(manager).post("/api/customers/batch", { requestId: randomUUID(), customers: [three()[0]!], seen: [seen] });
+    const seen = await check();
+    await customer(one);
+    assert.equal((await send(seen)).status, 409);
+    const again = await check();
+    assert.equal(again.length, 11);
+    assert.equal((await send(again)).status, 201);
+  });
+
   it("점검은 줄마다 같은 고객의 행정구역·최근 방문을 알려 준다. 담당자에게는 지원 고객만", async () => {
     const id = await customer({ name: "박구름", birth: "1950-07-01", region1: "가나동" });
     await customer({ name: "한가람", birth: "1952-04-03", status: "중단" });

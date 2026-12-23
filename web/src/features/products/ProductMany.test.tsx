@@ -212,6 +212,10 @@ describe("상품 여러 개 이어서 추가(#38)", () => {
     await user.keyboard("{Escape}");
     expect(rows()[1]).toHaveFocus();
     await user.keyboard("{Enter}");
+    // 남의 바코드를 그대로 두면 고치기를 끝낼 수 없다
+    await user.keyboard(CTRL_ENTER);
+    expect(screen.getByText("2번째 상품 고치기")).toBeInTheDocument();
+    expect(input("바코드")).toHaveFocus();
     await user.clear(input("바코드"));
     await user.keyboard(CTRL_ENTER);
     expect(screen.getByText("바코드를 찍거나 바코드 만들기를 눌러 주세요.")).toBeInTheDocument();

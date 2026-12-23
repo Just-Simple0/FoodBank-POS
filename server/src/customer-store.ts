@@ -43,7 +43,7 @@ export async function findDuplicates(db: Queryable, name: string, birth: string 
   const { rows } = await db.query<{ id: number }>(
     `SELECT id FROM customers
       WHERE ${NAME_NORM_SQL} = $1 AND birth = $2 AND id <> $3 ${opts.supportOnly ? "AND status = '지원'" : ""}
-      ORDER BY id LIMIT 10`,
+      ORDER BY id`,
     [normalizeName(name), birth, opts.exceptId ?? 0],
   );
   return rows.map((r) => r.id);
@@ -56,7 +56,7 @@ export interface SameCustomer {
   lastVisit: string | null;
 }
 
-/** 줄마다 이름·생년월일이 같은 고객(먼저 등록한 순, 10명까지). 읽기만 하고 잠그지 않는다. 생년월일을 읽을 수 없는 줄은 비워 둔다. */
+/** 줄마다 이름·생년월일이 같은 고객(먼저 등록한 순). 읽기만 하고 잠그지 않는다. 생년월일을 읽을 수 없는 줄은 비워 둔다. */
 export async function sameCustomers(db: Queryable, people: readonly { name: string; birth: string | null }[], supportOnly: boolean): Promise<SameCustomer[][]> {
   const { rows } = await db.query<{ n: number; id: number; region1: string; last_visit: string | null }>(
     `SELECT t.n, c.id, c.region1,
@@ -64,8 +64,7 @@ export async function sameCustomers(db: Queryable, people: readonly { name: stri
                      (SELECT max((p.provided_at AT TIME ZONE 'Asia/Seoul')::date) FROM provisions p WHERE p.customer_id = c.id)) AS last_visit
        FROM unnest($1::text[], $2::date[]) WITH ORDINALITY AS t(name, birth, n)
        CROSS JOIN LATERAL (SELECT id, region1 FROM customers
-                            WHERE ${NAME_NORM_SQL_IN_CUSTOMERS} = t.name AND customers.birth = t.birth ${supportOnly ? "AND status = '지원'" : ""}
-                            ORDER BY id LIMIT 10) c
+                            WHERE ${NAME_NORM_SQL_IN_CUSTOMERS} = t.name AND customers.birth = t.birth ${supportOnly ? "AND status = '지원'" : ""}) c
       ORDER BY t.n, c.id`,
     [people.map((p) => normalizeName(p.name)), people.map((p) => p.birth)],
   );
