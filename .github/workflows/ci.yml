@@ -39,7 +39,7 @@ jobs:
       - name: 예전 앱 내보내기 도구의 값 변환 시험(가짜 값, firebase-admin 없이)
         run: node --test tools/migration/encode.test.mjs tools/migration/protect.test.mjs
       - name: 설치 파일 도구 시험
-        run: node --test tools/release/installer.test.mjs
+        run: node --test tools/release/installer.test.mjs tools/release/licenses.test.mjs
       # 태그 릴리스는 Ubuntu에서 묶으므로 여기서도 같은 확인을 한다.
       - name: 릴리스 묶음을 풀어 돌려 보기
         run: node tools/release/package.mjs --check
@@ -147,7 +147,7 @@ jobs:
             if ($LASTEXITCODE -ne $c[1]) { throw "종료 코드 $($c[0])이(가) $LASTEXITCODE(으)로 나왔어요(기대 $($c[1]))" }
             "종료 코드 $($c[0]) → $LASTEXITCODE"
           }
-          Remove-Item -Recurse -Force $t
+          # 만든 폴더는 러너의 임시 폴더라 지우지 않는다(방금 끝난 node.exe를 아직 쥐고 있어 지우기가 실패한 적이 있다).
           # 마지막 경우가 2로 끝나 그대로 두면 이 단계가 실패로 끝난다(러너가 $LASTEXITCODE로 끝낸다).
           $global:LASTEXITCODE = 0
       - name: 시험용 합성 데이터는 실제 설치에 넣지 않고, 시험 설치에만 넣는다

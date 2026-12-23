@@ -459,6 +459,10 @@ async function main() {
   const pgsql = path.join(work, "pg", "pgsql");
   if (!fs.existsSync(pgsql)) fail("PostgreSQL 묶음에 pgsql 폴더가 없어요.");
   copyFiltered(pgsql, path.join(stage, "pgsql"), "", keepPgPath);
+  console.log("시험 출력", JSON.stringify(fs.readdirSync(pgsql)));
+  for (const d of ["bin", "lib"]) console.log("시험 출력", d, JSON.stringify(fs.readdirSync(path.join(pgsql, d)).filter((n) => /\.(dll|exe)$/i.test(n))));
+  console.log("시험 출력", JSON.stringify(fs.readdirSync(pgsql, { recursive: true }).filter((n) => /licen|copyright|notice/i.test(n) && !/^pgadmin/i.test(n)).slice(0, 80)));
+  for (const u of ["https://raw.githubusercontent.com/winsw/winsw/v2.12.0/LICENSE.txt", "https://raw.githubusercontent.com/postgres/postgres/REL_16_16/COPYRIGHT"]) console.log("시험 출력", u, (await fetch(u).then((r) => r.text())));
   for (const need of ["pg_ctl.exe", "postgres.exe", "initdb.exe", "psql.exe", "pg_dump.exe", "pg_restore.exe"]) {
     if (!fs.existsSync(path.join(stage, "pgsql", "bin", need))) fail(`PostgreSQL 묶음에 bin\\${need}가 없어요.`);
   }
