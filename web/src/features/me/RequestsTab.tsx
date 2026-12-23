@@ -111,7 +111,9 @@ export function RequestsTab({ openId }: { openId: number | null }) {
   const seen = useRef<Approval | undefined>(undefined);
   useEffect(() => {
     if (listed) seen.current = listed;
-  }, [listed]);
+    // 닫으면 잊는다. 나중에 목록에서 빠진 것을 다시 열었는데 못 읽으면, 예전 내용 대신 다시 부르게.
+    else if (openId === null) seen.current = undefined;
+  }, [listed, openId]);
   // 없다고 확인된 것(null)만 지운다. 잠깐 못 읽은 것이면 보던 것을 두고, 처음 여는 것이면 다시 부르게 한다.
   // 한 번 없다고 확인되면 목록에 갔다 다시 열어도, 잠깐 못 읽어도 예전 내용을 되살리지 않는다(다시 읽혔을 때만 푼다).
   const gone = !listed && one.data === null;
