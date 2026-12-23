@@ -57,7 +57,7 @@ export function MePage() {
             </PageTabList>
           }
         />
-        <TabPanel value={tab.id} shape={onRequests ? "list" : "cards"} className="flex min-h-0 flex-1 flex-col">
+        <TabPanel value={tab.id} shape={onRequests ? "requests" : "cards"} className="flex min-h-0 flex-1 flex-col">
           {onRequests ? <RequestsTab openId={openId} /> : <AccountTab />}
         </TabPanel>
       </Tabs.Root>

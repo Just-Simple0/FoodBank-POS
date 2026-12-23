@@ -19,7 +19,7 @@ import { josa } from "../../lib/josa";
 import { maxWidthQuery } from "../../lib/textSize";
 import { useSlashFocus } from "../../lib/useSlashFocus";
 import { download, visitSheet } from "./exports";
-import { countOf, ExportButton, FieldSelect, PageSizeSelect, SearchField, StateCard, ToolRow, useClampPage, useListState } from "./ListControls";
+import { ActiveSearch, countOf, ExportButton, FieldSelect, PageSizeSelect, SearchField, StateCard, ToolEnd, ToolRow, useClampPage, useListState } from "./ListControls";
 import { EXPORT_FAILED, withFallback } from "./messages";
 import { fullRangeText, shortDay, shortDayWeek, VISIT_RANGES, visitRange } from "./periods";
 import { PanelSkeleton, pickRange } from "./ProvisionsTab";
@@ -88,7 +88,8 @@ export function VisitsTab({ manager }: { manager: boolean }) {
     return row.dates[i + n];
   };
 
-  const provisions = day.data;
+  // 앞날 것이 아직 보이는 동안에는 Enter로 그 제공을 열지 않는다.
+  const provisions = day.isPlaceholderData ? undefined : day.data;
   const openProvision = (id: number) => open && void navigate(`/records/${id}`, { state: { day: open.day } });
 
   // 판이 열린 동안의 키. 초점이 목록에 있어도 판에 있어도 같게 듣는다.
@@ -102,7 +103,9 @@ export function VisitsTab({ manager }: { manager: boolean }) {
     const onKey = (e: KeyboardEvent) => {
       if (e.defaultPrevented || e.isComposing || e.ctrlKey || e.metaKey || e.altKey || e.shiftKey) return;
       const t = e.target;
-      if (t instanceof Element && t.closest("input, select, textarea, [role=dialog], [role=alertdialog], [role=tablist]")) return;
+      if (t instanceof Element && t.closest("input, select, textarea, [role=tablist]")) return;
+      // 위에 창(날짜별 보기, 달력)이 떠 있으면 초점이 어디에 있든 판의 키가 아니다.
+      if (document.querySelector('[role="dialog"], [role="alertdialog"]')) return;
       const v = latest.current;
       if (e.key === "ArrowLeft" || e.key === "ArrowRight") {
         e.preventDefault();
@@ -127,10 +130,6 @@ export function VisitsTab({ manager }: { manager: boolean }) {
         e.preventDefault();
         const first = e.repeat ? undefined : provisions?.[0];
         if (first) openProvision(first.id);
-      } else if (e.key === "ArrowUp" || e.key === "ArrowDown") {
-        // 다른 고객 줄로 가면 그 줄의 첫 날짜. 초점은 표가 옮긴다.
-        const next = rows?.[rows.findIndex((r) => r.key === row.key) + (e.key === "ArrowDown" ? 1 : -1)];
-        if (next?.dates[0]) show(next, next.dates[0]);
       }
       return;
     }
@@ -144,7 +143,7 @@ export function VisitsTab({ manager }: { manager: boolean }) {
   const openChip = open ? { key: open.row.key, day: open.day } : null;
   const columns = useMemo<ColumnDef<VisitRow>[]>(() => {
     const narrow = openChip !== null;
-    const name = (r: VisitRow) => (r.name === null ? <span className="text-mut">지워진 고객</span> : <b className="block max-w-36 truncate font-bold">{r.name}</b>);
+    const name = (r: VisitRow) => (r.name === null ? <span className="text-mut">지워진 고객</span> : <b className="block truncate font-bold">{r.name}</b>);
     const chips = (r: VisitRow) => (
       <ul className="flex flex-wrap gap-1.5 py-1" aria-label={`방문 ${r.dates.length}번`}>
         {r.dates.map((d) => {
@@ -188,7 +187,7 @@ export function VisitsTab({ manager }: { manager: boolean }) {
           id: "name",
           accessorFn: (r) => r.name,
           header: "고객",
-          meta: { className: "whitespace-nowrap" },
+          meta: { className: "w-[170px] whitespace-nowrap max-[1359px]:w-[132px]" },
           cell: ({ row }) => (
             <>
               {name(row.original)}
@@ -199,8 +198,8 @@ export function VisitsTab({ manager }: { manager: boolean }) {
         dates,
       ];
     return [
-      { id: "name", accessorFn: (r) => r.name, header: "고객", meta: { className: "whitespace-nowrap" }, cell: ({ row }) => name(row.original) },
-      { id: "birth", accessorFn: (r) => r.birth, header: "생년월일", meta: { className: "whitespace-nowrap" }, cell: ({ row }) => <span className="num text-mut">{formatDay(row.original.birth)}</span> },
+      { id: "name", accessorFn: (r) => r.name, header: "고객", meta: { className: "w-[170px] whitespace-nowrap" }, cell: ({ row }) => name(row.original) },
+      { id: "birth", accessorFn: (r) => r.birth, header: "생년월일", meta: { className: "w-[150px] whitespace-nowrap" }, cell: ({ row }) => <span className="num text-mut">{formatDay(row.original.birth)}</span> },
       dates,
     ];
     // openChip은 매번 새로 만들어지므로 값으로 본다.
@@ -245,10 +244,10 @@ export function VisitsTab({ manager }: { manager: boolean }) {
     );
   else if (data && data.total === 0)
     body = (
-      <StateCard>
-        {s.search.q ? (
+      <StateCard busy={list.isFetching}>
+        {data.asked.q ? (
           <EmptyState
-            title={`${josa(`‘${s.search.q}’`, "(으)로")} 찾은 방문 기록이 없어요`}
+            title={`${josa(`‘${data.asked.q}’`, "(으)로")} 찾은 방문 기록이 없어요`}
             action={
               <Button
                 size="sm"
@@ -273,6 +272,7 @@ export function VisitsTab({ manager }: { manager: boolean }) {
       <DataTable
         fill
         label="이용자별 방문 일자"
+        tableClass="table-fixed"
         columns={columns}
         data={rows}
         getRowId={(v) => v.key}
@@ -285,6 +285,8 @@ export function VisitsTab({ manager }: { manager: boolean }) {
           if (d) show(r, d);
         }}
         onRowKey={onRowKey}
+        // 판이 열린 채 다른 고객 줄로 가면(↑↓·Home·End) 그 줄의 첫 날짜. 닫혀 있으면 앞 줄에서 고르던 조각의 테두리를 지운다.
+        onMoveRow={(r) => (!open ? setCursor(null) : r.dates[0] && show(r, r.dates[0]))}
         isSelected={(r) => r.key === open?.row.key}
         focusRowsRef={focusRows}
         compactPager={isOpen}
@@ -293,7 +295,7 @@ export function VisitsTab({ manager }: { manager: boolean }) {
             <Kbd keys={["↑", "↓"]} /> 줄 옮기기 · <Kbd keys={["←", "→"]} /> 날짜 옮기기 · <Kbd keys={["Enter"]} /> 그날 보기 · <Kbd keys={["/"]} /> 찾기
           </span>
         }
-        countText={(r) => `${fullRangeText(range)} 방문한 ${manager ? "" : "지원 "}고객 ${countOf(r, "명")}`}
+        countText={(r) => `${fullRangeText(data?.asked ?? range)} 방문한 ${manager ? "" : "지원 "}고객 ${countOf(r, "명")}`}
         footExtra={<PageSizeSelect state={s} />}
         server={{ total: data?.total ?? 0, pageIndex: s.page - 1, onPageChange: (i) => s.setPage(i + 1), sorting: s.sorting, onSortingChange: s.onSortingChange }}
       />
@@ -303,11 +305,13 @@ export function VisitsTab({ manager }: { manager: boolean }) {
   if (open) {
     const deleted = open.row.customerId === null;
     // 지워진 고객의 방문은 어느 제공의 것인지 이어진 정보가 없다.
-    const found = deleted ? [] : provisions;
+    const found = deleted ? [] : day.data;
+    // 앞날 것이 남아 있는 동안에는 건수도 "없어요"도 새 날의 것인 듯 적지 않는다.
+    const waiting = !deleted && day.isPlaceholderData;
     panel = (
       <SidePanel
         title={`${open.row.name === null ? "지워진 고객" : `${open.row.name} 고객`} ${shortDayWeek(open.day, today)} 방문`}
-        description={deleted ? "고객이 지워져 어느 제공인지 알 수 없어요." : found ? `이날 제공 ${found.length}건` : day.isError ? undefined : "불러오는 중…"}
+        description={deleted ? "고객이 지워져 어느 제공인지 알 수 없어요." : waiting ? <span className="[animation:overlay-in_160ms_200ms_both]">불러오는 중…</span> : found ? `이날 제공 ${found.length}건` : day.isError ? undefined : "불러오는 중…"}
         onClose={close}
         // 목록에 초점을 그대로 두어 ←→·↑↓로 이어서 넘겨 본다. 목록이 가려지는 좁은 창에서만 판으로 옮긴다.
         initialFocus={() => {
@@ -323,7 +327,7 @@ export function VisitsTab({ manager }: { manager: boolean }) {
                 닫기
               </Button>
               {found?.length === 1 && (
-                <Button variant="primary" keys={["Enter"]} onClick={() => openProvision(found[0]!.id)}>
+                <Button variant="primary" keys={["Enter"]} aria-disabled={waiting || undefined} onClick={() => !waiting && openProvision(found[0]!.id)}>
                   제공 내역에서 열기
                 </Button>
               )}
@@ -337,17 +341,25 @@ export function VisitsTab({ manager }: { manager: boolean }) {
           ) : (
             <PanelSkeleton />
           )
+        ) : found.length === 0 && waiting ? (
+          <PanelSkeleton />
         ) : found.length === 0 ? (
           <Note>{deleted ? "제공 기록이 남아 있으면 제공 내역에서 날짜로 찾을 수 있어요." : "이날 받은 것 기록이 없어요."}</Note>
         ) : (
           found.map((p, i) => (
-            <section key={p.id} aria-label={`${formatDateTime(p.providedAt).slice(-5)} 제공`} className={cn("flex flex-col gap-2", i > 0 && "mt-2 border-t border-line2 pt-4")}>
+            // 새 날의 것이 늦으면 앞날 것을 흐리게 둔다. 바로 오면(보통) 흐려지지 않는다.
+            <section
+              key={p.id}
+              aria-label={`${formatDateTime(p.providedAt).slice(-5)} 제공`}
+              aria-busy={waiting || undefined}
+              className={cn("flex flex-col gap-2", i > 0 && "mt-2 border-t border-line2 pt-4", waiting && "opacity-50 transition-opacity delay-200")}
+            >
               <div className="flex items-center gap-3 pt-1">
                 <b className="num text-[26px] leading-tight font-extrabold text-forest">{formatDateTime(p.providedAt).slice(-5)}</b>
                 <span className="text-[14px] text-mut">처리 {handlerOf(p) ?? "-"}</span>
                 {p.lifelove && <Tag tone="green">생명사랑</Tag>}
                 {found.length > 1 && (
-                  <Button size="sm" className="ml-auto" keys={i === 0 ? ["Enter"] : undefined} onClick={() => openProvision(p.id)}>
+                  <Button size="sm" className="ml-auto" keys={i === 0 ? ["Enter"] : undefined} aria-disabled={waiting || undefined} onClick={() => !waiting && openProvision(p.id)}>
                     제공 내역에서 열기
                   </Button>
                 )}
@@ -365,16 +377,16 @@ export function VisitsTab({ manager }: { manager: boolean }) {
     <SplitView panel={panel}>
       <ToolRow>
         <SearchField state={s} inputRef={searchRef} focusRowsRef={focusRows} autoFocus />
-        {!isOpen && <FieldSelect state={s} fields={FIELDS} />}
+        {isOpen ? <ActiveSearch state={s} fields={FIELDS} /> : <FieldSelect state={s} fields={FIELDS} />}
         <DateRangePicker value={range} onChange={changeRange} quicks={quicks} />
         {!isOpen && (
-          <>
+          <ToolEnd>
             <Segmented label="기간 바로 고르기" hideLabel value={quick} options={quicks.map((q) => ({ value: q.id as string, label: q.label }))} onChange={(id) => changeRange(pickRange(quicks, id))} />
             <ExportButton pending={exporting} disabled={!data?.total} onClick={() => void doExport()} />
-          </>
+          </ToolEnd>
         )}
       </ToolRow>
-      {!manager && !isOpen && <Note className="shrink-0">지원 중인 고객의 방문 기록만 보여요.</Note>}
+      {!manager && <Note className="shrink-0">지원 중인 고객의 방문 기록만 보여요.</Note>}
       {body}
       <p className="sr-only" aria-live="polite">
         {cursor && !isOpen ? `${formatDay(cursor.day)} 고름` : ""}

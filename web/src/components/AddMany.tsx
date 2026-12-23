@@ -310,7 +310,16 @@ export function CheckPanel(p: CheckPanelProps) {
               </Button>
             )}
           </p>
-          <span className="ml-auto flex items-center gap-2">
+          <span
+            className="ml-auto flex items-center gap-2"
+            // 모두 좋아요면 초점이 주 단추에 있다. 위에 적힌 ↑↓가 거기서도 듣게 줄로 들어간다.
+            onKeyDown={(e) => {
+              if (!plainKey(e) || (e.key !== "ArrowUp" && e.key !== "ArrowDown") || rows.length === 0 || editing) return;
+              e.preventDefault();
+              want.current = null;
+              rowEl((e.key === "ArrowDown" ? rows[0]! : rows.at(-1)!).key)?.focus();
+            }}
+          >
             <Button ref={back} keys={["Esc"]} disabled={unsure} onClick={() => !saving && p.onBack()}>
               적는 곳으로
             </Button>

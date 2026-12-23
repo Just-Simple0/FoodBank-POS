@@ -87,23 +87,37 @@ export function formOf(c: CustomerDetail): CustomerForm {
   };
 }
 
+/** 생년월일 칸의 연·월·일. 모양이 아니면 null. */
+function splitBirth(raw: string): [number, number, number] | null {
+  const s = raw.trim();
+  const m = /^(\d{4})(\d{2})(\d{2})$/.exec(s) ?? /^(\d{4})\s*[.\-/]\s*(\d{1,2})\s*[.\-/]\s*(\d{1,2})\s*\.?$/.exec(s);
+  return m && [Number(m[1]), Number(m[2]), Number(m[3])];
+}
+const isRealDay = (y: number, mo: number, d: number) => {
+  const dt = new Date(Date.UTC(y, mo - 1, d));
+  return dt.getUTCFullYear() === y && dt.getUTCMonth() === mo - 1 && dt.getUTCDate() === d;
+};
+
 /**
  * 생년월일: 8자리 숫자(19480312) 또는 연·월·일을 . - / 로 나눈 것(1948.3.12). 6자리(480312)는 세기를 알 수 없어 받지 않는다.
  * 서버와 같은 규칙. 있는 날짜이고 1900년부터 오늘까지만.
  */
 export function parseBirth(raw: string, today: string): string | null {
-  const s = raw.trim();
-  let m = /^(\d{4})(\d{2})(\d{2})$/.exec(s);
-  if (!m) m = /^(\d{4})\s*[.\-/]\s*(\d{1,2})\s*[.\-/]\s*(\d{1,2})\s*\.?$/.exec(s);
-  if (!m) return null;
-  const y = Number(m[1]);
-  const mo = Number(m[2]);
-  const d = Number(m[3]);
-  const dt = new Date(Date.UTC(y, mo - 1, d));
-  if (dt.getUTCFullYear() !== y || dt.getUTCMonth() !== mo - 1 || dt.getUTCDate() !== d) return null;
+  const ymd = splitBirth(raw);
+  if (!ymd || !isRealDay(...ymd)) return null;
+  const [y, mo, d] = ymd;
   const day = `${y}-${String(mo).padStart(2, "0")}-${String(d).padStart(2, "0")}`;
   if (y < 1900 || day > today) return null;
   return day;
+}
+
+/** parseBirth가 받지 않은 까닭과 할 일. */
+export const BIRTH_FORMAT = "1948-03-12처럼 네 자리 연도로 적어 주세요.";
+function birthError(raw: string): string {
+  const ymd = splitBirth(raw);
+  if (!ymd) return BIRTH_FORMAT;
+  if (!isRealDay(...ymd)) return "달력에 없는 날짜예요. 월과 일을 다시 봐 주세요.";
+  return ymd[0] < 1900 ? "1900년보다 앞선 날짜예요. 연도를 다시 봐 주세요." : "오늘보다 뒤인 날짜예요. 연도를 다시 봐 주세요.";
 }
 
 /** 처음과 달라진 칸(앞뒤 빈칸, 전화번호·생년월일의 구분 글자만 다른 것은 같은 것으로 본다). */
@@ -134,18 +148,27 @@ function parsePhone(raw: string): string | null | undefined {
   return /^0\d{8,10}$/.test(d) ? d : undefined;
 }
 
-export function validate(f: CustomerForm, today: string): { fields?: CustomerFields; errors: FormErrors } {
+function phoneError(raw: string): string {
+  const d = raw.replace(/[\s\-.()]/g, "");
+  if (!d.startsWith("0")) return "0으로 시작하는 전화번호를 적어 주세요.";
+  if (!/^\d+$/.test(d)) return "전화번호는 숫자로 적어 주세요.";
+  return d.length < 9 ? "전화번호가 짧아요. 빠진 숫자가 없는지 봐 주세요." : "전화번호가 길어요. 더 들어간 숫자가 없는지 봐 주세요.";
+}
+
+/** base는 고치는 고객을 불러온 값. 옛 고객의 빈 생년월일은 비운 채 두어도 저장된다(비고만 고칠 때 막히지 않게). 서버와 같은 규칙. */
+export function validate(f: CustomerForm, today: string, base?: CustomerForm): { fields?: CustomerFields; errors: FormErrors } {
   const errors: FormErrors = {};
   const name = f.name.trim();
   if (!name) errors.name = "이름을 적어 주세요.";
   else if (name.length > 40) errors.name = "이름은 40자까지 적을 수 있어요.";
   const birth = parseBirth(f.birth, today);
-  if (!f.birth.trim()) errors.birth = "생년월일을 적어 주세요.";
-  else if (!birth) errors.birth = "1948-03-12처럼 네 자리 연도로 적어 주세요.";
+  if (!f.birth.trim()) {
+    if (!base || base.birth !== "") errors.birth = "생년월일을 적어 주세요.";
+  } else if (!birth) errors.birth = birthError(f.birth);
   const p1 = parsePhone(f.phonePrimary);
   const p2 = parsePhone(f.phoneSecondary);
-  if (p1 === undefined) errors.phonePrimary = "0으로 시작하는 전화번호를 적어 주세요.";
-  if (p2 === undefined) errors.phoneSecondary = "0으로 시작하는 전화번호를 적어 주세요.";
+  if (p1 === undefined) errors.phonePrimary = phoneError(f.phonePrimary);
+  if (p2 === undefined) errors.phoneSecondary = phoneError(f.phoneSecondary);
   const limits: [keyof CustomerForm, number, string][] = [
     ["region1", 40, "행정구역"],
     ["address", 200, "주소"],
@@ -163,7 +186,7 @@ export function validate(f: CustomerForm, today: string): { fields?: CustomerFie
     errors,
     fields: {
       name,
-      birth: birth!,
+      birth,
       gender: f.gender || null,
       status: f.status,
       region1: f.region1.trim(),

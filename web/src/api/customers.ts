@@ -126,7 +126,7 @@ const listQuery = (p: Partial<ListParams>) => {
 
 export const customersKey = ["customers"] as const;
 const customerListKey = (p: ListParams) => ["customers", "list", p] as const;
-const customerKey = (id: number) => ["customers", id, "detail"] as const;
+export const customerKey = (id: number) => ["customers", id, "detail"] as const;
 
 export function useCustomerList(p: ListParams) {
   return useQuery({

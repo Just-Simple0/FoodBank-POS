@@ -2,7 +2,7 @@ import type { VisitBackupRow } from "../../api/admin";
 import { handlerOf, type ProvisionRow } from "../../api/stats";
 import { todayKst } from "../../lib/format";
 import { kstDateTime } from "../stats/exports";
-import { dotted, monthEnd } from "../stats/periods";
+import { addDays, dotted, monthEnd } from "../stats/periods";
 
 /** 데이터 관리의 엑셀 백업. 칸·시트·파일 이름은 예전 앱과 같다(끝일은 예전과 달리 그날까지 포함). */
 
@@ -38,11 +38,11 @@ export function defaultBackupRange(today = todayKst()): { from: string; to: stri
   return { from: `${y - 1}-03-01`, to: monthEnd(`${y}-02-01`) };
 }
 
-/** 예전 앱의 '1년': 1년 전 오늘부터 오늘까지. */
+/** 바로 고르기의 1년: 오늘을 넣어 꼭 1년. ‘최근 7일’이 오늘을 넣어 이레인 것과 같다(예전 앱은 하루가 더 들어갔다). */
 export function lastYearRange(today = todayKst()): { from: string; to: string } {
   const y = Number(today.slice(0, 4)) - 1;
   const md = today.slice(5);
   // 2월 29일은 1년 전에 없으므로 2월 28일.
   const from = md === "02-29" ? `${y}-02-28` : `${y}-${md}`;
-  return { from, to: today };
+  return { from: addDays(from, 1), to: today };
 }

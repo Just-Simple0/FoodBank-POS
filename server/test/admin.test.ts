@@ -152,6 +152,8 @@ describe("감사 로그", () => {
     const types = async (q: object) => (await as(manager).get("/api/admin/audit-logs", q)).body.logs.map((l: { type: string }) => l.type);
     assert.deepEqual(await types({ group: "accounts" }), ["user_updated"]);
     assert.deepEqual(await types({ group: "customers" }), ["customer_create"]);
+    assert.deepEqual(await types({ group: "legacy" }), ["legacy_thing"]);
+    assert.deepEqual(await types({ group: "legacy", q: "사무" }), []);
     // 사무 가: 행위자로는 고객 추가, 대상으로는 사용 중지
     assert.deepEqual(await types({ q: "사무", who: "actor" }), ["customer_create"]);
     assert.deepEqual(await types({ q: "사무", who: "target" }), ["user_updated"]);

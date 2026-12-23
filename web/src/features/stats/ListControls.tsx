@@ -79,7 +79,15 @@ export function ToolRow({ children }: { children: ReactNode }) {
   return <div className="flex shrink-0 flex-wrap items-center gap-x-3 gap-y-2.5">{children}</div>;
 }
 
-/** 찾기 칸. ↓로 표의 첫 줄, Enter로 바로 찾기. 탭에 들어오면 커서가 여기 있다(판이 열린 채 들어온 때는 빼고). */
+/** 찾기 줄 끝의 묶음(기간·분기 바로 고르기 + 엑셀 내려받기). 자리가 모자라면 함께 다음 줄로 가서, [엑셀 내려받기]만 혼자 떨어지지 않는다. 남는 폭은 찾기 칸이 거의 다 갖는다. */
+export function ToolEnd({ children }: { children: ReactNode }) {
+  return <div className="flex grow flex-wrap items-center gap-x-3 gap-y-2.5">{children}</div>;
+}
+
+/**
+ * 찾기 칸. 좁은 창(FHD 반 화면)에서는 조금 줄여, 찾을 칸과 날짜 칸이 첫 줄에 함께 들게 한다.
+ * ↓로 표의 첫 줄, Enter로 바로 찾기. 탭에 들어오면 커서가 여기 있다(판이 열린 채 들어온 때는 빼고).
+ */
 export function SearchField({
   state,
   inputRef,
@@ -106,7 +114,7 @@ export function SearchField({
     }
   };
   return (
-    <div role="search" className="relative min-w-[200px] flex-1 basis-[240px]">
+    <div role="search" data-grow className="relative min-w-[180px] shrink grow-[999] basis-[240px] max-[1100px]:basis-[180px]">
       <Icon name="search" size={18} className="pointer-events-none absolute top-1/2 left-3.5 -translate-y-1/2 text-mut" />
       <input
         ref={inputRef}
@@ -158,6 +166,19 @@ export function FieldSelect({ state, fields }: { state: Pick<ListState, "draft" 
   );
 }
 
+/** 판이 열려 고르는 칸이 숨어도 계속 걸려 있는 찾을 칸·정확히 일치. 까닭 모르게 0건이 되지 않게 켜져 있다고만 보인다. */
+export function ActiveSearch({ state, fields }: { state: Pick<ListState, "draft">; fields: { id: string; label: string }[] }) {
+  const { field, exact } = state.draft;
+  const on = [fields.find((f) => f.id === field)?.label, exact && "정확히 일치"].filter(Boolean).join(" · ");
+  if (!on) return null;
+  return (
+    <span className="shrink-0 rounded-ctl-sm bg-mint px-2.5 py-1.5 text-[13.5px] font-semibold whitespace-nowrap text-forest">
+      <span className="sr-only">찾는 조건: </span>
+      {on}
+    </span>
+  );
+}
+
 /** 엑셀 내려받기. 내려받을 것이 없으면 흐리게, 만드는 동안은 도는 표시. */
 export function ExportButton({ pending, disabled, onClick }: { pending: boolean; disabled: boolean; onClick: () => void }) {
   return (
@@ -184,10 +205,10 @@ export function countOf(r: { from: number; to: number; total: number }, unit: st
   return `${formatCount(r.total)}${unit}${r.total > r.to - r.from + 1 ? ` 중 ${formatCount(r.from)}–${formatCount(r.to)}` : ""}`;
 }
 
-/** 비었거나 못 불러왔을 때 표 자리를 그대로 채우는 흰 판. */
-export function StateCard({ children, ref }: { children: ReactNode; ref?: Ref<HTMLDivElement> }) {
+/** 비었거나 못 불러왔을 때 표 자리를 그대로 채우는 흰 판. busy는 새 조건으로 찾는 중(앞 결과의 글이 그대로 보인다). */
+export function StateCard({ children, ref, busy }: { children: ReactNode; ref?: Ref<HTMLDivElement>; busy?: boolean }) {
   return (
-    <div ref={ref} className="flex min-h-0 flex-1 flex-col items-center justify-center overflow-y-auto rounded-panel bg-surface p-4 shadow-card">
+    <div ref={ref} aria-busy={busy || undefined} className="flex min-h-0 flex-1 flex-col items-center justify-center overflow-y-auto rounded-panel bg-surface p-4 shadow-card">
       {children}
     </div>
   );

@@ -52,7 +52,7 @@ export function StatisticsPage() {
         />
         <div className="flex min-h-0 flex-1 flex-col gap-3.5">
           <StatCards />
-          <TabPanel value={tab.id} className="flex min-h-0 flex-1 flex-col">
+          <TabPanel value={tab.id} shape={manager ? (`records/${tab.id}` as const) : (`records/${tab.id}/staff` as const)} className="flex min-h-0 flex-1 flex-col">
             {tab.id === "provisions" ? <ProvisionsTab manager={manager} openId={openId} /> : tab.id === "visits" ? <VisitsTab manager={manager} /> : <LifeloveTab manager={manager} />}
           </TabPanel>
         </div>

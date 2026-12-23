@@ -15,7 +15,7 @@ import { Hint } from "./ui";
 export const ROLE_OPTIONS = (["staff", "manager"] as const).map((r) => ({ value: r, label: ROLE_LABEL[r] }));
 
 /** Tailscale 계정이 없는 직원을 이름·역할·임시 PIN으로 추가(AD-10). 메인 PC에서 고를 때만 쓸 수 있다. */
-export function AddStaffPanel({ onClose, onAdded, refresh }: { onClose: () => void; onAdded: (id: number) => void; refresh: () => Promise<unknown> }) {
+export function AddStaffPanel({ onClose, onAdded, refresh }: { onClose: () => void; onAdded: (id: number, name: string, pin: string) => void; refresh: () => Promise<unknown> }) {
   const [name, setName] = useState("");
   const [role, setRole] = useState<Role>("staff");
   const [pin, setPin] = useState("");
@@ -66,10 +66,10 @@ export function AddStaffPanel({ onClose, onAdded, refresh }: { onClose: () => vo
     setSaving(true);
     try {
       const { user } = await addMainPcUser({ name: trimmed, role, pin });
-      toastSuccess(`${josa(trimmed, "을/를")} ${josa(ROLE_LABEL[role], "(으)로")} 추가했어요. 임시 PIN을 직원에게 알려 주세요.`);
+      toastSuccess(`${josa(trimmed, "을/를")} ${josa(ROLE_LABEL[role], "(으)로")} 추가했어요.`);
       await refresh();
       leaving.current = true;
-      onAdded(user.id);
+      onAdded(user.id, trimmed, pin);
     } catch (err) {
       if (err instanceof ApiError && err.code === "NAME_TAKEN") fail({ name: err.message });
       else if (err instanceof ApiError && err.code === "BAD_PIN") fail({ pin: err.message });
@@ -90,7 +90,7 @@ export function AddStaffPanel({ onClose, onAdded, refresh }: { onClose: () => vo
         discarding && (
           <PanelBar title="적은 내용을 버릴까요?">
             <Button variant="danger-soft" onClick={() => blocker.proceed?.()}>
-              버리고 닫기
+              {blocker.location?.pathname === "/admin/users" ? "버리고 닫기" : "버리고 이동"}
             </Button>
             <Button variant="primary" keys={["Esc"]} autoFocus onClick={keep}>
               계속 적기

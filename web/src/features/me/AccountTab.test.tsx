@@ -63,6 +63,38 @@ describe("계정·기기", () => {
     await waitFor(() => expect(within(table).getByRole("row", { name: /lee-phone/ })).toHaveFocus());
   });
 
+  it("지금 쓰는 기기에서 Delete를 거듭 눌러도 알림은 한 장이다", async () => {
+    const u = userEvent.setup();
+    open(me({ user: staffUser }), { "GET /api/me/devices": () => ({ body: { devices: [device({ id: 1, name: "tap-laptop", current: true })] } }) });
+    const table = await screen.findByRole("table", { name: "내 기기 목록" });
+    (await within(table).findByRole("row", { name: /tap-laptop/ })).focus();
+    await u.keyboard("{Delete}{Delete}{Delete}{Delete}");
+    expect(await screen.findAllByText("지금 쓰는 기기는 해제할 수 없어요.")).toHaveLength(1);
+  });
+
+  it("해제할 기기가 있을 때만 아래 줄에 Delete를 알린다", async () => {
+    const mine = device({ id: 1, name: "lee-laptop", current: true });
+    const old = device({ id: 2, name: "old-tablet", status: "revoked" });
+    open(me({ user: staffUser }), { "GET /api/me/devices": () => ({ body: { devices: [mine, old] } }) });
+    await screen.findByText("lee-laptop");
+    const foot = () => screen.getByRole("navigation", { name: "쪽 이동" });
+    expect(foot()).toHaveTextContent("옮기기");
+    expect(foot()).not.toHaveTextContent("해제");
+    cleanup();
+    open(me({ user: staffUser }), { "GET /api/me/devices": () => ({ body: { devices: [mine, device({ id: 3, name: "lee-phone" })] } }) });
+    await screen.findByText("lee-phone");
+    expect(foot()).toHaveTextContent(/옮기기 · Delete 해제/);
+  });
+
+  it("스스로 해제한 기기는 막히지 않으니, 들어올 수 없다고 하지 않고 다시 등록된다고만 알린다", async () => {
+    const u = userEvent.setup();
+    open(me({ user: staffUser }), { "GET /api/me/devices": () => ({ body: { devices: [device({ id: 2, name: "lee-phone" })] } }) });
+    await u.click(await screen.findByRole("button", { name: "lee-phone 해제" }));
+    const ask = await screen.findByRole("alertdialog");
+    expect(ask).toHaveTextContent("그 기기로 다시 접속하면 자리가 있을 때 다시 등록돼요.");
+    expect(ask).not.toHaveTextContent("들어올 수 없어요");
+  });
+
   it("메인 PC에서 들어왔으면 공용 표시와 잠금 시간, 목록에 메인 PC가 없는 까닭을 보인다", async () => {
     open(me({ user: staffUser, device: device({ id: 7, name: "office-main" }), shared: true, pin: { id: 31, mustChange: false, idleMs: 600_000 } }));
     const account = await region("계정");
@@ -113,6 +145,16 @@ describe("이 PC: 막혔을 때 알림음(#40)", () => {
     expect(await screen.findByText("이 PC에서 알림음을 켰어요.")).toBeInTheDocument();
   });
 
+  it("스위치를 잇달아 바꿔도 알림은 지금 것 한 장이다", async () => {
+    const u = userEvent.setup();
+    open(me());
+    const sw = await screen.findByRole("switch", { name: "막혔을 때 알림음" });
+    for (let i = 0; i < 3; i++) await u.click(sw);
+    expect(await screen.findByText("이 PC에서 알림음을 껐어요.")).toBeInTheDocument();
+    expect(screen.queryByText("이 PC에서 알림음을 켰어요.")).not.toBeInTheDocument();
+    await u.click(sw);
+  });
+
   it("소리를 못 내는 브라우저에서 들어 보기를 눌러도 아무 일 없이 넘어간다", async () => {
     const u = userEvent.setup();
     open(me());
@@ -142,7 +184,7 @@ describe("이 PC: 글자 크기(#41)", () => {
     await u.keyboard("{ArrowLeft}");
     expect(screen.getByRole("radio", { name: "보통" })).toBeChecked();
     expect(document.documentElement.style.fontSize).toBe("");
-    expect(await screen.findByText("보통으로 했어요.")).toBeInTheDocument();
+    expect(await screen.findByText("이 PC에서 글자를 보통으로 했어요.")).toBeInTheDocument();
     expect(localStorage.getItem("fbpos.textSize")).toBeNull();
   });
 });

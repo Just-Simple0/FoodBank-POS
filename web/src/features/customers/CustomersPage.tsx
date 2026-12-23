@@ -1,10 +1,10 @@
 import type { ColumnDef, SortingState } from "@tanstack/react-table";
-import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from "react";
 import { Navigate, useBlocker, useLocation, useMatch, useSearchParams, type BlockerFunction } from "react-router";
 import { exportCustomers, STATUSES, useCustomerList, type CustomerStatus, type CustomerView, type ListParams, type SortKey } from "../../api/customers";
 import { useActiveMe } from "../../app/Gate";
 import { Button, IconButton } from "../../components/Button";
-import { DataTable } from "../../components/DataTable";
+import { DataTable, useRowPlace } from "../../components/DataTable";
 import { EmptyState } from "../../components/EmptyState";
 import { ErrorBox } from "../../components/ErrorBox";
 import { inputClass } from "../../components/Field";
@@ -16,6 +16,7 @@ import { Segmented } from "../../components/Segmented";
 import { FillPage, SplitView } from "../../components/SidePanel";
 import { toastError } from "../../components/toast";
 import { useJustAdded } from "../../lib/addMany";
+import { cn } from "../../lib/cn";
 import { formatDay, formatPhone, todayKst } from "../../lib/format";
 import { josa } from "../../lib/josa";
 import { useSlashFocus } from "../../lib/useSlashFocus";
@@ -61,16 +62,25 @@ function writeParams(p: ListParams, manager: boolean): URLSearchParams {
   return s;
 }
 
+/** 고친 채 떠나려 할 때, 버리는 단추가 무엇을 하는지. */
+const leaveLabel = (to: string) => (/^\/customers\/\d+$/.test(to) ? "버리고 그 고객 열기" : to === "/customers" ? "버리고 닫기" : "버리고 이동");
+const NONE: readonly string[] = [];
+
 /** 고객 탭. 열린 판은 주소에 남는다: /customers/:id(고객 정보), /customers/new(추가), /customers/import(엑셀 올리기). */
 export function CustomersPage() {
   const sub = useMatch("/customers/:sub")?.params.sub;
   const { search } = useLocation();
+  // 엑셀 올리기에서 돌아오면(뒤로 가기 포함) 그 화면을 연 단추로 초점을 돌려준다. 목록의 효과가 먼저 읽고, 그 뒤에 여기서 지운다.
+  const fromImport = useRef(false);
+  useEffect(() => {
+    fromImport.current = sub === "import";
+  }, [sub]);
   if (sub === "import") return <ImportPage />;
   if (sub !== undefined && sub !== "new" && !/^[1-9]\d{0,14}$/.test(sub)) return <Navigate to={{ pathname: "/customers", search }} replace />;
-  return <CustomerList target={sub === undefined ? null : sub === "new" ? { kind: "new" } : { kind: "edit", id: Number(sub) }} />;
+  return <CustomerList target={sub === undefined ? null : sub === "new" ? { kind: "new" } : { kind: "edit", id: Number(sub) }} fromImport={fromImport} />;
 }
 
-function CustomerList({ target }: { target: EditorTarget | null }) {
+function CustomerList({ target, fromImport }: { target: EditorTarget | null; /** 엑셀 올리기에서 막 돌아왔는지. */ fromImport: RefObject<boolean> }) {
   const me = useActiveMe();
   const manager = me.user.role === "manager";
   const nav = useCustomerNav();
@@ -140,7 +150,7 @@ function CustomerList({ target }: { target: EditorTarget | null }) {
   const blocker = useBlocker(
     useCallback<BlockerFunction>(({ currentLocation, nextLocation }) => dirtyRef.current && currentLocation.pathname !== nextLocation.pathname, []),
   );
-  const leave = blocker.state === "blocked" ? { go: () => blocker.proceed(), stay: () => blocker.reset() } : null;
+  const leave = blocker.state === "blocked" ? { go: () => blocker.proceed(), stay: () => blocker.reset(), label: leaveLabel(blocker.location.pathname), at: blocker.location } : null;
 
   const open = (to: number | "new", focus = true) => {
     clearTimeout(follow.current);
@@ -157,21 +167,24 @@ function CustomerList({ target }: { target: EditorTarget | null }) {
   // 판을 닫으면 표의 그 줄로(지웠으면 다음 줄로), 추가하던 판이면 '고객 추가' 단추로 초점을 돌려준다.
   const returnTo = useRef<string | null>(null);
   const addRef = useRef<HTMLButtonElement>(null);
+  const importRef = useRef<HTMLButtonElement>(null);
+  const inPlaceOf = useRowPlace(listRef, data?.customers.map((c) => String(c.id)) ?? NONE, JSON.stringify(data?.asked), () => searchRef.current?.focus());
   const returnFocus = () => {
     if (returnTo.current === "new") {
       addRef.current?.focus();
       return;
     }
     const row = [...(listRef.current?.querySelectorAll<HTMLElement>("tr[data-row]") ?? [])].find((r) => r.dataset.row === returnTo.current);
-    (row ?? searchRef.current)?.focus();
+    // 저장해서 그 줄이 이미 빠졌으면 그 자리에 온 줄로.
+    (row ?? (returnTo.current ? inPlaceOf(returnTo.current) : undefined) ?? searchRef.current)?.focus();
   };
   const panelKey = target === null ? null : target.kind === "new" ? "new" : String(target.id);
   const wasOpen = useRef(false);
   useEffect(() => {
     if (panelKey) returnTo.current = panelKey;
-    // 들어오면 커서는 찾기 칸에.
     else if (wasOpen.current) returnFocus();
-    else searchRef.current?.focus();
+    // 들어오면 커서는 찾기 칸에.
+    else (fromImport.current ? importRef.current : searchRef.current)?.focus();
     wasOpen.current = panelKey !== null;
   }, [panelKey]);
 
@@ -185,13 +198,20 @@ function CustomerList({ target }: { target: EditorTarget | null }) {
   // ── 표 ─────────────────────────────────────────────
   const split = target !== null;
   const columns = useMemo<ColumnDef<CustomerView>[]>(() => {
-    // 판이 열리면 표가 좁아져 다섯 칸만 남긴다. 창까지 좁으면 덜 중요한 칸부터 감춘다.
+    // 판이 열리면 표가 좁아져 다섯 칸만 남긴다. 창까지 좁으면 덜 중요한 칸부터 감춘다. 앞의 네 칸은 열려도 닫혀도 같은 폭이라 제자리에 있는다.
     const cols: (ColumnDef<CustomerView> | false)[] = [
-      { id: "name", accessorKey: "name", header: "이름", cell: ({ row }) => <span className="block max-w-48 truncate font-bold">{row.original.name}</span> },
+      {
+        id: "name",
+        accessorKey: "name",
+        header: "이름",
+        meta: { className: cn("w-[136px] min-[1800px]:w-[180px]", split && "max-[1359px]:w-auto") },
+        cell: ({ row }) => <span className="block truncate font-bold">{row.original.name}</span>,
+      },
       {
         id: "birth",
         accessorKey: "birth",
         header: "생년월일",
+        meta: { className: "w-[168px] min-[1800px]:w-[190px]" },
         cell: ({ row: { original: c } }) => (
           <span className="num whitespace-nowrap">
             {c.birth ? formatDay(c.birth) : <span className="text-mut">없음</span>}
@@ -203,22 +223,24 @@ function CustomerList({ target }: { target: EditorTarget | null }) {
         id: "status",
         header: "상태",
         enableSorting: false,
-        meta: { className: split ? "max-[1359px]:hidden" : undefined },
+        meta: { className: cn("w-[96px] min-[1800px]:w-[110px]", split && "max-[1359px]:hidden") },
         cell: ({ row }) => row.original.status && <StatusTag status={row.original.status} />,
       },
       {
         id: "region1",
         accessorKey: "region1",
         header: "행정구역",
-        meta: { className: split ? "max-[1599px]:hidden" : undefined },
-        cell: ({ row }) => <span className="block max-w-32 truncate">{row.original.region1}</span>,
+        meta: { className: cn("w-[124px] min-[1800px]:w-[160px]", split && "max-[1599px]:hidden") },
+        cell: ({ row }) => <span className="block truncate">{row.original.region1}</span>,
       },
       !split && {
         id: "phone",
         header: "전화번호",
         enableSorting: false,
+        meta: { className: "w-[148px] min-[1800px]:w-[170px]" },
         cell: ({ row: { original: c } }) => (
-          <span className="num whitespace-nowrap">{c.phonePrimary ? formatPhone(c.phonePrimary) : <span className="text-mut">없음</span>}</span>
+          // 보조 번호만 있는 분은 그 번호를 보인다. 연락할 길이 있는데 "없음"이면 다시 묻게 된다.
+          <span className="num whitespace-nowrap">{c.phonePrimary || c.phoneSecondary ? formatPhone(c.phonePrimary || c.phoneSecondary) : <span className="text-mut">없음</span>}</span>
         ),
       },
       !split &&
@@ -226,8 +248,8 @@ function CustomerList({ target }: { target: EditorTarget | null }) {
           id: "type",
           header: "이용자구분",
           enableSorting: false,
-          meta: { className: "max-[1279px]:hidden" },
-          cell: ({ row }) => <span className="block max-w-44 truncate">{row.original.userType}</span>,
+          meta: { className: "w-[194px] min-[1800px]:w-[210px] max-[1279px]:hidden" },
+          cell: ({ row }) => <span className="block truncate">{row.original.userType}</span>,
         },
       !split && {
         id: "note",
@@ -235,7 +257,7 @@ function CustomerList({ target }: { target: EditorTarget | null }) {
         enableSorting: false,
         meta: { className: manager ? "max-[1439px]:hidden" : "max-[1199px]:hidden" },
         cell: ({ row }) => (
-          <span className="block max-w-60 truncate text-mut" title={row.original.note || undefined}>
+          <span className="block truncate text-mut" title={row.original.note || undefined}>
             {row.original.note}
           </span>
         ),
@@ -244,7 +266,8 @@ function CustomerList({ target }: { target: EditorTarget | null }) {
         id: "lastVisit",
         accessorKey: "lastVisit",
         header: "최근 방문",
-        meta: { className: split ? "max-[1439px]:hidden" : undefined },
+        // 비고가 숨는 좁은 창과 판이 열린 때는 이 열이 남는 자리를 갖는다.
+        meta: { className: split ? "max-[1439px]:hidden" : cn("min-[1800px]:w-[150px]", manager ? "min-[1440px]:w-[132px]" : "min-[1200px]:w-[132px]") },
         cell: ({ row: { original: c } }) => (
           <span className="num whitespace-nowrap">{c.lastVisit ? formatDay(c.lastVisit) : <span className="text-mut">기록 없음</span>}</span>
         ),
@@ -298,7 +321,7 @@ function CustomerList({ target }: { target: EditorTarget | null }) {
         title="고객"
         actions={
           <>
-            <Button icon="ul" onClick={goImport}>
+            <Button ref={importRef} icon="ul" onClick={goImport}>
               엑셀 올리기
             </Button>
             <Button icon="dl" pending={exporting} onClick={() => void doExport()}>
@@ -314,7 +337,8 @@ function CustomerList({ target }: { target: EditorTarget | null }) {
         panel={
           target && (
             <CustomerEditor
-              target={target}
+              // 창구에서 찾다가 왔으면 찾던 이름이 따라온다.
+              target={target.kind === "new" ? { ...target, name: (location.state as { name?: string } | null)?.name } : target}
               manager={manager}
               onClose={() => {
                 // ↑↓로 옮기자마자 닫으면, 기다리던 '그 줄 열기'가 판을 다시 열지 않게.
@@ -339,11 +363,11 @@ function CustomerList({ target }: { target: EditorTarget | null }) {
           )
         }
       >
-        {!manager && !split && (
+        {!manager && (
           <Note>지원 중인 고객만 보여요. 비고는 바로 고쳐지고, 추가·다른 칸 고치기·지우기는 책임자가 승인하면 반영돼요.</Note>
         )}
         <div className="flex flex-wrap items-center gap-3">
-          <div className="relative min-w-0 flex-1 basis-60">
+          <div data-grow className="relative min-w-0 flex-1 basis-60">
             <label htmlFor="customer-q" className="sr-only">
               고객 찾기
             </label>
@@ -394,8 +418,12 @@ function CustomerList({ target }: { target: EditorTarget | null }) {
             <DataTable
               fill
               label="고객 목록"
+              tableClass={cn("table-fixed", !split && "min-w-[800px]")}
+              sideScroll={split ? undefined : "@max-[800px]:overflow-x-auto"}
               savedList="customers"
               stale={list.isError}
+              closeGaps
+              outdated={list.isPlaceholderData}
               unit="명"
               columns={columns}
               data={data?.customers}
@@ -403,6 +431,7 @@ function CustomerList({ target }: { target: EditorTarget | null }) {
               loading={list.isPending}
               refreshing={list.isFetching && !list.isPending}
               pageSize={data?.pageSize ?? 50}
+              pageResetKey={`${params.status}/${params.q}`}
               isSelected={split ? (c) => c.id === openId : undefined}
               onOpenRow={(c) => open(c.id)}
               onMoveRow={

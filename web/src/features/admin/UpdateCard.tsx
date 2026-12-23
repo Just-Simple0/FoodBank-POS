@@ -1,5 +1,5 @@
 import { useQueryClient } from "@tanstack/react-query";
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { checkUpdate, refreshAdmin, startUpdate, type UpdateInfo } from "../../api/admin";
 import { Button, Spinner } from "../../components/Button";
 import { ConfirmDialog } from "../../components/ConfirmDialog";
@@ -9,6 +9,8 @@ import { toastError, toastInfo, toastSuccess } from "../../components/toast";
 import { josa } from "../../lib/josa";
 import { shortWhen, updateRunText } from "./labels";
 import { Card, Hint, Quiet, Skeleton } from "./ui";
+
+const CHECK_TOAST = "update-check";
 
 interface Props {
   info: UpdateInfo | undefined;
@@ -26,17 +28,20 @@ export function UpdateCard({ info: d, failed, retrying, onRetry }: Props) {
   const qc = useQueryClient();
   const [checking, setChecking] = useState(false);
   const [confirm, setConfirm] = useState(false);
+  const startRef = useRef<HTMLButtonElement>(null);
+  const stateRef = useRef<HTMLDivElement>(null);
 
   async function check() {
     setChecking(true);
     try {
       const r = await checkUpdate();
       qc.setQueryData(["admin", "update"], r);
-      if (r.checkError) toastError(null, `새 버전을 확인하지 못했어요. 메인 PC의 인터넷 연결을 확인하세요. (${r.checkError})`);
-      else if (r.newer) toastInfo(`새 버전 ${josa(r.latest ?? "", "이/가")} 있어요.`);
-      else toastSuccess("최신 버전이에요.");
+      // 거듭 눌러도 같은 말이 쌓이지 않고 그 자리에서 바뀐다.
+      if (r.checkError) toastError(null, `새 버전을 확인하지 못했어요. 메인 PC의 인터넷 연결을 확인하세요. (${r.checkError})`, CHECK_TOAST);
+      else if (r.newer) toastInfo(`새 버전 ${josa(r.latest ?? "", "이/가")} 있어요.`, CHECK_TOAST);
+      else toastSuccess("최신 버전이에요.", CHECK_TOAST);
     } catch (err) {
-      toastError(err);
+      toastError(err, undefined, CHECK_TOAST);
     } finally {
       setChecking(false);
       await refreshAdmin(qc);
@@ -71,7 +76,7 @@ export function UpdateCard({ info: d, failed, retrying, onRetry }: Props) {
       ) : (
         <>
           <Versions d={d} />
-          <div aria-live="polite" className="flex flex-col gap-2.5 empty:hidden">
+          <div ref={stateRef} tabIndex={-1} aria-live="polite" className="flex flex-col gap-2.5 outline-none empty:hidden">
             {d.running ? (
               <div className="flex items-start gap-2.5 rounded-note bg-warnbg2 px-3.5 py-3 text-[14.5px] text-warn2">
                 <Spinner className="mt-1" />
@@ -84,7 +89,7 @@ export function UpdateCard({ info: d, failed, retrying, onRetry }: Props) {
               d.newer &&
               (d.mode === "screen" ? (
                 <>
-                  <Button variant="primary" icon="dl" className="self-start" disabled={checking} onClick={() => setConfirm(true)}>
+                  <Button ref={startRef} variant="primary" icon="dl" className="self-start" disabled={checking} onClick={() => setConfirm(true)}>
                     {josa(d.latest ?? "새 버전", "(으)로")} 업데이트
                   </Button>
                   <Hint>업데이트하는 동안(보통 몇 분) 모든 PC에서 앱을 쓸 수 없어요. 손님 응대가 없을 때 하세요.</Hint>
@@ -105,6 +110,8 @@ export function UpdateCard({ info: d, failed, retrying, onRetry }: Props) {
             }
             confirmLabel="업데이트 시작"
             onConfirm={start}
+            // 시작하면 누른 단추가 사라진다. 진행 안내로 옮긴다.
+            restoreFocus={() => (startRef.current ?? stateRef.current)?.focus()}
           />
         </>
       )}

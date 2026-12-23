@@ -189,6 +189,14 @@ describe("상품", () => {
     assert.deepEqual(r.body.products.map((p: { name: string }) => p.name), ["라면사리", "매운 라면"]);
     const b = await api().get("/api/products/search").query({ q: "2000000099" });
     assert.deepEqual(b.body.products.map((p: { name: string }) => p.name), ["매운 라면"]);
+    // total은 같은 말로 상품 탭에서 찾을 때의 수(탭은 분류와 바코드 가운데까지 찾는다)
+    for (const q of ["라면", "음료", "0099", "2"]) {
+      const total = (await api().get("/api/products").query({ q })).body.total;
+      const found = (await api().get("/api/products/search").query({ q })).body;
+      assert.equal(found.total, total, q);
+      assert.ok(found.products.length <= total, q);
+    }
+    assert.equal((await api().get("/api/products/search").query({ q: "0099" })).body.total, 1);
     const one = await api().get("/api/products/barcode/2000000099019");
     assert.equal(one.body.product.price, 1);
     assert.equal((await api().get("/api/products/barcode/2000000099010")).status, 400);

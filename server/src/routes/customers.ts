@@ -54,14 +54,14 @@ const listQuery = z.object({
   sort: z.enum(["name", "birth", "region1", "lastVisit"]).default("name"),
   dir: z.enum(["asc", "desc"]).default("asc"),
   page: z.coerce.number().int().min(1).max(100000).default(1),
-  /** 맨 앞에 둘 고객 번호(쉼표로). 방금 여러 명을 추가한 뒤 새 고객이 바로 보이게(#38). */
+  /** 맨 앞에 둘 고객 번호(쉼표로). 정렬과 상관없이 적힌 차례 그대로다. 방금 여러 명을 추가한 뒤 새 고객이 바로 보이게(#38). */
   first: z.string().regex(/^\d{1,15}(,\d{1,15}){0,49}$/).optional(),
 });
 const createBody = (today: () => string) => z.object({ customer: customerInput(today), allowDuplicate: z.boolean().default(false) });
 const updateBody = (today: () => string) =>
   z.object({
     version: z.string().min(1).max(64),
-    customer: customerInput(today),
+    customer: customerInput(today, { emptyBirth: true }),
     allowDuplicate: z.boolean().default(false),
     /** 화면에서 고친 칸. 적혀 있으면 그 칸만 본다. */
     fields: z.array(z.enum(FIELD_NAMES as [FieldName, ...FieldName[]])).min(1).max(FIELD_NAMES.length).optional(),
@@ -191,7 +191,7 @@ export function customersRouter(pool: Pool, deps: AccessDeps, now: () => Date): 
     const paging = `LIMIT $${params.length - 1} OFFSET $${params.length}`;
     const first = qy.first?.split(",").map(Number);
     const { rows } = await pool.query<ListRow>(
-      `${listSql(where)} ORDER BY ${first ? `(c.id = ANY($${params.length + 1}::bigint[])) DESC, ` : ""}${order} ${paging}`,
+      `${listSql(where)} ORDER BY ${first ? `array_position($${params.length + 1}::bigint[], c.id) NULLS LAST, ` : ""}${order} ${paging}`,
       first ? [...params, first] : params,
     );
     const total = rows[0]?.total ?? (qy.page > 1 ? await countList(pool, where, params.slice(0, -2)) : 0);
@@ -338,6 +338,8 @@ export function customersRouter(pool: Pool, deps: AccessDeps, now: () => Date): 
       const sent = (k: FieldName) => body.fields!.includes(k) || (phone(k) && body.fields!.some(phone));
       const keep = body.fields ? FIELD_NAMES.filter((k) => !sent(k)) : manager(req) ? [] : LIST_HIDDEN_FIELDS;
       for (const k of keep) Object.assign(after, { [k]: before[k] });
+      // 생년월일이 없던 옛 고객은 비운 채로 고칠 수 있지만(비고만 고칠 때 등), 있던 것을 비우지는 못한다.
+      if (before.birth && !after.birth) throw new HttpError(400, "BIRTH_REQUIRED", "생년월일을 적어 주세요.");
       const changes = diffFields(before, after);
       if (Object.keys(changes).length === 0) throw new HttpError(400, "NO_CHANGES", "바뀐 내용이 없어요.");
       if ((changes.name || changes.birth) && !body.allowDuplicate) {

@@ -26,6 +26,18 @@ describe("장바구니", () => {
     expect(c.lines).toHaveLength(2);
   });
 
+  it("담은 뒤 고쳐진 상품은 새 점수로 맞추고, 되돌려도 옛 점수가 살아나지 않는다", () => {
+    let c = cartReducer(emptyCart(), { type: "add", line: rice, quantity: 1 });
+    c = cartReducer(c, { type: "add", line: milk, quantity: 1 });
+    c = cartReducer(c, { type: "refresh", products: [{ id: 1, name: "쌀", category: "곡류", price: 6 }] });
+    expect(cartTotal(c.lines)).toBe(7.5);
+    c = cartReducer(c, { type: "undo" });
+    expect(cartTotal(c.lines)).toBe(6);
+    // 고쳐진 상품을 다시 찍으면 앞서 담은 것까지 새 점수로.
+    c = cartReducer(c, { type: "add", line: { ...rice, price: 7 }, quantity: 1 });
+    expect(cartTotal(c.lines)).toBe(14);
+  });
+
   it("수량은 1~999로 맞추고, 바뀌지 않으면 기록을 남기지 않는다", () => {
     let c = cartReducer(emptyCart(), { type: "add", line: rice, quantity: 1 });
     const before = c;

@@ -1,7 +1,7 @@
 import { LazyMotion } from "motion/react";
 import * as m from "motion/react-m";
 import { createContext, startTransition, useContext, useEffect, useLayoutEffect, useRef, useState, type ComponentProps, type ReactNode, type RefObject } from "react";
-import { clearLeaving, DUR, EASE, EASE_MOVE, leaveBehind, play, useCanMove, type Ease } from "../lib/motion";
+import { canMove, clearLeaving, DUR, EASE, EASE_MOVE, keepScroll, leaveBehind, play, useCanMove, type Ease } from "../lib/motion";
 
 type Features = typeof import("../lib/motionFeatures").domLayout;
 
@@ -34,7 +34,7 @@ export function MotionProvider({ children }: { children: ReactNode }) {
   );
 }
 
-const timing = (ease: Ease) => ({ duration: DUR.move / 1000, ease: [...ease] as [number, number, number, number] });
+const timing = (ease: Ease, ms: number = DUR.move) => ({ duration: ms / 1000, ease: [...ease] as [number, number, number, number] });
 /** 자리를 옮길 때. */
 const MOVE = timing(EASE_MOVE);
 /** 손에서 놓은 것이 자리를 찾아갈 때: 손의 빠르기를 이어받아 바로 움직이기 시작한다. */
@@ -88,5 +88,76 @@ export function MotionItem({ place, ...rest }: Omit<ComponentProps<typeof m.li>,
   return <m.li ref={el} {...placeMotion(moves, place)} {...rest} />;
 }
 
+/** 바로 옆으로 조금 옮길 때(고르기 조각의 흰 바탕). 320ms면 글이 바뀐 뒤 늦게 따라오는 것처럼 보인다. */
+export const NEAR = timing(EASE_MOVE, DUR.base);
 /** 고른 것의 표시(탭 밑줄, 조각 바탕)가 앞 자리에서 옮겨 온다. */
-export const markMotion = (moves: boolean, id: string, place: string) => (moves ? { layoutId: id, layoutDependency: place, transition: MOVE } : {});
+export const markMotion = (moves: boolean, id: string, place: string, transition = MOVE) => (moves ? { layoutId: id, layoutDependency: place, transition } : {});
+
+/** 닫히는 움직임(styles.css)이 아직 돌고 있으면 남은 시간. 다 돌았거나 없으면 null. */
+function leftOf(el: Element): number | null {
+  const a = el.getAnimations?.().find((x) => x.playState === "running");
+  if (!a) return null;
+  const all = a.effect?.getComputedTiming().endTime;
+  return Math.max(1, Number(all ?? DUR.fast) - Number(a.currentTime ?? 0));
+}
+
+/** 줄어드는 중이어도 줄기 전의 자리와, 지금 얼마나 줄었는지. 줄어든 폭으로 다시 짜면 글이 다음 줄로 넘어갈 수 있다. */
+function unscaled(el: HTMLElement): { rect: DOMRect; scale: number } {
+  const r = el.getBoundingClientRect();
+  const w = el.offsetWidth;
+  if (!w || Math.abs(w - r.width) < 1) return { rect: r, scale: 1 };
+  const h = el.offsetHeight;
+  return { rect: new DOMRect(r.left - (w - r.width) / 2, r.top - (h - r.height) / 2, w, h), scale: r.width / w };
+}
+
+/**
+ * 떠 있는 판이나 창을 부르는 쪽이 통째로 지웠을 때(지우고 나면 그 창을 띄운 판까지 없어진다) 나가는 모습만 그림으로 남긴다. 가림막도 함께 옅어진다.
+ * 가림막 안에 둔다. 가림막이 창보다 먼저 문서에서 떨어지므로, 창 안에서 재면 가림막이 얼마나 옅어졌는지 알 수 없어 한 번에 사라진다. 스스로 닫히다가 다 옅어져 없어지는 것이면 아무 일도 하지 않고, 닫히는 도중에 판과 함께 지워지면(주소가 한 박자 늦게 바뀐다) 그때 모습에서 이어서 나간다.
+ */
+export function LeaveImage({
+  box,
+  scrim,
+  out,
+  ms,
+  scrimMs,
+  ease,
+}: {
+  box: RefObject<HTMLElement | null>;
+  scrim: RefObject<HTMLElement | null>;
+  /** 다 나간 모습. at은 있던 자리. */
+  out: (at: DOMRect) => Keyframe;
+  ms: number;
+  scrimMs: number;
+  ease?: Ease;
+}) {
+  // 지워질 때는 바깥의 ref가 먼저 비므로 떠 있는 동안 적어 둔다.
+  const shown = useRef<[HTMLElement, HTMLElement] | null>(null);
+  useEffect(() => {
+    if (box.current && scrim.current) shown.current = [box.current, scrim.current];
+  });
+  useLayoutEffect(
+    () => () => {
+      if (!shown.current || !canMove()) return;
+      const [el, back] = shown.current;
+      const closing = el.dataset.state === "closed";
+      if (closing && !leftOf(el)) return;
+      const at = unscaled(el);
+      const from = closing ? { opacity: getComputedStyle(el).opacity, transform: `scale(${at.scale})` } : { transform: "none" };
+      const scrimFrom = closing ? { opacity: getComputedStyle(back).opacity } : {};
+      const time = closing ? (leftOf(el) ?? ms) : ms;
+      const scrimTime = closing ? (leftOf(back) ?? scrimMs) : scrimMs;
+      const restore = keepScroll(el);
+      queueMicrotask(() => {
+        if (el.isConnected) return;
+        const { body } = document;
+        leaveBehind(back, body, new DOMRect(0, 0, window.innerWidth, window.innerHeight), [scrimFrom, { opacity: 0 }], scrimTime, undefined, 40);
+        leaveBehind(el, body, at.rect, [from, out(at.rect)], time, ease, 50);
+        restore();
+      });
+    },
+    // 지워질 때 한 번. 나가는 모습은 바뀌지 않는다.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [],
+  );
+  return null;
+}

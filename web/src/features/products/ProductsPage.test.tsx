@@ -1,10 +1,11 @@
-import { screen, waitFor, within } from "@testing-library/react";
+import { act, createEvent, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { PolicyBoard, ProductImportPreview, ProductPage, ProductView } from "../../api/products";
 import { writeSheet } from "../../lib/xlsx";
 import { mockFetch } from "../../test/fetchMock";
 import { me } from "../../test/fixtures";
+import { stubAnimate, stubDialogStyles } from "../../test/motion";
 import { renderApp } from "../../test/render";
 
 // 모두 지어낸 가짜 데이터. 바코드는 200으로 시작하는 매장 내부용 번호.
@@ -97,6 +98,70 @@ describe("상품 목록", () => {
     await user.click(await screen.findByRole("button", { name: /바코드 겹침/ }));
     await waitFor(() => expect(router.state.location.search).toBe("?dup=1&sort=barcode&dir=asc"));
     expect(calls.some((c) => c.url === "/api/products?dup=1&sort=barcode&dir=asc")).toBe(true);
+  });
+
+  it("새로 찾는 동안 앞의 빈 결과에 새 낱말을 붙여 '없어요'라고 하지 않는다", async () => {
+    const user = userEvent.setup();
+    let release = () => {};
+    const gate = new Promise<void>((r) => (release = r));
+    routes({
+      "GET /api/products?q=zz": () => ({ body: page([]) }),
+      "GET /api/products?q=%EB%9D%BC%EB%A9%B4": async () => {
+        await gate;
+        return { body: page([prod({ id: 4, name: "라면" })]) };
+      },
+    });
+    const { router } = renderApp("/products?q=zz");
+    expect(await screen.findByText(/^‘zz’.* 찾은 상품이 없어요$/)).toBeInTheDocument();
+    const q = screen.getByLabelText("상품 찾기");
+    await user.clear(q);
+    await user.type(q, "라면");
+    await user.keyboard("{Enter}");
+    await waitFor(() => expect(router.state.location.search).toBe("?q=%EB%9D%BC%EB%A9%B4"));
+    expect(screen.queryByText(/‘라면’/)).not.toBeInTheDocument();
+    release();
+    expect(await screen.findByText("라면")).toBeInTheDocument();
+  });
+
+  it("분류를 건 채 찾은 상품이 없으면 찾던 말은 두고 분류만 풀 수 있다", async () => {
+    const user = userEvent.setup();
+    const q = `q=${encodeURIComponent("두유")}`;
+    const category = `category=${encodeURIComponent("간식")}`;
+    routes({
+      [`GET /api/products?${q}&${category}`]: () => ({ body: page([]) }),
+      [`GET /api/products?${q}`]: () => ({ body: page([prod({ name: "두유 190ml" })]) }),
+      [`GET /api/products?q=zz`]: () => ({ body: page([]) }),
+    });
+    const { router } = renderApp(`/products?${q}&${category}`);
+    await user.click(await screen.findByRole("button", { name: "필터 해제" }));
+    expect(await screen.findByText("두유 190ml")).toBeInTheDocument();
+    expect(router.state.location.search).toBe(`?${q}`);
+    expect(screen.getByRole("searchbox", { name: "상품 찾기" })).toHaveValue("두유");
+    // 거른 것이 없으면 필터 이야기를 하지 않는다
+    await act(() => router.navigate("/products?q=zz"));
+    expect(await screen.findByText(/다른 낱말로 찾아보세요/)).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "필터 해제" })).not.toBeInTheDocument();
+  });
+
+  it("다시 받지 못해도 보이던 목록은 그대로 둔다", async () => {
+    let fail = false;
+    routes({ "GET /api/products": () => (fail ? { status: 500, body: { error: "INTERNAL", message: "x" } } : { body: page([prod()]) }) });
+    const { qc } = renderApp("/products");
+    await screen.findByText("쌀 10kg");
+    fail = true;
+    await act(() => qc.refetchQueries({ queryKey: ["products", "list"] }));
+    await waitFor(() => expect(qc.isFetching()).toBe(0));
+    expect(screen.getByText("쌀 10kg")).toBeInTheDocument();
+    expect(screen.queryByText("상품 목록을 불러오지 못했어요")).not.toBeInTheDocument();
+  });
+
+  it("엑셀 파일을 자리 밖에 놓아도 브라우저가 앱을 떠나 그 파일을 열지 않는다", async () => {
+    routes();
+    renderApp("/products/import");
+    const heading = await screen.findByRole("heading", { name: "엑셀로 상품 올리기" });
+    const e = createEvent.drop(heading);
+    fireEvent(heading, e);
+    expect(e.defaultPrevented).toBe(true);
   });
 
   it("고치면 불러온 판으로 저장하고, 바코드가 겹치면 그 상품을 알려 준다", async () => {
@@ -302,6 +367,33 @@ describe("상품 목록", () => {
     await waitFor(() => expect(row(2)).toHaveFocus());
   });
 
+  it("지우면 판이 없어져도 묻던 창과 가림막은 그 자리에서 이어서 옅어진다", async () => {
+    const user = userEvent.setup();
+    routes({
+      "GET /api/products/1": () => ({ body: { product: prod() } }),
+      "POST /api/products/1/delete": () => ({ body: { deleted: 1 } }),
+    });
+    const { played, restore } = stubAnimate();
+    const css = stubDialogStyles();
+    vi.spyOn(Element.prototype, "getBoundingClientRect").mockReturnValue(new DOMRect(300, 200, 440, 200));
+    try {
+      renderApp("/products");
+      await openRow(user, "쌀 10kg");
+      await user.click(await within(await panel("상품 정보")).findByRole("button", { name: "상품 지우기" }));
+      await user.click(within(await screen.findByRole("alertdialog")).getByRole("button", { name: "상품 지우기" }));
+      for (const name of [".overlay", ".dialog"]) {
+        const left = await waitFor(() => document.querySelector(`${name}[data-leaving]`) ?? expect.fail(`${name} 없음`));
+        const fade = played.find((p) => p.el === left)!;
+        expect(fade.frames).toMatchObject([{ opacity: "0.75" }, { opacity: 0 }]);
+        fade.finish();
+      }
+      expect(document.querySelector(".overlay, .dialog")).toBeNull();
+    } finally {
+      css.restore();
+      restore();
+    }
+  });
+
   it("엑셀을 미리 보고, 바뀌는 값을 보여 준 뒤 반영한다", async () => {
     const user = userEvent.setup();
     const preview: ProductImportPreview = {
@@ -386,7 +478,12 @@ describe("분류 정책", () => {
     const limit = within(table).getByLabelText("면류 한 번에 줄 수 있는 개수");
     expect(limit).toBeDisabled();
 
+    const card = table.closest(".rounded-panel")!;
+    const places = card.parentElement!.childElementCount;
     await user.click(within(table).getByRole("switch", { name: "면류 정책 사용" }));
+    // 저장 줄은 표 아래 줄의 자리에 보인다. 새 상자가 끼어들어 표가 줄지 않는다
+    expect(card).toContainElement(screen.getByRole("button", { name: "저장" }));
+    expect(card.parentElement!.childElementCount).toBe(places);
     await user.click(within(within(table).getByRole("radiogroup", { name: "면류 세는 방법" })).getByRole("radio", { name: "점수당" }));
     await user.clear(limit);
     expect(await screen.findByText("한도를 1부터 999까지 적어 주세요.")).toBeInTheDocument();
@@ -411,6 +508,18 @@ describe("분류 정책", () => {
     });
     await waitFor(() => expect(within(table).queryByText("옛분류")).not.toBeInTheDocument());
     expect(screen.queryByText(/고친 분류/)).not.toBeInTheDocument();
+  });
+
+  it("정책이 없던 분류를 켰다 다시 끄면 고친 것이 아니다", async () => {
+    const user = userEvent.setup();
+    routes({ "GET /api/category-policies/board": () => ({ body: board() }) });
+    renderApp("/products?tab=policies");
+    const on = await screen.findByRole("switch", { name: "면류 정책 사용" });
+    await user.click(on);
+    expect(screen.getByText(/고친 분류/)).toHaveTextContent("고친 분류 1개");
+    await user.click(on);
+    expect(screen.queryByText(/고친 분류/)).not.toBeInTheDocument();
+    expect(on).toHaveFocus();
   });
 
   it("고치던 정책을 뺐다가 되돌리면 고치던 내용이 그대로 남는다", async () => {
@@ -449,6 +558,20 @@ describe("분류 정책", () => {
     await user.click(screen.getByRole("tab", { name: "상품" }));
     await waitFor(() => expect(router.state.location.search).toBe(""));
   });
+
+  it("버릴지 묻는 창에서 「계속 고치기」를 누르면 초점은 고치던 칸으로 돌아온다", async () => {
+    const user = userEvent.setup();
+    routes({ "GET /api/category-policies/board": () => ({ body: board() }) });
+    renderApp("/products?tab=policies");
+    const table = await screen.findByRole("table", { name: "분류 정책" });
+    const limit = within(table).getByRole("textbox", { name: "곡류 한 번에 줄 수 있는 개수" });
+    await user.type(limit, "2");
+    await user.click(screen.getByRole("tab", { name: "상품" }));
+    await screen.findByRole("alertdialog");
+    await user.keyboard("{Escape}");
+    await waitFor(() => expect(limit).toHaveFocus());
+  });
+
   it("고치는 사이 다른 자리에서 바꾼 판이 새로 오면 덮어 저장하지 않고 다시 불러오게 한다", async () => {
     const user = userEvent.setup();
     let n = 0;

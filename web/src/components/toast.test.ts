@@ -54,6 +54,17 @@ describe("짧은 알림", () => {
     expect(calls.shown[1]!.opts).toMatchObject({ duration: Infinity, closeButton: true });
   });
 
+  it("key가 같은 알림과 안내는 쌓지 않고 그 자리에서 바뀐다", () => {
+    toastInfo("날짜를 알아보지 못했어요", "day");
+    toastInfo("날짜를 알아보지 못했어요", "day");
+    toastSuccess("지웠어요", "delete");
+    toastSuccess("지웠어요", "delete");
+    expect(calls.shown.map((t) => t.id)).toEqual(["day", "day", "delete", "delete"]);
+    toastSuccess("셋째");
+    // 두 장으로만 센다
+    expect(calls.dismissed).toEqual([]);
+  });
+
   it("되돌리기가 있는 알림은 조금 더 오래 두고, 되돌릴 수 없게 되면 거둘 수 있다", () => {
     const undo = vi.fn();
     const id = toastUndo("뺐어요", undo);
@@ -74,6 +85,17 @@ describe("짧은 알림", () => {
     const id = toastUndo("뺐어요", vi.fn());
     expect(calls.dismissed).toEqual([calls.shown[0]!.id]);
     expect(calls.shown.at(-1)).toMatchObject({ kind: "success", id });
+  });
+
+  it("되돌리기 알림은 떠 있는 것을 그 자리에서 바꿀 수 있고, 누르지 않은 채 사라지면 알려 준다", () => {
+    const gone = vi.fn();
+    const id = toastUndo("하나 뺐어요", () => {});
+    expect(toastUndo("둘 뺐어요", () => {}, { replace: id, onGone: gone })).toBe(id);
+    expect(calls.shown.map((t) => t.id)).toEqual([id, id]);
+    (calls.shown[1]!.opts.onAutoClose as () => void)();
+    expect(gone).toHaveBeenCalledTimes(1);
+    // 이미 사라진 것은 바꿀 수 없으니 새로 띄운다
+    expect(toastUndo("셋 뺐어요", () => {}, { replace: id })).not.toBe(id);
   });
 
   it("닫히거나 저절로 사라진 알림은 세지 않는다", () => {

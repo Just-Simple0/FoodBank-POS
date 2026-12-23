@@ -21,8 +21,13 @@ export interface ProductEntryHandle {
   scan: (code: string) => void;
 }
 
-/** 담는 칸이 하는 일. scan 바코드를 찾는 중, search 이름으로 찾는 중, create 등록 칸이 열림, save 그 상품을 등록하는 중(끝나야 담긴다). */
-export type EntryBusy = "scan" | "search" | "create" | "save" | null;
+/** 담는 칸이 하는 일. scan 바코드를 찾는 중, search 이름으로 찾는 중, create 처음 보는 바코드로, named 이름으로 등록 칸이 열림, save 그 상품을 등록하는 중(끝나야 담긴다). */
+export type EntryBusy = "scan" | "search" | "create" | "named" | "save" | null;
+
+/** 새 상품 등록 칸이 열려 있는지(등록하는 중까지). */
+export const panelOpen = (busy: EntryBusy) => busy === "create" || busy === "named" || busy === "save";
+/** 등록 칸이 열려 있어 다른 일을 못 하는 까닭의 앞 문장. */
+export const panelText = (busy: EntryBusy) => (busy === "named" ? "새 상품 등록 칸이 열려 있어요." : "처음 보는 바코드 칸이 열려 있어요.");
 
 /** 찾는 동안 기록 단추를 못 누르는 까닭. */
 export const SEARCHING = {
@@ -35,13 +40,16 @@ interface NewProduct {
   barcode?: string;
   quantity: number;
 }
-type Message = { tone: "info" | "error" | "done"; text: string; create?: NewProduct };
+/** qty: 수량 칸이 틀린 것(상품 칸이 아니라 수량 칸이 빨개진다). */
+type Message = { tone: "info" | "error" | "done"; text: string; create?: NewProduct; qty?: boolean };
 
 /** 담았다는 글이 떠 있는 시간. */
 const DONE_MS = 3000;
-const BAD_BARCODE = "바코드 숫자가 맞지 않아요. 다시 찍거나 이름으로 찾아 주세요.";
+export const BAD_BARCODE = "바코드 숫자가 맞지 않아요. 다시 찍거나 이름으로 찾아 주세요.";
 const NOT_FOUND_NOW = "상품을 찾지 못했어요. 연결을 확인하고 Enter를 다시 눌러 주세요.";
-const BAD_QTY = `수량은 1부터 ${MAX_QTY}까지 적을 수 있어요.`;
+const BAD_QTY: Message = { tone: "error", text: `수량은 1부터 ${MAX_QTY}까지 적을 수 있어요.`, qty: true };
+/** 한꺼번에 몰아 들어온 숫자가 이만큼이면 바코드로 본다. 사람 손으로는 이렇게 몰아 칠 수 없다. */
+const SCAN_BURST = 4;
 
 /** 글자를 칠 때마다 찾지 않고 잠깐 멈췄을 때 찾는다(한글은 글자를 조합하는 동안 값이 계속 바뀐다). */
 function useDebounced<T>(value: T, ms: number): T {
@@ -94,6 +102,9 @@ export const ProductEntry = forwardRef<
   // 등록 칸이 열려 있는 동안 또 모르는 바코드가 나오면 줄을 세워 두고, 칸을 닫거나 등록하면 다음 것을 연다.
   const creatingRef = useRef<NewProduct | null>(null);
   const unknown = useRef<{ barcode: string; quantity: number }[]>([]);
+  /** 줄 서 있는 바코드(보이는 것). 그사이 다른 상품을 담아도 남아 있다는 안내가 지워지지 않게 따로 둔다. */
+  const [queued, setQueued] = useState<string[]>([]);
+  const syncQueued = () => setQueued([...new Set(unknown.current.map((u) => u.barcode))]);
   const qtyBurst = useScanBurst();
 
   // 막힌 순간(#40) 1: 잘못된 바코드(13자리가 아니거나 검사 숫자가 틀림). 칸의 숫자는 남기고, 다음에 찍으면 덮어쓰이게 골라 둔다.
@@ -121,7 +132,8 @@ export const ProductEntry = forwardRef<
     }
     if (c.barcode) {
       unknown.current.push({ barcode: c.barcode, quantity: c.quantity });
-      setMessage({ tone: "info", text: `처음 보는 바코드가 하나 더 있어요(${c.barcode}).\n지금 칸을 등록하거나 닫으면 이어서 열려요.` });
+      syncQueued();
+      setMessage(null);
     }
   }
   /** 등록 칸을 닫고, 줄 서 있는 바코드가 있으면 이어서 연다. 같은 바코드로 여러 번 찍힌 것은 함께 끝낸다. */
@@ -145,10 +157,12 @@ export const ProductEntry = forwardRef<
     }
     const next = unknown.current.shift();
     if (next) {
-      setMessage({ tone: "info", text: `처음 보는 바코드가 하나 더 있어요(${next.barcode}).` });
+      // 아직 더 있으면 줄 서 있는 것을 알리는 글이 대신 보인다.
+      setMessage(unknown.current.length ? null : { tone: "info", text: `처음 보는 바코드가 하나 더 있어요(${next.barcode}).` });
       alertBlocked();
       showCreate(next);
     } else inputRef.current?.focus();
+    syncQueued();
   }
 
   // 담았다는 글은 잠깐만.
@@ -256,7 +270,7 @@ export const ProductEntry = forwardRef<
   function submit() {
     const q = readQty(qty);
     if (q === null) {
-      setMessage({ tone: "error", text: BAD_QTY });
+      setMessage(BAD_QTY);
       return;
     }
     if (isDigits) {
@@ -289,7 +303,8 @@ export const ProductEntry = forwardRef<
       // 한글을 조합하는 중의 Enter는 글자를 끝내는 것뿐이다.
       if (e.nativeEvent.isComposing) return;
       e.preventDefault();
-      submit();
+      // 누르고 있어도 한 번만("3개가 맞아요"를 읽기 전에 첫 상품이 담기지 않게).
+      if (!e.repeat) submit();
     } else if (e.key === "ArrowDown" && results.length) {
       e.preventDefault();
       setOpen(true);
@@ -306,14 +321,14 @@ export const ProductEntry = forwardRef<
   }
 
   const looking = pending.length > 0;
-  const busy: EntryBusy = creating ? (saving ? "save" : "create") : looking ? "scan" : waiting !== null ? "search" : null;
+  const busy: EntryBusy = creating ? (saving ? "save" : creating.barcode ? "create" : "named") : looking ? "scan" : waiting !== null ? "search" : null;
   const onBusyRef = useRef(onBusyChange);
   onBusyRef.current = onBusyChange;
   useEffect(() => onBusyRef.current?.(busy), [busy]);
 
   function pickByMouse(p: Product) {
     const q = readQty(qty);
-    if (q === null) setMessage({ tone: "error", text: BAD_QTY });
+    if (q === null) setMessage(BAD_QTY);
     else add(p, q);
   }
 
@@ -340,7 +355,7 @@ export const ProductEntry = forwardRef<
               autoComplete="off"
               spellCheck={false}
               placeholder="상품 검색하기"
-              className={inputClass(message?.tone === "error", "h-16 rounded-ctl-lg pr-12 pl-14 text-[22px] placeholder:text-[19px] placeholder:font-medium")}
+              className={inputClass(message?.tone === "error" && !message.qty, "h-16 rounded-ctl-lg pr-12 pl-14 text-[22px] placeholder:text-[19px] placeholder:font-medium")}
               value={text}
               onChange={(e) => {
                 setText(e.target.value);
@@ -367,27 +382,33 @@ export const ProductEntry = forwardRef<
                 inputMode="numeric"
                 pattern="[0-9]*"
                 autoComplete="off"
-                className={inputClass(false, "num h-16 rounded-ctl-lg pr-9 text-[22px]")}
+                aria-invalid={message?.qty || undefined}
+                aria-describedby={message?.qty ? msgId : undefined}
+                className={inputClass(!!message?.qty, "num h-16 rounded-ctl-lg pr-9 text-[22px]")}
                 value={qty}
                 onChange={(e) => {
                   const v = e.target.value.replace(/\D/g, "");
                   qtyBurst.track(qty, v);
                   // 수량 칸에 바코드가 찍히면 몰아 들어온 숫자만 바코드 칸으로 넘기고, 사람이 친 수량은 둔다.
-                  if (v.length > 3) {
-                    const { base, burst } = qtyBurst.split(v);
+                  const { base, burst } = qtyBurst.split(v);
+                  if (burst.length >= SCAN_BURST) {
                     qtyBurst.reset();
                     setQty(base || "1");
                     setText(burst);
+                    setMessage(null);
                     inputRef.current?.focus();
                     return;
                   }
                   setQty(v);
+                  // 손으로 친 네 자리(1000)는 바로 알리고, 고치면 그 글을 지운다. 상품 칸에 적은 것은 건드리지 않는다.
+                  if (v.length > 3) setMessage(BAD_QTY);
+                  else setMessage((m) => (m?.qty ? null : m));
                 }}
                 onFocus={(e) => e.target.select()}
                 onKeyDown={(e) => {
                   if (e.key === "Enter" && !e.ctrlKey && !e.metaKey && !e.nativeEvent.isComposing) {
                     e.preventDefault();
-                    submit();
+                    if (!e.repeat) submit();
                   }
                 }}
               />
@@ -448,8 +469,13 @@ export const ProductEntry = forwardRef<
           <p className="num text-mut">바코드를 찾는 중이에요… {pending.join(", ")}</p>
         ) : waiting ? (
           <p className="text-mut">찾는 중이에요. 결과가 오면 이어서 담을게요…</p>
-        ) : failed ? (
+        ) : failed && !message?.qty ? (
+          // 수량 칸이 빨간 동안에는 그 까닭이 먼저다. 찾기가 늦게 실패해도 덮지 않는다.
           <p className="font-semibold text-red">{NOT_FOUND_NOW}</p>
+        ) : !message && creating && queued.length > 0 ? (
+          <p className="keep-lines num text-ink2">
+            {`처음 보는 바코드가 ${queued.length === 1 ? "하나" : `${queued.length}개`} 더 있어요(${queued.join(", ")}).\n지금 칸을 등록하거나 닫으면 이어서 열려요.`}
+          </p>
         ) : (
           message && (
             <p

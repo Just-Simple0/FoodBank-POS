@@ -4,6 +4,7 @@ import { RollingNumber } from "../../components/RollingNumber";
 import { Tag } from "../../components/Tag";
 import { categoryColor } from "../../lib/category";
 import { cn } from "../../lib/cn";
+import { formatCount } from "../../lib/format";
 import { formatPoints, fromTenths, POINT_LIMIT, toTenths } from "../../lib/points";
 import type { LimitChip } from "./limits";
 
@@ -57,7 +58,10 @@ export function ScoreCard({ total, parts, original, ghost = false }: { total: nu
 /** '차액 +3점' */
 export const diffText = (diff: number) => `차액 ${diff > 0 ? "+" : ""}${formatPoints(diff)}점`;
 
-/** 분류 한도: 넘으면 빨갛게 바뀌지만 막지 않고, 기록할 때 한 번 묻는다. */
+/**
+ * 분류 한도: 넘으면 빨갛게 바뀌지만 막지 않고, 기록할 때 한 번 묻는다.
+ * 몇 개 넘었는지는 위 점수 상자의 분류 글에 있다. 여기에도 적거나 굵게 하면 칩이 넓어져 줄이 늘고 아래 칸들이 밀린다.
+ */
 export function LimitChips({ chips }: { chips: readonly LimitChip[] }) {
   if (chips.length === 0) return null;
   return (
@@ -69,13 +73,14 @@ export function LimitChips({ chips }: { chips: readonly LimitChip[] }) {
             key={c.key}
             className={cn(
               "num inline-flex items-center gap-1.5 rounded-ctl-sm px-2.5 py-1.5 text-[13px] transition-colors duration-150 ease-out",
-              over > 0 ? "bg-redbg font-bold text-red" : "bg-surface shadow-card",
+              over > 0 ? "bg-redbg text-red" : "bg-surface shadow-card",
             )}
           >
             <span aria-hidden className="size-[9px] rounded-[3px]" style={{ background: categoryColor(c.category) }} />
             <span>
               {c.category}
-              {c.price !== undefined && ` ${formatPoints(c.price)}점짜리`} <b>{c.count}</b> / {c.limit}개{over > 0 && ` · ${over}개 넘음`}
+              {c.price !== undefined && ` ${formatPoints(c.price)}점짜리`} <b>{formatCount(c.count)}</b> / {c.limit}개
+              {over > 0 && <span className="sr-only">{` · ${formatCount(over)}개 넘음`}</span>}
             </span>
           </li>
         );

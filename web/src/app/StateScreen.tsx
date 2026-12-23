@@ -1,4 +1,4 @@
-import type { ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import type { Me } from "../api/me";
 import { displayNameOf } from "../api/me";
 import { Button } from "../components/Button";
@@ -120,13 +120,38 @@ export function DoorActions({ children }: { children: ReactNode }) {
   return <div className="mt-8 flex flex-wrap items-center gap-2.5">{children}</div>;
 }
 
-/** 막힌 화면의 하나뿐인 단추(다시 확인·다시 시도). 커서가 처음부터 여기에 있어 Enter로 바로 눌린다. */
-export function RetryButton({ children, onClick, pending }: { children: string; onClick: () => void; pending: boolean }) {
+/**
+ * 막힌 화면의 하나뿐인 단추(다시 확인·다시 시도). 커서가 처음부터 여기에 있어 Enter로 바로 눌린다.
+ * 눌러도 달라진 것이 없으면 화면이 그대로라 안 눌린 듯 보인다. 답이 오면 옆에 결과(still)를 적는다.
+ */
+export function RetryButton({ children, onClick, pending, still }: { children: string; onClick: () => Promise<unknown>; pending: boolean; still: string }) {
+  const [answered, setAnswered] = useState(false);
+  const alive = useRef(true);
+  useEffect(() => {
+    alive.current = true;
+    return () => {
+      alive.current = false;
+    };
+  }, []);
   return (
     <DoorActions>
-      <Button autoFocus variant="primary" size="lg" keys={["Enter"]} onClick={onClick} pending={pending}>
+      <Button
+        autoFocus
+        variant="primary"
+        size="lg"
+        keys={["Enter"]}
+        onClick={() => {
+          setAnswered(false);
+          // 상태가 바뀌었으면 그 화면이 먼저 그려져 이 단추는 없어진다. 남아 있으면 그대로인 것이다.
+          void onClick().then(() => setTimeout(() => alive.current && setAnswered(true)));
+        }}
+        pending={pending}
+      >
         {children}
       </Button>
+      <p role="status" className="ml-1.5 text-[15px] text-ink2">
+        {answered && still}
+      </p>
     </DoorActions>
   );
 }
@@ -162,10 +187,12 @@ export function DoorWait({ children, className }: { children: string; className?
   );
 }
 
-export function AccessStateScreen({ me, onRetry, retrying }: { me: Me; onRetry: () => void; retrying: boolean }) {
+/** failed: 다시 확인했지만 답을 받지 못했다(앞서 받은 상태를 그대로 보이는 중). */
+export function AccessStateScreen({ me, onRetry, retrying, failed = false }: { me: Me; onRetry: () => Promise<unknown>; retrying: boolean; failed?: boolean }) {
   const who = whoOf(me);
   const retry = (
-    <RetryButton onClick={onRetry} pending={retrying}>
+    // 다른 까닭으로 바뀌었으면 '그대로'가 아니다.
+    <RetryButton key={me.state} onClick={onRetry} pending={retrying} still={failed ? "확인하지 못했어요. 연결을 보고 다시 눌러 주세요." : "방금 확인했어요. 아직 그대로예요."}>
       다시 확인
     </RetryButton>
   );

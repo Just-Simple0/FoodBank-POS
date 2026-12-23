@@ -1,11 +1,11 @@
-import { act, screen, waitFor, within } from "@testing-library/react";
+import { act, createEvent, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { CustomerDetail, CustomerPage, CustomerView, ImportPreview } from "../../api/customers";
 import { writeSheet } from "../../lib/xlsx";
 import { mockFetch } from "../../test/fetchMock";
 import { me } from "../../test/fixtures";
-import { stubGlow } from "../../test/motion";
+import { stubAnimate, stubDialogStyles, stubGlow } from "../../test/motion";
 import { renderApp } from "../../test/render";
 
 // 모두 지어낸 가짜 데이터.
@@ -240,9 +240,36 @@ describe("키보드와 주소", () => {
     await user.click(within(p).getByRole("button", { name: "계속 고치기" }));
 
     await user.click(screen.getByText("이바다"));
-    await user.click(await within(p).findByRole("button", { name: "버리고 닫기" }));
+    await user.click(await within(p).findByRole("button", { name: "버리고 그 고객 열기" }));
     await waitFor(() => expect(within(p).getByLabelText("이름")).toHaveValue("이바다"));
     expect(router.state.location.pathname).toBe("/customers/8");
+  });
+
+  it("열 폭은 글 길이로 정하지 않는다. 판이 열려도 남는 앞의 칸들은 폭이 그대로다", async () => {
+    const user = userEvent.setup();
+    routes({ "GET /api/customers/7": () => ({ body: { customer: detail() } }) });
+    renderApp("/customers");
+    const table = await screen.findByRole("table", { name: "고객 목록" });
+    await within(table).findByText("김하늘");
+    const widths = () => Object.fromEntries(within(table).getAllByRole("columnheader").map((th) => [th.textContent!.replace(/[▲▼]/g, ""), th.className.split(" ").filter((c) => /^(min-\[\d+px\]:)?w-/.test(c))]));
+    expect(table).toHaveClass("table-fixed");
+    const wide = widths();
+    // 남는 자리는 비고 하나가 갖는다.
+    expect(Object.keys(wide).filter((k) => wide[k]!.length === 0)).toEqual(["비고"]);
+    await user.click(within(table).getByText("김하늘"));
+    await panel();
+    const narrow = widths();
+    for (const k of ["이름", "생년월일", "상태", "행정구역"]) expect(narrow[k]).toEqual(wide[k]);
+    expect(Object.keys(narrow).filter((k) => narrow[k]!.length === 0)).toEqual(["최근 방문"]);
+  });
+
+  it("담당자의 안내 띠는 판이 열려도 그대로 있어 목록이 위아래로 움직이지 않는다", async () => {
+    const user = userEvent.setup();
+    routes({ "GET /api/customers/7": () => ({ body: { customer: detail() } }) }, staffMe());
+    renderApp("/customers");
+    await user.click(await screen.findByText("김하늘"));
+    await panel();
+    expect(screen.getByText(/^지원 중인 고객만 보여요/)).toBeInTheDocument();
   });
 
   it("판을 연 채 찾는 조건을 바꿔도 판은 그대로고, 닫으면 바꾼 조건의 목록이다", async () => {
@@ -273,6 +300,159 @@ describe("키보드와 주소", () => {
     expect(await screen.findByText("이미 지워졌거나 볼 수 없는 고객이에요.")).toBeInTheDocument();
     await router.navigate("/customers/abc");
     await waitFor(() => expect(router.state.location.pathname).toBe("/customers"));
+  });
+});
+
+describe("저장한 뒤의 목록과 다른 화면", () => {
+  /** 7번을 고치면 목록에서 빠지게(중단으로 바꿈) 둔 길. */
+  const dropping = (left: CustomerView[], extra: Parameters<typeof mockFetch>[0] = {}) => {
+    let saved = false;
+    return routes({
+      [`GET ${LIST}`]: () => ({ body: page(saved ? left : [cust(), ...left]) }),
+      "GET /api/customers/7": () => ({ body: { customer: detail() } }),
+      "PATCH /api/customers/7": () => {
+        saved = true;
+        return { body: { customer: { id: 7 } } };
+      },
+      ...extra,
+    });
+  };
+  async function stop(user: ReturnType<typeof userEvent.setup>) {
+    await user.click(await screen.findByText("김하늘"));
+    const p = await panel();
+    await user.click(within(await within(p).findByRole("radiogroup", { name: "상태" })).getByRole("radio", { name: "중단" }));
+    await user.click(within(p).getByRole("button", { name: "저장" }));
+    await noPanel();
+  }
+
+  it("저장한 줄이 거르기에서 빠지면 초점은 그 자리에 온 줄로 간다", async () => {
+    const user = userEvent.setup();
+    dropping([cust({ id: 8, name: "이바다" }), cust({ id: 9, name: "최별" })]);
+    renderApp("/customers");
+    await stop(user);
+    await waitFor(() => expect(screen.queryByText("김하늘")).not.toBeInTheDocument());
+    expect(screen.getByText("이바다").closest("tr")).toHaveFocus();
+    await user.keyboard("{ArrowDown}");
+    expect(screen.getByText("최별").closest("tr")).toHaveFocus();
+  });
+
+  it("저장한 줄이 빠져 목록이 비면 초점은 찾기 칸으로 간다", async () => {
+    const user = userEvent.setup();
+    dropping([]);
+    renderApp("/customers");
+    await stop(user);
+    expect(await screen.findByText("아직 고객이 없어요")).toBeInTheDocument();
+    expect(screen.getByRole("searchbox", { name: "고객 찾기" })).toHaveFocus();
+  });
+
+  it("전체 찾기에서 고쳐 저장하면 뒤에 열린 그 고객의 판과 창구의 정보도 새로 받는다", async () => {
+    const user = userEvent.setup();
+    let now = detail();
+    const { calls } = routes({
+      "GET /api/customers/7": () => ({ body: { customer: now } }),
+      [`GET /api/customers?q=${encodeURIComponent("김하")}`]: () => ({ body: page([cust()]) }),
+      [`GET /api/products/search?q=${encodeURIComponent("김하")}`]: () => ({ body: { products: [] } }),
+      "PATCH /api/customers/7": () => {
+        now = detail({ note: "보행기", version: "v2" });
+        return { body: { customer: { id: 7 } } };
+      },
+    });
+    const { qc } = renderApp("/customers/7");
+    const behind = await panel();
+    await waitFor(() => expect(within(behind).getByLabelText("비고")).toHaveValue("휠체어"));
+    const elsewhere = [
+      ["customers", 7, "provision-status"],
+      ["stats", "provision", 3],
+    ];
+    for (const key of elsewhere) qc.setQueryData(key, {});
+    await user.keyboard("{Control>}k{/Control}");
+    await user.type(await screen.findByRole("combobox", { name: "고객 · 상품 · 화면 찾기" }), "김하");
+    await screen.findByRole("option", { name: /김하늘/ });
+    await user.keyboard("{Enter}");
+    const over = await screen.findByRole("dialog", { name: "고객 정보" });
+    const note = await within(over).findByLabelText("비고");
+    await user.clear(note);
+    await user.type(note, "보행기");
+    await user.keyboard("{Control>}{Enter}{/Control}");
+    await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+    await waitFor(() => expect(within(behind).getByLabelText("비고")).toHaveValue("보행기"));
+    expect(elsewhere.map((key) => qc.getQueryState(key)?.isInvalidated)).toEqual([true, true]);
+    // 뒤의 판에서 이어서 고치면 새 판(version)으로 저장한다
+    await user.type(within(behind).getByLabelText("비고"), "!");
+    await user.click(within(behind).getByRole("button", { name: "저장" }));
+    await noPanel();
+    expect(calls.filter((c) => c.init?.method === "PATCH").map((c) => JSON.parse(String(c.init!.body)).version)).toEqual(["v1", "v2"]);
+  });
+});
+
+describe("고친 채 떠나기", () => {
+  const one = { "GET /api/customers/7": () => ({ body: { customer: detail() } }) };
+  const unload = () => {
+    const e = new Event("beforeunload", { cancelable: true });
+    window.dispatchEvent(e);
+    return e.defaultPrevented;
+  };
+
+  it("고친 것이 있으면 새로 고침·창 닫기도 브라우저가 묻는다", async () => {
+    const user = userEvent.setup();
+    routes(one);
+    renderApp("/customers/7");
+    const note = await screen.findByLabelText("비고");
+    await waitFor(() => expect(note).toHaveValue("휠체어"));
+    expect(unload()).toBe(false);
+    await user.type(note, "!");
+    expect(unload()).toBe(true);
+    await user.type(note, "{Backspace}");
+    expect(unload()).toBe(false);
+  });
+
+  it("버리는 단추는 어디로 가는지에 맞춰 적는다", async () => {
+    const user = userEvent.setup();
+    routes(one);
+    renderApp("/customers/7");
+    await user.type(await screen.findByLabelText("비고"), "!");
+    const label = async (go: () => Promise<void>) => {
+      await go();
+      const ask = await screen.findByRole("group", { name: "고친 내용을 버릴까요?" });
+      const text = within(ask).getAllByRole("button")[0]!.textContent;
+      await user.click(within(ask).getByRole("button", { name: "계속 고치기" }));
+      return text;
+    };
+    expect(await label(() => user.keyboard("{Escape}"))).toBe("버리고 닫기");
+    expect(await label(() => user.click(screen.getByText("이바다")))).toBe("버리고 그 고객 열기");
+    expect(await label(() => user.click(screen.getByRole("button", { name: "엑셀 올리기" })))).toBe("버리고 이동");
+    expect(await label(() => user.click(screen.getByRole("link", { name: /상품/ })))).toBe("버리고 이동");
+  });
+
+  it("묻는 사이 고친 것을 되돌려 적으면 띠만 걷히고, 가던 고객으로 저절로 넘어가지 않는다", async () => {
+    const user = userEvent.setup();
+    routes(one);
+    const { router } = renderApp("/customers/7");
+    const note = await screen.findByLabelText("비고");
+    await user.type(note, "!");
+    await user.click(screen.getByText("이바다"));
+    await screen.findByRole("group", { name: "고친 내용을 버릴까요?" });
+    await user.type(note, "{Backspace}");
+    await waitFor(() => expect(screen.queryByRole("group", { name: "고친 내용을 버릴까요?" })).not.toBeInTheDocument());
+    expect(router.state.location.pathname).toBe("/customers/7");
+    expect(note).toHaveFocus();
+    // 다시 고치면 또 묻는다
+    await user.type(note, "?");
+    await user.click(screen.getByText("이바다"));
+    expect(await screen.findByRole("group", { name: "고친 내용을 버릴까요?" })).toBeInTheDocument();
+  });
+
+  it("띠가 뜬 채 다른 곳을 또 누르면 단추의 글이 바뀌고, 초점은 다시 「계속 고치기」로 온다", async () => {
+    const user = userEvent.setup();
+    routes(one);
+    renderApp("/customers/7");
+    await user.type(await screen.findByLabelText("비고"), "!");
+    await user.click(screen.getByText("이바다"));
+    const ask = await screen.findByRole("group", { name: "고친 내용을 버릴까요?" });
+    expect(within(ask).getByRole("button", { name: "계속 고치기" })).toHaveFocus();
+    await user.click(screen.getByRole("link", { name: /상품/ }));
+    expect(await within(ask).findByRole("button", { name: "버리고 이동" })).toBeInTheDocument();
+    expect(within(ask).getByRole("button", { name: "계속 고치기" })).toHaveFocus();
   });
 });
 
@@ -666,8 +846,34 @@ describe("고객 추가·고치기", () => {
     await user.clear(await within(dialog).findByLabelText("비고"));
     await user.type(within(dialog).getByLabelText("비고"), "480312-2000000");
     await user.click(within(dialog).getByRole("button", { name: "저장" }));
-    expect(await within(dialog).findByText("생년월일을 적어 주세요.")).toBeInTheDocument();
-    expect(within(dialog).getByText("주민등록번호는 적지 않아요.")).toBeInTheDocument();
+    expect(await within(dialog).findByText("주민등록번호는 적지 않아요.")).toBeInTheDocument();
+    // 처음부터 비어 있던 생년월일은 비운 채 두어도 된다
+    expect(within(dialog).queryByText("생년월일을 적어 주세요.")).not.toBeInTheDocument();
+  });
+
+  it("담당자는 생년월일이 없는 옛 고객의 비고도 바로 저장한다. 있던 생년월일은 비우지 못한다", async () => {
+    const user = userEvent.setup();
+    const { calls } = routes(
+      {
+        "GET /api/customers/7": () => ({ body: { customer: detail({ birth: null }) } }),
+        "GET /api/customers/8": () => ({ body: { customer: detail({ id: 8, name: "이바다" }) } }),
+        "PATCH /api/customers/7": () => ({ body: { customer: { id: 7 }, noteSaved: true } }),
+      },
+      staffMe(),
+    );
+    renderApp("/customers/7");
+    await user.type(await screen.findByLabelText("비고"), " 추가");
+    await user.keyboard("{Control>}{Enter}{/Control}");
+    await noPanel();
+    const sent = JSON.parse(String(calls.find((c) => c.init?.method === "PATCH")!.init!.body));
+    expect([sent.customer.birth, sent.customer.note, sent.fields]).toEqual([null, "휠체어 추가", ["note"]]);
+
+    await user.click(screen.getByText("이바다"));
+    const p = await panel();
+    await user.clear(await within(p).findByLabelText("생년월일"));
+    await user.click(within(p).getByRole("button", { name: "승인 요청" }));
+    expect(await within(p).findByText("생년월일을 적어 주세요.")).toBeInTheDocument();
+    expect(calls.filter((c) => c.init?.method === "PATCH")).toHaveLength(1);
   });
 
   it("고친 내용이 있으면 닫기 전에 묻는다", async () => {
@@ -705,6 +911,35 @@ describe("고객 추가·고치기", () => {
     expect(JSON.parse(String(calls.find((c) => c.url === "/api/customers/7/delete")!.init!.body))).toEqual({ version: "v1" });
   });
 
+  it("다른 자리에서 먼저 고쳐 지우지 못했으면, 창을 닫은 뒤 새 정보를 불러와 다시 지울 수 있다", async () => {
+    const user = userEvent.setup();
+    let now = detail();
+    const { calls } = routes({
+      "GET /api/customers/7": () => ({ body: { customer: now } }),
+      "POST /api/customers/7/delete": (init) =>
+        JSON.parse(String(init!.body)).version === now.version ? { body: { deleted: 7 } } : { status: 409, body: { error: "STALE", message: "먼저 고쳤어요." } },
+    });
+    renderApp("/customers/7");
+    const p = await panel();
+    await waitFor(() => expect(within(p).getByLabelText("행정구역")).toHaveValue("가나동"));
+    now = detail({ version: "v2", region1: "새동" });
+    await user.click(within(p).getByRole("button", { name: "고객 지우기" }));
+    let ask = await screen.findByRole("alertdialog");
+    await user.click(within(ask).getByRole("button", { name: "고객 지우기" }));
+    expect(await within(ask).findByText("먼저 고쳤어요.")).toBeInTheDocument();
+    await user.click(within(ask).getByRole("button", { name: "취소" }));
+    const reload = await within(p).findByRole("button", { name: "새 정보 불러오기" });
+    await waitFor(() => expect(reload).toHaveFocus());
+    expect(within(p).getByRole("button", { name: "고객 지우기" })).toBeDisabled();
+    await user.click(reload);
+    await waitFor(() => expect(within(p).getByLabelText("행정구역")).toHaveValue("새동"));
+    await user.click(within(p).getByRole("button", { name: "고객 지우기" }));
+    ask = await screen.findByRole("alertdialog");
+    await user.click(within(ask).getByRole("button", { name: "고객 지우기" }));
+    await noPanel();
+    expect(calls.filter((c) => c.url === "/api/customers/7/delete").map((c) => JSON.parse(String(c.init!.body)).version)).toEqual(["v1", "v2"]);
+  });
+
   it("책임자는 확인 뒤 지우고, 초점은 다음 줄로 간다", async () => {
     const user = userEvent.setup();
     const { calls } = routes({
@@ -722,6 +957,34 @@ describe("고객 추가·고치기", () => {
     await noPanel();
     await waitFor(() => expect(screen.getByText("이바다").closest("tr")).toHaveFocus());
     expect(JSON.parse(String(calls.find((c) => c.url === "/api/customers/7/delete")!.init!.body))).toEqual({ version: "v1" });
+  });
+
+  it("지우면 판이 없어져도 묻던 창과 가림막은 그 자리에서 이어서 옅어진다", async () => {
+    const user = userEvent.setup();
+    routes({
+      "GET /api/customers/7": () => ({ body: { customer: detail() } }),
+      "POST /api/customers/7/delete": () => ({ body: { deleted: 7 } }),
+    });
+    const { played, restore } = stubAnimate();
+    const css = stubDialogStyles();
+    vi.spyOn(Element.prototype, "getBoundingClientRect").mockReturnValue(new DOMRect(300, 200, 440, 200));
+    try {
+      renderApp("/customers");
+      await user.click(await screen.findByText("김하늘"));
+      await user.click(await within(await panel()).findByRole("button", { name: "고객 지우기" }));
+      await user.click(within(await screen.findByRole("alertdialog")).getByRole("button", { name: "고객 지우기" }));
+      await noPanel();
+      for (const name of [".overlay", ".dialog"]) {
+        const left = await waitFor(() => document.querySelector(`${name}[data-leaving]`) ?? expect.fail(`${name} 없음`));
+        const fade = played.find((p) => p.el === left)!;
+        expect(fade.frames).toMatchObject([{ opacity: "0.75" }, { opacity: 0 }]);
+        fade.finish();
+      }
+      expect(document.querySelector(".overlay, .dialog")).toBeNull();
+    } finally {
+      css.restore();
+      restore();
+    }
   });
 });
 
@@ -875,6 +1138,38 @@ describe("엑셀 올리기", () => {
     // 고른 방식은 그대로, 초점은 파일 고르기로
     expect(await screen.findByRole("button", { name: "엑셀 파일 고르기" })).toHaveFocus();
     expect(screen.getByRole("radio", { name: /명단에 없는 지원 고객은 중단/ })).toBeChecked();
+  });
+
+  it("파일 고르기에서 Esc로 목록으로 돌아가고, 초점은 「엑셀 올리기」 단추로 간다", async () => {
+    const user = userEvent.setup();
+    routes();
+    const { router } = renderApp("/customers");
+    await screen.findByText("김하늘");
+    await user.click(screen.getByRole("button", { name: "엑셀 올리기" }));
+    expect(await screen.findByRole("radio", { name: /파일의 상태를 따르기/ })).toHaveFocus();
+    await user.keyboard("{Escape}");
+    await waitFor(() => expect(router.state.location.pathname).toBe("/customers"));
+    await waitFor(() => expect(screen.getByRole("button", { name: "엑셀 올리기" })).toHaveFocus());
+    // 다른 화면에 다녀오면 다시 찾기 칸부터
+    await act(() => router.navigate("/products"));
+    await act(() => router.navigate("/customers"));
+    await waitFor(() => expect(screen.getByRole("searchbox", { name: "고객 찾기" })).toHaveFocus());
+  });
+
+  it("파일을 자리 밖에 놓아도 브라우저가 앱을 떠나 그 파일을 열지 않는다. 미리 보기에서도 같다", async () => {
+    const user = userEvent.setup();
+    routes({ "POST /api/customers/import/preview": () => ({ body: { summary: summary({ total: 1, new: 1, error: 0 }), rows: [newRow], stop: [] } }) });
+    renderApp("/customers/import");
+    const heading = await screen.findByRole("heading", { name: "엑셀로 고객 올리기" });
+    const dropped = () => {
+      const e = createEvent.drop(heading);
+      fireEvent(heading, e);
+      return e.defaultPrevented;
+    };
+    expect(dropped()).toBe(true);
+    await pick(user, listFile());
+    await screen.findByRole("button", { name: "1명 반영하기" });
+    expect(dropped()).toBe(true);
   });
 
   it("xlsx가 아니면 그 자리에서 알려 준다", async () => {

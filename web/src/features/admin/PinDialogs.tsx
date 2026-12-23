@@ -66,6 +66,55 @@ export function TempPinField({ value, onChange, error, inputRef }: { value: stri
   );
 }
 
+/**
+ * 방금 준 임시 PIN. 저장한 뒤에는 서버도 모르는 값이라 이 창에서 한 번만 보이고, 닫으면 사라진다(알림·저장소·기록에 남기지 않는다).
+ * 저장하려고 누른 Enter가 이어져도 바로 닫히지 않게 초점은 닫기가 아니라 번호에 둔다.
+ */
+function ShownPin({ pin, ref }: { pin: string; ref?: Ref<HTMLParagraphElement> }) {
+  return (
+    <div className="flex flex-col gap-2">
+      <p ref={ref} tabIndex={-1} aria-label={`임시 PIN ${[...pin].join(" ")}`} className="num rounded-ctl bg-mint2 py-4 text-center text-[36px] leading-none font-extrabold tracking-[0.2em] text-forest outline-none">
+        {pin}
+      </p>
+      <Hint>처음 쓸 때 자기 PIN으로 바꿔요.</Hint>
+    </div>
+  );
+}
+const GIVEN_TEXT = "직원에게 직접 알려 주세요. \n이 창을 닫으면 다시 볼 수 없어요. 잊었으면 임시 PIN을 새로 주세요.";
+
+export interface GivenPin {
+  name: string;
+  pin: string;
+}
+
+/** 직원을 추가한 뒤, 그 직원에게 줄 임시 PIN을 보인다. */
+export function GivenPinDialog({ given, onClosed }: { given: GivenPin | null; onClosed: () => void }) {
+  const [open, setOpen] = useState(false);
+  const ref = useRef<HTMLParagraphElement>(null);
+  useEffect(() => {
+    if (given) setOpen(true);
+  }, [given]);
+  if (!given) return null;
+  return (
+    <Modal
+      open={open}
+      onOpenChange={setOpen}
+      className="w-[min(92vw,32.5rem)]"
+      title={`${given.name}의 임시 PIN`}
+      description={<span className="keep-lines">{GIVEN_TEXT}</span>}
+      initialFocus={() => ref.current}
+      restoreFocus={onClosed}
+      footer={
+        <Button keys={["Esc"]} onClick={() => setOpen(false)}>
+          닫기
+        </Button>
+      }
+    >
+      <ShownPin pin={given.pin} ref={ref} />
+    </Modal>
+  );
+}
+
 /** 임시 PIN 주기(처음 주기·잊었을 때·잠겼을 때, AD-09). 그 직원이 메인 PC에 열어 둔 화면은 잠긴다. */
 export function TempPinDialog({
   user,
@@ -85,6 +134,9 @@ export function TempPinDialog({
   const [pin, setPin] = useState("");
   const [error, setError] = useState<string>();
   const [pending, setPending] = useState(false);
+  /** 저장했으면 같은 창이 그 번호를 보인다. */
+  const [given, setGiven] = useState(false);
+  const shownRef = useRef<HTMLParagraphElement>(null);
   const ref = useRef<HTMLInputElement>(null);
   const formId = useId();
   // 앞 직원에게 준 숫자가 다음 직원의 창에 남지 않게.
@@ -92,7 +144,11 @@ export function TempPinDialog({
     if (!open) return;
     setPin("");
     setError(undefined);
+    setGiven(false);
   }, [open]);
+  useEffect(() => {
+    if (given) shownRef.current?.focus();
+  }, [given]);
 
   async function submit(e: FormEvent) {
     e.preventDefault();
@@ -114,10 +170,10 @@ export function TempPinDialog({
       setPending(false);
       return;
     }
-    toastSuccess(`${name}에게 임시 PIN을 줬어요. 직원에게 알려 주세요.`);
-    await onDone();
+    toastSuccess(`${name}에게 임시 PIN을 줬어요.`);
+    setGiven(true);
     setPending(false);
-    onOpenChange(false);
+    await onDone();
   }
 
   return (
@@ -125,30 +181,46 @@ export function TempPinDialog({
       open={open}
       onOpenChange={(o) => !pending && onOpenChange(o)}
       className="w-[min(92vw,32.5rem)]"
-      title={`${name}에게 임시 PIN 주기`}
+      title={given ? `${name}의 임시 PIN` : `${name}에게 임시 PIN 주기`}
       description={
         <span className="keep-lines">
-          {user.pin.set
-            ? "지금 PIN은 더 쓸 수 없게 되고, 메인 PC에 열어 둔 화면도 잠겨요. \n잠긴 PIN도 이걸로 풀려요."
-            : "메인 PC에서 이 직원을 고를 수 있게 돼요."}
+          {given
+            ? GIVEN_TEXT
+              : user.pin.set
+              ? "지금 PIN은 더 쓸 수 없게 되고, 메인 PC에 열어 둔 화면도 잠겨요. \n잠긴 PIN도 이걸로 풀려요."
+              : "메인 PC에서 이 직원을 고를 수 있게 돼요."}
         </span>
       }
       initialFocus={() => ref.current}
-      restoreFocus={restoreFocus}
+      restoreFocus={() => {
+        // 닫은 뒤에는 번호를 화면 쪽에도 들고 있지 않는다.
+        setPin("");
+        restoreFocus();
+      }}
       footer={
-        <>
-          <Button keys={["Esc"]} onClick={() => !pending && onOpenChange(false)}>
-            취소
+        given ? (
+          <Button keys={["Esc"]} onClick={() => onOpenChange(false)}>
+            닫기
           </Button>
-          <Button type="submit" form={formId} variant="primary" keys={["Enter"]} pending={pending}>
-            임시 PIN 주기
-          </Button>
-        </>
+        ) : (
+          <>
+            <Button keys={["Esc"]} onClick={() => !pending && onOpenChange(false)}>
+              취소
+            </Button>
+            <Button type="submit" form={formId} variant="primary" keys={["Enter"]} pending={pending}>
+              임시 PIN 주기
+            </Button>
+          </>
+        )
       }
     >
-      <form id={formId} onSubmit={(e) => void submit(e)} noValidate>
-        <TempPinField value={pin} onChange={(v) => (setPin(v), setError(undefined))} error={error} inputRef={ref} />
-      </form>
+      {given ? (
+        <ShownPin pin={pin} ref={shownRef} />
+      ) : (
+        <form id={formId} onSubmit={(e) => void submit(e)} noValidate>
+          <TempPinField value={pin} onChange={(v) => (setPin(v), setError(undefined))} error={error} inputRef={ref} />
+        </form>
+      )}
     </Modal>
   );
 }

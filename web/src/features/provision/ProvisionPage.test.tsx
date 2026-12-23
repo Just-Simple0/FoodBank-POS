@@ -1,4 +1,4 @@
-import { screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { CustomerHit, Product, Provision, ProvisionStatus } from "../../api/provision";
@@ -96,14 +96,29 @@ async function addCustomer() {
   const user = userEvent.setup();
   renderApp("/provision");
   await pickCustomer(user, await customerBox(), "김하", "김하늘");
-  expect(await screen.findByRole("heading", { name: "김하늘" })).toBeInTheDocument();
+  await choose(user, "김하늘");
   return user;
 }
+/** 대기 고객 카드(고르는 단추). */
+const card = async (name: string) => (await within(await screen.findByRole("list", { name: "대기 고객" })).findByText(name)).closest("button")!;
+/** 대기에서 담을 고객을 고른다. */
+async function choose(user: ReturnType<typeof userEvent.setup>, name: string) {
+  await user.click(await card(name));
+  expect(await screen.findByRole("heading", { name })).toBeInTheDocument();
+}
+/** 아무도 대기에 없다. */
+const expectNoQueue = () => expect(screen.queryByRole("list", { name: "대기 고객" })).not.toBeInTheDocument();
 
 /** 오른쪽 점수 상자(합계). */
 const score = (total: string) => screen.getByRole("img", { name: new RegExp(`^(합계|교환 후 합계) 점수 ${total}점,`) });
 /** 기록 단추 자리의 확인 띠. */
 const recordBar = () => screen.findByRole("group", { name: "이대로 기록할까요?" });
+
+/** 두 번째로 온 고객. */
+const sea = {
+  "GET /api/customers/search?q=%EA%B9%80%EB%B0%94": () => ({ body: { customers: [hit({ id: 8, name: "김바다" })] } }),
+  "GET /api/customers/8/provision-status": () => ({ body: status({ customer: { ...hit({ id: 8, name: "김바다" }), status: "지원", address: "", note: "" } }) }),
+};
 
 const entry = () => screen.getByRole("combobox", { name: "바코드 또는 상품 이름" });
 
@@ -111,7 +126,7 @@ describe("물품 제공", () => {
   it("고객을 찾아 넣고, 바코드로 담고, 이름 후보는 골라야 담긴다", async () => {
     routes();
     const user = await addCustomer();
-    // 고객을 넣으면 다음 그림 때 상품 칸으로 초점이 간다.
+    // 고객을 고르면 다음 그림 때 상품 칸으로 초점이 간다.
     await waitFor(() => expect(entry()).toHaveFocus(), { timeout: 3000 });
     await user.type(entry(), "2000000000015{Enter}");
     const table = await screen.findByRole("table", { name: "담은 물품" });
@@ -211,7 +226,7 @@ describe("물품 제공", () => {
     const search = await customerBox();
     await pickCustomer(user, search, "김하", "김하늘");
     expect(await screen.findByRole("alert")).toHaveTextContent("김하늘님은 이번 달 12. 2.에 이미 받아 갔어요. 한 달에 한 번만 제공할 수 있어요.");
-    expect(screen.queryByRole("heading", { name: "김하늘" })).not.toBeInTheDocument();
+    expectNoQueue();
     expect(search).toHaveFocus();
   });
 
@@ -243,7 +258,7 @@ describe("물품 제공", () => {
     release();
     await user.type(search, "{Enter}");
     await new Promise((r) => setTimeout(r, 20));
-    expect(screen.queryByRole("heading", { name: "김하늘" })).not.toBeInTheDocument();
+    expectNoQueue();
     expect(search).toHaveValue("김하나");
   });
 
@@ -325,7 +340,7 @@ describe("물품 제공", () => {
     release();
     await waitFor(() => expect(search).not.toHaveAttribute("aria-busy", "true"));
     await new Promise((r) => setTimeout(r, 20));
-    expect(screen.queryByRole("heading", { name: "김하늘" })).not.toBeInTheDocument();
+    expectNoQueue();
     expect(search).toHaveValue("김하나");
   });
 
@@ -572,7 +587,6 @@ describe("물품 제공", () => {
     const table = await screen.findByRole("table", { name: "담은 물품" });
     await user.type(entry(), "컵{Enter}");
     expect(await screen.findByText("상품을 찾는 중이에요. 다 담기면 기록할 수 있어요.")).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: /제공 기록/ })).toBeDisabled();
     release();
     expect(await within(table).findByText("컵라면")).toBeInTheDocument();
   });
@@ -580,8 +594,13 @@ describe("물품 제공", () => {
   it("바코드를 찾는 동안에는 기록하지 않는다", async () => {
     let release!: () => void;
     const gate = new Promise<void>((r) => (release = r));
+    let recorded = 0;
     routes({
-      "GET /api/customers/search?q=%EA%B9%80%EB%B0%94": () => ({ body: { customers: [hit({ id: 8, name: "김바다" })] } }),
+      "POST /api/provisions": () => {
+        recorded++;
+        return { status: 500, body: {} };
+      },
+      ...sea,
       "GET /api/products/barcode/2000000000022": async () => {
         await gate;
         return { body: { product: { ...cupRamen, barcode: "2000000000022" } } };
@@ -592,19 +611,23 @@ describe("물품 제공", () => {
     await screen.findByRole("table", { name: "담은 물품" });
     await user.type(entry(), "2000000000022{Enter}");
     const save = screen.getByRole("button", { name: /제공 기록/ });
-    await waitFor(() => expect(save).toBeDisabled());
-    expect(screen.getByText("바코드를 찾는 중이에요. 다 담기면 기록할 수 있어요.")).toBeInTheDocument();
-    // 찾는 동안에는 다른 고객으로 바꾸거나 이 고객을 뺄 수 없다(바꾸면 찾던 물건이 빠진다).
+    expect(await screen.findByText("바코드를 찾는 중이에요. 다 담기면 기록할 수 있어요.")).toBeInTheDocument();
+    // 찍을 때마다 단추가 흐려지지 않는다. 그사이 누르면 기록하지 않고 까닭을 알린다.
+    expect(save).toBeEnabled();
+    await user.click(save);
+    expect(await screen.findAllByText("바코드를 찾는 중이에요. 다 담기면 기록할 수 있어요.")).toHaveLength(2);
+    expect(recorded).toBe(0);
+    // 찾는 동안에도 온 고객을 대기에 넣을 수는 있지만, 그 고객으로 바꾸거나 이 고객을 뺄 수 없다(바꾸면 찾던 물건이 빠진다).
     await pickCustomer(user, await customerBox(), "김바", "김바다");
+    await user.click(await card("김바다"));
     expect(await screen.findByText("상품을 찾거나 기록하는 중이에요. 끝난 뒤에 고객을 바꿀 수 있어요.")).toBeInTheDocument();
     expect(screen.getByRole("heading", { name: "김하늘" })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "김하늘 대기에서 빼기" })).toBeDisabled();
     release();
-    await waitFor(() => expect(save).toBeEnabled());
-    expect(within(screen.getByRole("table", { name: "담은 물품" })).getByText("컵라면")).toBeInTheDocument();
+    expect(await within(screen.getByRole("table", { name: "담은 물품" })).findByText("컵라면")).toBeInTheDocument();
   });
 
-  it("다른 고객을 확인하는 사이 바코드 조회가 시작되면 고객을 바꾸지 않는다", async () => {
+  it("다른 고객을 확인하는 사이 바코드 조회가 시작돼도 대기에만 들어가고 담던 고객은 그대로다", async () => {
     let releaseStatus!: () => void;
     const statusGate = new Promise<void>((r) => (releaseStatus = r));
     let releaseScan!: () => void;
@@ -626,9 +649,9 @@ describe("물품 제공", () => {
     // 김바다를 넣으려고 확인을 보낸 뒤, 답이 오기 전에 김하늘 칸에서 바코드를 찍는다.
     await pickCustomer(user, await customerBox(), "김바", "김바다");
     await user.type(entry(), "2000000000022{Enter}");
-    await waitFor(() => expect(screen.getByRole("button", { name: /제공 기록/ })).toBeDisabled());
+    await screen.findByText("바코드를 찾는 중이에요. 다 담기면 기록할 수 있어요.");
     releaseStatus();
-    expect(await screen.findByText("상품을 찾거나 기록하는 중이에요. 끝난 뒤에 고객을 바꿀 수 있어요.")).toBeInTheDocument();
+    expect(await card("김바다")).not.toHaveAttribute("aria-current");
     expect(screen.getByRole("heading", { name: "김하늘" })).toBeInTheDocument();
     releaseScan();
     expect(await within(screen.getByRole("table", { name: "담은 물품" })).findByText("컵라면")).toBeInTheDocument();
@@ -661,7 +684,7 @@ describe("물품 제공", () => {
     await waitFor(() => expect(answered).toBe(true));
     // 늦은 답이 처리될 틈을 준다.
     await new Promise((r) => setTimeout(r, 50));
-    expect(screen.queryByRole("heading", { name: "김구름" })).not.toBeInTheDocument();
+    expectNoQueue();
     expect(screen.getByText("지금 담을 고객이 없어요")).toBeInTheDocument();
     expect(name).toHaveValue("박");
   });
@@ -816,10 +839,13 @@ describe("고객 찾아 대기에 넣기(PRV-02)", () => {
     expect(screen.getByText("여 · 가나동 12-3")).toBeInTheDocument();
     expect(screen.getByText("최근 방문 2026. 11. 20.")).toBeInTheDocument();
     await user.keyboard("{Enter}");
-    expect(await screen.findByRole("heading", { name: "김하구름" })).toBeInTheDocument();
+    // 대기에만 들어간다. 고르기 전에는 담는 칸이 없고, 찾기 칸은 비워진 채 초점이 남는다.
+    expect(await card("김하구름")).not.toHaveAttribute("aria-current");
     expect(box).toHaveValue("");
+    expect(box).toHaveFocus();
     expect(screen.queryByRole("option")).not.toBeInTheDocument();
-    await waitFor(() => expect(entry()).toHaveFocus());
+    expect(screen.queryByRole("combobox", { name: "바코드 또는 상품 이름" })).not.toBeInTheDocument();
+    expect(screen.getByText("담을 고객을 골라 주세요")).toBeInTheDocument();
   });
 
   it("결과가 오기 전에 누른 Enter로는 넣지 않고 목록을 보여 준다(한 명이어도 확인)", async () => {
@@ -828,7 +854,7 @@ describe("고객 찾아 대기에 넣기(PRV-02)", () => {
     renderApp("/provision");
     await user.type(await customerBox(), "김하{Enter}");
     expect(await screen.findByRole("option", { name: /김하늘/ })).toBeInTheDocument();
-    expect(screen.queryByRole("heading", { name: "김하늘" })).not.toBeInTheDocument();
+    expectNoQueue();
   });
 
   it("맞는 고객이 없으면 알리고 고객 탭으로 갈 수 있다", async () => {
@@ -876,6 +902,133 @@ describe("고객 찾아 대기에 넣기(PRV-02)", () => {
   });
 });
 
+describe("고객이 이어서 올 때", () => {
+  it("이름을 이어 쳐서 여러 명을 넣고, 빈 찾기 칸에서 ↓로 가서 Enter로 골라야 담는다", async () => {
+    routes(sea);
+    const user = userEvent.setup();
+    renderApp("/provision");
+    const box = await customerBox();
+    await waitFor(() => expect(box).toHaveFocus());
+    for (const [typed, name] of [["김하", "김하늘"], ["김바", "김바다"]] as const) {
+      await user.keyboard(typed);
+      await screen.findByRole("option", { name: new RegExp(name), selected: true });
+      await user.keyboard("{Enter}");
+      await card(name);
+      await waitFor(() => expect(box).toHaveValue(""));
+      expect(box).toHaveFocus();
+    }
+    await user.keyboard("{ArrowDown}");
+    expect(await card("김하늘")).toHaveFocus();
+    await user.keyboard("{ArrowDown}{ArrowDown}");
+    expect(await card("김바다")).toHaveFocus();
+    await user.keyboard("{ArrowUp}{ArrowUp}");
+    expect(box).toHaveFocus();
+    await user.keyboard("{ArrowDown}{ArrowDown}{Enter}");
+    expect(await screen.findByRole("heading", { name: "김바다" })).toBeInTheDocument();
+    await waitFor(() => expect(entry()).toHaveFocus());
+  });
+
+  it("담는 중에 새 고객을 넣거나 대기에 있는 고객을 다시 넣어도 담던 고객은 그대로고, 이미 있다고 알린다", async () => {
+    routes(sea);
+    const user = await addCustomer();
+    const box = await customerBox();
+    await pickCustomer(user, box, "김바", "김바다");
+    await card("김바다");
+    expect(screen.getByRole("heading", { name: "김하늘" })).toBeInTheDocument();
+    expect(box).toHaveFocus();
+    await pickCustomer(user, box, "김바", "김바다");
+    expect(await screen.findByText("김바다님은 이미 대기에 있어요.")).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "김하늘" })).toBeInTheDocument();
+    expect(within(screen.getByRole("list", { name: "대기 고객" })).getAllByRole("listitem")).toHaveLength(2);
+    expect(box).toHaveValue("");
+    expect(box).toHaveFocus();
+  });
+
+  it("찾기 칸에 찍힌 바코드는 고른 고객에게 담고, 고른 고객이 없으면 먼저 고르라고 알린다", async () => {
+    const { calls } = routes(sea);
+    const user = userEvent.setup();
+    renderApp("/provision");
+    const box = await customerBox();
+    await user.type(box, "2000000000015{Enter}");
+    expect(await screen.findByText("고객을 먼저 대기에 넣고 골라 주세요.")).toBeInTheDocument();
+    await pickCustomer(user, box, "김하", "김하늘");
+    // 대기 카드에 초점이 있을 때 찍혀도 그 고객이 골라지지 않는다.
+    await card("김하늘");
+    await user.keyboard("{ArrowDown}");
+    expect(await card("김하늘")).toHaveFocus();
+    await user.keyboard("2000000000015{Enter}");
+    expect(await screen.findByText(/담을 고객을 먼저 골라 주세요/)).toBeInTheDocument();
+    expect(screen.queryByRole("heading", { name: "김하늘" })).not.toBeInTheDocument();
+    expect(calls.some((c) => c.url.includes("/api/products/barcode/"))).toBe(false);
+    expect(box).toHaveValue("");
+    await user.keyboard("{ArrowDown}{Enter}");
+    await screen.findByRole("heading", { name: "김하늘" });
+    expect(screen.queryByText(/담을 고객을 먼저 골라 주세요/)).not.toBeInTheDocument();
+    // 담던 중 이름을 적다 만 찾기 칸에 찍혀도 담던 고객에게 담긴다.
+    await user.type(box, "김2000000000015{Enter}");
+    expect(await within(await screen.findByRole("table", { name: "담은 물품" })).findByText("쌀 4kg")).toBeInTheDocument();
+    expect(box).toHaveValue("");
+    expect(entry()).toHaveFocus();
+  });
+
+  it("찾기 칸에 바코드가 잘못 읽히면 이름으로 찾지 않고 다시 찍으라고 알린다", async () => {
+    const { calls } = routes();
+    const user = await addCustomer();
+    const box = await customerBox();
+    for (const wrong of ["2000000000016", "200000000"]) {
+      const before = rings();
+      await user.type(box, `${wrong}{Enter}`);
+      expect(await screen.findByText(/바코드 숫자가 맞지 않아요/)).toBeInTheDocument();
+      expect(rings()).toBe(before + 1);
+      expect(box).toHaveValue("");
+    }
+    expect(calls.some((c) => c.url.includes("/api/products/barcode/"))).toBe(false);
+    // Enter가 늦게 와도 그사이 이름으로 찾지 않는다
+    await user.type(box, "2000000000016");
+    await act(() => new Promise((r) => setTimeout(r, 200)));
+    expect(calls.some((c) => c.url.includes("/api/customers/search?q=2000000000016"))).toBe(false);
+    expect(screen.queryByText(/시작하는 지원 고객이 없어요/)).not.toBeInTheDocument();
+    await user.clear(box);
+    await user.type(box, "2000000000015{Enter}");
+    expect(await screen.findByRole("table", { name: "담은 물품" })).toBeInTheDocument();
+    expect(screen.queryByText(/바코드 숫자가 맞지 않아요/)).not.toBeInTheDocument();
+  });
+
+  it("이미 대기에 있다고 알린 고객을 빼면 그 안내도 사라진다", async () => {
+    routes();
+    const user = userEvent.setup();
+    renderApp("/provision");
+    const box = await customerBox();
+    await pickCustomer(user, box, "김하", "김하늘");
+    await card("김하늘");
+    await pickCustomer(user, box, "김하", "김하늘");
+    expect(await screen.findByText("김하늘님은 이미 대기에 있어요.")).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "김하늘 대기에서 빼기" }));
+    await waitFor(() => expectNoQueue());
+    expect(screen.queryByText("김하늘님은 이미 대기에 있어요.")).not.toBeInTheDocument();
+  });
+
+  it("담던 고객을 빼면 다음 고객을 저절로 고르지 않고 찾기 칸으로 간다", async () => {
+    routes(sea);
+    const user = await addCustomer();
+    await pickCustomer(user, await customerBox(), "김바", "김바다");
+    await card("김바다");
+    await user.click(screen.getByRole("button", { name: "김하늘 대기에서 빼기" }));
+    expect(await screen.findByText("담을 고객을 골라 주세요")).toBeInTheDocument();
+    await waitFor(async () => expect(await customerBox()).toHaveFocus());
+    expect(await card("김바다")).not.toHaveAttribute("aria-current");
+  });
+
+  it("고르지 않은 채 새로 고치면 고르지 않은 채로 되살아난다", async () => {
+    localStorage.setItem(draftKey(1, 1, todayKst()), JSON.stringify({ v: 1, active: null, visitors: [{ customerId: 7, lifelove: false, note: "", lines: [] }] }));
+    routes();
+    renderApp("/provision");
+    expect(await card("김하늘")).not.toHaveAttribute("aria-current");
+    expect(screen.getByText("담을 고객을 골라 주세요")).toBeInTheDocument();
+    await waitFor(async () => expect(await customerBox()).toHaveFocus());
+  });
+});
+
 describe("막힌 바코드와 등록 칸(PRV-01·03)", () => {
   it("13자리가 아니거나 검사 숫자가 틀린 바코드는 서버에 묻지 않고 알리며, 칸의 숫자는 남긴다", async () => {
     const { calls } = routes();
@@ -917,13 +1070,14 @@ describe("막힌 바코드와 등록 칸(PRV-01·03)", () => {
   it("등록 칸이 열려 있으면 기록하거나 고객을 바꾸지 못한다", async () => {
     routes({
       ...unknown,
-      "GET /api/customers/search?q=%EA%B9%80%EB%B0%94": () => ({ body: { customers: [hit({ id: 8, name: "김바다" })] } }),
+      ...sea,
     });
     const user = await addCustomer();
     await user.type(entry(), "2000000099026{Enter}");
     await screen.findByRole("form", { name: "처음 보는 바코드예요" });
     expect(screen.getByText("처음 보는 바코드 칸이 열려 있어요. 등록하거나 닫으면 기록할 수 있어요.")).toBeInTheDocument();
     await pickCustomer(user, await customerBox(), "김바", "김바다");
+    await user.click(await card("김바다"));
     expect(await screen.findByText("처음 보는 바코드 칸이 열려 있어요. 등록하거나 닫은 뒤에 고객을 바꿀 수 있어요.")).toBeInTheDocument();
     expect(screen.getByRole("heading", { name: "김하늘" })).toBeInTheDocument();
   });
@@ -1470,5 +1624,322 @@ describe("물품 교환", () => {
     await user.type(screen.getByRole("textbox", { name: /이번 제공 비고/ }), "고침");
     await user.click(screen.getByRole("button", { name: "교환 목록" }));
     expect(await screen.findByRole("alertdialog", { name: "바꾼 내용을 버릴까요?" })).toBeInTheDocument();
+  });
+});
+
+describe("창구에서 손이 미끄러질 때", () => {
+  const milk: Product = { id: 4, name: "두유", category: "음료", price: 1, barcode: null };
+  const line = (p: Product, quantity = 1) => ({ key: `p${p.id}`, productId: p.id, name: p.name, category: p.category, price: p.price, quantity });
+  /** 담아 둔 고객들로 창구를 연다. 첫 고객이 골라져 있다. */
+  async function openWith(visitors: { id: number; name: string; lines: ReturnType<typeof line>[] }[], extra: Parameters<typeof routes>[0] = {}) {
+    localStorage.setItem(
+      draftKey(1, 1, todayKst()),
+      JSON.stringify({ v: 1, active: visitors[0]!.id, visitors: visitors.map((v) => ({ customerId: v.id, lifelove: false, note: "", lines: v.lines })) }),
+    );
+    const sent: { customerId: number; items: unknown }[] = [];
+    const mock = routes({
+      ...Object.fromEntries(
+        visitors.map((v) => [`GET /api/customers/${v.id}/provision-status`, () => ({ body: status({ customer: { ...hit({ id: v.id, name: v.name }), status: "지원", address: "", note: "" } }) })]),
+      ),
+      "POST /api/provisions": (init) => {
+        const body = JSON.parse(String(init?.body));
+        sent.push(body);
+        return { status: 201, body: { provision: { id: sent.length, total: 1, note: "" } } };
+      },
+      ...extra,
+    });
+    const user = userEvent.setup();
+    const app = renderApp("/provision");
+    await screen.findByRole("heading", { name: visitors[0]!.name });
+    await waitFor(() => expect(screen.getByRole("button", { name: /^제공 기록 ·/ })).toBeEnabled());
+    return { user, sent, ...mock, ...app };
+  }
+  const two = [
+    { id: 7, name: "김하늘", lines: [line(ramen)] },
+    { id: 8, name: "박바다", lines: [line(milk)] },
+  ];
+  const ctrlEnter = (repeat = false) => fireEvent.keyDown(document.activeElement!, { key: "Enter", ctrlKey: true, repeat });
+  const ids = (sent: { customerId: number }[]) => sent.map((s) => s.customerId);
+
+  it("기록하면 다음 고객을 저절로 고르지 않고 찾기 칸으로 간다. 한 번 더 누르거나 누르고 있어도 다음 고객까지 기록하지 않는다", async () => {
+    const { sent, user } = await openWith(two);
+    ctrlEnter(true);
+    expect(sent).toHaveLength(0);
+    ctrlEnter();
+    expect(await screen.findByText("담을 고객을 골라 주세요")).toBeInTheDocument();
+    await waitFor(async () => expect(await customerBox()).toHaveFocus());
+    expect(await card("박바다")).not.toHaveAttribute("aria-current");
+    ctrlEnter();
+    await user.keyboard("{Enter}");
+    await new Promise((r) => setTimeout(r, 30));
+    expect(ids(sent)).toEqual([7]);
+    // 골라야 다음 고객을 기록한다.
+    await user.keyboard("{ArrowDown}{Enter}");
+    await waitFor(() => expect(screen.getByRole("button", { name: /^제공 기록 ·/ })).toBeEnabled());
+    ctrlEnter();
+    await waitFor(() => expect(ids(sent)).toEqual([7, 8]));
+  });
+
+  it("「제공 기록」을 두 번 눌러도 한 번만 보내고, 둘째 누르기가 다음 고객에게 가지 않는다", async () => {
+    const { sent } = await openWith(two);
+    const save = screen.getByRole("button", { name: /^제공 기록 ·/ });
+    fireEvent.click(save, { detail: 1 });
+    fireEvent.click(save, { detail: 2 });
+    await screen.findByText("담을 고객을 골라 주세요");
+    fireEvent.click(screen.getByRole("button", { name: /^제공 기록/ }), { detail: 2 });
+    await new Promise((r) => setTimeout(r, 30));
+    expect(ids(sent)).toEqual([7]);
+  });
+
+  it("담은 상품의 점수를 이 PC에서 고치면 담은 줄과 합계가 바로 바뀐다", async () => {
+    let price = 2;
+    const { qc } = await openWith([two[0]!], { "GET /api/products/2": () => ({ body: { product: { ...ramen, price, createdAt: "", version: "1", duplicateBarcode: false } } }) });
+    expect(score("2")).toBeInTheDocument();
+    price = 3;
+    await qc.invalidateQueries({ queryKey: ["products"] });
+    await waitFor(() => expect(score("3")).toBeInTheDocument());
+    expect(await screen.findByText("담은 상품의 점수가 바뀌었어요: 봉지라면 2점 → 3점")).toBeInTheDocument();
+  });
+
+  it("다른 PC에서 점수를 고쳤으면 기록하지 않고 바뀐 점수를 보인 뒤, 다시 누르면 기록한다", async () => {
+    let price = 2;
+    const { sent } = await openWith([two[0]!], { "GET /api/products/2": () => ({ body: { product: { ...ramen, price, createdAt: "", version: "1", duplicateBarcode: false } } }) });
+    price = 3;
+    ctrlEnter();
+    expect(await screen.findByText(/아직 기록하지 않았어요: 봉지라면 2점 → 3점/)).toBeInTheDocument();
+    expect(score("3")).toBeInTheDocument();
+    expect(sent).toHaveLength(0);
+    ctrlEnter();
+    await waitFor(() => expect(ids(sent)).toEqual([7]));
+  });
+
+  it("수량을 손으로 네 자리 쳐도 적어 둔 상품 이름은 그대로고, 빨간 칸은 수량이며 고치면 글도 사라진다", async () => {
+    routes();
+    const user = await addCustomer();
+    await user.type(entry(), "두유");
+    // 찾기가 실패해도 수량의 까닭을 덮지 않는다(느린 PC에서는 수량을 치는 사이에 실패가 온다).
+    await screen.findByText(/찾지 못했어요/);
+    const clock = scannerClock();
+    const qty = screen.getByRole("textbox", { name: "수량" });
+    await user.clear(qty);
+    for (const n of "1000") {
+      clock.pause();
+      await user.type(qty, n);
+    }
+    expect(entry()).toHaveValue("두유");
+    expect(qty).toHaveValue("1000");
+    expect(screen.getByText("수량은 1부터 999까지 적을 수 있어요.")).toBeInTheDocument();
+    expect(qty).toHaveClass("is-invalid");
+    expect(entry()).not.toHaveClass("is-invalid");
+    clock.pause();
+    await user.type(qty, "{Backspace}");
+    expect(screen.queryByText("수량은 1부터 999까지 적을 수 있어요.")).not.toBeInTheDocument();
+    expect(qty).not.toHaveClass("is-invalid");
+  });
+
+  const notFound = () => ({ status: 404, body: { error: "PRODUCT_NOT_FOUND", message: "등록되지 않은 바코드예요." } });
+
+  it("새 상품의 분류를 적다 만 채 Enter를 누르면 새 분류인지 묻고, 한 번 더 누르면 만든다", async () => {
+    let made: unknown;
+    routes({
+      "GET /api/products/barcode/2000000099026": notFound,
+      "GET /api/products/categories": () => ({ body: { categories: ["간식", "통조림"] } }),
+      "POST /api/products": (init) => {
+        made = JSON.parse(String(init?.body));
+        return { status: 201, body: { product: { id: 9, name: "참치캔", category: "통", price: 2, barcode: "2000000099026" } } };
+      },
+    });
+    const user = await addCustomer();
+    await user.type(entry(), "2000000099026{Enter}");
+    await user.type(await screen.findByLabelText("상품 이름"), "참치캔");
+    await user.type(screen.getByLabelText("점수"), "2");
+    await user.type(screen.getByLabelText("분류"), "통{Enter}");
+    expect(await screen.findByText(/‘통’은 아직 없는 분류예요. 있는 분류: 통조림./)).toBeInTheDocument();
+    expect(screen.getByLabelText("분류")).toHaveFocus();
+    expect(made).toBeUndefined();
+    // 누르고 있던 Enter가 물음에 답하지 않는다.
+    fireEvent.keyDown(document.activeElement!, { key: "Enter", repeat: true });
+    expect(made).toBeUndefined();
+    await user.keyboard("{Enter}");
+    await waitFor(() => expect(made).toMatchObject({ category: "통" }));
+  });
+
+  it("새 상품 칸을 열어 둔 채 다른 화면으로 가려 하면 묻고, 계속 고치면 그 칸으로 돌아온다", async () => {
+    routes({ "GET /api/products/barcode/2000000099026": notFound });
+    const user = userEvent.setup();
+    const { router } = renderApp("/provision");
+    await pickCustomer(user, await customerBox(), "김하", "김하늘");
+    await choose(user, "김하늘");
+    await user.type(entry(), "2000000099026{Enter}");
+    await user.type(await screen.findByLabelText("상품 이름"), "콩나물");
+    await user.click(screen.getByRole("link", { name: "고객" }));
+    let dialog = await screen.findByRole("alertdialog", { name: "적던 새 상품을 버릴까요?" });
+    await user.click(within(dialog).getByRole("button", { name: "계속 고치기" }));
+    await waitFor(() => expect(screen.getByLabelText("분류")).toHaveFocus());
+    expect(screen.getByLabelText("상품 이름")).toHaveValue("콩나물");
+    await user.click(screen.getByRole("link", { name: "고객" }));
+    dialog = await screen.findByRole("alertdialog", { name: "적던 새 상품을 버릴까요?" });
+    await user.click(within(dialog).getByRole("button", { name: "버리기" }));
+    await waitFor(() => expect(router.state.location.pathname).toBe("/customers"));
+  });
+
+  it("줄 서 있는 바코드 안내는 그사이 아는 상품을 담아도 남는다", async () => {
+    routes({ "GET /api/products/barcode/2000000099026": notFound, "GET /api/products/barcode/2000000099019": notFound });
+    const user = await addCustomer();
+    await user.type(entry(), "2000000099026{Enter}");
+    await screen.findByRole("form", { name: "처음 보는 바코드예요" });
+    await user.type(entry(), "2000000099019{Enter}");
+    await screen.findByText(/처음 보는 바코드가 하나 더 있어요\(2000000099019\)/);
+    await user.type(entry(), "2000000000015{Enter}");
+    await screen.findByText("쌀 4kg 1개를 담았어요.");
+    expect(await screen.findByText(/처음 보는 바코드가 하나 더 있어요\(2000000099019\)/)).toBeInTheDocument();
+  });
+
+  it("이름으로 연 새 상품 칸은 처음 보는 바코드라고 하지 않는다", async () => {
+    routes({ "GET /api/products/search?q=%EC%BD%A9%EB%82%98%EB%AC%BC": () => ({ body: { products: [] } }) });
+    const user = await addCustomer();
+    await user.type(entry(), "콩나물{Enter}");
+    await user.click(await screen.findByRole("button", { name: "새 상품으로 등록" }));
+    expect(await screen.findByText("새 상품 등록 칸이 열려 있어요. 등록하거나 닫으면 기록할 수 있어요.")).toBeInTheDocument();
+    expect(screen.queryByText(/처음 보는 바코드/)).not.toBeInTheDocument();
+  });
+
+  it("다른 화면에 갔다 와도 되돌리기가 이어진다", async () => {
+    routes();
+    const user = await addCustomer();
+    await user.type(entry(), "2000000000015{Enter}");
+    await screen.findByRole("table", { name: "담은 물품" });
+    await user.click(screen.getByRole("link", { name: "상품" }));
+    await waitFor(() => expect(screen.queryByRole("table", { name: "담은 물품" })).not.toBeInTheDocument());
+    await user.click(screen.getByRole("link", { name: "창구" }));
+    await user.click(await screen.findByRole("button", { name: "되돌리기" }));
+    expect(screen.queryByRole("table", { name: "담은 물품" })).not.toBeInTheDocument();
+  });
+
+  it("기다리는 사이 지원이 멈춘 고객은 대기 카드에도 상태가 붙고, 담은 수는 쉼표로 끊는다", async () => {
+    localStorage.setItem(
+      draftKey(1, 1, todayKst()),
+      JSON.stringify({
+        v: 1,
+        active: 8,
+        visitors: [
+          { customerId: 7, lifelove: false, note: "", lines: [line(ramen, 999), line(milk, 8)] },
+          { customerId: 8, lifelove: false, note: "", lines: [] },
+        ],
+      }),
+    );
+    routes({ "GET /api/customers/7/provision-status": () => ({ body: status({ customer: { ...hit(), status: "중단", address: "", note: "" } }) }) });
+    renderApp("/provision");
+    const card = (await screen.findByText("김하늘")).closest("button")!;
+    expect(card).toHaveTextContent("중단");
+    expect(card).toHaveTextContent("1,007개 담음");
+  });
+
+  it("20명이 나오면 더 있을 수 있으니 '20명까지 보여요'라고 적고, 없는 이름은 새 고객 추가의 이름 칸으로 옮겨 적는다", async () => {
+    routes({
+      "GET /api/customers/search?q=%EC%B5%9C": () => ({ body: { customers: Array.from({ length: 20 }, (_, i) => hit({ id: 100 + i, name: `최가${i}` })) } }),
+      "GET /api/customers/search?q=%EC%B5%9C%EC%97%86": () => ({ body: { customers: [] } }),
+    });
+    const user = userEvent.setup();
+    renderApp("/provision");
+    await user.type(await customerBox(), "최");
+    expect(await screen.findByText(/지원 고객을 20명까지 보여요/)).toBeInTheDocument();
+    expect(screen.queryByText(/20명 이상/)).not.toBeInTheDocument();
+    await user.type(await customerBox(), "없");
+    await user.click(await screen.findByRole("button", { name: "새 고객 추가" }));
+    expect(await screen.findByLabelText(/^이름/)).toHaveValue("최없");
+  });
+});
+
+describe("교환에서 손이 미끄러질 때", () => {
+  const items = (rows: [number, string, string, number, number][]) => rows.map(([id, name, category, price, quantity]) => ({ id: 500 + id, productId: id, name, category, price, quantity }));
+  const given = (rows: Provision["items"]): Provision => ({
+    id: 50,
+    customerId: 7,
+    customerName: "김하늘",
+    total: rows.reduce((n, r) => n + r.price * r.quantity, 0),
+    providedAt: "2026-12-10T01:00:00.000Z",
+    handledBy: null,
+    lifelove: false,
+    quarter: null,
+    updatedAt: null,
+    version: 0,
+    note: "",
+    exchanges: 0,
+    items: rows,
+  });
+  async function openExchange(p: Provision, extra: Parameters<typeof routes>[0] = {}) {
+    routes({ "GET /api/provisions/exchangeable?customerId=7": () => ({ body: { provisions: [p], days: 50 } }), ...extra });
+    const user = userEvent.setup();
+    renderApp("/provision?tab=exchange");
+    await pickCustomer(user, await screen.findByRole("combobox", { name: "교환할 고객" }), "김하", "김하늘");
+    await user.click(await screen.findByRole("button", { name: /교환하기/ }));
+    await waitFor(() => expect(entry()).toHaveFocus());
+    return user;
+  }
+
+  it("「계속 고치기」나 Esc로 돌아오면 상품 칸에 초점이 간다", async () => {
+    const user = await openExchange(given(items([[1, "쌀 4kg", "곡류", 7, 1]])));
+    await user.click(screen.getByRole("button", { name: "쌀 4kg 하나 더" }));
+    for (const back of ["단추", "Esc"]) {
+      await user.click(screen.getByRole("button", { name: "교환 목록" }));
+      const dialog = await screen.findByRole("alertdialog", { name: "바꾼 내용을 버릴까요?" });
+      if (back === "Esc") await user.keyboard("{Escape}");
+      else await user.click(within(dialog).getByRole("button", { name: "계속 고치기" }));
+      await waitFor(() => expect(entry()).toHaveFocus());
+    }
+  });
+
+  it("확인 띠의 「이대로 기록」을 두 번 눌러도 한 번만 보낸다", async () => {
+    let posts = 0;
+    const p = given(items([[2, "봉지라면", "라면", 2, 2]]));
+    const user = await openExchange(p, {
+      "POST /api/provisions/50/exchange": () => {
+        posts++;
+        return { body: { provision: { ...p, total: 6, version: 1 } } };
+      },
+    });
+    await user.click(screen.getByRole("button", { name: "봉지라면 하나 더" }));
+    await user.click(screen.getByRole("button", { name: /교환 기록 ·/ }));
+    const go = within(await recordBar()).getByRole("button", { name: "이대로 기록" });
+    fireEvent.click(go);
+    fireEvent.click(go);
+    expect(await screen.findByText(/교환을 기록했어요/)).toBeInTheDocument();
+    expect(posts).toBe(1);
+  });
+
+  it("뺐다 다시 넣은 줄이 있어도, 새로 담은 줄을 빼면 바로 윗줄로 초점이 간다", async () => {
+    const user = await openExchange(given(items([[1, "쌀 4kg", "곡류", 7, 1], [4, "두유", "음료", 1, 1]])), {
+      "GET /api/products/barcode/2000000000022": () => ({ body: { product: { ...cupRamen, barcode: "2000000000022" } } }),
+    });
+    await user.click(screen.getByRole("button", { name: "쌀 4kg 빼기" }));
+    await user.click(await screen.findByRole("button", { name: "쌀 4kg 다시 넣기" }));
+    await user.type(entry(), "2000000000022{Enter}");
+    await user.click(await screen.findByRole("button", { name: "컵라면 빼기" }));
+    await waitFor(() => expect(screen.getByRole("button", { name: "두유 빼기" })).toHaveFocus());
+  });
+
+  it("새로 담은 상품의 점수가 그사이 바뀌었으면 교환을 기록하지 않고 알린다. 원래 받은 상품은 보지 않는다", async () => {
+    let posts = 0;
+    const full = (p: Product) => ({ body: { product: { ...p, createdAt: "", version: "1", duplicateBarcode: false } } });
+    let price = 1;
+    const user = await openExchange(given(items([[1, "쌀 4kg", "곡류", 7, 1]])), {
+      "GET /api/products/barcode/2000000000022": () => ({ body: { product: { ...cupRamen, barcode: "2000000000022" } } }),
+      "GET /api/products/1": () => full({ ...rice, price: 9 }),
+      "GET /api/products/3": () => full({ ...cupRamen, price }),
+      "POST /api/provisions/50/exchange": () => {
+        posts++;
+        return { status: 500, body: { error: "X", message: "" } };
+      },
+    });
+    await user.type(entry(), "2000000000022{Enter}");
+    await screen.findByText("0개 → 1개");
+    price = 2;
+    await user.click(screen.getByRole("button", { name: /교환 기록 ·/ }));
+    await user.click(within(await screen.findByRole("alertdialog")).getByRole("button", { name: "교환 기록" }));
+    expect(await screen.findByText(/아직 기록하지 않았어요: 컵라면 1점 → 2점/)).toBeInTheDocument();
+    await waitFor(() => expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument());
+    expect(score("9")).toBeInTheDocument();
+    expect(posts).toBe(0);
   });
 });

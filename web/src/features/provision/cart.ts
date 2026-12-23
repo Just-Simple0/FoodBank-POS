@@ -25,6 +25,8 @@ export type CartAction =
   | { type: "remove"; key: string }
   | { type: "clear" }
   | { type: "reset"; lines: CartLine[] }
+  /** 담은 뒤 고쳐진 상품의 이름·분류·점수. 사람이 담고 뺀 일이 아니라 되돌리기 기록은 남기지 않는다. */
+  | { type: "refresh"; products: readonly { id: number; name: string; category: string; price: number }[] }
   | { type: "undo" }
   | { type: "redo" };
 
@@ -53,7 +55,9 @@ export function cartReducer(cart: Cart, a: CartAction): Cart {
       // 이미 있으면 수량만 늘린다(예전 앱과 같음).
       if (i >= 0) {
         const lines = cart.lines.slice();
-        lines[i] = { ...lines[i]!, quantity: clampQty(lines[i]!.quantity + a.quantity, lines[i]!) };
+        const { name, category, price } = a.line;
+        // 상품은 방금 찾은 값으로 맞춘다. 그사이 점수가 고쳐졌으면 서버도 새 점수로 적는다.
+        lines[i] = { ...lines[i]!, name, category, price, quantity: clampQty(lines[i]!.quantity + a.quantity, lines[i]!) };
         return commit(cart, lines);
       }
       return commit(cart, [...cart.lines, { ...a.line, key, quantity: clampQty(a.quantity, a.line) }]);
@@ -78,6 +82,16 @@ export function cartReducer(cart: Cart, a: CartAction): Cart {
       return cart.lines.length ? commit(cart, []) : cart;
     case "reset":
       return commit(cart, a.lines);
+    case "refresh": {
+      const now = new Map(a.products.map((p) => [p.id, p]));
+      // 되돌려도 옛 점수가 살아나지 않게 기록 속의 줄도 함께 고친다.
+      const fix = (lines: CartLine[]) =>
+        lines.map((l) => {
+          const p = l.productId === null ? undefined : now.get(l.productId);
+          return p ? { ...l, name: p.name, category: p.category, price: p.price } : l;
+        });
+      return { lines: fix(cart.lines), past: cart.past.map(fix), future: cart.future.map(fix) };
+    }
     case "undo": {
       const prev = cart.past.at(-1);
       if (!prev) return cart;

@@ -78,6 +78,43 @@ describe("내가 보낸 승인 요청", () => {
     await waitFor(() => expect(within(table).getByRole("row", { name: /박구름/ })).toHaveFocus());
   });
 
+  it("판이 열린 채 ↑↓로 옮기면 판이 따라오고 Delete는 그 요청을 묻는다. 여닫아도 방문 기록이 쌓이지 않는다", async () => {
+    const u = userEvent.setup();
+    const rows = [approval({}), approval({ id: 12, payload: { customer: { name: "최바다", birth: null, status: "지원" } } })];
+    mockFetch({
+      "GET /api/me": () => ({ body: staff() }),
+      "GET /api/me/devices": () => ({ body: { devices: [] } }),
+      "GET /api/me/approvals": () => ({ body: { approvals: rows } }),
+    });
+    const { router } = renderApp("/me");
+    await u.click(await screen.findByRole("tab", { name: "내 요청" }));
+    const table = await screen.findByRole("table", { name: "내가 보낸 승인 요청" });
+    for (let i = 0; i < 2; i++) {
+      await u.click(await within(table).findByText("박구름"));
+      await screen.findByRole("complementary", { name: "고객 등록 요청" });
+      await u.keyboard("{Escape}");
+      await waitFor(() => expect(router.state.location.pathname).toBe("/me/requests"));
+    }
+    await u.click(within(table).getByText("박구름"));
+    await screen.findByRole("complementary", { name: "고객 등록 요청" });
+    const row = within(table).getByRole("row", { name: /박구름/ });
+    act(() => row.focus());
+    await u.keyboard("{ArrowDown}");
+    await waitFor(() => expect(router.state.location.pathname).toBe("/me/requests/12"));
+    // 주소가 먼저 바뀌고 판은 그다음 그리기에서 바뀐다.
+    await waitFor(() => expect(screen.getByRole("complementary", { name: "고객 등록 요청" })).toHaveTextContent("최바다"));
+    // 초점은 목록에 남아 이어서 넘긴다
+    expect(within(table).getByRole("row", { name: /최바다/ })).toHaveFocus();
+    await u.keyboard("{Delete}");
+    expect(await screen.findByRole("alertdialog", { name: "고객 등록(최바다) 요청을 취소할까요?" })).toBeInTheDocument();
+    await u.keyboard("{Escape}");
+    await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
+    await act(() => router.navigate(-1));
+    expect(router.state.location.pathname).toBe("/me/requests");
+    await act(() => router.navigate(-1));
+    expect(router.state.location.pathname).toBe("/me");
+  });
+
   it("그사이 책임자가 처리했으면 창을 닫고 알린다", async () => {
     const u = userEvent.setup();
     let rows = [approval({})];
@@ -135,6 +172,35 @@ describe("내가 보낸 승인 요청", () => {
     expect(within(table).getAllByText("상품 삭제")).toHaveLength(2);
     expect(within(table).getByText(/바코드 8800000000017/)).toBeInTheDocument();
     expect(within(table).getByText("사유: 책임자가 상품을 직접 지웠어요.")).toBeInTheDocument();
+  });
+
+  it("거부 사유나 꼬리말이 있어 높은 줄은 판이 열려도 그 줄을 그대로 둔다(줄 높이가 달라지면 여닫을 때 글이 모두 비었다 나온다)", async () => {
+    const u = userEvent.setup();
+    mockFetch({
+      "GET /api/me": () => ({ body: staff() }),
+      "GET /api/me/approvals": () => ({
+        body: {
+          approvals: [
+            approval({}),
+            approval({ id: 12, status: "rejected", note: "생년월일을 다시 확인해 주세요.", ...decided }),
+            approval({ id: 13, type: "product_delete", payload: { name: "두유", category: "음료", price: 1.5, barcode: "8800000000017" } }),
+          ],
+        },
+      }),
+    });
+    renderApp("/me/requests");
+    const table = await screen.findByRole("table", { name: "내가 보낸 승인 요청" });
+    await within(table).findByText("박구름", { selector: "tr[data-row='11'] *" });
+    const tall = (text: string) => within(table).getByText(text).closest("tr")!.dataset.row;
+    const check = () => {
+      expect(tall("사유: 생년월일을 다시 확인해 주세요.")).toBe("12");
+      expect(tall("바코드 8800000000017")).toBe("13");
+    };
+    check();
+    await u.click(within(table).getByText("박구름", { selector: "tr[data-row='11'] *" }));
+    await screen.findByRole("complementary", { name: "고객 등록 요청" });
+    expect(within(table).queryByRole("columnheader", { name: "내용" })).not.toBeInTheDocument();
+    check();
   });
 
   it("고친 칸은 예전 값과 요청한 값으로, 바로 저장된 비고와 고객 연락처까지 보인다", async () => {
@@ -228,6 +294,7 @@ describe("내가 보낸 승인 요청", () => {
     const panel = await screen.findByRole("complementary", { name: "고객 엑셀 올리기 요청" });
     expect(within(panel).getByText("올린 줄 48명")).toBeInTheDocument();
     expect(within(panel).getByRole("row", { name: "중단될 고객 12명" })).toBeInTheDocument();
+    expect(within(panel).getAllByRole("columnheader").map((h) => h.textContent)).toEqual(["항목", "요청한 값"]);
     expect(within(panel).getByText("다시 올리려면 고객 탭의 ‘엑셀 올리기’를 써요.")).toBeInTheDocument();
   });
 

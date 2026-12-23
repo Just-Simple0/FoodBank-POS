@@ -64,9 +64,11 @@ export function Field({
         <label htmlFor={id} className="flex items-baseline gap-1.5">
           {label}
           {hint && " "}
-          {hint && <span className="text-[12.5px] font-medium text-mut">{hint}</span>}
+          {/* 작은 글이 이 줄을 1px 키워, 나란히 둔 칸보다 아래로 내려가지 않게 한다. */}
+          {hint && <span className="-my-1 text-[12.5px] font-medium text-mut">{hint}</span>}
         </label>
-        {extra}
+        {/* 꼬리표는 글자보다 조금 높다. 위아래를 당겨, 붙고 떨어질 때 이 줄의 높이가 바뀌어 아래 칸이 밀리지 않게 한다. */}
+        {extra && <span className="-my-1 flex items-baseline">{extra}</span>}
       </div>
       {children}
       {error && (

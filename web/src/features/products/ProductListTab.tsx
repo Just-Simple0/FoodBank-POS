@@ -5,7 +5,7 @@ import { DEFAULT_PRODUCT_SORT, exportProducts, useProductList, type ProductListP
 import { useCategories } from "../../api/provision";
 import { Button, IconButton } from "../../components/Button";
 import { CategoryTag } from "../../components/CategoryTag";
-import { DataTable } from "../../components/DataTable";
+import { DataTable, useRowPlace } from "../../components/DataTable";
 import { EmptyState } from "../../components/EmptyState";
 import { ErrorBox } from "../../components/ErrorBox";
 import { inputClass, selectClass } from "../../components/Field";
@@ -29,6 +29,9 @@ const SORTS: ProductSort[] = ["name", "category", "price", "barcode", "created"]
 /** 분류 고르기에서 '분류 없음'을 뜻하는 값(분류 이름은 비어 있을 수 없어 겹치지 않는다). */
 const NONE = "";
 const ALL = "*";
+/** ↑↓를 누르고 있을 때 지나가는 상품마다 새로 받지 않게, 잠깐 멈춘 줄만 판에 연다(고객 탭과 같음). */
+const FOLLOW_MS = 120;
+const NO_ROWS: readonly string[] = [];
 /** 판이나 화면을 닫으면 초점이 돌아올 단추. */
 export const LIST_BUTTONS = { new: "product-add", import: "product-import", "print-barcodes": "product-print" } as const;
 
@@ -105,12 +108,27 @@ export function ProductListTab({
   });
 
   // ── 판 열고 닫기(주소에 남는다: /products/:id, /products/new) ──
+  const panelFocus = useRef<(() => void) | null>(null);
+  const follow = useRef<ReturnType<typeof setTimeout>>(undefined);
+  useEffect(() => () => clearTimeout(follow.current), []);
   function openPanel(path: string, browsing = false) {
+    clearTimeout(follow.current);
+    // 이미 열린 상품이면 판의 칸으로 들어간다.
+    if (path === String(openId)) {
+      if (!browsing) panelFocus.current?.();
+      return;
+    }
     const next: PanelState = { from: target ? state.from : location.search, browsing };
     // 판이 열린 채 다른 상품으로 바꿀 때는 기록을 늘리지 않는다. 뒤로 가기 한 번이면 판이 닫힌다.
     void navigate({ pathname: `/products/${path}`, search: location.search }, { state: next, replace: target !== null });
   }
+  const openLatest = useRef(openPanel);
+  useEffect(() => {
+    openLatest.current = openPanel;
+  });
   function closePanel() {
+    // ↑↓로 옮기자마자 닫으면, 기다리던 '그 줄 열기'가 판을 다시 열지 않게.
+    clearTimeout(follow.current);
     if (state.from === location.search) void navigate(-1);
     else void navigate({ pathname: "/products", search: location.search }, { replace: true });
   }
@@ -125,6 +143,8 @@ export function ProductListTab({
   /** 판을 닫은 뒤 초점을 둘 곳. 지웠으면 다음 줄. */
   const focusNext = useRef<number | null>(null);
   const prevTarget = useRef<ProductTarget | null>(null);
+  const listRef = useRef<HTMLDivElement>(null);
+  const inPlaceOf = useRowPlace(listRef, data?.products.map((p) => String(p.id)) ?? NO_ROWS, JSON.stringify(data?.asked), () => searchRef.current?.focus());
   useEffect(() => {
     const prev = prevTarget.current;
     prevTarget.current = target;
@@ -138,7 +158,8 @@ export function ProductListTab({
     }
     const rowId = focusNext.current ?? (prev.kind === "edit" ? prev.id : null);
     focusNext.current = null;
-    const back = rowId !== null ? document.querySelector<HTMLElement>(`tr[data-row="${rowId}"]`) : document.getElementById(LIST_BUTTONS.new);
+    // 저장해서 그 줄이 이미 빠졌으면 그 자리에 온 줄로.
+    const back = rowId !== null ? (document.querySelector<HTMLElement>(`tr[data-row="${rowId}"]`) ?? inPlaceOf(String(rowId))) : document.getElementById(LIST_BUTTONS.new);
     (back ?? searchRef.current)?.focus();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [target?.kind, openId]);
@@ -174,10 +195,11 @@ export function ProductListTab({
     if (params.q) search("");
     searchRef.current?.focus();
   }
-  function clearFilters() {
-    setQ("");
-    lastUrlQ.current = "";
-    update({ q: "", category: "", uncategorized: false, dup: false, nobc: false });
+  /** 거르기를 모두 푼다. 찾던 말로 없었던 때는 그 말(keep)로 다시 찾는다. */
+  function clearFilters(keep = "") {
+    setQ(keep);
+    lastUrlQ.current = keep;
+    update({ q: keep, category: "", uncategorized: false, dup: false, nobc: false });
     searchRef.current?.focus();
   }
 
@@ -213,11 +235,13 @@ export function ProductListTab({
 
   const open = target !== null;
   const columns = useMemo<ColumnDef<ProductView>[]>(
+    // 넓은 폭은 등록일까지 있는 목록이면 1140px부터: 그보다 좁으면 바코드 열이 모자라 '가게용'이 다음 줄로 떨어지고 줄이 높아진다.
     () => [
       {
         id: "name",
         accessorKey: "name",
         header: "상품 이름",
+        meta: { className: open ? "@min-[980px]:w-[440px]" : "@min-[1140px]:w-[440px]" },
         cell: ({ row }) => <span className="font-bold">{row.original.name}</span>,
       },
       {
@@ -225,20 +249,22 @@ export function ProductListTab({
         accessorKey: "category",
         header: "분류",
         // 좁아지면 덜 중요한 칸부터 감춘다(표가 놓인 자리의 너비 기준).
-        meta: { className: "@max-[520px]:hidden" },
+        meta: { className: cn("w-[124px] @min-[680px]:w-[140px] @max-[520px]:hidden", open ? "@min-[980px]:w-[190px]" : "@min-[1140px]:w-[190px]") },
         cell: ({ row }) => (row.original.category ? <CategoryTag name={row.original.category} /> : <span className="text-mut">없음</span>),
       },
       {
         id: "price",
         accessorKey: "price",
         header: "점수",
-        meta: { align: "right", className: "@max-[400px]:hidden" },
+        meta: { align: "right", className: cn("w-[84px] @min-[680px]:w-[96px] @max-[400px]:hidden", open ? "@min-[980px]:w-[130px]" : "@min-[1140px]:w-[130px]") },
         cell: ({ row }) => <span className="num whitespace-nowrap">{formatPoints(row.original.price)}점</span>,
       },
       {
         id: "barcode",
         accessorKey: "barcode",
         header: "바코드",
+        // 넓으면 이름 대신 이 열이 남는 자리를 갖는다. 판이 열려도 앞의 네 칸이 제자리에 있게.
+        meta: { className: cn("w-[160px] @min-[680px]:w-[212px]", open ? "@min-[980px]:w-auto" : "@min-[1140px]:w-auto") },
         cell: ({ row: { original: p } }) =>
           p.barcode ? (
             <span className="inline-flex flex-wrap items-center gap-x-2 gap-y-1">
@@ -258,7 +284,7 @@ export function ProductListTab({
               id: "created",
               accessorKey: "createdAt",
               header: "등록일",
-              meta: { className: "@max-[680px]:hidden" },
+              meta: { className: "w-[136px] @min-[1140px]:w-[160px] @max-[680px]:hidden" },
               cell: ({ row }) => <span className="num whitespace-nowrap text-mut">{formatDay(todayKst(new Date(row.original.createdAt)))}</span>,
             } satisfies ColumnDef<ProductView>,
           ]),
@@ -294,7 +320,9 @@ export function ProductListTab({
   }
 
   const goTo = (path: "import" | "print-barcodes") => void navigate({ pathname: `/products/${path}`, search: location.search }, { state: { from: location.search } satisfies PanelState });
-  const filtered = params.category !== "" || params.uncategorized || params.dup || params.nobc;
+  /** 보이는 결과를 물은 조건. 새로 찾는 동안에는 지금 조건(params)보다 앞의 것이다. */
+  const asked = data?.asked ?? params;
+  const filtered = asked.category !== "" || asked.uncategorized || asked.dup || asked.nobc;
   const plain = params.q === "" && params.category === "" && !params.uncategorized;
   const countText =
     data && plain && params.dup ? (
@@ -308,7 +336,7 @@ export function ProductListTab({
     ) : undefined;
 
   let body;
-  if (list.isError) {
+  if (list.isError && !data) {
     body = (
       <StateCard>
         <ErrorBox title="상품 목록을 불러오지 못했어요" onRetry={() => void list.refetch()} retrying={list.isFetching} />
@@ -317,22 +345,29 @@ export function ProductListTab({
   } else if (data && data.total === 0) {
     body = (
       <StateCard>
-        {params.q ? (
+        {asked.q ? (
           <EmptyState
-            title={`‘${params.q}’${particle(params.q, "(으)로")} 찾은 상품이 없어요`}
+            title={`‘${asked.q}’${particle(asked.q, "(으)로")} 찾은 상품이 없어요`}
             action={
-              <Button size="sm" icon="plus" onClick={() => openPanel("new")}>
-                상품 추가
-              </Button>
+              <span className="flex flex-wrap justify-center gap-2">
+                {filtered && (
+                  <Button size="sm" onClick={() => clearFilters(params.q)}>
+                    필터 해제
+                  </Button>
+                )}
+                <Button size="sm" icon="plus" onClick={() => openPanel("new")}>
+                  상품 추가
+                </Button>
+              </span>
             }
           >
-            {"다른 낱말로 찾거나 필터를 해제해 보세요. \n바코드를 찍었다면 아직 없는 상품이에요."}
+            {`${filtered ? "다른 낱말로 찾거나 필터를 해제해 보세요." : "다른 낱말로 찾아보세요."} \n바코드를 찍었다면 아직 없는 상품이에요.`}
           </EmptyState>
         ) : filtered ? (
           <EmptyState
             title="필터에 맞는 상품이 없어요"
             action={
-              <Button size="sm" onClick={clearFilters}>
+              <Button size="sm" onClick={() => clearFilters()}>
                 필터 해제
               </Button>
             }
@@ -363,8 +398,11 @@ export function ProductListTab({
       <DataTable
         fill
         label="상품 목록"
+        tableClass="table-fixed"
         savedList="products"
         stale={list.isError}
+        closeGaps
+        outdated={list.isPlaceholderData}
         unit="개"
         columns={columns}
         data={data?.products}
@@ -372,9 +410,17 @@ export function ProductListTab({
         loading={list.isPending}
         refreshing={list.isFetching && !list.isPending}
         pageSize={data?.pageSize ?? 50}
+        pageResetKey={JSON.stringify([params.q, params.category, params.uncategorized, params.dup, params.nobc])}
         isSelected={open ? (p) => p.id === openId : undefined}
         onOpenRow={(p) => openPanel(String(p.id))}
-        onMoveRow={openId !== null ? (p) => openPanel(String(p.id), true) : undefined}
+        onMoveRow={
+          openId === null
+            ? undefined
+            : (p) => {
+                clearTimeout(follow.current);
+                follow.current = setTimeout(() => openLatest.current(String(p.id), true), FOLLOW_MS);
+              }
+        }
         focusRowsRef={focusRows}
         compactPager={open}
         countText={countText}
@@ -405,6 +451,7 @@ export function ProductListTab({
             target={target}
             manager={manager}
             takeFocus={!state.browsing}
+            focusRef={panelFocus}
             onClose={closePanel}
             onOpen={(id) => openPanel(String(id))}
             onCreated={onCreated}
@@ -414,7 +461,7 @@ export function ProductListTab({
       }
     >
       <div className="flex flex-wrap items-center gap-3">
-        <div className="relative min-w-0 flex-1 basis-56">
+        <div data-grow className="relative min-w-0 flex-1 basis-56">
           <label htmlFor="product-q" className="sr-only">
             상품 찾기
           </label>
@@ -514,7 +561,7 @@ export function ProductListTab({
           찾아 담는 건 그대로 돼요.
         </Note>
       )}
-      <div className="@container flex min-h-0 flex-1 flex-col">{body}</div>
+      <div ref={listRef} className="@container flex min-h-0 flex-1 flex-col">{body}</div>
     </SplitView>
   );
 }

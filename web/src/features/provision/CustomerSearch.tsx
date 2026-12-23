@@ -1,6 +1,7 @@
 import { forwardRef, useEffect, useId, useImperativeHandle, useRef, useState, type KeyboardEvent } from "react";
 import { useNavigate } from "react-router";
 import { CUSTOMER_SEARCH_MAX, useCustomerSearch, useProvisionStatus, type CustomerHit } from "../../api/provision";
+import { useActiveMe } from "../../app/Gate";
 import { Button, Spinner } from "../../components/Button";
 import { inputClass } from "../../components/Field";
 import { Icon } from "../../components/Icon";
@@ -13,17 +14,30 @@ import { josa } from "../../lib/josa";
 
 export interface CustomerSearchHandle {
   focus: () => void;
+  /** 칸 아래에 적어 둔 안내를 지운다(대기 고객을 골라 할 일이 끝났을 때). */
+  clearNote: () => void;
 }
 
 /** 고른 고객을 받지 못한 까닭. note: 규칙이라 못 넣음(노란 안내), error: 지금은 할 수 없음(칸 아래 빨간 글). */
 export interface Refusal {
   kind: "note" | "error";
   text: string;
+  /** 대기 고객을 보라는 안내. 적은 이름은 지우고, 대기 고객을 가리지 않게 칸 아래에 적는다. 아니면 이름을 골라 둔 채 칸 위에 띄운다. */
+  clear?: boolean;
 }
 
 const DEBOUNCE_MS = 150;
 /** 한글을 조합하는 중에 끝에 홀로 붙은 자음·모음('박ㄱ')은 빼고 찾는다. 치는 동안 '없어요'가 깜빡이지 않게. */
 const searchTerm = (q: string) => q.trim().replace(/[ㄱ-ㅎㅏ-ㅣ]+$/, "").trim();
+
+/**
+ * 여기서는 지원 중인 고객만 찾는다. 전에 오셨다가 지원이 멈춘 분을 새로 등록하지 않게 알린다.
+ * 담당자에게는 그런 고객이 있는지 서버도 알려 주지 않으니(설계 3장) 있다고도 없다고도 하지 않는다.
+ */
+const NOT_ACTIVE = {
+  staff: "전에 오셨던 분이면 새로 추가하지 말고 책임자에게 먼저 물어보세요.",
+  manager: "전에 오셨던 분이면 고객 탭에서 ‘전체’로 먼저 찾아보세요.",
+} as const;
 
 const plain = (name: string) => name.replace(/[\s-]+/g, "").toLowerCase();
 
@@ -39,6 +53,10 @@ export const CustomerSearch = forwardRef<
      * 기다리는 동안 찾기 칸이 바뀌었는지 isCurrent()로 확인하고, 바뀌었으면 아무것도 하지 않는다.
      */
     onPick: (c: CustomerHit, isCurrent: () => boolean) => void | Refusal | Promise<void | Refusal>;
+    /** 이 칸에 찍힌 바코드를 받는다(창구). 받으면 칸을 비우고, 받을 수 없으면 까닭을 돌려준다. 없으면 숫자도 이름으로 본다. */
+    onScan?: (code: string) => void | Refusal;
+    /** 빈 칸에서 ↓를 눌렀을 때(창구: 대기 고객으로 간다). */
+    onDown?: () => void;
     label: string;
     /** 이름표를 칸 위에 보일지. 아니면 화면 읽기 프로그램에만. */
     showLabel?: boolean;
@@ -51,11 +69,12 @@ export const CustomerSearch = forwardRef<
     autoFocus?: boolean;
     className?: string;
   }
->(function CustomerSearch({ onPick, label, showLabel = false, buttonLabel, wide = false, keepName, autoFocus = false, className }, ref) {
+>(function CustomerSearch({ onPick, onScan, onDown, label, showLabel = false, buttonLabel, wide = false, keepName, autoFocus = false, className }, ref) {
   const id = useId();
   const navigate = useNavigate();
+  const { role } = useActiveMe().user;
   const inputRef = useRef<HTMLInputElement>(null);
-  useImperativeHandle(ref, () => ({ focus: () => inputRef.current?.focus() }), []);
+  useImperativeHandle(ref, () => ({ focus: () => inputRef.current?.focus(), clearNote: () => setRefusal(null) }), []);
   const [q, setQ] = useState(keepName ?? "");
   const [open, setOpen] = useState(false);
   const [active, setActive] = useState(0);
@@ -70,7 +89,9 @@ export const CustomerSearch = forwardRef<
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  const term = open ? searchTerm(q) : "";
+  /** 이름을 적다 만 뒤에 찍혔을 수도 있으니 끝의 13자리를 본다. 숫자뿐이면 이름이 아니라 잘못 읽힌 바코드다. 맞는 바코드인지는 받는 쪽이 본다. */
+  const barcode = onScan ? /\d{13}$|^\d{8,}$/.exec(q.trim())?.[0] : undefined;
+  const term = open && !barcode ? searchTerm(q) : "";
   const [asked, setAsked] = useState("");
   useEffect(() => {
     if (!term) {
@@ -114,12 +135,22 @@ export const CustomerSearch = forwardRef<
     if (!isCurrent()) return;
     if (refused) {
       // 기다리는 사이 다른 칸으로 옮겨 갔으면 그 위를 덮지 않고 칸 아래에 적는다.
-      setRefusal({ ...refused, floating: document.activeElement === inputRef.current });
-      inputRef.current?.select();
+      setRefusal({ ...refused, floating: !refused.clear && document.activeElement === inputRef.current });
+      if (refused.clear) setQ("");
+      else inputRef.current?.select();
       return;
     }
     setQ(keepName === undefined ? "" : c.name);
     setOpen(false);
+  }
+
+  function takeScan(code: string) {
+    pickSeq.current++;
+    const refused = onScan?.(code);
+    // 받지 못했어도 비운다. 찍힌 숫자는 이름이 아니고, 비어 있어야 ↓로 대기 고객에 갈 수 있다.
+    setQ("");
+    setOpen(false);
+    if (refused) setRefusal({ ...refused, floating: false });
   }
 
   function onKeyDown(e: KeyboardEvent<HTMLInputElement>) {
@@ -127,11 +158,14 @@ export const CustomerSearch = forwardRef<
     if (e.nativeEvent.isComposing || e.ctrlKey || e.metaKey || e.altKey) return;
     if (e.key === "Enter") {
       e.preventDefault();
+      // 누르고 있어도 한 번만(안내를 읽기 전에 넘어가지 않게).
+      if (e.repeat) return;
       if (refusal) {
         // 안내를 읽었으면 다시 목록으로.
         setRefusal(null);
         setOpen(true);
-      } else if (current) void pick(current);
+      } else if (barcode) takeScan(barcode);
+      else if (current) void pick(current);
       else if (failed) void search.refetch();
       else {
         // 잠깐 멈추기를 기다리지 않고 바로 찾는다. 결과가 오면 보고 한 번 더 눌러 넣는다.
@@ -139,6 +173,11 @@ export const CustomerSearch = forwardRef<
         if (term) setAsked(term);
       }
     } else if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+      if (e.key === "ArrowDown" && onDown && !q.trim()) {
+        e.preventDefault();
+        onDown();
+        return;
+      }
       if (!open) setOpen(true);
       if (!shown.length) return;
       e.preventDefault();
@@ -203,8 +242,12 @@ export const CustomerSearch = forwardRef<
             <p className="keep-lines px-3 pt-2 pb-1.5 text-[12.5px] text-mut">
               {none
                 ? `${josa(`‘${term}’`, "(으)로")} 시작하는 지원 고객이 없어요. 이름을 다시 확인해 주세요.`
-                : `${josa(`‘${term}’`, "(으)로")} 시작하는 지원 고객 ${shown.length}명${shown.length >= CUSTOMER_SEARCH_MAX ? " 이상" : ""} · 생년월일과 전화로 맞는 분을 고르세요`}
+                : shown.length >= CUSTOMER_SEARCH_MAX
+                  ? // 딱 이만큼인지 더 있는지는 알 수 없다.
+                    `${josa(`‘${term}’`, "(으)로")} 시작하는 지원 고객을 ${CUSTOMER_SEARCH_MAX}명까지 보여요 · 생년월일과 전화로 맞는 분을 고르세요`
+                  : `${josa(`‘${term}’`, "(으)로")} 시작하는 지원 고객 ${shown.length}명 · 생년월일과 전화로 맞는 분을 고르세요`}
             </p>
+            {none && <p className="px-3 pb-1.5 text-[12.5px] text-mut">{NOT_ACTIVE[role]}</p>}
             <ul
               id={`${id}-list`}
               role="listbox"
@@ -239,12 +282,12 @@ export const CustomerSearch = forwardRef<
                 );
               })}
             </ul>
-            {fresh && shown.length >= CUSTOMER_SEARCH_MAX && <p className="px-3 pt-1.5 text-[13px] text-mut">20명까지만 보여요. 이름을 더 적어 좁혀 주세요.</p>}
+            {fresh && shown.length >= CUSTOMER_SEARCH_MAX && <p className="px-3 pt-1.5 text-[13px] text-mut">찾는 분이 없으면 이름을 더 적어 좁혀 주세요.</p>}
             <div className="mt-1 flex flex-wrap items-center gap-x-[18px] gap-y-1 border-t border-line2 px-3 pt-2 pb-1 text-[12px] text-mut">
               {none ? (
                 <>
                   <KeyHint keys={["Esc"]}>닫기</KeyHint>
-                  <Button size="sm" icon="plus" className="ml-auto" onClick={() => void navigate("/customers/new")}>
+                  <Button size="sm" icon="plus" className="ml-auto" onClick={() => void navigate("/customers/new", { state: { name: term } })}>
                     새 고객 추가
                   </Button>
                 </>

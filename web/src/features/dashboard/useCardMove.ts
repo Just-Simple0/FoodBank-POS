@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState, type KeyboardEvent, type PointerEvent } from "react";
-import { canMove, cssEase, DUR, EASE, play } from "../../lib/motion";
+import { canMove, clipOverflow, cssEase, DUR, EASE, play } from "../../lib/motion";
 
 /** 이만큼 움직여야 집어 든 것으로 본다(손잡이를 그냥 누른 것과 가르려고). */
 const START_PX = 4;
@@ -54,6 +54,7 @@ export function useCardMove<K extends string>(order: readonly K[], onSwap: (next
     const { clientX: x0, clientY: y0, pointerId } = e;
     // 카드가 화면 끝을 넘어가도 끄는 동안 스크롤 막대가 생기지 않게 본문 밖은 자른다.
     const main = card.closest<HTMLElement>("main");
+    let unclip: (() => void) | undefined;
     let lifted = false;
     let to: K | null = null;
 
@@ -73,7 +74,7 @@ export function useCardMove<K extends string>(order: readonly K[], onSwap: (next
         const box = card.getBoundingClientRect();
         // 잡은 곳을 가운데로 줄여서 손 밑의 손잡이가 제자리에 있게 한다.
         card.style.transformOrigin = `${x0 - box.left}px ${y0 - box.top}px`;
-        if (main) main.style.overflow = "clip";
+        if (main) unclip = clipOverflow(main);
         Object.assign(card.style, LIFT);
         if (!canMove()) card.style.transition = "none";
         setDrag({ from, to: null });
@@ -99,11 +100,13 @@ export function useCardMove<K extends string>(order: readonly K[], onSwap: (next
       if (lifted) {
         const { translate, scale, rotate } = getComputedStyle(card);
         const { transformOrigin } = card.style;
-        play(card, [{ translate, scale, rotate, transformOrigin }, { translate: "0px 0px", scale: "1", rotate: "0deg", transformOrigin }], DUR.move);
+        const back = play(card, [{ translate, scale, rotate, transformOrigin }, { translate: "0px 0px", scale: "1", rotate: "0deg", transformOrigin }], DUR.move);
+        // 화면 밖에 걸친 채 놓았으면 들어올 때까지 자른다. 먼저 풀면 스크롤 막대가 생겼다 없어지며 다른 카드가 옆으로 움찔한다.
+        if (back && unclip) back.onfinish = back.oncancel = unclip;
+        else unclip?.();
         play(slotOf(from), [{ zIndex: 20 }, { zIndex: 20 }], DUR.move);
       }
       for (const p of ["translate", "scale", "rotate", "transition", "transform-origin"]) card.style.removeProperty(p);
-      if (main) main.style.overflow = "";
       if (lifted) setDrag(null);
       const { order: now, onSwap: swap } = latest.current;
       if (lifted && target !== null && now.includes(from) && now.includes(target)) swap(swapped(now, from, target));

@@ -22,6 +22,9 @@ export interface RangeQuick extends DateRange {
 }
 type Edge = "from" | "to";
 
+/** 날짜를 되풀이 잘못 쳐도 알림은 한 장만. */
+const DAY_TOAST = "date-range-day";
+
 const pad = (n: number) => String(n).padStart(2, "0");
 /** 달력 부품은 Date로 말한다. 시간대와 상관없이 그날을 가리키게 PC 시간의 0시로 만들고 다시 글자로 되돌린다. */
 const toDate = (day: string) => new Date(Number(day.slice(0, 4)), Number(day.slice(5, 7)) - 1, Number(day.slice(8, 10)));
@@ -77,6 +80,10 @@ export function DateRangePicker({
   // 연 칸(닫으면 초점이 돌아갈 곳)과, 열자마자 달력으로 들어갈지.
   const opener = useRef<Edge>("from");
   const enterGrid = useRef<string | null>(null);
+  /** 칸에 막 들어온 누르기인지(글자를 모두 고른다). 이미 있던 칸을 누르면 고칠 자리만 옮긴다. */
+  const entered = useRef(false);
+  /** 닫으며 돌려주는 초점이 달력을 다시 열지 않게. */
+  const returning = useRef(false);
 
   const inverted = value.from > value.to;
 
@@ -100,7 +107,10 @@ export function DateRangePicker({
   function close(focus: boolean) {
     setEdge(null);
     setStart(null);
-    if (focus) inputs[opener.current].current?.focus();
+    if (!focus) return;
+    returning.current = true;
+    inputs[opener.current].current?.focus();
+    returning.current = false;
   }
   /** 달력의 그 날짜로 들어간다. */
   function focusGrid(at: string) {
@@ -114,12 +124,15 @@ export function DateRangePicker({
     const text = drafts[e];
     if (text === undefined) return value[e];
     setDrafts((d) => ({ ...d, [e]: undefined }));
-    if (text.trim() === "" || text === formatDay(value[e])) return value[e];
+    // 달력에서 시작일만 고르고 끝일은 친 것이면 둘을 함께 반영한다.
+    const from = e === "to" && start !== null ? start : value.from;
+    if (text.trim() === "" || (text === formatDay(value[e]) && from === value.from)) return value[e];
     const day = parseDay(text, today);
-    if (day === null) toastInfo("날짜를 알아보지 못했어요. 2026. 12. 18.처럼 적어 주세요.");
-    else if (day > today) toastInfo("오늘 뒤의 날짜는 고를 수 없어요.");
+    if (day === null) toastInfo("날짜를 알아보지 못했어요. 2026. 12. 18.처럼 적어 주세요.", DAY_TOAST);
+    else if (day > today) toastInfo("오늘 뒤의 날짜는 고를 수 없어요.", DAY_TOAST);
     else {
-      if (day !== value[e]) onChange({ ...value, [e]: day });
+      if (day !== value[e] || from !== value.from) onChange({ ...value, from, [e]: day });
+      setStart(null);
       return day;
     }
     return value[e];
@@ -148,10 +161,16 @@ export function DateRangePicker({
 
   const onKey = (e: KeyboardEvent<HTMLInputElement>, which: Edge) => {
     if (e.nativeEvent.isComposing) return;
+    entered.current = false;
     if (e.key === "Enter") {
       e.preventDefault();
       commitText(which);
       close(false);
+    } else if (e.key === "Escape") {
+      // 달력이 닫혀 있어도 치던 글자부터 버린다. 옆에 열린 판은 한 번 더 눌러야 닫힌다.
+      if (drafts[which] === undefined) return;
+      e.preventDefault();
+      setDrafts({});
     } else if (e.key === "ArrowDown") {
       e.preventDefault();
       const typed = commitText(which);
@@ -167,6 +186,18 @@ export function DateRangePicker({
       focusGrid(at);
     }
   };
+
+  const nowGuide =
+    edge === "from"
+      ? "시작일을 고르세요."
+      : start === null
+        ? "끝일을 고르세요."
+        : moved
+          ? `시작일보다 앞이라 ${formatDay(start)} 날짜를 새 시작일로 잡았어요. 끝일을 고르세요.`
+          : `시작일은 ${formatDay(start)} 이제 끝일을 고르세요.`;
+  // 닫히며 옅어지는 동안에는 있던 글을 그대로 둔다.
+  const [guide, setGuide] = useState(nowGuide);
+  if (edge !== null && guide !== nowGuide) setGuide(nowGuide);
 
   const shown: DateRange = start ? { from: start, to: start } : inverted ? { from: value.from, to: value.from } : value;
   const after: Matcher = { after: toDate(today) };
@@ -187,13 +218,19 @@ export function DateRangePicker({
         title={`${label}: 직접 치거나 ↓로 달력 열기`}
         value={which === "from" && start !== null ? formatDay(start) : (drafts[which] ?? formatDay(value[which]))}
         onChange={(e) => {
-          setStart(null);
+          // 끝일을 치는 것이면 달력에서 고른 시작일을 그대로 둔다.
+          if (which === "from") setStart(null);
           setDrafts((d) => ({ ...d, [which]: e.target.value }));
         }}
+        onFocus={() => {
+          entered.current = true;
+          // 달력을 연 채 Tab으로 옆 칸에 가면 달력도 그 칸을 고른다. 시작일을 고른 뒤라면 이미 끝일 차례다.
+          if (edge !== null && edge !== which && start === null && !returning.current) openAt(which);
+        }}
         onClick={(e) => {
-          if (edge === which) return;
-          if (drafts[which] === undefined) e.currentTarget.select();
-          openAt(which);
+          if ((entered.current || edge !== which) && drafts[which] === undefined) e.currentTarget.select();
+          entered.current = false;
+          if (edge !== which) openAt(which);
         }}
         onBlur={() => commitText(which)}
         onKeyDown={(e) => onKey(e, which)}
@@ -229,7 +266,9 @@ export function DateRangePicker({
           onCloseAutoFocus={(e) => e.preventDefault()}
           onEscapeKeyDown={(e) => {
             e.preventDefault();
-            close(true);
+            // 치던 글자를 먼저 버린다. 남겨 두면 초점이 옮겨 갈 때 그 날짜가 반영된다.
+            flushSync(() => setDrafts({}));
+            close(!wrapRef.current?.contains(document.activeElement));
           }}
           onInteractOutside={(e) => {
             if (e.target instanceof Node && wrapRef.current?.contains(e.target)) e.preventDefault();
@@ -266,13 +305,7 @@ export function DateRangePicker({
           )}
           <div className="flex min-w-0 flex-1 flex-col">
             <p aria-live="polite" className="keep-lines mb-1.5 px-1 text-[13px] font-semibold text-pine">
-              {edge === "from"
-                ? "시작일을 고르세요."
-                : start === null
-                  ? "끝일을 고르세요."
-                  : moved
-                    ? `시작일보다 앞이라 ${formatDay(start)} 날짜를 새 시작일로 잡았어요. 끝일을 고르세요.`
-                    : `시작일은 ${formatDay(start)} 이제 끝일을 고르세요.`}
+              {guide}
             </p>
             <DayPicker
               mode="range"

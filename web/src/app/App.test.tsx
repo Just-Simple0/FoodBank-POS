@@ -48,6 +48,21 @@ describe("접속 상태별 화면", () => {
     expect(await screen.findByRole("navigation", { name: "메뉴" })).toBeInTheDocument();
   });
 
+  it("다시 확인해도 그대로면 확인했다고 알리고, 답을 못 받았으면 그렇게 알린다", async () => {
+    let status = 200;
+    mockFetch({
+      "GET /api/me": () => (status === 200 ? { body: me({ state: "disabled", device: null }) } : { status, body: { error: "SERVER_ERROR", message: "서버 오류가 났어요." } }),
+    });
+    renderApp();
+    const retry = await screen.findByRole("button", { name: "다시 확인" });
+    expect(screen.queryByText("방금 확인했어요. 아직 그대로예요.")).not.toBeInTheDocument();
+    await userEvent.click(retry);
+    expect(await screen.findByText("방금 확인했어요. 아직 그대로예요.")).toBeInTheDocument();
+    status = 500;
+    await userEvent.click(retry);
+    expect(await screen.findByText("확인하지 못했어요. 연결을 보고 다시 눌러 주세요.")).toBeInTheDocument();
+  });
+
   it("기기 수 초과 안내는 역할마다 실제로 있는 길을 적는다(책임자의 내 정보에는 탭이 없다)", async () => {
     let state = me({ state: "device_limit", device: null, activeDevices: 3 });
     mockFetch({ "GET /api/me": () => ({ body: state }) });

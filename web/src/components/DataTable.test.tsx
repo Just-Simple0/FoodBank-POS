@@ -1,5 +1,5 @@
 import { createColumnHelper } from "@tanstack/react-table";
-import { act, render, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { DUR } from "../lib/motion";
@@ -148,11 +148,87 @@ describe("줄 옮기고 열기", () => {
     expect(focus.current!("없는 줄")).toBe(false);
   });
 
+  it("Enter를 누르고 있어 되풀이된 것으로는 다시 열지 않는다", () => {
+    const onOpenRow = vi.fn();
+    render(<DataTable label="표" columns={columns} data={rows.slice(0, 3)} onOpenRow={onOpenRow} />);
+    const [row] = bodyRows();
+    row!.focus();
+    fireEvent.keyDown(row!, { key: "Enter" });
+    fireEvent.keyDown(row!, { key: "Enter", repeat: true });
+    expect(onOpenRow).toHaveBeenCalledTimes(1);
+  });
+
   it("아래 줄의 건수 글과 덧붙일 칸을 직접 정할 수 있다", () => {
     render(<DataTable label="표" columns={columns} data={rows} countText={(r) => `오늘 ${r.total}건 중 ${r.from}–${r.to}`} footExtra={<button type="button">덧붙임</button>} />);
     const nav = screen.getByRole("navigation", { name: "쪽 이동" });
     expect(nav).toHaveTextContent("오늘 120건 중 1–50");
     expect(within(nav).getByRole("button", { name: "덧붙임" })).toBeInTheDocument();
+  });
+});
+
+describe("스크롤 막대가 생기고 없어질 때", () => {
+  const show = (tableClass?: string) => {
+    const { container, unmount } = render(<DataTable label="표" fill tableClass={tableClass} sideScroll="@max-[800px]:overflow-x-auto" columns={columns} data={rows.slice(0, 2)} />);
+    const table = screen.getByRole("table");
+    const box = table.parentElement!;
+    const cells = [...container.querySelectorAll("tr")].map((tr) => tr.children.length);
+    return { table, box, cells, unmount };
+  };
+
+  it("열 폭을 정한 표는 늘 상자 폭이라 열이 밀리지 않는다. 막대가 글을 덮지 않게 끝에 빈칸이 있고 읽히지 않는다", () => {
+    const { table, box, cells } = show("table-fixed");
+    expect(table).toHaveClass("w-[100cqw]");
+    expect(box).toHaveClass("overflow-x-hidden", "@max-[800px]:overflow-x-auto");
+    expect(box.closest(".rounded-panel")).toHaveClass("@container");
+    expect(cells).toEqual([3, 3, 3]);
+    expect(screen.getAllByRole("columnheader")).toHaveLength(2);
+    expect(within(bodyRows()[0]!).getAllByRole("cell")).toHaveLength(2);
+  });
+
+  it("글 길이로 열을 나누는 표는 넘치면 옆으로 넘길 수 있게 그대로 둔다", () => {
+    const { table, box, cells } = show();
+    expect(table).toHaveClass("w-full");
+    expect(box).toHaveClass("overflow-x-auto");
+    expect(cells).toEqual([2, 2, 2]);
+  });
+});
+
+describe("쪽을 넘길 때", () => {
+  const scroller = () => screen.getByRole("table").parentElement!;
+
+  it("쪽·한 쪽의 줄 수·정렬·거르기를 바꾸면 맨 위부터 보인다. 같은 목록을 다시 받을 때는 보던 자리 그대로", async () => {
+    const server = { total: 120, pageIndex: 0, onPageChange: () => {}, sorting: [], onSortingChange: () => {} };
+    const table = (over: object, more: object = {}) => <DataTable label="표" fill columns={columns} data={rows.slice(0, 50)} pageResetKey="a" server={{ ...server, ...over }} {...more} />;
+    const { rerender } = render(table({}));
+    const down = () => {
+      scroller().scrollTop = 700;
+    };
+    down();
+    rerender(table({ total: 121 }, { data: [...rows.slice(0, 50)] }));
+    expect(scroller().scrollTop).toBe(700);
+    rerender(table({ pageIndex: 1 }));
+    expect(scroller().scrollTop).toBe(0);
+    down();
+    rerender(table({ pageIndex: 1 }, { pageSize: 20 }));
+    expect(scroller().scrollTop).toBe(0);
+    down();
+    rerender(table({ pageIndex: 1, sorting: [{ id: "name", desc: true }] }, { pageSize: 20 }));
+    expect(scroller().scrollTop).toBe(0);
+    down();
+    rerender(table({ pageIndex: 1, sorting: [{ id: "name", desc: true }] }, { pageSize: 20, pageResetKey: "b" }));
+    expect(scroller().scrollTop).toBe(0);
+  });
+
+  it("누르던 쪽 단추가 꺼지면 초점은 지금 쪽 번호로 옮긴다", async () => {
+    const user = userEvent.setup();
+    render(<DataTable label="표" columns={columns} data={rows} />);
+    await user.click(screen.getByRole("button", { name: "다음 쪽" }));
+    expect(screen.getByRole("button", { name: "다음 쪽" })).toHaveFocus();
+    await user.keyboard("{Enter}");
+    expect(screen.getByRole("button", { name: "다음 쪽" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "3쪽" })).toHaveFocus();
+    await user.click(screen.getByRole("button", { name: "맨 처음" }));
+    expect(screen.getByRole("button", { name: "1쪽" })).toHaveFocus();
   });
 });
 
@@ -185,6 +261,44 @@ describe("줄의 움직임", () => {
     expect(document.querySelector("[data-leaving]")).toHaveTextContent("고객002");
     expect(moved().map((p) => (p.el as HTMLElement).dataset.row)).toEqual(["3", "4"]);
     expect((moved()[0]!.frames as Keyframe[])[0]).toEqual({ transform: "translateY(40px)" });
+  });
+
+  it("줄이 빠져 칸이 표 밖에서부터 옮겨 오는 동안에는 가로 스크롤 막대를 막고, 끝나면 푼다. 본래 넘치던 표는 그대로(F111)", () => {
+    // 줄이 넷이면 칸이 40px 더 오른쪽에 있다.
+    const spy = vi.mocked(Element.prototype.getBoundingClientRect);
+    const was = spy.getMockImplementation()!;
+    spy.mockImplementation(function (this: Element) {
+      return this.matches("th") ? new DOMRect(bodyRows().length * 40, 0, 600, 40) : was.call(this);
+    });
+    const { rerender } = render(table(some));
+    const box = screen.getByRole("table").parentElement!;
+    rerender(table(some.slice(1)));
+    expect(box.style.overflowX).toBe("hidden");
+    // 잇달아 빠지면 마지막 것이 끝날 때 푼다
+    const first = stub.played.filter((p) => p.el.matches("td, th"));
+    rerender(table(some.slice(2)));
+    first.forEach((p) => p.finish());
+    expect(box.style.overflowX).toBe("hidden");
+    stub.played.filter((p) => p.el.matches("td, th")).forEach((p) => p.finish());
+    expect(box.style.overflowX).toBe("");
+    vi.spyOn(box, "scrollWidth", "get").mockReturnValue(900);
+    rerender(table(some.slice(3)));
+    expect(box.style.overflowX).toBe("");
+  });
+
+  it("조건을 바꿔 새 목록을 기다린 뒤 달라진 줄, 위에 새로 끼어 밀려난 줄에는 쓰지 않는다", () => {
+    const listed = (data: Row[], key: string, outdated = false) => (
+      <DataTable label="표" columns={columns} data={data} getRowId={(r) => String(r.id)} pageResetKey={key} onOpenRow={() => {}} closeGaps outdated={outdated} />
+    );
+    const { rerender } = render(listed(some, "a"));
+    rerender(listed(some, "b", true));
+    rerender(listed(some.slice(2), "b"));
+    expect(stub.played).toHaveLength(0);
+    rerender(listed([rows[8]!, some[2]!], "b"));
+    expect(stub.played).toHaveLength(0);
+    // 빠진 만큼 끝에 채워진 것은 빠진 것이다.
+    rerender(listed([some[2]!, rows[9]!], "b"));
+    expect(document.querySelector("[data-leaving]")).toHaveTextContent("고객009");
   });
 
   it("거르기를 바꿔 달라진 줄과 새로 온 줄에는 쓰지 않는다. 움직임 줄이기면 없다", () => {

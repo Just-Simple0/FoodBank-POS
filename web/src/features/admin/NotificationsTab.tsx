@@ -1,10 +1,11 @@
 import { useQueryClient } from "@tanstack/react-query";
-import { useRef, useState, type KeyboardEvent, type ReactNode } from "react";
+import { useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import { refreshAdmin, resolveNotification, useApprovals, useNotifications, useUpdateInfo, useUsers, type Notification } from "../../api/admin";
 import { Button } from "../../components/Button";
 import { EmptyState } from "../../components/EmptyState";
 import { ErrorBox } from "../../components/ErrorBox";
 import { Kbd } from "../../components/Kbd";
+import { MotionItem, MotionList } from "../../components/Motion";
 import { Segmented } from "../../components/Segmented";
 import { toastError } from "../../components/toast";
 import { cn } from "../../lib/cn";
@@ -14,13 +15,16 @@ import { approvalWho, notificationLabel, notificationText, shortWhen, type Admin
 import { Card, Skeleton } from "./ui";
 import { UpdateCard } from "./UpdateCard";
 
+/** 마지막으로 따라간 알림. 돌아오면 그 줄로 초점을 돌린다. */
+let left: number | null = null;
+
 const GO_LABEL: Record<AdminTab, string> = { users: "사용자 관리로", approvals: "승인 요청으로", alerts: "", data: "데이터 관리로", audit: "감사 기록으로" };
 
 /**
  * 알림(AD-13): 왼쪽은 프로그램 버전, 오른쪽은 서버가 남기는 알림(새 계정, 승인 요청, 3년 지난 기록 등).
  * 확인 안 한 알림은 확인할 때까지 남고, 모든 알림은 최근 30일까지(#44). 계정 승인·요청 처리처럼 일을 마치면 저절로 확인된다.
  */
-export function NotificationsTab({ onGo }: { onGo: (tab: AdminTab) => void }) {
+export function NotificationsTab({ onGo }: { onGo: (tab: AdminTab, open?: number) => void }) {
   const qc = useQueryClient();
   const [view, setView] = useState<"open" | "all">("open");
   const openList = useNotifications(true);
@@ -28,7 +32,8 @@ export function NotificationsTab({ onGo }: { onGo: (tab: AdminTab) => void }) {
   const users = useUsers();
   const approvals = useApprovals("pending");
   const update = useUpdateInfo();
-  const [busy, setBusy] = useState<number | null>(null);
+  // 확인하는 중인 알림들. 다른 알림의 단추는 그대로 누를 수 있다(모두 흐려졌다 돌아오면 하나 누를 때마다 줄 전체가 깜빡인다).
+  const [busy, setBusy] = useState<ReadonlySet<number>>(new Set());
   const [active, setActive] = useState<number | null>(null);
   const listRef = useRef<HTMLUListElement>(null);
 
@@ -42,26 +47,45 @@ export function NotificationsTab({ onGo }: { onGo: (tab: AdminTab) => void }) {
     return a ? ` ${requester(a)} · ${approvalWho(a).name}` : "";
   };
 
+  /** 목록이 아니라 그 요청이나 그 사람을 바로 연다. */
+  const go = (n: Notification, tab: AdminTab) => {
+    left = n.id;
+    const d = n.detail ?? {};
+    const person = Number(d.user_id ?? d.userId);
+    onGo(tab, tab === "approvals" ? Number(d.approvalId) || undefined : tab === "users" && users.data?.some((u) => u.id === person) ? person : undefined);
+  };
+
   const rows = list.data ?? [];
   const waiting = openList.data?.length ?? 0;
   const stop = rows.find((n) => n.id === active)?.id ?? rows[0]?.id;
-  const focusRow = (i: number) => listRef.current?.querySelectorAll<HTMLElement>("li")[i]?.focus();
+  const focusRow = (i: number) => listRef.current?.querySelectorAll<HTMLElement>("li:not([data-leaving])")[i]?.focus();
+
+  // 다른 화면에서 뒤로 돌아오면 초점이 아무 데도 없다. 떠날 때 누른 알림으로, 없어졌으면 첫 알림으로.
+  const arrived = useRef(false);
+  useEffect(() => {
+    if (arrived.current || !list.data) return;
+    arrived.current = true;
+    const at = left;
+    left = null;
+    if (document.activeElement && document.activeElement !== document.body) return;
+    focusRow(Math.max(0, list.data.findIndex((n) => n.id === at)));
+  }, [list.data]);
 
   async function resolve(n: Notification) {
-    if (busy !== null) return;
+    if (busy.has(n.id)) return;
     const at = rows.findIndex((x) => x.id === n.id);
-    setBusy(n.id);
+    setBusy((b) => new Set(b).add(n.id));
     try {
       await resolveNotification(n.id);
     } catch (err) {
       toastError(err);
     } finally {
       await refreshAdmin(qc);
-      setBusy(null);
+      setBusy((b) => new Set([...b].filter((id) => id !== n.id)));
       // 확인한 줄이 빠지면(확인 단추가 사라지면) 그 자리의 줄로, 줄이 없으면 보기 고르는 칸으로.
       requestAnimationFrame(() => {
         if (document.activeElement && document.activeElement !== document.body) return;
-        const left = listRef.current?.querySelectorAll("li").length ?? 0;
+        const left = listRef.current?.querySelectorAll("li:not([data-leaving])").length ?? 0;
         if (left) focusRow(Math.min(at, left - 1));
         else document.querySelector<HTMLElement>("#notification-view input:checked")?.focus();
       });
@@ -73,7 +97,7 @@ export function NotificationsTab({ onGo }: { onGo: (tab: AdminTab) => void }) {
     const to = e.key === "ArrowDown" ? i + 1 : e.key === "ArrowUp" ? i - 1 : e.key === "Home" ? 0 : e.key === "End" ? rows.length - 1 : null;
     if (to !== null) focusRow(to);
     else if (e.key === "Enter") {
-      if (tab && !e.repeat) onGo(tab);
+      if (tab && !e.repeat) go(n, tab);
     } else if (e.key === " ") {
       if (!n.resolvedAt && !e.repeat) void resolve(n);
     } else return;
@@ -96,48 +120,51 @@ export function NotificationsTab({ onGo }: { onGo: (tab: AdminTab) => void }) {
     );
   else
     body = (
-      <ul ref={listRef} aria-label="알림" aria-busy={list.isFetching || undefined} className="min-h-0 flex-1 overflow-y-auto overscroll-contain rounded-note ring-1 ring-line ring-inset">
-        {rows.map((n, i) => {
-          const { text, tab } = notificationText(n, userName);
-          const label = notificationLabel(n.kind);
-          const here = n.id === stop;
-          return (
-            <li
-              key={n.id}
-              tabIndex={here ? 0 : -1}
-              onFocus={() => setActive(n.id)}
-              onKeyDown={(e) => onKey(e, i, n, tab)}
-              className={cn(
-                "flex flex-wrap items-center gap-x-[18px] gap-y-1.5 border-line2 px-[18px] py-3 not-last:border-b hover:bg-off",
-                "focus-visible:bg-surface2 focus-visible:outline-[2.5px] focus-visible:-outline-offset-3 focus-visible:outline-pine",
-              )}
-            >
-              <span className="flex w-[180px] shrink-0 flex-col max-[1599px]:w-full max-[1599px]:flex-row max-[1599px]:items-baseline max-[1599px]:gap-2">
-                <b className={cn("text-[14.5px]", n.resolvedAt ? "text-mut" : "text-forest")}>{label}</b>
-                <span className="num text-[13px] whitespace-nowrap text-mut">
-                  {shortWhen(n.createdAt)}
-                  {n.resolvedAt && " · 확인함"}
+      <ul key={`${view}-${list.isPlaceholderData}`} ref={listRef} aria-label="알림" aria-busy={list.isFetching || undefined} className="relative min-h-0 flex-1 overflow-y-auto overscroll-contain rounded-note ring-1 ring-line ring-inset">
+        <MotionList>
+          {rows.map((n, i) => {
+            const { text, tab } = notificationText(n, userName);
+            const label = notificationLabel(n.kind);
+            const here = n.id === stop;
+            return (
+              <MotionItem
+                key={n.id}
+                place={rows.map((x) => x.id).join()}
+                tabIndex={here ? 0 : -1}
+                onFocus={() => setActive(n.id)}
+                onKeyDown={(e) => onKey(e, i, n, tab)}
+                className={cn(
+                  "flex flex-wrap items-center gap-x-[18px] gap-y-1.5 border-line2 px-[18px] py-3 not-last:border-b hover:bg-off",
+                  "focus-visible:bg-surface2 focus-visible:outline-[2.5px] focus-visible:-outline-offset-3 focus-visible:outline-pine",
+                )}
+              >
+                <span className="flex w-[180px] shrink-0 flex-col max-[1599px]:w-full max-[1599px]:flex-row max-[1599px]:items-baseline max-[1599px]:gap-2">
+                  <b className={cn("text-[14.5px]", n.resolvedAt ? "text-mut" : "text-forest")}>{label}</b>
+                  <span className="num text-[13px] whitespace-nowrap text-mut">
+                    {shortWhen(n.createdAt)}
+                    {n.resolvedAt && " · 확인함"}
+                  </span>
                 </span>
-              </span>
-              <p className={cn("min-w-0 flex-1 basis-56 text-[15px] leading-normal break-words", n.resolvedAt ? "text-mut" : "text-ink2")}>
-                {text}
-                {requestOf(n)}
-              </p>
-              <span className="ml-auto flex gap-2">
-                {tab && (
-                  <Button size="sm" tabIndex={here ? 0 : -1} onClick={() => onGo(tab)}>
-                    {GO_LABEL[tab]}
-                  </Button>
-                )}
-                {!n.resolvedAt && (
-                  <Button size="sm" icon="check" tabIndex={here ? 0 : -1} pending={busy === n.id} disabled={busy !== null && busy !== n.id} onClick={() => void resolve(n)} aria-label={`${label} 알림 확인`}>
-                    확인
-                  </Button>
-                )}
-              </span>
-            </li>
-          );
-        })}
+                <p className={cn("min-w-0 flex-1 basis-56 text-[15px] leading-normal break-words", n.resolvedAt ? "text-mut" : "text-ink2")}>
+                  {text}
+                  {requestOf(n)}
+                </p>
+                <span className="ml-auto flex gap-2">
+                  {tab && (
+                    <Button size="sm" tabIndex={here ? 0 : -1} onClick={() => go(n, tab)}>
+                      {GO_LABEL[tab]}
+                    </Button>
+                  )}
+                  {!n.resolvedAt && (
+                    <Button size="sm" icon="check" tabIndex={here ? 0 : -1} pending={busy.has(n.id)} onClick={() => void resolve(n)} aria-label={`${label} 알림 확인`}>
+                      확인
+                    </Button>
+                  )}
+                </span>
+              </MotionItem>
+            );
+          })}
+        </MotionList>
       </ul>
     );
 

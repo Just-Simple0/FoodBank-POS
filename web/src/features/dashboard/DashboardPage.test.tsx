@@ -4,6 +4,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { TODAY_CARDS, type Dashboard, type PendingRequest, type TodaySettings } from "../../api/dashboard";
 import { formatDay, todayKst } from "../../lib/format";
 import { me } from "../../test/fixtures";
+import { stubAnimate } from "../../test/motion";
 import { renderApp } from "../../test/render";
 import { addDays } from "../stats/periods";
 import { neighbor } from "./useCardMove";
@@ -404,6 +405,21 @@ describe("오늘 설정(#49)", () => {
   });
 });
 
+it("켜 둔 카드가 있으면 다른 탭에 갔다 올 때의 스켈레톤에도 그 줄이 있다", async () => {
+  stub(server({ extras: ["month", "idle", "life"] }).dashboard);
+  const { restore } = stubAnimate();
+  try {
+    const { router } = renderApp("/");
+    await card("이번 달 방문");
+    await act(() => router.navigate("/products"));
+    await act(() => router.navigate("/"));
+    const grids = document.querySelector("[data-curtain] .\\@container")!.firstElementChild!.children;
+    expect([...grids].map((g) => g.children.length)).toEqual([6, 3]);
+  } finally {
+    restore();
+  }
+});
+
 describe("카드 자리 옮기기(#49)", () => {
   /** jsdom은 자리를 재지 않으므로 여섯 카드는 3×2, 더 볼 카드는 그 아래 한 줄로 둔다(한 칸 100×100). */
   function layout() {
@@ -444,6 +460,48 @@ describe("카드 자리 옮기기(#49)", () => {
     expect(await screen.findByText("카드 자리를 바꿨어요.")).toBeInTheDocument();
     expect(calls.filter((c) => c.key.startsWith("PUT")).map((c) => c.body)).toEqual([{ order: ["visit", "give", "noti", "recent", "exp", "req"] }]);
     expect(router.state.location.pathname).toBe("/");
+  });
+
+  it("카드를 덮은 링크는 브라우저가 끌지 않는다. 링크 끌기가 시작되면 옮기던 카드가 취소된다", async () => {
+    stub(server().dashboard);
+    renderApp("/");
+    await screen.findByText("이전 대비 2명(20%) 늘었어요");
+    const links = [...document.querySelectorAll<HTMLAnchorElement>("[data-slot] a")];
+    expect(links.length).toBeGreaterThan(3);
+    expect(links.filter((a) => a.draggable)).toEqual([]);
+  });
+
+  it("화면 밖에 걸친 채 놓은 카드가 들어올 때까지 본문이 넘친 쪽을 자른다. 그사이 다시 끌어도 풀리지 않는다", async () => {
+    layout();
+    const s = server();
+    stub(s.dashboard, { "PUT /api/me/today": s.put });
+    const { played, restore } = stubAnimate();
+    try {
+      renderApp("/");
+      const g = grip(await card("알림"));
+      await screen.findByText("이전 대비 2명(20%) 늘었어요");
+      const main = document.querySelector("main")!;
+      // 처음 그릴 때의 움직임은 끝난 것으로.
+      for (const p of [...played]) p.finish();
+      expect(main.style.overflow).toBe("");
+      const landing = () => played.filter((p) => Array.isArray(p.frames) && p.frames.some((f) => f.translate === "0px 0px"));
+      const lift = () => {
+        fireEvent.pointerDown(g, at(210, 110));
+        fireEvent.pointerMove(g, at(250, 190));
+      };
+      lift();
+      expect(main.style.overflow).toBe("clip");
+      fireEvent.pointerUp(g, at(250, 190));
+      expect(main.style.overflow).toBe("clip");
+      lift();
+      landing()[0]!.finish();
+      expect(main.style.overflow).toBe("clip");
+      fireEvent.pointerUp(g, at(250, 190));
+      landing()[1]!.finish();
+      expect(main.style.overflow).toBe("");
+    } finally {
+      restore();
+    }
   });
 
   it("Esc·화면 밖·다른 줄·창 전환에서는 옮기지 않는다", async () => {

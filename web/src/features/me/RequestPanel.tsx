@@ -1,4 +1,4 @@
-import { useEffect, useRef, type ReactNode } from "react";
+import { useEffect, useRef, type ReactNode, type RefObject } from "react";
 import type { Approval } from "../../api/admin";
 import { useCustomer } from "../../api/customers";
 import { Button } from "../../components/Button";
@@ -6,7 +6,7 @@ import { SidePanel } from "../../components/SidePanel";
 import { Tag } from "../../components/Tag";
 import { cn } from "../../lib/cn";
 import { formatDateTime, formatDay, formatPhone } from "../../lib/format";
-import { APPROVAL_STATUS_LABEL, approvalTypeLabel } from "../admin/labels";
+import { APPROVAL_STATUS_LABEL, approvalTypeLabel, closedByMove } from "../admin/labels";
 import {
   addedRows,
   changeRows,
@@ -40,9 +40,9 @@ function Rows({ heads, rows }: { heads: readonly string[]; rows: readonly (reado
       <table className="w-full text-[14.5px]">
         <thead>
           <tr className="text-left text-[13px] text-mut [&>th]:h-[34px] [&>th]:bg-surface2 [&>th]:px-4 [&>th]:font-bold">
-            {heads.map((h, i) => (
-              <th key={i} scope="col">
-                {h || <span className="sr-only">칸</span>}
+            {heads.map((h) => (
+              <th key={h} scope="col">
+                {h}
               </th>
             ))}
           </tr>
@@ -74,7 +74,7 @@ function Result({ a }: { a: Approval }) {
     pending: "책임자가 아직 처리하지 않았어요. 이 요청의 내용은 승인하면 반영돼요.",
     approved: `${when}에 승인해서 반영됐어요.`,
     rejected: `${when}에 거부했어요.`,
-    cancelled: when,
+    cancelled: closedByMove(a) ? a.note : when,
   }[a.status];
   return (
     // 판을 연 채로 책임자가 처리하면 바뀐 결과를 읽어 준다.
@@ -138,7 +138,7 @@ function Asked({ a }: { a: Approval }) {
   if (a.type === "customer_bulk_upload")
     return (
       <>
-        <Rows heads={["", "요청한 값"]} rows={uploadRows(a)} />
+        <Rows heads={["항목", "요청한 값"]} rows={uploadRows(a)} />
         {(a.status === "rejected" || a.status === "cancelled") && <Hint>다시 올리려면 고객 탭의 ‘엑셀 올리기’를 써요.</Hint>}
       </>
     );
@@ -151,8 +151,12 @@ function Asked({ a }: { a: Approval }) {
   );
 }
 
+const CLOSE_ID = "request-panel-close";
+/** 판에서 처음 초점을 둘 곳. */
+export const requestPanelStart = () => document.getElementById(CLOSE_ID);
+
 /** 요청 자세히 보기(ME-02): 결과 → 대상 → 요청한 것. 판에서는 아무것도 고치지 않고, 대기 중이면 취소만 할 수 있다. */
-export function RequestPanel({ approval: a, onClose, onCancel }: { approval: Approval; onClose: () => void; onCancel: () => void }) {
+export function RequestPanel({ approval: a, onClose, onCancel, takeFocus }: { approval: Approval; onClose: () => void; onCancel: () => void; takeFocus: RefObject<boolean> }) {
   const closeRef = useRef<HTMLButtonElement>(null);
   const pending = a.status === "pending";
   // 책임자가 처리해 '요청 취소'가 사라지면, 거기 있던 초점을 닫기로 옮긴다.
@@ -164,7 +168,7 @@ export function RequestPanel({ approval: a, onClose, onCancel }: { approval: App
       title={`${approvalTypeLabel(a.type)} 요청`}
       description={<span className="num">보낸 때 {formatDateTime(a.requestedAt)}</span>}
       onClose={onClose}
-      initialFocus={() => closeRef.current}
+      initialFocus={() => (takeFocus.current ? closeRef.current : (document.activeElement as HTMLElement | null))}
       footer={
         <>
           {pending ? (
@@ -174,7 +178,7 @@ export function RequestPanel({ approval: a, onClose, onCancel }: { approval: App
           ) : (
             <span />
           )}
-          <Button ref={closeRef} keys={["Esc"]} onClick={onClose}>
+          <Button ref={closeRef} id={CLOSE_ID} keys={["Esc"]} onClick={onClose}>
             닫기
           </Button>
         </>

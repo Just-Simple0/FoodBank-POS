@@ -27,6 +27,23 @@ function Cart({ added = null }: { added?: { key: string } | null }) {
 }
 const names = () => stub.played.map((p) => p.el.querySelector("b")?.textContent);
 
+describe("담은 물품의 수량 칸", () => {
+  it("Esc는 치던 수를 버리고 담겨 있던 수로 되돌리며, 틀렸다는 글도 지운다", () => {
+    render(<Cart />);
+    const qty = screen.getByRole("textbox", { name: "봉지라면 수량" });
+    fireEvent.change(qty, { target: { value: "50" } });
+    fireEvent.keyDown(qty, { key: "Escape" });
+    expect(qty).toHaveValue("1");
+    fireEvent.change(qty, { target: { value: "0" } });
+    fireEvent.keyDown(qty, { key: "Enter" });
+    expect(screen.getByText("1~999개")).toBeInTheDocument();
+    fireEvent.keyDown(qty, { key: "Escape" });
+    expect(screen.queryByText("1~999개")).not.toBeInTheDocument();
+    // 버릴 것이 없는 Esc는 등록 칸이나 확인 띠의 것이다.
+    expect(fireEvent.keyDown(qty, { key: "Escape" })).toBe(true);
+  });
+});
+
 describe("담은 물품의 움직임", () => {
   it("담을 때마다 그 줄의 바탕만 번쩍인다(같은 상품을 또 담아도)", () => {
     const { rerender } = render(<Cart />);

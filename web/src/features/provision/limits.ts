@@ -1,6 +1,7 @@
 import { sumByCategory, type PointPart } from "../../components/PointBox";
 import { josa } from "../../lib/josa";
 import { formatPoints, fromTenths, toTenths, type CategoryPolicy, type Violation } from "../../lib/points";
+import type { CartLine } from "./cart";
 
 interface Line {
   category: string;
@@ -44,6 +45,26 @@ const covers = (v: Violation, l: Line) => v.category.trim() === l.category.trim(
 
 /** 한도를 넘긴 분류(점수별이면 그 점수)의 줄인지. */
 export const isOverLine = (l: Line, violations: readonly Violation[]) => violations.some((v) => covers(v, l));
+
+/** 원래보다 늘어난 점수만큼(차액), 더 담은 물품의 분류에 나눠 붙인다. 나중에 담은 것부터 센다. */
+function addedByCategory(lines: readonly CartLine[], original: readonly CartLine[]): Map<string, number> {
+  const sum = (ls: readonly CartLine[]) => ls.reduce((n, l) => n + toTenths(l.price) * l.quantity, 0);
+  let left = Math.max(0, sum(lines) - sum(original));
+  const out = new Map<string, number>();
+  for (const l of [...lines].reverse()) {
+    const more = Math.max(0, l.quantity - (original.find((o) => o.key === l.key)?.quantity ?? 0)) * toTenths(l.price);
+    const take = Math.min(left, more);
+    left -= take;
+    out.set(l.category.trim(), (out.get(l.category.trim()) ?? 0) + take);
+  }
+  return out;
+}
+
+/** 교환의 점수 상자: 분류별 점수에, 늘어난 만큼 더 담은 점수(added)를 붙인다. */
+export function exchangeParts(lines: readonly CartLine[], violations: readonly Violation[], original: readonly CartLine[]): PointPart[] {
+  const added = addedByCategory(lines, original);
+  return pointParts(lines, violations).map((p) => ({ ...p, added: fromTenths(added.get(p.category) ?? 0) }));
+}
 
 /** 점수 상자에 그릴 분류별 점수. 한도를 넘긴 분류에는 넘긴 물품(담은 차례로 한도 뒤에 온 것)의 점수와 개수를 붙인다. */
 export function pointParts(lines: readonly Line[], violations: readonly Violation[]): PointPart[] {

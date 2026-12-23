@@ -1,13 +1,15 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Link, NavLink, Outlet, useLocation, useMatch } from "react-router";
 import { useWaitingCount } from "../api/admin";
+import { useTodayExtraCount } from "../api/dashboard";
 import { displayNameOf, ROLE_LABEL } from "../api/me";
-import { Curtain } from "../components/Curtain";
+import { BeforeChange } from "../components/BeforeChange";
+import { Curtain, viewOf } from "../components/Curtain";
 import { Icon, GiftBox } from "../components/Icon";
 import { Kbd } from "../components/Kbd";
 import { cn } from "../lib/cn";
-import { bump, DUR, play } from "../lib/motion";
-import { rem } from "../lib/textSize";
+import { bump, DUR, EASE_MOVE, play } from "../lib/motion";
+import { rem, useTextScale } from "../lib/textSize";
 import { useActiveMe } from "./Gate";
 import { useLockNow } from "./PinScreens";
 import { NAV } from "./nav";
@@ -29,7 +31,7 @@ const isFoldKey = (e: KeyboardEvent) => e.ctrlKey && !e.altKey && !e.shiftKey &&
 const isFindKey = (e: KeyboardEvent) =>
   (e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey && (e.code === "KeyK" || e.key.toLowerCase() === "k");
 
-/** 다른 창(고치기 창·확인 창)이 떠 있으면 그 위에 찾기를 겹쳐 열지 않는다. */
+/** 다른 창(고치기 창·확인 창)이 떠 있으면 그 위에 찾기를 겹쳐 열지 않고, 뒤의 옆 줄도 접고 펴지 않는다. */
 const otherDialogOpen = () => document.querySelector('[role="dialog"], [role="alertdialog"]') !== null;
 
 /** 처리할 일 수(관리 옆): 기다리는 승인 요청 + 승인 대기 계정. 화면 읽기 프로그램에는 "처리할 일 n건"으로 읽힌다. */
@@ -77,22 +79,44 @@ export function AppShell() {
   // 담당자는 보낸 요청의 결과를 보러 오는 일이 대부분이라 내 요청부터 연다. 책임자에게는 그 탭이 없다.
   const mePath = isManager ? "/me" : "/me/requests";
   const onMe = useMatch("/me/*") !== null;
-  const tab = useLocation().pathname.split("/")[1] ?? "";
+  const { pathname } = useLocation();
+  const tab = pathname.split("/")[1] ?? "";
+  const extras = useTodayExtraCount();
   const [stored, setCollapsed] = useSidebarCollapsed();
   // 좁은 창(1200px 미만)에서는 기억한 선택과 상관없이 접는다. 접기·펴기 단추는 숨기고, 넓히면 기억한 대로 돌아간다.
   const narrow = useNarrowWindow();
   const collapsed = stored || narrow;
   const width = collapsed ? RAIL_WIDTH : OPEN_WIDTH;
 
-  // 폭이 이어서 바뀌고(style의 transition), 새 모양의 메뉴는 그 위로 서서히 나타난다.
+  // 접고 펼 때 폭이 앞 폭에서 이어서 바뀌고, 새 모양의 메뉴는 그 위로 서서히 나타난다.
+  // 글자 크기를 바꾼 때는 글자가 바로 커지니 폭도 바로 바꾼다(폭의 CSS transition으로 두면 뒤따라 늘어 글자가 잘린다).
   const side = useRef<HTMLDivElement>(null);
-  const folded = useRef(collapsed);
+  const scale = useTextScale();
+  const folded = useRef({ collapsed, scale });
+  const fold = useRef<{ from: number; anim: Animation | null }>({ from: 0, anim: null });
   useLayoutEffect(() => {
-    if (folded.current === collapsed) return;
-    folded.current = collapsed;
+    const was = folded.current;
+    folded.current = { collapsed, scale };
+    if (was.scale !== scale) fold.current.anim?.cancel();
+    if (was.collapsed === collapsed || was.scale !== scale) return;
+    const aside = side.current?.parentElement;
+    if (aside) {
+      fold.current.anim?.cancel();
+      fold.current.anim = play(aside, [{ width: `${fold.current.from}px` }, { width: rem(width) }], DUR.move, EASE_MOVE);
+    }
     for (const el of side.current?.children ?? []) {
       play(el, [{ opacity: 0.2 }, { opacity: 1 }], DUR.move);
     }
+  }, [collapsed, scale, width]);
+
+  // 접고 펴면 옆 줄의 단추 몇이 새로 만들어져 거기 있던 초점이 사라진다. 바뀌기 바로 앞에 어디였는지 보고, 새로 생긴 같은 것으로 옮긴다.
+  const focusedPart = useRef<string | null>(null);
+  useLayoutEffect(() => {
+    const part = focusedPart.current;
+    focusedPart.current = null;
+    if (!part || (document.activeElement && document.activeElement !== document.body)) return;
+    // 창이 좁아져 접기 단추가 없어졌으면 내 정보로.
+    (side.current?.querySelector<HTMLElement>(`[data-part="${part}"]`) ?? side.current?.querySelector<HTMLElement>('[data-part="me"]'))?.focus();
   }, [collapsed]);
 
   const [finding, setFinding] = useState(false);
@@ -128,7 +152,7 @@ export function AppShell() {
         if (!latest.current.finding && !otherDialogOpen()) latest.current.openFind();
       } else if (isFoldKey(e)) {
         e.preventDefault();
-        if (!latest.current.narrow) setCollapsed(!latest.current.stored);
+        if (!latest.current.narrow && !otherDialogOpen()) setCollapsed(!latest.current.stored);
       }
     };
     window.addEventListener("keydown", onKey, true);
@@ -149,6 +173,7 @@ export function AppShell() {
   const foldButton = !narrow && (
     <button
       type="button"
+      data-part="fold"
       aria-label={foldLabel}
       title={`${foldLabel} (Ctrl+\\)`}
       aria-expanded={!collapsed}
@@ -162,7 +187,7 @@ export function AppShell() {
   );
   // 메인 PC(공용 계정의 기기)에서 고른 직원으로 쓰는 중이면 잠금. 누르면 직원 고르기로 돌아간다.
   const lockButton = me.pin && (
-    <button type="button" aria-label="잠금" title="잠금" disabled={locking} onClick={lock} className={cn(toolButton, tool)}>
+    <button type="button" data-part="lock" aria-label="잠금" title="잠금" disabled={locking} onClick={lock} className={cn(toolButton, tool)}>
       <Icon name="lock" size={18} />
     </button>
   );
@@ -174,6 +199,17 @@ export function AppShell() {
 
   return (
     <div className="flex min-h-dvh">
+      <BeforeChange
+        of={collapsed}
+        onChange={() => {
+          // 접히는 도중에 다시 펴면 그때까지 간 폭에서부터.
+          fold.current.from = side.current?.parentElement?.getBoundingClientRect().width ?? 0;
+          const at = document.activeElement?.closest<HTMLElement>("[data-part]");
+          focusedPart.current = at && side.current?.contains(at) ? at.dataset.part! : null;
+        }}
+      >
+        {null}
+      </BeforeChange>
       <a
         href="#main"
         className="fixed top-2 left-2 z-50 -translate-y-20 rounded-ctl bg-surface px-3 py-2 font-semibold focus:translate-y-0"
@@ -183,7 +219,7 @@ export function AppShell() {
       <aside
         id={SIDE_ID}
         style={{ width: rem(width) }}
-        className="on-dark sticky top-0 h-dvh shrink-0 overflow-x-hidden overflow-y-auto bg-forest text-on transition-[width] duration-(--dur-move) ease-move"
+        className="on-dark sticky top-0 h-dvh shrink-0 overflow-x-hidden overflow-y-auto bg-forest text-on"
       >
         {/* 폭이 바뀌는 동안 글자가 꺾이지 않게 안쪽은 처음부터 끝 폭으로 짠다. */}
         <div ref={side} style={{ width: rem(width) }} className={cn("flex min-h-full flex-col", collapsed ? "items-center gap-1 pt-3.5 pb-3" : "gap-1.5 px-3 pt-4 pb-3")}>
@@ -200,8 +236,15 @@ export function AppShell() {
           )}
           {collapsed ? (
             <>
-              <button type="button" onClick={openFind}
-              data-find-button aria-keyshortcuts="Control+K" title="찾기 (Ctrl+K)" className={railItem}>
+              <button
+                type="button"
+                onClick={openFind}
+                data-find-button
+                data-part="find"
+                aria-keyshortcuts="Control+K"
+                title="찾기 (Ctrl+K)"
+                className={railItem}
+              >
                 <Icon name="search" size={22} />
                 찾기
               </button>
@@ -212,6 +255,7 @@ export function AppShell() {
               type="button"
               onClick={openFind}
               data-find-button
+              data-part="find"
               aria-keyshortcuts="Control+K"
               className="mb-2 flex h-[42px] shrink-0 items-center gap-[9px] rounded-[11px] bg-forest2 pr-2.5 pl-3 font-semibold text-on-soft transition-colors duration-150 ease-out hover:bg-forest3 hover:text-on"
             >
@@ -263,11 +307,13 @@ export function AppShell() {
               </div>
               <Link
                 to={mePath}
+                data-part="me"
                 aria-current={onMe ? "page" : undefined}
                 title={`${name} · ${role}`}
                 className={cn(
                   "mt-1 flex size-8 items-center justify-center rounded-[10px] bg-leaf text-[15px] font-extrabold text-forest",
-                  onMe && "outline-2 outline-offset-3 outline-leaf",
+                  // 메뉴에서 고른 줄처럼 밝은 숲색 바탕을 두른다. 잎색 선은 키보드 초점의 것이라 쓰지 않는다.
+                  onMe && "ring-[7px] ring-forest2",
                 )}
               >
                 <span aria-hidden>{initialOf(name)}</span>
@@ -278,6 +324,7 @@ export function AppShell() {
             <div className="mt-1.5 flex items-center gap-2 border-t border-on/15 pt-2.5 pl-1">
               <Link
                 to={mePath}
+                data-part="me"
                 aria-current={onMe ? "page" : undefined}
                 className={cn(
                   "flex min-w-0 flex-1 items-center gap-2 rounded-[10px] py-1 pr-1 pl-0.5 transition-colors duration-150 ease-out hover:bg-forest2/60",
@@ -305,7 +352,7 @@ export function AppShell() {
         </div>
       </aside>
       <main id="main" tabIndex={-1} className="relative min-w-0 flex-1 overflow-x-clip px-[22px] py-[18px] outline-none">
-        <Curtain tab={tab}>
+        <Curtain tab={tab} view={viewOf(pathname, isManager, extras)}>
           <Outlet />
         </Curtain>
       </main>

@@ -1,7 +1,7 @@
 import type { SameCustomer } from "../../api/customers";
 import { twinOf, type CheckResult } from "../../lib/addMany";
 import { formatDay } from "../../lib/format";
-import { FIELDS, parseBirth, validate, type CustomerForm } from "./form";
+import { BIRTH_FORMAT, FIELDS, parseBirth, validate, type CustomerForm } from "./form";
 
 /** 이름 견주기: 공백·하이픈·대소문자 무시(서버 normalizeName과 같음). */
 const nameKey = (s: string) => s.toLowerCase().replace(/[\s-]/g, "");
@@ -13,7 +13,7 @@ export const askKey = (a: { name: string; birth: string }) => `${a.name}|${a.bir
 /** 점검 줄에 보일 오류들. 생년월일은 무엇이 틀렸는지 줄만 보고 알 수 있게 적는다. */
 function formErrors(f: CustomerForm, today: string): string[] {
   const { errors } = validate(f, today);
-  return FIELDS.flatMap((k) => (!errors[k] ? [] : k === "birth" && f.birth.trim() ? ["생년월일이 맞지 않아요. 1955-03-02처럼 적어 주세요."] : [errors[k]]));
+  return FIELDS.flatMap((k) => (!errors[k] ? [] : k === "birth" && f.birth.trim() ? [errors.birth === BIRTH_FORMAT ? "생년월일이 맞지 않아요. 1955-03-02처럼 적어 주세요." : `생년월일이 ${errors.birth}`] : [errors[k]]));
 }
 
 /**

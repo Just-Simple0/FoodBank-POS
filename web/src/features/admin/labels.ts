@@ -34,6 +34,7 @@ export const AUDIT_GROUP_LABEL: Record<AuditGroup, string> = {
   products: "상품",
   provisions: "물품 제공",
   data: "데이터 관리",
+  legacy: "예전 앱",
 };
 
 const AUDIT_TYPE_LABEL: Record<string, string> = {
@@ -78,16 +79,30 @@ const AUDIT_TYPE_LABEL: Record<string, string> = {
   customers_purged: "오래된 고객 정리",
   backup_exported: "백업 파일 내보내기",
   update_started: "프로그램 업데이트 시작",
+  // 예전 앱 관리자 작업의 이름(옮겨 온 기록에만 있다).
+  approveUser: "계정 승인",
+  setRole: "역할 변경",
+  deleteUser: "계정 삭제",
+  // 예전 앱의 고객 기록(customerLogs)에 남은 이름. 새 앱과 이름이 같은 것은 위의 것을 쓴다.
+  customer_add: "고객 등록",
+  customer_bulk_deactivate: "명단에 없는 고객 중단",
+  customer_bulk_upload: "고객 엑셀 올리기",
+  lifelove_delete: "생명사랑 취소",
+  product_delete: "상품 삭제",
+  approval_request: "승인 요청",
+  approval_approve: "요청 승인",
+  approval_reject: "요청 거부",
 };
 
 /**
  * 예전 앱에서 옮겨 온 요청·기록은 종류 이름 앞에 legacy_가 붙어 있다. '예전 앱: '을 붙이고 나머지 이름으로 찾는다.
- * 그 밖에 모르는 종류는 이름을 그대로 보인다.
+ * 옮기면서 종류를 알 수 없던 것(unknown, admin_action)과 모르는 이름도 영어만 덩그러니 보이지 않게 한다.
  */
 function typeLabel(map: Readonly<Record<string, string>>, type: string): string {
   if (type.startsWith("legacy_")) {
     const rest = type.slice("legacy_".length);
-    return `예전 앱: ${ownLabel(map, rest) ?? rest}`;
+    const known = ownLabel(map, rest) ?? (rest === "unknown" ? "종류를 모르는 일" : rest === "admin_action" ? "책임자가 한 일" : undefined);
+    return `예전 앱: ${known ?? `그 밖의 일(${rest})`}`;
   }
   return ownLabel(map, type) ?? type;
 }
@@ -264,7 +279,7 @@ export function approvalChanges(a: Approval): string[] {
     const c = obj(p.customer);
     return Object.keys(CUSTOMER_FIELD_LABEL)
       .filter((k) => str(c[k]) !== "")
-      .map((k) => `${fieldLabel(k)}: ${k === "birth" ? formatDay(str(c[k])) : str(c[k])}`);
+      .map((k) => `${fieldLabel(k)}: ${fieldValue(k, c[k])}`);
   }
   if (a.type === "customer_bulk_upload") {
     const mode = ownLabel(IMPORT_MODE_TITLE, p.mode);
@@ -273,6 +288,23 @@ export function approvalChanges(a: Approval): string[] {
   }
   if (a.type !== "customer_update" && !isLegacy(a)) return [];
   return changeLines(a);
+}
+
+/** 승인하면 무엇이 되는지 한 줄(승인 창). 지우는 요청은 무엇이 지워지고 남는지, 되돌릴 수 있는지까지 적는다. */
+export function approvalEffect(a: Approval): string {
+  const who = approvalWho(a).name;
+  switch (a.type) {
+    case "customer_delete":
+      return `승인하면 ${who} 고객이 지워져요. \n고객 정보만 지워지고 제공·방문 기록은 남아요. 지운 고객은 되돌릴 수 없어요.`;
+    case "product_delete":
+      return `승인하면 ${josa(who, "이/가")} 상품 목록에서 지워져요. \n이미 남은 제공 기록은 그대로예요. 지운 상품은 되돌릴 수 없어요.`;
+    case "provision_delete":
+      return `승인하면 ${who} 고객의 제공 내역이 지워져요. 되돌릴 수 없어요. \n그날 이 고객의 다른 제공이 없으면 방문 기록도 함께 지워져요.`;
+    case "lifelove_delete":
+      return "승인하면 생명사랑 표시만 떼고, 제공 내역은 그대로 남아요.";
+    default:
+      return "승인하면 바로 반영돼요.";
+  }
 }
 
 /** 고객 칸의 값 하나를 화면 글로. 날짜와 전화번호는 다른 화면과 같은 모양으로. */
@@ -398,6 +430,9 @@ export function approvalResultPerson(a: Approval): string {
   return approvalTarget(a);
 }
 
+/** 예전 앱에서 옮기면서 닫은 요청. 취소로 남지만 요청한 사람이 취소한 것이 아니고, 까닭이 note에 있다. */
+export const closedByMove = (a: Approval) => a.status === "cancelled" && !a.decidedBy && !!a.note;
+
 export const APPROVAL_STATUS_LABEL = { pending: "대기", approved: "승인", rejected: "거부", cancelled: "취소" } as const;
 
 const roleName = (v: unknown) => ownLabel(ROLE_LABEL, v) ?? str(v);
@@ -478,7 +513,7 @@ export function auditDetail(l: AuditLog): string {
 }
 
 /** 감사 기록의 '종류' 꼬리표. */
-export const auditGroupLabel = (g: AuditLog["group"]) => (g === "legacy" ? "예전 앱" : g === null ? "그 밖" : AUDIT_GROUP_LABEL[g]);
+export const auditGroupLabel = (g: AuditLog["group"]) => (g === null ? "그 밖" : AUDIT_GROUP_LABEL[g]);
 
 /** 감사 기록의 '대상': 계정, 요청(유형 · 이름), 고객·상품·제공의 지금 이름. */
 export function auditTarget(l: AuditLog): string {
@@ -558,9 +593,9 @@ export function notificationText(n: Pick<Notification, "kind" | "detail">, userN
     case "request_rejected":
       return { text: "직원이 보낸 요청이 거부됐다고 알렸어요.", tab: null };
     case "idle_device":
-      return { text: `${who(d.userId)}의 기기 ${josa(str(d.nodeName), "을/를")} 90일 넘게 쓰지 않았어요. 필요 없으면 해제하세요.`, tab: "users" };
+      return { text: `${who(d.userId)}의 ${str(d.nodeName)} 기기를 90일 넘게 쓰지 않았어요. 필요 없으면 해제하세요.`, tab: "users" };
     case "device_self_revoked":
-      return { text: `${josa(who(d.user_id), "이/가")} 기기 ${josa(str(d.node_name), "을/를")} 직접 해제했어요.`, tab: "users" };
+      return { text: `${josa(who(d.user_id), "이/가")} ${str(d.node_name)} 기기를 직접 해제했어요.`, tab: "users" };
     case "backup_exported":
       return { text: `${josa(who(d.userId), "이/가")} 전체 백업 파일${typeof d.size === "number" ? `(${formatBytes(d.size)})` : ""}을 내려받았어요.`, tab: null };
     case "backup_failed": {

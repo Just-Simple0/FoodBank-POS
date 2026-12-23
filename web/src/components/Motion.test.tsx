@@ -4,6 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { stubAnimate, stubReducedMotion } from "../test/motion";
 import { Curtain } from "./Curtain";
 import { MotionItem, MotionList, MotionProvider, useMoves } from "./Motion";
+import { Note } from "./Note";
 import { RollingNumber } from "./RollingNumber";
 import { SidePanel, SplitView } from "./SidePanel";
 
@@ -49,7 +50,51 @@ describe("목록 옆 판의 들고 남", () => {
     expect(ghost()).toBeNull();
   });
 
-  it("목록은 바로 바뀌고, 바뀌기 전 모습은 읽히지 않는 그림으로만 걷힌다", () => {
+  it("판의 내용은 처음 채워질 때만 스며 나온다. 다른 줄로 옮겨 받는 동안에는 앞 내용의 그림을 두고, 오래 걸리면 걷는다", () => {
+    vi.useFakeTimers();
+    try {
+      const panel = (shown: string | null, key = "", keyed = false) => (
+        <SidePanel key={keyed ? key : "a"} title="정보" onClose={() => {}} shown={shown}>
+          {shown === null ? <p>받는 중</p> : <input aria-label="이름" defaultValue={shown} key={shown} />}
+        </SidePanel>
+      );
+      const kept = () => document.querySelector<HTMLElement>("[data-leaving]");
+      const fades = () => stub.played.filter((p) => JSON.stringify(p.frames) === JSON.stringify([{ opacity: 0 }, { opacity: 1 }])).length;
+      const { rerender } = render(panel(null));
+      rerender(panel("김하나"));
+      expect(fades()).toBe(1);
+      rerender(panel(null));
+      expect(kept()).toHaveAttribute("inert");
+      expect(kept()).toHaveTextContent("김하나");
+      rerender(panel("이두리"));
+      act(() => vi.advanceTimersByTime(40));
+      expect(kept()).toBeNull();
+      rerender(panel("박세나"));
+      expect(fades()).toBe(1);
+      rerender(panel(null));
+      act(() => vi.advanceTimersByTime(300));
+      expect(kept()).toBeNull();
+      rerender(panel("최넷"));
+      expect(fades()).toBe(2);
+      // 줄마다 판을 새로 그리는 화면(상품)도 같다.
+      rerender(panel("최넷", "4", true));
+      rerender(panel(null, "5", true));
+      expect(kept()).toHaveTextContent("최넷");
+      rerender(panel("오다섯", "5", true));
+      act(() => vi.advanceTimersByTime(40));
+      expect(kept()).toBeNull();
+      expect(fades()).toBe(2);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("좁은 창에서는 판이 덮을 때까지 옛 목록을 읽히지 않는 그림으로 뒤에 둔다", () => {
+    vi.stubGlobal("matchMedia", (q: string) => ({ matches: q.includes("max-width"), media: q, addEventListener: () => {}, removeEventListener: () => {} }));
+    // 판이 열리면 목록은 숨는다(display: none).
+    vi.mocked(Element.prototype.getBoundingClientRect).mockImplementation(function (this: Element) {
+      return document.querySelector("[data-panel-slot]") && !this.closest("[data-panel-slot]") && this.querySelector("p, input") ? new DOMRect() : new DOMRect(0, 0, 600, 400);
+    });
     const { rerender } = render(view(null));
     rerender(view("김하나"));
     const old = document.querySelector<HTMLElement>("[data-leaving]")!;
@@ -104,41 +149,228 @@ describe("목록 옆 판의 들고 남", () => {
     expect(slides()).toHaveLength(1);
   });
 
-  it("닫으며 새로 생긴 줄의 칸도 같은 열의 다른 칸과 함께 옮겨 온다", async () => {
-    // 판이 열려 있으면 둘째 칸이 100에, 닫히면 300에서 시작하는 표.
-    vi.mocked(Element.prototype.getBoundingClientRect).mockImplementation(function (this: Element) {
-      const wide = !document.querySelector("[data-panel-slot]");
-      if (this instanceof HTMLTableCellElement) return new DOMRect(this.cellIndex * (wide ? 300 : 100), 0, 100, 20);
-      return new DOMRect(0, 0, wide ? 900 : 300, 400);
-    });
-    const table = (open: boolean, names: string[]) => (
-      <SplitView panel={open && <SidePanel title="추가" onClose={() => {}}>{null}</SidePanel>}>
-        <table>
-          <thead>
-            <tr>
-              <th>이름</th>
-              <th>점수</th>
-            </tr>
-          </thead>
-          <tbody>
-            {names.map((n) => (
-              <tr key={n}>
-                <td>{n}</td>
-                <td>{n} 점수</td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
+  describe("옆의 목록", () => {
+    // 넓을 때 1640, 판이 열리면 1020. 이름 열은 늘 0, 최근 방문 열은 1480에서 600으로 옮긴다. 찾기 칸은 1300에서 700으로, 상태 고르기는 그 옆.
+    const W = 1640;
+    const N = 1020;
+    interface Shown {
+      open: boolean;
+      names?: string[];
+      /** 줄마다의 높이. */
+      row?: number;
+    }
+    let row = 50;
+    const list = ({ open, names = ["쌀", "콩"] }: Shown) => (
+      <SplitView panel={open && <SidePanel title="정보" onClose={() => {}}>{null}</SidePanel>}>
+        <div>
+          <label data-testid="search" data-grow>
+            <input aria-label="찾기" />
+          </label>
+          <span data-testid="status">상태</span>
+          {!open && <button type="button">내보내기</button>}
+        </div>
+        <div>
+          <div data-testid="card" className="rounded-panel">
+            <div>
+              <table>
+                <thead>
+                  <tr>
+                    <th>이름</th>
+                    {!open && <th key="phone">전화번호</th>}
+                    <th key="last">최근 방문</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {names.map((n, i) => (
+                    <tr key={n} data-row={n} className={open && i === 0 ? "bg-sprout" : "hover:bg-off"}>
+                      <td>{n}</td>
+                      {!open && <td key="phone">{n} 전화</td>}
+                      <td key="last">{n} 방문</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+            <nav>
+              <p>모두 2명</p>
+            </nav>
+          </div>
+        </div>
       </SplitView>
     );
-    const { rerender } = render(table(true, ["쌀"]));
-    rerender(table(false, ["새것", "쌀"]));
-    const from = (name: string) => stub.played.filter((p) => p.el === screen.getByRole("cell", { name })).at(-1)?.frames;
-    expect(from("쌀 점수")).toEqual([{ transform: "translateX(-200px)" }, { transform: "none" }]);
-    expect(from("새것 점수")).toEqual(from("쌀 점수"));
-    // 목록을 다시 받아 조금 뒤에 들어온 줄도
-    rerender(table(false, ["나중 것", "새것", "쌀"]));
-    await waitFor(() => expect(from("나중 것 점수")).toEqual(from("쌀 점수")));
+    beforeEach(() => {
+      row = 50;
+      vi.mocked(Element.prototype.getBoundingClientRect).mockImplementation(function (this: Element) {
+        const open = !!document.querySelector("[data-panel-slot]:not([data-leaving])");
+        const w = open ? N : W;
+        const top = (tr: Element) => 60 + [...tr.closest("table")!.querySelectorAll("tr")].indexOf(tr as HTMLTableRowElement) * row;
+        if (this.matches("[data-testid=search]")) return new DOMRect(0, 0, open ? 700 : 1300, 46);
+        if (this.matches("[data-testid=status]")) return new DOMRect(open ? 712 : 1312, 0, 300, 46);
+        if (this.matches("button")) return new DOMRect(1500, 0, 140, 46);
+        if (this.matches("[data-testid=card]")) return new DOMRect(0, 60, w, 600);
+        if (this instanceof HTMLTableRowElement) return new DOMRect(0, top(this), w, row);
+        if (this instanceof HTMLTableCellElement) {
+          const last = this === this.parentElement!.lastElementChild;
+          return new DOMRect(this.cellIndex === 0 ? 0 : last ? (open ? 600 : 1480) : 800, top(this.parentElement!), 100, row);
+        }
+        return new DOMRect(0, 0, w, 660);
+      });
+    });
+    const of = (el: Element) => stub.played.filter((p) => p.el === el).map((p) => p.frames);
+    const cell = (name: string) => screen.getByRole("cell", { name });
+    const sheet = () => [...document.querySelectorAll<HTMLElement>("[data-leaving]")].find((el) => el.matches(".rounded-panel"));
+    const FADE = [{ opacity: 0 }, { opacity: 1 }];
+    const SOFT = [{ opacity: 0.45 }, { opacity: 1 }];
+
+    it("열 때 겹쳐 두는 것은 글 없는 바탕뿐이고, 옛 폭에서 새 폭까지 판과 같은 시간으로 줄어든다", () => {
+      const { rerender } = render(list({ open: false }));
+      rerender(list({ open: true }));
+      const back = sheet()!;
+      expect(back).toHaveTextContent("");
+      expect(back).toHaveStyle({ width: `${W}px`, height: "600px" });
+      // 찾기 칸도 표도 화면에 하나씩이다.
+      expect(document.querySelectorAll("input[aria-label=찾기], table")).toHaveLength(2);
+      const move = stub.played.find((p) => p.el === back)!;
+      expect(move.frames).toMatchObject([{ clipPath: expect.stringContaining("inset(-8px -8px -8px") }, { clipPath: expect.stringContaining(`inset(-8px ${W - N}px`) }]);
+      expect(move.ms).toBe(slides()[0]!.ms);
+      // 고른 줄의 띠는 진짜 줄과 같은 색이다.
+      expect([...back.children].map((b) => b.className)).toContain("bg-sprout");
+      move.finish();
+      expect(sheet()).toBeUndefined();
+    });
+
+    it("제자리에 있는 글은 가만히 두고, 자리가 바뀐 글은 새 자리에서 반쯤 보이는 데서부터 또렷해진다. 한 장면도 비지 않는다", () => {
+      const { rerender } = render(list({ open: false }));
+      rerender(list({ open: true }));
+      expect(of(cell("쌀"))).toEqual([]);
+      expect(of(cell("쌀 방문"))).toEqual([SOFT]);
+      expect(of(screen.getByRole("columnheader", { name: "이름" }))).toEqual([]);
+      expect(of(screen.getByRole("columnheader", { name: "최근 방문" }))).toEqual([SOFT]);
+    });
+
+    it("닫을 때는 넓은 새 목록의 오른쪽을 드러낼 뿐, 옛 목록이나 바탕을 겹치지 않는다. 그사이 줄이 바뀌어도 어긋나지 않는다", async () => {
+      const { rerender } = render(list({ open: true }));
+      rerender(list({ open: false, names: ["새것", "쌀"] }));
+      await waitFor(() => expect(ghost()).not.toBeNull());
+      expect(ghosts()).toBe(1);
+      const [reveal] = stub.played.filter((p) => p.el === screen.getByTestId("card"));
+      expect(reveal!.frames).toMatchObject([{ clipPath: expect.stringContaining(`inset(-8px ${W - N}px`) }, { clipPath: expect.stringContaining("inset(-8px -8px") }]);
+      expect(reveal!.ms).toBe(slides()[0]!.ms);
+      expect(of(cell("쌀 전화"))).toEqual([FADE]);
+      expect(of(cell("새것 방문"))).toEqual([FADE]);
+      // 늦게 다시 받은 줄도 제 열 자리에 바로 있다.
+      rerender(list({ open: false, names: ["늦은 것", "새것", "쌀"] }));
+      expect(of(cell("늦은 것 방문"))).toEqual([]);
+    });
+
+    it("줄 높이가 달라지는 표(제공 내역)도 글이 비거나 미끄러져 겹치지 않는다", () => {
+      const { rerender } = render(list({ open: true }));
+      row = 80;
+      // 재는 것은 바뀌기 앞뒤로 한 번씩이라, 앞에서는 50으로 재게 한다.
+      const measure = vi.mocked(Element.prototype.getBoundingClientRect).getMockImplementation()!;
+      vi.mocked(Element.prototype.getBoundingClientRect).mockImplementation(function (this: Element) {
+        row = document.querySelector("[data-panel-slot]:not([data-leaving])") ? 50 : 80;
+        return measure.call(this);
+      });
+      rerender(list({ open: false }));
+      expect(of(cell("쌀"))).toEqual([SOFT]);
+    });
+
+    it("도구 줄: 찾기 칸은 진짜 폭이 줄고 늘며, 옆 조각은 옛 자리에서 옮겨 오고, 없어지는 단추는 옅어진다", () => {
+      const { rerender } = render(list({ open: false }));
+      const gone = screen.getByRole("button", { name: "내보내기" });
+      rerender(list({ open: true }));
+      expect(of(screen.getByTestId("search"))).toEqual([[{ marginRight: "-600px" }, { marginRight: "0px" }]]);
+      expect(of(screen.getByTestId("status"))).toEqual([[{ transform: "translate(600px, 0px)" }, { transform: "none" }]]);
+      expect(gone).toHaveAttribute("inert");
+      expect(of(gone)[0]).toMatchObject([{ opacity: 1 }, { opacity: 0 }]);
+      rerender(list({ open: false }));
+      expect(of(screen.getByTestId("search")).at(-1)).toEqual([{ marginRight: "600px" }, { marginRight: "0px" }]);
+      expect(of(screen.getByTestId("status")).at(-1)).toEqual([{ transform: "translate(-600px, 0px)" }, { transform: "none" }]);
+      expect(of(screen.getByRole("button", { name: "내보내기" }))).toEqual([FADE]);
+    });
+
+    describe("기록 탭의 도구 줄과 안내 띠", () => {
+      // 1920 창에서 잰 자리. 판이 닫히면 찾기 칸이 줄고 날짜 칸이 오른쪽으로 물러난 사이에 고르개와 네모가 생긴다.
+      const place: Record<string, (open: boolean) => [left: number, width: number]> = {
+        search: (open) => [0, open ? 642 : 493],
+        field: () => [505, 150],
+        exact: () => [667, 94],
+        dates: (open) => [open ? 654 : 773, 370],
+        quick: () => [1155, 342],
+      };
+      const records = (open: boolean) => (
+        <SplitView panel={open && <SidePanel title="제공 내역" onClose={() => {}}>{null}</SidePanel>}>
+          <div>
+            <i data-testid="search" data-grow />
+            {!open && <i data-testid="field" />}
+            {!open && <i data-testid="exact" />}
+            <i data-testid="dates" />
+            {!open && <i data-testid="quick" />}
+          </div>
+          <Note>지원 중인 고객만 보여요.</Note>
+          <div data-testid="card" className="rounded-panel" />
+        </SplitView>
+      );
+      beforeEach(() => {
+        vi.mocked(Element.prototype.getBoundingClientRect).mockImplementation(function (this: Element) {
+          const open = !!document.querySelector("[data-panel-slot]:not([data-leaving])");
+          const at = place[(this as HTMLElement).dataset?.testid ?? ""]?.(open);
+          if (at) return new DOMRect(at[0], 0, at[1], 46);
+          const top = this.matches("[data-testid=card]") ? 120 : this.closest("[data-band]") ? 60 : 0;
+          return new DOMRect(0, top, open ? N : W, top === 120 ? 600 : 45);
+        });
+      });
+      const played = (el: Element) => stub.played.filter((p) => p.el === el);
+      const band = () => screen.getByText("지원 중인 고객만 보여요.").closest("[data-band]")!;
+
+      it("닫을 때 새 조각은 그 자리를 지나는 찾기·날짜 칸이 비켜나는 동안 끝까지 옅게 나타난다. 비어 있던 자리면 바로", () => {
+        const { rerender } = render(records(true));
+        rerender(records(false));
+        const ms = played(screen.getByTestId("card"))[0]!.ms;
+        for (const id of ["field", "exact"]) {
+          const [p] = played(screen.getByTestId(id));
+          expect(p).toMatchObject({ frames: FADE, delay: ms / 3 });
+          expect(p!.delay + p!.ms).toBeCloseTo(ms);
+        }
+        expect(played(screen.getByTestId("quick"))[0]).toMatchObject({ frames: FADE, delay: 0 });
+      });
+
+      it("열 때 찾기·날짜 칸이 덮을 조각은 다른 것보다 먼저 걷힌다", () => {
+        const { rerender } = render(records(false));
+        const [field, exact, quick] = ["field", "exact", "quick"].map((id) => screen.getByTestId(id));
+        rerender(records(true));
+        const ms = played(quick!)[0]!.ms;
+        expect(played(field!)[0]!.ms).toBeLessThan(ms);
+        expect(played(exact!)[0]!.ms).toBeLessThan(ms);
+      });
+
+      it("안내 띠의 오른쪽 끝도 목록과 같은 시간으로 줄고 는다", () => {
+        const { rerender } = render(records(false));
+        rerender(records(true));
+        const back = document.querySelector("[data-leaving].rounded-note")!;
+        expect(back).toHaveTextContent("");
+        expect(back).toHaveStyle({ width: `${W}px`, height: "45px" });
+        const shrink = played(back)[0]!;
+        expect(shrink.frames).toMatchObject([{ clipPath: "inset(0px 0px 0px 0px round 12px)" }, { clipPath: `inset(0px ${W - N}px 0px 0px round 12px)` }]);
+        expect(shrink.ms).toBe(slides()[0]!.ms);
+        shrink.finish();
+        rerender(records(false));
+        const grow = played(band()).find((p) => JSON.stringify(p.frames).includes("clipPath"))!;
+        expect(grow.frames).toEqual([{ clipPath: `inset(0px ${W - N}px 0px 0px round 12px)` }, { clipPath: "inset(0px 0px 0px 0px round 12px)" }]);
+      });
+    });
+
+    it("닫히는 사이 다시 열면 그때까지 드러난 자리에서부터 되돌아가고, 앞의 움직임은 거둔다", () => {
+      const { rerender } = render(list({ open: true }));
+      rerender(list({ open: false }));
+      const reveal = stub.played.find((p) => p.el === screen.getByTestId("card"))!;
+      reveal.at(0.5);
+      rerender(list({ open: true }));
+      expect(reveal.cancelled()).toBe(true);
+      expect(sheet()).toHaveStyle({ width: `${(W + N) / 2}px` });
+      expect(stub.played.find((p) => p.el === sheet())!.frames).toMatchObject([{}, { clipPath: expect.stringContaining(`inset(-8px ${(W - N) / 2}px`) }]);
+    });
   });
 
   it("움직임 줄이기면 바로 열리고 바로 닫힌다", async () => {

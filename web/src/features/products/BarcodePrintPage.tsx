@@ -163,6 +163,7 @@ export function BarcodePrintPage({ onClose, onAdd }: { onClose: () => void; onAd
             {/* 찾기로 거른 동안에는 보이는 것만 고르고 뺀다. */}
             <Checkbox
               checked={allShown}
+              some={!allShown && shown.some((p) => chosenIds.has(p.id))}
               disabled={shown.length === 0}
               onChange={(e) =>
                 toggle(

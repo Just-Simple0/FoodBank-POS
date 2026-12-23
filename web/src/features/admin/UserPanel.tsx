@@ -1,11 +1,12 @@
-import { useRef, useState, type KeyboardEvent, type ReactNode, type RefObject } from "react";
+import { useEffect, useRef, useState, type KeyboardEvent, type ReactNode, type RefObject } from "react";
+import { useBlocker } from "react-router";
 import { useUserDevices, type AdminUser } from "../../api/admin";
 import { ROLE_LABEL, type Device, type Role } from "../../api/me";
 import { useActiveMe } from "../../app/Gate";
 import { Button } from "../../components/Button";
 import { ErrorBox } from "../../components/ErrorBox";
 import { Segmented } from "../../components/Segmented";
-import { SidePanel } from "../../components/SidePanel";
+import { PanelBar, SidePanel } from "../../components/SidePanel";
 import { Tag } from "../../components/Tag";
 import { cn } from "../../lib/cn";
 import { formatCount, formatDay, todayKst } from "../../lib/format";
@@ -51,10 +52,13 @@ export interface UserActions {
 
 const PRIMARY_ID = "user-panel-primary";
 const CLOSE_ID = "user-panel-close";
-export function userPanelButton(): HTMLElement | null {
-  const b = document.getElementById(PRIMARY_ID) as HTMLButtonElement | null;
-  return b && !b.disabled ? b : document.getElementById(CLOSE_ID);
+/** 판에서 처음 초점을 둘 곳. 승인 대기 계정이면 판 자체다: 승인 단추에 두면 줄에서 이어 누른 Enter가 묻지 않고 승인한다. */
+export function userPanelStart(): HTMLElement | null {
+  return document.getElementById(PRIMARY_ID) ? document.querySelector<HTMLElement>("aside.side-panel") : document.getElementById(CLOSE_ID);
 }
+
+/** 승인 띠. 글이 한 줄이든 두 줄이든 같은 높이라, 승인한 뒤에도 아래 칸이 제자리에 있는다. */
+const BAND = "flex min-h-[68px] items-start gap-2.5 rounded-note px-3.5 py-3 text-[14.5px]";
 
 const day = (iso: string) => formatDay(todayKst(new Date(iso)));
 
@@ -77,6 +81,34 @@ export function UserPanel({ user: u, busy, onClose, actions, takeFocus }: { user
   const [draft, setDraft] = useState<Role | null>(null);
   const role = draft ?? saved;
   const devices = useUserDevices(u.mainPcOnly ? null : u.id);
+  /** 이 판에서 승인을 마쳤으면 기다린다던 띠 자리에 그렇게 적는다. 띠가 툭 없어지면 아래 칸이 모두 올라온다. */
+  const [cameWaiting] = useState(waiting);
+  const approved = cameWaiting && u.status === "active";
+
+  // 고른 역할을 저장하지 않고 다른 사람을 열거나 닫으면 먼저 묻는다(다른 판과 같게). 저장하는 동안은 옮기지 않는다.
+  const dirty = !u.sharedAccount && role !== saved;
+  const blocker = useBlocker(({ currentLocation: a, nextLocation: b }) => dirty && a.pathname !== b.pathname);
+  const discarding = blocker.state === "blocked" && dirty && !busy;
+  const before = useRef<HTMLElement | null>(null);
+  useEffect(() => {
+    if (blocker.state === "blocked" && (busy || !dirty)) blocker.reset();
+  }, [blocker, busy, dirty]);
+  useEffect(() => {
+    if (!dirty) return;
+    const warn = (e: BeforeUnloadEvent) => e.preventDefault();
+    window.addEventListener("beforeunload", warn);
+    return () => window.removeEventListener("beforeunload", warn);
+  }, [dirty]);
+  const keep = () => {
+    blocker.reset?.();
+    requestAnimationFrame(() => (before.current?.isConnected ? before.current : userPanelStart())?.focus());
+  };
+  const close = () => {
+    if (discarding) return keep();
+    before.current = document.activeElement instanceof HTMLElement && document.activeElement !== document.body ? document.activeElement : null;
+    onClose();
+  };
+  const to = blocker.location?.pathname ?? "";
 
   const sub = u.mainPcOnly ? (
     `메인 PC 전용 직원 · 만든 때 ${day(u.createdAt)}${u.approvedByName ? ` · ${u.approvedByName}` : ""}`
@@ -93,14 +125,26 @@ export function UserPanel({ user: u, busy, onClose, actions, takeFocus }: { user
     <SidePanel
       title={nameOf(u)}
       description={<span className="num">{sub}</span>}
-      onClose={onClose}
+      onClose={close}
+      bar={
+        discarding && (
+          <PanelBar title="고른 역할을 버릴까요?" again={blocker.location}>
+            <Button variant="danger-soft" onClick={() => blocker.proceed?.()}>
+              {to === "/admin/users" ? "버리고 닫기" : /^\/admin\/users\/\d+$/.test(to) ? "버리고 그 계정 열기" : "버리고 이동"}
+            </Button>
+            <Button variant="primary" keys={["Esc"]} autoFocus onClick={keep}>
+              계속 고치기
+            </Button>
+          </PanelBar>
+        )
+      }
       onSubmit={waiting ? () => !busy && actions.approve(u, role) : undefined}
-      initialFocus={() => (takeFocus.current ? userPanelButton() : (document.activeElement as HTMLElement | null))}
+      initialFocus={() => (takeFocus.current ? userPanelStart() : (document.activeElement as HTMLElement | null))}
       footer={
         <>
           {/* 승인할 것이 없으면 닫기는 읽는 끝인 오른쪽에. */}
           {!waiting && <span />}
-          <Button id={CLOSE_ID} keys={["Esc"]} onClick={onClose}>
+          <Button id={CLOSE_ID} keys={["Esc"]} onClick={close}>
             닫기
           </Button>
           {waiting && (
@@ -113,9 +157,15 @@ export function UserPanel({ user: u, busy, onClose, actions, takeFocus }: { user
     >
       <div className="flex flex-col gap-7">
         {waiting && (
-          <div className="flex items-start gap-2.5 rounded-note bg-warnbg2 px-3.5 py-3 text-[14.5px] text-warn2">
+          <div className={cn(BAND, "bg-warnbg2 text-warn2")}>
             <Tag tone="yellow">{USER_STATUS_LABEL.pending}</Tag>
             <span className="min-w-0">처음 접속해 승인을 기다려요. 역할을 고르고 승인하면 바로 쓸 수 있어요.</span>
+          </div>
+        )}
+        {approved && (
+          <div className={cn(BAND, "bg-surface2 text-ink2")}>
+            <Tag tone="green">승인함</Tag>
+            <span className="min-w-0">이제 이 계정으로 앱을 쓸 수 있어요.</span>
           </div>
         )}
         <Block label="역할 · 상태">
@@ -294,7 +344,7 @@ function Devices({ devices, busy, onRevoke, onUnblock }: { devices: readonly Dev
               </td>
               <td className="num border-t border-line2 px-4 py-2 whitespace-nowrap">{shortWhen(d.lastSeen)}</td>
               <td className="border-t border-line2 py-2 pr-3 pl-0 text-right">
-                <span className="invisible inline-flex group-hover/row:visible group-focus-within/row:visible group-data-active/row:visible">
+                <span className="row-buttons inline-flex">
                   {canRevoke(d) && (
                     <Button size="sm" variant="danger-soft" keys={["Delete"]} tabIndex={-1} disabled={busy} aria-label={`${d.name} 해제`} onClick={() => onRevoke(d)}>
                       해제

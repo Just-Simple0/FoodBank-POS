@@ -132,7 +132,7 @@ export function PickBar({ label, count, unit, message, hint, onClear, disabled, 
   ref?: Ref<HTMLDivElement>;
 }) {
   return (
-    <div ref={ref} role="region" aria-label={label} className="flex shrink-0 flex-wrap items-center gap-x-3 gap-y-2 rounded-ctl-lg bg-mint py-2.5 pr-3.5 pl-[18px] text-[15px]">
+    <div ref={ref} role="region" aria-label={label} className="bar-in flex shrink-0 flex-wrap items-center gap-x-3 gap-y-2 rounded-ctl-lg bg-mint py-2.5 pr-3.5 pl-[18px] text-[15px]">
       <b className="whitespace-nowrap text-forest">
         <span className="num">{formatCount(count)}</span>
         {unit} 고름
@@ -150,9 +150,9 @@ export function PickBar({ label, count, unit, message, hint, onClear, disabled, 
   );
 }
 
-/** 고른 줄(또는 마우스가 올라간 줄)에만 보이는 줄 끝 단추 묶음. */
+/** 키보드로 고른 줄과 마우스가 올라간 줄에만 보이는 줄 끝 단추 묶음. */
 export function RowActions({ children }: { children: ReactNode }) {
-  return <span className="invisible inline-flex justify-end gap-2 whitespace-nowrap group-hover/row:visible group-data-active/row:visible">{children}</span>;
+  return <span className="row-buttons inline-flex justify-end gap-2 whitespace-nowrap">{children}</span>;
 }
 
 /** 판 안에서 불러오는 중일 때의 회색 막대. */

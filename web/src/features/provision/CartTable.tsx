@@ -59,7 +59,7 @@ export function CartTable({
   useLayoutEffect(() => {
     const row = added && rowOf(added.key);
     if (!row) return;
-    row.scrollIntoView?.({ block: "nearest" });
+    row.scrollIntoView?.({ block: "nearest", inline: "start" });
     play(row, TINT, DUR.tint);
   }, [added]);
   // 새로 생긴 줄은 툭 나타나지 않고 스며 나온다. 이미 있던 줄에 수량만 더할 때는 바탕만 바뀐다.
@@ -95,8 +95,10 @@ export function CartTable({
     });
   }
   function remove(l: CartLine) {
-    const i = lines.indexOf(l);
-    const next = lines[i + 1] ?? lines[i - 1];
+    // 담은 차례(lines)가 아니라 보이는 차례로 옆 줄을 찾는다. 교환에서 뺐다 다시 넣은 줄은 둘이 다르다.
+    const shown = rows.filter((r) => !r.gone).map((r) => r.line);
+    const i = shown.indexOf(l);
+    const next = shown[i + 1] ?? shown[i - 1];
     before.current = tops();
     fadeAway(l.key);
     dispatch({ type: "remove", key: l.key });
@@ -117,11 +119,12 @@ export function CartTable({
           <EmptyState title="담긴 물품이 없어요">바코드를 찍거나 상품 이름을 치면 여기에 담겨요.</EmptyState>
         </div>
       ) : (
-        // 줄이 늘어 스크롤 막대가 생겨도 칸이 밀리지 않게 그 자리를 비워 둔다(머리 줄 높이만큼은 머리 줄 색으로).
-        <div className="relative min-h-0 flex-1 overflow-auto overscroll-contain bg-[linear-gradient(var(--surface2)_42px,transparent_42px)] [scrollbar-gutter:stable]">
+        // 줄이 늘어 스크롤 막대가 생겨도 칸이 밀리지 않게, 표는 늘 상자 폭(100cqw)이고 막대는 맨 끝 칸의 빈자리(15px)를 덮는다.
+        // 막대 자리를 비워 두면(scrollbar-gutter) 줄의 바탕색이 그 앞에서 끊긴다.
+        <div className="relative min-h-0 flex-1 overflow-x-hidden overflow-y-auto overscroll-contain bg-[linear-gradient(var(--surface2)_42px,transparent_42px)] @max-[475px]:overflow-x-auto">
           {/* 숫자 칸 폭은 정해 두고 남는 폭은 모두 상품 칸이 쓴다. 꼬리표가 붙거나 물품을 담아도 숫자가 좌우로 움직이지 않는다.
               960px보다 좁은 창에서는 상품 이름이 사라지지 않게 최소 폭을 두고 옆으로 넘긴다. */}
-          <table className="w-full min-w-[460px] table-fixed border-separate border-spacing-0 text-left text-[14.5px]">
+          <table className="w-[100cqw] min-w-[475px] table-fixed border-separate border-spacing-0 text-left text-[14.5px]">
             <caption className="sr-only">담은 물품</caption>
             <thead className="sticky top-0 z-10 bg-surface2">
               <tr>
@@ -137,7 +140,7 @@ export function CartTable({
                 <th scope="col" className={cn(headCell, "w-27 text-right")}>
                   소계
                 </th>
-                <th scope="col" className="w-14 px-2">
+                <th scope="col" className="w-[71px] pr-[23px] pl-2">
                   <span className="sr-only">빼기</span>
                 </th>
               </tr>
@@ -165,7 +168,7 @@ export function CartTable({
                     <td className={cn(cell, "num text-right whitespace-nowrap", !gone && "font-bold")}>
                       {formatPoints(fromTenths(toTenths(l.price) * now))}점
                     </td>
-                    <td className={cn(cell, "px-2 text-right")}>
+                    <td className={cn(cell, "pr-[23px] pl-2 text-right")}>
                       {gone ? (
                         <IconButton icon="undo" label={`${l.name} 다시 넣기`} data-restore={l.key} onClick={() => restore(l)} />
                       ) : (
@@ -287,6 +290,12 @@ function QtyStepper({ line, dispatch, onBarcode }: { line: CartLine; dispatch: D
             if (e.key === "Enter") {
               e.preventDefault();
               commit();
+            } else if (e.key === "Escape" && !e.nativeEvent.isComposing && (error || draft !== String(line.quantity))) {
+              // 치던 수를 버리고 담겨 있던 수로. 이 Esc가 등록 칸이나 확인 띠까지 닫지는 않게.
+              e.preventDefault();
+              burst.reset();
+              setDraft(String(line.quantity));
+              setError(null);
             }
           }}
         />

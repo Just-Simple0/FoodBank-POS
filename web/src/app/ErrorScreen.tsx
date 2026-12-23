@@ -9,7 +9,7 @@ const withoutRetryHint = (message: string) => message.replace(/\s*잠시 뒤 다
  * 신원을 확인하지 못했거나 서버에 닿지 못했을 때. 서버가 준 안내를 그대로 보여 준다.
  * 누구인지 모르므로 왼쪽 띠에 계정·기기를 적지 않는다.
  */
-export function ErrorScreen({ error, onRetry, retrying }: { error: unknown; onRetry: () => void; retrying: boolean }) {
+export function ErrorScreen({ error, onRetry, retrying }: { error: unknown; onRetry: () => Promise<unknown>; retrying: boolean }) {
   const api = error instanceof ApiError ? error : null;
   const network = api?.code === NETWORK_ERROR;
   const server = !api || api.status >= 500;
@@ -27,7 +27,7 @@ export function ErrorScreen({ error, onRetry, retrying }: { error: unknown; onRe
 
   return (
     <StateLayout tag={<Tag tone="red">접속 안 됨</Tag>} title={title} text={text}>
-      <RetryButton onClick={onRetry} pending={retrying}>
+      <RetryButton key={title} onClick={onRetry} pending={retrying} still="방금 다시 해 봤지만 아직 접속되지 않아요.">
         다시 시도
       </RetryButton>
     </StateLayout>

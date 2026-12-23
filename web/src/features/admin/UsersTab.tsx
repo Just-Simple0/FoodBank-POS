@@ -29,15 +29,17 @@ import { toastError, toastInfo, toastSuccess } from "../../components/toast";
 import { cn } from "../../lib/cn";
 import { formatCount } from "../../lib/format";
 import { josa } from "../../lib/josa";
+import { usePressGuard } from "../../lib/pressGuard";
 import { useSlashFocus } from "../../lib/useSlashFocus";
+import { markSaved } from "../../lib/savedRows";
 import { StateCard } from "../products/StateCard";
 import { usePageKeys } from "../products/usePageKeys";
 import { AddStaffPanel } from "./AddStaffPanel";
 import { shortWhen, USER_STATUS_LABEL } from "./labels";
-import { TempPinDialog } from "./PinDialogs";
+import { GivenPinDialog, TempPinDialog, type GivenPin } from "./PinDialogs";
 import { PickBar, RowActions, runEach, Skeleton, stoppedText } from "./ui";
 import { usePanelList } from "./usePanelList";
-import { nameOf, PinState, StatusText, UserPanel, userPanelButton, type UserActions } from "./UserPanel";
+import { nameOf, PinState, StatusText, UserPanel, userPanelStart, type UserActions } from "./UserPanel";
 
 export type UserTarget = { kind: "new" } | { kind: "edit"; id: number };
 
@@ -47,6 +49,8 @@ type StatusFilter = "" | AdminUser["status"];
 interface Ask {
   title: string;
   description: string;
+  /** 여러 명이면 누구인지 창에 적는다. */
+  names?: readonly string[];
   confirmLabel: string;
   destructive?: boolean;
   run: () => Promise<unknown>;
@@ -55,6 +59,7 @@ interface Ask {
 }
 
 const SELF_WARNING = "지금 쓰는 본인 계정이 들어 있어요. \n본인의 관리 권한이 사라지면 이 화면을 더 쓸 수 없어요.";
+const ONLY_SELF_WARNING = "지금 쓰는 본인 계정이에요. \n본인의 관리 권한이 사라지면 이 화면을 더 쓸 수 없어요.";
 const ADD_ID = "admin-user-add";
 
 /** 사용자 관리(AD-07~12). 표는 읽기만 하고, 바꾸는 일은 고른 줄 끝과 오른쪽 판에 모았다. */
@@ -71,10 +76,13 @@ export function UsersTab({ target }: { target: UserTarget | null }) {
   const [busy, setBusy] = useState(false);
   const [ask, setAsk] = useState<Ask | null>(null);
   const [askOpen, setAskOpen] = useState(false);
+  usePressGuard(askOpen, ask);
   /** 「본인 빼고 하기」로 처리하는 중. */
   const [skipping, setSkipping] = useState(false);
   const [pinOf, setPinOf] = useState<AdminUser | null>(null);
   const [pinOpen, setPinOpen] = useState(false);
+  /** 방금 추가한 직원에게 줄 임시 PIN. 창을 닫으면 지운다. */
+  const [given, setGiven] = useState<GivenPin | null>(null);
   const searchRef = useRef<HTMLInputElement>(null);
   useSlashFocus(searchRef);
   // 들어오면 커서는 찾기 칸에(↓로 표의 첫 줄, 기록 탭과 같다). 판을 연 주소로 들어왔으면 판에 둔다.
@@ -84,13 +92,25 @@ export function UsersTab({ target }: { target: UserTarget | null }) {
   }, []);
 
   const openId = target?.kind === "edit" ? target.id : null;
+  // 추가한 직원의 판(임시 PIN을 알려 주고)을 닫으면 새 줄이 어디에 들어갔는지 초록으로 보인다.
+  const added = useRef<{ id: number; opened: boolean } | null>(null);
+  useEffect(() => {
+    const a = added.current;
+    if (!a) return;
+    if (openId === a.id) a.opened = true;
+    else if (a.opened) {
+      added.current = null;
+      markSaved("users", [a.id]);
+    }
+  }, [openId]);
   const adding = target?.kind === "new";
   const split = target !== null;
   const { nav, open, close, follow, focusRow, focusRowsRef, takeFocus, onPanelKey } = usePanelList({
     base: "/admin/users",
     pathOf: (id) => `/admin/users/${id}`,
     openId,
-    panelFocus: userPanelButton,
+    panelOpen: split,
+    panelFocus: userPanelStart,
     focusTop: () => searchRef.current?.focus(),
   });
 
@@ -114,6 +134,11 @@ export function UsersTab({ target }: { target: UserTarget | null }) {
   // 고를 수 있는 것: 승인을 마친 계정 중 지금 보이는 것. 찾기 조건을 바꾸면 고른 것을 푼다.
   const selectable = shown.filter((u) => u.status !== "pending");
   const picked = selectable.filter((u) => selected.has(u.id));
+  // 앞에서 고른 역할이 남아 있으면 다음에 고른 사람을 잘못 올리기 쉽다.
+  const none = picked.length === 0;
+  useEffect(() => {
+    if (none) setBulkRole("staff");
+  }, [none]);
   const allPicked = selectable.length > 0 && picked.length === selectable.length;
   const clearPicks = () => {
     setSelected(new Set());
@@ -157,17 +182,21 @@ export function UsersTab({ target }: { target: UserTarget | null }) {
       if (row) return focusRow(Number(row));
       if (device && document.getElementById(device)) return document.getElementById(device)!.focus();
       if (el?.isConnected && !(el as HTMLButtonElement).disabled) return el.focus();
-      const panel = userPanelButton();
+      const panel = userPanelStart();
       if (panel) panel.focus();
       else focusRow(lastRow.current);
     };
   };
 
-  /** 일을 하고, 목록을 다시 받은 뒤에 단추를 푼다(옛 값으로 한 번 더 누르지 않게). 못 하면 위쪽 빨간 알림. */
-  async function act(targets: readonly { id: number }[], fn: () => Promise<unknown>) {
+  /**
+   * 일을 하고, 목록을 다시 받은 뒤에 단추를 푼다(옛 값으로 한 번 더 누르지 않게). 못 하면 위쪽 빨간 알림.
+   * fn이 돌려준 함수는 목록을 다시 받은 뒤에 부른다. 고른 표시와 띠가 창 뒤에서 먼저 풀려 버리지 않게.
+   */
+  async function act(targets: readonly { id: number }[], fn: () => Promise<void | (() => void)>) {
     setBusy(true);
+    let after: void | (() => void) = undefined;
     try {
-      await fn();
+      after = await fn();
     } catch (err) {
       toastError(err);
     } finally {
@@ -177,11 +206,12 @@ export function UsersTab({ target }: { target: UserTarget | null }) {
         mine ? qc.invalidateQueries({ queryKey: meKey, exact: true }) : null,
         mine ? qc.invalidateQueries({ queryKey: myDevicesKey }) : null,
       ]);
+      after?.();
       setBusy(false);
     }
   }
   /** 창 없이 바로 하는 일. 끝나면 누른 단추가 사라졌어도 초점이 남게. */
-  const direct = (targets: readonly { id: number }[], fn: () => Promise<unknown>) => {
+  const direct = (targets: readonly { id: number }[], fn: () => Promise<void>) => {
     remember();
     void act(targets, fn).then(() => requestAnimationFrame(() => (document.activeElement === document.body || !document.activeElement) && back.current()));
   };
@@ -200,13 +230,14 @@ export function UsersTab({ target }: { target: UserTarget | null }) {
     const r = await runEach(list, fn);
     if (r.stopped) {
       const why = stoppedText(r.done.length, "명", nameOf(r.stopped.item), r.stopped.why);
-      setStopped(why);
       toastError(null, r.done.length ? `${formatCount(r.done.length)}명 처리하고 멈췄어요.` : `처리하지 못하고 멈췄어요. ${nameOf(r.stopped.item)}: ${r.stopped.why}`);
-      setSelected((s) => new Set([...s].filter((id) => !r.done.some((u) => u.id === id))));
-    } else {
-      toastSuccess(done(formatCount(r.done.length)));
-      setSelected(new Set());
+      return () => {
+        setStopped(why);
+        setSelected((s) => new Set([...s].filter((id) => !r.done.some((u) => u.id === id))));
+      };
     }
+    toastSuccess(done(formatCount(r.done.length)));
+    return () => setSelected(new Set());
   }
 
   function changeStatus(list: AdminUser[], next: "active" | "disabled", bulk: boolean) {
@@ -223,10 +254,15 @@ export function UsersTab({ target }: { target: UserTarget | null }) {
           : each(t, (u) => updateUser(u.id, { status: next }), (n) => `${n}명을 ${verb}했어요.`),
       );
     const rest = others(targets);
+    // 고른 것이 본인뿐이면 '들어 있다'고 하지 않는다.
+    const onlyMe = self && rest.length === 0;
     confirm({
-      title: self && bulk ? "내 계정이 들어 있어요" : one ? `${nameOf(one)} ${verb}${self ? " (본인)" : ""}` : `${formatCount(targets.length)}명 ${verb}`,
+      title: onlyMe && bulk ? "본인 계정 사용 중지" : self && bulk ? "내 계정이 들어 있어요" : one ? `${nameOf(one)} ${verb}${self ? " (본인)" : ""}` : `${formatCount(targets.length)}명 ${verb}`,
+      names: bulk && !onlyMe ? targets.map(nameOf) : undefined,
       description: self
-        ? SELF_WARNING
+        ? onlyMe
+          ? ONLY_SELF_WARNING
+          : SELF_WARNING
         : next === "disabled"
           ? "사용을 멈춘 계정은 기기가 등록돼 있어도 들어오지 못해요. \n기록은 지우지 않고, 언제든 다시 재개할 수 있어요."
           : "다시 들어올 수 있게 해요. \n등록된 기기와 PIN은 그대로 써요.",
@@ -252,7 +288,14 @@ export function UsersTab({ target }: { target: UserTarget | null }) {
     // 역할은 되돌리기 쉬워 바로 바꾼다(예전 앱과 같음). 본인이 책임자에서 내려가는 경우만 묻는다.
     if (bulkRole === "staff" && targets.some((u) => u.id === me.user.id)) {
       const rest = others(targets);
-      confirm({ title: "내 계정이 들어 있어요", description: SELF_WARNING, confirmLabel: "본인 역할 바꾸기", destructive: true, run: go(targets), withoutMe: rest.length ? go(rest) : undefined });
+      confirm({
+        title: rest.length ? "내 계정이 들어 있어요" : "본인 역할 바꾸기",
+        description: rest.length ? SELF_WARNING : ONLY_SELF_WARNING,
+        names: rest.length ? targets.map(nameOf) : undefined,
+        confirmLabel: "본인 역할 바꾸기", destructive: true,
+        run: go(targets),
+        withoutMe: rest.length ? go(rest) : undefined,
+      });
     } else {
       remember();
       void go(targets)().then(() => requestAnimationFrame(() => document.activeElement === document.body && back.current()));
@@ -271,7 +314,7 @@ export function UsersTab({ target }: { target: UserTarget | null }) {
         toastSuccess(`${nameOf(u)}의 역할을 ${josa(ROLE_LABEL[r], "(으)로")} 바꿨어요.`);
       };
       if (u.id === me.user.id && r !== "manager")
-        confirm({ title: "본인 역할 바꾸기", description: SELF_WARNING, confirmLabel: "본인 역할 바꾸기", destructive: true, run: () => act([u], run) });
+        confirm({ title: "본인 역할 바꾸기", description: ONLY_SELF_WARNING, confirmLabel: "본인 역할 바꾸기", destructive: true, run: () => act([u], run) });
       else direct([u], run);
     },
     setStatus: (u, next) => changeStatus([u], next, false),
@@ -311,13 +354,13 @@ export function UsersTab({ target }: { target: UserTarget | null }) {
         run: () =>
           act([u], async () => {
             await revokeDevice(d.id);
-            toastSuccess(`${josa(d.name, "을/를")} 해제했어요.`);
+            toastSuccess(`${d.name} 기기를 해제했어요.`);
           }),
       }),
     unblock: (u, d) =>
       direct([u], async () => {
         await unblockDevice(d.id);
-        toastSuccess(`${josa(d.name, "을/를")} 다시 허용했어요. 다음에 접속할 때 자리가 있으면 등록돼요.`);
+        toastSuccess(`${d.name} 기기를 다시 허용했어요. 다음에 접속할 때 자리가 있으면 등록돼요.`);
       }),
   };
 
@@ -350,20 +393,23 @@ export function UsersTab({ target }: { target: UserTarget | null }) {
   };
   const roleColumn: ColumnDef<AdminUser> = {
     id: "role",
+    // 승인하면 글이 "정하지 않음"에서 "담당자"로 짧아진다. 열 폭을 정해 두어 그때 옆 칸들이 밀리지 않게 한다(상태·PIN도).
+    meta: { className: "w-[118px]" },
     header: "역할",
     accessorFn: (u) => (u.status === "pending" ? "" : u.role),
     cell: ({ row: { original: u } }) =>
       u.status === "pending" ? <span className="whitespace-nowrap text-mut">정하지 않음</span> : <span className="whitespace-nowrap">{ROLE_LABEL[u.role]}</span>,
   };
-  const statusColumn: ColumnDef<AdminUser> = { id: "status", header: "상태", accessorFn: (u) => u.status, cell: ({ row }) => <StatusText u={row.original} /> };
+  const statusColumn: ColumnDef<AdminUser> = { id: "status", header: "상태", meta: { className: "w-[112px]" }, accessorFn: (u) => u.status, cell: ({ row }) => <StatusText u={row.original} /> };
   const pinColumn: ColumnDef<AdminUser> = {
     id: "pin",
     header: "PIN",
+    meta: { className: "w-[112px]" },
     accessorFn: (u) => (u.sharedAccount ? -1 : u.pin.locked ? 3 : u.pin.mustChange ? 2 : u.pin.set ? 1 : 0),
     cell: ({ row }) => <PinState u={row.original} />,
   };
   const columns: ColumnDef<AdminUser>[] = split
-    ? [nameColumn, { ...roleColumn, meta: { className: "max-[1439px]:hidden" } }, statusColumn, pinColumn]
+    ? [nameColumn, { ...roleColumn, meta: { className: "w-[118px] max-[1439px]:hidden" } }, statusColumn, pinColumn]
     : [
         {
           id: "pick",
@@ -373,6 +419,7 @@ export function UsersTab({ target }: { target: UserTarget | null }) {
             <Checkbox
               aria-label="보이는 계정 모두 고르기"
               checked={allPicked}
+              some={picked.length > 0 && !allPicked}
               disabled={selectable.length === 0 || busy}
               onChange={(e) => {
                 setStopped(null);
@@ -389,10 +436,11 @@ export function UsersTab({ target }: { target: UserTarget | null }) {
         {
           id: "login",
           header: "로그인",
-          accessorFn: (u) => u.login ?? "",
+          accessorFn: (u) => (u.mainPcOnly ? "" : (u.login ?? "")),
           meta: { className: "max-[1399px]:hidden" },
           cell: ({ row: { original: u } }) =>
-            u.login ? (
+            // 메인 PC 전용 직원은 Tailscale 로그인이 없다. 안에서만 쓰는 이름(main-pc…)이 와도 보이지 않는다.
+            u.login && !u.mainPcOnly ? (
               <span translate="no" className="block max-w-72 truncate text-mut" title={u.login}>
                 {u.login}
               </span>
@@ -489,6 +537,7 @@ export function UsersTab({ target }: { target: UserTarget | null }) {
       <DataTable
         fill
         label="계정 목록"
+        savedList="users"
         columns={columns}
         data={shown}
         getRowId={(u) => String(u.id)}
@@ -523,7 +572,16 @@ export function UsersTab({ target }: { target: UserTarget | null }) {
 
   const user = openId === null ? undefined : all?.find((u) => u.id === openId);
   const panel = adding ? (
-    <AddStaffPanel onClose={nav.close} onAdded={(id) => ((takeFocus.current = true), nav.open(`/admin/users/${id}`, true))} refresh={() => refreshAdmin(qc)} />
+    <AddStaffPanel
+      onClose={nav.close}
+      onAdded={(id, name, pin) => {
+        takeFocus.current = true;
+        nav.open(`/admin/users/${id}`, true);
+        added.current = { id, opened: false };
+        setGiven({ name, pin });
+      }}
+      refresh={() => refreshAdmin(qc)}
+    />
   ) : openId === null ? null : (
     <div className="contents" onKeyDown={onPanelKey}>
       {user ? (
@@ -541,7 +599,7 @@ export function UsersTab({ target }: { target: UserTarget | null }) {
       <SplitView panel={panel}>
         <div className="flex shrink-0 flex-wrap items-center gap-x-3 gap-y-2.5">
           {/* 판이 열려 목록이 좁으면 고르기 하나만 떨어지지 않게, 찾기 칸 한 줄 · 고르기 둘 한 줄로. */}
-          <div role="search" className={cn("relative min-w-[180px] flex-1 basis-[200px]", split && "max-[1399px]:basis-full")}>
+          <div role="search" data-grow className={cn("relative min-w-[180px] flex-1 basis-[200px]", split && "max-[1399px]:basis-full")}>
             <Icon name="search" size={18} className="pointer-events-none absolute top-1/2 left-3.5 -translate-y-1/2 text-mut" />
             <input
               ref={searchRef}
@@ -592,6 +650,8 @@ export function UsersTab({ target }: { target: UserTarget | null }) {
             </Button>
           )}
         </div>
+        {body}
+        {/* 표 아래에 둔다. 위에 끼우면 줄이 한꺼번에 내려가, 이어서 누른 자리에 다른 줄이 온다. */}
         {picked.length > 0 && !split && (
           <PickBar
             label="고른 계정 한꺼번에 바꾸기"
@@ -619,12 +679,12 @@ export function UsersTab({ target }: { target: UserTarget | null }) {
             </Button>
           </PickBar>
         )}
-        {body}
       </SplitView>
       {ask && (
         <ConfirmDialog
           open={askOpen}
-          onOpenChange={setAskOpen}
+          // 「본인 빼고 하기」로 처리하는 동안에도 다른 처리처럼 닫히지 않는다.
+          onOpenChange={(o) => !skipping && setAskOpen(o)}
           wide={!!ask.withoutMe}
           title={ask.title}
           description={<span className="keep-lines">{ask.description}</span>}
@@ -651,9 +711,16 @@ export function UsersTab({ target }: { target: UserTarget | null }) {
           onConfirm={ask.run}
           confirmDisabled={skipping}
           restoreFocus={() => back.current()}
-        />
+        >
+          {ask.names && (
+            <p tabIndex={0} aria-label="고른 계정" className="max-h-24 overflow-y-auto text-[14.5px] font-bold break-words text-ink">
+              {ask.names.join(", ")}
+            </p>
+          )}
+        </ConfirmDialog>
       )}
       {pinOf && <TempPinDialog user={pinOf} name={nameOf(pinOf)} open={pinOpen} onOpenChange={setPinOpen} onDone={() => refreshAdmin(qc)} restoreFocus={() => back.current()} />}
+      <GivenPinDialog given={given} onClosed={() => (setGiven(null), userPanelStart()?.focus())} />
     </>
   );
 }

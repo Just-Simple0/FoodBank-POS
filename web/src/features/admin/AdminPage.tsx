@@ -63,7 +63,9 @@ function Admin({ sub }: { sub: Sub }) {
   const navigate = useNavigate();
   const summary = useSummary();
   const tab = TABS.find((t) => t.id === sub.tab)!;
-  const go = (id: AdminTab) => void navigate(TABS.find((t) => t.id === id)!.to);
+  /** open: 그 탭에서 바로 열 요청이나 계정. */
+  const go = (id: AdminTab, open?: number) =>
+    void navigate(open && id === "approvals" ? `/admin/requests/${open}` : open && id === "users" ? `/admin/users/${open}` : TABS.find((t) => t.id === id)!.to);
 
   return (
     <FillPage>
@@ -82,7 +84,7 @@ function Admin({ sub }: { sub: Sub }) {
             </PageTabList>
           }
         />
-        <TabPanel value={tab.id} shape={tab.id === "data" ? "cards" : "list"} className="flex min-h-0 flex-1 flex-col gap-3.5">
+        <TabPanel value={tab.id} shape={tab.id === "alerts" || tab.id === "data" || tab.id === "audit" ? tab.id : "list"} className="flex min-h-0 flex-1 flex-col gap-3.5">
           {tab.id === "approvals" ? (
             <ApprovalsTab openId={sub.request ?? null} />
           ) : tab.id === "users" ? (

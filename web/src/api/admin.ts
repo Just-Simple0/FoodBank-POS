@@ -177,7 +177,7 @@ export const unblockDevice = (id: number) => api.post<{ device: Device }>(`/api/
 
 // ── 감사 기록 ──
 
-export const AUDIT_GROUPS = ["all", "accounts", "approvals", "customers", "products", "provisions", "data"] as const;
+export const AUDIT_GROUPS = ["all", "accounts", "approvals", "customers", "products", "provisions", "data", "legacy"] as const;
 export type AuditGroup = (typeof AUDIT_GROUPS)[number];
 export type AuditWho = "all" | "actor" | "target";
 
@@ -188,7 +188,7 @@ export interface AuditLog {
   actor: string | null;
   actorName: string | null;
   /** 종류 묶음. 옮겨 온 예전 앱 기록은 "legacy", 모르는 종류는 null. */
-  group: AuditGroup | "legacy" | null;
+  group: Exclude<AuditGroup, "all"> | null;
   target: { id: number; login: string | null; name: string | null } | null;
   /** 고객·상품·제공·요청의 지금 이름(지워졌으면 null). */
   subject: string | null;

@@ -37,7 +37,8 @@ export function Card({ title, to, go, busy, small = false, children }: { title: 
           <Grip onPointerDown={onGrip} />
           <h2 id={id} className={cn("truncate font-extrabold text-forest", small ? "text-[16px]" : "text-[18px]")}>
             {to ? (
-              <Link to={to} className="stretch" aria-keyshortcuts={MOVE_KEYS}>
+              // 손잡이를 휙 끌면 들린 카드 밑에서 이 링크가 손에 닿는다. 브라우저의 링크 끌기가 시작되면 카드 옮기기가 취소된다.
+              <Link to={to} draggable={false} className="stretch" aria-keyshortcuts={MOVE_KEYS}>
                 {title}
               </Link>
             ) : (

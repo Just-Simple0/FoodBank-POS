@@ -139,6 +139,8 @@ describe("상품 목록", () => {
     assert.deepEqual(await names({}), ["3분 카레", "Milk 1L", "가래떡", "혼합 견과"]);
     assert.deepEqual(await names({ dir: "desc" }), ["혼합 견과", "가래떡", "Milk 1L", "3분 카레"]);
     assert.deepEqual(await names({ first: String(ids.get("혼합 견과")) }), ["혼합 견과", "3분 카레", "Milk 1L", "가래떡"]);
+    // 여럿이면 이름순이 아니라 적힌 차례 그대로
+    assert.deepEqual(await names({ first: ["혼합 견과", "Milk 1L", "3분 카레"].map((n) => ids.get(n)).join(",") }), ["혼합 견과", "Milk 1L", "3분 카레", "가래떡"]);
     assert.equal((await as(staff).get("/api/products").query({ first: "1;2" })).status, 400);
     await pool.query("DELETE FROM products WHERE category = '순서'");
     const byPrice = await as(staff).get("/api/products").query({ sort: "price", dir: "asc" });
@@ -487,6 +489,9 @@ describe("상품 엑셀 올리기", () => {
     assert.deepEqual(normalizeProductRow(row({ row: 4, name: "식용유", price: "2" })).errors, ["바코드가 비어 있어요."]);
     assert.deepEqual(normalizeProductRow(row({ row: 5, name: "김 세트", price: "2", barcode: "88000000" })).errors, ["바코드는 13자리 숫자예요."]);
     assert.match(normalizeProductRow(row({ row: 6, name: "김 세트", price: "2", barcode: "2000000000010" })).errors[0]!, /검사 숫자/);
+    // 점수는 사람이 적는 소수만. 1e2(100)나 0x10(16)으로 읽지 않는다
+    for (const price of ["1e2", "0x10", "0b1", "가나", "-1"]) assert.match(normalizeProductRow(row({ row: 8, name: "김", price, barcode: B1 })).errors[0] ?? "", /0\.5점 단위로 적으세요/, price);
+    assert.equal(normalizeProductRow(row({ row: 9, name: "김", price: ".5", barcode: B1 })).price, 0.5);
     // 엑셀 오류 값이 든 바코드 칸은 그 안내만
     assert.equal(normalizeProductRow(row({ row: 7, name: "김", price: "2", broken: ["바코드"] })).errors.length, 1);
   });

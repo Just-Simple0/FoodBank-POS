@@ -33,9 +33,17 @@ export const SCREENS: Screen[] = [
 /** 띄어쓰기와 대소문자를 무시하고 견준다(‘물품제공’도 ‘물품 제공’을 찾게). */
 export const squash = (s: string) => s.replace(/\s+/g, "").toLowerCase();
 
+const has = (s: Screen, k: string) => squash(s.label.replace("›", "")).includes(k);
+
+/** 이름은 맞지만 이 사람에게는 없는 화면(담당자가 찾은 ‘관리’ 등). 고객 이름으로 여기지 않게 한다. */
+export function hiddenScreen(q: string, manager: boolean): Screen | undefined {
+  const k = squash(q);
+  return k ? SCREENS.find((s) => (manager ? s.staffOnly : s.managerOnly) && has(s, k)) : undefined;
+}
+
 export function matchScreens(q: string, manager: boolean): Screen[] {
   const list = SCREENS.filter((s) => (manager ? !s.staffOnly : !s.managerOnly));
   const k = squash(q);
   if (!k) return list;
-  return list.filter((s) => squash(s.label.replace("›", "")).includes(k));
+  return list.filter((s) => has(s, k));
 }

@@ -25,6 +25,8 @@ import { FillPage } from "../../components/SidePanel";
 import { toastError, toastSuccess } from "../../components/toast";
 import { cn } from "../../lib/cn";
 import { formatCount, formatDay, formatPhone } from "../../lib/format";
+import { useNoFileDrop } from "../../lib/useNoFileDrop";
+import { usePageKeys } from "../products/usePageKeys";
 import { REQUESTED } from "./CustomerEditor";
 import { FIELD_LABEL } from "./form";
 import type { ParsedFile } from "./importFile";
@@ -61,6 +63,7 @@ export function ImportPage() {
   const [again, setAgain] = useState(false);
   /** 반영하는 동안에는 되돌아가는 단추를 막는다. */
   const [committing, setCommitting] = useState(false);
+  useNoFileDrop();
 
   return (
     <FillPage>
@@ -85,7 +88,7 @@ export function ImportPage() {
           onClose={nav.close}
         />
       ) : (
-        <PickFile mode={mode} onMode={setMode} manager={manager} focusFile={again} onRead={setStep} />
+        <PickFile mode={mode} onMode={setMode} manager={manager} focusFile={again} onRead={setStep} onClose={nav.close} />
       )}
     </FillPage>
   );
@@ -125,12 +128,14 @@ function PickFile({
   manager,
   focusFile,
   onRead,
+  onClose,
 }: {
   mode: ImportMode;
   onMode: (m: ImportMode) => void;
   manager: boolean;
   focusFile: boolean;
   onRead: (s: PreviewStep) => void;
+  onClose: () => void;
 }) {
   const [reading, setReading] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -151,16 +156,7 @@ function PickFile({
     (focusFile ? pickRef.current : modesRef.current?.querySelector<HTMLInputElement>("input:checked"))?.focus();
   }, [focusFile]);
 
-  // 놓는 자리를 빗나가면 브라우저가 앱 대신 그 파일을 연다. 이 화면에서는 어디에 놓아도 막는다.
-  useEffect(() => {
-    const stop = (e: DragEvent) => e.preventDefault();
-    window.addEventListener("dragover", stop);
-    window.addEventListener("drop", stop);
-    return () => {
-      window.removeEventListener("dragover", stop);
-      window.removeEventListener("drop", stop);
-    };
-  }, []);
+  usePageKeys({ onEscape: onClose });
 
   async function read(file: File) {
     const seq = ++readSeq.current;
@@ -445,7 +441,7 @@ function Preview({
         {stops && <Count label="중단될 고객" value={s.stop} tone="orange" />}
       </dl>
       <Tabs.Root value={shownTab} onValueChange={(v) => setTab(v as RowGroup)} className="flex min-h-[180px] flex-1 flex-col gap-4">
-        <PageTabList aria-label="미리 보기 묶음" className="shrink-0 border-b border-line">
+        <PageTabList aria-label="미리 보기 묶음" className="mx-0! shrink-0 border-b border-line">
           {tabs.map((t) => (
             <PageTab key={t.key} value={t.key}>
               {t.label} <span className="num ml-1">{formatCount(t.n)}</span>

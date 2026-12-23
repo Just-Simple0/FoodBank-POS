@@ -19,7 +19,7 @@ function forget(id: string | number) {
   if (i >= 0) open.splice(i, 1);
 }
 
-function show(kind: Kind, message: string, options: ExternalToast, id = `t${++seq}`) {
+function show(kind: Kind, message: string, options: ExternalToast, id = `t${++seq}`, gone?: () => void) {
   // 오류는 닫을 때까지 남긴다: 오류로 꽉 찼으면 잘 됐다는 알림·안내는 띄우지 않는다.
   if (kind !== "error" && !options.action && open.length >= MAX_TOASTS && open.every((t) => t.kind === "error")) return;
   while (open.length >= MAX_TOASTS) {
@@ -28,7 +28,10 @@ function show(kind: Kind, message: string, options: ExternalToast, id = `t${++se
     toast.dismiss(old.id);
   }
   open.push({ id, kind });
-  const done = () => forget(id);
+  const done = () => {
+    forget(id);
+    gone?.();
+  };
   toast[kind](message, { ...options, id, onDismiss: done, onAutoClose: done });
 }
 
@@ -38,9 +41,13 @@ export function toastSuccess(message: string, key?: string) {
   show("success", message, { duration: 3000 }, key);
 }
 
-/** 되돌리기가 있는 알림(잘못 뺐을 때 다시 넣기). 누를 틈이 있게 조금 더 오래 둔다. 되돌릴 수 없게 되면 돌려준 번호로 거둔다. */
-export function toastUndo(message: string, undo: () => void): string {
-  const id = `t${++seq}`;
+/**
+ * 되돌리기가 있는 알림(잘못 뺐을 때 다시 넣기). 누를 틈이 있게 조금 더 오래 둔다. 되돌릴 수 없게 되면 돌려준 번호로 거둔다.
+ * replace에 떠 있는 알림의 번호를 주면 쌓지 않고 그 자리에서 바뀌며 시간도 처음부터 센다. onGone은 누르지 않은 채 사라졌을 때.
+ */
+export function toastUndo(message: string, undo: () => void, { replace, onGone }: { replace?: string | null; onGone?: () => void } = {}): string {
+  const id = replace && open.some((t) => t.id === replace) ? replace : `t${++seq}`;
+  forget(id);
   const options: ExternalToast = {
     duration: 6000,
     action: {
@@ -51,7 +58,7 @@ export function toastUndo(message: string, undo: () => void): string {
       },
     },
   };
-  show("success", message, options, id);
+  show("success", message, options, id, onGone);
   return id;
 }
 
@@ -60,15 +67,17 @@ export function dismissToast(id: string) {
   toast.dismiss(id);
 }
 
-/** 할 일이 없었다는 안내(성공도 오류도 아닌 것). */
-export function toastInfo(message: string) {
-  show("info", message, { duration: 3000 });
+/** 할 일이 없었다는 안내(성공도 오류도 아닌 것). key는 toastSuccess와 같다. */
+export function toastInfo(message: string, key?: string) {
+  if (key) forget(key);
+  show("info", message, { duration: 3000 }, key);
 }
 
-/** 오류는 사람이 읽을 때까지 남겨 둔다. 서버가 준 안내 문구를 그대로 보여 준다. */
-export function toastError(err: unknown, fallback = "처리하지 못했어요. 잠시 뒤 다시 시도하세요.") {
+/** 오류는 사람이 읽을 때까지 남겨 둔다. 서버가 준 안내 문구를 그대로 보여 준다. key는 toastSuccess와 같다(막힌 키를 거듭 누를 때처럼). */
+export function toastError(err: unknown, fallback = "처리하지 못했어요. 잠시 뒤 다시 시도하세요.", key?: string) {
   const message = err instanceof ApiError ? err.message : fallback;
-  show("error", message, { duration: Infinity, closeButton: true });
+  if (key) forget(key);
+  show("error", message, { duration: Infinity, closeButton: true }, key);
 }
 
 /** 시험용: 기억해 둔 알림 목록을 비운다. */

@@ -39,7 +39,10 @@ const MODES: { value: Mode; label: string }[] = [
 
 const baseRow = (c: PolicyBoard["categories"][number]): Row | null =>
   c.policy ? { mode: c.policy.mode, limit: String(c.policy.limit), active: c.policy.active } : null;
-const sameRow = (a: Row | null, b: Row | null) => (a === null || b === null ? a === b : a.mode === b.mode && a.limit === b.limit && a.active === b.active);
+/** 정책이 없는 분류가 처음 보이는 모습. 켰다 다시 끄면 이것과 같아 고친 것이 아니다. */
+const NO_POLICY: Row = { mode: "category", limit: "1", active: false };
+const shownRow = (c: PolicyBoard["categories"][number]) => baseRow(c) ?? NO_POLICY;
+const sameRow = (a: Row, b: Row) => a.mode === b.mode && a.limit === b.limit && a.active === b.active;
 const limitError = (r: Row) => {
   const n = Number(r.limit);
   return r.limit !== "" && Number.isInteger(n) && n >= 1 && n <= LIMIT_MAX ? null : LIMIT_ERROR;
@@ -57,8 +60,10 @@ export function PoliciesTab({ onProducts }: { onProducts: () => void }) {
   /** 저장하려는데 다른 자리에서 먼저 바꿨다. */
   const [stale, setStale] = useState(false);
   const confirmedLeave = useRef(false);
-  // 저장·버리기로 아래 막대가 사라지면 초점을 둘 곳.
+  // 저장·버리기로 아래 저장 줄이 사라지면 초점을 둘 곳.
   const introRef = useRef<HTMLDivElement>(null);
+  /** 마지막으로 초점이 있던 표의 칸. 버릴지 묻는 창에서 「계속 고치기」를 누르면 돌아간다. */
+  const lastField = useRef<HTMLElement | null>(null);
   // 고치기 시작할 때의 판. 그사이 다른 자리에서 바꿔 판이 새로 오면, 고친 내용으로 덮지 않고 다시 불러오게 한다.
   const [editVersion, setEditVersion] = useState<string | null>(null);
   useEffect(() => {
@@ -70,7 +75,7 @@ export function PoliciesTab({ onProducts }: { onProducts: () => void }) {
   const changed = [...edits].filter(([cat, d]) => {
     const c = categories.find((x) => x.category === cat);
     if (!c) return false;
-    return d === "removed" ? c.policy !== null : !sameRow(d, baseRow(c));
+    return d === "removed" ? c.policy !== null : !sameRow(d, shownRow(c));
   });
   const dirty = changed.length > 0;
   const outdated = dirty && editVersion !== null && board.data !== undefined && board.data.version !== editVersion;
@@ -95,9 +100,9 @@ export function PoliciesTab({ onProducts }: { onProducts: () => void }) {
     setEdits((m) => {
       const next = new Map(m);
       const cur = m.get(category);
-      const from: Row = cur && cur !== "removed" ? cur : (baseRow(c) ?? { mode: "category", limit: "1", active: false });
+      const from: Row = cur && cur !== "removed" ? cur : shownRow(c);
       const row = { ...from, ...patch };
-      if (sameRow(row, baseRow(c))) next.delete(category);
+      if (sameRow(row, shownRow(c))) next.delete(category);
       else next.set(category, row);
       return next;
     });
@@ -118,7 +123,7 @@ export function PoliciesTab({ onProducts }: { onProducts: () => void }) {
     } else {
       back = beforeRemove.current.get(category);
       beforeRemove.current.delete(category);
-      if (back && c && sameRow(back, baseRow(c))) back = undefined;
+      if (back && c && sameRow(back, shownRow(c))) back = undefined;
     }
     setEdits((m) => {
       const next = new Map(m);
@@ -157,7 +162,7 @@ export function PoliciesTab({ onProducts }: { onProducts: () => void }) {
       // 제공 화면의 정책 목록도 새로 받는다.
       void qc.invalidateQueries({ queryKey: policiesKey, exact: true });
       toastSuccess("분류 정책을 저장했어요.");
-      // 저장 단추가 있던 막대가 사라지므로 설명 글로 옮긴다.
+      // 저장 줄이 사라지므로 설명 글로 옮긴다.
       introRef.current?.focus();
     } catch (err) {
       if (err instanceof ApiError && err.code === "STALE") setStale(true);
@@ -178,7 +183,7 @@ export function PoliciesTab({ onProducts }: { onProducts: () => void }) {
     await board.refetch();
   }
 
-  // 막대 안 단추라 눌린 곳이 분명해서 묻지 않는다.
+  // 저장 줄 안 단추라 눌린 곳이 분명해서 묻지 않는다.
   function discard() {
     if (pending) return;
     setStale(false);
@@ -244,7 +249,7 @@ export function PoliciesTab({ onProducts }: { onProducts: () => void }) {
       )}
 
       <div className="flex min-h-0 flex-1 flex-col overflow-hidden rounded-panel bg-surface shadow-card">
-        <div className="min-h-0 flex-1 overflow-auto overscroll-contain [&_button]:scroll-mt-[54px] [&_input]:scroll-mt-[54px]">
+        <div className="min-h-0 flex-1 overflow-auto overscroll-contain [&_button]:scroll-mt-[54px] [&_input]:scroll-mt-[54px]" onFocus={(e) => (lastField.current = e.target)}>
           <table className="w-full border-collapse text-[14.5px]" aria-label={board.isPending ? "분류 정책 불러오는 중" : "분류 정책"} aria-busy={board.isPending || undefined}>
             <thead className="sticky top-0 z-10">
               <tr className="bg-surface2">
@@ -263,7 +268,8 @@ export function PoliciesTab({ onProducts }: { onProducts: () => void }) {
                 <th scope="col" className={cn(th, "text-left")}>
                   한 번에
                 </th>
-                <th scope="col" className={cn(th, "text-left")}>
+                {/* 빼기를 누르면 생기는 글의 자리를 미리 잡아, 다른 칸과 누른 단추가 옆으로 움직이지 않게 한다. 좁은 창에서는 그 자리가 없어 흐려진 줄과 단추로만 알린다. */}
+                <th scope="col" className={cn(th, "w-[110px] text-left min-[1280px]:w-[300px]")}>
                   <span className="sr-only">빼기</span>
                 </th>
               </tr>
@@ -281,8 +287,7 @@ export function PoliciesTab({ onProducts }: { onProducts: () => void }) {
                 const d = edits.get(c.category);
                 const removed = d === "removed";
                 // 뺄 줄은 고치던 값 그대로 흐리게 둔다.
-                const row: Row = (d && d !== "removed" ? d : removed ? beforeRemove.current.get(c.category) : undefined) ??
-                  baseRow(c) ?? { mode: "category", limit: "1", active: false };
+                const row: Row = (d && d !== "removed" ? d : removed ? beforeRemove.current.get(c.category) : undefined) ?? shownRow(c);
                 const isChanged = changed.some(([cat]) => cat === c.category);
                 const err = row.active && !removed ? limitError(row) : null;
                 const off = !row.active || removed;
@@ -334,7 +339,6 @@ export function PoliciesTab({ onProducts }: { onProducts: () => void }) {
                     <td className={td}>
                       {(removed || (c.products === 0 && c.policy !== null)) && (
                         <span className="flex flex-wrap items-center gap-x-2.5">
-                          {removed && <span className="text-mut">저장하면 이 정책을 빼요.</span>}
                           {/* 누른 뒤에도 같은 단추라 초점이 그대로 있다. */}
                           <Button
                             key="remove"
@@ -345,6 +349,7 @@ export function PoliciesTab({ onProducts }: { onProducts: () => void }) {
                           >
                             {removed ? "되돌리기" : "빼기"}
                           </Button>
+                          {removed && <span className="text-mut max-[1279px]:sr-only">저장하면 이 정책을 빼요.</span>}
                         </span>
                       )}
                     </td>
@@ -354,39 +359,42 @@ export function PoliciesTab({ onProducts }: { onProducts: () => void }) {
             </tbody>
           </table>
         </div>
-        <div className="flex min-h-[50px] shrink-0 flex-wrap items-center justify-between gap-3 border-t border-line px-4 py-2 text-[13.5px] text-mut">
-          <span className="max-xl:hidden">
-            <Kbd keys={["Tab"]} /> 다음 칸 · <Kbd keys={["Space"]} /> 켜고 끄기 · <Kbd keys={["←", "→"]} /> 세는 방법
-          </span>
-          {board.data && <span>분류 {formatCount(categories.length)}개</span>}
+        {/* 고치면 이 줄이 저장 줄로 바뀐다. 단추가 들어갈 높이를 늘 두어, 고치기 시작해도 표가 줄거나 밀리지 않는다. */}
+        <div className="flex min-h-[59px] shrink-0 flex-wrap items-center justify-between gap-x-4 gap-y-2 border-t border-line px-4 py-2 text-[13.5px] text-mut">
+          {dirty ? (
+            <>
+              <p>
+                <b className="text-[15px] font-bold text-forest">
+                  고친 분류 <span className="num">{formatCount(changed.length)}</span>개
+                </b>
+                <span role="alert" className="ml-1.5 font-semibold text-red">
+                  {invalid && (
+                    <>
+                      <span aria-hidden>· </span>
+                      <span id="policy-limit-error">{LIMIT_ERROR}</span>
+                    </>
+                  )}
+                </span>
+              </p>
+              <span className="flex gap-2">
+                <Button onClick={discard} disabled={pending}>
+                  고친 내용 버리기
+                </Button>
+                <Button variant="primary" keys={["Ctrl", "Enter"]} pending={pending} disabled={invalid} onClick={() => void save()}>
+                  저장
+                </Button>
+              </span>
+            </>
+          ) : (
+            <>
+              <span className="max-xl:hidden">
+                <Kbd keys={["Tab"]} /> 다음 칸 · <Kbd keys={["Space"]} /> 켜고 끄기 · <Kbd keys={["←", "→"]} /> 세는 방법
+              </span>
+              {board.data && <span>분류 {formatCount(categories.length)}개</span>}
+            </>
+          )}
         </div>
       </div>
-
-      {dirty && (
-        <div className="flex shrink-0 flex-wrap items-center justify-between gap-x-4 gap-y-2 rounded-ctl-lg bg-surface py-3 pr-4 pl-5 shadow-[0_-1px_0_var(--line),0_4px_16px_var(--shadow)]">
-          <p>
-            <b className="font-bold text-forest">
-              고친 분류 <span className="num">{formatCount(changed.length)}</span>개
-            </b>
-            <span role="alert" className="ml-1.5 text-[13.5px] font-semibold text-red">
-              {invalid && (
-                <>
-                  <span aria-hidden>· </span>
-                  <span id="policy-limit-error">{LIMIT_ERROR}</span>
-                </>
-              )}
-            </span>
-          </p>
-          <span className="flex gap-2">
-            <Button onClick={discard} disabled={pending}>
-              고친 내용 버리기
-            </Button>
-            <Button variant="primary" keys={["Ctrl", "Enter"]} pending={pending} disabled={invalid} onClick={() => void save()}>
-              저장
-            </Button>
-          </span>
-        </div>
-      )}
 
       <ConfirmDialog
         open={blocker.state === "blocked"}
@@ -400,6 +408,7 @@ export function PoliciesTab({ onProducts }: { onProducts: () => void }) {
         confirmLabel="버리고 이동"
         cancelLabel="계속 고치기"
         keepFirst
+        restoreFocus={() => (lastField.current?.isConnected ? lastField.current : introRef.current)?.focus()}
         onConfirm={() => {
           confirmedLeave.current = true;
           setEdits(new Map());
