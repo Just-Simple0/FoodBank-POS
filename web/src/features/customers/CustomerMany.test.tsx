@@ -178,7 +178,7 @@ describe("고객 여러 명 이어서 추가(#38)", () => {
     expect(rows()).toHaveLength(2);
     // 닫으려 하면 저장되지 않았다고 잘라 말하지 않는다
     await user.click(side().getByRole("button", { name: "닫기" }));
-    expect(await screen.findByText("앞서 보낸 것이 저장됐는지 아직 몰라요. 닫으면 목록에서 들어갔는지 봐 주세요.")).toBeInTheDocument();
+    expect(await screen.findByText("앞서 보낸 승인 요청이 들어갔는지 아직 몰라요. 닫으면 내 정보의 ‘내 요청’에서 봐 주세요.")).toBeInTheDocument();
     await user.keyboard("{Escape}");
     await user.click(side().getByRole("button", { name: "2명 승인 요청" }));
     await waitFor(() => expect(router.state.location.pathname).toBe("/customers"));

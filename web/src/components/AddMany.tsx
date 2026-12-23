@@ -178,8 +178,9 @@ export function CheckPanel(p: CheckPanelProps) {
 
   const editing = openKey !== null && rows.some((r) => r.key === openKey);
   const n = countResults(rows);
-  const waiting = !armed || p.checking;
-  const blocked = rows.length === 0 || n.error > 0 || editing || !!p.failed;
+  // 저장됐는지 모르는 동안에는 앞서 보낸 것을 그대로 다시 보내 확인할 뿐이라, 늦게 온 견준 결과로 막지 않는다.
+  const waiting = !armed || (p.checking && !unsure);
+  const blocked = rows.length === 0 || editing || (!unsure && (n.error > 0 || !!p.failed));
   const firstError = rows.find((r) => r.state === "error");
   const stop = rows.find((r) => r.key === active)?.key ?? firstError?.key ?? rows[0]?.key;
 
@@ -252,12 +253,12 @@ export function CheckPanel(p: CheckPanelProps) {
   const act = p.request ? "요청할" : "추가할";
   const [message, tone] = editing
     ? [`고치는 줄을 닫으면 ${act} 수 있어요.`, "text-mut"]
-    : n.error
-      ? [`오류 ${formatCount(n.error)}${unit}을 고치거나 빼면 ${act} 수 있어요.`, "font-semibold text-red"]
-      : p.failed
-        ? ["등록된 것과 견주지 못했어요. 다시 살펴봐 주세요.", "font-semibold text-red"]
-        : p.unsure
-          ? ["저장됐는지 아직 몰라요. 다시 누르면 앞서 보낸 것부터 확인해요. 고치기와 빼기는 그다음에 할 수 있어요.", "font-semibold text-warn"]
+    : unsure
+      ? ["저장됐는지 아직 몰라요. 다시 누르면 앞서 보낸 것부터 확인해요. 고치기와 빼기는 그다음에 할 수 있어요.", "font-semibold text-warn"]
+      : n.error
+        ? [`오류 ${formatCount(n.error)}${unit}을 고치거나 빼면 ${act} 수 있어요.`, "font-semibold text-red"]
+        : p.failed
+          ? ["등록된 것과 견주지 못했어요. 다시 살펴봐 주세요.", "font-semibold text-red"]
           : p.request
             ? ["모두 책임자에게 승인 요청으로 가요. 승인하면 목록에 들어가요.", "font-semibold text-warn"]
             : n.warn
@@ -267,7 +268,7 @@ export function CheckPanel(p: CheckPanelProps) {
   return (
     <SidePanel
       title={p.title}
-      description="아직 저장 전이에요. 줄을 골라 고치거나 빼요."
+      description={unsure ? "앞서 보낸 것이 저장됐는지 확인하지 못했어요." : "아직 저장 전이에요. 줄을 골라 고치거나 빼요."}
       onClose={p.onClose}
       onEscape={() => {
         if (p.bar) p.onBarEscape();
@@ -297,7 +298,7 @@ export function CheckPanel(p: CheckPanelProps) {
         <>
           <p className={cn("min-w-0 flex-1 text-[13.5px] leading-snug", p.request && !blocked ? "basis-full" : "basis-48", tone)}>
             {message}
-            {p.failed && !n.error && !editing && (
+            {p.failed && !unsure && !n.error && !editing && (
               <Button size="sm" icon="refresh" pending={p.failed.retrying} onClick={p.failed.onRetry} className="ml-2 align-middle">
                 다시 살펴보기
               </Button>
