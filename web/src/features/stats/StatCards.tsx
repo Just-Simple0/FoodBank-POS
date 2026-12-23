@@ -153,6 +153,9 @@ function DayTable({ rows }: { rows: { day: string; visitors: number }[] }) {
   );
 }
 
+/** 월별 창의 본문 높이. 평일만 문 연 달은 많아야 23일(12줄)이라, 어느 달이든 [이전 달]·[다음 달]이 마우스 밑에 그대로 있다. */
+const monthBodyClass = "flex min-h-[484px] flex-col";
+
 /** 월별 일일 방문(숫자 카드의 '날짜별 보기'). 문 연 날만 두 줄로 나눠 보인다. */
 function MonthModal({ month, onMonthChange, restoreFocus }: { month: string | null; onMonthChange: (m: string | null) => void; restoreFocus: () => void }) {
   // 닫힌 뒤에도 옅어지는 동안은 보던 달 그대로 둔다.
@@ -206,31 +209,33 @@ function MonthModal({ month, onMonthChange, restoreFocus }: { month: string | nu
           </Button>
         </div>
       )}
-      {q.isError ? (
-        <ErrorBox className="max-w-none!" title={`${at ? Number(at.slice(5)) : m}월 방문 기록을 불러오지 못했어요`} onRetry={() => void q.refetch()} retrying={q.isFetching} />
-      ) : !shown ? (
-        <div role="status" className="flex flex-col gap-2">
-          <span className="sr-only">불러오는 중…</span>
-          {Array.from({ length: 6 }, (_, i) => (
-            <span key={i} className="h-6 animate-pulse rounded-key bg-fillh" />
-          ))}
-        </div>
-      ) : open.length === 0 ? (
-        <p className="py-8 text-center text-mut">이 달에는 방문 기록이 없어요.</p>
-      ) : (
-        <div className={cn(q.isPlaceholderData && "opacity-50")} aria-busy={q.isPlaceholderData || undefined}>
-          <div className="grid grid-cols-2 items-start gap-3">
-            <DayTable rows={open.slice(0, half)} />
-            {open.length > half && <DayTable rows={open.slice(half)} />}
+      <div className={monthBodyClass}>
+        {q.isError ? (
+          <ErrorBox className="max-w-none!" title={`${at ? Number(at.slice(5)) : m}월 방문 기록을 불러오지 못했어요`} onRetry={() => void q.refetch()} retrying={q.isFetching} />
+        ) : !shown ? (
+          <div role="status" className="flex flex-col gap-2">
+            <span className="sr-only">불러오는 중…</span>
+            {Array.from({ length: 6 }, (_, i) => (
+              <span key={i} className="h-6 animate-pulse rounded-key bg-fillh" />
+            ))}
           </div>
-          <p className="num mt-2.5 flex justify-between rounded-ctl bg-surface2 px-3.5 py-2.5 text-[15px] font-bold text-forest">
-            <span>
-              {m}월 합계 · 문 연 날 {open.length}일
-            </span>
-            <span>{formatCount(shown.total)}명</span>
-          </p>
-        </div>
-      )}
+        ) : open.length === 0 ? (
+          <p className="my-auto text-center text-mut">이 달에는 방문 기록이 없어요.</p>
+        ) : (
+          <div className={cn("flex flex-1 flex-col justify-between", q.isPlaceholderData && "opacity-50")} aria-busy={q.isPlaceholderData || undefined}>
+            <div className="grid grid-cols-2 items-start gap-3">
+              <DayTable rows={open.slice(0, half)} />
+              {open.length > half && <DayTable rows={open.slice(half)} />}
+            </div>
+            <p className="num mt-2.5 flex justify-between rounded-ctl bg-surface2 px-3.5 py-2.5 text-[15px] font-bold text-forest">
+              <span>
+                {m}월 합계 · 문 연 날 {open.length}일
+              </span>
+              <span>{formatCount(shown.total)}명</span>
+            </p>
+          </div>
+        )}
+      </div>
     </Modal>
   );
 }

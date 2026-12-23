@@ -3,7 +3,7 @@ import { useEffect, useId, useRef, useState, type KeyboardEvent, type ReactNode 
 import { flushSync } from "react-dom";
 import { useBlocker } from "react-router";
 import { ApiError } from "../../api/client";
-import { editProvision, goneMessage, handlerOf, handlersKey, refreshAfterProvisionChange, useHandlers, type Candidate, type ProvisionRow } from "../../api/stats";
+import { alreadyRequested, editProvision, goneMessage, handlerOf, handlersKey, provisionKey, refreshAfterProvisionChange, useHandlers, type Candidate, type ProvisionRow } from "../../api/stats";
 import { Button } from "../../components/Button";
 import { selectClass } from "../../components/Field";
 import { Note } from "../../components/Note";
@@ -15,13 +15,8 @@ import { formatDateTime, formatDay, formatPhone } from "../../lib/format";
 import { josa } from "../../lib/josa";
 import { CandidateSearch } from "./CandidateSearch";
 import { REQUESTED, withFallback } from "./messages";
+import { quarterText } from "./periods";
 import { ReceivedItems } from "./ReceivedItems";
-
-/** 서버의 분기 키(2026-Q4)를 읽는 말로. */
-function quarterText(q: string): string {
-  const m = /^(\d{4})-Q([1-4])$/.exec(q);
-  return m ? `${m[1]}년 ${m[2]}분기` : q;
-}
 
 /** 지우기(담당자는 삭제 요청)를 묻는 데 필요한 것. 묻는 창은 판이 닫힌 뒤에도 옅어지며 사라지게 목록이 띄운다. */
 export interface DeleteAsk {
@@ -42,6 +37,8 @@ interface Props {
   /** 지금 고객의 성별·전화번호(받는 중이거나 지워진 고객이면 null). */
   customer: { id: number; gender: string | null; phone: string | null } | null;
   manager: boolean;
+  /** 이 제공에 이미 기다리는 승인 요청이 있다는 안내(담당자). 있으면 고치거나 지우는 요청을 또 보내지 못한다. */
+  waiting: string | null;
   /** 닫기(×, Esc, 취소). 고친 것이 있으면 이 판이 먼저 묻는다. */
   onClose: () => void;
   /** 고치기·요청이 끝났을 때. 고쳤으면 표에서 바뀐 열의 id들, 요청만 보냈으면(담당자) null. */
@@ -56,7 +53,7 @@ interface Props {
  * 고객을 바꾸면 서버가 새 고객의 한도를 본다: 그달에 이미 받아 갔으면 막고(찾기 목록에서도 고를 수 없다),
  * 생명사랑 제공인데 새 고객이 그 분기에 생명사랑을 받았으면 판 아래에서 한 번 더 묻는다.
  */
-export function ProvisionPanel({ provision: latest, customer, manager, onClose, onSaved, onAskDelete, onGone }: Props) {
+export function ProvisionPanel({ provision: latest, customer, manager, waiting: alreadyWaiting, onClose, onSaved, onAskDelete, onGone }: Props) {
   const qc = useQueryClient();
   const id = useId();
   // 고치는 동안에는 뒤에서 새로 받은 내용으로 바꾸지 않는다(저장하면 서버가 판 번호로 겹침을 알려 준다).
@@ -65,6 +62,8 @@ export function ProvisionPanel({ provision: latest, customer, manager, onClose, 
   /** 고른 직원의 계정. 건드리지 않았으면 null(원래 처리자를 보인다). */
   const [handler, setHandler] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
+  /** 요청을 보내고 닫히는 중. 방금 내가 보낸 요청을 이미 기다리는 것이라고 알리지 않는다. */
+  const [released, setReleased] = useState(false);
   /** 서버가 확인을 요청한 생명사랑 겹침(그 분기). 고객을 다시 고르면 거둔다. */
   const [repeat, setRepeat] = useState<string | null>(null);
   const searchRef = useRef<HTMLInputElement>(null);
@@ -84,6 +83,7 @@ export function ProvisionPanel({ provision: latest, customer, manager, onClose, 
   // 고치는 사이 다른 자리에서 고객을 바꿨으면, 새로 온 연락처는 다른 사람 것이다.
   const contact = customer && customer.id === base.customerId ? customer : null;
   // 저장한 직후 새로 받은 판은 내가 고친 것이라, 판이 닫히기 전 잠깐이라도 알리지 않는다.
+  const waiting = saving || released ? null : alreadyWaiting;
   const outdated = changed && !saving && latest.version !== base.version;
 
   // 고친 채로 다른 곳(닫기, 다른 줄, 다른 탭·화면, 뒤로)으로 가려 하면 먼저 묻는다. 저장하는 동안은 옮기지 않는다.
@@ -115,7 +115,7 @@ export function ProvisionPanel({ provision: latest, customer, manager, onClose, 
   };
 
   async function submit(confirmed = false) {
-    if (saving || !changed || discarding) return;
+    if (saving || !changed || discarding || waiting !== null) return;
     if (!confirmed && repeat !== null) return;
     setSaving(true);
     try {
@@ -136,6 +136,16 @@ export function ProvisionPanel({ provision: latest, customer, manager, onClose, 
         return;
       }
       setRepeat(null);
+      // 판을 연 뒤에 다른 자리에서 요청했다. 새로 받아 판에 알린다.
+      if (alreadyRequested(err)) {
+        await qc.invalidateQueries({ queryKey: provisionKey(base.id) });
+        // 새로 받지 못했거나 그사이 처리됐으면 판에 보일 것이 없으니 알림으로.
+        if (!qc.getQueryData<{ waiting: string | null }>(provisionKey(base.id))?.waiting) toastError(err);
+        // 누른 단추가 막히니 초점을 옮겨 둔다.
+        flushSync(() => setSaving(false));
+        (undoRef.current ?? searchRef.current)?.focus();
+        return;
+      }
       // 고르는 사이 그 직원이 명단에서 빠졌다. 명단을 새로 받아 다시 고르게 한다.
       if (err instanceof ApiError && err.code === "HANDLER_NOT_FOUND") {
         setHandler(null);
@@ -237,14 +247,18 @@ export function ProvisionPanel({ provision: latest, customer, manager, onClose, 
             ref={deleteRef}
             size="sm"
             variant="danger-soft"
-            disabled={saving}
+            disabled={saving || waiting !== null}
             onClick={() =>
               onAskDelete({
                 provision: base,
                 dirty: changed,
-                release: () => void (leaving.current = true),
+                release: () => {
+                  leaving.current = true;
+                  setReleased(true);
+                },
                 startOver,
-                back: () => deleteRef.current?.focus(),
+                // 묻는 사이 다른 요청이 기다리게 돼 단추가 막혔으면 찾기 칸으로.
+                back: () => (deleteRef.current?.disabled ? (searchRef.current ?? undoRef.current) : deleteRef.current)?.focus(),
               })
             }
           >
@@ -254,13 +268,18 @@ export function ProvisionPanel({ provision: latest, customer, manager, onClose, 
             <Button keys={["Esc"]} disabled={saving} onClick={close}>
               취소
             </Button>
-            <Button type="submit" variant="primary" keys={["Ctrl", "Enter"]} pending={saving} disabled={!changed}>
+            <Button type="submit" variant="primary" keys={["Ctrl", "Enter"]} pending={saving} disabled={!changed || waiting !== null}>
               {submitLabel}
             </Button>
           </span>
         </>
       }
     >
+      {waiting !== null && (
+        <Note tone="yellow" role="status">
+          {`${waiting} \n책임자가 처리하면 다시 요청할 수 있어요. 내가 보낸 요청은 내 정보의 ‘내 요청’에서 취소할 수 있어요.`}
+        </Note>
+      )}
       {outdated && (
         <Note tone="yellow" role="status">
           {"그사이 다른 자리에서 이 제공을 고쳤어요. \n고치던 것을 되돌리거나 판을 닫았다 열면 새 내용이 보여요."}

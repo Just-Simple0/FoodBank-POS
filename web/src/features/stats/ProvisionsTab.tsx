@@ -3,7 +3,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useLocation } from "react-router";
 import { ApiError } from "../../api/client";
-import { deleteProvision, exportProvisions, goneMessage, handlerOf, refreshAfterProvisionChange, useProvision, useProvisionList, type ProvisionRow, type ProvisionSort } from "../../api/stats";
+import { alreadyRequested, deleteProvision, exportProvisions, goneMessage, handlerOf, provisionKey, refreshAfterProvisionChange, useProvision, useProvisionList, type ProvisionRow, type ProvisionSort } from "../../api/stats";
 import { Button } from "../../components/Button";
 import { ConfirmDialog } from "../../components/ConfirmDialog";
 import { DataTable } from "../../components/DataTable";
@@ -234,13 +234,18 @@ export function ProvisionsTab({ manager, openId }: { manager: boolean; openId: n
     try {
       const r = await deleteProvision(p.id, p.version);
       const removed = r.kind === "done";
-      toastSuccess(removed ? "제공 내역을 지웠어요." : REQUESTED);
+      toastSuccess(removed ? "제공 내역을 지웠어요." : REQUESTED, "provision-delete");
       release();
       await refreshAfterProvisionChange(qc, removed ? p.id : undefined);
       landing.current = removed ? nextRow.current : String(p.id);
       focusNext.current = landing.current;
       close();
     } catch (err) {
+      if (alreadyRequested(err)) {
+        // 다른 자리에서 막 보낸 요청이다. 창에 알리고, 창을 닫으면 판에도 보이게 새로 받는다.
+        void qc.invalidateQueries({ queryKey: provisionKey(p.id) });
+        throw err;
+      }
       const gone = goneMessage(err);
       if (!gone) throw withFallback(err, DELETE_FAILED);
       toastError(undefined, gone);
@@ -293,10 +298,10 @@ export function ProvisionsTab({ manager, openId }: { manager: boolean; openId: n
     );
   else if (data && data.total === 0)
     body = (
-      <StateCard>
-        {s.search.q ? (
+      <StateCard busy={list.isFetching}>
+        {data.asked.q ? (
           <EmptyState
-            title={`${josa(`‘${s.search.q}’`, "(으)로")} 찾은 제공 내역이 없어요`}
+            title={`${josa(`‘${data.asked.q}’`, "(으)로")} 찾은 제공 내역이 없어요`}
             action={
               <Button size="sm" onClick={clearSearch}>
                 검색어 지우기
@@ -333,7 +338,7 @@ export function ProvisionsTab({ manager, openId }: { manager: boolean; openId: n
             <Kbd keys={["↑", "↓"]} /> 옮기기 · <Kbd keys={["Enter"]} /> 열기 · <Kbd keys={["/"]} /> 찾기
           </span>
         }
-        countText={(r) => `${rangeText(range, today)} ${manager ? "" : "지원 고객 "}${countOf(r, "건")}`}
+        countText={(r) => `${rangeText(data?.asked ?? range, today)} ${manager ? "" : "지원 고객 "}${countOf(r, "건")}`}
         footExtra={<PageSizeSelect state={s} />}
         server={{
           total: data?.total ?? 0,
@@ -353,6 +358,7 @@ export function ProvisionsTab({ manager, openId }: { manager: boolean; openId: n
           key={opened.id}
           provision={opened}
           customer={one.data?.customer ?? null}
+          waiting={one.data?.waiting ?? null}
           manager={manager}
           onClose={close}
           onSaved={(columns) => {

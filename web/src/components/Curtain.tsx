@@ -95,21 +95,11 @@ const Box = ({ className = "gap-4 p-[26px]", children }: { className?: string; c
 const times = (n: number, f: (i: number) => ReactNode) => Array.from({ length: n }, (_, i) => f(i));
 
 /** 도구 줄 + 표. note는 표 위의 안내 줄(담당자의 고객·내 요청), tools는 찾기 줄에 있는 것. */
-function List({ stats = false, note, tools = "filter" }: { stats?: boolean; note?: "short" | "long"; tools?: "filter" | "search" | "none" }) {
+function List({ note, tools = "filter" }: { note?: "short" | "long"; tools?: "filter" | "search" | "none" }) {
   return (
     <>
       {/* 긴 안내는 좁은 창에서 두 줄이 된다. */}
       {note && <Bone className={cn("shrink-0 rounded-note", note === "long" ? "h-[66px] @min-[1080px]:h-[45px]" : "h-[45px]")} />}
-      {stats && (
-        <div className="grid shrink-0 grid-cols-3 gap-3.5">
-          {times(3, (i) => (
-            <Box key={i} className="h-[103px] gap-3 p-[18px]">
-              <Bone light className="h-4 w-32" />
-              <Bone light className="h-7 w-20" />
-            </Box>
-          ))}
-        </div>
-      )}
       {tools !== "none" && (
         <div className="flex shrink-0 gap-3">
           <Bone className="h-11.5 flex-1 rounded-ctl" />
@@ -166,6 +156,89 @@ function Products() {
             </span>
           </span>
         ))}
+      </Box>
+    </>
+  );
+}
+
+type RecordsTab = "provisions" | "visits" | "life";
+/** 기록 표의 열: 칸 폭(그 탭의 열 정의와 같다. 폭이 없으면 남는 자리)과 그 안의 글 자리. */
+const RECORD_COLUMNS: Record<RecordsTab, (manager: boolean) => { cell: string; bone: string; right?: boolean }[]> = {
+  provisions: () => [
+    { cell: "w-[170px]", bone: "w-28" },
+    { cell: "w-[190px] min-[1800px]:w-[230px]", bone: "w-14" },
+    { cell: "w-[124px] min-[1800px]:w-[136px] max-[1559px]:hidden", bone: "w-20" },
+    { cell: "min-w-0 flex-1", bone: "w-36" },
+    { cell: "w-[72px] min-[1800px]:w-[84px]", bone: "w-4", right: true },
+    { cell: "w-[84px] min-[1800px]:w-[96px] max-[1279px]:hidden", bone: "w-8", right: true },
+    { cell: "w-[88px] min-[1800px]:w-[100px]", bone: "w-10", right: true },
+    { cell: "w-[130px] min-[1800px]:w-[160px] max-[1099px]:hidden", bone: "w-14" },
+    { cell: "w-[190px] min-[1800px]:w-[262px] max-[1439px]:hidden", bone: "w-32" },
+  ],
+  visits: () => [
+    { cell: "w-[170px]", bone: "w-14" },
+    { cell: "w-[150px]", bone: "w-20" },
+    { cell: "min-w-0 flex-1", bone: "w-52" },
+  ],
+  life: (manager) =>
+    manager
+      ? [
+          { cell: "w-[120px] min-[1800px]:w-[180px] max-[1339px]:w-[92px] max-[1339px]:px-2.5!", bone: "w-14" },
+          { cell: "w-[124px] min-[1800px]:w-[160px] max-[1339px]:w-[108px] max-[1339px]:px-2.5!", bone: "w-20" },
+          { cell: "w-[164px] min-[1800px]:w-[200px] max-[1339px]:w-[148px] max-[1339px]:px-2.5!", bone: "w-28" },
+          { cell: "w-[64px] min-[1800px]:w-[100px] max-[1339px]:w-[52px] max-[1339px]:px-2.5!", bone: "w-4" },
+          { cell: "w-[194px] min-[1800px]:w-[240px] max-[1339px]:w-[160px] max-[1099px]:w-[118px] max-[1339px]:px-2.5!", bone: "w-24" },
+          { cell: "min-w-0 flex-1 max-[1339px]:px-2.5!", bone: "w-20" },
+          { cell: "w-[230px] max-[1339px]:w-[190px]", bone: "w-0" },
+        ]
+      : [
+          { cell: "w-[120px] min-[1800px]:w-[180px]", bone: "w-14" },
+          { cell: "w-[124px] min-[1800px]:w-[160px]", bone: "w-20" },
+          { cell: "w-[164px] min-[1800px]:w-[200px]", bone: "w-28" },
+          { cell: "min-w-0 flex-1", bone: "w-4" },
+          { cell: "w-[230px]", bone: "w-0" },
+        ],
+};
+
+/** 기록의 세 탭: 도구 줄 → 담당자의 안내 띠 → 표. 옆 줄로 들어올 때(stats)는 위의 숫자 카드까지. */
+function Records({ tab, staff = false, stats = false }: { tab: RecordsTab; staff?: boolean; stats?: boolean }) {
+  const columns = RECORD_COLUMNS[tab](!staff);
+  return (
+    <>
+      {stats && (
+        <div className="grid shrink-0 grid-cols-3 gap-3.5">
+          {times(3, (i) => (
+            <Box key={i} className="h-[103px] gap-3 p-[18px]">
+              <Bone light className="h-4 w-32" />
+              <Bone light className="h-7 w-20" />
+            </Box>
+          ))}
+        </div>
+      )}
+      {/* 줄이 넘어가는 자리도 같게, 조각마다 진짜와 같은 폭(ToolRow). */}
+      <div className="flex shrink-0 flex-wrap items-center gap-x-3 gap-y-2.5">
+        <Bone className="h-11.5 min-w-[180px] flex-1 basis-[240px] rounded-ctl max-[1100px]:basis-[180px]" />
+        <Bone className="h-11.5 w-[150px] rounded-ctl" />
+        <Bone className="h-5.5 w-[94px]" />
+        {tab !== "life" && <Bone className="h-11.5 w-[370px] rounded-ctl max-[1100px]:w-[330px]" />}
+        <Bone className={cn("rounded-note", { provisions: "h-[44.5px] w-[342px]", visits: "h-[44.5px] w-[372px]", life: "h-11.5 w-[421px]" }[tab])} />
+        <Bone className="ml-auto h-10.5 w-[135px] rounded-ctl" />
+      </div>
+      {staff && <Bone className="h-[45px] shrink-0 rounded-note" />}
+      <Box className="min-h-0 flex-1 overflow-hidden">
+        <span className="block h-[42px] shrink-0 bg-surface2" />
+        <span className="flex min-h-0 flex-1 flex-col overflow-hidden">
+          {times(20, (i) => (
+            <span key={i} className="flex h-[50px] shrink-0 items-center border-b border-line2">
+              {columns.map((c, k) => (
+                <span key={k} className={cn("shrink-0 px-4", c.cell)}>
+                  <Bone light className={cn("h-4 max-w-full", c.bone, c.right && "ml-auto")} />
+                </span>
+              ))}
+            </span>
+          ))}
+        </span>
+        <span className="block h-[51px] shrink-0 border-t border-line" />
       </Box>
     </>
   );
@@ -300,6 +373,12 @@ const PANELS = {
   /** 내 요청, 분류 정책: 안내 줄 + 표. */
   requests: <List note="long" tools="none" />,
   products: <Products />,
+  "records/provisions": <Records tab="provisions" />,
+  "records/provisions/staff": <Records tab="provisions" staff />,
+  "records/visits": <Records tab="visits" />,
+  "records/visits/staff": <Records tab="visits" staff />,
+  "records/life": <Records tab="life" />,
+  "records/life/staff": <Records tab="life" staff />,
   cards: <Cards />,
   counter: <Counter />,
   exchange: <Exchange />,
@@ -311,7 +390,12 @@ const SCREENS: Record<string, ReactNode> = {
   provision: PANELS.counter,
   "customers/staff": PANELS.noted,
   products: PANELS.products,
-  records: <List stats />,
+  records: <Records stats tab="provisions" />,
+  "records/staff": <Records stats tab="provisions" staff />,
+  "records/visits": <Records stats tab="visits" />,
+  "records/visits/staff": <Records stats tab="visits" staff />,
+  "records/life": <Records stats tab="life" />,
+  "records/life/staff": <Records stats tab="life" staff />,
   me: PANELS.cards,
   "me/requests": PANELS.requests,
   "admin/alerts": PANELS.alerts,
@@ -321,7 +405,8 @@ const SCREENS: Record<string, ReactNode> = {
 /** 주소와 역할로 열릴 화면을 가려 스켈레톤을 고른다. 모양이 탭마다 하나면 탭 이름 그대로. */
 export function viewOf(pathname: string, manager: boolean): string {
   const [tab = "", sub = ""] = pathname.split("/").slice(1);
-  if (tab === "customers" && !manager) return "customers/staff";
-  const view = `${tab}/${sub}`;
-  return view in SCREENS ? view : tab;
+  const inner = `${tab}/${sub}`;
+  const view = inner in SCREENS ? inner : tab;
+  // 담당자에게만 안내 띠가 있거나 열이 다른 화면.
+  return !manager && `${view}/staff` in SCREENS ? `${view}/staff` : view;
 }

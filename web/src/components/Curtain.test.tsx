@@ -92,6 +92,31 @@ describe("화면마다의 스켈레톤", () => {
     expect(viewOf("/admin/users/3", true)).toBe("admin");
     expect(viewOf("/products/5", true)).toBe("products");
     expect(viewOf("/", true)).toBe("");
+    expect(viewOf("/records", true)).toBe("records");
+    expect(viewOf("/records/7", false)).toBe("records/staff");
+    expect(viewOf("/records/visits", true)).toBe("records/visits");
+    expect(viewOf("/records/life", false)).toBe("records/life/staff");
+  });
+
+  it("기록은 탭과 역할마다 열 수가 다르고, 담당자에게는 안내 띠 자리가 있다", () => {
+    const shape = (view: string) => {
+      const { rerender, unmount } = render(<Curtain tab="">{null}</Curtain>);
+      rerender(
+        <Curtain tab="records" view={view}>
+          {null}
+        </Curtain>,
+      );
+      const box = document.querySelector("[data-curtain]")!.firstElementChild!;
+      const out = [box.children.length, box.querySelector(".rounded-panel:last-child .border-line2")!.children.length];
+      unmount();
+      return out;
+    };
+    // 숫자 카드, 도구 줄, (안내 띠), 표
+    expect(shape("records")).toEqual([3, 9]);
+    expect(shape("records/staff")).toEqual([4, 9]);
+    expect(shape("records/visits/staff")).toEqual([4, 3]);
+    expect(shape("records/life")).toEqual([3, 7]);
+    expect(shape("records/life/staff")).toEqual([4, 5]);
   });
 });
 

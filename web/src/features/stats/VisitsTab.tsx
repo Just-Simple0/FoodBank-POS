@@ -244,10 +244,10 @@ export function VisitsTab({ manager }: { manager: boolean }) {
     );
   else if (data && data.total === 0)
     body = (
-      <StateCard>
-        {s.search.q ? (
+      <StateCard busy={list.isFetching}>
+        {data.asked.q ? (
           <EmptyState
-            title={`${josa(`‘${s.search.q}’`, "(으)로")} 찾은 방문 기록이 없어요`}
+            title={`${josa(`‘${data.asked.q}’`, "(으)로")} 찾은 방문 기록이 없어요`}
             action={
               <Button
                 size="sm"
@@ -285,8 +285,8 @@ export function VisitsTab({ manager }: { manager: boolean }) {
           if (d) show(r, d);
         }}
         onRowKey={onRowKey}
-        // 판이 열린 채 다른 고객 줄로 가면(↑↓·Home·End) 그 줄의 첫 날짜.
-        onMoveRow={open ? (r) => r.dates[0] && show(r, r.dates[0]) : undefined}
+        // 판이 열린 채 다른 고객 줄로 가면(↑↓·Home·End) 그 줄의 첫 날짜. 닫혀 있으면 앞 줄에서 고르던 조각의 테두리를 지운다.
+        onMoveRow={(r) => (!open ? setCursor(null) : r.dates[0] && show(r, r.dates[0]))}
         isSelected={(r) => r.key === open?.row.key}
         focusRowsRef={focusRows}
         compactPager={isOpen}
@@ -295,7 +295,7 @@ export function VisitsTab({ manager }: { manager: boolean }) {
             <Kbd keys={["↑", "↓"]} /> 줄 옮기기 · <Kbd keys={["←", "→"]} /> 날짜 옮기기 · <Kbd keys={["Enter"]} /> 그날 보기 · <Kbd keys={["/"]} /> 찾기
           </span>
         }
-        countText={(r) => `${fullRangeText(range)} 방문한 ${manager ? "" : "지원 "}고객 ${countOf(r, "명")}`}
+        countText={(r) => `${fullRangeText(data?.asked ?? range)} 방문한 ${manager ? "" : "지원 "}고객 ${countOf(r, "명")}`}
         footExtra={<PageSizeSelect state={s} />}
         server={{ total: data?.total ?? 0, pageIndex: s.page - 1, onPageChange: (i) => s.setPage(i + 1), sorting: s.sorting, onSortingChange: s.onSortingChange }}
       />

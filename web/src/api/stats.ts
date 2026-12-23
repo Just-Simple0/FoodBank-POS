@@ -87,6 +87,9 @@ interface Paged {
 export const PAGE_SIZES = [10, 20, 50, 100] as const;
 const statsKey = ["stats"] as const;
 
+/** 이 결과를 물은 조건(asked). 새로 찾는 동안 앞 결과를 둘 때 "‘박가’로 찾은 …" 같은 글이 앞서 바뀌지 않게. */
+const askedBy = <P>(p: P) => <R extends object>(r: R): R & { asked: P } => ({ ...r, asked: p });
+
 /**
  * 제공을 고치거나 지운 뒤 다시 불러올 것: 통계, 고객(제공 현황), 교환할 제공 목록.
  * removedId: 지워진 제공. 아직 열려 있는 판이 없어진 제공을 다시 묻지 않게 뺀다.
@@ -149,7 +152,7 @@ const provisionQs = (p: ProvisionQuery & Partial<PageParams>) =>
 export function useProvisionList(p: ProvisionQuery & PageParams, enabled = true) {
   return useQuery({
     queryKey: [...statsKey, "provisions", p],
-    queryFn: () => api.get<Paged & { provisions: ProvisionRow[] }>(`/api/stats/provisions${provisionQs(p)}`),
+    queryFn: () => api.get<Paged & { provisions: ProvisionRow[] }>(`/api/stats/provisions${provisionQs(p)}`).then(askedBy(p)),
     placeholderData: keepPreviousData,
     enabled,
   });
@@ -164,13 +167,22 @@ interface ProvisionCustomer {
   phone: string | null;
 }
 
+export const provisionKey = (id: number | null) => [...statsKey, "provision", id] as const;
+
+interface OpenedProvision {
+  provision: ProvisionRow;
+  customer: ProvisionCustomer | null;
+  /** 담당자에게만: 이 제공에 이미 기다리는 승인 요청이 있다는 안내. 없으면 null. */
+  waiting: string | null;
+}
+
 /** 판에 띄울 제공 한 건. 열 때마다 새로 받고, 받는 동안은 목록에 있던 줄(seed)을 보여 준다. */
 export function useProvision(id: number | null, seed?: ProvisionRow) {
   return useQuery({
-    queryKey: [...statsKey, "provision", id],
-    queryFn: () => api.get<{ provision: ProvisionRow; customer: ProvisionCustomer | null }>(`/api/stats/provisions/${id}`),
+    queryKey: provisionKey(id),
+    queryFn: () => api.get<OpenedProvision>(`/api/stats/provisions/${id}`),
     enabled: id !== null,
-    placeholderData: seed ? { provision: seed, customer: null } : undefined,
+    placeholderData: seed ? { provision: seed, customer: null, waiting: null } : undefined,
     staleTime: 0,
   });
 }
@@ -214,7 +226,7 @@ const visitQs = (p: VisitQuery & Partial<PageParams>) => qs({ from: p.from, to: 
 export function useVisitList(p: VisitQuery & PageParams, enabled = true) {
   return useQuery({
     queryKey: [...statsKey, "visits", p],
-    queryFn: () => api.get<Paged & { visits: VisitRow[] }>(`/api/stats/visits${visitQs(p)}`),
+    queryFn: () => api.get<Paged & { visits: VisitRow[] }>(`/api/stats/visits${visitQs(p)}`).then(askedBy(p)),
     placeholderData: keepPreviousData,
     enabled,
   });
@@ -231,7 +243,7 @@ const lifeQs = (p: LifeQuery & Partial<PageParams>) => qs({ quarter: p.quarter, 
 export function useLifeList(p: LifeQuery & PageParams) {
   return useQuery({
     queryKey: [...statsKey, "lifelove", p],
-    queryFn: () => api.get<Paged & { lifelove: LifeRow[] }>(`/api/stats/lifelove${lifeQs(p)}`),
+    queryFn: () => api.get<Paged & { lifelove: LifeRow[] }>(`/api/stats/lifelove${lifeQs(p)}`).then(askedBy(p)),
     placeholderData: keepPreviousData,
   });
 }
@@ -251,6 +263,9 @@ export const useHandlers = () =>
   useQuery({ queryKey: handlersKey, queryFn: () => api.get<{ handlers: Handler[] }>("/api/stats/handlers").then((r) => r.handlers) });
 
 // ── 고치기·지우기(담당자는 승인 요청, 202) ──
+
+/** 이 제공에 다른 승인 요청이 이미 기다릴 때의 안내. 그 밖의 오류면 null. */
+export const alreadyRequested = (err: unknown): string | null => (err instanceof ApiError && err.code === "ALREADY_REQUESTED" ? err.message : null);
 
 type Maybe202<T> = T | { approval: { id: number } };
 function applied<T extends object>(r: Maybe202<T>): Applied<T> {

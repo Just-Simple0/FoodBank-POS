@@ -79,7 +79,10 @@ export function ToolRow({ children }: { children: ReactNode }) {
   return <div className="flex shrink-0 flex-wrap items-center gap-x-3 gap-y-2.5">{children}</div>;
 }
 
-/** 찾기 칸. ↓로 표의 첫 줄, Enter로 바로 찾기. 탭에 들어오면 커서가 여기 있다(판이 열린 채 들어온 때는 빼고). */
+/**
+ * 찾기 칸. 좁은 창(FHD 반 화면)에서는 조금 줄여, 찾을 칸과 날짜 칸이 첫 줄에 함께 들고 [엑셀 내려받기]가 셋째 줄로 혼자 떨어지지 않게 한다.
+ * ↓로 표의 첫 줄, Enter로 바로 찾기. 탭에 들어오면 커서가 여기 있다(판이 열린 채 들어온 때는 빼고).
+ */
 export function SearchField({
   state,
   inputRef,
@@ -106,7 +109,7 @@ export function SearchField({
     }
   };
   return (
-    <div role="search" data-grow className="relative min-w-[200px] flex-1 basis-[240px]">
+    <div role="search" data-grow className="relative min-w-[180px] flex-1 basis-[240px] max-[1100px]:basis-[180px]">
       <Icon name="search" size={18} className="pointer-events-none absolute top-1/2 left-3.5 -translate-y-1/2 text-mut" />
       <input
         ref={inputRef}
@@ -197,10 +200,10 @@ export function countOf(r: { from: number; to: number; total: number }, unit: st
   return `${formatCount(r.total)}${unit}${r.total > r.to - r.from + 1 ? ` 중 ${formatCount(r.from)}–${formatCount(r.to)}` : ""}`;
 }
 
-/** 비었거나 못 불러왔을 때 표 자리를 그대로 채우는 흰 판. */
-export function StateCard({ children, ref }: { children: ReactNode; ref?: Ref<HTMLDivElement> }) {
+/** 비었거나 못 불러왔을 때 표 자리를 그대로 채우는 흰 판. busy는 새 조건으로 찾는 중(앞 결과의 글이 그대로 보인다). */
+export function StateCard({ children, ref, busy }: { children: ReactNode; ref?: Ref<HTMLDivElement>; busy?: boolean }) {
   return (
-    <div ref={ref} className="flex min-h-0 flex-1 flex-col items-center justify-center overflow-y-auto rounded-panel bg-surface p-4 shadow-card">
+    <div ref={ref} aria-busy={busy || undefined} className="flex min-h-0 flex-1 flex-col items-center justify-center overflow-y-auto rounded-panel bg-surface p-4 shadow-card">
       {children}
     </div>
   );
