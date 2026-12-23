@@ -94,7 +94,7 @@ const Bone = ({ className, light = false }: { className: string; light?: boolean
 const Box = ({ className = "gap-4 p-[26px]", children }: { className?: string; children?: ReactNode }) => <div className={cn("flex min-w-0 flex-col rounded-panel bg-surface shadow-card", className)}>{children}</div>;
 const times = (n: number, f: (i: number) => ReactNode) => Array.from({ length: n }, (_, i) => f(i));
 
-/** 도구 줄 + 표. note는 표 위의 안내 줄(담당자의 고객·내 요청), tools는 찾기 줄에 있는 것. */
+/** 도구 줄 + 표. note는 표 위의 안내 줄(담당자의 고객·분류 정책), tools는 찾기 줄에 있는 것. */
 function List({ note, tools = "filter" }: { note?: "short" | "long"; tools?: "filter" | "search" | "none" }) {
   return (
     <>
@@ -121,6 +121,43 @@ function List({ note, tools = "filter" }: { note?: "short" | "long"; tools?: "fi
   );
 }
 
+/** 내 요청: 안내 줄(반 화면에서도 한 줄) + 표. 열 폭은 RequestsTab과 같다. */
+function Requests() {
+  return (
+    <>
+      <Bone className="h-[45px] shrink-0 rounded-note" />
+      <Box className="min-h-0 flex-1 overflow-hidden">
+        <span className="block h-[42px] shrink-0 bg-surface2" />
+        <Rows
+          columns={[
+            { cell: "w-[132px]", bone: "w-24" },
+            { cell: "w-[160px]", bone: "w-20" },
+            { cell: "max-[1439px]:min-w-0 max-[1439px]:flex-1 min-[1440px]:w-[340px]", bone: "w-36" },
+            { cell: "min-w-0 flex-1 max-[1439px]:hidden", bone: "w-48" },
+            { cell: "w-[452px] max-[1439px]:w-[340px] max-[1199px]:w-[290px]", bone: "w-32" },
+          ]}
+        />
+        <span className="block h-[51px] shrink-0 border-t border-line" />
+      </Box>
+    </>
+  );
+}
+
+/** 감사 기록: 안내 줄 + 찾기 칸과 고르개 둘 + 표(AuditTab과 같은 폭). */
+function Audit() {
+  return (
+    <>
+      <Bone className="h-[45px] shrink-0 rounded-note" />
+      <div className="flex shrink-0 flex-wrap items-center gap-x-3 gap-y-2.5">
+        <Bone className="h-11.5 min-w-[200px] flex-1 basis-[240px] rounded-ctl" />
+        <Bone className="h-11.5 w-[140px] rounded-ctl" />
+        <Bone className="h-11.5 w-[190px] rounded-ctl" />
+      </div>
+      <List tools="none" />
+    </>
+  );
+}
+
 /** 상품 목록. 칸 나눔과 열 폭은 ProductListTab과 같다. */
 function Products() {
   const cell = "shrink-0 px-4";
@@ -138,20 +175,20 @@ function Products() {
       <Box className="min-h-0 flex-1 overflow-hidden">
         <span className="block h-[42px] shrink-0 bg-surface2" />
         {times(20, (i) => (
-          <span key={i} className="flex h-[50px] shrink-0 items-center border-b border-line2">
-            <span className="min-w-0 flex-1 px-4 @min-[980px]:w-[440px] @min-[980px]:flex-none">
+          <span key={i} className="flex h-[50px] shrink-0 items-center border-b border-line2 pr-2">
+            <span className="min-w-0 flex-1 px-4 @min-[1140px]:w-[440px] @min-[1140px]:flex-none">
               <Bone light className={cn("h-4 max-w-full", ["w-36", "w-24", "w-44"][i % 3])} />
             </span>
-            <span className={cn(cell, "w-[124px] @min-[680px]:w-[140px] @min-[980px]:w-[190px] @max-[520px]:hidden")}>
+            <span className={cn(cell, "w-[124px] @min-[680px]:w-[140px] @min-[1140px]:w-[190px] @max-[520px]:hidden")}>
               <Bone light className="h-6 w-20" />
             </span>
-            <span className={cn(cell, "w-[84px] @min-[680px]:w-[96px] @min-[980px]:w-[130px] @max-[400px]:hidden")}>
+            <span className={cn(cell, "w-[84px] @min-[680px]:w-[96px] @min-[1140px]:w-[130px] @max-[400px]:hidden")}>
               <Bone light className="ml-auto h-4 w-10" />
             </span>
-            <span className={cn(cell, "w-[160px] @min-[680px]:w-[212px] @min-[980px]:w-auto @min-[980px]:flex-1")}>
+            <span className={cn(cell, "w-[160px] @min-[680px]:w-[212px] @min-[1140px]:w-auto @min-[1140px]:flex-1")}>
               <Bone light className="h-4 w-28" />
             </span>
-            <span className={cn(cell, "w-[136px] @min-[980px]:w-[160px] @max-[680px]:hidden")}>
+            <span className={cn(cell, "w-[136px] @min-[1140px]:w-[160px] @max-[680px]:hidden")}>
               <Bone light className="h-4 w-20" />
             </span>
           </span>
@@ -161,9 +198,25 @@ function Products() {
   );
 }
 
+/** 표의 열: 칸 폭(그 화면의 열 정의와 같다. 폭이 없으면 남는 자리)과 그 안의 글 자리. */
+type Column = { cell: string; bone: string; right?: boolean };
+/** 열 폭을 정한 표의 줄들. 맨 끝은 스크롤 막대의 빈자리(DataTable). */
+const Rows = ({ columns }: { columns: readonly Column[] }) => (
+  <span className="flex min-h-0 flex-1 flex-col overflow-hidden">
+    {times(20, (i) => (
+      <span key={i} className="flex h-[50px] shrink-0 items-center border-b border-line2 pr-2">
+        {columns.map((c, k) => (
+          <span key={k} className={cn("shrink-0 px-4", c.cell)}>
+            <Bone light className={cn("h-4 max-w-full", c.bone, c.right && "ml-auto")} />
+          </span>
+        ))}
+      </span>
+    ))}
+  </span>
+);
+
 type RecordsTab = "provisions" | "visits" | "life";
-/** 기록 표의 열: 칸 폭(그 탭의 열 정의와 같다. 폭이 없으면 남는 자리)과 그 안의 글 자리. */
-const RECORD_COLUMNS: Record<RecordsTab, (manager: boolean) => { cell: string; bone: string; right?: boolean }[]> = {
+const RECORD_COLUMNS: Record<RecordsTab, (manager: boolean) => Column[]> = {
   provisions: () => [
     { cell: "w-[170px]", bone: "w-28" },
     { cell: "w-[190px] min-[1800px]:w-[230px]", bone: "w-14" },
@@ -217,44 +270,60 @@ function Records({ tab, staff = false, stats = false }: { tab: RecordsTab; staff
       )}
       {/* 줄이 넘어가는 자리도 같게, 조각마다 진짜와 같은 폭(ToolRow). */}
       <div className="flex shrink-0 flex-wrap items-center gap-x-3 gap-y-2.5">
-        <Bone className="h-11.5 min-w-[180px] flex-1 basis-[240px] rounded-ctl max-[1100px]:basis-[180px]" />
+        <Bone className="h-11.5 min-w-[180px] shrink grow-[999] basis-[240px] rounded-ctl max-[1100px]:basis-[180px]" />
         <Bone className="h-11.5 w-[150px] rounded-ctl" />
         <Bone className="h-5.5 w-[94px]" />
         {tab !== "life" && <Bone className="h-11.5 w-[370px] rounded-ctl max-[1100px]:w-[330px]" />}
-        <Bone className={cn("rounded-note", { provisions: "h-[44.5px] w-[342px]", visits: "h-[44.5px] w-[372px]", life: "h-11.5 w-[421px]" }[tab])} />
-        <Bone className="ml-auto h-10.5 w-[135px] rounded-ctl" />
+        <span className="flex grow flex-wrap items-center gap-x-3 gap-y-2.5">
+          <Bone className={cn("rounded-note", { provisions: "h-[44.5px] w-[342px]", visits: "h-[44.5px] w-[372px]", life: "h-11.5 w-[421px]" }[tab])} />
+          <Bone className="ml-auto h-10.5 w-[135px] rounded-ctl" />
+        </span>
       </div>
       {staff && <Bone className="h-[45px] shrink-0 rounded-note" />}
       <Box className="min-h-0 flex-1 overflow-hidden">
         <span className="block h-[42px] shrink-0 bg-surface2" />
-        <span className="flex min-h-0 flex-1 flex-col overflow-hidden">
-          {times(20, (i) => (
-            <span key={i} className="flex h-[50px] shrink-0 items-center border-b border-line2">
-              {columns.map((c, k) => (
-                <span key={k} className={cn("shrink-0 px-4", c.cell)}>
-                  <Bone light className={cn("h-4 max-w-full", c.bone, c.right && "ml-auto")} />
-                </span>
-              ))}
-            </span>
-          ))}
-        </span>
+        <Rows columns={columns} />
         <span className="block h-[51px] shrink-0 border-t border-line" />
       </Box>
     </>
   );
 }
 
-function Today() {
+/**
+ * 오늘. 여섯 카드의 줄 나눔은 DashboardPage와 같고, 켠 더 볼 카드(extras)가 있으면 위 카드가 조금 낮아지고 맨 아래 한 줄이 붙는다.
+ * 좁은 창에서는 줄이 화면을 나눠 갖지 않고 내용만큼 높아 화면째 넘긴다. 그 높이는 카드마다 다른 글에서 나와 재어 적는다.
+ */
+function Today({ extras = 0 }: { extras?: number }) {
   return (
     // 아래 안내 줄만큼 비워 카드 높이를 맞춘다.
-    <div className="mb-[36px] grid flex-1 grid-cols-2 grid-rows-3 gap-3.5 min-[1300px]:grid-cols-[1.5fr_1fr_1fr] min-[1300px]:grid-rows-[1.3fr_1fr]">
-      {times(6, (i) => (
-        <Box key={i}>
-          <Bone light className="h-5 w-32" />
-          <Bone light className="h-11 w-40" />
-          <Bone light className="min-h-0 w-full flex-1 rounded-ctl" />
-        </Box>
-      ))}
+    <div className="mb-[36px] flex min-h-0 flex-1 flex-col gap-3.5">
+      <div
+        className={cn(
+          "grid flex-1 grid-cols-2 gap-3.5 @min-[1040px]:min-h-0 @min-[1040px]:grid-cols-[1.5fr_1fr_1fr]",
+          extras
+            ? "auto-rows-[minmax(290px,1fr)] @min-[1040px]:auto-rows-auto @min-[1040px]:grid-rows-[minmax(0,1.25fr)_minmax(0,1fr)]"
+            : "auto-rows-[minmax(328px,1fr)] @min-[1040px]:auto-rows-auto @min-[1040px]:grid-rows-[minmax(0,1.3fr)_minmax(0,1fr)]",
+        )}
+      >
+        {times(6, (i) => (
+          <Box key={i} className={extras ? "gap-2.5 px-[26px] py-4" : undefined}>
+            <Bone light className="h-5 w-32 shrink-0" />
+            <Bone light className="h-11 w-40 shrink-0" />
+            <Bone light className="min-h-0 w-full flex-1 rounded-ctl" />
+          </Box>
+        ))}
+      </div>
+      {extras > 0 && (
+        <div className={cn("grid shrink-0 gap-3.5", { 1: "grid-cols-1", 2: "grid-cols-2", 3: "grid-cols-2 @max-[1040px]:[&>:last-child]:col-span-2 @min-[1040px]:grid-cols-3" }[extras])}>
+          {times(extras, (i) => (
+            <Box key={i} className="h-[133px] gap-3 px-[22px] py-3.5">
+              <Bone light className="h-5 w-32" />
+              <Bone light className="h-8 w-24" />
+              <Bone light className="h-4 w-3/5" />
+            </Box>
+          ))}
+        </div>
+      )}
     </div>
   );
 }
@@ -370,8 +439,10 @@ const PANELS = {
   list: <List />,
   /** 담당자의 고객 탭: 안내 줄 + 찾기 칸 + 표. */
   noted: <List note="short" tools="search" />,
-  /** 내 요청, 분류 정책: 안내 줄 + 표. */
-  requests: <List note="long" tools="none" />,
+  requests: <Requests />,
+  /** 분류 정책: 긴 안내 줄 + 표. */
+  policies: <List note="long" tools="none" />,
+  audit: <Audit />,
   products: <Products />,
   "records/provisions": <Records tab="provisions" />,
   "records/provisions/staff": <Records tab="provisions" staff />,
@@ -387,6 +458,9 @@ const PANELS = {
 };
 const SCREENS: Record<string, ReactNode> = {
   "": <Today />,
+  "/1": <Today extras={1} />,
+  "/2": <Today extras={2} />,
+  "/3": <Today extras={3} />,
   provision: PANELS.counter,
   "customers/staff": PANELS.noted,
   products: PANELS.products,
@@ -400,11 +474,13 @@ const SCREENS: Record<string, ReactNode> = {
   "me/requests": PANELS.requests,
   "admin/alerts": PANELS.alerts,
   "admin/data": PANELS.data,
+  "admin/audit": PANELS.audit,
 };
 
-/** 주소와 역할로 열릴 화면을 가려 스켈레톤을 고른다. 모양이 탭마다 하나면 탭 이름 그대로. */
-export function viewOf(pathname: string, manager: boolean): string {
+/** 주소와 역할로 열릴 화면을 가려 스켈레톤을 고른다. 모양이 탭마다 하나면 탭 이름 그대로. extras는 오늘 화면에 켜 둔 더 볼 카드의 수. */
+export function viewOf(pathname: string, manager: boolean, extras = 0): string {
   const [tab = "", sub = ""] = pathname.split("/").slice(1);
+  if (tab === "") return extras > 0 ? `/${extras}` : "";
   const inner = `${tab}/${sub}`;
   const view = inner in SCREENS ? inner : tab;
   // 담당자에게만 안내 띠가 있거나 열이 다른 화면.

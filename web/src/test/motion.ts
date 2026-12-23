@@ -34,7 +34,17 @@ export function stubAnimate() {
     played.push({ el: this, frames, ms: Number(opts.duration), delay: Number(opts.delay ?? 0), finish: () => act(() => a.onfinish?.()), at: (p) => (progress = p), cancelled: () => cancelled });
     return a;
   };
-  return { played, restore: () => void delete proto.animate };
+  // jsdom에는 굴러가는 숫자의 그림(NumberFlow)도 없어, 바뀌기 앞뒤에 부르는 것만 비워 둔다.
+  const flow = HTMLElement.prototype as { willUpdate?: () => void; didUpdate?: () => void };
+  flow.willUpdate = flow.didUpdate = () => {};
+  return {
+    played,
+    restore: () => {
+      delete proto.animate;
+      delete flow.willUpdate;
+      delete flow.didUpdate;
+    },
+  };
 }
 
 /**

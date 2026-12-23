@@ -92,6 +92,9 @@ describe("화면마다의 스켈레톤", () => {
     expect(viewOf("/admin/users/3", true)).toBe("admin");
     expect(viewOf("/products/5", true)).toBe("products");
     expect(viewOf("/", true)).toBe("");
+    expect(viewOf("/", true, 3)).toBe("/3");
+    expect(viewOf("/customers", true, 3)).toBe("customers");
+    expect(viewOf("/admin/audit", true)).toBe("admin/audit");
     expect(viewOf("/records", true)).toBe("records");
     expect(viewOf("/records/7", false)).toBe("records/staff");
     expect(viewOf("/records/visits", true)).toBe("records/visits");
@@ -117,6 +120,41 @@ describe("화면마다의 스켈레톤", () => {
     expect(shape("records/visits/staff")).toEqual([4, 3]);
     expect(shape("records/life")).toEqual([3, 7]);
     expect(shape("records/life/staff")).toEqual([4, 5]);
+  });
+});
+
+const boxOf = (view: string) => {
+  const { rerender, unmount } = render(<Curtain tab="">{null}</Curtain>);
+  rerender(
+    <Curtain tab="x" view={view}>
+      {null}
+    </Curtain>,
+  );
+  const box = document.querySelector("[data-curtain]")!.firstElementChild!;
+  return { box, unmount };
+};
+
+describe("스켈레톤의 자리", () => {
+  it("오늘은 켜 둔 더 볼 카드만큼 아래 한 줄이 더 있다", () => {
+    const rows = (view: string) => {
+      const { box, unmount } = boxOf(view);
+      const out = [...box.firstElementChild!.children].map((grid) => grid.children.length);
+      unmount();
+      return out;
+    };
+    expect(rows("")).toEqual([6]);
+    expect(rows("/1")).toEqual([6, 1]);
+    expect(rows("/3")).toEqual([6, 3]);
+  });
+
+  it("감사 기록은 안내 띠·찾기 줄(찾기 칸과 고르개 둘)·표, 내 요청은 한 줄 안내 띠와 다섯 열", () => {
+    const audit = boxOf("admin/audit");
+    expect([...audit.box.children].map((el) => el.children.length).slice(0, 2)).toEqual([0, 3]);
+    expect(audit.box.children).toHaveLength(3);
+    audit.unmount();
+    const requests = boxOf("me/requests").box;
+    expect(requests.firstElementChild).toHaveClass("h-[45px]");
+    expect(requests.querySelector(".border-line2")!.children).toHaveLength(5);
   });
 });
 

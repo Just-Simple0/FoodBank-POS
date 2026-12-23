@@ -74,6 +74,21 @@ export const shake = (el: Element | null | undefined) =>
 /** 수가 늘었을 때 한 번 커졌다 돌아온다. */
 export const bump = (el: Element | null | undefined) => play(el, [{ transform: "none" }, { transform: "scale(1.4)", offset: 0.35 }, { transform: "none" }], DUR.count);
 
+const clipped = new WeakMap<HTMLElement, number>();
+/** 화면 밖으로 걸친 것 때문에 스크롤 막대가 생기지 않게 넘친 쪽을 자른다. 돌려준 함수로 푼다. 겹쳐 부르면 모두 푼 뒤에 풀린다. */
+export function clipOverflow(el: HTMLElement): () => void {
+  clipped.set(el, (clipped.get(el) ?? 0) + 1);
+  el.style.overflow = "clip";
+  let done = false;
+  return () => {
+    if (done) return;
+    done = true;
+    const left = clipped.get(el)! - 1;
+    clipped.set(el, left);
+    if (left === 0) el.style.removeProperty("overflow");
+  };
+}
+
 const LEAVING = ":scope > [data-leaving]";
 /** 남겨 둔 그림을 바로 치운다(그 자리가 다시 바뀔 때 둘이 겹쳐 보이지 않게). */
 export const clearLeaving = (box: Element | null) => box?.querySelectorAll(LEAVING).forEach((el) => el.remove());

@@ -22,7 +22,7 @@ export function VisitTrend({ data, table }: { data: VisitPoint[]; table: boolean
 }
 
 /**
- * 날마다 한 칸인 표. 좁은 자리에서는 반씩 두 줄(열흘이면 5+5)로 꺾인다.
+ * 날마다 한 칸인 표. 좁은 자리에서는 반씩 두 줄(열흘이면 5+5)로 꺾이고, 그래프 자리(110px)보다 커져 카드를 밀지 않게 칸을 낮춘다.
  * 표 모양(display)을 바꾸면 브라우저가 표로 읽어 주지 않아서 role을 다시 적는다. 화면 읽기 프로그램에는 날마다 한 줄이다.
  */
 function VisitTable({ data }: { data: VisitPoint[] }) {
@@ -34,15 +34,15 @@ function VisitTable({ data }: { data: VisitPoint[] }) {
         <tbody
           role="rowgroup"
           style={cols}
-          className="grid grid-cols-[repeat(var(--half),minmax(0,1fr))] gap-y-1.5 @min-[580px]:grid-cols-[repeat(var(--all),minmax(0,1fr))]"
+          className="grid grid-cols-[repeat(var(--half),minmax(0,1fr))] gap-y-1 @min-[580px]:grid-cols-[repeat(var(--all),minmax(0,1fr))]"
         >
           {data.map((p, i) => (
             <tr role="row" key={p.day} className="flex flex-col text-center">
-              <th role="rowheader" scope="row" className="num bg-surface2 py-1.5 text-[13px] font-bold text-mut">
+              <th role="rowheader" scope="row" className="num bg-surface2 py-[3px] text-[13px] leading-[18px] font-bold text-mut @min-[580px]:py-1.5">
                 <span aria-hidden>{shortDay(p.day)}</span>
                 <span className="sr-only">{dayWithWeekday(p.day)}</span>
               </th>
-              <td role="cell" className={cn("num py-2 text-[16px]", i === data.length - 1 && "font-extrabold text-forest")}>
+              <td role="cell" className={cn("num py-[3px] text-[16px] leading-[23px] @min-[580px]:py-2", i === data.length - 1 && "font-extrabold text-forest")}>
                 {formatCount(p.visitors)}명
               </td>
             </tr>

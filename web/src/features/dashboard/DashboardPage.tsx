@@ -11,7 +11,7 @@ import { placeMotion, SETTLE, useMoves } from "../../components/Motion";
 import { PageHeader } from "../../components/PageHeader";
 import { toastError, toastSuccess } from "../../components/toast";
 import { cn } from "../../lib/cn";
-import { DUR, EASE_MOVE, play } from "../../lib/motion";
+import { clipOverflow, DUR, EASE_MOVE, play } from "../../lib/motion";
 import { dayWithWeekday } from "../stats/periods";
 import { SlotContext } from "./Card";
 import { TodayCardBody } from "./cards";
@@ -125,7 +125,8 @@ export function DashboardPage() {
               compact
               d={d}
               manager={manager}
-              className={cn("mt-3.5 shrink-0", { 1: "grid-cols-1", 2: "grid-cols-2", 3: "grid-cols-3" }[settings.extras.length])}
+              // 좁은 창에서 셋이면 둘 + 하나(한 줄 다)로. 셋을 한 줄에 두면 제목과 이름이 잘린다.
+              className={cn("mt-3.5 shrink-0", { 1: "grid-cols-1", 2: "grid-cols-2", 3: "grid-cols-2 @max-[1040px]:[&>:last-child]:col-span-2 @min-[1040px]:grid-cols-3" }[settings.extras.length])}
             />
           )}
           {d && <Foot d={d} failed={q.isError} retrying={q.isFetching} onRetry={() => void q.refetch()} />}
@@ -198,8 +199,7 @@ function Slot({ name, place, late, state, onKeyDown, children }: { name: string;
     const a = play(slot.querySelector("section"), [{ marginRight: `${dw}px`, marginBottom: `${dh}px` }, { marginRight: "0px", marginBottom: "0px" }], DUR.move);
     const main = slot.closest("main");
     if (!a || !main) return;
-    main.style.overflow = "clip";
-    a.onfinish = a.oncancel = () => main.style.removeProperty("overflow");
+    a.onfinish = a.oncancel = clipOverflow(main);
   }, [place]);
   // 오늘 설정에서 켠 카드는 있던 카드들이 자리를 비켜 준 뒤에 나타난다.
   useLayoutEffect(() => {

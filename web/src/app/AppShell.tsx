@@ -1,14 +1,15 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Link, NavLink, Outlet, useLocation, useMatch } from "react-router";
 import { useWaitingCount } from "../api/admin";
+import { useTodayExtraCount } from "../api/dashboard";
 import { displayNameOf, ROLE_LABEL } from "../api/me";
 import { BeforeChange } from "../components/BeforeChange";
 import { Curtain, viewOf } from "../components/Curtain";
 import { Icon, GiftBox } from "../components/Icon";
 import { Kbd } from "../components/Kbd";
 import { cn } from "../lib/cn";
-import { bump, DUR, play } from "../lib/motion";
-import { rem } from "../lib/textSize";
+import { bump, DUR, EASE_MOVE, play } from "../lib/motion";
+import { rem, useTextScale } from "../lib/textSize";
 import { useActiveMe } from "./Gate";
 import { useLockNow } from "./PinScreens";
 import { NAV } from "./nav";
@@ -80,22 +81,33 @@ export function AppShell() {
   const onMe = useMatch("/me/*") !== null;
   const { pathname } = useLocation();
   const tab = pathname.split("/")[1] ?? "";
+  const extras = useTodayExtraCount();
   const [stored, setCollapsed] = useSidebarCollapsed();
   // 좁은 창(1200px 미만)에서는 기억한 선택과 상관없이 접는다. 접기·펴기 단추는 숨기고, 넓히면 기억한 대로 돌아간다.
   const narrow = useNarrowWindow();
   const collapsed = stored || narrow;
   const width = collapsed ? RAIL_WIDTH : OPEN_WIDTH;
 
-  // 폭이 이어서 바뀌고(style의 transition), 새 모양의 메뉴는 그 위로 서서히 나타난다.
+  // 접고 펼 때 폭이 앞 폭에서 이어서 바뀌고, 새 모양의 메뉴는 그 위로 서서히 나타난다.
+  // 글자 크기를 바꾼 때는 글자가 바로 커지니 폭도 바로 바꾼다(폭의 CSS transition으로 두면 뒤따라 늘어 글자가 잘린다).
   const side = useRef<HTMLDivElement>(null);
-  const folded = useRef(collapsed);
+  const scale = useTextScale();
+  const folded = useRef({ collapsed, scale });
+  const fold = useRef<{ from: number; anim: Animation | null }>({ from: 0, anim: null });
   useLayoutEffect(() => {
-    if (folded.current === collapsed) return;
-    folded.current = collapsed;
+    const was = folded.current;
+    folded.current = { collapsed, scale };
+    if (was.scale !== scale) fold.current.anim?.cancel();
+    if (was.collapsed === collapsed || was.scale !== scale) return;
+    const aside = side.current?.parentElement;
+    if (aside) {
+      fold.current.anim?.cancel();
+      fold.current.anim = play(aside, [{ width: `${fold.current.from}px` }, { width: rem(width) }], DUR.move, EASE_MOVE);
+    }
     for (const el of side.current?.children ?? []) {
       play(el, [{ opacity: 0.2 }, { opacity: 1 }], DUR.move);
     }
-  }, [collapsed]);
+  }, [collapsed, scale, width]);
 
   // 접고 펴면 옆 줄의 단추 몇이 새로 만들어져 거기 있던 초점이 사라진다. 바뀌기 바로 앞에 어디였는지 보고, 새로 생긴 같은 것으로 옮긴다.
   const focusedPart = useRef<string | null>(null);
@@ -190,6 +202,8 @@ export function AppShell() {
       <BeforeChange
         of={collapsed}
         onChange={() => {
+          // 접히는 도중에 다시 펴면 그때까지 간 폭에서부터.
+          fold.current.from = side.current?.parentElement?.getBoundingClientRect().width ?? 0;
           const at = document.activeElement?.closest<HTMLElement>("[data-part]");
           focusedPart.current = at && side.current?.contains(at) ? at.dataset.part! : null;
         }}
@@ -205,7 +219,7 @@ export function AppShell() {
       <aside
         id={SIDE_ID}
         style={{ width: rem(width) }}
-        className="on-dark sticky top-0 h-dvh shrink-0 overflow-x-hidden overflow-y-auto bg-forest text-on transition-[width] duration-(--dur-move) ease-move"
+        className="on-dark sticky top-0 h-dvh shrink-0 overflow-x-hidden overflow-y-auto bg-forest text-on"
       >
         {/* 폭이 바뀌는 동안 글자가 꺾이지 않게 안쪽은 처음부터 끝 폭으로 짠다. */}
         <div ref={side} style={{ width: rem(width) }} className={cn("flex min-h-full flex-col", collapsed ? "items-center gap-1 pt-3.5 pb-3" : "gap-1.5 px-3 pt-4 pb-3")}>
@@ -338,7 +352,7 @@ export function AppShell() {
         </div>
       </aside>
       <main id="main" tabIndex={-1} className="relative min-w-0 flex-1 overflow-x-clip px-[22px] py-[18px] outline-none">
-        <Curtain tab={tab} view={viewOf(pathname, isManager)}>
+        <Curtain tab={tab} view={viewOf(pathname, isManager, extras)}>
           <Outlet />
         </Curtain>
       </main>

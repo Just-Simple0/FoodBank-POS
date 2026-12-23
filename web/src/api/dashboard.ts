@@ -81,6 +81,7 @@ export interface Dashboard {
 }
 
 const dashboardKey = ["dashboard"] as const;
+const dashboardQuery = { queryKey: dashboardKey, queryFn: () => api.get<Dashboard>("/api/dashboard"), staleTime: 0 };
 /** 요청·알림 수가 옆 줄의 알림 수와 어긋나지 않게 같은 간격으로 다시 읽는다. */
 const REFRESH_MS = 60_000;
 
@@ -89,7 +90,12 @@ const REFRESH_MS = 60_000;
  * (그 화면들이 이 캐시를 따로 비우지 않아도 된다).
  */
 export function useDashboard() {
-  return useQuery({ queryKey: dashboardKey, queryFn: () => api.get<Dashboard>("/api/dashboard"), staleTime: 0, refetchInterval: REFRESH_MS });
+  return useQuery({ ...dashboardQuery, refetchInterval: REFRESH_MS });
+}
+
+/** 받아 둔 오늘 화면에 켜 둔 더 볼 카드의 수. 새로 묻지 않는다(스켈레톤이 실제 배치와 같게). */
+export function useTodayExtraCount(): number {
+  return useQuery({ ...dashboardQuery, enabled: false, select: (d) => d.settings.extras.length }).data ?? 0;
 }
 
 // ── 내 요청의 승인·거부 소식(#47) ──

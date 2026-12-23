@@ -3,7 +3,9 @@ import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { CustomerView } from "../api/customers";
 import { me } from "../test/fixtures";
+import { DUR } from "../lib/motion";
 import { mockFetch } from "../test/fetchMock";
+import { stubAnimate } from "../test/motion";
 import { renderApp } from "../test/render";
 
 afterEach(() => vi.unstubAllGlobals());
@@ -389,6 +391,30 @@ describe("전체 찾기(Ctrl+K)", () => {
     // 창 뒤의 옆 줄도 접히지 않는다.
     fireEvent.keyDown(window, { key: "\\", code: "Backslash", ctrlKey: true });
     expect(localStorage.getItem("fbpos.sidebar")).toBeNull();
+  });
+});
+
+describe("옆 줄의 폭", () => {
+  it("접고 펼 때만 폭이 이어서 바뀌고, 글자 크기를 바꾸면 글자와 함께 바로 바뀐다", async () => {
+    const user = userEvent.setup();
+    const { played, restore } = stubAnimate();
+    try {
+      mockFetch({ "GET /api/me": () => ({ body: me() }), "GET /api/me/devices": () => ({ body: { devices: [] } }) });
+      renderApp("/me");
+      const side = document.getElementById("side-nav") ?? (await screen.findByRole("navigation", { name: "메뉴" })).closest("aside")!;
+      const widths = () => played.filter((p) => p.el === side && Array.isArray(p.frames) && "width" in p.frames[0]!);
+      await user.click(await screen.findByRole("radio", { name: "크게" }));
+      expect(document.documentElement.style.fontSize).toBe("112.5%");
+      expect(widths()).toHaveLength(0);
+      // CSS가 따로 뒤따라 움직이지도 않는다.
+      expect(side.className).not.toMatch(/transition/);
+      await user.click(screen.getByRole("button", { name: "옆 줄 접기" }));
+      expect(widths()).toHaveLength(1);
+      expect(widths()[0]!.ms).toBe(DUR.move);
+      expect((widths()[0]!.frames as Keyframe[])[1]).toEqual({ width: side.style.width });
+    } finally {
+      restore();
+    }
   });
 });
 
