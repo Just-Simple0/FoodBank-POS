@@ -16,24 +16,33 @@ const SETTLE_MS = 50;
 export function markSaved(list: SavedList, ids: readonly number[], columns: readonly string[] = []) {
   const from = Date.now() + SETTLE_MS;
   for (const id of ids) waiting.set(`${list}/${id}`, { from, until: Date.now() + KEEP_MS, columns });
-  setTimeout(() => tables.forEach((look) => look()), SETTLE_MS);
+  // 시계와 타이머가 1ms쯤 어긋날 수 있어 조금 더 기다린다. 이르게 보면 다시 볼 기회가 없다.
+  setTimeout(() => tables.forEach((look) => look()), SETTLE_MS + 10);
 }
 
 /** 시험이 다음 시험에 저장한 줄을 남기지 않게. */
 export const resetSavedRowsForTest = () => waiting.clear();
 
-/** 표가 부른다: 보이는 줄 가운데 방금 저장한 것을 물들인다. 다시 받는 중(refreshing)이면 새 값이 온 뒤에. */
-export function useSavedRows(list: SavedList | undefined, body: RefObject<HTMLElement | null>, refreshing: boolean) {
+/** 표가 부른다: 보이는 줄 가운데 방금 저장한 것을 물들인다. 다시 받는 중(refreshing)이거나 못 받아 앞 값이 남아 있으면(stale) 새 값이 온 뒤에. */
+export function useSavedRows(list: SavedList | undefined, body: RefObject<HTMLElement | null>, refreshing: boolean, stale: boolean) {
   const busy = useRef(refreshing);
+  const old = useRef(stale);
   const look = () => {
     if (!list || waiting.size === 0) return;
-    for (const [key, { from, until, columns }] of waiting) {
+    for (const [key, w] of waiting) {
+      const { from, until, columns } = w;
+      const [of, id] = key.split("/");
+      // 못 받은 동안은 잊지 않는다. 다시 받으면 그때부터 센다.
+      if (of === list && old.current) {
+        w.until = Infinity;
+        continue;
+      }
       if (Date.now() > until) {
         waiting.delete(key);
         continue;
       }
       if (busy.current || Date.now() < from) continue;
-      const [of, id] = key.split("/");
+      if (of === list && until === Infinity) w.until = Date.now() + KEEP_MS;
       const row = of === list && body.current?.querySelector<HTMLElement>(`tr[data-row="${id}"]`);
       // 좁은 창에서 판이 목록을 가리고 있으면 판을 닫을 때까지 기다린다.
       if (!row || !row.isConnected || row.getClientRects().length === 0) continue;
@@ -46,6 +55,7 @@ export function useSavedRows(list: SavedList | undefined, body: RefObject<HTMLEl
   };
   useLayoutEffect(() => {
     busy.current = refreshing;
+    old.current = stale;
     look();
   });
   useEffect(() => {

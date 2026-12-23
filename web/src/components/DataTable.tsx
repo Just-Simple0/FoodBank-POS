@@ -43,6 +43,8 @@ interface DataTableProps<T> {
   loading?: boolean;
   /** 이미 보이는 내용을 새로 받는 중. 내용은 그대로 두고 위에 얇은 진행 표시만. */
   refreshing?: boolean;
+  /** 새로 받지 못해 앞서 받은 내용이 남아 있는지. 이동안은 저장한 줄을 초록으로 알리지 않는다. */
+  stale?: boolean;
   /** 비었을 때. 글이면 빈 상태 조각(선물 상자 + 한 줄)으로 보여 준다. */
   empty?: ReactNode;
   pageSize?: number;
@@ -112,6 +114,7 @@ export function DataTable<T>({
   initialSorting = [],
   loading = false,
   refreshing = false,
+  stale = false,
   empty = "표시할 내용이 없어요.",
   pageSize = PAGE_SIZE,
   unit = "건",
@@ -192,7 +195,7 @@ export function DataTable<T>({
   // 줄 옮기기: Tab으로는 표에 한 번만 들어오고(고른 줄, 없으면 첫 줄), 안에서는 ↑↓로 옮긴다.
   const bodyRef = useRef<HTMLTableSectionElement>(null);
   const pageRows = loading ? [] : table.getRowModel().rows;
-  useSavedRows(savedList, bodyRef, refreshing);
+  useSavedRows(savedList, bodyRef, refreshing, stale);
   const beforeRemoval = useRowsClosing(closeGaps, bodyRef, pageRows.map((r) => r.id), `${String(pageResetKey)}/${pageIndex}/${JSON.stringify(sorting)}/${loading}`);
   const [activeId, setActiveId] = useState<string | null>(null);
   const tabStop = !rowNav

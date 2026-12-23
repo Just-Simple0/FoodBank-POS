@@ -395,6 +395,7 @@ function CustomerList({ target }: { target: EditorTarget | null }) {
               fill
               label="고객 목록"
               savedList="customers"
+              stale={list.isError}
               unit="명"
               columns={columns}
               data={data?.customers}

@@ -293,6 +293,7 @@ export function ProvisionsTab({ manager, openId }: { manager: boolean; openId: n
         onOpenRow={open}
         isSelected={(r) => r.id === openId}
         savedList="provisions"
+        stale={list.isError}
         focusRowsRef={focusRows}
         compactPager={splitOpen}
         footHint={

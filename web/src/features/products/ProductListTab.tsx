@@ -364,6 +364,7 @@ export function ProductListTab({
         fill
         label="상품 목록"
         savedList="products"
+        stale={list.isError}
         unit="개"
         columns={columns}
         data={data?.products}

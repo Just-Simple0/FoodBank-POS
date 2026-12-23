@@ -232,6 +232,23 @@ describe("줄의 움직임", () => {
     expect(tinted[1]).toBe("바뀐 이름");
   });
 
+  it("새로 받지 못해 앞 값이 남아 있으면 물들이지 않고, 나중에 새 값이 오면 물들인다", () => {
+    vi.useFakeTimers();
+    const at = (data: Row[], over: { refreshing?: boolean; stale?: boolean } = {}) => <DataTable label="표" columns={columns} data={data} getRowId={(r) => String(r.id)} savedList="products" onOpenRow={() => {}} {...over} />;
+    const { rerender } = render(at(some));
+    markSaved("products", [2], ["name"]);
+    rerender(at(some, { refreshing: true }));
+    vi.advanceTimersByTime(100);
+    rerender(at(some, { stale: true }));
+    vi.advanceTimersByTime(7000);
+    rerender(at(some, { stale: true, refreshing: true }));
+    expect(stub.played).toHaveLength(0);
+    rerender(at(some.map((r) => (r.id === 2 ? { ...r, name: "바뀐 이름" } : r))));
+    const tinted = stub.played.filter((p) => p.ms === DUR.saved).map((p) => p.el.textContent);
+    expect(tinted).toHaveLength(2);
+    expect(tinted[1]).toBe("바뀐 이름");
+  });
+
   it("판이 열린 줄은 판이 닫힐 때 물들고, 고친 칸은 더 진하다. 움직임 줄이기여도 보인다", () => {
     vi.useFakeTimers();
     stubReducedMotion();
