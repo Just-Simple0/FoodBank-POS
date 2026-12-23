@@ -450,7 +450,12 @@ describe("분류 정책", () => {
     const limit = within(table).getByLabelText("면류 한 번에 줄 수 있는 개수");
     expect(limit).toBeDisabled();
 
+    const card = table.closest(".rounded-panel")!;
+    const places = card.parentElement!.childElementCount;
     await user.click(within(table).getByRole("switch", { name: "면류 정책 사용" }));
+    // 저장 줄은 표 아래 줄의 자리에 보인다. 새 상자가 끼어들어 표가 줄지 않는다
+    expect(card).toContainElement(screen.getByRole("button", { name: "저장" }));
+    expect(card.parentElement!.childElementCount).toBe(places);
     await user.click(within(within(table).getByRole("radiogroup", { name: "면류 세는 방법" })).getByRole("radio", { name: "점수당" }));
     await user.clear(limit);
     expect(await screen.findByText("한도를 1부터 999까지 적어 주세요.")).toBeInTheDocument();

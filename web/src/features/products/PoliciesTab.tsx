@@ -60,7 +60,7 @@ export function PoliciesTab({ onProducts }: { onProducts: () => void }) {
   /** 저장하려는데 다른 자리에서 먼저 바꿨다. */
   const [stale, setStale] = useState(false);
   const confirmedLeave = useRef(false);
-  // 저장·버리기로 아래 막대가 사라지면 초점을 둘 곳.
+  // 저장·버리기로 아래 저장 줄이 사라지면 초점을 둘 곳.
   const introRef = useRef<HTMLDivElement>(null);
   /** 마지막으로 초점이 있던 표의 칸. 버릴지 묻는 창에서 「계속 고치기」를 누르면 돌아간다. */
   const lastField = useRef<HTMLElement | null>(null);
@@ -162,7 +162,7 @@ export function PoliciesTab({ onProducts }: { onProducts: () => void }) {
       // 제공 화면의 정책 목록도 새로 받는다.
       void qc.invalidateQueries({ queryKey: policiesKey, exact: true });
       toastSuccess("분류 정책을 저장했어요.");
-      // 저장 단추가 있던 막대가 사라지므로 설명 글로 옮긴다.
+      // 저장 줄이 사라지므로 설명 글로 옮긴다.
       introRef.current?.focus();
     } catch (err) {
       if (err instanceof ApiError && err.code === "STALE") setStale(true);
@@ -183,7 +183,7 @@ export function PoliciesTab({ onProducts }: { onProducts: () => void }) {
     await board.refetch();
   }
 
-  // 막대 안 단추라 눌린 곳이 분명해서 묻지 않는다.
+  // 저장 줄 안 단추라 눌린 곳이 분명해서 묻지 않는다.
   function discard() {
     if (pending) return;
     setStale(false);
@@ -359,39 +359,42 @@ export function PoliciesTab({ onProducts }: { onProducts: () => void }) {
             </tbody>
           </table>
         </div>
-        <div className="flex min-h-[50px] shrink-0 flex-wrap items-center justify-between gap-3 border-t border-line px-4 py-2 text-[13.5px] text-mut">
-          <span className="max-xl:hidden">
-            <Kbd keys={["Tab"]} /> 다음 칸 · <Kbd keys={["Space"]} /> 켜고 끄기 · <Kbd keys={["←", "→"]} /> 세는 방법
-          </span>
-          {board.data && <span>분류 {formatCount(categories.length)}개</span>}
+        {/* 고치면 이 줄이 저장 줄로 바뀐다. 단추가 들어갈 높이를 늘 두어, 고치기 시작해도 표가 줄거나 밀리지 않는다. */}
+        <div className="flex min-h-[59px] shrink-0 flex-wrap items-center justify-between gap-x-4 gap-y-2 border-t border-line px-4 py-2 text-[13.5px] text-mut">
+          {dirty ? (
+            <>
+              <p>
+                <b className="text-[15px] font-bold text-forest">
+                  고친 분류 <span className="num">{formatCount(changed.length)}</span>개
+                </b>
+                <span role="alert" className="ml-1.5 font-semibold text-red">
+                  {invalid && (
+                    <>
+                      <span aria-hidden>· </span>
+                      <span id="policy-limit-error">{LIMIT_ERROR}</span>
+                    </>
+                  )}
+                </span>
+              </p>
+              <span className="flex gap-2">
+                <Button onClick={discard} disabled={pending}>
+                  고친 내용 버리기
+                </Button>
+                <Button variant="primary" keys={["Ctrl", "Enter"]} pending={pending} disabled={invalid} onClick={() => void save()}>
+                  저장
+                </Button>
+              </span>
+            </>
+          ) : (
+            <>
+              <span className="max-xl:hidden">
+                <Kbd keys={["Tab"]} /> 다음 칸 · <Kbd keys={["Space"]} /> 켜고 끄기 · <Kbd keys={["←", "→"]} /> 세는 방법
+              </span>
+              {board.data && <span>분류 {formatCount(categories.length)}개</span>}
+            </>
+          )}
         </div>
       </div>
-
-      {dirty && (
-        <div className="flex shrink-0 flex-wrap items-center justify-between gap-x-4 gap-y-2 rounded-ctl-lg bg-surface py-3 pr-4 pl-5 shadow-[0_-1px_0_var(--line),0_4px_16px_var(--shadow)]">
-          <p>
-            <b className="font-bold text-forest">
-              고친 분류 <span className="num">{formatCount(changed.length)}</span>개
-            </b>
-            <span role="alert" className="ml-1.5 text-[13.5px] font-semibold text-red">
-              {invalid && (
-                <>
-                  <span aria-hidden>· </span>
-                  <span id="policy-limit-error">{LIMIT_ERROR}</span>
-                </>
-              )}
-            </span>
-          </p>
-          <span className="flex gap-2">
-            <Button onClick={discard} disabled={pending}>
-              고친 내용 버리기
-            </Button>
-            <Button variant="primary" keys={["Ctrl", "Enter"]} pending={pending} disabled={invalid} onClick={() => void save()}>
-              저장
-            </Button>
-          </span>
-        </div>
-      )}
 
       <ConfirmDialog
         open={blocker.state === "blocked"}
