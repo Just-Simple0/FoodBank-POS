@@ -285,7 +285,8 @@ function ManagerNoticeCard({ d }: { d: Dashboard | undefined }) {
 /** 담당자: 내가 보낸 요청이 승인·거부된 소식(#47). 내 정보에서 그 요청을 열면 여기서 빠진다. */
 function MyNoticeCard() {
   const q = useMyNotices();
-  const n = q.data;
+  // 새로 읽지 못했으면 앞서 0건이던 것으로 "없어요"라고 하지 않는다. 있던 소식은 그대로 둔다.
+  const n = q.isError && q.data?.count === 0 ? undefined : q.data;
   return (
     <Card title="알림" to={PLACE.mine} go="내 요청으로" busy={q.isPending}>
       {n ? (

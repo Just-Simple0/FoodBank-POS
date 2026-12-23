@@ -281,6 +281,30 @@ describe("내가 보낸 승인 요청", () => {
     expect(screen.queryByText("사진이 흐려요.")).not.toBeInTheDocument();
   });
 
+  it("없다고 확인된 뒤 잠깐 못 읽어도 예전 내용을 되살리지 않는다", async () => {
+    let rows = [approval({}), approval({ id: 5, status: "rejected", note: "사진이 흐려요.", ...decided })];
+    let one: { status: number; body: unknown } = NOT_FOUND;
+    const { calls } = mockFetch({
+      "GET /api/me": () => ({ body: staff() }),
+      "GET /api/me/approvals": () => ({ body: { approvals: rows } }),
+      "GET /api/me/approvals/5": () => one,
+      "POST /api/me/approvals/5/seen": () => ({}),
+    });
+    const { qc } = renderApp("/me/requests/5");
+    expect(await screen.findByText("사진이 흐려요.")).toBeInTheDocument();
+    rows = [approval({})];
+    await act(() => qc.invalidateQueries({ queryKey: ["me", "approvals"] }));
+    expect(await screen.findByText("이 요청을 찾지 못했어요")).toBeInTheDocument();
+    one = { status: 500, body: { error: "X", message: "x" } };
+    const asked = () => calls.filter((c) => c.url === "/api/me/approvals/5").length;
+    const before = asked();
+    await act(() => qc.invalidateQueries({ queryKey: ["me", "approvals"] }));
+    await waitFor(() => expect(asked()).toBeGreaterThan(before));
+    await act(() => new Promise((r) => setTimeout(r, 20)));
+    expect(screen.queryByText("사진이 흐려요.")).not.toBeInTheDocument();
+    expect(screen.getByText("이 요청을 찾지 못했어요")).toBeInTheDocument();
+  });
+
   it("목록에서 빠진 오래된 요청도 열어 둔 동안은 그대로 보인다", async () => {
     const old = approval({ id: 5, status: "rejected", note: "사진이 흐려요.", ...decided });
     let rows = [approval({}), old];

@@ -113,7 +113,13 @@ export function RequestsTab({ openId }: { openId: number | null }) {
     if (listed) seen.current = listed;
   }, [listed]);
   // 없다고 확인된 것(404)만 지운다. 잠깐 못 읽은 것이면 보던 것을 두고, 처음 여는 것이면 다시 부르게 한다.
-  const gone = !listed && one.error instanceof ApiError && one.error.status === 404;
+  // 한 번 없다고 확인되면 다음에 잠깐 못 읽어도 예전 내용을 되살리지 않는다(다시 읽혔을 때만 푼다).
+  const missing = !listed && one.error instanceof ApiError && one.error.status === 404;
+  const [goneId, setGoneId] = useState<number | null>(null);
+  if (missing) {
+    if (goneId !== openId) setGoneId(openId);
+  } else if (goneId !== null && (listed || one.isSuccess || goneId !== openId)) setGoneId(null);
+  const gone = missing || (!listed && !one.isSuccess && openId !== null && goneId === openId);
   const opened = listed ?? (gone ? undefined : (one.data ?? (seen.current?.id === openId ? seen.current : undefined)));
   const split = openId !== null;
 

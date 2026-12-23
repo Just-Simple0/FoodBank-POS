@@ -1,4 +1,4 @@
-import { fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { TODAY_CARDS, type Dashboard, type PendingRequest, type TodaySettings } from "../../api/dashboard";
@@ -294,13 +294,18 @@ describe("요청 카드와 알림 카드(#48)", () => {
       "GET /api/me": () => ({ body: staffMe }),
       "GET /api/me/notifications": () => (fail ? { status: 500, body: { error: "X", message: "x" } } : { body: { count: 0, recent: [] } }),
     });
-    const { router } = renderApp("/");
+    const { router, qc } = renderApp("/");
     const n = await card("알림");
     const again = await within(n).findByRole("button", { name: "다시 불러오기" });
     fail = false;
     await user.click(again);
     expect(await within(n).findByText("확인할 알림이 없어요.")).toBeInTheDocument();
     expect(router.state.location.pathname).toBe("/");
+    // 0건이던 뒤에 새로 읽지 못하면 "없어요"로 두지 않는다
+    fail = true;
+    await act(() => qc.refetchQueries({ queryKey: ["me", "notifications"] }));
+    expect(await within(n).findByRole("button", { name: "다시 불러오기" })).toBeInTheDocument();
+    expect(within(n).queryByText("확인할 알림이 없어요.")).not.toBeInTheDocument();
   });
 });
 
