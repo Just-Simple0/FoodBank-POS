@@ -52,6 +52,8 @@ const MANAGER_COLS = `,
               ) END AS provision,
               CASE WHEN a.type IN ('customer_update', 'customer_delete') THEN tc.id IS NULL
                    WHEN a.type IN ('provision_update', 'provision_delete', 'lifelove_delete') THEN NOT EXISTS (SELECT 1 FROM provisions p WHERE p.id = ${TARGET_ID})
+                     -- 맞바꾸는 요청은 상대 제공이 지워져도 승인할 수 없다.
+                     OR (a.payload->'swap' IS NOT NULL AND NOT EXISTS (SELECT 1 FROM provisions p WHERE p.id = (a.payload->'swap'->>'id')::bigint))
                    WHEN a.type = 'product_delete' THEN NOT EXISTS (SELECT 1 FROM products p WHERE p.id = ${TARGET_ID})
                    ELSE false END AS target_gone`;
 

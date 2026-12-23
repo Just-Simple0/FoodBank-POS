@@ -444,7 +444,8 @@ export function statsRouter(pool: Pool, deps: AccessDeps, now: () => Date, holid
     res.json(out);
   });
 
-  // 이 제공을 옮겨 줄 고객 찾기: 이름 앞부분으로 지원 중인 고객만. 이 제공의 달에 이미 받은 고객은 그 날짜(receivedOn)를 함께 준다.
+  // 이 제공을 옮겨 줄 고객 찾기: 이름 앞부분으로 지원 중인 고객만. 이 제공의 달에 이미 받은 고객은 그 날짜(receivedOn)와,
+  // 고객을 맞바꿀 수 있는 그달의 제공(swaps)을 함께 준다. 이 제공의 고객이 지워졌거나 지원 중이 아니면 맞바꿀 수 없어 비운다.
   r.get("/provisions/:id/candidates", async (req, res) => {
     const { id } = idParam.parse(req.params);
     const { q } = candidateQuery.parse(req.query);
@@ -464,7 +465,23 @@ export function statsRouter(pool: Pool, deps: AccessDeps, now: () => Date, holid
       const out = [];
       // 저장할 때와 같은 규칙(checkNewCustomerLimits)으로 본다.
       for (const x of rows) out.push({ ...x, receivedOn: await monthVisit(c, x.id, target.provided_at) });
-      return out;
+      const giver = await c.query("SELECT 1 FROM customers WHERE id = $1 AND status = '지원'", [target.customer_id]);
+      const month = monthRange(kstDate(target.provided_at));
+      const theirs = giver.rowCount
+        ? await provisionRows(
+            c,
+            (
+              await c.query<ProvisionListRow>(
+                fewProvisionsSql(req, `p.customer_id = ANY($1::bigint[]) AND p.provided_at >= ${kstStartSql(2)} AND p.provided_at < ${kstStartSql(3)}`),
+                [out.filter((x) => x.receivedOn !== null).map((x) => x.id), month.start, month.end],
+              )
+            ).rows,
+          )
+        : [];
+      return out.map((x) => ({
+        ...x,
+        swaps: theirs.filter((p) => p.customerId === x.id).map((p) => ({ id: p.id, version: p.version, providedAt: p.providedAt, lifelove: p.lifelove, total: p.total, items: p.items.map(({ name, quantity }) => ({ name, quantity })) })),
+      }));
     });
     res.json({ customers });
   });

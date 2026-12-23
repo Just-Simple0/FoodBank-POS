@@ -1,14 +1,15 @@
 import type { Client } from "./db.js";
 import { HttpError } from "./errors.js";
 import { addDays } from "./holidays.js";
-import { dayKey, kstDate, kstStartSql, periodKey } from "./kst.js";
+import { dayKey, kstDate, kstStartSql, monthRange, periodKey } from "./kst.js";
 import { lifeloveInQuarter, monthVisit } from "./routes/customers.js";
 
 /**
  * 제공 기록 고치기·지우기·생명사랑 취소(6단계, 통계 화면). 책임자가 바로 할 때와 담당자 요청을 승인할 때가 같은 함수를 쓴다.
  * 예전 앱처럼 고칠 수 있는 것은 고객과 처리자뿐이다. 제공일시·품목은 고치지 않는다(품목은 지우고 다시 등록).
+ * 같은 달의 두 제공이 서로 고객이 뒤바뀌어 기록됐으면 한 번에 맞바꾼다(#21). 한쪽씩은 한 달 한 번에 걸려 옮길 수 없다.
  *
- * 잠금 순서: 고객 표(ROW EXCLUSIVE) → 고객 줄(id 순) → 제공 줄. 제공 등록·고객 지우기와 같은 순서라 서로 기다리다 멈추지 않는다.
+ * 잠금 순서: 고객 표(ROW EXCLUSIVE) → 고객 줄(id 순) → 제공 줄(맞바꿀 때는 둘을 id 순). 제공 등록·고객 지우기와 같은 순서라 서로 기다리다 멈추지 않는다.
  */
 
 export const PROVISION_APPROVAL_TYPES = ["provision_update", "provision_delete", "lifelove_delete"] as const;
@@ -64,6 +65,8 @@ interface CustomerRef {
 
 const provisionNotFound = () => new HttpError(404, "PROVISION_NOT_FOUND", "제공 기록을 찾지 못했어요.");
 const customerNotFound = () => new HttpError(404, "CUSTOMER_NOT_FOUND", "고객을 찾지 못했어요.");
+/** 맞바꿀 제공이 고른 뒤에 달라졌을 때. 담당자가 볼 수 없는 제공도 같은 답이라, 있는지 알 수 없다. */
+const swapChanged = () => new HttpError(409, "SWAP_CHANGED", "맞바꿀 제공이 그사이 바뀌었거나 지워졌어요. 고객을 다시 골라 주세요.");
 export const provisionStale = () => new HttpError(409, "STALE", "그사이 다른 자리에서 이 제공을 바꿨어요. 목록을 새로 불러와 주세요.");
 
 const WAITING_FOR: Record<string, string> = {
@@ -71,22 +74,27 @@ const WAITING_FOR: Record<string, string> = {
   provision_delete: "이 제공을 지우는",
   lifelove_delete: "이 제공의 생명사랑 표시를 지우는",
 };
-/** 이 제공에 기다리는 승인 요청이 있으면 그 안내. 없으면 null. */
+/** 이 제공에 기다리는 승인 요청이 있으면(다른 제공과 맞바꾸는 요청에 끼었어도) 그 안내. 없으면 null. */
 export async function waitingRequest(db: Pick<Client, "query">, id: number): Promise<string | null> {
   const { rows } = await db.query<{ type: string }>(
-    "SELECT type FROM approvals WHERE type = ANY($1::text[]) AND target_id = $2 AND status = 'pending' ORDER BY id LIMIT 1",
+    `SELECT type FROM approvals
+      WHERE type = ANY($1::text[]) AND (target_id = $2 OR payload->'swap'->>'id' = $2) AND status = 'pending' ORDER BY id LIMIT 1`,
     [[...PROVISION_APPROVAL_TYPES], String(id)],
   );
   return rows[0] ? `${WAITING_FOR[rows[0].type]} 승인 요청이 이미 기다리고 있어요.` : null;
 }
 /**
  * 담당자의 요청은 한 제공에 하나만 기다린다. 종류가 달라도 막는다: 하나를 승인하면 판(version)이 바뀌거나 제공이 지워져 다른 하나는 어차피 승인할 수 없다.
- * 같은 제공을 두 번 눌러 동시에 와도 하나만 남게 제공마다 차례로 본다.
+ * 같은 제공을 두 번 눌러 동시에 와도 하나만 남게 제공마다 차례로 본다. 맞바꾸는 요청은 두 제공을 모두 본다(id 순으로 잠근다).
  */
-export async function refuseSecondRequest(c: Client, id: number): Promise<void> {
-  await c.query("SELECT pg_advisory_xact_lock(hashtext('provision-request:' || $1))", [String(id)]);
+export async function refuseSecondRequest(c: Client, id: number, swapId?: number): Promise<void> {
+  const ids = [id, ...(swapId === undefined ? [] : [swapId])].sort((a, b) => a - b);
+  for (const x of ids) await c.query("SELECT pg_advisory_xact_lock(hashtext('provision-request:' || $1))", [String(x)]);
   const waiting = await waitingRequest(c, id);
   if (waiting) throw new HttpError(409, "ALREADY_REQUESTED", waiting);
+  if (swapId !== undefined && (await waitingRequest(c, swapId))) {
+    throw new HttpError(409, "ALREADY_REQUESTED", "맞바꿀 제공에 다른 승인 요청이 이미 기다리고 있어요.");
+  }
 }
 
 /** 담당자는 지원 중인 고객의 기록만 다룬다(설계 3장). 고객이 지워진 기록은 책임자만. */
@@ -105,15 +113,22 @@ export function checkNewCustomer(manager: boolean, id: number, customers: Map<nu
 }
 
 /**
- * 제공 줄과 관련 고객 줄을 잠근다. lock이 false면 잠그지 않고 읽기만 한다(담당자의 요청 만들기).
+ * 제공 줄(맞바꿀 때는 상대 제공도)과 관련 고객 줄을 잠근다. lock이 false면 잠그지 않고 읽기만 한다(담당자의 요청 만들기).
  * 고객 줄을 먼저 잡아야 해서 제공의 고객 번호를 먼저 읽고, 잠근 뒤에 바뀌었으면 STALE로 알린다.
  * 잠그지 않을 때는 그사이 바뀌었으면 다시 읽는다(담당자에게 볼 수 없는 기록의 STALE이 나가지 않게).
  */
-export async function loadTarget(
-  c: Client,
-  id: number,
-  opts: { newCustomerId?: number; lock: boolean },
-): Promise<{ target: ProvisionTarget; customers: Map<number, CustomerRef> }> {
+interface LoadOptions {
+  newCustomerId?: number;
+  /** 고객을 맞바꿀 상대 제공. */
+  swapId?: number;
+  lock: boolean;
+}
+interface Loaded {
+  target: ProvisionTarget;
+  other?: ProvisionTarget;
+  customers: Map<number, CustomerRef>;
+}
+export async function loadTarget(c: Client, id: number, opts: LoadOptions): Promise<Loaded> {
   for (let tries = 0; ; tries++) {
     const r = await loadOnce(c, id, opts);
     if (r) return r;
@@ -121,14 +136,14 @@ export async function loadTarget(
   }
 }
 
-async function loadOnce(
-  c: Client,
-  id: number,
-  opts: { newCustomerId?: number; lock: boolean },
-): Promise<{ target: ProvisionTarget; customers: Map<number, CustomerRef> } | null> {
-  const pre = await c.query<{ customer_id: number | null }>("SELECT customer_id FROM provisions WHERE id = $1", [id]);
-  if (!pre.rows[0]) throw provisionNotFound();
-  const ids = [...new Set([pre.rows[0].customer_id, opts.newCustomerId].filter((x): x is number => x != null))].sort((a, b) => a - b);
+async function loadOnce(c: Client, id: number, opts: LoadOptions): Promise<Loaded | null> {
+  const pids = [id, ...(opts.swapId === undefined ? [] : [opts.swapId])];
+  const pre = new Map(
+    (await c.query<{ id: number; customer_id: number | null }>("SELECT id, customer_id FROM provisions WHERE id = ANY($1::bigint[])", [pids])).rows.map((r) => [r.id, r.customer_id]),
+  );
+  if (!pre.has(id)) throw provisionNotFound();
+  if (opts.swapId !== undefined && !pre.has(opts.swapId)) throw swapChanged();
+  const ids = [...new Set([...pre.values(), opts.newCustomerId].filter((x): x is number => x != null))].sort((a, b) => a - b);
   const customers = new Map<number, CustomerRef>();
   if (ids.length) {
     if (opts.lock) await c.query("LOCK TABLE customers IN ROW EXCLUSIVE MODE");
@@ -138,11 +153,51 @@ async function loadOnce(
     );
     for (const r of rows) customers.set(r.id, r);
   }
-  const { rows } = await c.query<ProvisionTarget>(`SELECT ${COLS} FROM provisions WHERE id = $1${opts.lock ? " FOR UPDATE" : ""}`, [id]);
-  const target = rows[0];
+  const { rows } = await c.query<ProvisionTarget>(`SELECT ${COLS} FROM provisions WHERE id = ANY($1::bigint[]) ORDER BY id${opts.lock ? " FOR UPDATE" : ""}`, [pids]);
+  const target = rows.find((r) => r.id === id);
   if (!target) throw provisionNotFound();
-  if (target.customer_id !== pre.rows[0].customer_id) return null;
-  return { target, customers };
+  const other = opts.swapId === undefined ? undefined : rows.find((r) => r.id === opts.swapId);
+  if (opts.swapId !== undefined && !other) throw swapChanged();
+  if ([target, other].some((p) => p && p.customer_id !== pre.get(p.id))) return null;
+  return { target, ...(other ? { other } : {}), customers };
+}
+
+/**
+ * 두 제공의 고객을 맞바꿀 수 있는지 본다(#21). 고객이 서로 다르고, 같은 달(제공일시 기준, KST)에 받았고, 두 고객 모두 지원 중이어야 한다.
+ * 한 달 한 번은 보지 않는다: 같은 달 안에서 하나씩 맞바꾸면 두 고객이 그달에 받은 횟수가 그대로다.
+ */
+export function checkSwap(manager: boolean, target: ProvisionTarget, other: ProvisionTarget, otherVersion: number, customers: Map<number, CustomerRef>): { from: CustomerRef; to: CustomerRef } {
+  const to = other.customer_id === null ? undefined : customers.get(other.customer_id);
+  if (!manager && to?.status !== "지원") throw swapChanged();
+  if (other.version !== otherVersion || !to || to.id === target.customer_id) throw swapChanged();
+  const from = target.customer_id === null ? undefined : customers.get(target.customer_id);
+  if (!from) throw new HttpError(409, "SWAP_NOT_POSSIBLE", "고객이 지워진 제공은 맞바꿀 수 없어요.");
+  if (monthRange(kstDate(target.provided_at)).start !== monthRange(kstDate(other.provided_at)).start) {
+    throw new HttpError(409, "SWAP_NOT_POSSIBLE", "같은 달에 받은 제공끼리만 맞바꿀 수 있어요.");
+  }
+  for (const x of [from, to]) if (x.status !== "지원") throw new HttpError(409, "CUSTOMER_NOT_SUPPORTED", `${x.name} 고객은 지원 중이 아니에요(${x.status}).`);
+  return { from, to };
+}
+
+/**
+ * 맞바꾸면 분기 생명사랑이 새로 겹치는지. 한쪽만 생명사랑일 때, 그 제공을 받을 고객이 그 분기에 이미 받았으면 확인을 받는다.
+ * 둘 다 생명사랑이거나 둘 다 아니면 두 고객이 받은 횟수가 그대로라 묻지 않는다.
+ */
+export async function checkSwapLifelove(
+  c: Client,
+  target: ProvisionTarget,
+  other: ProvisionTarget,
+  who: { from: CustomerRef; to: CustomerRef },
+  confirmed: boolean,
+): Promise<{ lifeloveRepeat: string | null }> {
+  if (target.lifelove === other.lifelove) return { lifeloveRepeat: null };
+  const quarter = (target.lifelove ? target : other).quarter_key;
+  const gets = target.lifelove ? who.to : who.from;
+  if (quarter === null || !(await lifeloveInQuarter(c, gets.id, quarter))) return { lifeloveRepeat: null };
+  if (!confirmed) {
+    throw new HttpError(409, "CONFIRM_REQUIRED", "확인이 필요한 내용이 있어요.", { violations: [], lifeloveRepeat: { quarter, customerName: gets.name } });
+  }
+  return { lifeloveRepeat: quarter };
 }
 
 /** 처리자는 비우면 그대로 둔다(예전 앱과 같음). 바뀌는 것만 모은다. */
@@ -194,6 +249,44 @@ export async function checkNewCustomerLimits(
   return { lifeloveRepeat: repeat };
 }
 
+/** 제공 한 줄의 고객(제공 당시 이름·생년월일도)·처리자를 바꾸고 새 판 번호를 돌려준다. 방문 기록은 moveVisits로 옮긴다. */
+async function rewrite(c: Client, p: ProvisionTarget, next: CustomerRef | undefined, handledBy: string | null, actor: string, at: Date): Promise<number> {
+  const { rows } = await c.query<{ version: number }>(
+    `UPDATE provisions
+        SET customer_id = COALESCE($2, customer_id), customer_name = COALESCE($3, customer_name),
+            customer_birth = CASE WHEN $2::bigint IS NULL THEN customer_birth ELSE $4::date END,
+            handled_by = COALESCE($5, handled_by), updated_at = $6, updated_by = $7, version = version + 1
+      WHERE id = $1 RETURNING version`,
+    [p.id, next?.id ?? null, next?.name ?? null, next?.birth ?? null, handledBy, at, actor],
+  );
+  return rows[0]!.version;
+}
+
+/** 제공을 옮긴 뒤 방문 기록을 맞춘다. 옛 고객 것을 모두 거둔 다음에 새 고객 것을 넣는다(같은 날 맞바꿔도 남게). */
+async function moveVisits(c: Client, moves: { p: ProvisionTarget; to: CustomerRef }[], actor: string, at: Date) {
+  for (const { p } of moves) if (p.customer_id !== null) await dropVisitIfLast(c, p.customer_id, p.provided_at, p.id);
+  for (const { p, to } of moves) {
+    const kd = kstDate(p.provided_at);
+    await c.query(
+      `INSERT INTO visits(customer_id, visit_date, period_key, created_at, created_by, source)
+       VALUES ($1, $2, $3, $4, $5, 'app')
+       ON CONFLICT (customer_id, visit_date) WHERE customer_id IS NOT NULL DO NOTHING`,
+      [to.id, dayKey(kd), periodKey(kd), at, actor],
+    );
+  }
+}
+
+type EditResult = {
+  provisionId: number;
+  version: number;
+  fromCustomerId?: number | null;
+  toCustomerId?: number;
+  /** 고객을 맞바꾼 상대 제공. */
+  swappedProvisionId?: number;
+  handledBy?: true;
+  lifeloveRepeat?: true;
+};
+
 /** 고객·처리자를 바꾼다. 고객이 바뀌면 제공 당시 이름·생년월일도 새 고객 것으로, 방문 기록도 옮긴다(예전 앱과 같음). */
 export async function applyEdit(
   c: Client,
@@ -202,36 +295,31 @@ export async function applyEdit(
   changes: ProvisionChanges,
   actor: string,
   at: Date,
-  opts: { confirmLifelove: boolean },
-): Promise<{ provisionId: number; version: number; fromCustomerId?: number | null; toCustomerId?: number; handledBy?: true; lifeloveRepeat?: true }> {
-  const next = changes.customerId ? checkNewCustomer(true, changes.customerId.to, customers) : undefined;
-  const limits = next ? await checkNewCustomerLimits(c, target, next.id, opts.confirmLifelove) : { lifeloveRepeat: null };
-  const { rows } = await c.query<{ version: number }>(
-    `UPDATE provisions
-        SET customer_id = COALESCE($2, customer_id), customer_name = COALESCE($3, customer_name),
-            customer_birth = CASE WHEN $2::bigint IS NULL THEN customer_birth ELSE $4::date END,
-            handled_by = COALESCE($5, handled_by), updated_at = $6, updated_by = $7, version = version + 1
-      WHERE id = $1 RETURNING version`,
-    [target.id, next?.id ?? null, next?.name ?? null, next?.birth ?? null, changes.handledBy?.to ?? null, at, actor],
-  );
-  if (next) {
-    if (target.customer_id !== null) await dropVisitIfLast(c, target.customer_id, target.provided_at, target.id);
-    const kd = kstDate(target.provided_at);
-    await c.query(
-      `INSERT INTO visits(customer_id, visit_date, period_key, created_at, created_by, source)
-       VALUES ($1, $2, $3, $4, $5, 'app')
-       ON CONFLICT (customer_id, visit_date) WHERE customer_id IS NOT NULL DO NOTHING`,
-      [next.id, dayKey(kd), periodKey(kd), at, actor],
-    );
-  }
-  return {
+  opts: { confirmLifelove: boolean; swap?: { other: ProvisionTarget; version: number } },
+): Promise<EditResult> {
+  const done = (version: number, extra: Partial<EditResult>, repeat: string | null): EditResult => ({
     provisionId: target.id,
-    version: rows[0]!.version,
-    ...(next ? { fromCustomerId: target.customer_id, toCustomerId: next.id } : {}),
+    version,
+    ...extra,
     ...(changes.handledBy ? { handledBy: true as const } : {}),
     // 감사 기록에 '분기 생명사랑 중복을 확인하고 옮김'을 남긴다.
-    ...(limits.lifeloveRepeat !== null ? { lifeloveRepeat: true as const } : {}),
-  };
+    ...(repeat !== null ? { lifeloveRepeat: true as const } : {}),
+  });
+  const handler = changes.handledBy?.to ?? null;
+  if (opts.swap) {
+    const { other } = opts.swap;
+    const who = checkSwap(true, target, other, opts.swap.version, customers);
+    const { lifeloveRepeat } = await checkSwapLifelove(c, target, other, who, opts.confirmLifelove);
+    const version = await rewrite(c, target, who.to, handler, actor, at);
+    await rewrite(c, other, who.from, null, actor, at);
+    await moveVisits(c, [{ p: target, to: who.to }, { p: other, to: who.from }], actor, at);
+    return done(version, { fromCustomerId: who.from.id, toCustomerId: who.to.id, swappedProvisionId: other.id }, lifeloveRepeat);
+  }
+  const next = changes.customerId ? checkNewCustomer(true, changes.customerId.to, customers) : undefined;
+  const limits = next ? await checkNewCustomerLimits(c, target, next.id, opts.confirmLifelove) : { lifeloveRepeat: null };
+  const version = await rewrite(c, target, next, handler, actor, at);
+  if (next) await moveVisits(c, [{ p: target, to: next }], actor, at);
+  return done(version, next ? { fromCustomerId: target.customer_id, toCustomerId: next.id } : {}, limits.lifeloveRepeat);
 }
 
 /** 제공 기록을 지운다(품목·교환 기록도 함께). 그날 이 고객의 다른 제공이 없을 때만 방문 기록도 지운다. 요청 번호는 남긴다. */
@@ -262,33 +350,38 @@ export async function applyProvisionApproval(
   at: Date,
 ): Promise<Record<string, unknown>> {
   const id = Number(a.target_id);
-  const p = a.payload as { version: number; confirm?: { lifeloveRepeat?: boolean } };
+  const p = a.payload as { version: number; confirm?: { lifeloveRepeat?: boolean }; swap?: { id: number; version: number } };
   const changes = (a.changes ?? {}) as ProvisionChanges;
   let loaded;
   try {
-    loaded = await loadTarget(c, id, { newCustomerId: changes.customerId?.to, lock: true });
+    loaded = await loadTarget(c, id, { newCustomerId: changes.customerId?.to, swapId: p.swap?.id, lock: true });
   } catch (err) {
     if (err instanceof HttpError && err.code === "PROVISION_NOT_FOUND") throw targetGone();
+    if (err instanceof HttpError && err.code === "SWAP_CHANGED") throw swapGone();
     throw err;
   }
-  const { target, customers } = loaded;
+  const { target, other, customers } = loaded;
   if (target.version !== p.version) throw provisionStale();
   switch (a.type) {
     case "provision_update":
       try {
         // 요청 뒤에 새 고객의 기록이 생겼을 수 있어 승인할 때 다시 본다. 요청할 때 확인받은 생명사랑 중복은 그대로 넘긴다.
-        return await applyEdit(c, target, customers, changes, actor, at, { confirmLifelove: p.confirm?.lifeloveRepeat === true });
+        return await applyEdit(c, target, customers, changes, actor, at, {
+          confirmLifelove: p.confirm?.lifeloveRepeat === true,
+          ...(p.swap && other ? { swap: { other, version: p.swap.version } } : {}),
+        });
       } catch (err) {
+        if (err instanceof HttpError && err.code === "SWAP_CHANGED") throw swapGone();
         // 이 검사보다 먼저 남은 요청은 요청할 때 보지 않았으니 '요청 뒤에 생겼다'고 단정하지 않는다.
         if (err instanceof HttpError && err.code === "MONTHLY_LIMIT") {
           throw new HttpError(409, "MONTHLY_LIMIT", `승인하려고 다시 보니, 바꿀 고객은 ${err.message} 거부해 주세요.`, err.details);
         }
         if (err instanceof HttpError && err.code === "CONFIRM_REQUIRED") {
-          const q = (err.details?.lifeloveRepeat as { quarter?: string } | undefined)?.quarter ?? "";
+          const { quarter: q = "", customerName } = (err.details?.lifeloveRepeat ?? {}) as { quarter?: string; customerName?: string };
           throw new HttpError(
             409,
             "LIFELOVE_REPEAT",
-            `승인하려고 다시 보니, 바꿀 고객이 이 제공의 분기(${q})에 이미 생명사랑을 받았어요. 거부하고, 확인한 뒤 다시 요청하게 해 주세요.`,
+            `승인하려고 다시 보니, ${customerName ? `${customerName} 고객이` : "바꿀 고객이"} 이 제공의 분기(${q})에 이미 생명사랑을 받았어요. 거부하고, 확인한 뒤 다시 요청하게 해 주세요.`,
             err.details,
           );
         }
@@ -304,3 +397,4 @@ export async function applyProvisionApproval(
 }
 
 const targetGone = () => new HttpError(409, "TARGET_GONE", "요청한 제공 기록이 이미 지워졌어요. 거부해 주세요.");
+const swapGone = () => new HttpError(409, "SWAP_CHANGED", "요청한 뒤에 맞바꿀 제공이 바뀌었거나 지워졌어요. 거부하고, 바뀐 내용을 보고 다시 요청하게 해 주세요.");

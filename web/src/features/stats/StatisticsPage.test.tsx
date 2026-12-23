@@ -80,7 +80,7 @@ const life = (over: Partial<LifeRow> = {}): LifeRow => ({
   ...over,
 });
 
-const cand = (over: Partial<Candidate> = {}): Candidate => ({ id: 9, name: "이바다", birth: "1960-03-04", gender: "남", phone: "01000000001", receivedOn: null, ...over });
+const cand = (over: Partial<Candidate> = {}): Candidate => ({ id: 9, name: "이바다", birth: "1960-03-04", gender: "남", phone: "01000000001", receivedOn: null, swaps: [], ...over });
 
 const HANDLERS: Handler[] = [
   { login: "kim.manager@example.com", name: "김관리" },
@@ -332,6 +332,75 @@ describe("제공 내역", () => {
     await user.keyboard("{Escape}");
     expect(within(panel).queryByRole("listbox")).toBeNull();
     expect(panel).toBeInTheDocument();
+  });
+
+  const swapCand = (over: Partial<Candidate> = {}) =>
+    cand({ id: 4, name: "이바람", receivedOn: "2026-12-03", swaps: [{ id: 21, version: 3, providedAt: "2026-12-03T01:00:00Z", lifelove: false, total: 6, items: [{ name: "라면", quantity: 3 }, { name: "김", quantity: 1 }] }], ...over });
+
+  it("이 달에 받은 고객을 고르면 두 제공의 고객을 맞바꾼다(#21)", async () => {
+    const user = userEvent.setup();
+    const calls = base(me(), {
+      "GET /api/stats/provisions/7/candidates": () => ({ body: { customers: [swapCand(), cand()] } }),
+      "PATCH /api/provisions/7": () => ({ body: { provision: { id: 7, version: 2 } } }),
+    });
+    renderApp("/records");
+    const panel = await openPanel(user);
+    await user.type(within(panel).getByRole("combobox", { name: "고객" }), "이바");
+    const got = await within(panel).findByRole("option", { name: /이바람.*12월 3일에 받음 · 라면 외 1개.*맞바꾸기/ });
+    // 위에 있어도, 그냥 옮길 수 있는 고객에서 시작한다.
+    expect(within(panel).getByRole("option", { name: /이바다/ })).toHaveAttribute("aria-selected", "true");
+    await user.keyboard("{ArrowDown}");
+    expect(got).toHaveAttribute("aria-selected", "true");
+    await user.keyboard("{Enter}");
+    expect(within(panel).getByText("맞바꿀 고객")).toBeInTheDocument();
+    expect(within(panel).getByText("이 제공").nextElementSibling).toHaveTextContent(/김하늘 → 이바람$/);
+    expect(within(panel).getByText("맞바꿀 제공").nextElementSibling).toHaveTextContent(/^12월 3일 · 라면 외 1개 · 6점\s*이바람 → 김하늘$/);
+    await user.keyboard("{Control>}{Enter}{/Control}");
+    expect((await screen.findAllByText("두 제공의 고객을 맞바꿨어요.")).length).toBeGreaterThan(0);
+    expect(body(calls, "/api/provisions/7")).toEqual({ version: 1, swapWith: { id: 21, version: 3 } });
+  });
+
+  it("맞바꾸기를 되돌리고 다른 고객을 고르면 옮기기로 보낸다", async () => {
+    const user = userEvent.setup();
+    const calls = base(me(), {
+      "GET /api/stats/provisions/7/candidates": (u) => ({ body: { customers: u.searchParams.get("q") === "이바람" ? [swapCand()] : [cand()] } }),
+      "PATCH /api/provisions/7": () => ({ body: { provision: { id: 7, version: 2 } } }),
+    });
+    renderApp("/records");
+    const panel = await openPanel(user);
+    await user.type(within(panel).getByRole("combobox", { name: "고객" }), "이바람");
+    await within(panel).findByRole("option", { name: /맞바꾸기/ });
+    await user.keyboard("{Enter}");
+    await user.click(within(panel).getByRole("button", { name: "되돌리기" }));
+    await pickNew(user, panel);
+    await user.click(within(panel).getByRole("button", { name: "저장" }));
+    await screen.findAllByText("제공 내역을 고쳤어요.");
+    expect(body(calls, "/api/provisions/7")).toEqual({ version: 1, customerId: 9 });
+  });
+
+  it("맞바꿀 때 생명사랑이 겹치면 겹치는 고객 이름으로 묻고, 상대 제공이 바뀌었으면 다시 고르게 한다", async () => {
+    const user = userEvent.setup();
+    let patches = 0;
+    const calls = base(me(), {
+      "GET /api/stats/provisions/7/candidates": () => ({ body: { customers: [swapCand()] } }),
+      "PATCH /api/provisions/7": () =>
+        patches++ === 0
+          ? { status: 409, body: { error: "CONFIRM_REQUIRED", message: "확인이 필요한 내용이 있어요.", details: { violations: [], lifeloveRepeat: { quarter: "2026-Q4", customerName: "김하늘" } } } }
+          : { status: 409, body: { error: "SWAP_CHANGED", message: "맞바꿀 제공이 그사이 바뀌었거나 지워졌어요. 고객을 다시 골라 주세요." } },
+    });
+    renderApp("/records");
+    const panel = await openPanel(user);
+    await user.type(within(panel).getByRole("combobox", { name: "고객" }), "이바");
+    await within(panel).findByRole("option", { name: /맞바꾸기/ });
+    await user.keyboard("{Enter}");
+    await user.click(within(panel).getByRole("button", { name: "저장" }));
+    const ask = await within(panel).findByRole("group", { name: "그래도 두 제공의 고객을 맞바꿀까요?" });
+    expect(ask).toHaveTextContent("김하늘 고객은 이 제공의 분기(2026년 4분기)에 이미 생명사랑을 받았어요.");
+    await user.click(within(ask).getByRole("button", { name: "그래도 저장" }));
+    expect((await screen.findAllByText(/맞바꿀 제공이 그사이/)).length).toBeGreaterThan(0);
+    expect(body(calls, "/api/provisions/7")).toEqual({ version: 1, swapWith: { id: 21, version: 3 }, confirm: { lifeloveRepeat: true } });
+    expect(within(panel).queryByText("맞바꿀 고객")).toBeNull();
+    await waitFor(() => expect(within(panel).getByRole("combobox", { name: "고객" })).toHaveFocus());
   });
 
   it("고른 뒤 이름을 바로 치면 찾기 칸으로 돌아간다", async () => {

@@ -18,7 +18,7 @@ import { approvalChanges, approvalDiff, approvalEffect, approvalName, approvalRe
 import { runEach, stoppedText, toastFailed, WarnBox, Who } from "./ui";
 
 /** 서버 문구가 이미 '무엇이 왜 안 됐고 어떻게 하라'까지 말하는 까닭. 앞에 다른 말을 붙이지 않는다. */
-const WHOLE = new Set(["APPROVAL_DECIDED", "TARGET_GONE", "STALE", "MONTHLY_LIMIT", "LIFELOVE_REPEAT"]);
+const WHOLE = new Set(["APPROVAL_DECIDED", "TARGET_GONE", "STALE", "MONTHLY_LIMIT", "LIFELOVE_REPEAT", "SWAP_CHANGED"]);
 
 type Ask =
   /** moved: 요청한 뒤 숫자가 달라져, 새 숫자로 다시 묻는다. */

@@ -26,6 +26,7 @@ import {
   customerAddRows,
   fieldLabel,
   itemsBrief,
+  swapOf,
   shortWhen,
 } from "./labels";
 import { Block, Hint, Memo, Skeleton, SmallTable, Who } from "./ui";
@@ -221,6 +222,7 @@ function Body({ a, preview, loaded, error, onRetry, retrying }: Pick<Props, "pre
     case "lifelove_delete": {
       const who = approvalWho(a);
       const pr = a.provision;
+      const swap = swapOf(a);
       return (
         <>
           <Block label="대상">
@@ -234,9 +236,12 @@ function Body({ a, preview, loaded, error, onRetry, retrying }: Pick<Props, "pre
           {a.type === "provision_update" ? (
             <Block label="바뀌는 것">
               <ApprovalTable a={a} />
-              <Hint>제공 내역은 고객과 처리자만 고칠 수 있어요. 받은 것은 그대로예요.</Hint>
+              {swap && (
+                <Memo label="맞바꿀 제공">{`${shortWhen(swap.providedAt)} 제공 · ${itemsBrief(swap.items)} · ${formatPoints(swap.total)}점`}</Memo>
+              )}
+              <Hint>{swap ? "같은 달 두 제공의 고객과 방문 기록만 서로 바꿔요. 제공일시와 받은 것은 그대로예요." : "제공 내역은 고객과 처리자만 고칠 수 있어요. 받은 것은 그대로예요."}</Hint>
               {(p.confirm as { lifeloveRepeat?: boolean } | undefined)?.lifeloveRepeat === true && (
-                <Note tone="yellow">새 고객이 이 제공의 분기에 이미 생명사랑을 받은 것을, 요청한 사람이 확인하고 보냈어요.</Note>
+                <Note tone="yellow">{swap ? "두 고객 중 한 분이" : "새 고객이"} 이 제공의 분기에 이미 생명사랑을 받은 것을, 요청한 사람이 확인하고 보냈어요.</Note>
               )}
             </Block>
           ) : (

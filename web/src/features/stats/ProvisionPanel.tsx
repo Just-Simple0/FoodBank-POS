@@ -3,7 +3,7 @@ import { useEffect, useId, useRef, useState, type KeyboardEvent, type ReactNode 
 import { flushSync } from "react-dom";
 import { useBlocker } from "react-router";
 import { ApiError } from "../../api/client";
-import { alreadyRequested, editProvision, goneMessage, handlerOf, handlersKey, provisionKey, refreshAfterProvisionChange, useHandlers, type Candidate, type ProvisionRow } from "../../api/stats";
+import { alreadyRequested, editProvision, goneMessage, handlerOf, handlersKey, provisionKey, refreshAfterProvisionChange, useHandlers, type Candidate, type ProvisionRow, type SwapTarget } from "../../api/stats";
 import { Button } from "../../components/Button";
 import { selectClass } from "../../components/Field";
 import { Note } from "../../components/Note";
@@ -11,10 +11,11 @@ import { PanelBar, SidePanel } from "../../components/SidePanel";
 import { Tag } from "../../components/Tag";
 import { toastError, toastSuccess } from "../../components/toast";
 import { cn } from "../../lib/cn";
-import { formatDateTime, formatDay, formatPhone } from "../../lib/format";
+import { formatDateTime, formatDay, formatMonthDay, formatPhone, todayKst } from "../../lib/format";
 import { josa } from "../../lib/josa";
+import { itemsBrief } from "../admin/labels";
 import { CandidateSearch } from "./CandidateSearch";
-import { REQUESTED, withFallback } from "./messages";
+import { points, REQUESTED, withFallback } from "./messages";
 import { quarterText } from "./periods";
 import { ReceivedItems } from "./ReceivedItems";
 
@@ -41,8 +42,8 @@ interface Props {
   waiting: string | null;
   /** 닫기(×, Esc, 취소). 고친 것이 있으면 이 판이 먼저 묻는다. */
   onClose: () => void;
-  /** 고치기·요청이 끝났을 때. 고쳤으면 표에서 바뀐 열의 id들, 요청만 보냈으면(담당자) null. */
-  onSaved: (columns: string[] | null) => void;
+  /** 고치기·요청이 끝났을 때. 고쳤으면 표에서 바뀐 열의 id들, 요청만 보냈으면(담당자) null. swapped는 고객을 맞바꾼 상대 제공. */
+  onSaved: (columns: string[] | null, swapped?: number) => void;
   onAskDelete: (ask: DeleteAsk) => void;
   /** 이미 지워진 제공이었을 때. */
   onGone: () => void;
@@ -52,6 +53,7 @@ interface Props {
  * 제공 내역 열기·고치기(REC-03). 고칠 수 있는 것은 고객과 처리자뿐이고, 담당자가 저장하면 승인 요청이 된다.
  * 고객을 바꾸면 서버가 새 고객의 한도를 본다: 그달에 이미 받아 갔으면 막고(찾기 목록에서도 고를 수 없다),
  * 생명사랑 제공인데 새 고객이 그 분기에 생명사랑을 받았으면 판 아래에서 한 번 더 묻는다.
+ * 그달에 이미 받은 고객을 고르면 그 제공과 고객을 서로 맞바꾼다(#21).
  */
 export function ProvisionPanel({ provision: latest, customer, manager, waiting: alreadyWaiting, onClose, onSaved, onAskDelete, onGone }: Props) {
   const qc = useQueryClient();
@@ -59,13 +61,15 @@ export function ProvisionPanel({ provision: latest, customer, manager, waiting: 
   // 고치는 동안에는 뒤에서 새로 받은 내용으로 바꾸지 않는다(저장하면 서버가 판 번호로 겹침을 알려 준다).
   const [base, setBase] = useState(latest);
   const [picked, setPicked] = useState<Candidate | null>(null);
+  /** 고객을 맞바꿀 상대 제공. null이면 이 제공만 옮긴다. picked를 비우면 함께 비운다. */
+  const [swap, setSwap] = useState<SwapTarget | null>(null);
   /** 고른 직원의 계정. 건드리지 않았으면 null(원래 처리자를 보인다). */
   const [handler, setHandler] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   /** 요청을 보내고 닫히는 중. 방금 내가 보낸 요청을 이미 기다리는 것이라고 알리지 않는다. */
   const [released, setReleased] = useState(false);
-  /** 서버가 확인을 요청한 생명사랑 겹침(그 분기). 고객을 다시 고르면 거둔다. */
-  const [repeat, setRepeat] = useState<string | null>(null);
+  /** 서버가 확인을 요청한 생명사랑 겹침(그 분기와 겹치는 고객). 고객을 다시 고르면 거둔다. */
+  const [repeat, setRepeat] = useState<{ quarter: string; name: string } | null>(null);
   const searchRef = useRef<HTMLInputElement>(null);
   const undoRef = useRef<HTMLButtonElement>(null);
   const deleteRef = useRef<HTMLButtonElement>(null);
@@ -110,6 +114,7 @@ export function ProvisionPanel({ provision: latest, customer, manager, waiting: 
     flushSync(() => {
       setRepeat(null);
       setPicked(null);
+      setSwap(null);
     });
     searchRef.current?.focus();
   };
@@ -121,18 +126,18 @@ export function ProvisionPanel({ provision: latest, customer, manager, waiting: 
     try {
       const r = await editProvision(base.id, {
         version: base.version,
-        customerId: picked?.id,
+        ...(swap ? { swapWith: { id: swap.id, version: swap.version } } : { customerId: picked?.id }),
         handledBy: nextHandler,
         ...(confirmed ? { confirm: { lifeloveRepeat: true } } : {}),
       });
-      toastSuccess(r.kind === "requested" ? REQUESTED : "제공 내역을 고쳤어요.");
+      toastSuccess(r.kind === "requested" ? REQUESTED : swap ? "두 제공의 고객을 맞바꿨어요." : "제공 내역을 고쳤어요.");
       await refreshAfterProvisionChange(qc);
       leaving.current = true;
-      onSaved(r.kind === "done" ? [...(picked ? ["name", "birth"] : []), ...(nextHandler === undefined ? [] : ["handler"])] : null);
+      onSaved(r.kind === "done" ? [...(picked ? ["name", "birth"] : []), ...(nextHandler === undefined ? [] : ["handler"])] : null, swap?.id);
     } catch (err) {
-      const ask = err instanceof ApiError && err.code === "CONFIRM_REQUIRED" ? (err.details?.lifeloveRepeat as { quarter?: string } | null | undefined) : undefined;
+      const ask = err instanceof ApiError && err.code === "CONFIRM_REQUIRED" ? (err.details?.lifeloveRepeat as { quarter?: string; customerName?: string } | null | undefined) : undefined;
       if (ask?.quarter && picked) {
-        setRepeat(ask.quarter);
+        setRepeat({ quarter: ask.quarter, name: ask.customerName ?? picked.name });
         return;
       }
       setRepeat(null);
@@ -150,6 +155,14 @@ export function ProvisionPanel({ provision: latest, customer, manager, waiting: 
       if (err instanceof ApiError && err.code === "HANDLER_NOT_FOUND") {
         setHandler(null);
         void qc.invalidateQueries({ queryKey: handlersKey });
+      }
+      // 고른 뒤에 상대 제공이 바뀌었거나 지워졌다. 찾기 목록을 새로 받아 다시 고르게 한다.
+      if (err instanceof ApiError && err.code === "SWAP_CHANGED") {
+        toastError(err);
+        void qc.invalidateQueries({ queryKey: provisionKey(base.id) });
+        flushSync(() => setSaving(false));
+        pickAgain();
+        return;
       }
       const gone = goneMessage(err);
       if (!gone) {
@@ -175,6 +188,7 @@ export function ProvisionPanel({ provision: latest, customer, manager, waiting: 
     }
     flushSync(() => {
       setPicked(null);
+      setSwap(null);
       setHandler(null);
       setRepeat(null);
     });
@@ -187,7 +201,7 @@ export function ProvisionPanel({ provision: latest, customer, manager, waiting: 
 
   let bar: ReactNode;
   if (discarding) {
-    const items = [picked && `고객을 ${josa(picked.name, "(으)로")} 바꿨어요.`, nextHandler !== undefined && `처리자를 ${josa(nameOf(nextHandler), "(으)로")} 바꿨어요.`].filter((x): x is string => !!x);
+    const items = [picked && (swap ? `${josa(picked.name, "와/과")} 고객을 맞바꾸려고 했어요.` : `고객을 ${josa(picked.name, "(으)로")} 바꿨어요.`), nextHandler !== undefined && `처리자를 ${josa(nameOf(nextHandler), "(으)로")} 바꿨어요.`].filter((x): x is string => !!x);
     items[items.length - 1] += " 저장하지 않으면 사라져요.";
     bar = (
       <PanelBar key="discard" again={blocker.location} title="고친 내용을 버릴까요?" items={items}>
@@ -203,8 +217,8 @@ export function ProvisionPanel({ provision: latest, customer, manager, waiting: 
     bar = (
       <PanelBar
         key="repeat"
-        title={`그래도 ${picked.name} 고객으로 옮길까요?`}
-        items={[`${josa(`${picked.name} 고객`, "은/는")} 이 제공의 분기(${quarterText(repeat)})에 이미 생명사랑을 받았어요.`]}
+        title={swap ? "그래도 두 제공의 고객을 맞바꿀까요?" : `그래도 ${picked.name} 고객으로 옮길까요?`}
+        items={[`${josa(`${repeat.name} 고객`, "은/는")} 이 제공의 분기(${quarterText(repeat.quarter)})에 이미 생명사랑을 받았어요.`]}
       >
         <Button pending={saving} onClick={() => void submit(true)}>
           {manager ? "그래도 저장" : "그래도 승인 요청"}
@@ -339,7 +353,7 @@ export function ProvisionPanel({ provision: latest, customer, manager, waiting: 
         </div>
         {picked ? (
           <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 rounded-ctl bg-mint2 px-3.5 py-2 text-[14.5px]" onKeyDown={typeAgain}>
-            <Tag tone="green">바꿀 고객</Tag>
+            <Tag tone="green">{swap ? "맞바꿀 고객" : "바꿀 고객"}</Tag>
             <b className="text-[16px] text-forest">{picked.name}</b>
             <span className="num text-mut">
               {[picked.gender, formatDay(picked.birth), picked.phone ? formatPhone(picked.phone) : "전화번호 없음"].filter(Boolean).join(" · ")}
@@ -347,6 +361,12 @@ export function ProvisionPanel({ provision: latest, customer, manager, waiting: 
             <Button ref={undoRef} size="sm" variant="quiet" icon="undo" className="ml-auto" disabled={saving} onClick={pickAgain}>
               되돌리기
             </Button>
+            {swap && (
+              <dl className="num grid w-full grid-cols-[auto_1fr] gap-x-3 gap-y-1 border-t border-line2 pt-2 pb-0.5 text-[13.5px]">
+                <SwapLine what="이 제공" when={base.providedAt} items={base.items} total={base.total} from={who} to={picked.name} />
+                <SwapLine what="맞바꿀 제공" when={swap.providedAt} items={swap.items} total={swap.total} from={picked.name} to={who} />
+              </dl>
+            )}
           </div>
         ) : (
           <CandidateSearch
@@ -354,17 +374,22 @@ export function ProvisionPanel({ provision: latest, customer, manager, waiting: 
             labelledBy={`${id}-cust`}
             inputRef={searchRef}
             disabled={saving}
-            onPick={(c) => {
+            onPick={(c, s) => {
               flushSync(() => {
                 setPicked(c);
+                setSwap(s);
                 setRepeat(null);
               });
               undoRef.current?.focus();
             }}
           />
         )}
-        <p className="text-[12.5px] text-mut">
-          {picked ? "다시 찾으려면 되돌리기를 누르거나 이름을 바로 쳐요." : "지원 고객 중 이 달에 안 받은 분만 고를 수 있어요. 방문 기록도 함께 옮겨 가요."}
+        <p className="text-[12.5px] whitespace-pre-line text-mut">
+          {swap
+            ? "제공일시와 받은 것은 그대로 두고, 고객과 방문 기록만 서로 바꿔요. \n다시 찾으려면 되돌리기를 누르거나 이름을 바로 쳐요."
+            : picked
+              ? "다시 찾으려면 되돌리기를 누르거나 이름을 바로 쳐요."
+              : "지원 고객만 고를 수 있어요. 방문 기록도 함께 옮겨 가요. \n이 달에 이미 받은 고객을 고르면 두 제공의 고객을 맞바꿔요."}
         </p>
       </div>
 
@@ -374,5 +399,20 @@ export function ProvisionPanel({ provision: latest, customer, manager, waiting: 
         <p className="text-[12.5px] text-mut">받은 것과 비고는 여기서 고칠 수 없어요. 바꾸려면 창구의 ‘물품 교환’을 써 주세요(최근 50일 제공만).</p>
       </div>
     </SidePanel>
+  );
+}
+
+/** 맞바꾸면 이 제공의 고객이 누구에서 누구로 바뀌는지 한 줄. */
+function SwapLine({ what, when, items, total, from, to }: { what: string; when: string; items: { name: string }[]; total: number; from: string; to: string }) {
+  return (
+    <>
+      <dt className="font-bold text-mut">{what}</dt>
+      <dd className="min-w-0 break-words">
+        {`${formatMonthDay(todayKst(new Date(when)))} · ${itemsBrief(items)} · ${points(total)}`}
+        <span className="ml-2 inline-block">
+          <span className="text-mut line-through">{from}</span> → <b className="text-forest">{to}</b>
+        </span>
+      </dd>
+    </>
   );
 }

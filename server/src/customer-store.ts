@@ -114,7 +114,7 @@ type ApprovalPayload =
   | { type: "customer_delete"; targetId: number; payload: { version: string; name: string; birth: string | null } }
   | { type: "customer_bulk_upload"; payload: { rows: ImportRow[]; mode: ImportMode; summary: ImportSummary; /** 중단될 고객(승인 화면에 보일 이름) */ stop: StopView[]; /** 올린 파일 이름(승인 화면에 보임) */ fileName?: string } }
   // 통계 화면의 제공 기록 고치기·지우기·생명사랑 취소(6단계). summary는 승인 화면에 보일 이름·제공일시.
-  | { type: "provision_update"; targetId: number; payload: { version: number; summary: ProvisionSummary }; changes: ProvisionChanges }
+  | { type: "provision_update"; targetId: number; payload: { version: number; summary: ProvisionSummary; swap?: SwapSummary }; changes: ProvisionChanges }
   | { type: "provision_delete"; targetId: number; payload: { version: number; summary: ProvisionSummary } }
   | { type: "lifelove_delete"; targetId: number; payload: { version: number; summary: ProvisionSummary } }
   // 담당자의 상품 지우기(기능 추가 12). 요청할 때의 상품 정보를 승인 화면에 보인다.
@@ -128,6 +128,16 @@ export interface ProvisionSummary {
   /** 처리자를 바꾸는 요청이면 지금 처리자와 새 처리자의 이름. 지금 처리자가 명단에 없는 옛 기록이면 newHandlerName만. */
   handlerName?: string;
   newHandlerName?: string;
+}
+
+/** 고객을 맞바꾸는 요청(#21)의 상대 제공. */
+export interface SwapSummary {
+  id: number;
+  version: number;
+  providedAt: string;
+  lifelove: boolean;
+  total: number;
+  items: { name: string; quantity: number }[];
 }
 
 export const CUSTOMER_APPROVAL_TYPES = ["customer_add", "customer_update", "customer_delete", "customer_bulk_upload"] as const;
