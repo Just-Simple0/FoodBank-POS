@@ -293,7 +293,7 @@ export function CheckPanel(p: CheckPanelProps) {
               <Chip className={n.warn ? "bg-warnbg text-warn" : undefined}>{`살펴볼 것 ${formatCount(n.warn)}`}</Chip>
               <Chip className={n.error ? "bg-redbg text-red" : undefined}>{`오류 ${formatCount(n.error)}`}</Chip>
             </p>
-            <span className="ml-auto text-mut max-[519px]:hidden">
+            <span className="ml-auto text-mut max-[519px]:hidden touch:hidden">
               <Kbd keys={["↑", "↓"]} /> {unsure ? "옮기기" : <><Kbd keys={["Enter"]} /> 고치기 <Kbd keys={["Delete"]} /> 빼기</>}
             </span>
           </div>
@@ -407,9 +407,9 @@ export function CheckPanel(p: CheckPanelProps) {
                     <span className="sr-only">좋아요</span>
                   </span>
                 )}
-                <span className="flex shrink-0 gap-0.5">
-                  <IconButton icon="edit" label={`${r.name} 고치기`} title="고치기" size="sm" disabled={unsure} tabIndex={r.key === stop ? 0 : -1} onClick={() => edit(r.key)} />
-                  <IconButton icon="x" label={`${r.name} 빼기`} title="빼기" size="sm" disabled={unsure} tabIndex={r.key === stop ? 0 : -1} onClick={() => remove(r.key)} />
+                <span className="flex shrink-0 gap-0.5 touch:gap-4">
+                  <IconButton icon="edit" label={`${r.name} 고치기`} title="고치기" size="sm" className="relative" disabled={unsure} tabIndex={r.key === stop ? 0 : -1} onClick={() => edit(r.key)} />
+                  <IconButton icon="x" label={`${r.name} 빼기`} title="빼기" size="sm" className="relative" disabled={unsure} tabIndex={r.key === stop ? 0 : -1} onClick={() => remove(r.key)} />
                 </span>
               </li>
             ),

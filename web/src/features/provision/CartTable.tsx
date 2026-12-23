@@ -16,6 +16,8 @@ const headCell = "h-[42px] px-4 text-[13px] font-bold whitespace-nowrap text-mut
 const cell = "h-[50px] border-t border-line2 px-4 py-1.5";
 /** 좁은 창에서 먼저 감추는 칸(점수 하나는 소계로 알 수 있다). */
 const priceCell = "w-20 @max-[560px]:hidden";
+/** 소계 칸. 세로로 세운 태블릿에서는 빼기 단추가 보이게 자리를 내준다(합계는 옆 점수 상자에 있다). */
+const sumCell = "@max-[474px]:hidden";
 
 /**
  * 담은 물품 표. 기둥의 남은 높이를 채우고 안에서만 넘긴다. 아래에 되돌리기·다시 하기와 비우기(교환은 원래대로).
@@ -121,10 +123,10 @@ export function CartTable({
       ) : (
         // 줄이 늘어 스크롤 막대가 생겨도 칸이 밀리지 않게, 표는 늘 상자 폭(100cqw)이고 막대는 맨 끝 칸의 빈자리(15px)를 덮는다.
         // 막대 자리를 비워 두면(scrollbar-gutter) 줄의 바탕색이 그 앞에서 끊긴다.
-        <div className="relative min-h-0 flex-1 overflow-x-hidden overflow-y-auto overscroll-contain bg-[linear-gradient(var(--surface2)_42px,transparent_42px)] @max-[475px]:overflow-x-auto">
+        <div className="relative min-h-0 flex-1 overflow-x-hidden overflow-y-auto overscroll-contain bg-[linear-gradient(var(--surface2)_42px,transparent_42px)] @max-[359px]:overflow-x-auto">
           {/* 숫자 칸 폭은 정해 두고 남는 폭은 모두 상품 칸이 쓴다. 꼬리표가 붙거나 물품을 담아도 숫자가 좌우로 움직이지 않는다.
-              960px보다 좁은 창에서는 상품 이름이 사라지지 않게 최소 폭을 두고 옆으로 넘긴다. */}
-          <table className="w-[100cqw] min-w-[475px] table-fixed border-separate border-spacing-0 text-left text-[14.5px]">
+              좁아지면 점수, 소계 차례로 숨기고, 그보다 좁으면 상품 이름이 사라지지 않게 최소 폭을 두고 옆으로 넘긴다. */}
+          <table className="w-[100cqw] min-w-[360px] table-fixed border-separate border-spacing-0 text-left text-[14.5px]">
             <caption className="sr-only">담은 물품</caption>
             <thead className="sticky top-0 z-10 bg-surface2">
               <tr>
@@ -134,10 +136,10 @@ export function CartTable({
                 <th scope="col" className={cn(headCell, priceCell, "text-right")}>
                   점수
                 </th>
-                <th scope="col" className={cn(headCell, "w-36")}>
+                <th scope="col" className={cn(headCell, "w-36 touch:w-44")}>
                   수량
                 </th>
-                <th scope="col" className={cn(headCell, "w-27 text-right")}>
+                <th scope="col" className={cn(headCell, sumCell, "w-27 text-right")}>
                   소계
                 </th>
                 <th scope="col" className="w-[71px] pr-[23px] pl-2">
@@ -165,7 +167,7 @@ export function CartTable({
                     </td>
                     <td className={cn(cell, priceCell, "num text-right")}>{formatPoints(l.price)}</td>
                     <td className={cell}>{gone ? <span className="num text-mut">0</span> : <QtyStepper line={l} dispatch={dispatch} onBarcode={onBarcode} />}</td>
-                    <td className={cn(cell, "num text-right whitespace-nowrap", !gone && "font-bold")}>
+                    <td className={cn(cell, sumCell, "num text-right whitespace-nowrap", !gone && "font-bold")}>
                       {formatPoints(fromTenths(toTenths(l.price) * now))}점
                     </td>
                     <td className={cn(cell, "pr-[23px] pl-2 text-right")}>
@@ -222,7 +224,7 @@ function Foot({ children, onLostFocus }: { children: ReactNode; onLostFocus: () 
   return (
     <div ref={ref} className="flex shrink-0 flex-wrap items-center justify-between gap-x-3 border-t border-line py-2 pr-4 pl-3 text-[13.5px]">
       <div className="flex items-center gap-1">{children}</div>
-      <div aria-hidden className="flex items-center gap-2 text-[12.5px] text-mut @max-[560px]:hidden">
+      <div aria-hidden className="flex items-center gap-2 text-[12.5px] text-mut @max-[560px]:hidden touch:hidden">
         <KeyHint keys={["Ctrl", "Z"]}>되돌리기</KeyHint>·<KeyHint keys={["Ctrl", "Enter"]}>기록</KeyHint>
       </div>
     </div>
@@ -267,7 +269,7 @@ function QtyStepper({ line, dispatch, onBarcode }: { line: CartLine; dispatch: D
   };
   return (
     <div className="flex flex-col items-start">
-      <div className={cn("inline-flex h-[34px] items-center rounded-[10px] bg-btn px-0.5", error && "shadow-[inset_0_0_0_1.5px_var(--red)]")}>
+      <div className={cn("inline-flex h-[34px] touch:h-11 items-center rounded-[10px] bg-btn px-0.5", error && "shadow-[inset_0_0_0_1.5px_var(--red)]")}>
         {/* 끝에 닿아도 disabled로 바꾸지 않는다(초점이 빠지면 바코드가 갈 곳을 잃는다). */}
         <Step icon="minus" label={`${line.name} 하나 빼기`} end={line.quantity <= 1} onClick={() => step(-1)} />
         <input
@@ -277,7 +279,7 @@ function QtyStepper({ line, dispatch, onBarcode }: { line: CartLine; dispatch: D
           autoComplete="off"
           aria-label={`${line.name} 수량`}
           aria-invalid={!!error || undefined}
-          className="num h-[30px] w-10 rounded-key bg-transparent text-center font-bold hover:bg-surface focus:bg-surface"
+          className="num h-[30px] touch:h-10 w-10 rounded-key bg-transparent text-center font-bold hover:bg-surface focus:bg-surface"
           value={draft}
           onChange={(e) => {
             const v = e.target.value.replace(/\D/g, "");
@@ -316,7 +318,7 @@ function Step({ icon, label, end, onClick }: { icon: "minus" | "plus"; label: st
       title={label}
       aria-disabled={end || undefined}
       onClick={onClick}
-      className={cn("inline-flex size-[30px] shrink-0 items-center justify-center rounded-ctl-sm transition-colors duration-150 ease-out", end ? "text-dis" : "text-forest hover:bg-btnp")}
+      className={cn("inline-flex size-[30px] touch:size-11 shrink-0 items-center justify-center rounded-ctl-sm transition-colors duration-150 ease-out", end ? "text-dis" : "text-forest hover:bg-btnp")}
     >
       <Icon name={icon} />
     </button>

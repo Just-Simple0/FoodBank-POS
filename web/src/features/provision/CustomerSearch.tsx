@@ -255,7 +255,7 @@ export const CustomerSearch = forwardRef<
               role="listbox"
               aria-label="찾은 고객"
               aria-busy={!fresh || undefined}
-              className={cn("max-h-[400px] overflow-y-auto overscroll-contain", !fresh && "opacity-60")}
+              className={cn("max-h-[400px] touch:max-h-[min(400px,calc(var(--room,100dvh)-170px))] overflow-y-auto overscroll-contain", !fresh && "opacity-60")}
             >
               {shown.map((c, i) => {
                 const on = c === current;
@@ -269,7 +269,7 @@ export const CustomerSearch = forwardRef<
                     onMouseDown={(e) => e.preventDefault()}
                     onMouseMove={() => fresh && setActive(i)}
                     onClick={() => fresh && void pick(c)}
-                    className={cn("flex min-h-[43px] items-center justify-between gap-3 rounded-[10px] px-3 py-2", fresh && "cursor-pointer", on && "bg-mint")}
+                    className={cn("flex min-h-[43px] touch:min-h-12 items-center justify-between gap-3 rounded-[10px] px-3 py-2", fresh && "cursor-pointer", on && "bg-mint")}
                   >
                     <span className="min-w-0">
                       <span className="mr-2">
@@ -285,7 +285,7 @@ export const CustomerSearch = forwardRef<
               })}
             </ul>
             {fresh && shown.length >= CUSTOMER_SEARCH_MAX && <p className="px-3 pt-1.5 text-[13px] text-mut">찾는 분이 없으면 이름을 더 적어 좁혀 주세요.</p>}
-            <div className="mt-1 flex flex-wrap items-center gap-x-[18px] gap-y-1 border-t border-line2 px-3 pt-2 pb-1 text-[12px] text-mut">
+            <div className={cn("mt-1 flex flex-wrap items-center gap-x-[18px] gap-y-1 border-t border-line2 px-3 pt-2 pb-1 text-[12px] text-mut", !none && "touch:hidden")}>
               {none ? (
                 <>
                   <KeyHint keys={["Esc"]}>닫기</KeyHint>
@@ -325,7 +325,7 @@ export const CustomerSearch = forwardRef<
 
 export function KeyHint({ keys, children }: { keys: readonly string[]; children: string }) {
   return (
-    <span className="inline-flex items-center gap-1 whitespace-nowrap">
+    <span className="inline-flex items-center gap-1 whitespace-nowrap touch:hidden">
       <Kbd keys={keys} className="-ml-[3px]" />
       {children}
     </span>

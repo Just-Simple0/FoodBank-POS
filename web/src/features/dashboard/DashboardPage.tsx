@@ -267,7 +267,7 @@ function Foot({ d, failed, retrying, onRetry }: { d: Dashboard; failed: boolean;
           </Button>
         </p>
       )}
-      <p className="ml-auto flex flex-wrap items-center gap-1">
+      <p className="ml-auto flex flex-wrap items-center gap-1 touch:hidden">
         <Key k="Tab" />으로 카드를 고르고 <Key k="Enter" />로 열어요 · <Key k="Alt" />+
         {["←", "→", "↑", "↓"].map((k) => (
           <Key key={k} k={k} />

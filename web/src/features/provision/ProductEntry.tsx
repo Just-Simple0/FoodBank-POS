@@ -355,7 +355,7 @@ export const ProductEntry = forwardRef<
               autoComplete="off"
               spellCheck={false}
               placeholder="상품 검색하기"
-              className={inputClass(message?.tone === "error" && !message.qty, "h-16 rounded-ctl-lg pr-12 pl-14 text-[22px] placeholder:text-[19px] placeholder:font-medium")}
+              className={inputClass(message?.tone === "error" && !message.qty, "h-16 scroll-mt-4 rounded-ctl-lg pr-12 pl-14 text-[22px] placeholder:text-[19px] placeholder:font-medium")}
               value={text}
               onChange={(e) => {
                 setText(e.target.value);
@@ -424,7 +424,7 @@ export const ProductEntry = forwardRef<
             role="listbox"
             aria-label="찾은 상품"
             aria-busy={!fresh || undefined}
-            className={cn("max-h-80 overflow-y-auto overscroll-contain", !fresh && "opacity-60")}
+            className={cn("max-h-80 touch:max-h-[min(320px,calc(var(--room,100dvh)-150px))] overflow-y-auto overscroll-contain", !fresh && "opacity-60")}
           >
             {shown.map((p, i) => {
               const on = fresh && i === active;
@@ -440,7 +440,7 @@ export const ProductEntry = forwardRef<
                     if (fresh) pickByMouse(p);
                   }}
                   onMouseMove={() => fresh && setActive(i)}
-                  className={cn("flex min-h-[43px] items-center justify-between gap-3 rounded-[10px] px-3 py-2", fresh && "cursor-pointer", on && "bg-mint")}
+                  className={cn("flex min-h-[43px] touch:min-h-12 items-center justify-between gap-3 rounded-[10px] px-3 py-2", fresh && "cursor-pointer", on && "bg-mint")}
                 >
                   <span className="flex min-w-0 flex-wrap items-center gap-x-2.5 gap-y-1">
                     <span className="min-w-0">
@@ -456,7 +456,7 @@ export const ProductEntry = forwardRef<
               );
             })}
           </ul>
-          <div aria-hidden className="mt-1 flex flex-wrap items-center gap-x-[18px] gap-y-1 border-t border-line2 px-3 pt-2 pb-1 text-[12px] text-mut">
+          <div aria-hidden className="mt-1 flex touch:hidden flex-wrap items-center gap-x-[18px] gap-y-1 border-t border-line2 px-3 pt-2 pb-1 text-[12px] text-mut">
             <KeyHint keys={["↑", "↓"]}>옮기기</KeyHint>
             <KeyHint keys={["Enter"]}>담기</KeyHint>
             <KeyHint keys={["Esc"]}>닫기</KeyHint>
@@ -490,7 +490,7 @@ export const ProductEntry = forwardRef<
                   <span aria-hidden> · </span>
                   <button
                     type="button"
-                    className="rounded-key font-bold text-pine underline underline-offset-2 hover:text-forest"
+                    className="rounded-key touch:py-3 font-bold text-pine underline underline-offset-2 hover:text-forest"
                     onClick={() => {
                       setMessage(null);
                       openCreate(message.create!);

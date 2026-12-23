@@ -361,7 +361,7 @@ function Today({ extras = 0 }: { extras?: number }) {
 /** 물품 제공. 칸 나눔은 ProvideTab과 같다: 좁으면 대기 줄이 위에 가로로, 넓으면 왼쪽부터 대기 → 담기 → 점수·기록. */
 function Counter() {
   return (
-    <div className="grid min-h-0 flex-1 grid-cols-[minmax(0,1fr)_300px] grid-rows-[auto_minmax(0,1fr)] gap-[18px] @min-[1000px]:grid-cols-[minmax(0,1fr)_360px] @min-[1180px]:grid-cols-[300px_minmax(0,1fr)_400px] @min-[1180px]:grid-rows-[minmax(0,1fr)]">
+    <div className="grid min-h-0 flex-1 grid-cols-[minmax(0,1fr)_300px] grid-rows-[auto_minmax(0,1fr)] gap-[18px] @max-[699px]:grid-cols-[minmax(0,1fr)_240px] @max-[699px]:gap-3 @min-[1000px]:grid-cols-[minmax(0,1fr)_360px] @min-[1180px]:grid-cols-[300px_minmax(0,1fr)_400px] @min-[1180px]:grid-rows-[minmax(0,1fr)]">
       <div className="col-span-2 grid grid-cols-[260px_minmax(0,1fr)] gap-3 @min-[1180px]:col-span-1 @min-[1180px]:flex @min-[1180px]:flex-col">
         <div className="flex flex-col gap-3">
           <Bone className="h-6 w-28" />

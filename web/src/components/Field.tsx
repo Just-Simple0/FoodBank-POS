@@ -40,7 +40,7 @@ function defaults(extra: string | undefined, height: string, padding: string, pa
 }
 
 /** 표 줄 안처럼 좁은 곳의 고르는 칸. */
-export const smallSelectClass = "field h-8.5 rounded-ctl-sm border-r-[6px] border-transparent pr-0 pl-2 text-[13.5px]";
+export const smallSelectClass = "field h-8.5 touch:h-11 rounded-ctl-sm border-r-[6px] border-transparent pr-0 pl-2 text-[13.5px]";
 
 /** 이름표 + 입력 칸 + 오류. 오류는 칸 바로 아래에 빨간 글로, 고칠 방법을 적는다. extra는 이름표 옆 꼬리표(예: "승인 요청"). */
 export function Field({

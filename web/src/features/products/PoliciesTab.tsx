@@ -387,7 +387,7 @@ export function PoliciesTab({ onProducts }: { onProducts: () => void }) {
             </>
           ) : (
             <>
-              <span className="max-xl:hidden">
+              <span className="max-xl:hidden touch:hidden">
                 <Kbd keys={["Tab"]} /> 다음 칸 · <Kbd keys={["Space"]} /> 켜고 끄기 · <Kbd keys={["←", "→"]} /> 세는 방법
               </span>
               {board.data && <span>분류 {formatCount(categories.length)}개</span>}

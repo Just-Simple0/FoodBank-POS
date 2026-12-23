@@ -10,6 +10,7 @@ import { Kbd } from "../components/Kbd";
 import { cn } from "../lib/cn";
 import { bump, DUR, EASE_MOVE, play } from "../lib/motion";
 import { rem, useTextScale } from "../lib/textSize";
+import { useKeyboardRoom } from "../lib/touch";
 import { useActiveMe } from "./Gate";
 import { useLockNow } from "./PinScreens";
 import { NAV } from "./nav";
@@ -138,6 +139,8 @@ export function AppShell() {
     };
   }, [width]);
 
+  useKeyboardRoom();
+
   const latest = useRef({ stored, narrow, openFind, finding });
   useEffect(() => {
     latest.current = { stored, narrow, openFind, finding };
@@ -168,7 +171,7 @@ export function AppShell() {
     }
   };
 
-  const tool = collapsed ? "h-9 w-10" : "size-8.5";
+  const tool = collapsed ? "h-9 w-10 touch:size-11" : "size-8.5 touch:size-11";
   const foldLabel = collapsed ? "옆 줄 펴기" : "옆 줄 접기";
   const foldButton = !narrow && (
     <button
@@ -351,7 +354,7 @@ export function AppShell() {
           )}
         </div>
       </aside>
-      <main id="main" tabIndex={-1} className="relative min-w-0 flex-1 overflow-x-clip px-[22px] py-[18px] outline-none">
+      <main id="main" tabIndex={-1} className="relative min-w-0 flex-1 overflow-x-clip px-[22px] pt-[18px] pb-[calc(18px+var(--keyboard,0px))] outline-none">
         <Curtain tab={tab} view={viewOf(pathname, isManager, extras)}>
           <Outlet />
         </Curtain>

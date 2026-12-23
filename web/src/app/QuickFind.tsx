@@ -407,7 +407,7 @@ function Finder({ manager, onChoose }: { manager: boolean; onChoose: (item: Item
                 </div>
               ))}
           </div>
-          <div aria-hidden className="mt-1 flex shrink-0 gap-4 border-t border-line2 px-3 pt-2 pb-1 text-[12.5px] text-mut">
+          <div aria-hidden className="mt-1 flex touch:hidden shrink-0 gap-4 border-t border-line2 px-3 pt-2 pb-1 text-[12.5px] text-mut">
             {items.length > 1 && (
               <span>
                 <Kbd keys={["↑", "↓"]} /> 옮기기

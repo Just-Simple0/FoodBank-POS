@@ -443,7 +443,7 @@ export function SidePanel(props: SidePanelProps) {
             }
           }}
           className={cn(
-            "side-panel panel-in fixed inset-y-[18px] right-[22px] z-50 flex w-[min(600px,calc(100vw-44px))] flex-col rounded-panel bg-surface shadow-dialog outline-none",
+            "side-panel panel-in fixed inset-y-[18px] touch:bottom-[calc(18px+var(--keyboard,0px))] right-[22px] z-50 flex w-[min(600px,calc(100vw-44px))] flex-col rounded-panel bg-surface shadow-dialog outline-none",
             props.className,
           )}
         >

@@ -10,11 +10,12 @@ export function ariaKeys(keys: readonly string[]): string {
 
 /**
  * 키 모양 꼬리표. 글자로 보이기만 하고 화면 읽기 프로그램에는 숨긴다(단추에는 aria-keyshortcuts로 알린다).
+ * 손가락으로 쓰는 기기에서는 숨긴다. 키 안내만 있는 글은 감싼 곳도 touch:hidden으로 함께 숨긴다.
  * onDark: 진한 바탕(주 단추 등) 위.
  */
 export function Kbd({ keys, onDark = false, className }: { keys: readonly string[]; onDark?: boolean; className?: string }) {
   return (
-    <span aria-hidden className={cn("inline-flex shrink-0 whitespace-nowrap", className)}>
+    <span aria-hidden className={cn("inline-flex shrink-0 whitespace-nowrap touch:hidden", className)}>
       {keys.map((k) => (
         <kbd
           key={k}

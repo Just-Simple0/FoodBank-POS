@@ -32,8 +32,8 @@ const spinnerColor: Record<ButtonVariant, string> = {
 };
 
 const sizes: Record<Size, string> = {
-  md: "h-10.5 gap-[7px] rounded-ctl px-4 text-[14.5px]",
-  sm: "h-8.5 gap-1.5 rounded-ctl-sm px-3 text-[13.5px]",
+  md: "h-10.5 touch:h-11 gap-[7px] rounded-ctl px-4 text-[14.5px]",
+  sm: "h-8.5 touch:h-11 touch:px-3.5 gap-1.5 rounded-ctl-sm px-3 text-[13.5px]",
   lg: "h-14.5 gap-2 rounded-ctl-lg px-6 text-[17px]",
 };
 
@@ -124,7 +124,8 @@ export const IconButton = forwardRef<
       title={label}
       className={cn(
         "inline-flex shrink-0 items-center justify-center rounded-ctl-sm transition-colors duration-150 ease-out",
-        size === "sm" ? "size-7" : "size-9.5",
+        // 작은 단추는 손가락으로 쓸 때 모양은 그대로 두고 누르는 자리만 44px로 넓힌다. 그래서 absolute나 relative인 단추에만 쓴다.
+        size === "sm" ? "size-7 touch:after:absolute touch:after:-inset-2" : "size-9.5 touch:size-11",
         tone === "on-dark" ? "text-on hover:bg-on/15" : "text-mut hover:bg-fill hover:text-forest",
         "disabled:text-dis disabled:hover:bg-transparent",
         className,

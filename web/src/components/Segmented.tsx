@@ -39,12 +39,12 @@ export function Segmented<T extends string>({
         {/* 줄 높이가 바뀌지 않게(Field와 같음). */}
         {labelExtra && <span className="-my-1 flex items-baseline">{labelExtra}</span>}
       </span>
-      <div className={cn("isolate gap-0.5 rounded-note bg-fillh p-1", full ? "flex h-11.5" : "inline-flex self-start")}>
+      <div className={cn("isolate gap-0.5 rounded-note bg-fillh p-1", full ? "flex h-11.5 touch:h-13" : "inline-flex self-start")}>
         {options.map((o) => (
           <label
             key={o.value}
             className={cn(
-              "relative flex cursor-pointer items-center justify-center rounded-ctl-sm px-3.5 py-[7px] text-[15px] whitespace-nowrap select-none",
+              "relative flex cursor-pointer items-center justify-center rounded-ctl-sm px-3.5 py-[7px] text-[15px] whitespace-nowrap select-none touch:min-h-11",
               "transition-colors duration-150 ease-out has-focus-visible:outline-[2.5px] has-focus-visible:outline-offset-1 has-focus-visible:outline-pine",
               full && "min-w-0 flex-1 px-1.5",
               value === o.value ? "font-extrabold text-forest" : "font-semibold text-mut hover:text-forest",
