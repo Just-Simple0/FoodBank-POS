@@ -59,6 +59,22 @@ describe("알림음(#40)", () => {
     expect(notes).toHaveLength(2);
   });
 
+  it("저장하지 못해 이 탭에만 두었던 값은 다른 탭에서 저장하면 버린다", async () => {
+    vi.stubGlobal("AudioContext", FakeAudioContext);
+    const { useAlertSound } = await import("./alertSound");
+    const { renderHook, act } = await import("@testing-library/react");
+    const { result } = renderHook(() => useAlertSound());
+    const full = vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => {
+      throw new Error("꽉 참");
+    });
+    act(() => result.current[1](false));
+    expect(result.current[0]).toBe(false);
+    full.mockRestore();
+    // 다른 탭에서 켠 것으로 저장
+    act(() => void window.dispatchEvent(new StorageEvent("storage", { key: "fbpos.alertSound", newValue: null })));
+    expect(result.current[0]).toBe(true);
+  });
+
   it("소리를 만들 수 없는 브라우저에서도 오류가 나지 않는다", async () => {
     const { alertBlocked } = await load();
     vi.stubGlobal("AudioContext", undefined);

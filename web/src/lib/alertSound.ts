@@ -31,16 +31,16 @@ function setOn(on: boolean) {
 
 function subscribe(cb: () => void) {
   listeners.add(cb);
-  // 다른 탭에서 바꾼 것도 스위치에 바로 보인다(창구 탭은 울릴 때마다 저장된 값을 읽는다).
-  const onStorage = (e: StorageEvent) => {
-    if (e.key === KEY || e.key === null) cb();
-  };
-  window.addEventListener("storage", onStorage);
-  return () => {
-    listeners.delete(cb);
-    window.removeEventListener("storage", onStorage);
-  };
+  return () => void listeners.delete(cb);
 }
+
+// 다른 탭에서 바꾼 것도 바로 따른다. 저장하지 못해 이 탭에만 두었던 값은 버려 두 탭이 어긋나지 않게 한다.
+// 창구처럼 스위치가 없는 화면에서도 버려야 하므로 화면이 아니라 여기서 듣는다.
+window.addEventListener("storage", (e) => {
+  if (e.key !== KEY && e.key !== null) return;
+  unsaved = null;
+  for (const l of listeners) l();
+});
 
 export function useAlertSound(): [boolean, (on: boolean) => void] {
   const on = useSyncExternalStore(subscribe, isOn, () => true);
