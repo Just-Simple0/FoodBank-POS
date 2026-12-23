@@ -963,6 +963,7 @@ describe("고객이 이어서 올 때", () => {
     expect(box).toHaveValue("");
     await user.keyboard("{ArrowDown}{Enter}");
     await screen.findByRole("heading", { name: "김하늘" });
+    expect(screen.queryByText(/담을 고객을 먼저 골라 주세요/)).not.toBeInTheDocument();
     // 담던 중 이름을 적다 만 찾기 칸에 찍혀도 담던 고객에게 담긴다.
     await user.type(box, "김2000000000015{Enter}");
     expect(await within(await screen.findByRole("table", { name: "담은 물품" })).findByText("쌀 4kg")).toBeInTheDocument();

@@ -259,6 +259,7 @@ export function ProvideTab() {
                     if (v.customerId === queue.active) return focusEntry();
                     if (panelBusy) return toastInfo(panelBusy);
                     focusAfterQueue(focusEntry);
+                    searchRef.current?.clearNote();
                     dispatch({ type: "select", customerId: v.customerId });
                   }}
                   removeLocked={panelBusy !== null && v.customerId === queue.active}

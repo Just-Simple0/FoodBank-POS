@@ -15,13 +15,15 @@ import { isEan13 } from "../../lib/points";
 
 export interface CustomerSearchHandle {
   focus: () => void;
+  /** 칸 아래에 적어 둔 안내를 지운다(대기 고객을 골라 할 일이 끝났을 때). */
+  clearNote: () => void;
 }
 
 /** 고른 고객을 받지 못한 까닭. note: 규칙이라 못 넣음(노란 안내), error: 지금은 할 수 없음(칸 아래 빨간 글). */
 export interface Refusal {
   kind: "note" | "error";
   text: string;
-  /** 적은 이름을 지운다(더 볼 것이 없어 바로 다음 이름을 치게). 아니면 골라 둔 채 남긴다. */
+  /** 대기 고객을 보라는 안내. 적은 이름은 지우고, 대기 고객을 가리지 않게 칸 아래에 적는다. 아니면 이름을 골라 둔 채 칸 위에 띄운다. */
   clear?: boolean;
 }
 
@@ -73,7 +75,7 @@ export const CustomerSearch = forwardRef<
   const navigate = useNavigate();
   const { role } = useActiveMe().user;
   const inputRef = useRef<HTMLInputElement>(null);
-  useImperativeHandle(ref, () => ({ focus: () => inputRef.current?.focus() }), []);
+  useImperativeHandle(ref, () => ({ focus: () => inputRef.current?.focus(), clearNote: () => setRefusal(null) }), []);
   const [q, setQ] = useState(keepName ?? "");
   const [open, setOpen] = useState(false);
   const [active, setActive] = useState(0);
@@ -132,7 +134,7 @@ export const CustomerSearch = forwardRef<
     if (!isCurrent()) return;
     if (refused) {
       // 기다리는 사이 다른 칸으로 옮겨 갔으면 그 위를 덮지 않고 칸 아래에 적는다.
-      setRefusal({ ...refused, floating: document.activeElement === inputRef.current });
+      setRefusal({ ...refused, floating: !refused.clear && document.activeElement === inputRef.current });
       if (refused.clear) setQ("");
       else inputRef.current?.select();
       return;
@@ -149,7 +151,7 @@ export const CustomerSearch = forwardRef<
     // 받지 못했어도 비운다. 찍힌 숫자는 이름이 아니고, 비어 있어야 ↓로 대기 고객에 갈 수 있다.
     setQ("");
     setOpen(false);
-    if (refused) setRefusal({ ...refused, floating: true });
+    if (refused) setRefusal({ ...refused, floating: false });
   }
 
   function onKeyDown(e: KeyboardEvent<HTMLInputElement>) {
