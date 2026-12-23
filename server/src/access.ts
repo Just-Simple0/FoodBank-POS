@@ -80,6 +80,20 @@ export async function notify(db: Queryable, kind: string, detail: Record<string,
   await db.query("INSERT INTO notifications(kind, detail) VALUES ($1, $2)", [kind, JSON.stringify(detail)]);
 }
 
+/**
+ * 승인·거부한 결과를 요청한 직원에게 알린다(#47). 요청을 처리한 바로 그 트랜잭션에서, 상태와 사유를 적은 뒤 부른다.
+ * 알림에는 번호·종류와 사유가 있는지만. 자기 요청을 스스로 처리했거나 요청한 계정이 없으면 남기지 않는다.
+ */
+export async function notifyRequester(db: Queryable, approvalId: number, result: "approved" | "rejected"): Promise<void> {
+  await db.query(
+    `INSERT INTO notifications(kind, detail, user_id)
+     SELECT $2, jsonb_build_object('approvalId', a.id, 'type', a.type, 'hasNote', a.decision_note IS NOT NULL), u.id
+       FROM approvals a JOIN users u ON u.tailscale_login = a.requested_by
+      WHERE a.id = $1 AND a.decided_by IS DISTINCT FROM a.requested_by`,
+    [approvalId, `request_${result}`],
+  );
+}
+
 async function touchDevice(db: Queryable, device: DeviceRow, id: Identity): Promise<void> {
   await db.query(
     `UPDATE devices SET last_seen = now(), node_name = $2, os = $3

@@ -32,6 +32,8 @@ const approval = (over: Partial<Approval>): Approval => ({
 
 const decided = { decidedBy: "kim.manager@example.com", decidedByName: "김관리", decidedAt: "2026-12-16T02:00:00.000Z" };
 
+const NOT_FOUND = { status: 404, body: { error: "NOT_FOUND", message: "없는 요청이에요." } };
+
 describe("내가 보낸 승인 요청", () => {
   it("결과와 처리한 사람, 거부 사유를 보이고 기다리는 요청만 취소할 수 있다", async () => {
     const u = userEvent.setup();
@@ -180,6 +182,31 @@ describe("내가 보낸 승인 요청", () => {
     await waitFor(() => expect(within(table).getByRole("row", { name: /한여름/ })).toHaveFocus());
   });
 
+  it("처리된 요청을 열면 봤다고 알리고 내 알림을 새로 받는다. 실패해도 아무 표시가 없다", async () => {
+    const u = userEvent.setup();
+    const { calls } = mockFetch({
+      "GET /api/me": () => ({ body: staff() }),
+      "GET /api/me/approvals": () => ({
+        body: { approvals: [approval({}), approval({ id: 12, status: "approved", ...decided }), approval({ id: 13, status: "rejected", note: "사진이 흐려요.", ...decided, payload: { customer: { name: "한들", birth: null, status: "지원" } } })] },
+      }),
+      "POST /api/me/approvals/12/seen": () => ({}),
+    });
+    const { qc, router } = renderApp("/me/requests/11");
+    qc.setQueryData(["me", "notifications", "open"], []);
+    const seen = () => calls.filter((c) => c.url.endsWith("/seen")).map((c) => c.url);
+    await screen.findByRole("complementary", { name: "고객 등록 요청" });
+    expect(seen()).toEqual([]);
+    await act(() => router.navigate("/me/requests/12"));
+    await waitFor(() => expect(qc.getQueryState(["me", "notifications", "open"])?.isInvalidated).toBe(true));
+    expect(seen()).toEqual(["/api/me/approvals/12/seen"]);
+    // 서버에 아직 없는 주소(404)여도 조용히
+    await u.click(screen.getByText("한들"));
+    expect(await screen.findByText("사진이 흐려요.")).toBeInTheDocument();
+    await waitFor(() => expect(seen()).toHaveLength(2));
+    await new Promise((r) => setTimeout(r, 20));
+    expect(screen.queryByText("없는 주소예요.")).not.toBeInTheDocument();
+  });
+
   it("볼 수 없게 된 고객은 이름 없이, 엑셀 올리기는 고른 방식과 중단될 고객 수까지 보인다", async () => {
     const u = userEvent.setup();
     mockFetch({
@@ -217,9 +244,138 @@ describe("내가 보낸 승인 요청", () => {
   });
 
   it("주소로 바로 연 요청이 목록에 없으면 판에 알린다", async () => {
-    mockFetch({ "GET /api/me": () => ({ body: staff() }), "GET /api/me/approvals": () => ({ body: { approvals: [approval({})] } }) });
+    mockFetch({ "GET /api/me": () => ({ body: staff() }), "GET /api/me/approvals": () => ({ body: { approvals: [approval({})] } }), "GET /api/me/approvals/999": () => NOT_FOUND });
     renderApp("/me/requests/999");
     expect(await screen.findByText("이 요청을 찾지 못했어요")).toBeInTheDocument();
+  });
+
+  it("오래된 요청을 잠깐 못 읽으면 없는 요청이라 하지 않고 다시 부르게 한다", async () => {
+    let down = true;
+    mockFetch({
+      "GET /api/me": () => ({ body: staff() }),
+      "GET /api/me/approvals": () => ({ body: { approvals: [approval({})] } }),
+      "GET /api/me/approvals/5": () => (down ? { status: 503, body: { error: "DB_UNAVAILABLE", message: "잠시 뒤 다시 해 주세요." } } : { body: { approval: approval({ id: 5, status: "rejected", note: "사진이 흐려요.", ...decided }) } }),
+      "POST /api/me/approvals/5/seen": () => ({}),
+    });
+    renderApp("/me/requests/5");
+    expect(await screen.findByText("이 요청을 불러오지 못했어요")).toBeInTheDocument();
+    expect(screen.queryByText("이 요청을 찾지 못했어요")).not.toBeInTheDocument();
+    down = false;
+    await userEvent.click(screen.getByRole("button", { name: "다시 불러오기" }));
+    expect(await screen.findByText("사진이 흐려요.")).toBeInTheDocument();
+  });
+
+  it("열어 둔 요청이 정리돼 없어졌으면(404) 예전 내용을 남기지 않는다", async () => {
+    let rows = [approval({}), approval({ id: 5, status: "rejected", note: "사진이 흐려요.", ...decided })];
+    mockFetch({
+      "GET /api/me": () => ({ body: staff() }),
+      "GET /api/me/approvals": () => ({ body: { approvals: rows } }),
+      "GET /api/me/approvals/5": () => NOT_FOUND,
+      "POST /api/me/approvals/5/seen": () => ({}),
+    });
+    const { qc } = renderApp("/me/requests/5");
+    expect(await screen.findByText("사진이 흐려요.")).toBeInTheDocument();
+    rows = [approval({})];
+    await act(() => qc.invalidateQueries({ queryKey: ["me", "approvals"] }));
+    expect(await screen.findByText("이 요청을 찾지 못했어요")).toBeInTheDocument();
+    expect(screen.queryByText("사진이 흐려요.")).not.toBeInTheDocument();
+  });
+
+  it("없다고 확인된 뒤 잠깐 못 읽어도 예전 내용을 되살리지 않는다", async () => {
+    let rows = [approval({}), approval({ id: 5, status: "rejected", note: "사진이 흐려요.", ...decided })];
+    let one: { status: number; body: unknown } = NOT_FOUND;
+    const { calls } = mockFetch({
+      "GET /api/me": () => ({ body: staff() }),
+      "GET /api/me/approvals": () => ({ body: { approvals: rows } }),
+      "GET /api/me/approvals/5": () => one,
+      "POST /api/me/approvals/5/seen": () => ({}),
+    });
+    const { qc } = renderApp("/me/requests/5");
+    expect(await screen.findByText("사진이 흐려요.")).toBeInTheDocument();
+    rows = [approval({})];
+    await act(() => qc.invalidateQueries({ queryKey: ["me", "approvals"] }));
+    expect(await screen.findByText("이 요청을 찾지 못했어요")).toBeInTheDocument();
+    one = { status: 500, body: { error: "X", message: "x" } };
+    const asked = () => calls.filter((c) => c.url === "/api/me/approvals/5").length;
+    const before = asked();
+    await act(() => qc.invalidateQueries({ queryKey: ["me", "approvals"] }));
+    await waitFor(() => expect(asked()).toBeGreaterThan(before));
+    await act(() => new Promise((r) => setTimeout(r, 20)));
+    expect(screen.queryByText("사진이 흐려요.")).not.toBeInTheDocument();
+    expect(screen.getByText("이 요청을 찾지 못했어요")).toBeInTheDocument();
+  });
+
+  it("없다고 확인된 요청은 목록에 갔다가 다시 열어도 다시 읽힐 때까지 예전 내용을 보이지 않는다", async () => {
+    const old = approval({ id: 5, status: "rejected", note: "사진이 흐려요.", ...decided });
+    let rows = [approval({}), old];
+    let one: { status?: number; body: unknown } = { body: { approval: old } };
+    const { calls } = mockFetch({
+      "GET /api/me": () => ({ body: staff() }),
+      "GET /api/me/approvals": () => ({ body: { approvals: rows } }),
+      "GET /api/me/approvals/5": () => one,
+      "POST /api/me/approvals/5/seen": () => ({}),
+    });
+    const { qc, router } = renderApp("/me/requests/5");
+    expect(await screen.findByText("사진이 흐려요.")).toBeInTheDocument();
+    rows = [approval({})];
+    // 한 건 읽기로 내용을 받아 둔 뒤 없어진다.
+    await act(() => qc.invalidateQueries({ queryKey: ["me", "approvals"] }));
+    one = NOT_FOUND;
+    await act(() => qc.invalidateQueries({ queryKey: ["me", "approvals"] }));
+    expect(await screen.findByText("이 요청을 찾지 못했어요")).toBeInTheDocument();
+    await act(() => router.navigate("/me/requests"));
+    await waitFor(() => expect(screen.queryByText("이 요청을 찾지 못했어요")).not.toBeInTheDocument());
+    // 다시 열 때 잠깐 못 읽어도 예전 내용은 나오지 않는다.
+    one = { status: 500, body: { error: "X", message: "x" } };
+    const asked = () => calls.filter((c) => c.url === "/api/me/approvals/5").length;
+    const before = asked();
+    await act(() => router.navigate("/me/requests/5"));
+    expect(await screen.findByText("이 요청을 찾지 못했어요")).toBeInTheDocument();
+    await act(() => qc.invalidateQueries({ queryKey: ["me", "approvals"] }));
+    expect(asked()).toBeGreaterThan(before);
+    expect(qc.getQueryState(["me", "approvals", "one", 5])?.status).toBe("error");
+    expect(screen.getByText("이 요청을 찾지 못했어요")).toBeInTheDocument();
+    expect(screen.queryByText("사진이 흐려요.")).not.toBeInTheDocument();
+    // 다시 읽히면 보인다.
+    one = { body: { approval: old } };
+    await act(() => qc.invalidateQueries({ queryKey: ["me", "approvals"] }));
+    expect(await screen.findByText("사진이 흐려요.")).toBeInTheDocument();
+  });
+
+  it("목록에서 빠진 오래된 요청도 열어 둔 동안은 그대로 보인다", async () => {
+    const old = approval({ id: 5, status: "rejected", note: "사진이 흐려요.", ...decided });
+    let rows = [approval({}), old];
+    mockFetch({
+      "GET /api/me": () => ({ body: staff() }),
+      "GET /api/me/approvals": () => ({ body: { approvals: rows } }),
+      "GET /api/me/approvals/5": () => ({ body: { approval: old } }),
+      "POST /api/me/approvals/5/seen": () => ({}),
+    });
+    const { qc } = renderApp("/me/requests/5");
+    expect(await screen.findByText("사진이 흐려요.")).toBeInTheDocument();
+    rows = [approval({})];
+    await act(() => qc.invalidateQueries({ queryKey: ["me", "approvals"] }));
+    expect(await screen.findByText("사진이 흐려요.")).toBeInTheDocument();
+    expect(screen.queryByText("이 요청을 찾지 못했어요")).not.toBeInTheDocument();
+  });
+
+  it("닫은 뒤 목록에서 빠진 요청을 다시 열었는데 못 읽으면, 예전 내용 대신 다시 부르게 한다", async () => {
+    let rows = [approval({}), approval({ id: 5, status: "rejected", note: "사진이 흐려요.", ...decided })];
+    mockFetch({
+      "GET /api/me": () => ({ body: staff() }),
+      "GET /api/me/approvals": () => ({ body: { approvals: rows } }),
+      "GET /api/me/approvals/5": () => ({ status: 503, body: { error: "DB_UNAVAILABLE", message: "잠시 뒤 다시 해 주세요." } }),
+      "POST /api/me/approvals/5/seen": () => ({}),
+    });
+    const { qc, router } = renderApp("/me/requests/5");
+    expect(await screen.findByText("사진이 흐려요.")).toBeInTheDocument();
+    await act(() => router.navigate("/me/requests"));
+    rows = [approval({})];
+    await act(() => qc.invalidateQueries({ queryKey: ["me", "approvals"] }));
+    await waitFor(() => expect(screen.queryByText(/사진이 흐려요/)).not.toBeInTheDocument());
+    await act(() => router.navigate("/me/requests/5"));
+    expect(await screen.findByText("이 요청을 불러오지 못했어요")).toBeInTheDocument();
+    expect(screen.queryByText("사진이 흐려요.")).not.toBeInTheDocument();
   });
 
   it("책임자에게는 이 탭이 없고, 주소로 들어오면 내 정보로 간다", async () => {

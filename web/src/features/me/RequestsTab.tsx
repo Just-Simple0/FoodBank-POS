@@ -1,9 +1,10 @@
 import type { ColumnDef } from "@tanstack/react-table";
+import { useQueryClient } from "@tanstack/react-query";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useNavigate } from "react-router";
 import type { Approval } from "../../api/admin";
 import { ApiError } from "../../api/client";
-import { useCancelMyApproval, useMyApprovals } from "../../api/me";
+import { markApprovalSeen, useCancelMyApproval, useMyApproval, useMyApprovals } from "../../api/me";
 import { ConfirmDialog } from "../../components/ConfirmDialog";
 import { DataTable } from "../../components/DataTable";
 import { EmptyState } from "../../components/EmptyState";
@@ -98,11 +99,28 @@ const anyDialogOpen = () => document.querySelector('[role="dialog"], [role="aler
  * 열린 요청은 주소(/me/requests/:id)에 남는다.
  */
 export function RequestsTab({ openId }: { openId: number | null }) {
+  const qc = useQueryClient();
   const navigate = useNavigate();
   const list = useMyApprovals();
   const cancel = useCancelMyApproval();
   const rows = list.data;
-  const opened = openId === null ? undefined : rows?.find((a) => a.id === openId);
+  const listed = openId === null ? undefined : rows?.find((a) => a.id === openId);
+  // 오래된 요청은 알림에서 열어 확인하고 나면 목록에서 빠진다. 열어 둔 동안에도 볼 수 있게 따로 읽는다.
+  const one = useMyApproval(openId !== null && rows !== undefined && !listed ? openId : null);
+  // 다시 읽는 사이 판이 깜빡이지 않게, 목록에 있던 때의 것을 이어 보인다.
+  const seen = useRef<Approval | undefined>(undefined);
+  useEffect(() => {
+    if (listed) seen.current = listed;
+    // 닫으면 잊는다. 나중에 목록에서 빠진 것을 다시 열었는데 못 읽으면, 예전 내용 대신 다시 부르게.
+    else if (openId === null) seen.current = undefined;
+  }, [listed, openId]);
+  // 없다고 확인된 것(null)만 지운다. 잠깐 못 읽은 것이면 보던 것을 두고, 처음 여는 것이면 다시 부르게 한다.
+  // 한 번 없다고 확인되면 목록에 갔다 다시 열어도, 잠깐 못 읽어도 예전 내용을 되살리지 않는다(다시 읽혔을 때만 푼다).
+  const gone = !listed && one.data === null;
+  useEffect(() => {
+    if (gone && seen.current?.id === openId) seen.current = undefined;
+  }, [gone, openId]);
+  const opened = listed ?? (gone ? undefined : (one.data ?? (seen.current?.id === openId ? seen.current : undefined)));
   const split = openId !== null;
 
   const focusRows = useRef<((id?: string) => boolean | void) | null>(null);
@@ -123,6 +141,12 @@ export function RequestsTab({ openId }: { openId: number | null }) {
     lastOpen.current = openId;
     if (was !== null && openId === null) focusRows.current?.(String(was));
   }, [openId]);
+
+  // 처리된 요청을 열어 보면 그 알림을 확인한 것으로 한다. 판이 열린 채 처리돼도 마찬가지.
+  const decidedId = opened && (opened.status === "approved" || opened.status === "rejected") ? opened.id : null;
+  useEffect(() => {
+    if (decidedId !== null) void markApprovalSeen(qc, decidedId);
+  }, [decidedId, qc]);
 
   // ── 요청 취소 ──
   // 닫히는 동안에도 제목이 비지 않게, 고른 요청은 창이 닫혀도 그대로 둔다.
@@ -166,7 +190,9 @@ export function RequestsTab({ openId }: { openId: number | null }) {
             <RequestPanel key={opened.id} approval={opened} onClose={close} onCancel={() => ask(opened)} />
           ) : (
             <SidePanel key="none" title="승인 요청" onClose={close}>
-              {failed ? errorBox : rows ? <EmptyState title="이 요청을 찾지 못했어요">내가 보낸 요청을 최근 100건까지만 볼 수 있어요.</EmptyState> : <PanelSkeleton />}
+              {failed ? errorBox : one.isError && !gone ? (
+                <ErrorBox title="이 요청을 불러오지 못했어요" onRetry={() => void one.refetch()} retrying={one.isFetching} />
+              ) : gone ? <EmptyState title="이 요청을 찾지 못했어요">없는 요청이거나 내가 보낸 요청이 아니에요.</EmptyState> : <PanelSkeleton />}
             </SidePanel>
           ))
         }

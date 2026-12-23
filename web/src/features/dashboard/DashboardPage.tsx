@@ -1,196 +1,229 @@
-import type { ReactNode } from "react";
-import { useId } from "react";
-// 날짜 계산기(#28로 숨김): 살릴 때 위 줄을 지우고 아래 줄의 주석을 푼다.
-// import { useId, useRef, useState } from "react";
-import { Link } from "react-router";
-import { useDashboard } from "../../api/dashboard";
+import { useCallback, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
+import { TODAY_CARDS, useDashboard, useSaveToday, type Dashboard, type TodayCard, type TodayExtra, type TodaySettings } from "../../api/dashboard";
+import { useActiveMe } from "../../app/Gate";
+import { Button } from "../../components/Button";
 import { ErrorBox } from "../../components/ErrorBox";
+import { Icon } from "../../components/Icon";
+import { Kbd } from "../../components/Kbd";
 import { PageHeader } from "../../components/PageHeader";
+import { toastError, toastSuccess } from "../../components/toast";
 import { cn } from "../../lib/cn";
-import { formatCount, formatDay, todayKst } from "../../lib/format";
-import { changeOf } from "../stats/StatCards";
-import { addDays, dayWithWeekday } from "../stats/periods";
-import { SNACK_DRINK_DAYS, FOOD_DAILY_DAYS } from "./ExpiryDialog";
-// 날짜 계산기(#28로 숨김): 살릴 때 위 줄을 지우고 아래 줄의 주석을 푼다.
-// import { ExpiryDialog, SNACK_DRINK_DAYS, FOOD_DAILY_DAYS } from "./ExpiryDialog";
-import { VisitTrend } from "./VisitTrend";
+import { dayWithWeekday } from "../stats/periods";
+import { SlotContext } from "./Card";
+import { TodayCardBody } from "./cards";
+import { TodaySettingsDialog } from "./TodaySettingsDialog";
+import { useCardMove } from "./useCardMove";
+
+const DEFAULT: TodaySettings = { order: [...TODAY_CARDS], extras: [] };
 
 /**
- * 첫 화면. 예전 앱의 카드 넷을 옮겼다.
- * 이용 고객 수·오늘 제공된 물품은 통계로, 최근 상품 내역은 상품으로 간다. 임박 기준일은 날짜만 보인다.
- * 카드 전체를 누를 수 있게 제목의 링크·버튼이 카드를 덮는다. 카드 안에서 따로 누를 것(방문 추이의 그래프·표로 보기)은 덮개 위에 둔다.
+ * 오늘(앱을 열면 처음 보이는 화면). 여섯 카드와, 오늘 설정에서 켠 카드가 맨 아래 한 줄로 붙는다.
+ * 카드 자리와 켠 카드는 직원 계정마다 서버에 저장된다(#49). FHD 한 화면에 다 들어오고, 창이 낮거나 좁으면 화면째 스크롤한다.
  *
- * 날짜 계산기(예전 앱의 '날짜 계산기' 창, ExpiryDialog.tsx)는 쓰임이 드물어 #28에서 주석으로 숨겼다(지우지 않음).
- * 쓰고 있었다면 이 파일에서 "날짜 계산기(#28로 숨김)" 주석이 붙은 곳 다섯 군데를 그대로 따라 하면 살아난다.
- *   1. 맨 위 import 두 줄: 지금 줄을 지우고 주석의 줄(useRef·useState, ExpiryDialog)을 푼다.
- *   2. 이 함수 첫머리의 expiryOpen·expiryButton 두 줄의 주석을 푼다.
- *   3. 임박 기준일 카드: title="임박 기준일"을 지우고 주석의 title(누르면 계산기를 여는 버튼)을 푼다.
- *   4. 같은 카드의 안내 문장 끝에 주석의 "누르면 다른 날로 계산할 수 있어요."를 되붙인다.
- *   5. 맨 아래 <ExpiryDialog …/>의 주석을 푼다.
- * 그리고 DashboardPage.test.tsx에서 두 곳을 고친다: it.skip("날짜 계산기를 …")을 it으로 바꾸고,
- * "임박 기준일 … 숨겨 둔다" 테스트의 마지막 줄(카드에 버튼이 없다는 검사)을 지운다.
- * 계산기 자체와 그 테스트(ExpiryDialog.test.tsx)는 숨긴 동안에도 그대로 돈다.
+ * 날짜 계산기(예전 앱의 '날짜 계산기' 창, ExpiryDialog.tsx)는 쓰임이 드물어 #28에서 숨겼다(지우지 않음).
+ * 살릴 때 cards.tsx의 ExpiryCard에서:
+ *   1. const [open, setOpen] = useState(false); const opener = useRef<HTMLButtonElement>(null); 를 둔다.
+ *   2. Card의 제목을 링크 대신 버튼으로 그릴 수 있게 하고(className="stretch", aria-haspopup="dialog", ref={opener}), 누르면 setOpen(true).
+ *      제목 옆 글(go)은 "날짜 계산기", 안내 문장 끝에 " 누르면 다른 날로 계산할 수 있어요."를 붙인다.
+ *   3. <ExpiryDialog open={open} onOpenChange={setOpen} restoreFocus={() => opener.current?.focus()} />를 그린다.
+ * 그리고 DashboardPage.test.tsx의 it.skip("날짜 계산기를 …")을 it으로 바꾸고, "숨겨 둔다" 시험에서 버튼이 없다는 줄을 지운다.
+ * 창의 새 모양은 디자인 저장소의 TD-04에 있다. 계산기 자체와 그 시험(ExpiryDialog.test.tsx)은 숨긴 동안에도 돈다.
  */
 export function DashboardPage() {
+  const manager = useActiveMe().user.role === "manager";
   const q = useDashboard();
   const d = q.data;
-  // 날짜 계산기(#28로 숨김): 살릴 때 아래 두 줄의 주석을 푼다.
-  // const [expiryOpen, setExpiryOpen] = useState(false);
-  // const expiryButton = useRef<HTMLButtonElement>(null);
-  const today = todayKst();
+  const save = useSaveToday();
+  const [setting, setSetting] = useState(false);
+  const settingButton = useRef<HTMLButtonElement>(null);
+
+  // 옮긴 자리는 저장을 기다리지 않고 바로 보인다. 보낸 저장이 모두 끝나면 저장된 것을 보인다(실패했으면 원래 자리로).
+  const [moved, setMoved] = useState<Partial<TodaySettings>>({});
+  const saves = useRef(0);
+  const saved = d?.settings ?? DEFAULT;
+  const settings: TodaySettings = { order: moved.order ?? saved.order, extras: moved.extras ?? saved.extras };
+
+  const { mutateAsync } = save;
+  const move = useCallback(
+    async (patch: Partial<TodaySettings>) => {
+      setMoved((m) => ({ ...m, ...patch }));
+      const n = ++saves.current;
+      try {
+        await mutateAsync(patch);
+        toastSuccess("카드 자리를 바꿨어요.");
+      } catch (err) {
+        toastError(err, "카드 자리를 저장하지 못했어요. 잠시 뒤 다시 옮겨 주세요.");
+      } finally {
+        if (n === saves.current) setMoved({});
+      }
+    },
+    [mutateAsync],
+  );
+  const compact = settings.extras.length > 0;
 
   return (
-    <>
-      <PageHeader title="오늘" />
-      {q.isError && (
-        <ErrorBox className="mb-4" title="오늘 숫자를 불러오지 못했어요" onRetry={() => void q.refetch()} retrying={q.isFetching} />
-      )}
-      <div className="grid gap-4 md:grid-cols-2">
-        <Card title={<Link to="/records" className="stretch">이용 고객 수</Link>} busy={q.isPending}>
-          <Big value={d?.visitors} unit="명" />
-          {d && <Versus now={d.visitors} prev={d.prevVisitors} unit="명" />}
-          {/* 그래프와 '표로 보기'는 카드 덮개 위에 둬 마우스를 올리거나 펼칠 수 있게 한다. */}
-          <div className="relative z-[1] mt-3">{d ? <VisitTrend data={d.visits} /> : <Skeleton className="h-36" />}</div>
-        </Card>
-
-        <Card title={<Link to="/records" className="stretch">오늘 제공된 물품</Link>} busy={q.isPending}>
-          <Big value={d?.items} unit="개" prefix="총" />
-          {d && <Versus now={d.items} prev={d.prevItems} unit="개" />}
-          <div className="mt-3">
-            {!d ? (
-              <Skeleton className="h-36" />
-            ) : d.topItems.length === 0 || d.items <= 0 ? (
-              <Empty>기준일에 제공한 물품이 없어요. 제공을 등록하면 많이 나간 품목 3개가 보여요.</Empty>
-            ) : (
-              <ol aria-label="많이 나간 품목" className="space-y-2">
-                {d.topItems.map((t, i) => (
-                  <li key={t.name} className="flex items-center justify-between gap-3 rounded-ctl bg-chip/60 px-3 py-2">
-                    <span className="flex min-w-0 items-center gap-2">
-                      <span aria-hidden="true">{MEDALS[i]}</span>
-                      <span className="sr-only">{i + 1}위</span>
-                      <span className="truncate font-semibold">{t.name}</span>
-                    </span>
-                    <span className="num shrink-0 font-semibold text-pine">{formatCount(t.qty)}개</span>
-                  </li>
-                ))}
-              </ol>
+    <div className="@container flex min-h-[calc(100dvh-36px)] flex-col">
+      <PageHeader
+        title="오늘"
+        actions={
+          <>
+            {d && (
+              <p className="num mr-2 text-[15px] text-mut">
+                기준일 <b className="text-ink">{dayWithWeekday(d.refDay)}</b>
+              </p>
             )}
-          </div>
-        </Card>
-
-        <Card title={<Link to="/products" className="stretch">최근 상품 내역</Link>} busy={q.isPending}>
-          {!d ? (
-            <Skeleton className="h-48" />
-          ) : d.recentProducts.length === 0 ? (
-            <Empty>최근 추가·수정된 상품이 없어요. 상품을 등록하면 최근 6개가 여기에 보여요.</Empty>
-          ) : (
-            <ul aria-label="최근 추가·수정된 상품" className="space-y-2">
-              {d.recentProducts.map((p) => (
-                <li key={p.id} className="flex items-center justify-between gap-3 rounded-ctl bg-chip/60 px-3 py-2">
-                  <span className="truncate font-medium">{p.name}</span>
-                  <span className="num shrink-0 text-sm text-mut">{formatDay(todayKst(new Date(p.updatedAt)))}</span>
-                </li>
-              ))}
-            </ul>
+            <Button ref={settingButton} size="sm" icon="gear" disabled={!d} onClick={() => setSetting(true)}>
+              오늘 설정
+            </Button>
+          </>
+        }
+      />
+      {q.isError && !d ? (
+        <div className="flex flex-1 items-center justify-center rounded-panel bg-surface p-6 shadow-card">
+          <ErrorBox title="오늘 기록을 불러오지 못했어요" onRetry={() => void q.refetch()} retrying={q.isFetching} />
+        </div>
+      ) : (
+        <>
+          <CardGrid<TodayCard>
+            order={settings.order}
+            onSwap={(order) => void move({ order })}
+            movable={!!d}
+            compact={compact}
+            d={d}
+            manager={manager}
+            className={cn(
+              // 줄 높이는 남는 자리를 나눠 갖되, 내용보다 낮아지지 않는다(창이 낮으면 화면째 스크롤).
+              "flex-1 auto-rows-fr grid-cols-2",
+              "@min-[1040px]:grid-cols-[minmax(0,1.5fr)_minmax(0,1fr)_minmax(0,1fr)]",
+              compact ? "@min-[1040px]:grid-rows-[1.25fr_1fr]" : "@min-[1040px]:grid-rows-[1.3fr_1fr]",
+            )}
+          />
+          {compact && (
+            <CardGrid<TodayExtra>
+              order={settings.extras}
+              onSwap={(extras) => void move({ extras })}
+              movable={!!d}
+              compact
+              d={d}
+              manager={manager}
+              className={cn("mt-3.5 shrink-0", { 1: "grid-cols-1", 2: "grid-cols-2", 3: "grid-cols-3" }[settings.extras.length])}
+            />
           )}
-        </Card>
-
-        <Card
-          title="임박 기준일"
-          // 날짜 계산기(#28로 숨김): 살릴 때 위 title을 지우고 아래 title의 주석을 푼다.
-          // title={
-          //   <button ref={expiryButton} type="button" className="stretch text-left" onClick={() => setExpiryOpen(true)} aria-haspopup="dialog">
-          //     임박 기준일
-          //   </button>
-          // }
-        >
-          <dl className="grid grid-cols-[auto_1fr] items-baseline gap-x-4 gap-y-2.5">
-            <dt className="text-sm text-mut">오늘</dt>
-            <dd className="num text-lg font-bold">{formatDay(today)}</dd>
-            <dt className="text-sm text-mut">제과류 / 음료수</dt>
-            <dd className="num text-lg font-bold">{formatDay(addDays(today, SNACK_DRINK_DAYS))}</dd>
-            <dt className="text-sm text-mut">식료품 / 생필품</dt>
-            <dd className="num text-lg font-bold">{formatDay(addDays(today, FOOD_DAILY_DAYS))}</dd>
-          </dl>
-          <p className="mt-3 text-sm text-mut">
-            오늘에서 {SNACK_DRINK_DAYS}일, {FOOD_DAILY_DAYS}일 뒤예요.
-            {/* 날짜 계산기(#28로 숨김): 살릴 때 위 문장 끝에 " 누르면 다른 날로 계산할 수 있어요."를 되붙인다. */}
-          </p>
-        </Card>
-      </div>
+          {d && <Foot d={d} failed={q.isError} retrying={q.isFetching} onRetry={() => void q.refetch()} />}
+        </>
+      )}
       {d && (
-        <p className="mt-3 text-sm text-mut">
-          기준일 {dayWithWeekday(d.refDay)}, 견준 날 {dayWithWeekday(d.prevDay)}. 주말·공휴일은 건너뛰어요.
-          {d.holidaysUnknown && " 공휴일 목록을 받아오지 못해 이번에는 주말과 근로자의 날만 건너뛰었어요."}
-        </p>
+        <TodaySettingsDialog
+          open={setting}
+          onOpenChange={setSetting}
+          settings={settings}
+          manager={manager}
+          restoreFocus={() => settingButton.current?.focus()}
+        />
       )}
-      {/* 날짜 계산기(#28로 숨김): 살릴 때 아래 줄의 주석을 푼다. 닫으면 연 버튼으로 초점을 돌려준다(Radix Trigger가 아니라 직접 맞춘다). */}
-      {/* <ExpiryDialog open={expiryOpen} onOpenChange={setExpiryOpen} restoreFocus={() => expiryButton.current?.focus()} /> */}
-    </>
-  );
-}
-
-const MEDALS = ["🥇", "🥈", "🥉"];
-
-function Card({ title, busy, children }: { title: ReactNode; busy?: boolean; children: ReactNode }) {
-  const id = useId();
-  return (
-    <section
-      aria-labelledby={id}
-      aria-busy={busy || undefined}
-      className={cn(
-        "relative rounded-panel border border-line bg-surface px-5 py-4",
-        "transition-[border-color] duration-150 ease-out",
-        "[@media(hover:hover)_and_(pointer:fine)]:hover:border-mut",
-      )}
-    >
-      <h2 id={id} className="text-[17px] font-bold">
-        {title}
-      </h2>
-      <div className="mt-2">{children}</div>
-    </section>
-  );
-}
-
-function Big({ value, unit, prefix }: { value: number | undefined; unit: string; prefix?: string }) {
-  if (value === undefined) return <Skeleton className="h-9 w-28" label />;
-  return (
-    <p className="num text-[30px] leading-tight font-bold tracking-tight">
-      {prefix && <span className="mr-1 text-lg font-semibold text-mut">{prefix}</span>}
-      {formatCount(value)}
-      <span className="ml-1 text-lg font-semibold text-mut">{unit}</span>
-    </p>
-  );
-}
-
-function Versus({ now, prev, unit }: { now: number; prev: number; unit: string }) {
-  return (
-    <div className="flex items-baseline gap-2">
-      <span className="text-sm text-mut">이전 대비</span>
-      <Change now={now} prev={prev} unit={unit} />
     </div>
   );
 }
 
-/** 늘면 초록 ▲, 줄면 빨강 ▼(4판 오늘 화면과 같은 색). 기록 탭의 숫자 카드는 색 없이 말로만 보인다. */
-function Change({ now, prev, unit }: { now: number; prev: number; unit: string }) {
-  const c = changeOf(now, prev);
-  if (c.kind === "same") return <p className="mt-1 text-sm text-mut">변동 없음</p>;
+/** 자리를 바꿀 수 있는 카드 묶음 하나(위 여섯, 아래 더 볼 카드). 묶음끼리는 섞이지 않는다. */
+function CardGrid<K extends TodayCard | TodayExtra>({
+  order,
+  onSwap,
+  movable,
+  compact,
+  d,
+  manager,
+  className,
+}: {
+  order: readonly K[];
+  onSwap: (next: K[]) => void;
+  /** 설정을 받기 전에는 옮기지 않는다(처음 배치로 저장된 자리를 덮지 않게). */
+  movable: boolean;
+  compact: boolean;
+  d: Dashboard | undefined;
+  manager: boolean;
+  className?: string;
+}) {
+  const { gridRef, drag, onGrip, onKeyDown } = useCardMove(order, onSwap);
   return (
-    <p className={cn("num mt-1 text-sm font-semibold", c.kind === "up" ? "text-pine" : "text-red")}>
-      <span aria-hidden="true">{c.kind === "up" ? "▲" : "▼"} </span>
-      {formatCount(c.diff)}
-      {unit} ({c.pct}%) {c.kind === "up" ? "증가" : "감소"}
-    </p>
+    <div ref={gridRef} className={cn("grid gap-3.5", className)}>
+      {order.map((k) => (
+        <Slot key={k} name={k} state={drag?.from === k ? "from" : drag?.to === k ? "to" : null} onKeyDown={movable ? (e) => onKeyDown(k, e) : undefined}>
+          <SlotContext value={{ onGrip: movable ? (e) => onGrip(k, e) : undefined, compact }}>
+            <TodayCardBody k={k} d={d} manager={manager} />
+          </SlotContext>
+        </Slot>
+      ))}
+    </div>
   );
 }
 
-function Skeleton({ className, label }: { className?: string; label?: boolean }) {
+function Slot({ name, state, onKeyDown, children }: { name: string; state: "from" | "to" | null; onKeyDown?: (e: KeyboardEvent<HTMLElement>) => void; children: ReactNode }) {
   return (
-    <div className={cn("animate-pulse rounded bg-chip", className)}>{label && <span className="sr-only">불러오는 중…</span>}</div>
+    <div
+      data-slot={name}
+      data-drag={state ?? undefined}
+      onKeyDown={onKeyDown}
+      className={cn(
+        "relative flex min-w-0",
+        // 집어 든 카드: 떠서 손을 따라온다. 놓을 카드: 옅어지고 바탕이 초록으로.
+        state === "from" && "z-20 [&>section]:pointer-events-none [&>section]:shadow-dialog [&>section]:ring-2 [&>section]:ring-pine [&_[data-grip]]:text-pine",
+        state === "to" && "[&>section]:bg-mint2 [&>section]:shadow-none [&>section>*]:opacity-35",
+      )}
+    >
+      {state === "from" && (
+        <span aria-hidden className="absolute inset-0 flex items-center justify-center rounded-panel border-2 border-dashed border-line text-[14px] text-mut2">
+          원래 자리
+        </span>
+      )}
+      {children}
+      {state === "to" && (
+        <>
+          <span aria-hidden className="pointer-events-none absolute inset-0 rounded-panel border-[2.5px] border-dashed border-pine" />
+          <span className="pointer-events-none absolute top-3 left-1/2 z-30 inline-flex h-[34px] -translate-x-1/2 items-center rounded-[10px] bg-forest px-3.5 text-[14px] font-bold whitespace-nowrap text-on">
+            놓으면 이 카드와 자리를 바꿔요
+          </span>
+        </>
+      )}
+    </div>
   );
 }
 
-function Empty({ children }: { children: ReactNode }) {
-  return <p className="rounded-ctl bg-chip/60 px-4 py-6 text-center text-sm text-mut">{children}</p>;
+function Foot({ d, failed, retrying, onRetry }: { d: Dashboard; failed: boolean; retrying: boolean; onRetry: () => void }) {
+  return (
+    <footer className="mt-3.5 flex shrink-0 flex-wrap items-center gap-x-4 gap-y-1.5 text-[13.5px] text-mut">
+      <p className="flex min-w-0 items-start gap-2">
+        <Icon name="info" size={16} className="mt-0.5 text-pine" />
+        <span>
+          기준일 {dayWithWeekday(d.refDay)}, 견준 날 {dayWithWeekday(d.prevDay)}. 주말 · 공휴일은 건너뛰어요.
+          {d.holidaysUnknown && " 공휴일 목록을 받아오지 못해 이번에는 주말과 근로자의 날만 건너뛰었어요."}
+        </span>
+      </p>
+      {/* 숫자를 새로 받지 못했으면 앞의 숫자를 그대로 두고 여기서 알린다. */}
+      {failed && (
+        <p role="alert" className="flex items-center gap-1 text-red">
+          오늘 기록을 불러오지 못했어요.
+          <Button size="sm" variant="quiet" icon="refresh" pending={retrying} onClick={onRetry}>
+            다시 불러오기
+          </Button>
+        </p>
+      )}
+      <p className="ml-auto flex flex-wrap items-center gap-1">
+        <Key k="Tab" />으로 카드를 고르고 <Key k="Enter" />로 열어요 · <Key k="Alt" />+
+        {["←", "→", "↑", "↓"].map((k) => (
+          <Key key={k} k={k} />
+        ))}
+        로 자리를 바꿔요
+      </p>
+    </footer>
+  );
+}
+
+function Key({ k }: { k: string }) {
+  return (
+    <>
+      <Kbd keys={[k]} />
+      <span className="sr-only">{k}</span>
+    </>
+  );
 }

@@ -7,6 +7,7 @@ import { requireAccess, type AccessDeps } from "../gate.js";
 import { addDays, businessDays, type HolidayCalendar } from "../holidays.js";
 import { dayKey, kstDate, kstStartSql, monthRange } from "../kst.js";
 import { text } from "../text.js";
+import { monthNumbers } from "../today.js";
 import { monthVisit } from "./customers.js";
 import { escapeLike } from "./products.js";
 
@@ -366,15 +367,10 @@ export function statsRouter(pool: Pool, deps: AccessDeps, now: () => Date, holid
   r.get("/overview", async (_req, res) => {
     const today = dayKey(kstDate(now()));
     const { refDay, prevDay, fallback } = await businessDays(holidays, today);
-    const { start, end } = monthRange({ year: Number(refDay.slice(0, 4)), month: Number(refDay.slice(5, 7)), day: 1 });
     const [ref, prev, month] = await Promise.all([
       dayNumbers(pool, refDay),
       dayNumbers(pool, prevDay),
-      pool.query<{ visitors: number; support: number }>(
-        `SELECT (SELECT count(*) FROM visits WHERE visit_date >= $1::date AND visit_date < $2::date)::int AS visitors,
-                (SELECT count(*) FROM customers WHERE status = '지원')::int AS support`,
-        [start, end],
-      ),
+      monthNumbers(pool, refDay),
     ]);
     res.json({
       refDay,
@@ -382,8 +378,8 @@ export function statsRouter(pool: Pool, deps: AccessDeps, now: () => Date, holid
       // 공휴일을 받지 못해 주말·근로자의 날만 뺐을 때.
       holidaysUnknown: fallback,
       daily: { visitors: ref.visitors, prevVisitors: prev.visitors, items: ref.items, prevItems: prev.items },
-      month: { month: refDay.slice(0, 7), visitors: month.rows[0]!.visitors },
-      supportCustomers: month.rows[0]!.support,
+      month: { month: month.month, visitors: month.visitors },
+      supportCustomers: month.supportCustomers,
     });
   });
 

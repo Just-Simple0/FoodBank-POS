@@ -1,6 +1,6 @@
 import { Router } from "express";
 import { z } from "zod";
-import { audit } from "../access.js";
+import { audit, notifyRequester } from "../access.js";
 import { summarySchema } from "../customer-import.js";
 import { applyApproval, CUSTOMER_APPROVAL_TYPES, planBulkRequest, type ApprovalRow, type BulkPayload } from "../customer-store.js";
 import type { Client, Pool, Queryable } from "../db.js";
@@ -225,6 +225,7 @@ export function adminApprovalsRouter(pool: Pool, deps: AccessDeps, now: () => Da
         [id, me.tailscale_login, JSON.stringify(result)],
       );
       await closeNotice(c, id, me.id);
+      await notifyRequester(c, id, "approved");
       await audit(c, "approval_approved", me.tailscale_login, { approvalId: id, type: a.type, ...result });
       return rows[0]!;
     });
@@ -242,6 +243,7 @@ export function adminApprovalsRouter(pool: Pool, deps: AccessDeps, now: () => Da
         [id, me.tailscale_login, note || null],
       );
       await closeNotice(c, id, me.id);
+      await notifyRequester(c, id, "rejected");
       await audit(c, "approval_rejected", me.tailscale_login, { approvalId: id, type: a.type });
       return rows[0]!;
     });
@@ -259,12 +261,35 @@ export function myApprovalsRouter(pool: Pool, deps: AccessDeps): Router {
   r.get("/", async (req, res) => {
     // 내 정보 화면의 '내가 보낸 승인 요청': 관리 화면과 같은 모양(처리자 이름·대상 고객·거부 사유)으로.
     // 요청 이력·처리 결과는 늘 남기되, 대상 고객의 지금 이름은 지금 볼 수 있는 고객만(담당자는 지원 중인 고객).
+    // 최근 100건과, 그보다 오래됐어도 결과 알림을 아직 확인하지 않은 요청(알림에서 열 수 있게).
     const me = req.access!.user;
     const { rows } = await pool.query<ApprovalListRow>(
-      `${approvalSelect(me.role === "manager")} WHERE a.requested_by = $1 ORDER BY a.requested_at DESC, a.id DESC LIMIT 100`,
-      [me.tailscale_login],
+      `${approvalSelect(me.role === "manager")} WHERE a.requested_by = $1
+          AND (a.id IN (SELECT id FROM approvals WHERE requested_by = $1 ORDER BY requested_at DESC, id DESC LIMIT 100)
+               OR a.id::text IN (SELECT detail->>'approvalId' FROM notifications WHERE user_id = $2 AND resolved_at IS NULL))
+        ORDER BY a.requested_at DESC, a.id DESC`,
+      [me.tailscale_login, me.id],
     );
     res.json({ approvals: rows.map((a) => approvalView(a, me.role === "manager")) });
+  });
+
+  // 내 요청 한 건. 목록(최근 100건) 밖의 요청도 연 채로 볼 수 있게. 남의 요청은 없는 것처럼.
+  r.get("/:id", async (req, res) => {
+    const { id } = idParam.parse(req.params);
+    const me = req.access!.user;
+    const { rows } = await pool.query<ApprovalListRow>(`${approvalSelect(me.role === "manager")} WHERE a.id = $1 AND a.requested_by = $2`, [id, me.tailscale_login]);
+    if (!rows[0]) throw new HttpError(404, "APPROVAL_NOT_FOUND", "없는 요청이에요.");
+    res.json({ approval: approvalView(rows[0], me.role === "manager") });
+  });
+
+  // 내 요청을 열어 결과를 봤음: 그 요청의 내 알림만 확인 처리한다(#47). 남의 요청은 없는 것처럼.
+  r.post("/:id/seen", async (req, res) => {
+    const { id } = idParam.parse(req.params);
+    const me = req.access!.user;
+    const own = await pool.query("SELECT 1 FROM approvals WHERE id = $1 AND requested_by = $2", [id, me.tailscale_login]);
+    if (!own.rowCount) throw new HttpError(404, "APPROVAL_NOT_FOUND", "없는 요청이에요.");
+    await pool.query("UPDATE notifications SET resolved_by = $2, resolved_at = now() WHERE user_id = $2 AND detail->>'approvalId' = $1::text AND resolved_at IS NULL", [id, me.id]);
+    res.status(204).end();
   });
 
   r.post("/:id/cancel", async (req, res) => {

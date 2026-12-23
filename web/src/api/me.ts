@@ -1,6 +1,6 @@
 import { useMutation, useQuery, useQueryClient, type QueryClient } from "@tanstack/react-query";
 import type { Approval } from "./admin";
-import { api } from "./client";
+import { api, ApiError } from "./client";
 
 export type AccessState = "ok" | "pending_user" | "disabled" | "device_limit" | "device_conflict" | "device_blocked" | "pin_required";
 export type Role = "staff" | "manager";
@@ -96,6 +96,37 @@ export function useMyApprovals() {
     refetchInterval: 60_000,
     refetchOnWindowFocus: "always",
   });
+}
+
+/** 목록에 없는 내 요청 하나(최근 100건보다 오래된 것). id가 null이면 묻지 않는다. */
+export function useMyApproval(id: number | null) {
+  return useQuery({
+    queryKey: [...myApprovalsKey, "one", id],
+    // 없다고 확인된 것(404)은 실패가 아니라 null로 남긴다. 앞서 읽은 내용을 지우고, 다음에 잠깐 못 읽어도 되살아나지 않는다.
+    queryFn: () =>
+      api
+        .get<{ approval: Approval }>(`/api/me/approvals/${id}`)
+        .then((r): Approval | null => r.approval)
+        .catch((err: unknown) => {
+          if (err instanceof ApiError && err.status === 404) return null;
+          throw err;
+        }),
+    enabled: id !== null,
+    retry: false,
+  });
+}
+
+/**
+ * 처리된(승인·거부) 요청을 열어 봤다고 알린다. 그 요청의 내 알림이 확인 처리된다.
+ * 보는 데 꼭 필요한 일이 아니라, 실패해도 화면에 알리지 않는다.
+ */
+export async function markApprovalSeen(qc: QueryClient, id: number): Promise<void> {
+  try {
+    await api.post(`/api/me/approvals/${id}/seen`);
+  } catch {
+    return;
+  }
+  void qc.invalidateQueries({ queryKey: ["me", "notifications"] });
 }
 
 export function useCancelMyApproval() {
