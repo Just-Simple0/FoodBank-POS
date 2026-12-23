@@ -314,7 +314,7 @@ export function AppShell() {
                 aria-current={onMe ? "page" : undefined}
                 title={`${name} · ${role}`}
                 className={cn(
-                  "mt-1 flex size-8 items-center justify-center rounded-[10px] bg-leaf text-[15px] font-extrabold text-forest",
+                  "relative mt-1 flex size-8 touch:after:absolute touch:after:-inset-1.5 items-center justify-center rounded-[10px] bg-leaf text-[15px] font-extrabold text-forest",
                   // 메뉴에서 고른 줄처럼 밝은 숲색 바탕을 두른다. 잎색 선은 키보드 초점의 것이라 쓰지 않는다.
                   onMe && "ring-[7px] ring-forest2",
                 )}
@@ -354,7 +354,7 @@ export function AppShell() {
           )}
         </div>
       </aside>
-      <main id="main" tabIndex={-1} className="relative min-w-0 flex-1 overflow-x-clip px-[22px] pt-[18px] pb-[calc(18px+var(--keyboard,0px))] outline-none">
+      <main id="main" tabIndex={-1} className="relative min-w-0 flex-1 overflow-x-clip px-[22px] pt-[18px] pb-[calc(18px+var(--below,0px))] outline-none">
         <Curtain tab={tab} view={viewOf(pathname, isManager, extras)}>
           <Outlet />
         </Curtain>

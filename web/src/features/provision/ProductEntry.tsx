@@ -5,6 +5,7 @@ import { Spinner } from "../../components/Button";
 import { cn } from "../../lib/cn";
 import { alertBlocked } from "../../lib/alertSound";
 import { formatPoints, isEan13 } from "../../lib/points";
+import { isTouch } from "../../lib/touch";
 import { MAX_QTY } from "./cart";
 import { CategoryTag } from "../../components/CategoryTag";
 import { inputClass } from "../../components/Field";
@@ -243,7 +244,7 @@ export const ProductEntry = forwardRef<
     } else if (list.length > 1) {
       setOpen(true);
       setActive(0);
-      setMessage({ tone: "info", text: `${list.length}개가 맞아요. ↑↓로 고르고 Enter를 눌러 주세요.` });
+      setMessage({ tone: "info", text: `${list.length}개가 맞아요. ${isTouch() ? "목록에서 골라 주세요." : "↑↓로 고르고 Enter를 눌러 주세요."}` });
     } else {
       setMessage({ tone: "info", text: `‘${t}’ 상품이 없어요.`, create: { name: t, quantity: q } });
     }

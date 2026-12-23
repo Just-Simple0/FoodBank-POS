@@ -2,15 +2,15 @@ import { act, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { TOUCH, useKeyboardRoom } from "./touch";
 
-/** 아이패드처럼 화면 높이(innerHeight)는 그대로이고 보이는 높이만 줄어드는 키보드. */
+/** 보이는 화면. 아이패드는 키보드가 올라와도 innerHeight가 그대로이고, 안드로이드는 함께 준다. */
 class View extends EventTarget {
   width = 1024;
   height = 768;
   scale = 1;
-  to(height: number, width = this.width) {
-    this.height = height;
-    this.width = width;
-    act(() => void this.dispatchEvent(new Event("resize")));
+  offsetTop = 0;
+  set(now: Partial<Pick<View, "width" | "height" | "scale" | "offsetTop">>, type = "resize") {
+    Object.assign(this, now);
+    act(() => void this.dispatchEvent(new Event(type)));
   }
 }
 
@@ -24,20 +24,23 @@ function Page() {
     </>
   );
 }
-const varOf = (name: string) => document.documentElement.style.getPropertyValue(name);
+const NAMES = ["--room", "--below", "--keyboard", "--pan"];
+const vars = () => NAMES.map((n) => document.documentElement.style.getPropertyValue(n));
+const NONE = ["", "", "", ""];
+const tap = (label: string) => act(() => screen.getByLabelText(label).focus());
 
 describe("태블릿의 화면 키보드", () => {
   let view: View;
   const scrolled: string[] = [];
-  let touch = true;
+  const media = Object.assign(new EventTarget(), { matches: true });
   beforeEach(() => {
     view = new View();
-    touch = true;
+    media.matches = true;
     scrolled.length = 0;
     vi.stubGlobal("visualViewport", view);
     vi.stubGlobal("innerHeight", 768);
     vi.stubGlobal("requestAnimationFrame", (f: () => void) => (f(), 0));
-    vi.stubGlobal("matchMedia", (q: string) => ({ matches: touch && q === TOUCH }));
+    vi.stubGlobal("matchMedia", (q: string) => (q === TOUCH ? media : { matches: false }));
     Element.prototype.scrollIntoView = function () {
       scrolled.push(this.getAttribute("aria-label") ?? "");
     };
@@ -47,48 +50,91 @@ describe("태블릿의 화면 키보드", () => {
     delete (Element.prototype as Partial<Element>).scrollIntoView;
   });
 
-  it("올라오면 보이는 높이와 가려진 높이를 알리고 치던 칸을 올리며, 내려가면 되돌린다", () => {
+  it("아이패드: 보이는 높이와 가려진 높이를 알리고 치던 칸을 올리며, 내려가면 되돌린다", () => {
     render(<Page />);
-    act(() => screen.getByLabelText("고객").focus());
+    tap("고객");
     expect(scrolled).toEqual([]);
-    view.to(388);
-    expect([varOf("--room"), varOf("--keyboard")]).toEqual(["388px", "380px"]);
+    view.set({ height: 388 });
+    expect(vars()).toEqual(["388px", "380px", "380px", "0px"]);
+    expect(scrolled).toEqual(["고객"]);
+    // 화면이 밀려 올라가면 고정된 것의 위아래를 그만큼 옮긴다.
+    view.set({ offsetTop: 100 }, "scroll");
+    expect(vars()).toEqual(["388px", "380px", "280px", "100px"]);
     expect(scrolled).toEqual(["고객"]);
     // 키보드를 둔 채 다른 칸으로 옮기면 그 칸을, 단추로 옮기면 그대로.
-    act(() => screen.getByLabelText("상품").focus());
+    tap("상품");
     act(() => screen.getByRole("button").focus());
     expect(scrolled).toEqual(["고객", "상품"]);
-    view.to(768);
-    expect([varOf("--room"), varOf("--keyboard")]).toEqual(["", ""]);
+    view.set({ height: 768, offsetTop: 0 });
+    expect(vars()).toEqual(NONE);
   });
 
-  it("주소 줄이 나타나 조금 줄거나 두 손가락으로 키운 것은 키보드로 보지 않는다", () => {
+  it("안드로이드: 화면 자체가 줄므로 고정된 것은 두고 본문 아래만 넓힌다", () => {
     render(<Page />);
-    view.to(700);
-    view.scale = 2;
-    view.to(350);
-    expect(varOf("--room")).toBe("");
+    tap("고객");
+    vi.stubGlobal("innerHeight", 388);
+    view.set({ height: 388 });
+    expect(vars()).toEqual(["388px", "380px", "0px", "0px"]);
   });
 
-  it("기기를 돌려 낮아진 것은 키보드로 보지 않고, 돌린 뒤의 높이를 새 기준으로 쓴다", () => {
+  it("주소 줄이 나타나 조금 줄거나, 두 손가락으로 키우거나, 글자 칸 밖에서 낮아진 것은 키보드로 보지 않는다", () => {
     render(<Page />);
-    view.to(1024, 768);
-    vi.stubGlobal("innerHeight", 700);
-    view.to(700, 1024);
-    expect(varOf("--room")).toBe("");
-    view.to(330);
-    expect(varOf("--room")).toBe("330px");
+    tap("고객");
+    view.set({ height: 700 });
+    view.set({ height: 350, width: 512, scale: 2 });
+    expect(vars()).toEqual(NONE);
+    act(() => screen.getByRole("button").focus());
+    view.set({ height: 400, width: 1024, scale: 1 });
+    expect(vars()).toEqual(NONE);
   });
 
-  it("화면을 떠나면 적어 둔 값을 지우고, 마우스를 쓰는 PC에서는 아무 일도 하지 않는다", () => {
+  it("키보드가 올라온 채 기기를 돌리면 돌린 뒤의 높이로 다시 잰다", () => {
+    render(<Page />);
+    tap("고객");
+    view.set({ height: 388 });
+    vi.stubGlobal("innerHeight", 1024);
+    view.set({ width: 768, height: 690 });
+    expect(vars()).toEqual(["690px", "334px", "334px", "0px"]);
+    view.set({ height: 1024 });
+    expect(vars()).toEqual(NONE);
+  });
+
+  it("키보드가 이미 올라온 채 화면이 열려도 알아본다", () => {
+    view.height = 388;
+    render(
+      <>
+        <input aria-label="앞 화면" />
+      </>,
+    );
+    tap("앞 화면");
+    render(<Page />);
+    expect(vars()[0]).toBe("388px");
+  });
+
+  it("화면을 떠나면 값을 지우고 더 듣지 않는다", () => {
     const { unmount } = render(<Page />);
-    view.to(388);
+    tap("고객");
+    view.set({ height: 388 });
     unmount();
-    expect(varOf("--room")).toBe("");
-    touch = false;
+    expect(vars()).toEqual(NONE);
+    const other = document.body.appendChild(document.createElement("input"));
+    other.focus();
+    view.set({ height: 380 });
+    expect(vars()).toEqual(NONE);
+    other.remove();
+  });
+
+  it("마우스를 쓰는 PC에서는 아무 일도 하지 않고, 손가락으로 쓰게 바뀌면 그때부터 한다", () => {
+    media.matches = false;
     render(<Page />);
-    view.to(768);
-    view.to(388);
-    expect(varOf("--room")).toBe("");
+    tap("고객");
+    view.set({ height: 388 });
+    expect(vars()).toEqual(NONE);
+    media.matches = true;
+    act(() => void media.dispatchEvent(new Event("change")));
+    expect(vars()[0]).toBe("388px");
+    media.matches = false;
+    act(() => void media.dispatchEvent(new Event("change")));
+    expect(vars()).toEqual(NONE);
   });
 });

@@ -33,7 +33,7 @@ const spinnerColor: Record<ButtonVariant, string> = {
 
 const sizes: Record<Size, string> = {
   md: "h-10.5 touch:h-11 gap-[7px] rounded-ctl px-4 text-[14.5px]",
-  sm: "h-8.5 touch:h-11 touch:px-3.5 gap-1.5 rounded-ctl-sm px-3 text-[13.5px]",
+  sm: "h-8.5 touch:h-11 gap-1.5 rounded-ctl-sm px-3 text-[13.5px]",
   lg: "h-14.5 gap-2 rounded-ctl-lg px-6 text-[17px]",
 };
 

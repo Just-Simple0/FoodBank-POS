@@ -29,6 +29,7 @@ import { cn } from "../../lib/cn";
 import { formatCount, formatDateTime, formatDay, formatPhone, todayKst } from "../../lib/format";
 import { josa } from "../../lib/josa";
 import { categoryViolations, formatPoints, isEan13, POINT_LIMIT, type Violation } from "../../lib/points";
+import { isTouch } from "../../lib/touch";
 import { CartTable } from "./CartTable";
 import { cartCount, cartReducer, cartTotal, emptyCart, lineKey, type Cart, type CartAction, type CartLine } from "./cart";
 import { CustomerSearch, type CustomerSearchHandle, type Refusal } from "./CustomerSearch";
@@ -196,7 +197,7 @@ export function ProvideTab() {
       return { kind: "error", text: BAD_BARCODE };
     }
     if (!active) {
-      return { kind: "note", text: queue.visitors.length > 0 ? "담을 고객을 먼저 골라 주세요.\n빈 찾기 칸에서 ↓로 대기 고객에 가서 Enter를 누르면 돼요." : "고객을 먼저 대기에 넣고 골라 주세요." };
+      return { kind: "note", text: queue.visitors.length > 0 ? `담을 고객을 먼저 골라 주세요.\n${isTouch() ? "대기 고객을 누르면 돼요." : "빈 찾기 칸에서 ↓로 대기 고객에 가서 Enter를 누르면 돼요."}` : "고객을 먼저 대기에 넣고 골라 주세요." };
     }
     if (panelBusy === SENDING || !entryRef.current) return { kind: "note", text: "기록하는 중이라 아직 담지 않았어요. 끝난 뒤에 다시 찍어 주세요.", afterRecord: true };
     entryRef.current.scan(code);

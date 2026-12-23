@@ -135,7 +135,8 @@ export function QuickFind({
               left: `calc(${RAIL} + (100vw - ${RAIL}) / 2)`,
               width: `min(${rem(820)}, calc(100vw - ${RAIL} - ${rem(32)}))`,
             }}
-            className="finder fixed top-[92px] z-50 flex max-h-[min(640px,calc(100dvh-120px))] flex-col rounded-dialog bg-surface p-2 shadow-dialog focus-visible:outline-none"
+            // 태블릿에서는 화면 키보드 위에 다 들게 높이와 자리를 줄인다(lib/touch.ts).
+            className="finder fixed top-[92px] touch:top-[calc(min(92px,var(--room,100dvh)*0.12)+var(--pan,0px))] z-50 flex max-h-[min(640px,calc(100dvh-120px))] touch:max-h-[min(640px,calc(var(--room,100dvh)*0.88-28px))] flex-col rounded-dialog bg-surface p-2 shadow-dialog focus-visible:outline-none"
             onCloseAutoFocus={(e) => {
               e.preventDefault();
               if (chosen.current) {

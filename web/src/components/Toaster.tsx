@@ -16,7 +16,7 @@ export function Toaster() {
       visibleToasts={MAX_TOASTS}
       expand
       gap={10 * scale}
-      offset={{ top: rem(14) }}
+      offset={{ top: `calc(${rem(14)} + var(--pan, 0px))` }}
       containerAriaLabel="알림"
       // 자리는 폭 없는 가운데 선 하나로 두고, 알림마다 제 폭의 절반만큼 왼쪽으로 옮긴다(길이가 달라도 저마다 가운데).
       style={{ left: "calc(50% + var(--toast-shift, 0px))", right: "auto", width: 0 }}
@@ -38,9 +38,9 @@ export function Toaster() {
           description: "text-on-soft",
           error: "!bg-red !pr-3",
           // 되돌리기: 진한 바탕 위의 글자 단추.
-          actionButton: "order-last -my-1.5 -mr-2 ml-1 h-8.5 shrink-0 rounded-ctl-sm bg-on/15 px-3 text-[13.5px] font-bold text-on hover:bg-on/25",
+          actionButton: "order-last -my-1.5 touch:-my-2.5 -mr-2 ml-1 h-8.5 touch:h-11 shrink-0 rounded-ctl-sm bg-on/15 px-3 text-[13.5px] font-bold text-on hover:bg-on/25",
           closeButton:
-            "!static order-last ml-1 inline-flex !size-7 shrink-0 items-center justify-center rounded-ctl-sm !border-0 !bg-transparent !text-on hover:!bg-on/15 !transform-none",
+            "!static order-last ml-1 inline-flex !size-7 touch:!size-11 touch:!-my-2.5 shrink-0 items-center justify-center rounded-ctl-sm !border-0 !bg-transparent !text-on hover:!bg-on/15 !transform-none",
         },
       }}
     />

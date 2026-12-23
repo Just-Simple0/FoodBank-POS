@@ -36,7 +36,7 @@ const deltaClass = "num flex items-center gap-1 text-[13px] text-mut";
 
 function Card({ label, sub, value, unit, failed, action, children }: { label: string; sub?: string; value: number | undefined; unit: string; failed: boolean; action?: ReactNode; children?: ReactNode }) {
   return (
-    <section className="flex min-w-0 items-center justify-between gap-3 max-[899px]:flex-wrap max-[899px]:gap-2 rounded-panel bg-surface px-[18px] py-3 shadow-card" aria-label={label} aria-busy={value === undefined && !failed}>
+    <section className="flex min-w-0 items-center justify-between gap-3 touch:max-[899px]:flex-wrap touch:max-[899px]:gap-2 rounded-panel bg-surface px-[18px] py-3 shadow-card" aria-label={label} aria-busy={value === undefined && !failed}>
       <div className="flex min-w-0 flex-col gap-0.5">
         <h2 className="text-[13px] font-bold text-mut">
           {label}

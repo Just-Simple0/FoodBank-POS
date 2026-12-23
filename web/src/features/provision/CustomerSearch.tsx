@@ -235,6 +235,10 @@ export const CustomerSearch = forwardRef<
             // 남아 있던 이름은 다시 치면 바로 바뀌게.
             if (keepName !== undefined) e.target.select();
           }}
+          // 화면 키보드를 내리면 초점이 빠져 목록이 닫힌다. 칸을 다시 누르면 치던 이름으로 다시 찾는다.
+          onClick={() => {
+            if (q !== "" && q !== keepName && !refusal) setOpen(true);
+          }}
           onKeyDown={onKeyDown}
         />
         {(busy || searching) && <Spinner className="absolute top-1/2 right-3.5 -translate-y-1/2 text-mut" />}
