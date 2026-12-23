@@ -14,7 +14,8 @@
 //   winsw\WinSW.exe      서비스 등록 도구
 //   (임시) vc_redist.x64.exe  Visual C++ 런타임. 설치 중에 런타임이 없는 PC에만 조용히 깔고 지운다(PostgreSQL이 쓴다).
 //   install-layout.json  .exe 설치 표시({"kind":"exe"}). pos가 이것으로 프로그램 위치를 정한다.
-//   THIRD-PARTY.txt      함께 넣은 프로그램과 라이선스
+//   THIRD-PARTY.txt      함께 넣은 프로그램과 라이선스 글의 위치
+//   licenses\           받은 묶음에 라이선스 글이 없는 것(WinSW와 그 안의 라이브러리 등, packaging/windows/licenses)
 //
 // 받은 파일은 deps.json의 sha256과 맞춰 본다(Visual C++ 런타임은 Microsoft 서명을 확인한다). 압축은 Windows에 들어 있는 tar.exe로 푼다(외부 패키지 없음).
 
@@ -211,10 +212,38 @@ export function fileNameOf(url) {
 
 /** PostgreSQL 묶음(pgsql\ 아래 경로, / 구분)에서 설치 파일에 넣을 것. 관리 도구·문서·헤더·디버그 기호는 뺀다. */
 const PG_DROP = ["pgadmin 4", "stackbuilder", "doc", "include", "symbols"];
+/** 뺀 관리 도구가 쓰는 파일과 그 고지. wx*는 StackBuilder의 화면 라이브러리다. */
+const PG_DROP_FILES = /^(bin\/(stackbuilder\.exe|wx(base|msw)[^/]*\.dll|testplug\.dll)|(pgadmin|stackbuilder)_[^/]*\.txt)$/i;
 export function keepPgPath(rel) {
   const parts = rel.replace(/\\/g, "/").split("/").filter(Boolean);
   if (!parts.length || parts.includes("..")) return false;
-  return !PG_DROP.includes(parts[0].toLowerCase());
+  return !PG_DROP.includes(parts[0].toLowerCase()) && !PG_DROP_FILES.test(parts.join("/"));
+}
+
+/** PostgreSQL 묶음이 함께 넣어 주는, 외부 라이브러리의 라이선스 전문 모음. */
+const PG_LIB_NOTICE = "commandlinetools_3rd_party_licenses.txt";
+/** bin의 DLL과 그 모음에서의 제목. PostgreSQL 자신의 것은 server_license.txt를 따른다(null). */
+const PG_DLLS = [
+  [/^lib(pq|ecpg|ecpg_compat|pgtypes)\.dll$/i, null],
+  [/^icu(dt|in|io|tu|uc)\d+\.dll$/i, "icu"],
+  [/^lib(crypto|ssl)-3-x64\.dll$/i, "openssl"],
+  [/^libcurl\.dll$/i, "curl"],
+  [/^libiconv-\d+\.dll$/i, "libiconv"],
+  [/^libintl-\d+\.dll$/i, "gettext"],
+  [/^liblz4\.dll$/i, "liblz4"],
+  [/^libxml2\.dll$/i, "libxml2"],
+  [/^libxslt\.dll$/i, "libxslt"],
+  [/^libzstd\.dll$/i, "zstd"],
+  [/^zlib1\.dll$/i, "zlib"],
+];
+/** 라이선스 모음(notice)에 제목이 없는 DLL. 새 버전이 라이브러리를 더하거나 고지에서 빼면 여기서 드러난다. */
+export function unlistedPgDlls(names, notice) {
+  const titles = new Set([...notice.matchAll(/^=+\r?\n(.+?) licen[sc]e\r?\n=+\r?$/gim)].flatMap((m) => m[1].toLowerCase().split(/\s*,\s*/)));
+  return names.filter((n) => {
+    if (!/\.dll$/i.test(n)) return false;
+    const known = PG_DLLS.find(([re]) => re.test(n));
+    return !known || (known[1] !== null && !titles.has(known[1]));
+  });
 }
 
 /** Inno Setup 컴파일러(ISCC.exe)를 찾을 곳. 6·7 모두. 마지막은 PATH. */
@@ -228,6 +257,21 @@ export function isccCandidates(env) {
 
 /** 릴리스에 붙일 .sha256 내용(sha256sum과 같은 모양). 서버의 parseSha256File이 이 모양을 읽는다. */
 export const sha256Line = (hash, name) => `${hash}  ${name}\n`;
+
+/** 라이선스 전문이 있는 곳. 설치 폴더에서 이 파일들이 모두 있어야 한다(만들 때 본다). */
+export const LICENSE_PLACES = [
+  ["Node.js와 그 안의 라이브러리", "node\\LICENSE"],
+  ["PostgreSQL", "pgsql\\server_license.txt"],
+  ["PostgreSQL이 쓰는 라이브러리(OpenSSL, ICU, gettext, libiconv, libxml2, libxslt, curl, lz4, zstd, zlib)", "pgsql\\commandlinetools_3rd_party_licenses.txt"],
+  ["위의 LGPL 3.0이 함께 따르는 GPL 3.0", "licenses\\PostgreSQL-GPL-3.0.txt"],
+  ["WinSW", "licenses\\WinSW.txt"],
+  ["WinSW 안의 .NET 런타임", "licenses\\WinSW-dotnet.txt"],
+  ["그 .NET 런타임이 쓰는 라이브러리", "licenses\\WinSW-dotnet-third-party.txt"],
+  ["WinSW 안의 log4net", "licenses\\WinSW-log4net.txt"],
+  ["WinSW 안의 YamlDotNet", "licenses\\WinSW-YamlDotNet.txt"],
+  ["화면과 서버에 들어간 npm 패키지", "app\\licenses\\npm.txt"],
+  ["화면 글꼴 아스타 산스", "app\\web\\dist\\licenses\\asta-sans-OFL.txt"],
+];
 
 /** 함께 넣은 프로그램 안내. */
 export function thirdPartyText(deps, version) {
@@ -250,7 +294,9 @@ export function thirdPartyText(deps, version) {
     "  설치 파일에 그대로 넣어 두고, 런타임이 없는 PC에만 설치 중에 실행합니다.",
     "",
   );
-  lines.push("Node.js의 라이선스 전문은 node\\LICENSE에 있습니다.", "");
+  lines.push("라이선스 전문(설치 폴더 기준)", "");
+  for (const [what, where] of LICENSE_PLACES) lines.push(`- ${what}: ${where}`);
+  lines.push("");
   return lines.join("\r\n");
 }
 
@@ -459,11 +505,15 @@ async function main() {
   const pgsql = path.join(work, "pg", "pgsql");
   if (!fs.existsSync(pgsql)) fail("PostgreSQL 묶음에 pgsql 폴더가 없어요.");
   copyFiltered(pgsql, path.join(stage, "pgsql"), "", keepPgPath);
-  for (const f of ["server_license.txt", "commandlinetools_3rd_party_licenses.txt"]) {
-    const t = fs.readFileSync(path.join(pgsql, f), "utf8");
-    console.log(`시험 출력 ${f} ${t.length}`);
-    for (const [i, l] of t.split(/\r?\n/).entries()) if (/copyright|licen[sc]e|^[-=*#]{4,}|version \d/i.test(l)) console.log(`시험 ${i} ${l.slice(0, 160)}`);
-  }
+  // 고지: 묶음에 든 라이선스 글이 함께 들어가고, bin의 DLL이 모두 그 글에 있는 것인지 본다.
+  const pgNotice = (name) => {
+    const f = path.join(stage, "pgsql", name);
+    if (!fs.existsSync(f)) fail(`PostgreSQL 묶음에 ${name}이 없어요.`);
+    return fs.readFileSync(f, "utf8");
+  };
+  pgNotice("server_license.txt");
+  const unlisted = unlistedPgDlls(fs.readdirSync(path.join(stage, "pgsql", "bin")), pgNotice(PG_LIB_NOTICE));
+  if (unlisted.length) fail(`${PG_LIB_NOTICE}에 라이선스가 없는 DLL이에요: ${unlisted.join(", ")}`);
   for (const need of ["pg_ctl.exe", "postgres.exe", "initdb.exe", "psql.exe", "pg_dump.exe", "pg_restore.exe"]) {
     if (!fs.existsSync(path.join(stage, "pgsql", "bin", need))) fail(`PostgreSQL 묶음에 bin\\${need}가 없어요.`);
   }
@@ -482,11 +532,9 @@ async function main() {
   const winsw = await fetchDep("winsw", deps.winsw, cache, requirePinned);
   fs.mkdirSync(path.join(stage, "winsw"));
   fs.copyFileSync(winsw, path.join(stage, "winsw", "WinSW.exe"));
-  {
-    const b = fs.readFileSync(winsw);
-    console.log("시험 출력 winsw", b.length);
-    for (const w of ["log4net", "YamlDotNet", "SharpZipLib", "SharpCompress", "coreclr", "System.Private.CoreLib", ".NETCoreApp,Version=", ".NETFramework,Version="]) console.log("시험 winsw", w, b.includes(Buffer.from(w)) || b.includes(Buffer.from(w, "utf16le")), b.indexOf(w) >= 0 ? b.subarray(b.indexOf(w), b.indexOf(w) + 60).toString("latin1").replace(/[^ -~]/g, ".") : "");
-  }
+
+  fs.cpSync(path.join(root, "packaging", "windows", "licenses"), path.join(stage, "licenses"), { recursive: true });
+  for (const [what, where] of LICENSE_PLACES) if (!fs.existsSync(path.join(stage, ...where.split("\\")))) fail(`${what}의 라이선스 글(${where})이 없어요.`);
 
   fs.writeFileSync(path.join(stage, "install-layout.json"), `${JSON.stringify({ kind: "exe" })}\n`);
   fs.writeFileSync(path.join(stage, "THIRD-PARTY.txt"), `\uFEFF${thirdPartyText(deps, version)}`);

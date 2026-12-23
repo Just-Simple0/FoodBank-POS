@@ -116,7 +116,7 @@ jobs:
           # old: 런타임이 오래된 것처럼 다뤄 함께 넣은 vc_redist.x64.exe를 실제로 실행한다.
           if (-not (Select-String -Path install.log -Pattern 'vc_redist exit' -SimpleMatch -Quiet)) { Get-Content install.log; throw "런타임 설치 경로를 거치지 않았어요" }
           $root = "$env:ProgramFiles\FoodBankPOS"
-          foreach ($f in 'install-layout.json','node\node.exe','pgsql\bin\pg_ctl.exe','winsw\WinSW.exe','app\pos.cmd','app\server\dist\cli.js') {
+          foreach ($f in 'install-layout.json','node\node.exe','pgsql\bin\pg_ctl.exe','winsw\WinSW.exe','app\pos.cmd','app\server\dist\cli.js','THIRD-PARTY.txt','licenses\WinSW.txt','pgsql\commandlinetools_3rd_party_licenses.txt') {
             if (-not (Test-Path "$root\$f")) { throw "$f 이(가) 없어요" }
           }
           $machinePath = [Environment]::GetEnvironmentVariable('Path', 'Machine')
