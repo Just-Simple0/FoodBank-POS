@@ -1,5 +1,8 @@
 import { render, screen, waitFor, within } from "@testing-library/react";
-import { describe, expect, it } from "vitest";
+import userEvent from "@testing-library/user-event";
+import { useState } from "react";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { stubAnimate } from "../test/motion";
 import { ConfirmDialog } from "./ConfirmDialog";
 
 describe("ConfirmDialog", () => {
@@ -35,5 +38,49 @@ describe("ConfirmDialog", () => {
     const confirm = await screen.findByRole("button", { name: "대기에서 빼기" });
     await waitFor(() => expect(confirm).toHaveFocus());
     expect(confirm).toHaveAttribute("aria-keyshortcuts", "Enter");
+  });
+
+  describe("실행하면 창을 띄운 판까지 없어질 때(고객·상품 지우기)", () => {
+    let stub: ReturnType<typeof stubAnimate>;
+    afterEach(() => {
+      stub.restore();
+      vi.restoreAllMocks();
+    });
+    function Panel({ keep = false }: { keep?: boolean }) {
+      const [shown, setShown] = useState(true);
+      const [open, setOpen] = useState(true);
+      return shown ? (
+        <ConfirmDialog open={open} onOpenChange={setOpen} title="지울까요?" description="되돌릴 수 없어요." confirmLabel="지우기" destructive onConfirm={() => void (keep || setShown(false))} />
+      ) : null;
+    }
+    const setup = async (keep?: boolean) => {
+      stub = stubAnimate();
+      vi.spyOn(Element.prototype, "getBoundingClientRect").mockReturnValue(new DOMRect(300, 200, 440, 200));
+      render(<Panel keep={keep} />);
+      await userEvent.click(screen.getByRole("button", { name: "지우기" }));
+    };
+    const left = () => [...document.querySelectorAll<HTMLElement>("[data-leaving]")];
+
+    it("창과 가림막은 누를 수 없는 그림으로 남아 옅어진다. 단축키를 막는 창으로 세지 않는다", async () => {
+      await setup();
+      await waitFor(() => expect(left()).toHaveLength(2));
+      expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument();
+      expect(document.querySelector('[role="alertdialog"]')).toBeNull();
+      const [scrim, dialog] = left();
+      expect(dialog).toHaveTextContent("지울까요?");
+      for (const el of [scrim!, dialog!]) {
+        expect(el).toHaveAttribute("inert");
+        const p = stub.played.find((x) => x.el === el)!;
+        expect(p.frames).toMatchObject([{ opacity: 1 }, { opacity: 0 }]);
+        p.finish();
+      }
+      expect(left()).toHaveLength(0);
+    });
+
+    it("판이 남아 있으면 창이 스스로 닫히고 그림을 남기지 않는다", async () => {
+      await setup(true);
+      await waitFor(() => expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument());
+      expect(left()).toHaveLength(0);
+    });
   });
 });

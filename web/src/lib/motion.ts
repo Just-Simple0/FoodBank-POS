@@ -83,8 +83,8 @@ export const clearLeaving = (box: Element | null) => box?.querySelectorAll(LEAVI
  * 화면 쪽에서는 이미 바뀐 것이라 단축키·저장·초점이 이것을 기다리지 않는다. at은 원래 있던 자리(화면 좌표).
  * 움직임이 끝나면 지운다. 바쁜 PC에서 지우는 일이 늦어져도 끝 모습(보이지 않음)으로 남는다.
  */
-export function leaveBehind(el: HTMLElement, box: HTMLElement, at: DOMRect, frames: Keyframe[], ms: number, ease: Ease = EASE, zIndex = 20) {
-  if (!canMove() || at.width === 0) return;
+export function leaveBehind(el: HTMLElement, box: HTMLElement, at: DOMRect, frames: Keyframe[], ms: number, ease: Ease = EASE, zIndex = 20): Animation | null {
+  if (!canMove() || at.width === 0) return null;
   const from = box.getBoundingClientRect();
   el.setAttribute("inert", "");
   el.setAttribute("aria-hidden", "true");
@@ -115,8 +115,12 @@ export function leaveBehind(el: HTMLElement, box: HTMLElement, at: DOMRect, fram
   });
   box.append(el);
   const a = play(el, [{ opacity: 1, ...frames[0] }, { opacity: 1, ...frames[1] }], ms, ease);
-  if (!a) return el.remove();
+  if (!a) {
+    el.remove();
+    return null;
+  }
   a.onfinish = a.oncancel = () => el.remove();
+  return a;
 }
 
 /** 넘겨 둔 자리(scrollTop)는 문서에서 떼면 사라진다. 다시 붙인 뒤 되돌리는 함수를 준다. */

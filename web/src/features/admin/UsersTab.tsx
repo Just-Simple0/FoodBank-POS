@@ -319,13 +319,13 @@ export function UsersTab({ target }: { target: UserTarget | null }) {
         run: () =>
           act([u], async () => {
             await revokeDevice(d.id);
-            toastSuccess(`${josa(d.name, "을/를")} 해제했어요.`);
+            toastSuccess(`${d.name} 기기를 해제했어요.`);
           }),
       }),
     unblock: (u, d) =>
       direct([u], async () => {
         await unblockDevice(d.id);
-        toastSuccess(`${josa(d.name, "을/를")} 다시 허용했어요. 다음에 접속할 때 자리가 있으면 등록돼요.`);
+        toastSuccess(`${d.name} 기기를 다시 허용했어요. 다음에 접속할 때 자리가 있으면 등록돼요.`);
       }),
   };
 
@@ -557,7 +557,7 @@ export function UsersTab({ target }: { target: UserTarget | null }) {
       <SplitView panel={panel}>
         <div className="flex shrink-0 flex-wrap items-center gap-x-3 gap-y-2.5">
           {/* 판이 열려 목록이 좁으면 고르기 하나만 떨어지지 않게, 찾기 칸 한 줄 · 고르기 둘 한 줄로. */}
-          <div role="search" className={cn("relative min-w-[180px] flex-1 basis-[200px]", split && "max-[1399px]:basis-full")}>
+          <div role="search" data-grow className={cn("relative min-w-[180px] flex-1 basis-[200px]", split && "max-[1399px]:basis-full")}>
             <Icon name="search" size={18} className="pointer-events-none absolute top-1/2 left-3.5 -translate-y-1/2 text-mut" />
             <input
               ref={searchRef}

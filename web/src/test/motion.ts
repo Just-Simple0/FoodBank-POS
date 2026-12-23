@@ -8,6 +8,9 @@ export interface Played {
   frames: Keyframe[] | PropertyIndexedKeyframes;
   ms: number;
   finish: () => void;
+  /** 움직이는 가운데(0~1)에 있는 것으로. */
+  at: (progress: number) => void;
+  cancelled: () => boolean;
 }
 
 /** jsdom에 없는 element.animate를 흉내 낸다. 이것을 부른 시험만 움직인다(부르지 않으면 모두 바로 바뀐다). 끝나면 restore로 되돌린다. */
@@ -15,8 +18,19 @@ export function stubAnimate() {
   const played: Played[] = [];
   const proto = Element.prototype as { animate?: unknown };
   proto.animate = function (this: Element, frames: Played["frames"], opts: KeyframeAnimationOptions) {
-    const a = { onfinish: null as null | (() => void), oncancel: null as null | (() => void), cancel: () => a.oncancel?.(), finish: () => a.onfinish?.() };
-    played.push({ el: this, frames, ms: Number(opts.duration), finish: () => act(() => a.onfinish?.()) });
+    let progress: number | null = null;
+    let cancelled = false;
+    const a = {
+      onfinish: null as null | (() => void),
+      oncancel: null as null | (() => void),
+      cancel() {
+        cancelled = true;
+        a.oncancel?.();
+      },
+      finish: () => a.onfinish?.(),
+      effect: { getComputedTiming: () => ({ progress }) },
+    };
+    played.push({ el: this, frames, ms: Number(opts.duration), finish: () => act(() => a.onfinish?.()), at: (p) => (progress = p), cancelled: () => cancelled });
     return a;
   };
   return { played, restore: () => void delete proto.animate };

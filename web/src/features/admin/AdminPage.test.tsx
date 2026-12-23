@@ -381,10 +381,12 @@ describe("사용자 관리", () => {
     const ask = await screen.findByRole("alertdialog", { name: "office-desk-2 해제" });
     await u.click(within(ask).getByRole("button", { name: "기기 해제" }));
     await waitFor(() => expect(sent(calls, "POST", "/api/admin/devices/5/revoke")).toHaveLength(1));
+    // 받침을 알 수 없는 영문 이름 뒤에 "을(를)"이 붙지 않게
+    expect(await screen.findByText("office-desk-2 기기를 해제했어요.")).toBeInTheDocument();
     await waitFor(() => expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument());
     expect(document.activeElement).toHaveTextContent("office-desk-2");
     await u.click(within(panel).getByRole("button", { name: "old-tablet 다시 허용" }));
-    expect(await screen.findByText(/old-tablet을\(를\) 다시 허용했어요/)).toBeInTheDocument();
+    expect(await screen.findByText(/old-tablet 기기를 다시 허용했어요/)).toBeInTheDocument();
     expect(sent(calls, "POST", "/api/admin/devices/6/unblock")).toHaveLength(1);
   });
 

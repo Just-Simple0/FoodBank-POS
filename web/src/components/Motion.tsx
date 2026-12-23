@@ -1,7 +1,7 @@
 import { LazyMotion } from "motion/react";
 import * as m from "motion/react-m";
 import { createContext, startTransition, useContext, useEffect, useLayoutEffect, useRef, useState, type ComponentProps, type ReactNode, type RefObject } from "react";
-import { clearLeaving, DUR, EASE, EASE_MOVE, leaveBehind, play, useCanMove, type Ease } from "../lib/motion";
+import { canMove, clearLeaving, DUR, EASE, EASE_MOVE, keepScroll, leaveBehind, play, useCanMove, type Ease } from "../lib/motion";
 
 type Features = typeof import("../lib/motionFeatures").domLayout;
 
@@ -90,3 +90,50 @@ export function MotionItem({ place, ...rest }: Omit<ComponentProps<typeof m.li>,
 
 /** 고른 것의 표시(탭 밑줄, 조각 바탕)가 앞 자리에서 옮겨 온다. */
 export const markMotion = (moves: boolean, id: string, place: string) => (moves ? { layoutId: id, layoutDependency: place, transition: MOVE } : {});
+
+/**
+ * 떠 있는 판이나 창을 부르는 쪽이 통째로 지웠을 때(지우고 나면 그 창을 띄운 판까지 없어진다) 나가는 모습만 그림으로 남긴다. 가림막도 함께 옅어진다.
+ * 창 안에 둔다. 스스로 닫히는 중이면(data-state="closed") 이미 옅어지고 있으니 아무 일도 하지 않는다.
+ */
+export function LeaveImage({
+  box,
+  scrim,
+  out,
+  ms,
+  scrimMs,
+  ease,
+}: {
+  box: RefObject<HTMLElement | null>;
+  scrim: RefObject<HTMLElement | null>;
+  /** 다 나간 모습. at은 있던 자리. */
+  out: (at: DOMRect) => Keyframe;
+  ms: number;
+  scrimMs: number;
+  ease?: Ease;
+}) {
+  // 지워질 때는 바깥의 ref가 먼저 비므로 떠 있는 동안 적어 둔다.
+  const shown = useRef<[HTMLElement, HTMLElement] | null>(null);
+  useEffect(() => {
+    if (box.current && scrim.current) shown.current = [box.current, scrim.current];
+  });
+  useLayoutEffect(
+    () => () => {
+      if (!shown.current || !canMove()) return;
+      const [el, back] = shown.current;
+      if (el.dataset.state === "closed") return;
+      const at = el.getBoundingClientRect();
+      const restore = keepScroll(el);
+      queueMicrotask(() => {
+        if (el.isConnected) return;
+        const { body } = document;
+        leaveBehind(back, body, new DOMRect(0, 0, window.innerWidth, window.innerHeight), [{}, { opacity: 0 }], scrimMs, undefined, 40);
+        leaveBehind(el, body, at, [{ transform: "none" }, out(at)], ms, ease, 50);
+        restore();
+      });
+    },
+    // 지워질 때 한 번. 나가는 모습은 바뀌지 않는다.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [],
+  );
+  return null;
+}
