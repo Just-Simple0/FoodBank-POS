@@ -349,7 +349,11 @@ describe("줄의 움직임", () => {
 
   it("새로 받지 못해 앞 값이 남아 있으면 물들이지 않고, 나중에 새 값이 오면 물들인다", () => {
     vi.useFakeTimers();
-    const at = (data: Row[], over: { refreshing?: boolean; stale?: boolean } = {}) => <DataTable label="표" columns={columns} data={data} getRowId={(r) => String(r.id)} savedList="products" onOpenRow={() => {}} {...over} />;
+    function Page({ data, ...over }: { data: Row[]; refreshing?: boolean; stale?: boolean }) {
+      useKeepSaved("products", !!over.stale);
+      return <DataTable label="표" columns={columns} data={data} getRowId={(r) => String(r.id)} savedList="products" onOpenRow={() => {}} {...over} />;
+    }
+    const at = (data: Row[], over: { refreshing?: boolean; stale?: boolean } = {}) => <Page data={data} {...over} />;
     const { rerender } = render(at(some));
     markSaved("products", [2], ["name"]);
     rerender(at(some, { refreshing: true }));
@@ -394,12 +398,13 @@ describe("줄의 움직임", () => {
     expect(names()).toHaveLength(4);
   });
 
-  it("오류 카드에서 다시 받는 답이 늦어도, 목록이 온 때부터 세어 물들인다", async () => {
+  it("오류 카드에서 다시 받는 답이 늦거나 또 실패해도, 목록이 온 때부터 세어 물들인다", async () => {
     vi.useFakeTimers();
     let answer!: (rows: Row[]) => void;
+    let fail!: (e: Error) => void;
     let tries = 0;
     function Page() {
-      const list = useQuery({ queryKey: ["줄"], retry: false, queryFn: () => (++tries === 1 ? Promise.reject(new Error("끊김")) : new Promise<Row[]>((r) => (answer = r))) });
+      const list = useQuery({ queryKey: ["줄"], retry: false, queryFn: () => (++tries === 1 ? Promise.reject(new Error("끊김")) : new Promise<Row[]>((ok, no) => ((answer = ok), (fail = no)))) });
       useKeepSaved("products", !list.isSuccess);
       if (list.isError) return <button onClick={() => void list.refetch()}>다시 시도</button>;
       // 다시 받는 동안에는 화면들처럼 뼈대만 있는 표가 보인다.
@@ -413,6 +418,11 @@ describe("줄의 움직임", () => {
     );
     markSaved("products", [2], ["name"]);
     await pass(100);
+    // 다시 받아도 또 못 받고, 한참 뒤에 한 번 더 받는다.
+    fireEvent.click(screen.getByRole("button", { name: "다시 시도" }));
+    await pass(20_000);
+    fail(new Error("또 끊김"));
+    await pass(20_000);
     fireEvent.click(screen.getByRole("button", { name: "다시 시도" }));
     await pass(20_000);
     expect(screen.getByRole("table", { name: "표" })).toBeInTheDocument();
