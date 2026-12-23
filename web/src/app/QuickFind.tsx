@@ -16,7 +16,7 @@ import { formatDay, formatPhone } from "../lib/format";
 import { josa } from "../lib/josa";
 import { formatPoints, isEan13 } from "../lib/points";
 import { rem } from "../lib/textSize";
-import { matchScreens, type Screen } from "./screens";
+import { hiddenScreen, matchScreens, type Screen } from "./screens";
 
 /** 묶음마다 보여 줄 수. 더 있으면 '더 보기'로 그 탭의 검색으로 넘긴다. */
 const PER_GROUP = 5;
@@ -262,7 +262,9 @@ function Finder({ manager, onChoose }: { manager: boolean; onChoose: (item: Item
   const nothing = showData && settled && items.length === 0;
   /** 숫자만 쳤으면 새 고객 이름이 아니라 바코드(나 전화 끝자리)다. 스캐너가 뒤에 보내는 Enter로 고객 추가 판이 열리지 않게 등록을 권하지 않는다. */
   const digits = /^\d+$/.test(typed);
-  const canRegister = nothing && !digits;
+  /** 화면 이름을 쳤는데 이 사람에게는 없는 화면이면 고객으로 등록하라고 하지 않는다. */
+  const hidden = nothing ? hiddenScreen(typed, manager) : undefined;
+  const canRegister = nothing && !digits && !hidden;
   /**
    * Enter로 바로 등록하는 것은 책임자만. 담당자의 찾기에는 지원이 멈춘 고객이 나오지 않고, 있는지도 알려 주지 않는다(설계 3장).
    * 전에 오신 분을 무심코 새로 등록하지 않게, 담당자는 안내를 읽고 단추를 직접 누른다.
@@ -366,6 +368,10 @@ function Finder({ manager, onChoose }: { manager: boolean; onChoose: (item: Item
                     고객 등록하기
                   </Button>
                 </>
+              ) : hidden ? (
+                <p className="keep-lines text-[14px] text-mut">
+                  {`그 이름의 화면은 ${hidden.managerOnly ? "책임자" : "담당자"}만 볼 수 있어요.\n고객이나 상품을 찾는 중이면 이름을 더 적어 주세요.`}
+                </p>
               ) : (
                 <p className="keep-lines text-[14px] text-mut">
                   {isEan13(typed)

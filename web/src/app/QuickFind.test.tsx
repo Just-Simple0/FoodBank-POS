@@ -289,6 +289,20 @@ describe("전체 찾기(Ctrl+K)", () => {
     expect(await screen.findByRole("dialog", { name: "고객 추가" })).toBeInTheDocument();
   });
 
+  it("담당자가 책임자 화면의 이름을 치면 고객으로 등록하라고 하지 않는다", async () => {
+    mockFetch({
+      "GET /api/me": () => ({ body: staff() }),
+      "GET /api/customers?q=%EA%B4%80%EB%A6%AC": () => ({ body: page([]) }),
+      "GET /api/products/search?q=%EA%B4%80%EB%A6%AC": () => ({ body: { products: [] } }),
+    });
+    renderApp();
+    await screen.findByRole("navigation", { name: "메뉴" });
+    ctrlK();
+    await userEvent.type(await finder(), "관리");
+    expect(await screen.findByText(/그 이름의 화면은 책임자만 볼 수 있어요/)).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "고객 등록하기" })).toBeNull();
+  });
+
   it("고객만 없으면 조사를 받침에 맞춰 적는다", async () => {
     mockFetch({
       "GET /api/me": () => ({ body: me() }),
