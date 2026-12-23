@@ -67,7 +67,7 @@ export function UsersTab({ target }: { target: UserTarget | null }) {
   const me = useActiveMe();
   const qc = useQueryClient();
   const users = useUsers();
-  useKeepSaved("users", users.isError);
+  useKeepSaved("users", !users.isSuccess);
   const [q, setQ] = useState("");
   const [role, setRole] = useState<RoleFilter>("");
   const [status, setStatus] = useState<StatusFilter>("");

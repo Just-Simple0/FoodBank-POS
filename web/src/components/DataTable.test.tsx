@@ -1,3 +1,4 @@
+import { QueryClient, QueryClientProvider, useQuery } from "@tanstack/react-query";
 import { createColumnHelper } from "@tanstack/react-table";
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
@@ -391,6 +392,32 @@ describe("줄의 움직임", () => {
     vi.advanceTimersByTime(7000);
     rerender(<Page data={[...some, { id: 99, name: "늦은 줄" }]} />);
     expect(names()).toHaveLength(4);
+  });
+
+  it("오류 카드에서 다시 받는 답이 늦어도, 목록이 온 때부터 세어 물들인다", async () => {
+    vi.useFakeTimers();
+    let answer!: (rows: Row[]) => void;
+    let tries = 0;
+    function Page() {
+      const list = useQuery({ queryKey: ["줄"], retry: false, queryFn: () => (++tries === 1 ? Promise.reject(new Error("끊김")) : new Promise<Row[]>((r) => (answer = r))) });
+      useKeepSaved("products", !list.isSuccess);
+      if (list.data) return <DataTable label="표" columns={columns} data={list.data} getRowId={(r) => String(r.id)} savedList="products" onOpenRow={() => {}} />;
+      return <button onClick={() => void list.refetch()}>{list.isError ? "다시 시도" : "받는 중"}</button>;
+    }
+    const pass = (ms: number) => act(() => vi.advanceTimersByTimeAsync(ms));
+    render(
+      <QueryClientProvider client={new QueryClient()}>
+        <Page />
+      </QueryClientProvider>,
+    );
+    markSaved("products", [2], ["name"]);
+    await pass(100);
+    fireEvent.click(screen.getByRole("button", { name: "다시 시도" }));
+    await pass(20_000);
+    expect(screen.getByRole("button", { name: "받는 중" })).toBeInTheDocument();
+    answer(some);
+    await pass(100);
+    expect(stub.played.filter((p) => p.ms === DUR.saved)).toHaveLength(2);
   });
 
   it("판이 열린 줄은 판이 닫힐 때 물들고, 고친 칸은 더 진하다. 움직임 줄이기여도 보인다", () => {

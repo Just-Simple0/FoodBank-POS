@@ -24,11 +24,12 @@ export function markSaved(list: SavedList, ids: readonly number[], columns: read
 }
 
 /**
- * 목록을 받지 못해 표 대신 오류 카드가 보이는 동안(failed) 저장한 줄을 잊지 않게 한다. 표가 돌아오면 거기서부터 다시 센다.
+ * 보일 목록이 없는 동안(missing: 못 받아 오류 카드가 보이거나, 거기서 다시 받는 중) 저장한 줄을 잊지 않게 한다.
+ * 목록이 오면 거기서부터 다시 센다. 다시 받기 시작한 때부터 세면 느린 답을 기다리다 잊는다.
  */
-export function useKeepSaved(list: SavedList, failed: boolean) {
+export function useKeepSaved(list: SavedList, missing: boolean) {
   useEffect(() => {
-    if (!failed) return;
+    if (!missing) return;
     const mine = () => [...waiting].filter(([key]) => key.startsWith(`${list}/`)).map(([, w]) => w);
     const keep = () => mine().forEach((w) => (w.until = Infinity));
     keep();
@@ -37,7 +38,7 @@ export function useKeepSaved(list: SavedList, failed: boolean) {
       tables.delete(keep);
       for (const w of mine()) if (w.until === Infinity) w.until = Date.now() + KEEP_MS;
     };
-  }, [list, failed]);
+  }, [list, missing]);
 }
 
 /** 시험이 다음 시험에 저장한 줄을 남기지 않게. */

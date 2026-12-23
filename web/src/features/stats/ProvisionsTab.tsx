@@ -154,7 +154,7 @@ export function ProvisionsTab({ manager, openId }: { manager: boolean; openId: n
   const s = useListState<ProvisionSort>("date", "desc");
   const inverted = range.from > range.to;
   const list = useProvisionList({ ...range, ...s.search, sort: s.sort.id, dir: s.sort.dir, page: s.page, pageSize: s.pageSize }, !inverted);
-  useKeepSaved("provisions", list.isError);
+  useKeepSaved("provisions", !list.isSuccess);
   const data = inverted ? undefined : list.data;
   useClampPage(data, s.page, s.setPage);
   const rows = data?.provisions;

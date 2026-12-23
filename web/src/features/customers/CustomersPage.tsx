@@ -91,7 +91,7 @@ function CustomerList({ target, fromImport }: { target: EditorTarget | null; /**
   // 방금 추가했으면 그 고객들을 맨 앞에 둔다(이름 순서로는 어디 있는지 찾아야 한다). 찾는 조건을 바꾸면 푼다.
   const added = useJustAdded();
   const list = useCustomerList(added.ids.length ? { ...params, first: added.ids } : params);
-  useKeepSaved("customers", list.isError);
+  useKeepSaved("customers", !list.isSuccess);
   const [exporting, setExporting] = useState(false);
   const openId = target?.kind === "edit" ? target.id : null;
 
