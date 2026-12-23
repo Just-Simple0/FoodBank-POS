@@ -92,6 +92,17 @@ export function UsersTab({ target }: { target: UserTarget | null }) {
   }, []);
 
   const openId = target?.kind === "edit" ? target.id : null;
+  // 추가한 직원의 판(임시 PIN을 알려 주고)을 닫으면 새 줄이 어디에 들어갔는지 초록으로 보인다.
+  const added = useRef<{ id: number; opened: boolean } | null>(null);
+  useEffect(() => {
+    const a = added.current;
+    if (!a) return;
+    if (openId === a.id) a.opened = true;
+    else if (a.opened) {
+      added.current = null;
+      markSaved("users", [a.id]);
+    }
+  }, [openId]);
   const adding = target?.kind === "new";
   const split = target !== null;
   const { nav, open, close, follow, focusRow, focusRowsRef, takeFocus, onPanelKey } = usePanelList({
@@ -566,8 +577,7 @@ export function UsersTab({ target }: { target: UserTarget | null }) {
       onAdded={(id, name, pin) => {
         takeFocus.current = true;
         nav.open(`/admin/users/${id}`, true);
-        // 임시 PIN을 알려 주고 판을 닫으면 새 줄이 어디에 들어갔는지 초록으로 보인다.
-        markSaved("users", [id], [], 5 * 60_000);
+        added.current = { id, opened: false };
         setGiven({ name, pin });
       }}
       refresh={() => refreshAdmin(qc)}

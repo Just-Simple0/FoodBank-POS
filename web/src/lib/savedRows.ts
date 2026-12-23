@@ -14,11 +14,11 @@ const SETTLE_MS = 50;
 
 /**
  * 방금 저장한 것. 판이 닫혀 목록에 그 줄이 보이면 초록으로 한 번 물든다. 고친 칸(columns, 표의 열 id)은 더 진하게.
- * 판이 바로 닫히지 않는 곳(직원 추가 뒤의 임시 PIN과 그 사람의 판)은 keep을 넉넉히 준다.
+ * 판이 바로 닫히지 않는 곳(직원 추가 뒤의 그 사람의 판)은 닫힐 때 부른다.
  */
-export function markSaved(list: SavedList, ids: readonly number[], columns: readonly string[] = [], keep = KEEP_MS) {
+export function markSaved(list: SavedList, ids: readonly number[], columns: readonly string[] = []) {
   const from = Date.now() + SETTLE_MS;
-  for (const id of ids) waiting.set(`${list}/${id}`, { from, until: Date.now() + keep, columns });
+  for (const id of ids) waiting.set(`${list}/${id}`, { from, until: Date.now() + KEEP_MS, columns });
   // 시계와 타이머가 1ms쯤 어긋날 수 있어 조금 더 기다린다. 이르게 보면 다시 볼 기회가 없다.
   setTimeout(() => tables.forEach((look) => look()), SETTLE_MS + 10);
 }

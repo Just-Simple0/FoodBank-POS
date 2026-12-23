@@ -58,7 +58,7 @@ export function NotificationsTab({ onGo }: { onGo: (tab: AdminTab, open?: number
   const rows = list.data ?? [];
   const waiting = openList.data?.length ?? 0;
   const stop = rows.find((n) => n.id === active)?.id ?? rows[0]?.id;
-  const focusRow = (i: number) => listRef.current?.querySelectorAll<HTMLElement>("li")[i]?.focus();
+  const focusRow = (i: number) => listRef.current?.querySelectorAll<HTMLElement>("li:not([data-leaving])")[i]?.focus();
 
   // 다른 화면에서 뒤로 돌아오면 초점이 아무 데도 없다. 떠날 때 누른 알림으로, 없어졌으면 첫 알림으로.
   const arrived = useRef(false);
@@ -85,7 +85,7 @@ export function NotificationsTab({ onGo }: { onGo: (tab: AdminTab, open?: number
       // 확인한 줄이 빠지면(확인 단추가 사라지면) 그 자리의 줄로, 줄이 없으면 보기 고르는 칸으로.
       requestAnimationFrame(() => {
         if (document.activeElement && document.activeElement !== document.body) return;
-        const left = listRef.current?.querySelectorAll("li").length ?? 0;
+        const left = listRef.current?.querySelectorAll("li:not([data-leaving])").length ?? 0;
         if (left) focusRow(Math.min(at, left - 1));
         else document.querySelector<HTMLElement>("#notification-view input:checked")?.focus();
       });
@@ -120,7 +120,7 @@ export function NotificationsTab({ onGo }: { onGo: (tab: AdminTab, open?: number
     );
   else
     body = (
-      <ul key={view} ref={listRef} aria-label="알림" aria-busy={list.isFetching || undefined} className="relative min-h-0 flex-1 overflow-y-auto overscroll-contain rounded-note ring-1 ring-line ring-inset">
+      <ul key={`${view}-${list.isPlaceholderData}`} ref={listRef} aria-label="알림" aria-busy={list.isFetching || undefined} className="relative min-h-0 flex-1 overflow-y-auto overscroll-contain rounded-note ring-1 ring-line ring-inset">
         <MotionList>
           {rows.map((n, i) => {
             const { text, tab } = notificationText(n, userName);

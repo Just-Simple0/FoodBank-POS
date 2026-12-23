@@ -53,8 +53,8 @@ describe("목록 옆 판의 들고 남", () => {
   it("판의 내용은 처음 채워질 때만 스며 나온다. 다른 줄로 옮겨 받는 동안에는 앞 내용의 그림을 두고, 오래 걸리면 걷는다", () => {
     vi.useFakeTimers();
     try {
-      const panel = (shown: string | null) => (
-        <SidePanel title="정보" onClose={() => {}} shown={shown}>
+      const panel = (shown: string | null, key = "", keyed = false) => (
+        <SidePanel key={keyed ? key : "a"} title="정보" onClose={() => {}} shown={shown}>
           {shown === null ? <p>받는 중</p> : <input aria-label="이름" defaultValue={shown} key={shown} />}
         </SidePanel>
       );
@@ -74,6 +74,13 @@ describe("목록 옆 판의 들고 남", () => {
       act(() => vi.advanceTimersByTime(300));
       expect(kept()).toBeNull();
       rerender(panel("최넷"));
+      expect(fades()).toBe(2);
+      // 줄마다 판을 새로 그리는 화면(상품)도 같다.
+      rerender(panel("최넷", "4", true));
+      rerender(panel(null, "5", true));
+      expect(kept()!.querySelector("input")!.value).toBe("최넷");
+      rerender(panel("오다섯", "5", true));
+      expect(kept()).toBeNull();
       expect(fades()).toBe(2);
     } finally {
       vi.useRealTimers();
@@ -211,6 +218,7 @@ describe("목록 옆 판의 들고 남", () => {
     const cell = (name: string) => screen.getByRole("cell", { name });
     const sheet = () => [...document.querySelectorAll<HTMLElement>("[data-leaving]")].find((el) => el.matches(".rounded-panel"));
     const FADE = [{ opacity: 0 }, { opacity: 1 }];
+    const SOFT = [{ opacity: 0.45 }, { opacity: 1 }];
 
     it("열 때 겹쳐 두는 것은 글 없는 바탕뿐이고, 옛 폭에서 새 폭까지 판과 같은 시간으로 줄어든다", () => {
       const { rerender } = render(list({ open: false }));
@@ -229,14 +237,13 @@ describe("목록 옆 판의 들고 남", () => {
       expect(sheet()).toBeUndefined();
     });
 
-    it("제자리에 있는 글은 가만히 두고, 자리가 바뀐 글은 옛 자리에서 옮겨 온다. 한 장면도 비지 않는다", () => {
+    it("제자리에 있는 글은 가만히 두고, 자리가 바뀐 글은 새 자리에서 반쯤 보이는 데서부터 또렷해진다. 한 장면도 비지 않는다", () => {
       const { rerender } = render(list({ open: false }));
       rerender(list({ open: true }));
       expect(of(cell("쌀"))).toEqual([]);
-      const slide = [{ transform: expect.stringMatching(/^translate\([1-9]\d*px, 0px\)$/) }, { transform: "none" }];
-      expect(of(cell("쌀 방문"))).toEqual([slide]);
+      expect(of(cell("쌀 방문"))).toEqual([SOFT]);
       expect(of(screen.getByRole("columnheader", { name: "이름" }))).toEqual([]);
-      expect(of(screen.getByRole("columnheader", { name: "최근 방문" }))).toEqual([slide]);
+      expect(of(screen.getByRole("columnheader", { name: "최근 방문" }))).toEqual([SOFT]);
     });
 
     it("닫을 때는 넓은 새 목록의 오른쪽을 드러낼 뿐, 옛 목록이나 바탕을 겹치지 않는다. 그사이 줄이 바뀌어도 어긋나지 않는다", async () => {
@@ -254,7 +261,7 @@ describe("목록 옆 판의 들고 남", () => {
       expect(of(cell("늦은 것 방문"))).toEqual([]);
     });
 
-    it("줄 높이가 달라지는 표(제공 내역)도 글이 비지 않고 옛 자리에서 옮겨 온다", () => {
+    it("줄 높이가 달라지는 표(제공 내역)도 글이 비거나 미끄러져 겹치지 않는다", () => {
       const { rerender } = render(list({ open: true }));
       row = 80;
       // 재는 것은 바뀌기 앞뒤로 한 번씩이라, 앞에서는 50으로 재게 한다.
@@ -264,7 +271,7 @@ describe("목록 옆 판의 들고 남", () => {
         return measure.call(this);
       });
       rerender(list({ open: false }));
-      expect(of(cell("쌀"))).toEqual([[{ transform: expect.stringMatching(/^translate\(0px, -\d+px\)$/) }, { transform: "none" }]]);
+      expect(of(cell("쌀"))).toEqual([SOFT]);
     });
 
     it("도구 줄: 찾기 칸은 진짜 폭이 줄고 늘며, 옆 조각은 옛 자리에서 옮겨 오고, 없어지는 단추는 옅어진다", () => {

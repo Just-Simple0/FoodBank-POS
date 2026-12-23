@@ -1,7 +1,7 @@
 import { Dialog } from "radix-ui";
 import { useEffect, useId, useLayoutEffect, useRef, type FormEvent, type KeyboardEvent, type ReactNode, type RefObject } from "react";
 import { cn } from "../lib/cn";
-import { asPicture, canMove, clearLeaving, DUR, EASE_DRAWER, holdSide, keepScroll, leaveBehind, play, type Ease } from "../lib/motion";
+import { asPicture, canMove, clearLeaving, DUR, EASE_DRAWER, keepScroll, leaveBehind, play, type Ease } from "../lib/motion";
 import { maxWidthQuery } from "../lib/textSize";
 import { BeforeChange } from "./BeforeChange";
 import { IconButton } from "./Button";
@@ -136,6 +136,8 @@ const clipBand = (right: number) => ({ clipPath: `inset(0px ${right}px 0px 0px r
 /** 두 자리가 겹치는지. */
 const overlap = (a: DOMRect, b: DOMRect) => a.left < b.right && b.left < a.right && a.top < b.bottom && b.top < a.bottom;
 const FADE: Keyframe[] = [{ opacity: 0 }, { opacity: 1 }];
+/** 있던 글이 새 자리로 갈 때. 0에서 시작하면 한 장면 동안 표가 비어 번쩍인다. */
+const SOFT: Keyframe[] = [{ opacity: 0.45 }, { opacity: 1 }];
 const middle = (r: DOMRect | undefined) => (r ? r.top + r.height / 2 : 0);
 /** 움직이는 내내 그대로 두는 모습. */
 const hold = (style: Keyframe): Keyframe[] => [style, style];
@@ -144,7 +146,7 @@ const hold = (style: Keyframe): Keyframe[] => [style, style];
  * 목록을 여닫힌 모습으로 잇는다. 목록은 이미 끝 모습이고 하나뿐이다. 옛 목록을 겹쳐 놓고 맞추면 줄 수·열 폭·스크롤 막대가 하나만 달라도 두 벌로 보인다.
  * - 닫을 때: 넓은 새 목록의 오른쪽을 판이 나가는 만큼 드러낸다.
  * - 열 때: 좁은 새 목록 뒤에 글 없는 바탕(줄·머리줄의 띠)만 옛 폭으로 깔고, 판이 들어오는 만큼 줄인다.
- * - 제자리에 있는 글은 가만히 두고, 자리가 바뀐 글과 도구 줄의 조각은 옛 자리에서 옮겨 온다. 글이 한 장면이라도 비면 표가 번쩍인다. 새로 생긴 칸만 스며 나온다.
+ * - 제자리에 있는 글은 가만히 두고, 자리가 바뀐 글은 새 자리에서 반쯤 보이는 데서부터 또렷해진다. 옛 자리에서 미끄러지게 하면 줄 높이나 열 폭이 달라지는 표에서 글끼리 겹친다. 도구 줄의 조각은 옛 자리에서 옮겨 온다.
  * - 새로 생기는 조각은 그 자리를 아직 지나는 조각이 있으면 비켜난 뒤에 나타나고, 없어지는 조각은 그 자리로 오는 조각이 있으면 먼저 걷힌다.
  */
 function moveList(was: ListBefore, list: HTMLElement, box: HTMLElement, open: boolean): ListMove | null {
@@ -187,23 +189,13 @@ function moveList(was: ListBefore, list: HTMLElement, box: HTMLElement, open: bo
       go(card.querySelector("table")?.parentElement, hold({ scrollbarColor: "transparent transparent" }), ms);
     } else lead = go(card, edge(now.width), ms, EASE_DRAWER);
 
-    const scroller = card.querySelector("table")?.parentElement;
-    const fits = scroller && scroller.scrollWidth <= scroller.clientWidth;
-    let slid: Animation | null = null;
     for (const [el, r] of texts) {
       const from = was.texts.get(el);
-      if (!from) {
-        go(el, FADE, DUR.base);
-        continue;
-      }
-      // 칸의 글은 위아래 가운데에 있다. 줄 높이가 달라도 글이 있던 자리에서 온다.
       const side = getComputedStyle(el).textAlign === "right" ? "right" : "left";
-      const dx = from[side] - r[side];
-      const dy = middle(from) - was.cardTop - (middle(r) - at.top);
-      if (Math.abs(dx) >= 1 || Math.abs(dy) >= 1) slid = go(el, [{ transform: `translate(${dx}px, ${dy}px)` }, { transform: "none" }], ms, EASE_DRAWER) ?? slid;
+      const still = from && Math.abs(from[side] - r[side]) < 1 && Math.abs(middle(from) - was.cardTop - (middle(r) - at.top)) < 1;
+      // 있던 글은 비지 않게 반쯤 보이는 데서, 새로 생긴 칸은 처음부터.
+      if (!still) go(el, from ? SOFT : FADE, DUR.base);
     }
-    // 칸이 표 밖에서부터 옮겨 오는 동안 가로 스크롤 막대가 번쩍이지 않게.
-    if (slid && fits) holdSide(scroller, slid);
   }
 
   // 앞뒤로 다 있는 조각이 옛 자리와 새 자리 가운데 어디든 걸치는지.
@@ -403,16 +395,20 @@ export function SidePanel(props: SidePanelProps) {
     return () => window.removeEventListener("keydown", onKey);
   }, []);
 
+  const beforeSwap = useKeptPanel(ref, props.shown, !floating);
+
   if (!floating)
     return (
-      <aside
-        ref={ref}
-        tabIndex={-1}
-        aria-labelledby={titleId}
-        className={cn("side-panel flex min-h-0 min-w-0 flex-col rounded-panel bg-surface shadow-card outline-none", props.className)}
-      >
-        <PanelBody {...props} titleId={titleId} titleTag="h2" />
-      </aside>
+      <BeforeChange of={props.shown ?? null} onChange={beforeSwap}>
+        <aside
+          ref={ref}
+          tabIndex={-1}
+          aria-labelledby={titleId}
+          className={cn("side-panel flex min-h-0 min-w-0 flex-col rounded-panel bg-surface shadow-card outline-none", props.className)}
+        >
+          <PanelBody {...props} titleId={titleId} titleTag="h2" />
+        </aside>
+      </BeforeChange>
     );
 
   return (
@@ -458,71 +454,90 @@ export function SidePanel(props: SidePanelProps) {
   );
 }
 
-/** 이보다 오래 걸리면 앞 줄의 내용을 걷는다. */
-const KEEP_CONTENT_MS = 250;
-/** 판 본문의 그림. 넘긴 자리와 적힌 값까지 그대로. */
+/** 이보다 오래 걸리면 앞 줄의 판을 걷는다. */
+const KEEP_MS = 250;
+/** 방금 지워진 판의 그림. 다른 줄의 판이 새로 그려지는 화면(상품)에서 바로 이어 받는다. */
+const handed = new WeakMap<Element, HTMLElement>();
+/** 판의 그림. 넘긴 자리와 적힌 값까지 그대로. */
 function pictureOf(el: HTMLElement): HTMLElement {
   const copy = el.cloneNode(true) as HTMLElement;
   const to = copy.querySelectorAll<HTMLInputElement>("input, select, textarea");
   el.querySelectorAll<HTMLInputElement>("input, select, textarea").forEach((n, i) => {
-    to[i]!.value = n.value;
-    to[i]!.checked = n.checked;
+    if (n.type === "radio" || n.type === "checkbox") to[i]!.checked = n.checked;
+    else to[i]!.value = n.value;
   });
+  const restore = keepScroll(el, copy);
   asPicture(copy);
-  Object.assign(copy.style, { position: "absolute", left: `${el.offsetLeft}px`, top: `${el.offsetTop}px`, width: `${el.offsetWidth}px`, height: `${el.offsetHeight}px`, pointerEvents: "none", background: "var(--surface)" });
-  const top = el.scrollTop;
-  queueMicrotask(() => (copy.scrollTop = top));
+  Object.assign(copy.style, { position: "absolute", zIndex: "1", left: `${el.offsetLeft}px`, top: `${el.offsetTop}px`, width: `${el.offsetWidth}px`, height: `${el.offsetHeight}px`, pointerEvents: "none" });
+  queueMicrotask(restore);
   return copy;
 }
 
-function PanelBody({ title, description, onClose, onSubmit, top, children, shown, info, footer, bar, titleId, titleTag }: SidePanelProps & { titleId: string; titleTag: "h2" | "dialog" }) {
-  const titleClass = "text-[20px] leading-snug font-extrabold tracking-[-0.02em] text-forest";
-  const content = useRef<HTMLDivElement>(null);
-  const showed = useRef(shown);
-  /** 다른 줄로 옮겨 새 내용을 받는 동안 그 자리에 두는 앞 내용의 그림. */
-  const kept = useRef<HTMLElement | null>(null);
+/**
+ * 다른 줄로 옮겨 새 내용을 받는 잠깐 동안(shown이 null) 앞 판의 그림을 위에 둔다. 판이 하얗게 비었다 나오면 옮길 때마다 깜빡인다.
+ * 돌려주는 것: 문서가 바뀌기 바로 앞에 부를 함수, 그리고 내용이 스며 나올지(처음 채워질 때만).
+ */
+function useKeptPanel(ref: RefObject<HTMLElement | null>, shown: string | number | null | undefined, keep: boolean) {
   const before = useRef<HTMLElement | null>(null);
+  const kept = useRef<HTMLElement | null>(null);
+  const showed = useRef(shown);
+  const place = (copy: HTMLElement | null | undefined) => {
+    const el = ref.current;
+    if (!keep || !copy || !el?.parentElement) return;
+    el.parentElement.append(copy);
+    kept.current = copy;
+    setTimeout(() => {
+      copy.remove();
+      if (kept.current === copy) kept.current = null;
+    }, KEEP_MS);
+  };
+  useLayoutEffect(() => {
+    const el = ref.current;
+    const slot = el?.parentElement;
+    if (!keep || !el || !slot) return;
+    if (showed.current === null) place(handed.get(slot));
+    return () => {
+      kept.current?.remove();
+      if (showed.current == null || !canMove()) return;
+      handed.set(slot, pictureOf(el));
+      queueMicrotask(() => handed.delete(slot));
+    };
+    // 처음과 지워질 때만.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
   useLayoutEffect(() => {
     if (showed.current === shown) return;
     const was = showed.current;
     showed.current = shown;
-    const el = content.current;
-    const copy = before.current;
-    before.current = null;
     if (shown == null) {
-      if (!el || !copy) return;
-      // 받아 오는 잠깐 동안 판이 하얗게 비지 않게 한다. 오래 걸리면 걷어, 받는 중인 자리를 보인다.
-      el.parentElement!.append(copy);
-      kept.current = copy;
-      const timer = setTimeout(() => drop(copy), KEEP_CONTENT_MS);
-      return () => clearTimeout(timer);
+      place(before.current);
+      before.current = null;
+      return;
     }
     const waited = was == null && !kept.current;
-    if (kept.current) drop(kept.current);
-    // 처음 채워질 때만 스며 나온다. 줄을 옮길 때마다 하면 판이 깜빡인다.
-    if (waited) play(el, [{ opacity: 0 }, { opacity: 1 }], DUR.base);
+    kept.current?.remove();
+    kept.current = null;
+    if (waited) play(ref.current?.querySelector("[data-panel-content]"), FADE, DUR.base);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [shown]);
-  useEffect(() => () => kept.current?.remove(), []);
-  function drop(el: HTMLElement) {
-    el.remove();
-    if (kept.current === el) kept.current = null;
-  }
+  return () => {
+    before.current = shown == null && ref.current && canMove() ? pictureOf(ref.current) : null;
+  };
+}
+
+function PanelBody({ title, description, onClose, onSubmit, top, children, info, footer, bar, titleId, titleTag }: SidePanelProps & { titleId: string; titleTag: "h2" | "dialog" }) {
+  const titleClass = "text-[20px] leading-snug font-extrabold tracking-[-0.02em] text-forest";
   const inner = (
-    <BeforeChange
-      of={shown ?? null}
-      onChange={() => {
-        before.current = shown == null && content.current && canMove() ? pictureOf(content.current) : null;
-      }}
-    >
+    <>
       {top && <div className="mx-6 mt-2 flex shrink-0 flex-col items-stretch gap-2">{top}</div>}
-      <div ref={content} className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto overscroll-contain px-6 pt-3 pb-3">{children}</div>
+      <div data-panel-content className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto overscroll-contain px-6 pt-3 pb-3">{children}</div>
       {info && <div className="mr-5 mb-2.5 ml-6 shrink-0">{info}</div>}
       {bar ? (
         <div className="shrink-0 pt-1.5 pr-5 pb-[18px] pl-6">{bar}</div>
       ) : (
         footer && <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-t border-line2 pt-3.5 pr-5 pb-[18px] pl-6">{footer}</div>
       )}
-    </BeforeChange>
+    </>
   );
   return (
     <>
