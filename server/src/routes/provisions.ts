@@ -544,15 +544,15 @@ export function provisionsRouter(pool: Pool, deps: AccessDeps, now: () => Date):
       const { target, other, customers } = await loadTarget(c, id, { newCustomerId: body.customerId, swapId: body.swapWith?.id, lock: manager });
       checkVisible(manager, target, customers);
       if (target.version !== body.version) throw provisionStale();
-      const swap = body.swapWith && other ? { other, version: body.swapWith.version, who: checkSwap(manager, target, other, body.swapWith.version, customers) } : undefined;
-      const changes = planChanges(target, swap ? { ...body, customerId: swap.who.to.id } : body);
+      const swap = body.swapWith && { version: body.swapWith.version, ...checkSwap(manager, target, other, body.swapWith.version, customers) };
+      const changes = planChanges(target, swap ? { ...body, customerId: swap.to.id } : body);
       if (!manager) await refuseSecondRequest(c, id, swap?.other.id);
-      const next = swap ? swap.who.to : changes.customerId ? checkNewCustomer(manager, changes.customerId.to, customers) : undefined;
+      const next = swap ? swap.to : changes.customerId ? checkNewCustomer(manager, changes.customerId.to, customers) : undefined;
       const handler = changes.handledBy ? await checkHandler(c, changes.handledBy.to) : undefined;
       if (!manager) {
         // 새 고객의 한 달 한 번·분기 생명사랑은 요청할 때 먼저 보고(바로 알리려고), 승인할 때 다시 본다.
         const limits = swap
-          ? await checkSwapLifelove(c, target, swap.other, swap.who, body.confirm.lifeloveRepeat)
+          ? await checkSwapLifelove(c, target, swap.other, swap, body.confirm.lifeloveRepeat)
           : next
             ? await checkNewCustomerLimits(c, target, next.id, body.confirm.lifeloveRepeat)
             : { lifeloveRepeat: null };

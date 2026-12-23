@@ -190,6 +190,8 @@ describe("감사 로그 내용", () => {
   });
 
   it("정리·백업·요청", () => {
+    expect(auditDetail(log({ type: "provision_update", data: { provisionId: 7, swappedProvisionId: 9 } }))).toBe("다른 제공과 고객 맞바꾸기");
+    expect(auditDetail(log({ type: "provision_update", data: { provisionId: 7, handledBy: true } }))).toBe("");
     expect(auditDetail(log({ type: "records_purged", data: { cutoff: "2023-12-16", provisions: 3, visits: 2, auditLogs: 0 } }))).toBe("2023. 12. 16. 이전 5건");
     expect(auditDetail(log({ type: "backup_exported", data: { size: 3 * 1024 * 1024 } }))).toBe("3MB");
     expect(auditTypeLabel("provision_note_changed")).toBe("제공 비고 수정");

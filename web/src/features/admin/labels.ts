@@ -501,6 +501,8 @@ export function auditDetail(l: AuditLog): string {
     case "approval_rejected":
     case "approval_cancelled":
       return `${approvalTypeLabel(str(d.type))} · 요청 ${str(d.approvalId)}번`;
+    case "provision_update":
+      return d.swappedProvisionId !== undefined ? "다른 제공과 고객 맞바꾸기" : "";
     case "provision_note_changed":
     case "customer_note_changed":
       return `${shown(d.from)} → ${shown(d.to)}`;

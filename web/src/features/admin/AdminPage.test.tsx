@@ -1242,6 +1242,30 @@ describe("승인 요청", () => {
     expect(posted(calls, 14, "approve")).toEqual([]);
   });
 
+  it("맞바꾸기 요청은 두 제공을 함께 보이고, 상대 제공만 지워졌으면 그렇게 알린다(#21)", async () => {
+    const swap = approval({
+      id: 21,
+      type: "provision_update",
+      targetId: 7,
+      payload: {
+        version: 0,
+        summary: { customerName: "김하늘", providedAt: "2026-12-03T01:00:00.000Z", newCustomerName: "박구름" },
+        swap: { id: 9, version: 0, providedAt: "2026-12-10T01:00:00.000Z", lifelove: false, total: 6, items: [{ name: "쌀", quantity: 1 }] },
+      },
+      changes: { customerId: { from: 3, to: 4 } },
+      provision: { handledBy: "a", handlerName: "이솔", total: 3, items: [{ name: "김", quantity: 1 }] },
+    });
+    server([{ ...swap, targetGone: true }]);
+    renderApp("/admin/requests/21");
+    const panel = await screen.findByRole("complementary", { name: "제공 내역 수정 요청" });
+    expect(within(panel).getByRole("row", { name: "고객 김하늘 박구름" })).toBeInTheDocument();
+    expect(within(panel).getByRole("row", { name: "맞바꿀 제공의 고객 박구름 김하늘" })).toBeInTheDocument();
+    expect(panel).toHaveTextContent("12. 10. 10:00 제공 · 쌀 · 6점");
+    expect(within(panel).getByText("맞바꿀 제공이 지금은 없어요")).toBeInTheDocument();
+    expect(within(panel).queryByText("지금은 없는 제공 내역이에요")).toBeNull();
+    expect(within(panel).getByRole("button", { name: /^승인/ })).toBeDisabled();
+  });
+
   it("목록을 불러오지 못하면 알리고 다시 불러온다", async () => {
     const u = userEvent.setup();
     let ok = false;

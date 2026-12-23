@@ -861,6 +861,11 @@ describe("같은 달 두 제공의 고객 맞바꾸기(#21)", () => {
     assert.deepEqual([await visitDays(a), await visitDays(b)], [["2026-12-10"], ["2026-12-03"]]);
     const log = (await pool.query("SELECT data FROM audit_logs WHERE type = 'provision_update'")).rows[0].data;
     assert.deepEqual(log, { provisionId: p, version: 1, fromCustomerId: a, toCustomerId: b, swappedProvisionId: q });
+    // 감사 기록은 어느 고객으로 찾아도 나온다.
+    for (const name of ["가나다", "라마바"]) {
+      const found = (await as(manager).get("/api/admin/audit-logs", { q: name, who: "target" })).body.logs as { type: string }[];
+      assert.equal(found.filter((l) => l.type === "provision_update").length, 1, name);
+    }
     // 맞바꾼 뒤에도 두 고객 모두 그달에 받은 고객이라, 다른 제공을 옮겨 줄 수 없다.
     const c2 = await customer("사아자");
     const other = await prov(c2, "2026-12-15T01:00:00Z");
@@ -895,6 +900,13 @@ describe("같은 달 두 제공의 고객 맞바꾸기(#21)", () => {
     assert.equal((await swap(dec)).body.error, "CUSTOMER_NOT_SUPPORTED");
     // 담당자에게는 있는지도 알리지 않는다.
     assert.equal((await swap(dec, 0, staff)).body.error, "SWAP_CHANGED");
+    // 볼 수 없는 제공을 고치려 하면, 맞바꿀 제공이 있든 없든 없는 제공과 같은 답이다.
+    for (const from of [dec, 999998]) {
+      for (const id of [p, 999999]) {
+        const r = await as(staff).patch(`/api/provisions/${from}`, { version: 0, swapWith: { id, version: 0 } });
+        assert.deepEqual([r.status, r.body.error], [404, "PROVISION_NOT_FOUND"]);
+      }
+    }
     await pool.query("UPDATE customers SET status = '지원' WHERE id = $1", [b]);
     await deleteCustomer(pool, a);
     assert.equal((await as(manager).patch(`/api/provisions/${p}`, { version: await version(p), swapWith: { id: dec, version: 0 } })).body.error, "SWAP_NOT_POSSIBLE");
@@ -968,6 +980,15 @@ describe("같은 달 두 제공의 고객 맞바꾸기(#21)", () => {
     assert.equal((await approve(r.body.approval.id)).body.error, "SWAP_CHANGED");
     assert.equal(await gone(), true);
     assert.equal((await row(p)).customer_id, a);
+    // 요청한 제공의 고객이 지워져도 거부하라고 알린다.
+    const q2 = await prov(b, "2026-12-11T01:00:00Z");
+    assert.equal((await as(manager).post(`/api/admin/approvals/${r.body.approval.id}/reject`, {})).status, 200);
+    const r2 = await as(staff).patch(`/api/provisions/${p}`, { version: 0, swapWith: { id: q2, version: 0 } });
+    assert.equal(r2.status, 202);
+    await deleteCustomer(pool, a);
+    const none = await approve(r2.body.approval.id);
+    assert.deepEqual([none.status, none.body.error], [409, "SWAP_NOT_POSSIBLE"]);
+    assert.match(none.body.message, /거부/);
   });
 
   it("두 자리에서 서로 반대로 동시에 맞바꿔도 멈추지 않고 한 번만 된다", async () => {

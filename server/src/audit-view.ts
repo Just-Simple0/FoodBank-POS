@@ -32,7 +32,8 @@ export function auditSearch(q: string, who: "all" | "actor" | "target", p: (v: u
     id(["user_id"], `users WHERE tailscale_login ILIKE ${like} OR display_name ILIKE ${like}`),
     id(["customerId", "customer_id"], `customers WHERE name ILIKE ${like}`),
     id(["productId", "product_id"], `products WHERE name ILIKE ${like}`),
-    id(["provisionId", "provision_id"], `provisions WHERE customer_name ILIKE ${like}`),
+    // 고객을 맞바꾼 기록은 상대 제공의 지금 고객으로도 찾는다(#21).
+    id(["provisionId", "provision_id", "swappedProvisionId"], `provisions WHERE customer_name ILIKE ${like}`),
     id(["device_id"], `devices WHERE node_name ILIKE ${like}`),
     id(
       ["approvalId"],
