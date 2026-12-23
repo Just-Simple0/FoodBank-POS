@@ -296,6 +296,7 @@ export function ProvideTab() {
           onDone={() => {
             // 기다리는 고객이 더 있어도 저절로 고르지 않는다. 고객이 이어서 오면 바로 이름을 치게 찾기 칸으로.
             focusAfterQueue(focusSearch);
+            searchRef.current?.clearNote();
             dispatch({ type: "remove", customerId: active.customerId });
           }}
         />

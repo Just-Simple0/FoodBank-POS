@@ -1,4 +1,4 @@
-import { fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { CustomerHit, Product, Provision, ProvisionStatus } from "../../api/provision";
@@ -983,6 +983,12 @@ describe("고객이 이어서 올 때", () => {
       expect(box).toHaveValue("");
     }
     expect(calls.some((c) => c.url.includes("/api/products/barcode/"))).toBe(false);
+    // Enter가 늦게 와도 그사이 이름으로 찾지 않는다
+    await user.type(box, "2000000000016");
+    await act(() => new Promise((r) => setTimeout(r, 200)));
+    expect(calls.some((c) => c.url.includes("/api/customers/search?q=2000000000016"))).toBe(false);
+    expect(screen.queryByText(/시작하는 지원 고객이 없어요/)).not.toBeInTheDocument();
+    await user.clear(box);
     await user.type(box, "2000000000015{Enter}");
     expect(await screen.findByRole("table", { name: "담은 물품" })).toBeInTheDocument();
     expect(screen.queryByText(/바코드 숫자가 맞지 않아요/)).not.toBeInTheDocument();
