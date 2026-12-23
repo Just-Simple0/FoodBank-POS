@@ -65,8 +65,9 @@ describe("목록 옆 판의 들고 남", () => {
       expect(fades()).toBe(1);
       rerender(panel(null));
       expect(kept()).toHaveAttribute("inert");
-      expect(kept()!.querySelector("input")!.value).toBe("김하나");
+      expect(kept()).toHaveTextContent("김하나");
       rerender(panel("이두리"));
+      act(() => vi.advanceTimersByTime(40));
       expect(kept()).toBeNull();
       rerender(panel("박세나"));
       expect(fades()).toBe(1);
@@ -78,8 +79,9 @@ describe("목록 옆 판의 들고 남", () => {
       // 줄마다 판을 새로 그리는 화면(상품)도 같다.
       rerender(panel("최넷", "4", true));
       rerender(panel(null, "5", true));
-      expect(kept()!.querySelector("input")!.value).toBe("최넷");
+      expect(kept()).toHaveTextContent("최넷");
       rerender(panel("오다섯", "5", true));
+      act(() => vi.advanceTimersByTime(40));
       expect(kept()).toBeNull();
       expect(fades()).toBe(2);
     } finally {

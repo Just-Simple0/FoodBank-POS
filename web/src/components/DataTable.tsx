@@ -10,7 +10,7 @@ import {
 import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode, type RefObject } from "react";
 import { cn } from "../lib/cn";
 import { formatCount } from "../lib/format";
-import { DUR, EASE_MOVE, holdSide, leaveRow, play } from "../lib/motion";
+import { clearLeaving, DUR, EASE_MOVE, holdSide, leaveRow, play } from "../lib/motion";
 import { useSavedRows, type SavedList } from "../lib/savedRows";
 import { BeforeChange } from "./BeforeChange";
 import { IconButton } from "./Button";
@@ -459,9 +459,10 @@ function useRowsClosing(on: boolean, body: RefObject<HTMLElement | null>, ids: r
     before.current = null;
     if (!was) return;
     // 가장 긴 글이 빠지면 칸의 자리도 달라진다. 줄과 같은 시간·곡선으로 옮겨 간다.
-    // 판이 함께 닫혀 칸 수가 달라졌으면 판을 여닫는 쪽(SplitView)이 칸을 잇는다.
+    // 판이 함께 닫혀 표의 폭이나 칸이 달라졌으면 판을 여닫는 쪽(SplitView)이 잇는다. 좁던 때의 줄을 겹쳐 두면 글이 두 겹이 된다.
     const left = colsOf();
-    const cols = left.length === was.cols.length && was.width === widthOf() ? left.map((x, i) => was.cols[i]! - x) : [];
+    if (left.length !== was.cols.length || was.width !== widthOf()) return clearLeaving(body.current!.closest("table")!.parentElement);
+    const cols = left.map((x, i) => was.cols[i]! - x);
     const box = body.current!.closest("table")!.parentElement!;
     const fits = box.style.overflowX === "hidden" || box.scrollWidth <= box.clientWidth;
     const moves: Animation[] = [];

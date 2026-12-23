@@ -458,15 +458,26 @@ export function SidePanel(props: SidePanelProps) {
 const KEEP_MS = 250;
 /** 방금 지워진 판의 그림. 다른 줄의 판이 새로 그려지는 화면(상품)에서 바로 이어 받는다. */
 const handed = new WeakMap<Element, HTMLElement>();
+/** 입력 칸을 같은 모양의 글로. 새로 붙인 입력 칸은 첫 장면에 글이 그려지지 않는다(크롬). */
+function textOf(n: HTMLInputElement): HTMLElement {
+  const d = document.createElement("div");
+  const lines = n.matches("textarea");
+  d.className = `${n.className} overflow-hidden ${lines ? "whitespace-pre-wrap" : "flex items-center whitespace-pre"}`;
+  d.textContent = n.value || n.placeholder;
+  d.style.height = `${n.offsetHeight}px`;
+  if (!n.value) d.style.color = "var(--ph)";
+  return d;
+}
 /** 판의 그림. 넘긴 자리와 적힌 값까지 그대로. */
 function pictureOf(el: HTMLElement): HTMLElement {
   const copy = el.cloneNode(true) as HTMLElement;
+  const restore = keepScroll(el, copy);
   const to = copy.querySelectorAll<HTMLInputElement>("input, select, textarea");
   el.querySelectorAll<HTMLInputElement>("input, select, textarea").forEach((n, i) => {
     if (n.type === "radio" || n.type === "checkbox") to[i]!.checked = n.checked;
-    else to[i]!.value = n.value;
+    else if (n.matches("select")) to[i]!.value = n.value;
+    else to[i]!.replaceWith(textOf(n));
   });
-  const restore = keepScroll(el, copy);
   asPicture(copy);
   Object.assign(copy.style, { position: "absolute", zIndex: "1", left: `${el.offsetLeft}px`, top: `${el.offsetTop}px`, width: `${el.offsetWidth}px`, height: `${el.offsetHeight}px`, pointerEvents: "none" });
   queueMicrotask(restore);
@@ -515,8 +526,10 @@ function useKeptPanel(ref: RefObject<HTMLElement | null>, shown: string | number
       return;
     }
     const waited = was == null && !kept.current;
-    kept.current?.remove();
+    const old = kept.current;
     kept.current = null;
+    // 새 칸의 글이 그려진 다음 장면에 걷는다. 바로 걷으면 칸만 있고 글이 빈 장면이 한 번 보인다.
+    if (old) requestAnimationFrame(() => requestAnimationFrame(() => old.remove()));
     if (waited) play(ref.current?.querySelector("[data-panel-content]"), FADE, DUR.base);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [shown]);
