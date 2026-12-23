@@ -212,7 +212,7 @@ function Step-Install {
   Show-Note '암호를 물으면 이 PC의 관리자 암호를 아는 분에게 넣어 달라고 하세요.'
   $code = Install-WithAdmin
   $exe = Find-TailscaleExe
-  if ($code -eq 10) { Stop-Kit '받은 파일이 Tailscale 회사의 서명과 달라 설치하지 않았어요.' '이 PC에서 더 하지 말고 책임자에게 이 화면을 보여 주세요.' }
+  if ($code -eq 10) { Stop-Kit '이 PC의 Tailscale 파일이 Tailscale 회사의 서명과 달라 설치하지 않았어요.' '이 PC에서 더 하지 말고 책임자에게 이 화면을 보여 주세요.' }
   if (-not $exe) {
     if ($code -eq 21) { Stop-Kit '관리자 허용을 받지 못했어요.' '이 PC의 관리자 암호를 아는 분과 함께 다시 하고, [예]를 눌러 주세요.' }
     if ($code -eq 11) { Stop-Kit 'Tailscale 설치 파일을 받지 못했어요.' '인터넷이 되는지 확인하세요. 되는데도 안 되면 책임자에게 알려 주세요.' }

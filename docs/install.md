@@ -24,7 +24,7 @@
 
 ### 메인 PC 준비 마법사(pos prepare)
 
-설치 파일이 여는 검은 창(`pos setup`)이 맨 앞에서 차례로 확인합니다. 이미 된 것은 건너뛰고, 바꾸는 것은 `y`를 눌렀을 때만 합니다. 나중에 남은 것만 다시 하려면 관리자 권한 PowerShell에서 `pos prepare`.
+설치 파일이 여는 검은 창(`pos setup`)이 맨 앞에서 차례로 확인합니다. 이미 된 것은 건너뜁니다. 절전 끄기와 Tailscale 설치는 `y`를 눌렀을 때만 하고, 로그인 화면은 Enter를 누르면 엽니다. 로그인되면 Run unattended는 더 묻지 않고 켭니다. 나중에 남은 것만 다시 하려면 관리자 권한 PowerShell에서 `pos prepare`.
 
 1. 절전·최대 절전(전원에 꽂혀 있을 때) 끄기
 2. Tailscale이 없으면 설치: winget의 `Tailscale.Tailscale`, 안 되면 pkgs.tailscale.com의 공식 MSI를 받아 Tailscale Inc. 서명을 확인한 뒤 설치합니다. 서명이 다르면 설치하지 않습니다.

@@ -102,12 +102,14 @@ function Install-TailscaleByMsi {
 
 # 0 됨, 10 서명이 다름, 11 받지 못함, 12 설치 실패
 function Install-Tailscale {
-  if (Find-TailscaleExe) { return 0 }
-  Install-TailscaleByWinget
   if (-not (Find-TailscaleExe)) {
-    $code = Install-TailscaleByMsi
-    if ($code -ne 0) { return $code }
+    Install-TailscaleByWinget
+    if (-not (Find-TailscaleExe)) {
+      $code = Install-TailscaleByMsi
+      if ($code -ne 0) { return $code }
+    }
   }
+  # 이미 깔려 있던 것도 서명을 본다.
   $exe = Find-TailscaleExe
   if (-not $exe) { return 12 }
   if (-not (Test-TailscaleSignature $exe)) { return 10 }
@@ -117,7 +119,7 @@ function Install-Tailscale {
 
 /** 설치 결과(0이 아닌 코드)를 쉬운 말로. */
 export function tailscaleInstallProblem(code: number): string {
-  if (code === 10) return "받은 파일이 Tailscale 회사의 서명과 달라 멈췄어요. 이 PC에서 더 하지 말고 개발자에게 알려 주세요.";
+  if (code === 10) return "이 PC의 Tailscale 파일이 Tailscale 회사의 서명과 달라 멈췄어요. 이 PC에서 더 하지 말고 개발자에게 알려 주세요.";
   if (code === 11) return "Tailscale 설치 파일을 받지 못했어요. 인터넷이 되는지 확인하세요.";
   return "Tailscale을 설치하지 못했어요. PC를 다시 시작한 뒤 한 번 더 해 보세요.";
 }
