@@ -79,8 +79,13 @@ export function ToolRow({ children }: { children: ReactNode }) {
   return <div className="flex shrink-0 flex-wrap items-center gap-x-3 gap-y-2.5">{children}</div>;
 }
 
+/** 찾기 줄 끝의 묶음(기간·분기 바로 고르기 + 엑셀 내려받기). 자리가 모자라면 함께 다음 줄로 가서, [엑셀 내려받기]만 혼자 떨어지지 않는다. 남는 폭은 찾기 칸이 거의 다 갖는다. */
+export function ToolEnd({ children }: { children: ReactNode }) {
+  return <div className="flex grow flex-wrap items-center gap-x-3 gap-y-2.5">{children}</div>;
+}
+
 /**
- * 찾기 칸. 좁은 창(FHD 반 화면)에서는 조금 줄여, 찾을 칸과 날짜 칸이 첫 줄에 함께 들고 [엑셀 내려받기]가 셋째 줄로 혼자 떨어지지 않게 한다.
+ * 찾기 칸. 좁은 창(FHD 반 화면)에서는 조금 줄여, 찾을 칸과 날짜 칸이 첫 줄에 함께 들게 한다.
  * ↓로 표의 첫 줄, Enter로 바로 찾기. 탭에 들어오면 커서가 여기 있다(판이 열린 채 들어온 때는 빼고).
  */
 export function SearchField({
@@ -109,7 +114,7 @@ export function SearchField({
     }
   };
   return (
-    <div role="search" data-grow className="relative min-w-[180px] flex-1 basis-[240px] max-[1100px]:basis-[180px]">
+    <div role="search" data-grow className="relative min-w-[180px] shrink grow-[999] basis-[240px] max-[1100px]:basis-[180px]">
       <Icon name="search" size={18} className="pointer-events-none absolute top-1/2 left-3.5 -translate-y-1/2 text-mut" />
       <input
         ref={inputRef}

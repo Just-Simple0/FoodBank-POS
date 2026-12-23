@@ -75,6 +75,8 @@ interface DataTableProps<T> {
    * 폭을 적지 않은 열 하나가 남는 자리를 갖고, 판이 열릴 때와 폭이 같은 열은 그 자리에 가만히 있는다.
    */
   tableClass?: string;
+  /** 표에 최소 폭(min-w-…)을 두었으면, 상자가 그보다 좁을 때만 옆으로 넘기는 클래스(@max-[…]:overflow-x-auto). table-fixed인 표만 쓴다. */
+  sideScroll?: string;
   /** 줄에 더할 클래스. */
   rowClass?: (row: T) => string | undefined;
   /**
@@ -136,6 +138,7 @@ export function DataTable<T>({
   savedList,
   closeGaps = false,
   tableClass,
+  sideScroll,
   rowClass,
   focusRowsRef,
   footHint,
@@ -200,7 +203,12 @@ export function DataTable<T>({
     setLastResetKey(pageResetKey);
     setPagination((p) => ({ ...p, pageIndex: 0 }));
   }
-  const colCount = table.getVisibleLeafColumns().length;
+  // 열 폭을 정한 표는 줄이 늘어 스크롤 막대가 생겨도 열이 밀리지 않게 늘 상자 폭(100cqw)이고, 막대는 맨 끝의 빈자리를 덮는다(창구의 CartTable과 같다).
+  // 막대 자리를 비워 두면(scrollbar-gutter) 줄의 바탕색이 그 앞에서 끊긴다.
+  const steady = fill && !!tableClass?.includes("table-fixed");
+  const colCount = table.getVisibleLeafColumns().length + (steady ? 1 : 0);
+  // 끝 열이 창 폭마다 달라(숨는 열이 있다) 여백을 열에 두지 않고 빈 칸 하나로 둔다. 글이 막대에 붙지 않는다.
+  const pad = steady && <td aria-hidden className="w-2 p-0" />;
 
   // 쪽·줄 수·정렬·거르기를 바꾸면 맨 윗줄부터 보인다(넘기던 자리에 그대로 있으면 앞줄을 놓친다). 처음 그릴 때는 그대로.
   const scrollRef = useRef<HTMLDivElement>(null);
@@ -254,15 +262,22 @@ export function DataTable<T>({
 
   return (
     <BeforeChange {...beforeRemoval}>
-      <div className={cn("overflow-hidden rounded-panel bg-surface shadow-card", fill && "flex min-h-0 flex-1 flex-col")}>
-        <div ref={scrollRef} className={cn("relative overflow-x-auto", fill && "min-h-0 flex-1 overflow-y-auto overscroll-contain")}>
+      <div className={cn("overflow-hidden rounded-panel bg-surface shadow-card", fill && "flex min-h-0 flex-1 flex-col", steady && "@container")}>
+        <div
+          ref={scrollRef}
+          className={cn(
+            "relative",
+            fill && "min-h-0 flex-1 overflow-y-auto overscroll-contain",
+            steady ? cn("overflow-x-hidden bg-[linear-gradient(var(--surface2)_42px,transparent_42px)]", sideScroll) : "overflow-x-auto",
+          )}
+        >
           {refreshing && !loading && (
             <div role="status" aria-label="새로 불러오는 중" className="sticky inset-x-0 top-0 left-0 z-20 -mb-0.5 h-0.5 overflow-hidden bg-mint">
               <div className="progress-bar h-full w-1/3 animate-[progress_1.1s_linear_infinite] bg-forest" />
             </div>
           )}
           {/* 나눔 선은 줄(tr)에 긋는다. border-collapse면 줄이 움직일 때 표에 남고, 칸마다 그으면 칸이 옮겨 갈 때 끊긴다. */}
-          <table className={cn("w-full border-separate border-spacing-0 text-[14.5px]", tableClass)} aria-label={label} aria-busy={loading || refreshing || undefined}>
+          <table className={cn(steady ? "w-[100cqw]" : "w-full", "border-separate border-spacing-0 text-[14.5px]", tableClass)} aria-label={label} aria-busy={loading || refreshing || undefined}>
             <thead className={cn(fill && "sticky top-0 z-10")}>
               {table.getHeaderGroups().map((hg) => (
                 <tr key={hg.id} className="bg-surface2">
@@ -308,6 +323,7 @@ export function DataTable<T>({
                       </th>
                     );
                   })}
+                  {pad}
                 </tr>
               ))}
             </thead>
@@ -367,6 +383,7 @@ export function DataTable<T>({
                         </td>
                       );
                     })}
+                    {pad}
                   </tr>
                 ))
               )}
@@ -506,8 +523,14 @@ function Pager({
   const last = pageIndex >= pageCount - 1;
   return (
     <nav ref={nav} aria-label="쪽 이동" className="flex min-h-[50px] shrink-0 flex-wrap items-center justify-between gap-3 border-t border-line py-2 pr-3 pl-4 text-[13.5px]">
-      {hint && !compact && <div className="text-mut max-xl:hidden">{hint}</div>}
-      <p className={cn("num text-mut", hint && !compact && "xl:ml-auto")}>
+      {/* 키 안내는 남는 자리에 다 들어갈 때만 보인다. 모자라면 가려진 둘째 줄로 넘어가, 쪽 단추를 아래로 밀지 않는다. */}
+      {hint && !compact && (
+        <div className="flex h-[24px] min-w-0 flex-1 flex-wrap content-start overflow-hidden text-mut max-xl:hidden">
+          <span aria-hidden className="h-full w-px" />
+          <div className="h-full leading-[24px] whitespace-nowrap">{hint}</div>
+        </div>
+      )}
+      <p className="num text-mut">
         {countText && typeof countText !== "function" ? (
           countText
         ) : compact ? (
@@ -533,7 +556,7 @@ function Pager({
       </p>
       {!compact && extra}
       {pageCount > 1 && (
-        <div className="flex flex-wrap items-center gap-0.5">
+        <div className="ml-auto flex flex-wrap items-center gap-0.5">
           <IconButton icon="first" label="맨 처음" disabled={first} onClick={() => onPage(0)} />
           <IconButton icon="left" label="이전 쪽" disabled={first} onClick={() => onPage(pageIndex - 1)} />
           {pageWindow(pageIndex, pageCount).map((p) => (

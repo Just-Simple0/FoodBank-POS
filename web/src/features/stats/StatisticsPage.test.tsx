@@ -1316,6 +1316,22 @@ describe("기록의 표", () => {
   });
 });
 
+describe("좁은 창의 도구 줄", () => {
+  it.each([
+    ["/records", "기간 바로 고르기"],
+    ["/records/visits", "기간 바로 고르기"],
+    ["/records/life", "분기"],
+  ])("%s의 엑셀 내려받기는 바로 고르기와 한 묶음이라 혼자 다음 줄로 떨어지지 않는다", async (path, name) => {
+    base();
+    renderApp(path);
+    const quick = await screen.findByRole("radiogroup", { name });
+    const row = screen.getByRole("search").parentElement!;
+    const end = [...row.children].at(-1)!;
+    expect(end).toContainElement(quick);
+    expect(end).toContainElement(screen.getByRole("button", { name: "엑셀 내려받기" }));
+  });
+});
+
 describe("예전 주소", () => {
   it.each([
     ["/statistics", "/records"],

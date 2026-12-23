@@ -235,12 +235,13 @@ export function ProductListTab({
 
   const open = target !== null;
   const columns = useMemo<ColumnDef<ProductView>[]>(
+    // 넓은 폭은 등록일까지 있는 목록이면 1140px부터: 그보다 좁으면 바코드 열이 모자라 '가게용'이 다음 줄로 떨어지고 줄이 높아진다.
     () => [
       {
         id: "name",
         accessorKey: "name",
         header: "상품 이름",
-        meta: { className: "@min-[980px]:w-[440px]" },
+        meta: { className: open ? "@min-[980px]:w-[440px]" : "@min-[1140px]:w-[440px]" },
         cell: ({ row }) => <span className="font-bold">{row.original.name}</span>,
       },
       {
@@ -248,14 +249,14 @@ export function ProductListTab({
         accessorKey: "category",
         header: "분류",
         // 좁아지면 덜 중요한 칸부터 감춘다(표가 놓인 자리의 너비 기준).
-        meta: { className: "w-[124px] @min-[680px]:w-[140px] @min-[980px]:w-[190px] @max-[520px]:hidden" },
+        meta: { className: cn("w-[124px] @min-[680px]:w-[140px] @max-[520px]:hidden", open ? "@min-[980px]:w-[190px]" : "@min-[1140px]:w-[190px]") },
         cell: ({ row }) => (row.original.category ? <CategoryTag name={row.original.category} /> : <span className="text-mut">없음</span>),
       },
       {
         id: "price",
         accessorKey: "price",
         header: "점수",
-        meta: { align: "right", className: "w-[84px] @min-[680px]:w-[96px] @min-[980px]:w-[130px] @max-[400px]:hidden" },
+        meta: { align: "right", className: cn("w-[84px] @min-[680px]:w-[96px] @max-[400px]:hidden", open ? "@min-[980px]:w-[130px]" : "@min-[1140px]:w-[130px]") },
         cell: ({ row }) => <span className="num whitespace-nowrap">{formatPoints(row.original.price)}점</span>,
       },
       {
@@ -263,7 +264,7 @@ export function ProductListTab({
         accessorKey: "barcode",
         header: "바코드",
         // 넓으면 이름 대신 이 열이 남는 자리를 갖는다. 판이 열려도 앞의 네 칸이 제자리에 있게.
-        meta: { className: "w-[160px] @min-[680px]:w-[212px] @min-[980px]:w-auto" },
+        meta: { className: cn("w-[160px] @min-[680px]:w-[212px]", open ? "@min-[980px]:w-auto" : "@min-[1140px]:w-auto") },
         cell: ({ row: { original: p } }) =>
           p.barcode ? (
             <span className="inline-flex flex-wrap items-center gap-x-2 gap-y-1">
@@ -283,7 +284,7 @@ export function ProductListTab({
               id: "created",
               accessorKey: "createdAt",
               header: "등록일",
-              meta: { className: "w-[136px] @min-[980px]:w-[160px] @max-[680px]:hidden" },
+              meta: { className: "w-[136px] @min-[1140px]:w-[160px] @max-[680px]:hidden" },
               cell: ({ row }) => <span className="num whitespace-nowrap text-mut">{formatDay(todayKst(new Date(row.original.createdAt)))}</span>,
             } satisfies ColumnDef<ProductView>,
           ]),

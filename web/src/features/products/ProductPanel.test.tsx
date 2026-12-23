@@ -183,13 +183,23 @@ describe("상품 목록과 판", () => {
     renderApp("/products");
     await screen.findByText("쌀 10kg");
     const table = screen.getByRole("table", { name: "상품 목록" });
-    const widths = () => within(table).getAllByRole("columnheader").map((th) => th.className.split(" ").filter((c) => /(^|:)w-/.test(c)).join(" "));
+    /** 표가 놓인 자리의 폭(px)에서 그 열의 폭 클래스. 자리 폭 조건은 큰 것이 이긴다. */
+    const widthsAt = (px: number) =>
+      within(table)
+        .getAllByRole("columnheader")
+        .map((th) => {
+          const all = [...th.className.matchAll(/(?:@min-\[(\d+)px\]:)?w-(\S+)/g)].map((m) => ({ from: Number(m[1] ?? 0), w: m[2]! }));
+          return all.filter((x) => x.from <= px).sort((x, y) => y.from - x.from)[0]?.w ?? "auto";
+        });
     expect(table).toHaveClass("table-fixed");
-    const wide = widths();
-    expect(wide.every((w) => w !== "")).toBe(true);
+    // FHD에서 옆 줄을 편 폭.
+    const wide = widthsAt(1644);
+    expect(wide).toEqual(["[440px]", "[190px]", "[130px]", "auto", "[160px]"]);
+    // 1366px에서 옆 줄을 편 폭: 바코드와 '가게용'이 한 줄에 들어갈 자리가 있고, 남는 자리는 이름이 갖는다.
+    expect(widthsAt(1090)).toEqual(["auto", "[140px]", "[96px]", "[212px]", "[136px]"]);
     await user.click(screen.getByText("쌀 10kg"));
     await panel();
-    expect(widths()).toEqual(wide.slice(0, 4));
+    expect(widthsAt(1024)).toEqual(wide.slice(0, 4));
   });
 
   it("저장하면 판이 닫히고 그 줄에 초점이 간다. 다시 열면 새 판(version)으로 저장하고, 실패하면 닫지 않는다", async () => {

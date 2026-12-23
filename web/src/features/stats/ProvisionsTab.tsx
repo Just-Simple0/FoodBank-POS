@@ -23,7 +23,7 @@ import { markSaved } from "../../lib/savedRows";
 import { useSlashFocus } from "../../lib/useSlashFocus";
 import { useAdminNav } from "../admin/useAdminNav";
 import { download, provisionSheet } from "./exports";
-import { ActiveSearch, countOf, ExportButton, FieldSelect, PageSizeSelect, SearchField, StateCard, ToolRow, useClampPage, useListState } from "./ListControls";
+import { ActiveSearch, countOf, ExportButton, FieldSelect, PageSizeSelect, SearchField, StateCard, ToolEnd, ToolRow, useClampPage, useListState } from "./ListControls";
 import { DELETE_FAILED, EXPORT_FAILED, points, REQUESTED, withFallback } from "./messages";
 import { QUICK_RANGES, quickRange, rangeText, shortDay } from "./periods";
 import { ProvisionPanel, type DeleteAsk } from "./ProvisionPanel";
@@ -321,6 +321,7 @@ export function ProvisionsTab({ manager, openId }: { manager: boolean; openId: n
         fill
         label="제공 내역"
         tableClass={cn("table-fixed", !splitOpen && "min-w-[760px]")}
+        sideScroll={splitOpen ? undefined : "@max-[760px]:overflow-x-auto"}
         columns={splitOpen ? narrowColumns : wideColumns}
         data={rows}
         getRowId={(p) => String(p.id)}
@@ -400,10 +401,10 @@ export function ProvisionsTab({ manager, openId }: { manager: boolean; openId: n
           {splitOpen ? <ActiveSearch state={s} fields={FIELDS} /> : <FieldSelect state={s} fields={FIELDS} />}
           <DateRangePicker value={range} onChange={changeRange} quicks={quicks} />
           {!splitOpen && (
-            <>
+            <ToolEnd>
               <Segmented label="기간 바로 고르기" hideLabel value={quick} options={quicks.map((q) => ({ value: q.id as string, label: q.label }))} onChange={(id) => changeRange(pickRange(quicks, id))} />
               <ExportButton pending={exporting} disabled={!data?.total} onClick={() => void doExport()} />
-            </>
+            </ToolEnd>
           )}
         </ToolRow>
         {!manager && (

@@ -166,6 +166,33 @@ describe("줄 옮기고 열기", () => {
   });
 });
 
+describe("스크롤 막대가 생기고 없어질 때", () => {
+  const show = (tableClass?: string) => {
+    const { container, unmount } = render(<DataTable label="표" fill tableClass={tableClass} sideScroll="@max-[800px]:overflow-x-auto" columns={columns} data={rows.slice(0, 2)} />);
+    const table = screen.getByRole("table");
+    const box = table.parentElement!;
+    const cells = [...container.querySelectorAll("tr")].map((tr) => tr.children.length);
+    return { table, box, cells, unmount };
+  };
+
+  it("열 폭을 정한 표는 늘 상자 폭이라 열이 밀리지 않는다. 막대가 글을 덮지 않게 끝에 빈칸이 있고 읽히지 않는다", () => {
+    const { table, box, cells } = show("table-fixed");
+    expect(table).toHaveClass("w-[100cqw]");
+    expect(box).toHaveClass("overflow-x-hidden", "@max-[800px]:overflow-x-auto");
+    expect(box.closest(".rounded-panel")).toHaveClass("@container");
+    expect(cells).toEqual([3, 3, 3]);
+    expect(screen.getAllByRole("columnheader")).toHaveLength(2);
+    expect(within(bodyRows()[0]!).getAllByRole("cell")).toHaveLength(2);
+  });
+
+  it("글 길이로 열을 나누는 표는 넘치면 옆으로 넘길 수 있게 그대로 둔다", () => {
+    const { table, box, cells } = show();
+    expect(table).toHaveClass("w-full");
+    expect(box).toHaveClass("overflow-x-auto");
+    expect(cells).toEqual([2, 2, 2]);
+  });
+});
+
 describe("쪽을 넘길 때", () => {
   const scroller = () => screen.getByRole("table").parentElement!;
 

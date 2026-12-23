@@ -19,7 +19,7 @@ import { josa } from "../../lib/josa";
 import { maxWidthQuery } from "../../lib/textSize";
 import { useSlashFocus } from "../../lib/useSlashFocus";
 import { download, visitSheet } from "./exports";
-import { ActiveSearch, countOf, ExportButton, FieldSelect, PageSizeSelect, SearchField, StateCard, ToolRow, useClampPage, useListState } from "./ListControls";
+import { ActiveSearch, countOf, ExportButton, FieldSelect, PageSizeSelect, SearchField, StateCard, ToolEnd, ToolRow, useClampPage, useListState } from "./ListControls";
 import { EXPORT_FAILED, withFallback } from "./messages";
 import { fullRangeText, shortDay, shortDayWeek, VISIT_RANGES, visitRange } from "./periods";
 import { PanelSkeleton, pickRange } from "./ProvisionsTab";
@@ -377,10 +377,10 @@ export function VisitsTab({ manager }: { manager: boolean }) {
         {isOpen ? <ActiveSearch state={s} fields={FIELDS} /> : <FieldSelect state={s} fields={FIELDS} />}
         <DateRangePicker value={range} onChange={changeRange} quicks={quicks} />
         {!isOpen && (
-          <>
+          <ToolEnd>
             <Segmented label="기간 바로 고르기" hideLabel value={quick} options={quicks.map((q) => ({ value: q.id as string, label: q.label }))} onChange={(id) => changeRange(pickRange(quicks, id))} />
             <ExportButton pending={exporting} disabled={!data?.total} onClick={() => void doExport()} />
-          </>
+          </ToolEnd>
         )}
       </ToolRow>
       {!manager && <Note className="shrink-0">지원 중인 고객의 방문 기록만 보여요.</Note>}

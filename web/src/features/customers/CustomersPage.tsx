@@ -418,6 +418,7 @@ function CustomerList({ target, fromImport }: { target: EditorTarget | null; /**
               fill
               label="고객 목록"
               tableClass={cn("table-fixed", !split && "min-w-[800px]")}
+              sideScroll={split ? undefined : "@max-[800px]:overflow-x-auto"}
               savedList="customers"
               stale={list.isError}
               unit="명"

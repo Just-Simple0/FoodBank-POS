@@ -17,7 +17,7 @@ import { formatDateTime, formatDay } from "../../lib/format";
 import { josa } from "../../lib/josa";
 import { useSlashFocus } from "../../lib/useSlashFocus";
 import { download, lifeSheet } from "./exports";
-import { countOf, ExportButton, FieldSelect, PageSizeSelect, SearchField, StateCard, ToolRow, useClampPage, useListState } from "./ListControls";
+import { countOf, ExportButton, FieldSelect, PageSizeSelect, SearchField, StateCard, ToolEnd, ToolRow, useClampPage, useListState } from "./ListControls";
 import { DELETE_FAILED, EXPORT_FAILED, REQUESTED, withFallback } from "./messages";
 import { currentQuarter, quarterText } from "./periods";
 
@@ -160,6 +160,7 @@ export function LifeloveTab({ manager }: { manager: boolean }) {
         label="생명사랑 제공 현황"
         // 반 화면(960px)까지는 다 들어온다. 더 좁으면 옆으로 넘긴다.
         tableClass={cn("table-fixed", manager ? "min-w-[1020px] max-[1339px]:min-w-[780px]" : "min-w-[760px]")}
+        sideScroll={manager ? "@max-[780px]:overflow-x-auto min-[1340px]:@max-[1020px]:overflow-x-auto" : "@max-[760px]:overflow-x-auto"}
         columns={columns}
         data={data?.lifelove}
         getRowId={(r) => String(r.id)}
@@ -189,38 +190,40 @@ export function LifeloveTab({ manager }: { manager: boolean }) {
       <ToolRow>
         <SearchField state={s} inputRef={searchRef} focusRowsRef={focusRows} autoFocus />
         <FieldSelect state={s} fields={fields} />
-        <span className="flex flex-wrap items-center gap-2">
-          <label htmlFor="life-year" className="text-[13.5px] font-bold whitespace-nowrap text-mut">
-            연도
-          </label>
-          <select
-            id="life-year"
-            value={year}
-            onChange={(e) => {
-              setYear(Number(e.target.value));
-              s.resetSearch();
-            }}
-            className={selectClass("w-[120px]")}
-          >
-            {years.map((y) => (
-              <option key={y} value={y}>
-                {y}년
-              </option>
-            ))}
-          </select>
-          <Segmented
-            label="분기"
-            hideLabel
-            value={String(q)}
-            options={QUARTERS}
-            onChange={(v) => {
-              setQ(Number(v));
-              s.resetSearch();
-            }}
-            className="ml-1"
-          />
-        </span>
-        <ExportButton pending={exporting} disabled={!data?.total} onClick={() => void doExport()} />
+        <ToolEnd>
+          <span className="flex flex-wrap items-center gap-2">
+            <label htmlFor="life-year" className="text-[13.5px] font-bold whitespace-nowrap text-mut">
+              연도
+            </label>
+            <select
+              id="life-year"
+              value={year}
+              onChange={(e) => {
+                setYear(Number(e.target.value));
+                s.resetSearch();
+              }}
+              className={selectClass("w-[120px]")}
+            >
+              {years.map((y) => (
+                <option key={y} value={y}>
+                  {y}년
+                </option>
+              ))}
+            </select>
+            <Segmented
+              label="분기"
+              hideLabel
+              value={String(q)}
+              options={QUARTERS}
+              onChange={(v) => {
+                setQ(Number(v));
+                s.resetSearch();
+              }}
+              className="ml-1"
+            />
+          </span>
+          <ExportButton pending={exporting} disabled={!data?.total} onClick={() => void doExport()} />
+        </ToolEnd>
       </ToolRow>
       {!manager && <Note className="shrink-0">지원 중인 고객만 보여요. 생명사랑 지우기는 책임자가 승인하면 반영돼요.</Note>}
       {body}
