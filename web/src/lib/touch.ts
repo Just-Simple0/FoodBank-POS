@@ -29,8 +29,8 @@ export function useKeyboardRoom() {
     const root = document.documentElement;
     const NAMES = ["--room", "--below", "--keyboard", "--pan"] as const;
     let up = false;
-    /** 키보드가 없을 때의 크기. */
-    let full = { width: 0, height: 0 };
+    /** 키보드가 없을 때의 크기와, 그때의 기기 화면 높이(돌렸는지 아는 데 쓴다). */
+    let full = { width: 0, height: 0, screen: 0 };
 
     const clear = () => {
       NAMES.forEach((n) => root.style.removeProperty(n));
@@ -46,8 +46,13 @@ export function useKeyboardRoom() {
       const height = vv.height * vv.scale;
       const typing = isField(document.activeElement);
       // 키보드는 글자 칸에 있을 때만 올라온다. 그 밖에는 지금이 온 높이다(기기를 돌리는 중에 잘못 잰 것도 여기서 바로잡힌다).
-      if (!typing) full = { width, height };
-      else if (Math.abs(width - full.width) > 1) full = { width, height: Math.max(height, window.innerHeight) };
+      const screen = window.screen.height;
+      if (!typing) full = { width, height, screen };
+      else if (Math.abs(width - full.width) > 1) {
+        // 키보드를 띄운 채 돌리면 안드로이드는 innerHeight도 키보드만큼 줄어 있다. 돌린 화면의 높이에서 주소 줄 같은 테두리를 빼고 잰다.
+        const turned = up && screen !== full.screen ? screen - (full.screen - full.height) : 0;
+        full = { width, height: Math.max(height, window.innerHeight, turned), screen };
+      }
       else full.height = Math.max(full.height, height);
       const covered = full.height - height;
       if (covered <= KEYBOARD_MIN) {
@@ -75,7 +80,7 @@ export function useKeyboardRoom() {
     const start = () => {
       stop();
       if (!touch.matches) return;
-      full = { width: 0, height: 0 };
+      full = { width: 0, height: 0, screen: 0 };
       fit();
       vv.addEventListener("resize", fit);
       vv.addEventListener("scroll", fit);

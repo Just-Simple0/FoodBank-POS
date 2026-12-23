@@ -99,6 +99,28 @@ describe("태블릿의 화면 키보드", () => {
     expect(vars()).toEqual(NONE);
   });
 
+  it("안드로이드에서 키보드가 올라온 채 돌리면 줄어든 화면 높이에 속지 않는다", () => {
+    // 상태 줄과 주소 줄이 80px인 기기.
+    vi.stubGlobal("innerHeight", 688);
+    vi.stubGlobal("screen", { height: 768 });
+    view.height = 688;
+    render(<Page />);
+    tap("고객");
+    vi.stubGlobal("innerHeight", 308);
+    view.set({ height: 308 });
+    expect(vars()).toEqual(["308px", "380px", "0px", "0px"]);
+    vi.stubGlobal("innerHeight", 610);
+    vi.stubGlobal("screen", { height: 1024 });
+    view.set({ width: 768, height: 610 });
+    expect(vars()).toEqual(["610px", "334px", "0px", "0px"]);
+    // 다음 칸으로 옮겨도 올리고, 키보드를 내리면 되돌린다.
+    tap("상품");
+    expect(scrolled).toEqual(["고객", "상품"]);
+    vi.stubGlobal("innerHeight", 944);
+    view.set({ height: 944 });
+    expect(vars()).toEqual(NONE);
+  });
+
   it("키보드가 이미 올라온 채 화면이 열려도 알아본다", () => {
     view.height = 388;
     render(
