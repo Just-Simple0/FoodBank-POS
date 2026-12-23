@@ -198,7 +198,7 @@ export function ProvideTab() {
     if (!active) {
       return { kind: "note", text: queue.visitors.length > 0 ? "담을 고객을 먼저 골라 주세요.\n빈 찾기 칸에서 ↓로 대기 고객에 가서 Enter를 누르면 돼요." : "고객을 먼저 대기에 넣고 골라 주세요." };
     }
-    if (panelBusy === SENDING || !entryRef.current) return { kind: "note", text: "기록하는 중이라 아직 담지 않았어요. 끝난 뒤에 다시 찍어 주세요." };
+    if (panelBusy === SENDING || !entryRef.current) return { kind: "note", text: "기록하는 중이라 아직 담지 않았어요. 끝난 뒤에 다시 찍어 주세요.", afterRecord: true };
     entryRef.current.scan(code);
     focusEntry();
   }
@@ -296,7 +296,7 @@ export function ProvideTab() {
           onDone={() => {
             // 기다리는 고객이 더 있어도 저절로 고르지 않는다. 고객이 이어서 오면 바로 이름을 치게 찾기 칸으로.
             focusAfterQueue(focusSearch);
-            searchRef.current?.clearNote();
+            searchRef.current?.clearNote(true);
             dispatch({ type: "remove", customerId: active.customerId });
           }}
         />

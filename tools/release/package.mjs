@@ -12,6 +12,7 @@
 //   server/package.json, server/dist/, server/migrations/
 //   server/node_modules/                서버가 실행 중에 쓰는 패키지만(npm ls --omit=dev 기준, 이 PC에 깔린 그대로)
 //   web/dist/                           화면
+//   licenses/npm.txt                    화면과 서버에 들어간 npm 패키지의 라이선스 전문
 //
 // 같은 입력이면 같은 zip이 나오도록 파일을 이름순으로 넣고 시각을 고정한다. 외부 패키지 없이 node:zlib만 쓴다.
 
@@ -22,9 +23,9 @@ import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import zlib from "node:zlib";
+import { npmLicensesText, readLicense } from "./licenses.mjs";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..");
-const SERVER_PKG = "@foodbank-pos/server";
 
 function fail(msg) {
   console.error(`릴리스 묶음 실패: ${msg}`);
@@ -54,8 +55,9 @@ function addDir(dir, zipDir, { skipNodeModules = false } = {}) {
   }
 }
 
-function productionPackages() {
-  const out = execFileSync(process.platform === "win32" ? "npm.cmd" : "npm", ["ls", "--omit=dev", "-w", "server", "--all", "--parseable"], {
+/** 작업 공간(server·web)이 실행 중에 쓰는 패키지의 폴더(node_modules 아래 경로). */
+function productionPackages(workspace, mustHave) {
+  const out = execFileSync(process.platform === "win32" ? "npm.cmd" : "npm", ["ls", "--omit=dev", "-w", workspace, "--all", "--parseable"], {
     cwd: root,
     encoding: "utf8",
     shell: process.platform === "win32",
@@ -65,17 +67,20 @@ function productionPackages() {
   for (const line of out.split(/\r?\n/)) {
     const p = line.trim();
     if (!p || path.resolve(p) === root) continue;
-    // npm 버전에 따라 작업 공간 서버가 링크(node_modules/…) 대신 실제 폴더로 나올 수 있다. 위에서 따로 넣는다.
-    if (path.resolve(p) === path.join(root, "server")) continue;
+    // npm 버전에 따라 작업 공간이 링크(node_modules/…) 대신 실제 폴더로 나올 수 있다. 위에서 따로 넣는다.
+    if (path.resolve(p) === path.join(root, workspace)) continue;
     const rel = path.relative(nm, p);
     if (rel.startsWith("..") || path.isAbsolute(rel)) fail(`node_modules 밖의 패키지: ${p}`);
-    // 작업 공간의 서버 자신(링크)은 빼고 위에서 따로 넣는다.
-    if (rel.split(path.sep).join("/") === SERVER_PKG) continue;
+    // 작업 공간 자신(링크)은 빼고 위에서 따로 넣는다.
+    if (rel.split(path.sep).join("/") === `@foodbank-pos/${workspace}`) continue;
     dirs.push(rel);
   }
-  if (!dirs.includes("express") || !dirs.includes("pg")) fail("서버 패키지 목록이 이상해요(npm ci를 먼저 하세요).");
+  if (!mustHave.every((n) => dirs.includes(n))) fail(`${workspace} 패키지 목록이 이상해요(npm ci를 먼저 하세요).`);
   return dirs;
 }
+
+// 개발용 패키지지만 결과물에 자기 글이 들어가는 것: Tailwind의 기본 스타일, Vite·Rolldown이 끼워 넣는 짧은 코드.
+const WEB_BUILD_PACKAGES = ["tailwindcss", "vite", "rolldown"];
 
 // ── zip 쓰기(deflate, UTF-8 이름, 고정 시각) ──────────────────────────────
 
@@ -218,10 +223,19 @@ add("pos.cmd", Buffer.from(POS_CMD, "utf8"));
 add("server/package.json", path.join(root, "server", "package.json"));
 addDir(path.join(root, "server", "dist"), "server/dist");
 addDir(path.join(root, "server", "migrations"), "server/migrations");
-for (const rel of productionPackages()) {
+const serverPackages = productionPackages("server", ["express", "pg"]);
+for (const rel of serverPackages) {
   addDir(path.join(root, "node_modules", rel), `server/node_modules/${rel.split(path.sep).join("/")}`, { skipNodeModules: true });
 }
 addDir(path.join(root, "web", "dist"), "web/dist");
+// 타입 선언(@types)은 결과물에 들어가지 않는다.
+const webPackages = productionPackages("web", ["react", "react-dom"]).filter((rel) => !rel.split(path.sep).includes("@types"));
+try {
+  const licensed = [...serverPackages, ...webPackages, ...WEB_BUILD_PACKAGES].map((rel) => readLicense(path.join(root, "node_modules", rel)));
+  add("licenses/npm.txt", Buffer.from(`\uFEFF${npmLicensesText(licensed)}`, "utf8"));
+} catch (e) {
+  fail(e instanceof Error ? e.message : String(e));
+}
 
 // 실수로 비밀이나 데이터가 섞이지 않았는지(설정 파일·백업·소스맵의 원본 경로 등).
 for (const name of entries.keys()) {
@@ -261,7 +275,7 @@ if (check) {
       cwd: path.join(tmp, "server", "dist"),
       env,
     });
-    for (const need of ["server/migrations/001_init.sql", "web/dist/index.html", "web/dist/licenses/asta-sans-OFL.txt", "pos.cmd"]) {
+    for (const need of ["server/migrations/001_init.sql", "web/dist/index.html", "web/dist/licenses/asta-sans-OFL.txt", "licenses/npm.txt", "pos.cmd"]) {
       if (!fs.existsSync(path.join(tmp, ...need.split("/")))) fail(`풀어 보니 ${need}가 없어요.`);
     }
     // 사무실 PC는 인터넷이 없을 수 있어 글꼴 파일이 묶음 안에 있어야 한다(화면은 글꼴을 밖에서 받지 않는다).

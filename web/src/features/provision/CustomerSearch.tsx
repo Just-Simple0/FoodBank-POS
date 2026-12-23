@@ -14,8 +14,8 @@ import { josa } from "../../lib/josa";
 
 export interface CustomerSearchHandle {
   focus: () => void;
-  /** 칸 아래에 적어 둔 안내를 지운다(대기 고객을 골라 할 일이 끝났을 때). */
-  clearNote: () => void;
+  /** 칸 아래에 적어 둔 안내를 지운다(대기 고객을 골라 할 일이 끝났을 때). recorded면 기록이 끝난 것이라 afterRecord 안내는 남긴다. */
+  clearNote: (recorded?: boolean) => void;
 }
 
 /** 고른 고객을 받지 못한 까닭. note: 규칙이라 못 넣음(노란 안내), error: 지금은 할 수 없음(칸 아래 빨간 글). */
@@ -24,6 +24,8 @@ export interface Refusal {
   text: string;
   /** 대기 고객을 보라는 안내. 적은 이름은 지우고, 대기 고객을 가리지 않게 칸 아래에 적는다. 아니면 이름을 골라 둔 채 칸 위에 띄운다. */
   clear?: boolean;
+  /** 기록이 끝난 뒤에 할 일을 적은 안내. 기록이 끝나는 순간 지워지면 읽지 못한다. */
+  afterRecord?: boolean;
 }
 
 const DEBOUNCE_MS = 150;
@@ -74,7 +76,7 @@ export const CustomerSearch = forwardRef<
   const navigate = useNavigate();
   const { role } = useActiveMe().user;
   const inputRef = useRef<HTMLInputElement>(null);
-  useImperativeHandle(ref, () => ({ focus: () => inputRef.current?.focus(), clearNote: () => setRefusal(null) }), []);
+  useImperativeHandle(ref, () => ({ focus: () => inputRef.current?.focus(), clearNote: (recorded) => setRefusal((r) => (recorded && r?.afterRecord ? r : null)) }), []);
   const [q, setQ] = useState(keepName ?? "");
   const [open, setOpen] = useState(false);
   const [active, setActive] = useState(0);

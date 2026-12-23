@@ -1,9 +1,10 @@
+import { QueryClient, QueryClientProvider, useQuery } from "@tanstack/react-query";
 import { createColumnHelper } from "@tanstack/react-table";
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { DUR } from "../lib/motion";
-import { markSaved } from "../lib/savedRows";
+import { markSaved, useKeepSaved } from "../lib/savedRows";
 import { stubAnimate, stubReducedMotion } from "../test/motion";
 import { DataTable, pageWindow } from "./DataTable";
 
@@ -348,7 +349,11 @@ describe("줄의 움직임", () => {
 
   it("새로 받지 못해 앞 값이 남아 있으면 물들이지 않고, 나중에 새 값이 오면 물들인다", () => {
     vi.useFakeTimers();
-    const at = (data: Row[], over: { refreshing?: boolean; stale?: boolean } = {}) => <DataTable label="표" columns={columns} data={data} getRowId={(r) => String(r.id)} savedList="products" onOpenRow={() => {}} {...over} />;
+    function Page({ data, ...over }: { data: Row[]; refreshing?: boolean; stale?: boolean }) {
+      useKeepSaved("products", !!over.stale);
+      return <DataTable label="표" columns={columns} data={data} getRowId={(r) => String(r.id)} savedList="products" onOpenRow={() => {}} {...over} />;
+    }
+    const at = (data: Row[], over: { refreshing?: boolean; stale?: boolean } = {}) => <Page data={data} {...over} />;
     const { rerender } = render(at(some));
     markSaved("products", [2], ["name"]);
     rerender(at(some, { refreshing: true }));
@@ -361,6 +366,70 @@ describe("줄의 움직임", () => {
     const tinted = stub.played.filter((p) => p.ms === DUR.saved).map((p) => p.el.textContent);
     expect(tinted).toHaveLength(2);
     expect(tinted[1]).toBe("바뀐 이름");
+  });
+
+  it("저장한 뒤 목록을 못 받아 표 대신 오류 카드가 보였어도, 표가 돌아오면 물들인다", () => {
+    vi.useFakeTimers();
+    function Page({ data }: { data?: Row[] }) {
+      useKeepSaved("products", !data);
+      return data ? <DataTable label="표" columns={columns} data={data} getRowId={(r) => String(r.id)} savedList="products" onOpenRow={() => {}} /> : <p>불러오지 못했어요</p>;
+    }
+    const names = () => stub.played.filter((p) => p.ms === DUR.saved).map((p) => p.el.textContent);
+    // 저장이 먼저, 오류 카드가 나중
+    const { rerender } = render(<Page data={some} />);
+    markSaved("products", [2], ["name"]);
+    rerender(<Page />);
+    vi.advanceTimersByTime(20_000);
+    rerender(<Page data={some} />);
+    expect(names()).toHaveLength(2);
+    // 오류 카드가 보이는 동안 저장
+    rerender(<Page />);
+    markSaved("products", [1], ["name"]);
+    vi.advanceTimersByTime(20_000);
+    rerender(<Page data={some} />);
+    expect(names()).toHaveLength(4);
+    // 돌아온 표에 그 줄이 없으면 오래 기다리지 않고 잊는다
+    rerender(<Page />);
+    markSaved("products", [99], ["name"]);
+    vi.advanceTimersByTime(100);
+    rerender(<Page data={some} />);
+    vi.advanceTimersByTime(7000);
+    rerender(<Page data={[...some, { id: 99, name: "늦은 줄" }]} />);
+    expect(names()).toHaveLength(4);
+  });
+
+  it("오류 카드에서 다시 받는 답이 늦거나 또 실패해도, 목록이 온 때부터 세어 물들인다", async () => {
+    vi.useFakeTimers();
+    let answer!: (rows: Row[]) => void;
+    let fail!: (e: Error) => void;
+    let tries = 0;
+    function Page() {
+      const list = useQuery({ queryKey: ["줄"], retry: false, queryFn: () => (++tries === 1 ? Promise.reject(new Error("끊김")) : new Promise<Row[]>((ok, no) => ((answer = ok), (fail = no)))) });
+      useKeepSaved("products", !list.isSuccess);
+      if (list.isError) return <button onClick={() => void list.refetch()}>다시 시도</button>;
+      // 다시 받는 동안에는 화면들처럼 뼈대만 있는 표가 보인다.
+      return <DataTable label="표" columns={columns} data={list.data} loading={list.isPending} getRowId={(r) => String(r.id)} savedList="products" onOpenRow={() => {}} />;
+    }
+    const pass = (ms: number) => act(() => vi.advanceTimersByTimeAsync(ms));
+    render(
+      <QueryClientProvider client={new QueryClient()}>
+        <Page />
+      </QueryClientProvider>,
+    );
+    markSaved("products", [2], ["name"]);
+    await pass(100);
+    // 다시 받아도 또 못 받고, 한참 뒤에 한 번 더 받는다.
+    fireEvent.click(screen.getByRole("button", { name: "다시 시도" }));
+    await pass(20_000);
+    fail(new Error("또 끊김"));
+    await pass(20_000);
+    fireEvent.click(screen.getByRole("button", { name: "다시 시도" }));
+    await pass(20_000);
+    expect(screen.getByRole("table", { name: "표" })).toBeInTheDocument();
+    expect(stub.played.filter((p) => p.ms === DUR.saved)).toHaveLength(0);
+    answer(some);
+    await pass(100);
+    expect(stub.played.filter((p) => p.ms === DUR.saved)).toHaveLength(2);
   });
 
   it("판이 열린 줄은 판이 닫힐 때 물들고, 고친 칸은 더 진하다. 움직임 줄이기여도 보인다", () => {

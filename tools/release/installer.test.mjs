@@ -5,7 +5,7 @@ import os from "node:os";
 import path from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
-import { checkSha256, checkSigner, fileNameOf, parseNameDer, isccCandidates, keepPgPath, parseDeps, peLinkerVersion, requiredVcMinor, vcMinorOf, windowsPowerShellEnv, sha256File, sha256Line, thirdPartyText } from "./installer.mjs";
+import { LICENSE_PLACES, checkSha256, checkSigner, fileNameOf, parseNameDer, isccCandidates, keepPgPath, parseDeps, peLinkerVersion, requiredVcMinor, vcMinorOf, windowsPowerShellEnv, sha256File, sha256Line, thirdPartyText, unlistedPgDlls } from "./installer.mjs";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..");
 const depsText = fs.readFileSync(path.join(root, "packaging", "windows", "deps.json"), "utf8");
@@ -169,4 +169,24 @@ test("PostgreSQL 파일의 링커 버전으로 필요한 Visual C++ 런타임 �
 test("Windows PowerShell 5.1에는 pwsh의 모듈 경로를 넘기지 않는다", () => {
   const env = windowsPowerShellEnv({ FBPOS_SIGNED_FILE: "C:\\x.exe" }, { PATH: "p", PSModulePath: "C:\\pwsh\\Modules", psmodulepath: "y" });
   assert.deepEqual(env, { PATH: "p", FBPOS_SIGNED_FILE: "C:\\x.exe" });
+});
+
+test("StackBuilder와 그 화면 라이브러리, 뺀 도구의 확장과 고지는 넣지 않고 서버 고지는 넣는다", () => {
+  for (const p of ["bin/stackbuilder.exe", "bin/wxbase3212u_vc_x64_custom.dll", "bin\\wxmsw3212u_core_vc_x64_custom.dll", "lib/plugin_debugger.dll", "share/extension/pldbgapi--1.1.sql", "share\\extension\\system_stats.control", "pgAdmin_license.txt", "StackBuilder_3rd_party_licenses.txt"]) assert.equal(keepPgPath(p), false, p);
+  for (const p of ["server_license.txt", "commandlinetools_3rd_party_licenses.txt", "bin/libpq.dll", "bin/postgres.exe", "lib/plpgsql.dll", "share/extension/pg_trgm.control", "share/wx.txt"]) assert.equal(keepPgPath(p), true, p);
+});
+
+test("라이선스 모음에 없는 PostgreSQL DLL을 찾아낸다", () => {
+  const bar = "==================";
+  const notice = [bar, "gettext, zstd license", bar, "BSD", bar, "openssl license", bar, "Apache"].join("\r\n");
+  assert.deepEqual(unlistedPgDlls(["postgres.exe", "libpq.dll", "libssl-3-x64.dll", "libzstd.dll", "libintl-9.dll"], notice), []);
+  assert.deepEqual(unlistedPgDlls(["libssl-3-x64.dll", "zlib1.dll", "libnew.dll"], notice), ["zlib1.dll", "libnew.dll"]);
+});
+
+test("라이선스 전문의 위치를 모두 적고, 저장소에 둔 글은 실제로 있고 비어 있지 않다", () => {
+  const t = thirdPartyText(parseDeps(depsText), "0.1.0");
+  for (const [, where] of LICENSE_PLACES) assert.ok(t.includes(where), where);
+  const kept = fs.readdirSync(path.join(root, "packaging", "windows", "licenses")).map((n) => `licenses\\${n}`);
+  assert.deepEqual(kept.sort(), LICENSE_PLACES.map(([, w]) => w).filter((w) => w.startsWith("licenses\\")).sort());
+  for (const w of kept) assert.ok(fs.statSync(path.join(root, "packaging", "windows", ...w.split("\\"))).size > 1000, w);
 });

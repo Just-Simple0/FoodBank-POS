@@ -226,7 +226,7 @@ export function DataTable<T>({
   // 줄 옮기기: Tab으로는 표에 한 번만 들어오고(고른 줄, 없으면 첫 줄), 안에서는 ↑↓로 옮긴다.
   const bodyRef = useRef<HTMLTableSectionElement>(null);
   const pageRows = loading ? [] : table.getRowModel().rows;
-  useSavedRows(savedList, bodyRef, refreshing, stale);
+  useSavedRows(savedList, bodyRef, refreshing, stale || loading);
   const beforeRemoval = useRowsClosing(closeGaps, bodyRef, pageRows.map((r) => r.id), `${String(pageResetKey)}/${pageIndex}/${JSON.stringify(sorting)}/${loading}/${outdated}`);
   const [activeId, setActiveId] = useState<string | null>(null);
   const tabStop = !rowNav

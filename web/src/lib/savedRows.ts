@@ -23,10 +23,28 @@ export function markSaved(list: SavedList, ids: readonly number[], columns: read
   setTimeout(() => tables.forEach((look) => look()), SETTLE_MS + 10);
 }
 
+/**
+ * 새 목록이 없는 동안(missing: 못 받아 앞 값이나 오류 카드가 보이거나, 거기서 다시 받는 중) 저장한 줄을 잊지 않게 한다.
+ * 목록이 오면(또는 화면을 떠나면) 거기서부터 다시 센다. 그사이 표와 오류 카드가 몇 번 바뀌어도 상관없게, 언제까지 기억할지는 여기서만 늘린다.
+ */
+export function useKeepSaved(list: SavedList, missing: boolean) {
+  useEffect(() => {
+    if (!missing) return;
+    const mine = () => [...waiting].filter(([key, w]) => key.startsWith(`${list}/`) && Date.now() <= w.until).map(([, w]) => w);
+    const keep = () => mine().forEach((w) => (w.until = Infinity));
+    keep();
+    tables.add(keep);
+    return () => {
+      tables.delete(keep);
+      for (const w of mine()) if (w.until === Infinity) w.until = Date.now() + KEEP_MS;
+    };
+  }, [list, missing]);
+}
+
 /** 시험이 다음 시험에 저장한 줄을 남기지 않게. */
 export const resetSavedRowsForTest = () => waiting.clear();
 
-/** 표가 부른다: 보이는 줄 가운데 방금 저장한 것을 물들인다. 다시 받는 중(refreshing)이거나 못 받아 앞 값이 남아 있으면(stale) 새 값이 온 뒤에. */
+/** 표가 부른다: 보이는 줄 가운데 방금 저장한 것을 물들인다. 다시 받는 중(refreshing)이거나, 못 받아 앞 값이 남았거나 아직 뼈대뿐이면(stale) 새 값이 온 뒤에. */
 export function useSavedRows(list: SavedList | undefined, body: RefObject<HTMLElement | null>, refreshing: boolean, stale: boolean) {
   const busy = useRef(refreshing);
   const old = useRef(stale);
@@ -35,17 +53,11 @@ export function useSavedRows(list: SavedList | undefined, body: RefObject<HTMLEl
     for (const [key, w] of waiting) {
       const { from, until, columns } = w;
       const [of, id] = key.split("/");
-      // 못 받은 동안은 잊지 않는다. 다시 받으면 그때부터 센다.
-      if (of === list && old.current) {
-        w.until = Infinity;
-        continue;
-      }
       if (Date.now() > until) {
         waiting.delete(key);
         continue;
       }
-      if (busy.current || Date.now() < from) continue;
-      if (of === list && until === Infinity) w.until = Date.now() + KEEP_MS;
+      if (old.current || busy.current || Date.now() < from) continue;
       const row = of === list && body.current?.querySelector<HTMLElement>(`tr[data-row="${id}"]`);
       // 좁은 창에서 판이 목록을 가리고 있으면 판을 닫을 때까지 기다린다.
       if (!row || !row.isConnected || row.getClientRects().length === 0) continue;
@@ -66,8 +78,6 @@ export function useSavedRows(list: SavedList | undefined, body: RefObject<HTMLEl
     tables.add(look);
     return () => {
       tables.delete(look);
-      // 못 받은 채 표를 떠났으면 언제까지나 기다리지는 않는다.
-      for (const [key, w] of waiting) if (key.startsWith(`${list}/`) && w.until === Infinity) w.until = Date.now() + KEEP_MS;
     };
     // look은 list와 ref만 본다.
     // eslint-disable-next-line react-hooks/exhaustive-deps

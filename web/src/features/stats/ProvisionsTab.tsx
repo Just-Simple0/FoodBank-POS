@@ -19,7 +19,7 @@ import { toastError, toastInfo, toastSuccess } from "../../components/toast";
 import { cn } from "../../lib/cn";
 import { formatCount, formatDateTime, formatDay, todayKst } from "../../lib/format";
 import { josa } from "../../lib/josa";
-import { markSaved } from "../../lib/savedRows";
+import { markSaved, useKeepSaved } from "../../lib/savedRows";
 import { useSlashFocus } from "../../lib/useSlashFocus";
 import { useAdminNav } from "../admin/useAdminNav";
 import { download, provisionSheet } from "./exports";
@@ -154,6 +154,7 @@ export function ProvisionsTab({ manager, openId }: { manager: boolean; openId: n
   const s = useListState<ProvisionSort>("date", "desc");
   const inverted = range.from > range.to;
   const list = useProvisionList({ ...range, ...s.search, sort: s.sort.id, dir: s.sort.dir, page: s.page, pageSize: s.pageSize }, !inverted);
+  useKeepSaved("provisions", !list.isSuccess);
   const data = inverted ? undefined : list.data;
   useClampPage(data, s.page, s.setPage);
   const rows = data?.provisions;

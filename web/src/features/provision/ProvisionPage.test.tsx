@@ -944,6 +944,32 @@ describe("고객이 이어서 올 때", () => {
     expect(box).toHaveFocus();
   });
 
+  it("기록하는 중에 찾기 칸에 찍힌 바코드의 안내는 기록이 끝난 뒤에도 남는다", async () => {
+    let release!: () => void;
+    const gate = new Promise<void>((r) => (release = r));
+    routes({
+      ...sea,
+      "POST /api/provisions": async () => {
+        await gate;
+        return { status: 201, body: { provision: { id: 1, total: 7 } } };
+      },
+    });
+    const user = await addCustomer();
+    await user.type(entry(), "2000000000015{Enter}");
+    await screen.findByRole("table", { name: "담은 물품" });
+    await user.click(screen.getByRole("button", { name: /제공 기록/ }));
+    const box = await customerBox();
+    await user.type(box, "2000000000015{Enter}");
+    const note = "기록하는 중이라 아직 담지 않았어요. 끝난 뒤에 다시 찍어 주세요.";
+    expect(await screen.findByText(note)).toBeInTheDocument();
+    release();
+    expect(await screen.findByText("지금 담을 고객이 없어요")).toBeInTheDocument();
+    expect(screen.getByText(note)).toBeInTheDocument();
+    // 다음 고객 이름을 치면 걷힌다.
+    await user.type(box, "김");
+    expect(screen.queryByText(note)).not.toBeInTheDocument();
+  });
+
   it("찾기 칸에 찍힌 바코드는 고른 고객에게 담고, 고른 고객이 없으면 먼저 고르라고 알린다", async () => {
     const { calls } = routes(sea);
     const user = userEvent.setup();

@@ -274,6 +274,14 @@ describe("상품 여러 개 이어서 추가(#38)", () => {
     await waitFor(() => expect(rows()[1]).toHaveFocus());
     expect(go).toBeDisabled();
     expect(router.state.location.pathname).toBe("/products/new");
+    // 사이에 줄표만 넣은 것은 같은 바코드다. 고친 것으로 보고 돌려놓지 않는다.
+    await user.keyboard("{Enter}");
+    const code = input("바코드");
+    await user.clear(code);
+    await user.type(code, `${B.slice(0, 3)}-${B.slice(3)}`);
+    await user.click(side().getByRole("button", { name: "고치기 끝" }));
+    expect(side().getByRole("button", { name: "고치기 끝" })).toBeInTheDocument();
+    expect(code).toHaveFocus();
   });
 
   it("답을 못 받으면 같은 요청 번호로 다시 보내고, 두 번 누름은 한 번만 보낸다", async () => {
@@ -392,6 +400,18 @@ describe("상품 여러 개 이어서 추가(#38)", () => {
     expect((await screen.findAllByText("한 번에 50건까지예요. 점검해서 추가한 뒤 이어서 적어 주세요.")).length).toBeGreaterThan(0);
     expect(screen.getByRole("button", { name: "50건 점검하기" })).toBeInTheDocument();
   }, 20_000);
+
+  it("줄표만 다른 바코드로 적은 두 상품도 펼치면 바코드 칸에 겹쳤다고 보인다", async () => {
+    routes();
+    const { user } = await open();
+    await jot(user, "콩나물", "1", A);
+    await jot(user, "깍두기", "2", `${A.slice(0, 3)}-${A.slice(3)}`);
+    await user.keyboard(CTRL_ENTER);
+    await waitFor(() => expect(rows()[0]).toHaveFocus());
+    await user.keyboard("{Enter}");
+    expect(input("바코드")).toHaveFocus();
+    expect(input("바코드")).toHaveAccessibleDescription(/적어 둔 2번째 상품과 바코드가 같아요/);
+  });
 
   it("점검에서 고치고 돌아오면 채운 칸에 오류가 남지 않고, 모두 뺐으면 묻지 않고 닫힌다", async () => {
     routes();
