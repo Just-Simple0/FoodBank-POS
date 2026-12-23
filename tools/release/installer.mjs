@@ -459,10 +459,11 @@ async function main() {
   const pgsql = path.join(work, "pg", "pgsql");
   if (!fs.existsSync(pgsql)) fail("PostgreSQL 묶음에 pgsql 폴더가 없어요.");
   copyFiltered(pgsql, path.join(stage, "pgsql"), "", keepPgPath);
-  console.log("시험 출력", JSON.stringify(fs.readdirSync(pgsql)));
-  for (const d of ["bin", "lib"]) console.log("시험 출력", d, JSON.stringify(fs.readdirSync(path.join(pgsql, d)).filter((n) => /\.(dll|exe)$/i.test(n))));
-  console.log("시험 출력", JSON.stringify(fs.readdirSync(pgsql, { recursive: true }).filter((n) => /licen|copyright|notice/i.test(n) && !/^pgadmin/i.test(n)).slice(0, 80)));
-  for (const u of ["https://raw.githubusercontent.com/winsw/winsw/v2.12.0/LICENSE.txt", "https://raw.githubusercontent.com/postgres/postgres/REL_16_16/COPYRIGHT"]) console.log("시험 출력", u, (await fetch(u).then((r) => r.text())));
+  for (const f of ["server_license.txt", "commandlinetools_3rd_party_licenses.txt"]) {
+    const t = fs.readFileSync(path.join(pgsql, f), "utf8");
+    console.log(`시험 출력 ${f} ${t.length}`);
+    for (const [i, l] of t.split(/\r?\n/).entries()) if (/copyright|licen[sc]e|^[-=*#]{4,}|version \d/i.test(l)) console.log(`시험 ${i} ${l.slice(0, 160)}`);
+  }
   for (const need of ["pg_ctl.exe", "postgres.exe", "initdb.exe", "psql.exe", "pg_dump.exe", "pg_restore.exe"]) {
     if (!fs.existsSync(path.join(stage, "pgsql", "bin", need))) fail(`PostgreSQL 묶음에 bin\\${need}가 없어요.`);
   }
@@ -481,6 +482,11 @@ async function main() {
   const winsw = await fetchDep("winsw", deps.winsw, cache, requirePinned);
   fs.mkdirSync(path.join(stage, "winsw"));
   fs.copyFileSync(winsw, path.join(stage, "winsw", "WinSW.exe"));
+  {
+    const b = fs.readFileSync(winsw);
+    console.log("시험 출력 winsw", b.length);
+    for (const w of ["log4net", "YamlDotNet", "SharpZipLib", "SharpCompress", "coreclr", "System.Private.CoreLib", ".NETCoreApp,Version=", ".NETFramework,Version="]) console.log("시험 winsw", w, b.includes(Buffer.from(w)) || b.includes(Buffer.from(w, "utf16le")), b.indexOf(w) >= 0 ? b.subarray(b.indexOf(w), b.indexOf(w) + 60).toString("latin1").replace(/[^ -~]/g, ".") : "");
+  }
 
   fs.writeFileSync(path.join(stage, "install-layout.json"), `${JSON.stringify({ kind: "exe" })}\n`);
   fs.writeFileSync(path.join(stage, "THIRD-PARTY.txt"), `\uFEFF${thirdPartyText(deps, version)}`);
