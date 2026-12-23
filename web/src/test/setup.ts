@@ -2,6 +2,20 @@ import "@testing-library/jest-dom/vitest";
 import { cleanup, configure } from "@testing-library/react";
 import { afterEach } from "vitest";
 
+// 시험의 오늘은 늘 2026년 12월 23일(수) 낮이다. 가짜 자료의 날짜가 고정이라, 해가 바뀌면 '올해면 연도를 뺀다', '이번 달' 같은 화면이 달라져
+// 코드가 그대로여도 시험이 깨진다. 시각은 그때부터 그대로 흐르고, 다른 날을 보는 시험은 vi.useFakeTimers로 바꿔 쓴다.
+const RealDate = Date;
+const shift = RealDate.UTC(2026, 11, 23, 3) - RealDate.now();
+globalThis.Date = class extends RealDate {
+  constructor(...args: unknown[]) {
+    if (args.length === 0) super(RealDate.now() + shift);
+    else super(...(args as [number]));
+  }
+  static override now() {
+    return RealDate.now() + shift;
+  }
+} as DateConstructor;
+
 // 화면 시험은 앱을 통째로 띄우고 첫 자료를 기다린다. 기본 1초는 느린 PC(Windows 자동 검사)에서 띄우는 데만 다 쓰이기도 해 넉넉히 둔다.
 // 찾는 것이 나오면 바로 넘어가므로 통과하는 시험은 느려지지 않는다.
 configure({ asyncUtilTimeout: 5_000 });

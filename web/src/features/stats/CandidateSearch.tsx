@@ -172,8 +172,7 @@ export function CandidateSearch({
                   </span>
                   {swap && (
                     <span className="num block text-[13px] text-mut">
-                      {/* 하루에 두 번 받은 고객도 가리게 시각까지. */}
-                      {`${shortWhen(swap.providedAt)}에 받음 · ${itemsBrief(swap.items)} · ${points(swap.total)}`}
+                      {`${swapWhen(swap, c.swaps)}에 받음 · ${itemsBrief(swap.items)} · ${points(swap.total)}`}
                     </span>
                   )}
                 </span>
@@ -208,6 +207,13 @@ export function CandidateSearch({
       )}
     </div>
   );
+}
+
+/** 맞바꿀 제공의 시각. 하루에 두 번 받은 고객도 가리게 분까지, 같은 분이면 몇 번째인지도 적는다. */
+export function swapWhen(swap: SwapTarget, all: readonly SwapTarget[]): string {
+  const when = shortWhen(swap.providedAt);
+  const same = all.filter((s) => shortWhen(s.providedAt) === when);
+  return same.length > 1 ? `${when}(${same.findIndex((s) => s.id === swap.id) + 1}번째)` : when;
 }
 
 interface Row {

@@ -1,11 +1,12 @@
 import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import type { Candidate, Handler, LifeRow, Overview, ProvisionRow, VisitRow } from "../../api/stats";
+import type { Candidate, Handler, LifeRow, Overview, ProvisionRow, SwapTarget, VisitRow } from "../../api/stats";
 import { todayKst } from "../../lib/format";
 import { me } from "../../test/fixtures";
 import { stubGlow } from "../../test/motion";
 import { renderApp } from "../../test/render";
+import { swapWhen } from "./CandidateSearch";
 import { REQUESTED } from "./messages";
 import { addDays, visitRange } from "./periods";
 
@@ -384,6 +385,14 @@ describe("제공 내역", () => {
     await user.click(within(panel).getByRole("button", { name: "저장" }));
     await screen.findAllByText("두 제공의 고객을 맞바꿨어요.");
     expect(body(calls, "/api/provisions/7")).toEqual({ version: 1, swapWith: { id: 22, version: 0 } });
+  });
+
+  it("같은 분에 받은 제공이 둘이면 몇 번째인지로 가린다", () => {
+    const [a] = swapCand().swaps as [SwapTarget];
+    const b = { ...a, id: 22, providedAt: "2026-12-03T01:00:40Z" };
+    const c = { ...a, id: 23, providedAt: "2026-12-03T01:01:00Z" };
+    const at = (s: SwapTarget) => swapWhen(s, [a, b, c]);
+    expect([a, b, c].map(at)).toEqual(["12. 3. 10:00(1번째)", "12. 3. 10:00(2번째)", "12. 3. 10:01"]);
   });
 
   it("맞바꾸기를 되돌리고 다른 고객을 고르면 옮기기로 보낸다", async () => {

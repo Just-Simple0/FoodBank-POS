@@ -14,7 +14,7 @@ import { cn } from "../../lib/cn";
 import { formatDateTime, formatDay, formatPhone } from "../../lib/format";
 import { josa } from "../../lib/josa";
 import { itemsBrief, shortWhen } from "../admin/labels";
-import { CandidateSearch } from "./CandidateSearch";
+import { CandidateSearch, swapWhen } from "./CandidateSearch";
 import { points, REQUESTED, withFallback } from "./messages";
 import { quarterText } from "./periods";
 import { ReceivedItems } from "./ReceivedItems";
@@ -363,8 +363,8 @@ export function ProvisionPanel({ provision: latest, customer, manager, waiting: 
             </Button>
             {swap && (
               <dl className="num grid w-full grid-cols-[auto_1fr] gap-x-3 gap-y-1 border-t border-line2 pt-2 pb-0.5 text-[13.5px]">
-                <SwapLine what="이 제공" when={base.providedAt} items={base.items} total={base.total} from={who} to={picked.name} />
-                <SwapLine what="맞바꿀 제공" when={swap.providedAt} items={swap.items} total={swap.total} from={picked.name} to={who} />
+                <SwapLine what="이 제공" when={shortWhen(base.providedAt)} items={base.items} total={base.total} from={who} to={picked.name} />
+                <SwapLine what="맞바꿀 제공" when={swapWhen(swap, picked.swaps)} items={swap.items} total={swap.total} from={picked.name} to={who} />
               </dl>
             )}
           </div>
@@ -408,7 +408,7 @@ function SwapLine({ what, when, items, total, from, to }: { what: string; when: 
     <>
       <dt className="font-bold text-mut">{what}</dt>
       <dd className="min-w-0 break-words">
-        {`${shortWhen(when)} · ${itemsBrief(items)} · ${points(total)}`}
+        {`${when} · ${itemsBrief(items)} · ${points(total)}`}
         <span className="ml-2 inline-block">
           <span className="text-mut line-through">{from}</span> → <b className="text-forest">{to}</b>
         </span>
