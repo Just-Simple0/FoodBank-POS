@@ -196,7 +196,8 @@
    * 키보드 초점은 어디서나 이 한 가지이고, 한 번에 하나만 보인다.
    * 입력 칸은 이 테두리 대신 칸 둘레 솔색 띠(field 클래스)로 보여 주고, 진한 옆 줄 위에서는 잎색으로 바꿔 잘 보이게 한다(on-dark).
    */
-  :focus-visible {
+  :focus-visible,
+  [data-by-key] button:focus {
     outline: 2.5px solid var(--pine);
     outline-offset: 2px;
   }

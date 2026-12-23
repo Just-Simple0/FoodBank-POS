@@ -7,6 +7,7 @@ import { useOpener } from "../lib/useOpener";
 import { Button } from "./Button";
 import { dialogBodyClass, dialogClass, dialogFooterClass, dialogTitleClass, overlayClass } from "./Modal";
 import { LeaveImage } from "./Motion";
+import { openedByKey } from "../lib/pressGuard";
 
 interface ConfirmDialogProps {
   open: boolean;
@@ -123,6 +124,8 @@ export function ConfirmDialog({
           }}
           onOpenAutoFocus={(e) => {
             opener.see();
+            // 마우스를 쓰다 단축키(Ctrl+Enter)로 연 창은 브라우저가 초점 테두리를 숨긴다. Enter가 어디로 갈지 보이게 켠다.
+            dialogRef.current?.toggleAttribute("data-by-key", openedByKey());
             const field = initialFocus === "content" ? contentRef.current?.querySelector<HTMLElement>("textarea, input, select") : null;
             if (field) {
               e.preventDefault();

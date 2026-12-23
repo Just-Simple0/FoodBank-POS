@@ -7,6 +7,7 @@ import { useCustomer, type ImportSummary } from "../../api/customers";
 import { Button } from "../../components/Button";
 import { ConfirmDialog } from "../../components/ConfirmDialog";
 import { inputClass } from "../../components/Field";
+import { Note } from "../../components/Note";
 import { Tag } from "../../components/Tag";
 import { toastError, toastSuccess } from "../../components/toast";
 import { cn } from "../../lib/cn";
@@ -225,7 +226,10 @@ export function useApprovalDialogs({ onDecided, onBulk, focusBack }: Options) {
         onConfirm={() => bulk(kind, list)}
       >
         {approving ? (
-          <BulkList list={list} />
+          <div className="flex flex-col gap-3">
+            <BulkList list={list} />
+            {list.some(isDelete) && <Note tone="red">지우는 요청이 {formatCount(list.filter(isDelete).length)}건 들어 있어요. 지운 것은 되돌릴 수 없어요.</Note>}
+          </div>
         ) : (
           <div className="flex flex-col gap-3.5">
             <BulkList list={list} brief />
@@ -290,6 +294,9 @@ function SameCustomer({ id }: { id: number }) {
   );
 }
 
+/** 지우는 요청(승인하면 되돌릴 수 없다). 생명사랑 표시를 떼는 것은 다시 붙일 수 있어 세지 않는다. */
+const isDelete = (a: Approval) => ["customer_delete", "product_delete", "provision_delete"].includes(a.type);
+
 /** 고른 요청 나열. 고객 수정·엑셀 올리기는 바뀌는 것까지(표에서 잘린 것도 보고 승인하게). brief면 유형과 이름만(거부). */
 function BulkList({ list, brief = false }: { list: readonly Approval[]; brief?: boolean }) {
   return (
@@ -301,6 +308,7 @@ function BulkList({ list, brief = false }: { list: readonly Approval[]; brief?: 
             <span className="flex items-center gap-2">
               <Tag tone={approvalTone(a.type)}>{approvalTypeLabel(a.type)}</Tag>
               <span className="min-w-0 truncate">{approvalWho(a).name}</span>
+              <span className="shrink-0 text-[13px] text-mut">{requester(a)} 요청</span>
             </span>
             {lines.map((l) => (
               <span key={l} className="block pl-1 text-[13.5px] break-words text-mut">

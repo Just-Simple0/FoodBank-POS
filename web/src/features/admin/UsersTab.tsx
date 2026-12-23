@@ -381,20 +381,23 @@ export function UsersTab({ target }: { target: UserTarget | null }) {
   };
   const roleColumn: ColumnDef<AdminUser> = {
     id: "role",
+    // 승인하면 글이 "정하지 않음"에서 "담당자"로 짧아진다. 열 폭을 정해 두어 그때 옆 칸들이 밀리지 않게 한다(상태·PIN도).
+    meta: { className: "w-[118px]" },
     header: "역할",
     accessorFn: (u) => (u.status === "pending" ? "" : u.role),
     cell: ({ row: { original: u } }) =>
       u.status === "pending" ? <span className="whitespace-nowrap text-mut">정하지 않음</span> : <span className="whitespace-nowrap">{ROLE_LABEL[u.role]}</span>,
   };
-  const statusColumn: ColumnDef<AdminUser> = { id: "status", header: "상태", accessorFn: (u) => u.status, cell: ({ row }) => <StatusText u={row.original} /> };
+  const statusColumn: ColumnDef<AdminUser> = { id: "status", header: "상태", meta: { className: "w-[112px]" }, accessorFn: (u) => u.status, cell: ({ row }) => <StatusText u={row.original} /> };
   const pinColumn: ColumnDef<AdminUser> = {
     id: "pin",
     header: "PIN",
+    meta: { className: "w-[112px]" },
     accessorFn: (u) => (u.sharedAccount ? -1 : u.pin.locked ? 3 : u.pin.mustChange ? 2 : u.pin.set ? 1 : 0),
     cell: ({ row }) => <PinState u={row.original} />,
   };
   const columns: ColumnDef<AdminUser>[] = split
-    ? [nameColumn, { ...roleColumn, meta: { className: "max-[1439px]:hidden" } }, statusColumn, pinColumn]
+    ? [nameColumn, { ...roleColumn, meta: { className: "w-[118px] max-[1439px]:hidden" } }, statusColumn, pinColumn]
     : [
         {
           id: "pick",

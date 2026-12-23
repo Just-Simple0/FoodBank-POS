@@ -131,14 +131,15 @@ function Policies() {
         <span className="flex min-h-0 flex-1 flex-col overflow-hidden">
           {times(9, (i) => (
             <span key={i} className="flex h-[57px] shrink-0 items-center border-t border-line2 px-4">
-              <span className="w-[12.4%] shrink-0">
-                <Bone light className="h-4 w-20" />
+              <span className="flex w-[23.4%] shrink-0 items-center justify-between pr-8">
+                <Bone light className="h-6 w-14" />
+                <Bone light className="h-4 w-6" />
               </span>
-              <span className="w-[11%] shrink-0">
+              <span className="w-[13.3%] shrink-0">
                 <Bone light className="h-6 w-16 rounded-ctl-sm" />
               </span>
-              <span className="w-[20%] shrink-0">
-                <Bone light className="h-8 w-40 max-w-[90%] rounded-ctl-sm" />
+              <span className="w-[24.3%] shrink-0">
+                <Bone light className="h-[42px] w-[142px] max-w-[90%] rounded-ctl-sm" />
               </span>
               <Bone light className="h-9.5 w-[84px] rounded-ctl" />
             </span>

@@ -1145,8 +1145,19 @@ describe("승인 요청", () => {
     await u.click(within(table).getByRole("checkbox", { name: "보이는 요청 모두 고르기" }));
     await u.click(screen.getByRole("button", { name: "고른 2건 승인" }));
     const items = within(within(await screen.findByRole("alertdialog", { name: "고른 2건을 승인할까요?" })).getByRole("list", { name: "고른 요청" })).getAllByRole("listitem");
-    expect(items[0]).toHaveTextContent(/^고객 등록박구름이름: 박구름/);
+    expect(items[0]).toHaveTextContent(/^고객 등록박구름.+ 요청이름: 박구름/);
     expect(items[1]).toHaveTextContent("이용자분류: 예전 category → 새 category");
+  });
+
+  it("일괄 승인에 지우는 요청이 섞여 있으면 몇 건인지와 되돌릴 수 없다는 것을 알린다", async () => {
+    const u = userEvent.setup();
+    server([approval({}), approval({ id: 77, type: "product_delete", targetId: 5, payload: { name: "국수 900g" } })]);
+    renderApp("/admin");
+    const table = await screen.findByRole("table", { name: "승인 요청" });
+    await within(table).findByText("박구름");
+    await u.click(within(table).getByRole("checkbox", { name: "보이는 요청 모두 고르기" }));
+    await u.click(screen.getByRole("button", { name: "고른 2건 승인" }));
+    expect(await screen.findByRole("alertdialog", { name: "고른 2건을 승인할까요?" })).toHaveTextContent("지우는 요청이 1건 들어 있어요. 지운 것은 되돌릴 수 없어요.");
   });
 
   it("같이 고친 비고가 이미 저장된 요청을 거부하면 비고는 그대로라고 알린다(#34)", async () => {
@@ -1184,7 +1195,7 @@ describe("승인 요청", () => {
     await u.click(within(table).getByRole("checkbox", { name: "보이는 요청 모두 고르기" }));
     await u.click(screen.getByRole("button", { name: "고른 2건 거부" }));
     ask = await screen.findByRole("alertdialog", { name: "고른 2건을 거부할까요?" });
-    expect(within(within(ask).getByRole("list", { name: "고른 요청" })).getAllByRole("listitem").map((x) => x.textContent)).toEqual(["고객 등록박구름", "고객 엑셀 올리기12월 명단.xlsx"]);
+    expect(within(within(ask).getByRole("list", { name: "고른 요청" })).getAllByRole("listitem").map((x) => x.textContent)).toEqual([expect.stringMatching(/^고객 등록박구름.+ 요청$/), expect.stringMatching(/^고객 엑셀 올리기12월 명단\.xlsx.+ 요청$/)]);
     expect(within(ask).getByRole("textbox", { name: /거부 사유/ })).toHaveFocus();
   });
 

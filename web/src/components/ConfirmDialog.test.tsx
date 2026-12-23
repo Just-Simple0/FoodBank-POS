@@ -57,6 +57,27 @@ describe("ConfirmDialog", () => {
     await waitFor(() => expect(screen.getByRole("button", { name: "열기" })).toHaveFocus());
   });
 
+  it("마우스를 쓰다 단축키로 연 창은 초점이 보이게 표시하고, 눌러서 연 창은 하지 않는다", async () => {
+    function Opener() {
+      const [open, setOpen] = useState(false);
+      return (
+        <>
+          <button onClick={() => setOpen(true)} onKeyDown={(e) => e.key === "k" && e.ctrlKey && setOpen(true)}>
+            열기
+          </button>
+          <ConfirmDialog open={open} onOpenChange={setOpen} title="기록할까요?" description="설명" confirmLabel="기록" onConfirm={() => {}} />
+        </>
+      );
+    }
+    const u = userEvent.setup();
+    render(<Opener />);
+    await u.click(screen.getByRole("button", { name: "열기" }));
+    expect(await screen.findByRole("alertdialog")).not.toHaveAttribute("data-by-key");
+    await u.click(screen.getByRole("button", { name: "취소" }));
+    await u.keyboard("{Control>}k{/Control}");
+    expect(await screen.findByRole("alertdialog")).toHaveAttribute("data-by-key");
+  });
+
   describe("실행하면 창을 띄운 판까지 없어질 때(고객·상품 지우기)", () => {
     let stub: ReturnType<typeof stubAnimate>;
     afterEach(() => {
