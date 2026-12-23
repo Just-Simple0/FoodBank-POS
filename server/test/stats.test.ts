@@ -866,6 +866,10 @@ describe("같은 달 두 제공의 고객 맞바꾸기(#21)", () => {
       const found = (await as(manager).get("/api/admin/audit-logs", { q: name, who: "target" })).body.logs as { type: string }[];
       assert.equal(found.filter((l) => l.type === "provision_update").length, 1, name);
     }
+    // 그 뒤에 제공이 지워져도 맞바꾼 고객으로 찾는다.
+    await pool.query("DELETE FROM provisions WHERE id = $1", [q]);
+    const later = (await as(manager).get("/api/admin/audit-logs", { q: "가나다", who: "target" })).body.logs as { type: string }[];
+    assert.equal(later.filter((l) => l.type === "provision_update").length, 1);
     // 맞바꾼 뒤에도 두 고객 모두 그달에 받은 고객이라, 다른 제공을 옮겨 줄 수 없다.
     const c2 = await customer("사아자");
     const other = await prov(c2, "2026-12-15T01:00:00Z");
@@ -1002,6 +1006,33 @@ describe("같은 달 두 제공의 고객 맞바꾸기(#21)", () => {
     ]);
     assert.deepEqual(rs.map((r) => r.status).sort(), [200, 409]);
     assert.deepEqual([(await row(p)).customer_id, (await row(q)).customer_id], [b, a]);
+  });
+
+  it("잠그는 사이 상대 제공만 바뀌었으면 이 제공이 아니라 상대 제공이 바뀌었다고 알린다", async () => {
+    const a = await customer("가나다");
+    const b = await customer("라마바");
+    const c2 = await customer("사아자");
+    const p = await prov(a, "2026-12-03T01:00:00Z");
+    const q = await prov(b, "2026-12-10T01:00:00Z");
+    const other = await pool.connect();
+    try {
+      await other.query("BEGIN");
+      await other.query("SELECT 1 FROM customers WHERE id = $1 FOR UPDATE", [b]);
+      // then을 불러야 요청이 나간다.
+      const waiting = as(manager).patch(`/api/provisions/${p}`, { version: 0, swapWith: { id: q, version: 0 } }).then((r) => r);
+      // 맞바꾸기가 고객 줄을 기다릴 때까지
+      for (let i = 0; i < 200; i++) {
+        const { rowCount } = await pool.query("SELECT 1 FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock'");
+        if (rowCount) break;
+        await new Promise((r) => setTimeout(r, 10));
+      }
+      await other.query("UPDATE provisions SET customer_id = $2, version = version + 1 WHERE id = $1", [q, c2]);
+      await other.query("COMMIT");
+      assert.equal((await waiting).body.error, "SWAP_CHANGED");
+    } finally {
+      other.release();
+    }
+    assert.equal((await row(p)).customer_id, a);
   });
 
   it("고객 찾기에 맞바꿀 수 있는 그달 제공을 함께 준다. 방문만 있거나 이 고객이 지원이 아니면 비운다", async () => {

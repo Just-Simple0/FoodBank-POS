@@ -156,7 +156,8 @@ async function loadOnce(c: Client, id: number, opts: LoadOptions): Promise<Loade
   const target = rows.find((r) => r.id === id);
   if (!target) throw provisionNotFound();
   const other = opts.swapId === undefined ? undefined : rows.find((r) => r.id === opts.swapId);
-  if ([target, other].some((p) => p && p.customer_id !== pre.get(p.id))) return null;
+  // 상대 제공의 고객이 그사이 바뀐 것은 판(또는 빈 고객)으로 checkSwap이 알아본다.
+  if (target.customer_id !== pre.get(id)) return null;
   return { target, ...(other ? { other } : {}), customers };
 }
 
