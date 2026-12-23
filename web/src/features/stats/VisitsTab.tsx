@@ -154,7 +154,11 @@ export function VisitsTab({ manager }: { manager: boolean }) {
                 tabIndex={-1}
                 aria-pressed={on}
                 aria-label={`${formatDay(d)} 받은 것 보기`}
-                onClick={() => latest.current.show(r, d)}
+                // 초점은 단추가 아니라 줄에 둔다. 그래야 누른 뒤에도 ←→·Enter가 이어진다.
+                onClick={(e) => {
+                  e.currentTarget.closest("tr")?.focus({ preventScroll: true });
+                  latest.current.show(r, d);
+                }}
                 className={cn(
                   "num rounded-tag px-[9px] py-[3px] text-[13px] whitespace-nowrap transition-colors duration-150 ease-out",
                   on ? "bg-forest font-bold text-on" : "bg-fill hover:bg-btnp",

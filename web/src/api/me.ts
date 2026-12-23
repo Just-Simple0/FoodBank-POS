@@ -1,4 +1,4 @@
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient, type QueryClient } from "@tanstack/react-query";
 import type { Approval } from "./admin";
 import { api } from "./client";
 
@@ -33,6 +33,8 @@ export interface Me {
   };
   /** ok와 pin_required일 때 이 기기. */
   device: Device | null;
+  /** 이 기기의 이름. 막힌 상태(device가 null)에서도 온다. */
+  deviceName?: string | null;
   /** 공용 계정의 기기(메인 PC)면 true. pin_required면 user는 공용 계정이다. */
   shared: boolean;
   /** 메인 PC에서 고른 직원으로 쓰는 중이면 그 세션. */
@@ -57,8 +59,10 @@ export function useMe() {
 
 export const myDevicesKey = ["me", "devices"] as const;
 
-export function useMyDevices() {
+/** 메인 PC에서만 쓰는 직원은 기기가 없어 부르지 않는다. */
+export function useMyDevices(enabled = true) {
   return useQuery({
+    enabled,
     queryKey: myDevicesKey,
     queryFn: () => api.get<{ devices: Device[] }>("/api/me/devices").then((r) => r.devices),
   });
@@ -88,6 +92,9 @@ export function useMyApprovals() {
   return useQuery({
     queryKey: myApprovalsKey,
     queryFn: () => api.get<{ approvals: Approval[] }>("/api/me/approvals").then((r) => r.approvals),
+    // 책임자가 처리한 결과를 1분 안에, 이 창으로 돌아올 때는 바로 보여 준다.
+    refetchInterval: 60_000,
+    refetchOnWindowFocus: "always",
   });
 }
 

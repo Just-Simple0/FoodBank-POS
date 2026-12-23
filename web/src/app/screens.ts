@@ -7,6 +7,8 @@ export interface Screen {
   to: string;
   icon: IconName;
   managerOnly?: boolean;
+  /** 담당자에게만 있는 화면(책임자는 요청을 보내지 않는다). */
+  staffOnly?: boolean;
 }
 
 export const SCREENS: Screen[] = [
@@ -19,7 +21,8 @@ export const SCREENS: Screen[] = [
   { label: "기록 › 제공 내역", to: "/records", icon: "chart" },
   { label: "기록 › 방문 일자", to: "/records/visits", icon: "chart" },
   { label: "기록 › 생명사랑", to: "/records/life", icon: "chart" },
-  { label: "내 정보", to: "/me", icon: "user" },
+  { label: "내 정보 › 내 요청", to: "/me/requests", icon: "user", staffOnly: true },
+  { label: "내 정보 › 계정·기기", to: "/me", icon: "user" },
   { label: "관리 › 사용자 관리", to: "/admin", icon: "gear", managerOnly: true },
   { label: "관리 › 승인 요청", to: "/admin?tab=approvals", icon: "gear", managerOnly: true },
   { label: "관리 › 알림", to: "/admin?tab=notifications", icon: "gear", managerOnly: true },
@@ -30,7 +33,7 @@ export const SCREENS: Screen[] = [
 export const squash = (s: string) => s.replace(/\s+/g, "").toLowerCase();
 
 export function matchScreens(q: string, manager: boolean): Screen[] {
-  const list = SCREENS.filter((s) => manager || !s.managerOnly);
+  const list = SCREENS.filter((s) => (manager ? !s.staffOnly : !s.managerOnly));
   const k = squash(q);
   if (!k) return list;
   return list.filter((s) => squash(s.label.replace("›", "")).includes(k));

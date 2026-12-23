@@ -1,11 +1,11 @@
 import { createBrowserRouter } from "react-router";
-import { MePage } from "../pages/MePage";
 import { NotFound } from "../pages/NotFound";
 import { ProvisionPage } from "../features/provision/ProvisionPage";
 import { DashboardPage } from "../features/dashboard/DashboardPage";
 import { CustomersPage } from "../features/customers/CustomersPage";
 import { ProductsPage } from "../features/products/ProductsPage";
 import { OldStatisticsPath, StatisticsPage } from "../features/stats/StatisticsPage";
+import { MePage } from "../features/me/MePage";
 import { AdminPage } from "../features/admin/AdminPage";
 import { AppShell } from "./AppShell";
 import { Gate } from "./Gate";
@@ -42,7 +42,16 @@ export const routes = [
         ],
       },
       { path: "statistics", element: <OldStatisticsPath /> },
-      { path: "me", element: <MePage /> },
+      {
+        path: "me",
+        element: <MePage />,
+        // 탭(내 요청·계정·기기)과 열린 요청은 MePage가 주소를 보고 그린다.
+        children: [
+          { index: true, element: null },
+          { path: "requests", element: null },
+          { path: "requests/:id", element: null },
+        ],
+      },
       {
         path: "admin",
         element: (

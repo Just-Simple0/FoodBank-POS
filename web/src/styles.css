@@ -263,6 +263,31 @@
   }
 }
 
+/*
+ * 문 앞 화면(접속·PIN): 왼쪽 숲색 띠의 너비. 짧은 알림(Toaster)도 오른쪽 안내 가운데에 오게 같은 값을 쓴다.
+ * 띠가 위로 올라가는 좁은 창에서는 알림을 화면 가운데에 둔다.
+ */
+:root:has(.door) {
+  --door-w: 520px;
+  --toast-shift: calc(var(--door-w) / 2);
+}
+@media (max-width: 1399.98px) {
+  :root:has(.door) {
+    --door-w: 380px;
+  }
+}
+@media (max-width: 1099.98px) {
+  :root:has(.door) {
+    --door-w: 300px;
+  }
+}
+@media (max-width: 759.98px) {
+  :root:has(.door) {
+    --door-w: 100%;
+    --toast-shift: 0px;
+  }
+}
+
 /* 카드 전체를 누를 수 있게: 제목의 링크·버튼이 가장 가까운 relative 상자(카드)를 덮는다. 초점 표시도 카드 둘레에(같은 모양). */
 @utility stretch {
   &::after {

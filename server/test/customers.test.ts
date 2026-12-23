@@ -456,6 +456,8 @@ describe("고객 추가·수정·삭제", () => {
     assert.deepEqual(a.rows[0]!.changes, { region1: { from: "가나동", to: "새동" }, category: { from: "", to: "독거어르신" } });
     const mine = (await as(staff).get("/api/me/approvals")).body.approvals[0];
     assert.ok(!JSON.stringify(mine).includes("오전에만 방문"));
+    // 비고를 바로 저장했다는 표시만 요청에 남는다
+    assert.equal(mine.payload.noteSaved, true);
 
     // 기다리는 동안 비고가 또 바뀌어도(담당자·책임자 모두) 요청은 살아 있고, 비고는 마지막 값이 남는다
     assert.equal((await patchAs(staff, id, { note: "오후에만 방문" })).status, 200);
@@ -490,6 +492,7 @@ describe("고객 추가·수정·삭제", () => {
     const r = await patchAs(staff, id, { status: "사망" });
     assert.equal(r.status, 202);
     assert.equal(r.body.noteSaved, false);
+    assert.equal((await as(staff).get("/api/me/approvals")).body.approvals[0].payload.noteSaved, undefined);
     assert.equal((await as(manager).post(`/api/admin/approvals/${r.body.approval.id}/approve`)).status, 200);
     assert.equal(await count("SELECT count(*) AS n FROM customers WHERE status = '사망'"), 1);
     assert.equal((await as(staff).get(`/api/customers/${id}`)).status, 404);

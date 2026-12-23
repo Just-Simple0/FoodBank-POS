@@ -24,6 +24,61 @@ describe("접속 상태별 화면", () => {
     expect(screen.queryByRole("navigation", { name: "메뉴" })).not.toBeInTheDocument();
   });
 
+  it("막힘 화면에는 접속한 계정과 이 기기 이름이 보이고, 기다리면 되는 화면에는 단추가 없다", async () => {
+    mockFetch({ "GET /api/me": () => ({ body: me({ state: "pending_user", device: null, deviceName: "kim-laptop" }) }) });
+    renderApp();
+    await screen.findByRole("heading", { name: "책임자 승인을 기다리고 있어요" });
+    const info = screen.getByRole("complementary", { name: "접속 정보" });
+    expect(info).toHaveTextContent("접속한 계정김관리 kim.manager@example.com");
+    expect(info).toHaveTextContent("이 기기kim-laptop");
+    expect(screen.getByText("30초마다 다시 확인하고 있어요.")).toBeInTheDocument();
+    expect(screen.queryByRole("button")).not.toBeInTheDocument();
+  });
+
+  it("다시 확인에 처음부터 커서가 있어 Enter로 눌리고, 풀렸으면 앱 안쪽으로 간다", async () => {
+    let state = me({ state: "device_limit", device: null, activeDevices: 3 });
+    mockFetch({ "GET /api/me": () => ({ body: state }) });
+    renderApp();
+    const retry = await screen.findByRole("button", { name: "다시 확인" });
+    expect(retry).toHaveFocus();
+    expect(screen.getByText("3").parentElement).toHaveTextContent("이 계정에 이미 3대가 등록돼 있어요.");
+    state = me();
+    await userEvent.keyboard("{Enter}");
+    expect(await screen.findByRole("navigation", { name: "메뉴" })).toBeInTheDocument();
+  });
+
+  it("등록된 기기 수를 모르면 다 찼다고만 적는다", async () => {
+    mockFetch({ "GET /api/me": () => ({ body: me({ state: "device_limit", device: null }) }) });
+    renderApp();
+    expect(await screen.findByText("이 계정에 등록할 수 있는 기기가 다 찼어요.")).toBeInTheDocument();
+  });
+
+  it("서버 오류면 잠시 뒤 다시 하라고 한 번만 알리고, 누구인지 모르므로 계정은 적지 않는다", async () => {
+    mockFetch({ "GET /api/me": () => ({ status: 500, body: { error: "INTERNAL", message: "요청을 처리하지 못했어요. 잠시 뒤 다시 시도하세요." } }) });
+    renderApp();
+    expect(await screen.findByRole("heading", { name: "서버에서 문제가 생겼어요" })).toBeInTheDocument();
+    expect(screen.getByText("요청을 처리하지 못했어요.")).toBeInTheDocument();
+    expect(screen.getByText("잠시 뒤 다시 시도하세요. 계속되면 책임자에게 알려 주세요.")).toBeInTheDocument();
+    expect(screen.getByRole("complementary", { name: "접속 정보" })).not.toHaveTextContent("접속한 계정");
+  });
+
+  it("서버에 닿지 못하면 메인 PC와 Tailscale을 확인하라고 한다", async () => {
+    vi.stubGlobal("fetch", vi.fn(async () => Promise.reject(new TypeError("Failed to fetch"))));
+    renderApp();
+    expect(await screen.findByRole("heading", { name: "서버에 연결하지 못했어요" })).toBeInTheDocument();
+    expect(screen.getByText(/메인 PC와 Tailscale이 켜져 있는지 확인하세요/)).toBeInTheDocument();
+  });
+
+  it("없는 주소면 옆 줄은 그대로 두고, Enter로 오늘 화면에 간다", async () => {
+    mockFetch({ "GET /api/me": () => ({ body: staff() }) });
+    const { router } = renderApp("/nowhere");
+    expect(await screen.findByText("없는 화면이에요")).toBeInTheDocument();
+    expect(screen.getByRole("navigation", { name: "메뉴" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "오늘 화면으로" })).toHaveFocus();
+    await userEvent.keyboard("{Enter}");
+    await waitFor(() => expect(router.state.location.pathname).toBe("/"));
+  });
+
   it("신원을 확인하지 못하면 서버 안내를 보여 주고 다시 시도할 수 있다", async () => {
     let fail = true;
     mockFetch({
@@ -62,7 +117,8 @@ describe("메뉴와 역할", () => {
     expect(document.body).not.toHaveTextContent("대시보드");
     const meLink = screen.getByRole("link", { name: /^내 정보:/ });
     expect(meLink).toHaveAccessibleName(expect.stringContaining("담당자"));
-    expect(meLink).toHaveAttribute("href", "/me");
+    // 담당자는 내 요청부터 열린다
+    expect(meLink).toHaveAttribute("href", "/me/requests");
   });
 
   it("담당자에게는 관리 메뉴가 없고, 주소로 들어가도 막힌다", async () => {
@@ -77,8 +133,9 @@ describe("메뉴와 역할", () => {
   it("지금 화면의 메뉴에 표시가 붙는다", async () => {
     mockFetch({ "GET /api/me": () => ({ body: staff() }), "GET /api/me/devices": () => ({ body: { devices: [] } }) });
     renderApp("/me");
-    expect(await screen.findByRole("heading", { name: "내 정보" })).toBeInTheDocument();
-    expect(document.title).toBe("내 정보 · FoodBank POS");
+    expect(await screen.findByRole("heading", { name: "계정·기기" })).toBeInTheDocument();
+    expect(document.title).toBe("계정·기기 · FoodBank POS");
+    expect(screen.getByRole("link", { name: /^내 정보:/ })).toHaveAttribute("aria-current", "page");
   });
 
   it("쓰는 중에 기기가 Tailscale에서 막히면 이전 사람 화면을 두지 않는다", async () => {
@@ -130,7 +187,7 @@ describe("메뉴와 역할", () => {
       "GET /api/me/devices": () => ({ body: { devices: [] } }),
     });
     renderApp("/me");
-    expect(await screen.findByRole("heading", { name: "내 정보" })).toBeInTheDocument();
+    expect(await screen.findByRole("heading", { name: "계정·기기" })).toBeInTheDocument();
     blocked = true;
     focusManager.setFocused(false);
     focusManager.setFocused(true);
@@ -144,7 +201,7 @@ describe("메뉴와 역할", () => {
       "GET /api/me": () => ({ body: blocked ? me({ state: "device_blocked", device: null }) : staff() }),
       "GET /api/me/devices": () => ({ body: { devices: [] } }),
     }), renderApp("/me"));
-    await waitFor(() => expect(document.title).toBe("내 정보 · FoodBank POS"));
+    await waitFor(() => expect(document.title).toBe("계정·기기 · FoodBank POS"));
     blocked = true;
     await qc.refetchQueries({ queryKey: ["me"], exact: true });
     await waitFor(() => expect(document.title).toBe("책임자가 해제한 기기예요 · FoodBank POS"));
@@ -156,10 +213,10 @@ describe("메뉴와 역할", () => {
       "GET /api/me": () => (down ? { status: 503, body: { error: "TAILSCALE_UNAVAILABLE", message: "x" } } : { body: staff() }),
       "GET /api/me/devices": () => ({ body: { devices: [] } }),
     }), renderApp("/me"));
-    expect(await screen.findByRole("heading", { name: "내 정보" })).toBeInTheDocument();
+    expect(await screen.findByRole("heading", { name: "계정·기기" })).toBeInTheDocument();
     down = true;
     await qc.refetchQueries({ queryKey: ["me"], exact: true }).catch(() => undefined);
-    expect(screen.getByRole("heading", { name: "내 정보" })).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "계정·기기" })).toBeInTheDocument();
   });
 
   it("쓰는 중에 기기가 막히면 안내 화면으로 바뀐다", async () => {
@@ -224,7 +281,7 @@ describe("내 정보: 기기 해제", () => {
     const dialog = await screen.findByRole("alertdialog");
     const confirm = within(dialog).getByRole("button", { name: "기기 해제" });
     await userEvent.click(confirm);
-    expect(await within(dialog).findByRole("alert")).toHaveTextContent("서버 오류가 났어요.");
+    expect(await within(dialog).findByRole("alert")).toHaveTextContent("기기를 해제하지 못했어요. 잠시 뒤 다시 눌러 주세요.");
     expect(confirm).toHaveFocus();
   });
 

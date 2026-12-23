@@ -1,12 +1,31 @@
 import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { CustomerHit, Product, Provision, ProvisionStatus } from "../../api/provision";
 import { todayKst } from "../../lib/format";
 import { mockFetch } from "../../test/fetchMock";
 import { me } from "../../test/fixtures";
 import { renderApp } from "../../test/render";
 import { draftKey } from "./draft";
+
+/** 알림음이 울린 횟수(#40). 한 번에 두 음이라 음 둘을 한 번으로 센다. 소리 장치는 한 번만 만들어 계속 쓰므로 파일 전체가 함께 쓴다. */
+const sound = { notes: 0 };
+class FakeAudioContext {
+  currentTime = 0;
+  state = "running";
+  destination = {};
+  createOscillator() {
+    return { type: "", frequency: { value: 0 }, connect: <T,>(to: T) => to, start: () => void sound.notes++, stop: () => {} };
+  }
+  createGain() {
+    return { gain: { setValueAtTime: () => {}, exponentialRampToValueAtTime: () => {} }, connect: <T,>(to: T) => to };
+  }
+}
+beforeEach(() => {
+  sound.notes = 0;
+  vi.stubGlobal("AudioContext", FakeAudioContext);
+});
+const rings = () => sound.notes / 2;
 
 // 모두 지어낸 가짜 데이터.
 afterEach(() => {
@@ -995,6 +1014,125 @@ describe("이대로 기록할까요 띠(PRV-04)", () => {
     expect(notes).toHaveLength(1);
     await user.keyboard("{Enter}");
     await waitFor(() => expect(notes).toEqual(["", "담당자 판단"]));
+  });
+});
+
+describe("막혔을 때 알림음(#40)", () => {
+  const qty = () => screen.getByRole("textbox", { name: "수량" });
+  const setQty = async (user: ReturnType<typeof userEvent.setup>, n: string) => {
+    await user.clear(qty());
+    await user.type(qty(), n);
+  };
+
+  it("잘못된 바코드마다 한 번씩 울리고, 담기·이름 찾기·기록 완료에는 울리지 않는다", async () => {
+    routes({ "POST /api/provisions": () => ({ status: 201, body: { provision: { id: 1, total: 7.5 } } }) });
+    const user = await addCustomer();
+    await user.type(entry(), "2000000000015{Enter}");
+    await screen.findByRole("table", { name: "담은 물품" });
+    await user.type(entry(), "없는물건{Enter}");
+    expect(rings()).toBe(0);
+    await user.clear(entry());
+    await user.type(entry(), "12345{Enter}");
+    expect(screen.getByText("바코드는 13자리예요. 숫자를 다시 확인해 주세요.")).toBeInTheDocument();
+    expect(rings()).toBe(1);
+    await user.clear(entry());
+    await user.type(entry(), "2000000000016{Enter}");
+    expect(rings()).toBe(2);
+    await user.clear(entry());
+    await user.click(screen.getByRole("button", { name: /제공 기록/ }));
+    expect(await screen.findByText("김하늘님 제공을 기록했어요(7.5점).")).toBeInTheDocument();
+    expect(rings()).toBe(2);
+  });
+
+  it("처음 보는 바코드 칸이 열릴 때, 줄 서 있던 다음 칸이 열릴 때 울린다. 직접 다시 연 것은 아니다", async () => {
+    const notFound = () => ({ status: 404, body: { error: "PRODUCT_NOT_FOUND", message: "등록되지 않은 바코드예요." } });
+    let release!: () => void;
+    const gate = new Promise<void>((r) => (release = r));
+    routes({
+      "GET /api/products/barcode/2000000099026": () => gate.then(notFound),
+      "GET /api/products/barcode/2000000099019": notFound,
+      "GET /api/products/categories": () => ({ body: { categories: ["통조림"] } }),
+    });
+    const user = await addCustomer();
+    await user.type(entry(), "2000000099026{Enter}2000000099019{Enter}");
+    release();
+    const panel = () => screen.findByRole("form", { name: "처음 보는 바코드예요" });
+    await panel();
+    await screen.findByText(/처음 보는 바코드가 하나 더 있어요/);
+    // 줄만 섰고 칸은 아직 하나
+    expect(rings()).toBe(1);
+    await user.keyboard("{Escape}");
+    await waitFor(async () => expect(await panel()).toHaveTextContent("2000000099019"));
+    expect(rings()).toBe(2);
+    await user.keyboard("{Escape}");
+    await user.click(await screen.findByRole("button", { name: "새 상품으로 등록" }));
+    await panel();
+    expect(rings()).toBe(2);
+  });
+
+  it("30점을 처음 넘을 때 한 번만 울리고, 한도 안으로 돌아왔다가 또 넘으면 다시 울린다", async () => {
+    routes();
+    const user = await addCustomer();
+    await setQty(user, "4");
+    await user.type(entry(), "2000000000015{Enter}");
+    await screen.findByRole("table", { name: "담은 물품" });
+    expect(rings()).toBe(0);
+    await user.type(entry(), "2000000000015{Enter}");
+    expect(await screen.findByText("5점 넘음")).toBeInTheDocument();
+    expect(rings()).toBe(1);
+    await user.type(entry(), "2000000000015{Enter}");
+    expect(await screen.findByText("12점 넘음")).toBeInTheDocument();
+    expect(rings()).toBe(1);
+    await user.click(screen.getByRole("button", { name: "쌀 4kg 하나 빼기" }));
+    await user.click(screen.getByRole("button", { name: "쌀 4kg 하나 빼기" }));
+    expect(rings()).toBe(1);
+    await user.click(screen.getByRole("button", { name: "쌀 4kg 하나 더" }));
+    expect(rings()).toBe(2);
+  });
+
+  it("분류 한도를 넘는 순간 한 번 울리고, 기록할 때 확인 띠에서는 다시 울리지 않는다", async () => {
+    routes({
+      "GET /api/products/barcode/2000000000015": () => ({ body: { product: { ...ramen, barcode: "2000000000015" } } }),
+      "POST /api/provisions": () => ({
+        status: 409,
+        body: { error: "CONFIRM_REQUIRED", message: "x", details: { violations: [{ category: "라면", mode: "category", limit: 2, quantity: 3 }], lifeloveRepeat: null } },
+      }),
+    });
+    const user = await addCustomer();
+    // 한도를 아는 화면이 된 뒤에 담는다.
+    await screen.findByRole("list", { name: "분류 한도" });
+    await setQty(user, "3");
+    await user.type(entry(), "2000000000015{Enter}");
+    await waitFor(() => expect(rings()).toBe(1));
+    await user.click(screen.getByRole("button", { name: /제공 기록/ }));
+    await recordBar();
+    expect(rings()).toBe(1);
+  });
+
+  it("이미 넘게 담아 둔 고객을 열기만 해서는 울리지 않는다", async () => {
+    localStorage.setItem(
+      draftKey(1, 1, todayKst()),
+      JSON.stringify({ v: 1, active: 7, visitors: [{ customerId: 7, lifelove: false, lines: [{ key: "p1", productId: 1, name: "쌀 4kg", category: "곡류", price: 7, quantity: 5 }] }] }),
+    );
+    routes();
+    renderApp("/provision");
+    expect(await screen.findByText("5점 넘음")).toBeInTheDocument();
+    expect(rings()).toBe(0);
+  });
+
+  it("이번 달에 이미 받은 고객을 고르면 울리고, 이 PC에서 꺼 두면 울리지 않는다", async () => {
+    routes({ "GET /api/customers/7/provision-status": () => ({ body: status({ visitedThisMonth: "2026-12-02" }) }) });
+    const user = userEvent.setup();
+    renderApp("/provision");
+    const search = await customerBox();
+    await pickCustomer(user, search, "김하", "김하늘");
+    await screen.findByRole("alert");
+    expect(rings()).toBe(1);
+    localStorage.setItem("fbpos.alertSound", "off");
+    await user.clear(search);
+    await pickCustomer(user, search, "김하", "김하늘");
+    await screen.findByRole("alert");
+    expect(rings()).toBe(1);
   });
 });
 

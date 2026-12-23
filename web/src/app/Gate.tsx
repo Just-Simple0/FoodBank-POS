@@ -2,11 +2,10 @@ import { useQueryClient } from "@tanstack/react-query";
 import { createContext, useContext, useLayoutEffect, useState, type ReactNode } from "react";
 import { ApiError } from "../api/client";
 import { meKey, useMe, type Me } from "../api/me";
-import { Spinner } from "../components/Button";
 import { ErrorScreen } from "./ErrorScreen";
 import { usePinLocked } from "./pinLocal";
 import { PinChangeScreen, PinIdleLock, PinPickScreen } from "./PinScreens";
-import { AccessStateScreen } from "./StateScreen";
+import { AccessStateScreen, Checking } from "./StateScreen";
 
 type ActiveMe = Me & { state: "ok"; device: NonNullable<Me["device"]> };
 
@@ -40,12 +39,14 @@ export function Gate({ children }: { children: ReactNode }) {
   if (!data || identityError) {
     return <ErrorScreen error={me.error} onRetry={() => void me.refetch()} retrying={me.isFetching} />;
   }
-  if (data.state === "pin_required" || (data.state === "ok" && pinLocked)) return <PinPickScreen me={data} />;
+  if (data.state === "pin_required" || (data.state === "ok" && pinLocked)) {
+    return <PinPickScreen me={data} lastUserId={shown === null ? null : Number(shown.split(":")[0])} />;
+  }
   if (data.state !== "ok" || !data.device) {
     return <AccessStateScreen me={data} onRetry={() => void me.refetch()} retrying={me.isFetching} />;
   }
   // 사람이 바뀐 직후 한 번은 캐시를 비우기 전이라 안쪽을 그리지 않는다(그리기 전에 비워진다).
-  if (identity !== shown) return <Checking />;
+  if (identity !== shown) return <Checking me={data} />;
   // 공용 기기에서 고른 직원으로 쓰는 중: 손대지 않으면 잠그고, 임시 PIN이면 바꾸기 전에는 안쪽을 열지 않는다.
   const pin = data.pin;
   return (
@@ -53,15 +54,6 @@ export function Gate({ children }: { children: ReactNode }) {
       {pin && <PinIdleLock sessionId={pin.id} idleMs={pin.idleMs} />}
       {pin?.mustChange ? <PinChangeScreen me={data} /> : children}
     </MeContext.Provider>
-  );
-}
-
-function Checking() {
-  return (
-    <div className="flex min-h-dvh items-center justify-center text-mut" role="status">
-      <Spinner className="mr-2" />
-      <span>접속한 기기를 확인하고 있어요…</span>
-    </div>
   );
 }
 
