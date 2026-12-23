@@ -29,6 +29,7 @@ import { toastError, toastInfo, toastSuccess } from "../../components/toast";
 import { cn } from "../../lib/cn";
 import { formatCount } from "../../lib/format";
 import { josa } from "../../lib/josa";
+import { usePressGuard } from "../../lib/pressGuard";
 import { useSlashFocus } from "../../lib/useSlashFocus";
 import { StateCard } from "../products/StateCard";
 import { usePageKeys } from "../products/usePageKeys";
@@ -47,6 +48,8 @@ type StatusFilter = "" | AdminUser["status"];
 interface Ask {
   title: string;
   description: string;
+  /** 여러 명이면 누구인지 창에 적는다. */
+  names?: readonly string[];
   confirmLabel: string;
   destructive?: boolean;
   run: () => Promise<unknown>;
@@ -55,6 +58,7 @@ interface Ask {
 }
 
 const SELF_WARNING = "지금 쓰는 본인 계정이 들어 있어요. \n본인의 관리 권한이 사라지면 이 화면을 더 쓸 수 없어요.";
+const ONLY_SELF_WARNING = "지금 쓰는 본인 계정이에요. \n본인의 관리 권한이 사라지면 이 화면을 더 쓸 수 없어요.";
 const ADD_ID = "admin-user-add";
 
 /** 사용자 관리(AD-07~12). 표는 읽기만 하고, 바꾸는 일은 고른 줄 끝과 오른쪽 판에 모았다. */
@@ -71,6 +75,7 @@ export function UsersTab({ target }: { target: UserTarget | null }) {
   const [busy, setBusy] = useState(false);
   const [ask, setAsk] = useState<Ask | null>(null);
   const [askOpen, setAskOpen] = useState(false);
+  usePressGuard(askOpen, ask);
   /** 「본인 빼고 하기」로 처리하는 중. */
   const [skipping, setSkipping] = useState(false);
   const [pinOf, setPinOf] = useState<AdminUser | null>(null);
@@ -171,11 +176,15 @@ export function UsersTab({ target }: { target: UserTarget | null }) {
     };
   };
 
-  /** 일을 하고, 목록을 다시 받은 뒤에 단추를 푼다(옛 값으로 한 번 더 누르지 않게). 못 하면 위쪽 빨간 알림. */
-  async function act(targets: readonly { id: number }[], fn: () => Promise<unknown>) {
+  /**
+   * 일을 하고, 목록을 다시 받은 뒤에 단추를 푼다(옛 값으로 한 번 더 누르지 않게). 못 하면 위쪽 빨간 알림.
+   * fn이 돌려준 함수는 목록을 다시 받은 뒤에 부른다. 고른 표시와 띠가 창 뒤에서 먼저 풀려 버리지 않게.
+   */
+  async function act(targets: readonly { id: number }[], fn: () => Promise<void | (() => void)>) {
     setBusy(true);
+    let after: void | (() => void) = undefined;
     try {
-      await fn();
+      after = await fn();
     } catch (err) {
       toastError(err);
     } finally {
@@ -185,11 +194,12 @@ export function UsersTab({ target }: { target: UserTarget | null }) {
         mine ? qc.invalidateQueries({ queryKey: meKey, exact: true }) : null,
         mine ? qc.invalidateQueries({ queryKey: myDevicesKey }) : null,
       ]);
+      after?.();
       setBusy(false);
     }
   }
   /** 창 없이 바로 하는 일. 끝나면 누른 단추가 사라졌어도 초점이 남게. */
-  const direct = (targets: readonly { id: number }[], fn: () => Promise<unknown>) => {
+  const direct = (targets: readonly { id: number }[], fn: () => Promise<void>) => {
     remember();
     void act(targets, fn).then(() => requestAnimationFrame(() => (document.activeElement === document.body || !document.activeElement) && back.current()));
   };
@@ -208,13 +218,14 @@ export function UsersTab({ target }: { target: UserTarget | null }) {
     const r = await runEach(list, fn);
     if (r.stopped) {
       const why = stoppedText(r.done.length, "명", nameOf(r.stopped.item), r.stopped.why);
-      setStopped(why);
       toastError(null, r.done.length ? `${formatCount(r.done.length)}명 처리하고 멈췄어요.` : `처리하지 못하고 멈췄어요. ${nameOf(r.stopped.item)}: ${r.stopped.why}`);
-      setSelected((s) => new Set([...s].filter((id) => !r.done.some((u) => u.id === id))));
-    } else {
-      toastSuccess(done(formatCount(r.done.length)));
-      setSelected(new Set());
+      return () => {
+        setStopped(why);
+        setSelected((s) => new Set([...s].filter((id) => !r.done.some((u) => u.id === id))));
+      };
     }
+    toastSuccess(done(formatCount(r.done.length)));
+    return () => setSelected(new Set());
   }
 
   function changeStatus(list: AdminUser[], next: "active" | "disabled", bulk: boolean) {
@@ -231,10 +242,15 @@ export function UsersTab({ target }: { target: UserTarget | null }) {
           : each(t, (u) => updateUser(u.id, { status: next }), (n) => `${n}명을 ${verb}했어요.`),
       );
     const rest = others(targets);
+    // 고른 것이 본인뿐이면 '들어 있다'고 하지 않는다.
+    const onlyMe = self && rest.length === 0;
     confirm({
-      title: self && bulk ? "내 계정이 들어 있어요" : one ? `${nameOf(one)} ${verb}${self ? " (본인)" : ""}` : `${formatCount(targets.length)}명 ${verb}`,
+      title: onlyMe && bulk ? "본인 계정 사용 중지" : self && bulk ? "내 계정이 들어 있어요" : one ? `${nameOf(one)} ${verb}${self ? " (본인)" : ""}` : `${formatCount(targets.length)}명 ${verb}`,
+      names: bulk && !onlyMe ? targets.map(nameOf) : undefined,
       description: self
-        ? SELF_WARNING
+        ? onlyMe
+          ? ONLY_SELF_WARNING
+          : SELF_WARNING
         : next === "disabled"
           ? "사용을 멈춘 계정은 기기가 등록돼 있어도 들어오지 못해요. \n기록은 지우지 않고, 언제든 다시 재개할 수 있어요."
           : "다시 들어올 수 있게 해요. \n등록된 기기와 PIN은 그대로 써요.",
@@ -260,7 +276,14 @@ export function UsersTab({ target }: { target: UserTarget | null }) {
     // 역할은 되돌리기 쉬워 바로 바꾼다(예전 앱과 같음). 본인이 책임자에서 내려가는 경우만 묻는다.
     if (bulkRole === "staff" && targets.some((u) => u.id === me.user.id)) {
       const rest = others(targets);
-      confirm({ title: "내 계정이 들어 있어요", description: SELF_WARNING, confirmLabel: "본인 역할 바꾸기", destructive: true, run: go(targets), withoutMe: rest.length ? go(rest) : undefined });
+      confirm({
+        title: rest.length ? "내 계정이 들어 있어요" : "본인 역할 바꾸기",
+        description: rest.length ? SELF_WARNING : ONLY_SELF_WARNING,
+        names: rest.length ? targets.map(nameOf) : undefined,
+        confirmLabel: "본인 역할 바꾸기", destructive: true,
+        run: go(targets),
+        withoutMe: rest.length ? go(rest) : undefined,
+      });
     } else {
       remember();
       void go(targets)().then(() => requestAnimationFrame(() => document.activeElement === document.body && back.current()));
@@ -279,7 +302,7 @@ export function UsersTab({ target }: { target: UserTarget | null }) {
         toastSuccess(`${nameOf(u)}의 역할을 ${josa(ROLE_LABEL[r], "(으)로")} 바꿨어요.`);
       };
       if (u.id === me.user.id && r !== "manager")
-        confirm({ title: "본인 역할 바꾸기", description: SELF_WARNING, confirmLabel: "본인 역할 바꾸기", destructive: true, run: () => act([u], run) });
+        confirm({ title: "본인 역할 바꾸기", description: ONLY_SELF_WARNING, confirmLabel: "본인 역할 바꾸기", destructive: true, run: () => act([u], run) });
       else direct([u], run);
     },
     setStatus: (u, next) => changeStatus([u], next, false),
@@ -381,6 +404,7 @@ export function UsersTab({ target }: { target: UserTarget | null }) {
             <Checkbox
               aria-label="보이는 계정 모두 고르기"
               checked={allPicked}
+              some={picked.length > 0 && !allPicked}
               disabled={selectable.length === 0 || busy}
               onChange={(e) => {
                 setStopped(null);
@@ -397,10 +421,11 @@ export function UsersTab({ target }: { target: UserTarget | null }) {
         {
           id: "login",
           header: "로그인",
-          accessorFn: (u) => u.login ?? "",
+          accessorFn: (u) => (u.mainPcOnly ? "" : (u.login ?? "")),
           meta: { className: "max-[1399px]:hidden" },
           cell: ({ row: { original: u } }) =>
-            u.login ? (
+            // 메인 PC 전용 직원은 Tailscale 로그인이 없다. 안에서만 쓰는 이름(main-pc…)이 와도 보이지 않는다.
+            u.login && !u.mainPcOnly ? (
               <span translate="no" className="block max-w-72 truncate text-mut" title={u.login}>
                 {u.login}
               </span>
@@ -669,7 +694,13 @@ export function UsersTab({ target }: { target: UserTarget | null }) {
           onConfirm={ask.run}
           confirmDisabled={skipping}
           restoreFocus={() => back.current()}
-        />
+        >
+          {ask.names && (
+            <p tabIndex={0} aria-label="고른 계정" className="max-h-24 overflow-y-auto text-[14.5px] font-bold break-words text-ink">
+              {ask.names.join(", ")}
+            </p>
+          )}
+        </ConfirmDialog>
       )}
       {pinOf && <TempPinDialog user={pinOf} name={nameOf(pinOf)} open={pinOpen} onOpenChange={setPinOpen} onDone={() => refreshAdmin(qc)} restoreFocus={() => back.current()} />}
       <GivenPinDialog given={given} onClosed={() => (setGiven(null), userPanelStart()?.focus())} />

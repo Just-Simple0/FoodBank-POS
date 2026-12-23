@@ -1,5 +1,5 @@
 import { useQueryClient } from "@tanstack/react-query";
-import { useRef, useState, type KeyboardEvent, type ReactNode } from "react";
+import { useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import { refreshAdmin, resolveNotification, useApprovals, useNotifications, useUpdateInfo, useUsers, type Notification } from "../../api/admin";
 import { Button } from "../../components/Button";
 import { EmptyState } from "../../components/EmptyState";
@@ -14,13 +14,16 @@ import { approvalWho, notificationLabel, notificationText, shortWhen, type Admin
 import { Card, Skeleton } from "./ui";
 import { UpdateCard } from "./UpdateCard";
 
+/** 마지막으로 따라간 알림. 돌아오면 그 줄로 초점을 돌린다. */
+let left: number | null = null;
+
 const GO_LABEL: Record<AdminTab, string> = { users: "사용자 관리로", approvals: "승인 요청으로", alerts: "", data: "데이터 관리로", audit: "감사 기록으로" };
 
 /**
  * 알림(AD-13): 왼쪽은 프로그램 버전, 오른쪽은 서버가 남기는 알림(새 계정, 승인 요청, 3년 지난 기록 등).
  * 확인 안 한 알림은 확인할 때까지 남고, 모든 알림은 최근 30일까지(#44). 계정 승인·요청 처리처럼 일을 마치면 저절로 확인된다.
  */
-export function NotificationsTab({ onGo }: { onGo: (tab: AdminTab, request?: number) => void }) {
+export function NotificationsTab({ onGo }: { onGo: (tab: AdminTab, open?: number) => void }) {
   const qc = useQueryClient();
   const [view, setView] = useState<"open" | "all">("open");
   const openList = useNotifications(true);
@@ -42,13 +45,29 @@ export function NotificationsTab({ onGo }: { onGo: (tab: AdminTab, request?: num
     return a ? ` ${requester(a)} · ${approvalWho(a).name}` : "";
   };
 
-  /** 승인 요청 알림이면 목록이 아니라 그 요청을 바로 연다. */
-  const go = (n: Notification, tab: AdminTab) => onGo(tab, (n.kind === "pending_approval" && Number(n.detail?.approvalId)) || undefined);
+  /** 목록이 아니라 그 요청이나 그 사람을 바로 연다. */
+  const go = (n: Notification, tab: AdminTab) => {
+    left = n.id;
+    const d = n.detail ?? {};
+    const person = Number(d.user_id ?? d.userId);
+    onGo(tab, tab === "approvals" ? Number(d.approvalId) || undefined : tab === "users" && users.data?.some((u) => u.id === person) ? person : undefined);
+  };
 
   const rows = list.data ?? [];
   const waiting = openList.data?.length ?? 0;
   const stop = rows.find((n) => n.id === active)?.id ?? rows[0]?.id;
   const focusRow = (i: number) => listRef.current?.querySelectorAll<HTMLElement>("li")[i]?.focus();
+
+  // 다른 화면에서 뒤로 돌아오면 초점이 아무 데도 없다. 떠날 때 누른 알림으로, 없어졌으면 첫 알림으로.
+  const arrived = useRef(false);
+  useEffect(() => {
+    if (arrived.current || !list.data) return;
+    arrived.current = true;
+    const at = left;
+    left = null;
+    if (document.activeElement && document.activeElement !== document.body) return;
+    focusRow(Math.max(0, list.data.findIndex((n) => n.id === at)));
+  }, [list.data]);
 
   async function resolve(n: Notification) {
     if (busy !== null) return;

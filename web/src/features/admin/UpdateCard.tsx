@@ -10,6 +10,8 @@ import { josa } from "../../lib/josa";
 import { shortWhen, updateRunText } from "./labels";
 import { Card, Hint, Quiet, Skeleton } from "./ui";
 
+const CHECK_TOAST = "update-check";
+
 interface Props {
   info: UpdateInfo | undefined;
   /** 마지막으로 물었을 때 실패했다(업데이트하는 동안 서버가 멈춰 있을 때 등). */
@@ -34,11 +36,12 @@ export function UpdateCard({ info: d, failed, retrying, onRetry }: Props) {
     try {
       const r = await checkUpdate();
       qc.setQueryData(["admin", "update"], r);
-      if (r.checkError) toastError(null, `새 버전을 확인하지 못했어요. 메인 PC의 인터넷 연결을 확인하세요. (${r.checkError})`);
-      else if (r.newer) toastInfo(`새 버전 ${josa(r.latest ?? "", "이/가")} 있어요.`);
-      else toastSuccess("최신 버전이에요.");
+      // 거듭 눌러도 같은 말이 쌓이지 않고 그 자리에서 바뀐다.
+      if (r.checkError) toastError(null, `새 버전을 확인하지 못했어요. 메인 PC의 인터넷 연결을 확인하세요. (${r.checkError})`, CHECK_TOAST);
+      else if (r.newer) toastInfo(`새 버전 ${josa(r.latest ?? "", "이/가")} 있어요.`, CHECK_TOAST);
+      else toastSuccess("최신 버전이에요.", CHECK_TOAST);
     } catch (err) {
-      toastError(err);
+      toastError(err, undefined, CHECK_TOAST);
     } finally {
       setChecking(false);
       await refreshAdmin(qc);

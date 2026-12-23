@@ -85,11 +85,6 @@ function ExcelBackup() {
           setRange(r);
         }}
       />
-      {invalid && (
-        <p role="alert" className="text-[13px] font-semibold text-red">
-          시작일과 끝일을 확인하세요. 시작일이 끝일보다 늦을 수 없어요.
-        </p>
-      )}
       <div className="flex flex-wrap items-center gap-2.5">
         <Button icon="dl" pending={busy === "provisions"} disabled={invalid || busy === "visits"} onClick={() => void run("provisions")}>
           제공 내역 백업
@@ -97,7 +92,14 @@ function ExcelBackup() {
         <Button icon="dl" pending={busy === "visits"} disabled={invalid || busy === "provisions"} onClick={() => void run("visits")}>
           방문 기록 백업
         </Button>
-        <Hint>엑셀에는 이번 제공 비고 칸도 들어가요.</Hint>
+        {/* 오류는 안내가 있던 자리에. 줄을 새로 끼우면 단추가 아래로 밀린다. */}
+        {invalid ? (
+          <p role="alert" className="text-[13px] font-semibold text-red">
+            시작일과 끝일을 확인하세요. 시작일이 끝일보다 늦을 수 없어요.
+          </p>
+        ) : (
+          <Hint>엑셀에는 이번 제공 비고 칸도 들어가요.</Hint>
+        )}
       </div>
     </Card>
   );
