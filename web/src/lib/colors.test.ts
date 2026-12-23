@@ -19,8 +19,8 @@ const withoutComments = (text: string) => text.replace(/\/\*[\s\S]*?\*\/|(^|\s)\
 const NAMES = "white|black|gray|grey|red|green|blue|yellow|orange|purple|pink|brown|silver|navy|teal|lime";
 const PALETTE = "slate|gray|zinc|neutral|stone|red|orange|amber|yellow|lime|green|emerald|teal|cyan|sky|blue|indigo|violet|purple|fuchsia|pink|rose";
 const LITERAL = [
-  // #fff, #ffffffcc. &#39; 같은 글자 코드는 아니다.
-  /(?<!&)#(?:[0-9a-f]{8}|[0-9a-f]{6}|[0-9a-f]{3,4})\b/i,
+  // #fff, #ffffffcc. 글자 코드(&#39;), 화면 안 링크(href="#add", to="/x#add"), 그림 조각(url(#fade)), CSS의 id 고르기(#add {)는 아니다.
+  /(?<!&|url\(["']?|\b(?:to=\{?|(?:href|hash)\s*[=:]\s*\{?)["'`][^"'`\s]*)#(?:[0-9a-f]{8}|[0-9a-f]{6}|[0-9a-f]{3,4})\b(?!-)(?![^:;"'`]*\{\s*$)/i,
   // rgb(0 0 0), oklch(…)
   /\b(?:rgba?|hsla?|hwb|lab|lch|oklab|oklch|color)\(\s*[\d.]/i,
   // color: "red", fill="white", background: black;
@@ -64,6 +64,10 @@ describe("색 묶음(토큰)", () => {
       `className="bg-[#12ab34]"`,
       `box-shadow: 0 1px 2px rgba(0, 0, 0, 0.2);`,
       `fill="white"`,
+      `{ fill: "#abc" },`,
+      `const tint = "#fade12";`,
+      `{ from: "#000", to: "#fff" }`,
+      `--x: linear-gradient(#fff,`,
       `background: black;`,
       `border: 1px solid red;`,
       `className="text-white"`,
@@ -78,6 +82,11 @@ describe("색 묶음(토큰)", () => {
       `color: var(--red);`,
       `// 창구 점수 상자(#42)`,
       `<a href="#main">`,
+      `<a href="#add">`,
+      `<Link to="/records#face">`,
+      `fill="url(#fade)"`,
+      `#add {`,
+      `&#039;`,
       `backgroundColor: "transparent"`,
     ];
     expect(bad.filter((l) => literals("", l).length === 0)).toEqual([]);
