@@ -305,6 +305,38 @@ describe("내가 보낸 승인 요청", () => {
     expect(screen.getByText("이 요청을 찾지 못했어요")).toBeInTheDocument();
   });
 
+  it("없다고 확인된 요청은 목록에 갔다가 다시 열어도 다시 읽힐 때까지 예전 내용을 보이지 않는다", async () => {
+    const old = approval({ id: 5, status: "rejected", note: "사진이 흐려요.", ...decided });
+    let rows = [approval({}), old];
+    let one: { status?: number; body: unknown } = { body: { approval: old } };
+    mockFetch({
+      "GET /api/me": () => ({ body: staff() }),
+      "GET /api/me/approvals": () => ({ body: { approvals: rows } }),
+      "GET /api/me/approvals/5": () => one,
+      "POST /api/me/approvals/5/seen": () => ({}),
+    });
+    const { qc, router } = renderApp("/me/requests/5");
+    expect(await screen.findByText("사진이 흐려요.")).toBeInTheDocument();
+    rows = [approval({})];
+    // 한 건 읽기로 내용을 받아 둔 뒤 없어진다.
+    await act(() => qc.invalidateQueries({ queryKey: ["me", "approvals"] }));
+    one = NOT_FOUND;
+    await act(() => qc.invalidateQueries({ queryKey: ["me", "approvals"] }));
+    expect(await screen.findByText("이 요청을 찾지 못했어요")).toBeInTheDocument();
+    await act(() => router.navigate("/me/requests"));
+    await waitFor(() => expect(screen.queryByText("이 요청을 찾지 못했어요")).not.toBeInTheDocument());
+    // 다시 열 때 잠깐 못 읽어도 예전 내용은 나오지 않는다.
+    one = { status: 500, body: { error: "X", message: "x" } };
+    await act(() => router.navigate("/me/requests/5"));
+    expect(await screen.findByText("이 요청을 찾지 못했어요")).toBeInTheDocument();
+    await act(() => new Promise((r) => setTimeout(r, 30)));
+    expect(screen.queryByText("사진이 흐려요.")).not.toBeInTheDocument();
+    // 다시 읽히면 보인다.
+    one = { body: { approval: old } };
+    await act(() => qc.invalidateQueries({ queryKey: ["me", "approvals"] }));
+    expect(await screen.findByText("사진이 흐려요.")).toBeInTheDocument();
+  });
+
   it("목록에서 빠진 오래된 요청도 열어 둔 동안은 그대로 보인다", async () => {
     const old = approval({ id: 5, status: "rejected", note: "사진이 흐려요.", ...decided });
     let rows = [approval({}), old];
