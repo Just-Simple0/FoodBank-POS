@@ -233,12 +233,18 @@ export function acquireUpdateLock(updatesDir: string, owner: LockOwner, opts: { 
     }
   };
   const create = () => {
-    try {
-      fs.writeFileSync(file, text, { flag: "wx" });
-      return true;
-    } catch (e) {
-      if ((e as NodeJS.ErrnoException).code !== "EEXIST") throw e;
-      return false;
+    for (let i = 0; ; i++) {
+      try {
+        fs.writeFileSync(file, text, { flag: "wx" });
+        return true;
+      } catch (e) {
+        const code = (e as NodeJS.ErrnoException).code;
+        if (code === "EEXIST") return false;
+        // Windows에서는 방금 지운 파일을 다른 프로세스가 아직 열고 있으면, 그 이름으로 만들 때 잠깐 EPERM·EACCES가 난다(곧 풀린다).
+        // 정말 권한이 없는 것이면 기다려도 풀리지 않으니 그대로 알린다.
+        if (process.platform !== "win32" || (code !== "EPERM" && code !== "EACCES") || i >= GUARD_TRIES) throw e;
+        sleepMs(GUARD_WAIT_MS);
+      }
     }
   };
   if (create()) return { ok: true, release };
