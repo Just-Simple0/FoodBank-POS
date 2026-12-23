@@ -1,10 +1,11 @@
-import { useEffect, useRef, useState, type Dispatch, type ReactNode } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type Dispatch, type ReactNode } from "react";
 import { Button, IconButton } from "../../components/Button";
 import { CategoryTag } from "../../components/CategoryTag";
 import { EmptyState } from "../../components/EmptyState";
 import { Icon } from "../../components/Icon";
 import { Tag } from "../../components/Tag";
 import { cn } from "../../lib/cn";
+import { DUR, EASE_MOVE, leaveRow, play, TINT } from "../../lib/motion";
 import { formatPoints, fromTenths, isEan13, toTenths, type Violation } from "../../lib/points";
 import { maxQty, type Cart, type CartAction, type CartLine } from "./cart";
 import { KeyHint } from "./CustomerSearch";
@@ -25,6 +26,7 @@ export function CartTable({
   dispatch,
   violations,
   original,
+  added,
   onBarcode,
   onLostFocus,
 }: {
@@ -32,6 +34,8 @@ export function CartTable({
   dispatch: Dispatch<CartAction>;
   violations: readonly Violation[];
   original?: readonly CartLine[];
+  /** 방금 담은 줄. 담을 때마다 새 객체로 준다(같은 상품을 또 담아도 다시 번쩍인다). */
+  added?: { key: string } | null;
   /** 수량 칸에 바코드가 찍혔을 때 상품 칸으로 넘긴다. */
   onBarcode: (code: string) => void;
   /** 누른 단추가 사라지거나 꺼져 초점을 둘 곳이 없을 때(상품 칸으로). */
@@ -50,6 +54,39 @@ export function CartTable({
       ]
     : lines.map((line) => ({ line }));
 
+  const rowOf = (key: string) => tableRef.current?.querySelector<HTMLElement>(`[data-row="${key}"]`);
+  // 담은 줄은 보이는 곳까지 넘기고 바탕을 한 번 번쩍인다. 담은 것이 그려진 바로 그때라 앞 장면이 끼지 않는다.
+  useLayoutEffect(() => {
+    const row = added && rowOf(added.key);
+    if (!row) return;
+    row.scrollIntoView?.({ block: "nearest" });
+    play(row, TINT, DUR.tint);
+  }, [added]);
+  // 새로 생긴 줄은 툭 나타나지 않고 스며 나온다. 이미 있던 줄에 수량만 더할 때는 바탕만 바뀐다.
+  const known = useRef<Set<string> | null>(null);
+  useLayoutEffect(() => {
+    const was = known.current;
+    known.current = new Set(lines.map((l) => l.key));
+    if (was) for (const l of lines) if (!was.has(l.key)) for (const td of rowOf(l.key)?.children ?? []) play(td, [{ opacity: 0 }, { opacity: 1 }], DUR.base);
+  }, [lines]);
+
+  // 줄을 빼면 그 줄은 바로 없어지고 옅어지는 그림만 남으며, 아래 줄들이 있던 자리에서 올라와 채운다.
+  const before = useRef<Map<string, number> | null>(null);
+  const tops = () => new Map([...(tableRef.current?.querySelectorAll<HTMLElement>("[data-row]") ?? [])].map((r) => [r.dataset.row!, r.getBoundingClientRect().top]));
+  useLayoutEffect(() => {
+    const was = before.current;
+    before.current = null;
+    if (!was) return;
+    for (const [key, top] of tops()) {
+      const dy = (was.get(key) ?? top) - top;
+      if (Math.abs(dy) > 0.5) play(rowOf(key), [{ transform: `translateY(${dy}px)` }, { transform: "none" }], DUR.move, EASE_MOVE);
+    }
+  }, [lines]);
+
+  const fadeAway = (key: string) => {
+    if (!original) leaveRow(rowOf(key));
+  };
+
   function focusLater(selector: string | null) {
     requestAnimationFrame(() => {
       const el = selector && tableRef.current?.querySelector<HTMLElement>(selector);
@@ -60,6 +97,8 @@ export function CartTable({
   function remove(l: CartLine) {
     const i = lines.indexOf(l);
     const next = lines[i + 1] ?? lines[i - 1];
+    before.current = tops();
+    fadeAway(l.key);
     dispatch({ type: "remove", key: l.key });
     // 누른 단추가 사라지니, 교환은 그 자리의 '다시 넣기'로, 제공은 옆 줄의 빼기로, 없으면 상품 칸으로 초점을 옮긴다.
     if (original?.some((o) => o.key === l.key)) focusLater(`[data-restore="${l.key}"]`);
@@ -79,10 +118,10 @@ export function CartTable({
         </div>
       ) : (
         // 줄이 늘어 스크롤 막대가 생겨도 칸이 밀리지 않게 그 자리를 비워 둔다(머리 줄 높이만큼은 머리 줄 색으로).
-        <div className="min-h-0 flex-1 overflow-auto overscroll-contain bg-[linear-gradient(var(--surface2)_42px,transparent_42px)] [scrollbar-gutter:stable]">
+        <div className="relative min-h-0 flex-1 overflow-auto overscroll-contain bg-[linear-gradient(var(--surface2)_42px,transparent_42px)] [scrollbar-gutter:stable]">
           {/* 숫자 칸 폭은 정해 두고 남는 폭은 모두 상품 칸이 쓴다. 꼬리표가 붙거나 물품을 담아도 숫자가 좌우로 움직이지 않는다.
               960px보다 좁은 창에서는 상품 이름이 사라지지 않게 최소 폭을 두고 옆으로 넘긴다. */}
-          <table className="w-full min-w-[460px] table-fixed border-collapse text-left text-[14.5px]">
+          <table className="w-full min-w-[460px] table-fixed border-separate border-spacing-0 text-left text-[14.5px]">
             <caption className="sr-only">담은 물품</caption>
             <thead className="sticky top-0 z-10 bg-surface2">
               <tr>

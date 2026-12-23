@@ -1,5 +1,6 @@
 import type { ReactNode } from "react";
 import { PointBox, PointLegend, type PointPart } from "../../components/PointBox";
+import { RollingNumber } from "../../components/RollingNumber";
 import { Tag } from "../../components/Tag";
 import { categoryColor } from "../../lib/category";
 import { cn } from "../../lib/cn";
@@ -31,8 +32,8 @@ export function ScoreCard({ total, parts, original, ghost = false }: { total: nu
   return (
     <div className={cn("flex flex-col gap-3 rounded-panel bg-surface p-[18px] shadow-card", ghost && "opacity-55")}>
       <div className="flex items-center justify-between gap-2">
-        <p className={cn("num text-[40px] leading-none font-extrabold tracking-[-0.03em]", over ? "text-red" : "text-forest")}>
-          {formatPoints(total)}
+        <p className={cn("num relative text-[40px] leading-none font-extrabold tracking-[-0.03em] transition-colors duration-150 ease-out", over ? "text-red" : "text-forest")}>
+          <RollingNumber value={total} quick />
           <small className="text-[16px] font-semibold tracking-normal text-mut"> / {POINT_LIMIT}점</small>
         </p>
         {!ghost && (
@@ -42,7 +43,12 @@ export function ScoreCard({ total, parts, original, ghost = false }: { total: nu
         )}
       </div>
       <PointBox parts={parts} original={original} label={original === undefined ? "합계 점수" : "교환 후 합계 점수"} />
-      {compare ?? <PointLegend parts={parts} />}
+      {/* 첫 물품을 담을 때 아래 칸들이 밀려 내려가지 않게, 분류 글 한 줄의 자리를 비워 둔다. */}
+      {compare ?? (
+        <div className="min-h-[19px]">
+          <PointLegend parts={parts} />
+        </div>
+      )}
       {compare && parts.some((p) => p.over) && <PointLegend parts={parts} />}
     </div>
   );
@@ -62,7 +68,7 @@ export function LimitChips({ chips }: { chips: readonly LimitChip[] }) {
           <li
             key={c.key}
             className={cn(
-              "num inline-flex items-center gap-1.5 rounded-ctl-sm px-2.5 py-1.5 text-[13px]",
+              "num inline-flex items-center gap-1.5 rounded-ctl-sm px-2.5 py-1.5 text-[13px] transition-colors duration-150 ease-out",
               over > 0 ? "bg-redbg font-bold text-red" : "bg-surface shadow-card",
             )}
           >

@@ -4,6 +4,7 @@ import { Button } from "../../components/Button";
 import { ErrorBox } from "../../components/ErrorBox";
 import { Icon } from "../../components/Icon";
 import { Modal } from "../../components/Modal";
+import { RollingNumber } from "../../components/RollingNumber";
 import { cn } from "../../lib/cn";
 import { formatCount, todayKst } from "../../lib/format";
 import { josa } from "../../lib/josa";
@@ -41,7 +42,7 @@ function Card({ label, sub, value, unit, failed, action, children }: { label: st
           {label}
           {sub && <span className="num ml-1.5 font-medium text-mut">{sub}</span>}
         </h2>
-        <p className="num text-[28px] leading-[1.15] font-extrabold tracking-[-0.02em] text-forest">
+        <p className="num relative text-[28px] leading-[1.15] font-extrabold tracking-[-0.02em] text-forest">
           {failed ? (
             <>
               <span aria-hidden>—</span>
@@ -53,7 +54,7 @@ function Card({ label, sub, value, unit, failed, action, children }: { label: st
             </span>
           ) : (
             <>
-              {formatCount(value)}
+              <RollingNumber value={value} enter />
               <span className="ml-0.5 text-[15px] font-bold">{unit}</span>
             </>
           )}

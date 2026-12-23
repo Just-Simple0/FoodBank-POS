@@ -1,7 +1,10 @@
 import { createColumnHelper } from "@tanstack/react-table";
 import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { DUR } from "../lib/motion";
+import { markSaved } from "../lib/savedRows";
+import { stubAnimate, stubReducedMotion } from "../test/motion";
 import { DataTable, pageWindow } from "./DataTable";
 
 type Row = { id: number; name: string };
@@ -147,5 +150,63 @@ describe("줄 옮기고 열기", () => {
     const nav = screen.getByRole("navigation", { name: "쪽 이동" });
     expect(nav).toHaveTextContent("오늘 120건 중 1–50");
     expect(within(nav).getByRole("button", { name: "덧붙임" })).toBeInTheDocument();
+  });
+});
+
+describe("줄의 움직임", () => {
+  let stub: ReturnType<typeof stubAnimate>;
+  beforeEach(() => {
+    stub = stubAnimate();
+    // jsdom은 자리를 재지 못하므로 줄마다 40px씩 아래에 있는 것으로 친다.
+    vi.spyOn(Element.prototype, "getBoundingClientRect").mockImplementation(function (this: Element) {
+      const tr = this.closest("tr");
+      return new DOMRect(0, tr?.parentElement ? [...tr.parentElement.children].indexOf(tr) * 40 : 0, 600, 40);
+    });
+    vi.spyOn(Element.prototype, "getClientRects").mockImplementation(() => [new DOMRect(0, 0, 600, 40)] as unknown as DOMRectList);
+  });
+  afterEach(() => {
+    stub.restore();
+    vi.restoreAllMocks();
+    vi.useRealTimers();
+    vi.unstubAllGlobals();
+  });
+  const some = rows.slice(0, 4);
+  const table = (data: Row[], key = "a") => <DataTable label="표" columns={columns} data={data} getRowId={(r) => String(r.id)} pageResetKey={key} onOpenRow={() => {}} closeGaps savedList="products" />;
+  const moved = () => stub.played.filter((p) => p.ms === DUR.move && !p.el.closest("[data-leaving]") && p.el.matches("tr"));
+
+  it("처리해서 빠진 줄은 바로 없어져 그림만 옅어지고, 아래 줄만 있던 자리에서 올라온다", () => {
+    const { rerender } = render(table(some));
+    expect(stub.played).toHaveLength(0);
+    rerender(table(some.filter((r) => r.id !== 2)));
+    expect(bodyRows()).toHaveLength(3);
+    expect(document.querySelector("[data-leaving]")).toHaveTextContent("고객002");
+    expect(moved().map((p) => (p.el as HTMLElement).dataset.row)).toEqual(["3", "4"]);
+    expect((moved()[0]!.frames as Keyframe[])[0]).toEqual({ transform: "translateY(40px)" });
+  });
+
+  it("거르기를 바꿔 달라진 줄과 새로 온 줄에는 쓰지 않는다. 움직임 줄이기면 없다", () => {
+    const { rerender } = render(table(some));
+    rerender(table(some.slice(1), "b"));
+    rerender(table(some, "b"));
+    expect(stub.played).toHaveLength(0);
+    stubReducedMotion();
+    rerender(table(some.slice(2), "b"));
+    expect(stub.played).toHaveLength(0);
+    expect(document.querySelector("[data-leaving]")).toBeNull();
+  });
+
+  it("저장한 줄은 보이는 대로 한 번 초록으로 물들고, 늦게 나타난 줄과 다른 표의 것은 물들지 않는다", () => {
+    vi.useFakeTimers();
+    const { rerender } = render(table(some));
+    const tinted = () => stub.played.filter((p) => p.ms === DUR.tint).map((p) => (p.el as HTMLElement).dataset.row);
+    markSaved("customers", [1]);
+    markSaved("products", [2, 9]);
+    expect(tinted()).toEqual(["2"]);
+    rerender(table([...some, { id: 9, name: "새 상품" }], "b"));
+    expect(tinted()).toEqual(["2", "9"]);
+    markSaved("products", [10]);
+    vi.setSystemTime(Date.now() + 7000);
+    rerender(table([...some, { id: 10, name: "늦은 상품" }], "c"));
+    expect(tinted()).toEqual(["2", "9"]);
   });
 });

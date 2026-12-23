@@ -437,6 +437,7 @@ function ExchangeEditor({
     focusEntry,
   });
 
+  const [added, setAdded] = useState<{ key: string } | null>(null);
   /** 원래 받은 상품을 다시 담으면 원래 값(그때 점수·이름)으로 센다. 서버도 그렇게 계산한다. */
   function add(p: Product, quantity: number) {
     const was = original.find((l) => l.productId === p.id);
@@ -444,7 +445,7 @@ function ExchangeEditor({
       ? { productId: p.id, name: was.name, category: was.category, price: was.price }
       : { productId: p.id, name: p.name, category: p.category, price: p.price };
     edit({ type: "add", line, quantity });
-    requestAnimationFrame(() => document.querySelector(`[data-row="p${p.id}"]`)?.scrollIntoView?.({ block: "nearest" }));
+    if (!lockedRef.current) setAdded({ key: lineKey({ productId: p.id }) });
   }
 
   const totals = `원래 ${formatPoints(from)}점 → 교환 ${formatPoints(total)}점(${diffText(diff)})`;
@@ -467,6 +468,7 @@ function ExchangeEditor({
             dispatch={edit}
             violations={violations}
             original={original}
+            added={added}
             onBarcode={(code) => entryRef.current?.scan(code)}
             onLostFocus={focusEntry}
           />

@@ -1,0 +1,92 @@
+import { LazyMotion } from "motion/react";
+import * as m from "motion/react-m";
+import { createContext, startTransition, useContext, useEffect, useLayoutEffect, useRef, useState, type ComponentProps, type ReactNode, type RefObject } from "react";
+import { clearLeaving, DUR, EASE, EASE_MOVE, leaveBehind, play, useCanMove, type Ease } from "../lib/motion";
+
+type Features = typeof import("../lib/motionFeatures").domLayout;
+
+const MovesContext = createContext(false);
+/** Motion으로 움직여도 되는지(기능을 받았고, 움직임 줄이기가 아님). false면 m.*은 보통 요소와 같다. */
+export const useMoves = () => useContext(MovesContext);
+
+/**
+ * Motion은 요소가 자리를 바꾸는 곳에만 쓴다. 기능 묶음은 첫 화면을 그린 뒤 따로 받고,
+ * 받기 전이거나 받지 못했으면 움직임 없이 그대로 쓴다. 움직임 줄이기면 아예 받지 않는다.
+ */
+export function MotionProvider({ children }: { children: ReactNode }) {
+  const canMove = useCanMove();
+  const [features, setFeatures] = useState<Features | null>(null);
+  useEffect(() => {
+    if (!canMove || features) return;
+    let on = true;
+    import("../lib/motionFeatures").then(
+      (m) => on && startTransition(() => setFeatures(m.domLayout)),
+      () => {},
+    );
+    return () => {
+      on = false;
+    };
+  }, [canMove, features]);
+  return (
+    <LazyMotion features={features ?? ({} as Features)} strict>
+      <MovesContext value={canMove && features !== null}>{children}</MovesContext>
+    </LazyMotion>
+  );
+}
+
+const timing = (ease: Ease) => ({ duration: DUR.move / 1000, ease: [...ease] as [number, number, number, number] });
+/** 자리를 옮길 때. */
+const MOVE = timing(EASE_MOVE);
+/** 손에서 놓은 것이 자리를 찾아갈 때: 손의 빠르기를 이어받아 바로 움직이기 시작한다. */
+export const SETTLE = timing(EASE);
+
+/** 자리만 옮긴다(크기는 바로 바뀐다). place가 바뀐 때만 자리를 잰다. */
+export const placeMotion = (moves: boolean, place: string, transition = MOVE) => (moves ? { layout: "position" as const, layoutDependency: place, transition } : {});
+
+const ShownContext = createContext<RefObject<boolean> | null>(null);
+
+/** 늘고 주는 줄(MotionItem)의 묶음. 묶음과 함께 처음 그려진 줄은 initial일 때만 움직인다. */
+export function MotionList({ initial = false, children }: { initial?: boolean; children: ReactNode }) {
+  const shown = useRef(initial);
+  useEffect(() => {
+    shown.current = true;
+  }, []);
+  return <ShownContext value={shown}>{children}</ShownContext>;
+}
+
+/**
+ * 목록의 한 줄(li): 새 줄은 서서히 나타나고, 남은 줄은 자리를 채운다. place는 줄들의 차례.
+ * 빠지는 줄은 바로 없어지고 그 자리에 옅어지는 그림만 남는다(누를 수 없고, 바쁜 PC에서도 보이지 않는 채로 끝난다).
+ */
+export function MotionItem({ place, ...rest }: Omit<ComponentProps<typeof m.li>, "ref"> & { place: string }) {
+  const moves = useMoves();
+  const shown = useContext(ShownContext);
+  const el = useRef<HTMLLIElement>(null);
+  useLayoutEffect(() => {
+    // 자리를 재는 데 끼어들지 않게 투명도만.
+    const li = el.current;
+    const ul = li?.parentElement;
+    // 마지막 줄이 빠지면 목록째 사라지는 곳(data-fade-last)에서는 그 바깥에 그림을 남긴다. 아래가 바로 올라오는 곳에서는 겹치므로 남기지 않는다.
+    const outside = ul && "fadeLast" in ul.dataset ? ul.offsetParent : null;
+    if (shown?.current) play(li, [{ opacity: 0 }, { opacity: 1 }], DUR.base);
+    return () => {
+      if (!li || !ul) return;
+      const at = li.getBoundingClientRect();
+      queueMicrotask(() => {
+        if (li.isConnected) return;
+        if (ul.isConnected) {
+          clearLeaving(ul);
+          leaveBehind(li, ul, at, [{}, { opacity: 0 }], DUR.fast);
+        } else if (outside instanceof HTMLElement && outside.isConnected && outside !== document.body) {
+          leaveBehind(li, outside, at, [{}, { opacity: 0 }], DUR.fast);
+        }
+      });
+    };
+    // 처음 그려질 때만.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+  return <m.li ref={el} {...placeMotion(moves, place)} {...rest} />;
+}
+
+/** 고른 것의 표시(탭 밑줄, 조각 바탕)가 앞 자리에서 옮겨 온다. */
+export const markMotion = (moves: boolean, id: string, place: string) => (moves ? { layoutId: id, layoutDependency: place, transition: MOVE } : {});

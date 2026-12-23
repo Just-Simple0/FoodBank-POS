@@ -1,5 +1,6 @@
 import { Tabs } from "radix-ui";
 import { useSearchParams } from "react-router";
+import { TabPanel } from "../../components/Curtain";
 import { PageHeader } from "../../components/PageHeader";
 import { PageTab, PageTabList } from "../../components/PageTabs";
 import { FillPage } from "../../components/SidePanel";
@@ -29,12 +30,9 @@ export function ProvisionPage() {
             </PageTabList>
           }
         />
-        <Tabs.Content value="provide" tabIndex={-1} className={content}>
-          <ProvideTab />
-        </Tabs.Content>
-        <Tabs.Content value="exchange" tabIndex={-1} className={content}>
-          <ExchangeTab />
-        </Tabs.Content>
+        <TabPanel value={tab} shape={tab === "exchange" ? "exchange" : "counter"} className={content}>
+          {tab === "exchange" ? <ExchangeTab /> : <ProvideTab />}
+        </TabPanel>
       </FillPage>
     </Tabs.Root>
   );

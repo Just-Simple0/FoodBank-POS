@@ -9,6 +9,7 @@ import { ErrorBox } from "../../components/ErrorBox";
 import { Note } from "../../components/Note";
 import { Segmented } from "../../components/Segmented";
 import { SidePanel } from "../../components/SidePanel";
+import { RollingNumber } from "../../components/RollingNumber";
 import { cn } from "../../lib/cn";
 import { formatCount, formatDateTime, formatDay } from "../../lib/format";
 import { josa } from "../../lib/josa";
@@ -319,7 +320,9 @@ export function ApprovalTable({ a }: { a: Approval }) {
 function Count({ n, label, danger = false }: { n: number; label: string; danger?: boolean }) {
   return (
     <div className={cn("flex flex-col rounded-ctl px-3.5 py-2.5 text-[13.5px] text-mut", danger ? "bg-redbg2" : "bg-surface2")}>
-      <b className={cn("num text-[24px] leading-tight", danger ? "text-red" : n === 0 ? "text-mut2" : "text-forest")}>{formatCount(n)}</b>
+      <b className={cn("num relative text-[24px] leading-tight", danger ? "text-red" : n === 0 ? "text-mut2" : "text-forest")}>
+        <RollingNumber value={n} />
+      </b>
       {label}
     </div>
   );

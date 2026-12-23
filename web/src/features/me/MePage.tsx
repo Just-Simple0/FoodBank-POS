@@ -1,6 +1,7 @@
 import { Tabs } from "radix-ui";
 import { Navigate, useMatch, useNavigate } from "react-router";
 import { useActiveMe } from "../../app/Gate";
+import { TabPanel } from "../../components/Curtain";
 import { PageHeader } from "../../components/PageHeader";
 import { PageTab, PageTabList } from "../../components/PageTabs";
 import { FillPage } from "../../components/SidePanel";
@@ -56,9 +57,9 @@ export function MePage() {
             </PageTabList>
           }
         />
-        <Tabs.Content value={tab.id} tabIndex={-1} className="flex min-h-0 flex-1 flex-col outline-none">
+        <TabPanel value={tab.id} shape={onRequests ? "list" : "cards"} className="flex min-h-0 flex-1 flex-col">
           {onRequests ? <RequestsTab openId={openId} /> : <AccountTab />}
-        </Tabs.Content>
+        </TabPanel>
       </Tabs.Root>
     </FillPage>
   );

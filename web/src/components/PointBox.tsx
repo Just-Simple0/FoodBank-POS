@@ -1,3 +1,4 @@
+import { useEffect, useRef } from "react";
 import { cn } from "../lib/cn";
 import { categoryColor } from "../lib/category";
 import { formatPoints, POINT_LIMIT } from "../lib/points";
@@ -142,11 +143,12 @@ export function PointBox({
         const c = cells[i];
         const over = i >= POINT_LIMIT;
         const lost = !c && i < lostTo;
+        if (!line && !over) return <Cell key={i} bits={c?.bits} lost={lost} />;
         return (
           <i
             key={i}
             data-lost={lost || undefined}
-            className={cn("relative overflow-hidden", line ? "h-1.5 rounded-[2px]" : "aspect-square rounded-[5px]", lost && "border-[1.5px] border-dashed border-dis")}
+            className={cn("relative overflow-hidden", line ? "h-1.5 rounded-[2px]" : cn(cellClass, fade, "duration-(--dur-base) starting:opacity-0"), lost && "border-[1.5px] border-dashed border-dis")}
             style={{ background: lost ? undefined : !c ? "var(--fillh)" : over ? overPaint(c.bits) : paint(c.bits) }}
           >
             {c && !over && <Hatched bits={c.bits} />}
@@ -154,6 +156,26 @@ export function PointBox({
         );
       })}
     </div>
+  );
+}
+
+const cellClass = "aspect-square rounded-[5px]";
+const fade = "transition-opacity ease-out-quick motion-reduce:duration-0";
+
+/** 큰 상자의 한 칸. 색은 빈칸 위에 겹쳐 두어, 차고 빠질 때 서서히 바뀐다(그림 바탕은 CSS로 이어 바꿀 수 없다). */
+function Cell({ bits, lost }: { bits: readonly Bit[] | undefined; lost: boolean }) {
+  const color = bits && paint(bits);
+  // 빠지는 동안에도 색이 남아 있게 앞의 색을 기억한다.
+  const last = useRef(color);
+  useEffect(() => {
+    if (color) last.current = color;
+  }, [color]);
+  return (
+    <i data-lost={lost || undefined} className={cn("relative overflow-hidden", cellClass, lost ? "border-[1.5px] border-dashed border-dis" : "bg-fillh")}>
+      <span className={cn("absolute inset-0", fade, bits ? "duration-(--dur-base)" : "opacity-0 duration-(--dur-fast)")} style={{ background: color ?? last.current }}>
+        {bits && <Hatched bits={bits} />}
+      </span>
+    </i>
   );
 }
 

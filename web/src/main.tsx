@@ -4,6 +4,7 @@ import { createRoot } from "react-dom/client";
 import { RouterProvider } from "react-router/dom";
 import { createQueryClient } from "./app/queryClient";
 import { createRouter } from "./app/router";
+import { MotionProvider } from "./components/Motion";
 import { Toaster } from "./components/Toaster";
 import { startTextSize } from "./lib/textSize";
 import "./styles.css";
@@ -17,8 +18,10 @@ const router = createRouter();
 createRoot(document.getElementById("root")!).render(
   <StrictMode>
     <QueryClientProvider client={queryClient}>
-      <RouterProvider router={router} />
-      <Toaster />
+      <MotionProvider>
+        <RouterProvider router={router} />
+        <Toaster />
+      </MotionProvider>
     </QueryClientProvider>
   </StrictMode>,
 );

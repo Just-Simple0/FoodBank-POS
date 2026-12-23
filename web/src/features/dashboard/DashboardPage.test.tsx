@@ -431,14 +431,14 @@ describe("카드 자리 옮기기(#49)", () => {
     expect(screen.queryByText("원래 자리")).not.toBeInTheDocument();
     fireEvent.pointerMove(g, at(220, 150));
     expect(screen.getByText("원래 자리")).toBeInTheDocument();
-    expect(noti.style.transform).toContain("translate(10px, 40px)");
+    expect(noti.style.translate).toBe("10px 40px");
     expect(screen.queryByText("놓으면 이 카드와 자리를 바꿔요")).not.toBeInTheDocument();
     fireEvent.pointerMove(g, at(250, 50));
     expect(screen.getByText("놓으면 이 카드와 자리를 바꿔요").closest("[data-slot]")).toHaveAttribute("data-slot", "req");
     fireEvent.pointerUp(g, at(250, 50));
     fireEvent.click(g);
     expect(screen.queryByText("원래 자리")).not.toBeInTheDocument();
-    expect(noti.style.transform).toBe("");
+    expect(noti.style.translate).toBe("");
     // 저장을 기다리지 않고 바로 바뀐다
     expect(cards()).toEqual(["이용 고객 수", "오늘 제공된 물품", "알림", "최근 상품 내역", "임박 기준일", "승인 요청"]);
     expect(await screen.findByText("카드 자리를 바꿨어요.")).toBeInTheDocument();

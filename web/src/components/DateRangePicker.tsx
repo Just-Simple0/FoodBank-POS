@@ -236,7 +236,7 @@ export function DateRangePicker({
           }}
           className={cn(
             // 좁은 창(태블릿 세로·전화)에서는 바로 고르기를 위로, 두 달을 위아래로 놓고 안에서 넘긴다.
-            "z-50 flex max-h-[var(--radix-popover-content-available-height)] max-w-[calc(100vw-24px)] overflow-y-auto rounded-ctl-lg bg-surface p-2 shadow-float outline-none max-[799px]:w-[360px] max-[799px]:flex-col",
+            "pop z-50 flex max-h-[var(--radix-popover-content-available-height)] max-w-[calc(100vw-24px)] overflow-y-auto rounded-ctl-lg bg-surface p-2 shadow-float outline-none max-[799px]:w-[360px] max-[799px]:flex-col",
             quicks.length > 0 ? "w-[760px]" : "w-[640px]",
           )}
         >

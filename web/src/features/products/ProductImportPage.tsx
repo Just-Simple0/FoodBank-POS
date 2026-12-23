@@ -12,6 +12,7 @@ import {
   type ProductImportPreview,
   type ProductInput,
 } from "../../api/products";
+import { TabPanel } from "../../components/Curtain";
 import { Button, Spinner } from "../../components/Button";
 import { DataTable } from "../../components/DataTable";
 import { Icon } from "../../components/Icon";
@@ -345,20 +346,24 @@ function Preview({ preview, parsed }: { preview: ProductImportPreview; parsed: P
             </PageTab>
           ))}
         </PageTabList>
-        {tabs.map((t) => (
-          <Tabs.Content key={t.key} value={t.key} tabIndex={-1} className="flex min-h-0 flex-1 flex-col rounded-panel shadow-[0_0_0_1px_var(--line)] outline-none">
-            <DataTable
-              fill
-              label={t.label}
-              unit="개"
-              columns={COLUMNS[t.key]}
-              data={groups[t.key]}
-              getRowId={(r) => String(r.row)}
-              empty={t.key === "new" ? "새로 넣을 상품이 없어요." : "고칠 상품이 없어요."}
-              footHint={t.key === "error" ? "오류 줄은 올리지 않아요" : t.count > PREVIEW_ROWS ? `처음 ${PREVIEW_ROWS}줄까지 보여요` : undefined}
-            />
-          </Tabs.Content>
-        ))}
+        <TabPanel value={tab} className="flex min-h-0 flex-1 flex-col rounded-panel shadow-[0_0_0_1px_var(--line)]">
+          {tabs.map(
+            (t) =>
+              t.key === tab && (
+                <DataTable
+                  key={t.key}
+                  fill
+                  label={t.label}
+                  unit="개"
+                  columns={COLUMNS[t.key]}
+                  data={groups[t.key]}
+                  getRowId={(r) => String(r.row)}
+                  empty={t.key === "new" ? "새로 넣을 상품이 없어요." : "고칠 상품이 없어요."}
+                  footHint={t.key === "error" ? "오류 줄은 올리지 않아요" : t.count > PREVIEW_ROWS ? `처음 ${PREVIEW_ROWS}줄까지 보여요` : undefined}
+                />
+              ),
+          )}
+        </TabPanel>
       </Tabs.Root>
     </>
   );

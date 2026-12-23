@@ -26,6 +26,17 @@ describe("점수 상자", () => {
     expect(container.querySelectorAll("i")).toHaveLength(32);
   });
 
+  it("점수가 빠지면 칸은 바로 빈 것으로 세고, 색은 제자리에서 흐려지며 사라진다", () => {
+    const { container, rerender } = render(<PointBox parts={[{ category: "곡물", points: 2 }]} />);
+    const color = () => container.querySelectorAll<HTMLElement>("i > span")[1]!;
+    const was = color().style.background;
+    expect(color()).not.toHaveClass("opacity-0");
+    rerender(<PointBox parts={[{ category: "곡물", points: 1 }]} />);
+    expect(screen.getByRole("img", { name: "점수 1점, 한도 30점" })).toBeInTheDocument();
+    expect(color()).toHaveClass("opacity-0");
+    expect(color().style.background).toBe(was);
+  });
+
   it("분류 한도를 넘긴 점수에만 빗금을 긋고, 범례에 몇 개 넘었는지 붙인다", () => {
     const parts = [{ category: "음료", points: 4.5, over: { points: 1.5, count: 1 } }];
     const { container } = render(

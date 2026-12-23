@@ -105,7 +105,19 @@
 
   /* 간격은 Tailwind 기본(4px 단위, p-3.5 = 14px처럼 반 칸까지)으로 4판 값(4·6·8·10·12·14·16·18·20·22·24)을 그대로 쓴다. */
 
-  --ease-out-quick: cubic-bezier(0.23, 1, 0.32, 1);
+  /* 움직임의 곡선. 튕기지 않는다. */
+  --ease-out-quick: cubic-bezier(0.23, 1, 0.32, 1); /* 나타나고 사라질 때 */
+  --ease-move: cubic-bezier(0.77, 0, 0.175, 1); /* 화면 안에서 자리를 옮길 때 */
+  --ease-drawer: cubic-bezier(0.32, 0.72, 0, 1); /* 오른쪽 판 */
+}
+
+/* 움직임의 시간. 코드에서 쓰는 같은 값은 web/src/lib/motion.ts의 DUR(시험이 둘을 견준다). */
+:root {
+  --dur-fast: 160ms; /* 작은 것이 사라질 때 */
+  --dur-base: 220ms; /* 작은 것이 나타날 때, 펼친 달력 */
+  --dur-move: 320ms; /* 자리를 옮길 때, 가운데 창 */
+  --dur-panel: 480ms; /* 오른쪽 판이 들어올 때 */
+  --dur-panel-out: 340ms; /* 오른쪽 판이 나갈 때 */
 }
 
 @theme inline {
@@ -343,16 +355,90 @@
   }
 }
 
+/* 굴러가는 숫자(NumberFlow)는 위아래로 흐리게 지우는 자리를 갖는다. 그만큼 당겨 보통 글자와 같은 높이로 둔다. */
+number-flow-react {
+  margin-block: calc(round(nearest, 0.125em, 1px) * -1);
+}
+
+/* 확인 띠: 단추 줄 자리에서 올라온다. 초점은 움직임을 기다리지 않는다. */
+@keyframes bar-in {
+  from {
+    opacity: 0;
+    transform: translateY(12px);
+  }
+}
+.bar-in {
+  animation: bar-in var(--dur-base) var(--ease-out-quick);
+}
+/* 다른 화면 위에 뜬 오른쪽 판: 목록 옆 판(lib/motion.ts)처럼 화면 끝에서 밀려 들어오고 나간다. */
+@keyframes panel-in {
+  from {
+    transform: translateX(calc(100% + 40px));
+  }
+}
+@keyframes panel-out {
+  to {
+    transform: translateX(calc(100% + 40px));
+  }
+}
+.panel-in[data-state="open"] {
+  animation: panel-in var(--dur-panel) var(--ease-drawer);
+}
+.panel-in[data-state="closed"] {
+  animation: panel-out var(--dur-panel-out) var(--ease-drawer) forwards;
+}
+/* 받아 온 내용이 자리표시나 빈칸을 갈아 끼울 때 툭 튀지 않고 스며 나온다. 칸은 처음부터 눌리고 초점도 바로 간다. */
+.content-in {
+  animation: overlay-in var(--dur-base) var(--ease-out-quick);
+}
+/* 단추에서 펼친 것(달력): 단추 쪽을 기준으로 열린다. */
+@keyframes pop-in {
+  from {
+    opacity: 0;
+    transform: translateY(-6px) scale(0.98);
+  }
+}
+.pop {
+  transform-origin: var(--radix-popover-content-transform-origin);
+}
+.pop[data-state="open"] {
+  animation: pop-in var(--dur-base) var(--ease-out-quick);
+}
+.pop[data-state="closed"] {
+  animation: overlay-out var(--dur-fast) var(--ease-out-quick) forwards;
+}
+/* 없어진 자리에 잠깐 남기는 그림(lib/motion.ts): 다시 문서에 붙으며 안쪽 효과가 처음부터 돌지 않게. */
+[data-leaving],
+[data-leaving] * {
+  animation: none !important;
+  transition: none !important;
+}
+@media (prefers-reduced-motion: reduce) {
+  .bar-in,
+  .panel-in[data-state="open"],
+  .panel-in[data-state="closed"] {
+    animation: none;
+  }
+  .pop[data-state="open"] {
+    animation: overlay-in var(--dur-base) var(--ease-out-quick);
+  }
+}
+
 /* 모달: 살짝 떠오르며 나타난다. 닫힐 때는 더 빠르게. 움직임 줄이기면 서서히 나타나기만. */
 @keyframes overlay-in {
   from {
     opacity: 0;
   }
 }
+@keyframes overlay-out {
+  to {
+    opacity: 0;
+  }
+}
 @keyframes dialog-in {
   from {
     opacity: 0;
-    transform: translate(-50%, calc(-50% + 6px)) scale(0.98);
+    transform: translate(-50%, calc(-50% + 10px)) scale(0.97);
   }
 }
 @keyframes dialog-out {
@@ -362,10 +448,10 @@
   }
 }
 .overlay[data-state="open"] {
-  animation: overlay-in 160ms var(--ease-out-quick);
+  animation: overlay-in var(--dur-move) var(--ease-out-quick);
 }
 .overlay[data-state="closed"] {
-  animation: overlay-in 120ms var(--ease-out-quick) reverse;
+  animation: overlay-out var(--dur-base) var(--ease-out-quick) forwards;
 }
 .dialog {
   translate: none;
@@ -383,17 +469,17 @@
   }
 }
 .dialog[data-state="open"] {
-  animation: dialog-in 200ms var(--ease-out-quick);
+  animation: dialog-in var(--dur-move) var(--ease-out-quick);
 }
 .dialog[data-state="closed"] {
-  animation: dialog-out 120ms var(--ease-out-quick);
+  animation: dialog-out var(--dur-fast) var(--ease-out-quick) forwards;
 }
 @media (prefers-reduced-motion: reduce) {
   .dialog[data-state="open"] {
-    animation: overlay-in 160ms ease;
+    animation: overlay-in var(--dur-base) var(--ease-out-quick);
   }
   .dialog[data-state="closed"] {
-    animation: overlay-in 100ms ease reverse;
+    animation: overlay-out var(--dur-fast) var(--ease-out-quick);
   }
   .progress-bar {
     animation: none !important;

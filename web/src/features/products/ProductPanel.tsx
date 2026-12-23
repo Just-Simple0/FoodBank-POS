@@ -23,10 +23,11 @@ import { ErrorBox } from "../../components/ErrorBox";
 import { Note } from "../../components/Note";
 import { PanelBar, SidePanel } from "../../components/SidePanel";
 import { toastError, toastInfo, toastSuccess } from "../../components/toast";
-import { useAddMany, useBatchSave } from "../../lib/addMany";
+import { useAddMany, useBatchSave, twinOf } from "../../lib/addMany";
 import { formatCount, formatDateTime, formatDay, todayKst } from "../../lib/format";
 import { josa } from "../../lib/josa";
 import { formatPoints } from "../../lib/points";
+import { markSaved } from "../../lib/savedRows";
 import { askKey, askOf, checkProducts, ownedBy } from "./check";
 import { FIELDS, LABEL, productFieldId, ProductFields } from "./ProductFields";
 import { BARCODE_REQUIRED, validateProduct, type ProductErrors, type ProductForm } from "./validate";
@@ -226,6 +227,7 @@ function PanelFor({ target, manager, onClose, onOpen, onCreated, onCreatedMany, 
       if (id === null) {
         const p = await createProduct(v.input);
         invalidate();
+        markSaved("products", [p.id]);
         toastSuccess("상품을 추가했어요.");
         if (!alive.current) return;
         leaving.current = true;
@@ -237,6 +239,7 @@ function PanelFor({ target, manager, onClose, onOpen, onCreated, onCreatedMany, 
       // 다시 받기 전까지 옛 정보가 이 판을 되돌리지 않게 캐시부터 새 값으로 둔다.
       qc.setQueryData<ProductView>(productKey(id), (p) => p && { ...p, ...r.product, version: r.version });
       invalidate();
+      markSaved("products", [id]);
       toastSuccess("상품을 저장했어요.");
       if (!alive.current) return;
       const f = formOf(r.product);
@@ -317,6 +320,7 @@ function PanelFor({ target, manager, onClose, onOpen, onCreated, onCreatedMany, 
       send: (requestId) => createProducts(requestId, products),
       onSaved(ids, open) {
         invalidate();
+        markSaved("products", ids);
         toastSuccess(`상품 ${formatCount(ids.length)}개를 추가했어요.`);
         if (!open) return;
         leaving.current = true;
@@ -491,7 +495,10 @@ function PanelFor({ target, manager, onClose, onOpen, onCreated, onCreatedMany, 
           editTitle={(n) => `${n}번째 상품 고치기`}
           editor={(key, finish) => {
             const j = many.jots.find((x) => x.key === key)!;
-            return <RowEditor form={j.form} barcodeOwner={found.get(askKey(askOf(j.form)))?.barcodeOwner?.name} finish={finish} onSave={(f) => many.update(key, f)} />;
+            const owner = found.get(askKey(askOf(j.form)))?.barcodeOwner?.name;
+            const twin = twinOf(many.jots.map((x) => x.form.barcode.trim() || null), many.jots.indexOf(j));
+            const barcodeProblem = owner ? `${josa(`‘${owner}’`, "이/가")} 쓰는 바코드예요.` : twin >= 0 ? `적어 둔 ${twin + 1}번째 상품과 바코드가 같아요.` : undefined;
+            return <RowEditor form={j.form} barcodeProblem={barcodeProblem} taken={!!owner} finish={finish} onSave={(f) => many.update(key, f)} />;
           }}
           onRemove={many.remove}
           onBack={many.toWrite}
@@ -504,6 +511,7 @@ function PanelFor({ target, manager, onClose, onOpen, onCreated, onCreatedMany, 
         <SidePanel
           title={many.loaded ? "적어 둔 상품 고치기" : isNew ? "상품 추가" : "상품 정보"}
           description={description}
+          shown={loaded ? (p?.id ?? "new") : null}
           onClose={requestClose}
           onEscape={escape}
           onSubmit={loaded ? submit : undefined}
@@ -654,15 +662,15 @@ function PanelFor({ target, manager, onClose, onOpen, onCreated, onCreatedMany, 
 }
 
 /** 점검에서 펼친 줄. 고치기 끝(finish)을 누르면 빈 칸·형식을 보고, 맞으면 그 자리에 돌려놓는다. */
-function RowEditor({ form: from, barcodeOwner, finish, onSave }: { form: ProductForm; barcodeOwner?: string; finish: RefObject<(() => boolean) | null>; onSave: (f: ProductForm) => void }) {
+function RowEditor({ form: from, barcodeProblem, taken, finish, onSave }: { form: ProductForm; /** 다른 상품과 겹친 바코드일 때 칸에 보일 말. */ barcodeProblem?: string; /** 이미 등록된 상품이 쓰는 바코드인가. */ taken: boolean; finish: RefObject<(() => boolean) | null>; onSave: (f: ProductForm) => void }) {
   const uid = useId();
   const [form, setForm] = useState(from);
-  /** 빈 칸·형식과, 점검에서 찾은 남의 바코드(바코드를 바꾸지 않은 동안). */
-  const check = (f: ProductForm): ProductErrors => {
+  /** 빈 칸·형식과, 점검에서 찾은 겹친 바코드(바코드를 바꾸지 않은 동안). */
+  const check = (f: ProductForm, problem: string | undefined): ProductErrors => {
     const e = validateProduct(f).errors;
-    return e.barcode || !barcodeOwner || f.barcode.trim() !== from.barcode.trim() ? e : { ...e, barcode: `${josa(`‘${barcodeOwner}’`, "이/가")} 쓰는 바코드예요.` };
+    return e.barcode || !problem || f.barcode.trim() !== from.barcode.trim() ? e : { ...e, barcode: problem };
   };
-  const [errors, setErrors] = useState<ProductErrors>(() => check(from));
+  const [errors, setErrors] = useState<ProductErrors>(() => check(from, barcodeProblem));
   const [madeCode, setMadeCode] = useState<string | null>(null);
   const focusFirst = (e: ProductErrors) => document.getElementById(productFieldId(uid, FIELDS.find((k) => e[k]) ?? "name"))?.focus();
   useEffect(() => {
@@ -672,7 +680,8 @@ function RowEditor({ form: from, barcodeOwner, finish, onSave }: { form: Product
   }, []);
   useEffect(() => {
     finish.current = () => {
-      const e = check(form);
+      // 적어 둔 것끼리 겹친 것은 다른 줄에서 고칠 수도 있어 막지 않는다.
+      const e = check(form, taken ? barcodeProblem : undefined);
       if (Object.keys(e).length > 0) {
         setErrors(e);
         focusFirst(e);
@@ -718,10 +727,10 @@ function LeaveGuard({ active, dirty, onBlock }: { active: () => boolean; dirty: 
   return null;
 }
 
-/** 받아 오는 동안 칸 자리(세 줄)를 옅게. */
+/** 받아 오는 동안 칸 자리(세 줄)를 옅게. 금방 오면 보이지 않게 조금 늦게 나타난다. */
 function Skeleton() {
   return (
-    <div role="status" aria-label="상품 정보를 불러오는 중" className="flex flex-col gap-4">
+    <div role="status" aria-label="상품 정보를 불러오는 중" className="flex [animation:overlay-in_120ms_150ms_both] flex-col gap-4">
       {[0, 1, 2].map((i) => (
         <span key={i} className="mt-[26px] block h-11.5 animate-pulse rounded-ctl bg-fillh" />
       ))}

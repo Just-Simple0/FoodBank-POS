@@ -1,8 +1,10 @@
 import { useCallback, useEffect, useRef, useState, type KeyboardEvent, type PointerEvent } from "react";
+import { canMove, cssEase, DUR, EASE, play } from "../../lib/motion";
 
 /** 이만큼 움직여야 집어 든 것으로 본다(손잡이를 그냥 누른 것과 가르려고). */
 const START_PX = 4;
-const LIFT = "scale(0.86) rotate(-1.5deg)";
+/** 집어 든 모습. 자리(translate)는 손을 바로 따라오고 이 둘만 서서히 바뀐다. */
+const LIFT = { scale: "0.86", rotate: "-1.5deg", transition: `scale ${DUR.fast}ms ${cssEase(EASE)}, rotate ${DUR.fast}ms ${cssEase(EASE)}` };
 
 export interface Drag {
   from: string;
@@ -29,7 +31,7 @@ function columnsOf(grid: HTMLElement | null | undefined): number {
 
 /**
  * 한 줄(묶음) 안에서 카드 자리 바꾸기(#49): 손잡이를 끌거나 카드를 고른 채 Alt+화살표.
- * 끄는 동안 카드는 그리기를 거치지 않고 transform만 바꿔 손을 바로 따라온다. 다른 묶음의 카드 위에는 놓을 자리가 생기지 않는다.
+ * 끄는 동안 카드는 그리기를 거치지 않고 자리만 바꿔 손을 바로 따라온다. 다른 묶음의 카드 위에는 놓을 자리가 생기지 않는다.
  */
 export function useCardMove<K extends string>(order: readonly K[], onSwap: (next: K[]) => void) {
   const gridRef = useRef<HTMLDivElement>(null);
@@ -72,9 +74,11 @@ export function useCardMove<K extends string>(order: readonly K[], onSwap: (next
         // 잡은 곳을 가운데로 줄여서 손 밑의 손잡이가 제자리에 있게 한다.
         card.style.transformOrigin = `${x0 - box.left}px ${y0 - box.top}px`;
         if (main) main.style.overflow = "clip";
+        Object.assign(card.style, LIFT);
+        if (!canMove()) card.style.transition = "none";
         setDrag({ from, to: null });
       }
-      card.style.transform = `translate(${dx}px, ${dy}px) ${LIFT}`;
+      card.style.translate = `${dx}px ${dy}px`;
       const next = over(ev.clientX, ev.clientY);
       if (next !== to) {
         to = next;
@@ -91,16 +95,24 @@ export function useCardMove<K extends string>(order: readonly K[], onSwap: (next
       window.removeEventListener("keydown", onKey, true);
       window.removeEventListener("blur", cancel);
       if (grip.hasPointerCapture?.(pointerId)) grip.releasePointerCapture(pointerId);
-      card.style.transform = "";
-      card.style.transformOrigin = "";
+      // 놓은 곳에서 제자리(바뀐 자리면 그 자리)로 들어간다. 자리 사이의 거리는 같은 시간·곡선으로 Slot이 옮긴다.
+      if (lifted) {
+        const { translate, scale, rotate } = getComputedStyle(card);
+        const { transformOrigin } = card.style;
+        play(card, [{ translate, scale, rotate, transformOrigin }, { translate: "0px 0px", scale: "1", rotate: "0deg", transformOrigin }], DUR.move);
+        play(slotOf(from), [{ zIndex: 20 }, { zIndex: 20 }], DUR.move);
+      }
+      for (const p of ["translate", "scale", "rotate", "transition", "transform-origin"]) card.style.removeProperty(p);
       if (main) main.style.overflow = "";
       if (lifted) setDrag(null);
       const { order: now, onSwap: swap } = latest.current;
       if (lifted && target !== null && now.includes(from) && now.includes(target)) swap(swapped(now, from, target));
     };
     const up = (ev: globalThis.PointerEvent) => {
-      // 놓는 순간의 자리로 정한다(마지막 움직임이 오지 않았을 수 있다).
-      if (ev.pointerId === pointerId) stop(lifted ? over(ev.clientX, ev.clientY) : null);
+      if (ev.pointerId !== pointerId) return;
+      // 놓는 순간의 자리로 정한다(빠르게 끌면 마지막 움직임이 오지 않았을 수 있다).
+      move(ev);
+      stop(lifted ? over(ev.clientX, ev.clientY) : null);
     };
     const cancel = () => stop(null);
     const onKey = (ev: globalThis.KeyboardEvent) => {

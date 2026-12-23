@@ -168,7 +168,7 @@ export function LifeloveTab({ manager }: { manager: boolean }) {
             <Kbd keys={["↑", "↓"]} /> 옮기기 · <Kbd keys={["Delete"]} /> 지우기 · <Kbd keys={["/"]} /> 찾기
           </span>
         }
-        countText={(r) => `${year}년 ${q}분기 ${countOf(r, "명")}`}
+        countText={(r) => `${year}년 ${q}분기 ${countOf(r, "건")}`}
         footExtra={(data?.total ?? 0) > 10 && <PageSizeSelect state={s} />}
         server={{ total: data?.total ?? 0, pageIndex: s.page - 1, onPageChange: (i) => s.setPage(i + 1), sorting: s.sorting, onSortingChange: s.onSortingChange }}
       />

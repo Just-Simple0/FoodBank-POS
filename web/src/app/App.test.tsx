@@ -1,9 +1,10 @@
 import { focusManager } from "@tanstack/react-query";
-import { cleanup, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { device, me } from "../test/fixtures";
 import { mockFetch } from "../test/fetchMock";
+import { stubAnimate } from "../test/motion";
 import { renderApp } from "../test/render";
 
 afterEach(() => vi.unstubAllGlobals());
@@ -117,6 +118,32 @@ describe("메뉴와 역할", () => {
     const nav = await screen.findByRole("navigation", { name: "메뉴" });
     const admin = within(nav).getByRole("link", { name: /관리/ });
     await waitFor(() => expect(admin).toHaveAccessibleName("관리 처리할 일 3건"));
+  });
+
+  it("처리할 일 수는 늘었을 때만 한 번 커졌다 돌아온다. 처음 받은 수와 준 수는 그냥 바뀐다", async () => {
+    const { played, restore } = stubAnimate();
+    const bumps = () => played.filter((p) => Array.isArray(p.frames) && p.frames.some((f) => f.transform === "scale(1.4)"));
+    let pendingApprovals = 2;
+    mockFetch({
+      "GET /api/me": () => ({ body: me() }),
+      "GET /api/admin/summary": () => ({ body: { pendingUsers: 0, pendingApprovals, openNotifications: 0 } }),
+    });
+    const { qc } = renderApp();
+    const admin = await screen.findByRole("link", { name: "관리 처리할 일 2건" });
+    expect(bumps()).toHaveLength(0);
+    const to = async (n: number) => {
+      pendingApprovals = n;
+      await act(() => qc.invalidateQueries());
+      await waitFor(() => expect(admin).toHaveAccessibleName(n ? `관리 처리할 일 ${n}건` : "관리"));
+    };
+    await to(3);
+    expect(bumps()).toHaveLength(1);
+    await to(1);
+    await to(0);
+    expect(bumps()).toHaveLength(1);
+    await to(1);
+    expect(bumps()).toHaveLength(2);
+    restore();
   });
 
   it("옆 줄 메뉴는 오늘·창구·고객·상품·기록 순서이고, 맨 아래 동그라미가 내 정보로 간다", async () => {

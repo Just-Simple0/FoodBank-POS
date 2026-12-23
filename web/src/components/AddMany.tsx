@@ -7,6 +7,7 @@ import { Button, IconButton } from "./Button";
 import { EmptyState } from "./EmptyState";
 import { Icon } from "./Icon";
 import { Kbd } from "./Kbd";
+import { MotionItem, MotionList } from "./Motion";
 import { PanelBar, SidePanel } from "./SidePanel";
 
 /** 이어 쓰는 칸의 이름표 옆 꼬리표. */
@@ -29,6 +30,7 @@ export function JotTray<F extends object>({ many, asking, onLoad, onRemove }: { 
   const [active, setActive] = useState<number | null>(null);
   const stop = jots.find((j) => j.key === active)?.key ?? jots.at(-1)?.key;
   const box = useRef<HTMLUListElement>(null);
+  const place = jots.map((j) => j.key).join();
   const title = `적어 둔 ${formatCount(jots.length)}${words.unit}`;
   const move = (i: number) => {
     const j = jots[i];
@@ -40,57 +42,60 @@ export function JotTray<F extends object>({ many, asking, onLoad, onRemove }: { 
         {title}
       </b>
       {/* 많이 쌓이면 세 줄까지만 보이고 안에서 넘긴다. 바깥 여백은 초점 테두리가 잘리지 않을 만큼. */}
-      <ul ref={box} aria-label={title} className="-m-1 flex max-h-[108px] min-w-0 flex-1 flex-wrap gap-1.5 overflow-y-auto overscroll-contain p-1">
-        {jots.map((j, i) => {
-          const name = nameOf(j.form);
-          const on = many.loaded?.key === j.key || asking === j.key;
-          return (
-            <li
-              key={j.key}
-              className={cn(
-                "group relative inline-flex max-w-full items-center rounded-[8px] bg-surface text-[13px] font-semibold has-[button:focus-visible]:outline-[2.5px] has-[button:focus-visible]:outline-offset-1 has-[button:focus-visible]:outline-pine",
-                on && "shadow-[0_0_0_2px_var(--pine)]",
-              )}
-            >
-              <button
-                type="button"
-                data-jot={j.key}
-                tabIndex={j.key === stop ? 0 : -1}
-                aria-current={on || undefined}
-                aria-keyshortcuts="Enter Delete"
-                title={name}
-                onFocus={() => setActive(j.key)}
-                onClick={() => onLoad(j.key)}
-                onKeyDown={(e) => {
-                  if (!plainKey(e)) return;
-                  const to = e.key === "ArrowLeft" ? i - 1 : e.key === "ArrowRight" ? i + 1 : e.key === "Home" ? 0 : e.key === "End" ? jots.length - 1 : null;
-                  if (to !== null) {
-                    e.preventDefault();
-                    move(to);
-                  } else if (e.key === "Delete" || e.key === "Backspace") {
-                    e.preventDefault();
-                    if (!e.repeat) onRemove(j.key);
-                  }
-                }}
-                className="flex h-7 min-w-0 items-center gap-1.5 rounded-[8px] pr-7 pl-1 outline-none"
+      <ul ref={box} aria-label={title} className="relative -m-1 flex max-h-[108px] min-w-0 flex-1 flex-wrap gap-1.5 overflow-y-auto overscroll-contain p-1">
+        <MotionList>
+          {jots.map((j, i) => {
+            const name = nameOf(j.form);
+            const on = many.loaded?.key === j.key || asking === j.key;
+            return (
+              <MotionItem
+                key={j.key}
+                place={place}
+                className={cn(
+                  "group relative inline-flex max-w-full items-center rounded-[8px] bg-surface text-[13px] font-semibold has-[button:focus-visible]:outline-[2.5px] has-[button:focus-visible]:outline-offset-1 has-[button:focus-visible]:outline-pine",
+                  on && "shadow-[0_0_0_2px_var(--pine)]",
+                )}
               >
-                <span className="num flex h-[18px] min-w-[18px] shrink-0 items-center justify-center rounded-full bg-mint px-1 text-[11px] font-extrabold text-pine">{i + 1}</span>
-                <span className="max-w-40 truncate">{name}</span>
-              </button>
-              {/* 마우스를 올리거나 초점이 갈 때만 보인다. 자리는 늘 있어 알약 폭이 바뀌지 않는다. 키보드로는 Delete. */}
-              <button
-                type="button"
-                tabIndex={-1}
-                aria-label={`${name} 빼기`}
-                title="빼기"
-                onClick={() => onRemove(j.key)}
-                className="absolute top-1/2 right-1 flex size-5 -translate-y-1/2 items-center justify-center rounded-full bg-line2 text-mut opacity-0 group-hover:opacity-100 group-has-[button:focus-visible]:opacity-100 hover:bg-line3 hover:text-forest focus-visible:opacity-100 pointer-coarse:opacity-100"
-              >
-                <Icon name="x" size={12} />
-              </button>
-            </li>
-          );
-        })}
+                <button
+                  type="button"
+                  data-jot={j.key}
+                  tabIndex={j.key === stop ? 0 : -1}
+                  aria-current={on || undefined}
+                  aria-keyshortcuts="Enter Delete"
+                  title={name}
+                  onFocus={() => setActive(j.key)}
+                  onClick={() => onLoad(j.key)}
+                  onKeyDown={(e) => {
+                    if (!plainKey(e)) return;
+                    const to = e.key === "ArrowLeft" ? i - 1 : e.key === "ArrowRight" ? i + 1 : e.key === "Home" ? 0 : e.key === "End" ? jots.length - 1 : null;
+                    if (to !== null) {
+                      e.preventDefault();
+                      move(to);
+                    } else if (e.key === "Delete" || e.key === "Backspace") {
+                      e.preventDefault();
+                      if (!e.repeat) onRemove(j.key);
+                    }
+                  }}
+                  className="flex h-7 min-w-0 items-center gap-1.5 rounded-[8px] pr-7 pl-1 outline-none"
+                >
+                  <span className="num flex h-[18px] min-w-[18px] shrink-0 items-center justify-center rounded-full bg-mint px-1 text-[11px] font-extrabold text-pine">{i + 1}</span>
+                  <span className="max-w-40 truncate">{name}</span>
+                </button>
+                {/* 마우스를 올리거나 초점이 갈 때만 보인다. 자리는 늘 있어 알약 폭이 바뀌지 않는다. 보이는 원보다 넓게(28px) 눌린다. 키보드로는 Delete. */}
+                <button
+                  type="button"
+                  tabIndex={-1}
+                  aria-label={`${name} 빼기`}
+                  title="빼기"
+                  onClick={() => onRemove(j.key)}
+                  className="absolute top-1/2 right-1 flex size-5 -translate-y-1/2 items-center justify-center rounded-full bg-line2 text-mut opacity-0 before:absolute before:-inset-1 group-hover:opacity-100 group-has-[button:focus-visible]:opacity-100 hover:bg-line3 hover:text-forest focus-visible:opacity-100 pointer-coarse:opacity-100"
+                >
+                  <Icon name="x" size={12} />
+                </button>
+              </MotionItem>
+            );
+          })}
+        </MotionList>
       </ul>
     </div>
   );
@@ -207,7 +212,8 @@ export function CheckPanel(p: CheckPanelProps) {
       want.current = null;
       return;
     }
-    if (waiting && !firstError) {
+    // 등록된 것과 견준 뒤에 정한다(앞쪽 줄에서 오류가 더 나올 수 있다).
+    if (waiting) {
       if (lost && resting.current !== null) rowEl(resting.current)?.focus();
       return;
     }
@@ -252,11 +258,11 @@ export function CheckPanel(p: CheckPanelProps) {
 
   const act = p.request ? "요청할" : "추가할";
   const [message, tone] = editing
-    ? [`고치는 줄을 닫으면 ${act} 수 있어요.`, "text-mut"]
+    ? [`고치는 줄을 닫으면 ${act} 수\u00a0있어요.`, "text-mut"]
     : unsure
       ? ["저장됐는지 아직 몰라요. 다시 누르면 앞서 보낸 것부터 확인해요. 고치기와 빼기는 그다음에 할 수 있어요.", "font-semibold text-warn"]
       : n.error
-        ? [`오류 ${formatCount(n.error)}${unit}을 고치거나 빼면 ${act} 수 있어요.`, "font-semibold text-red"]
+        ? [`오류 ${formatCount(n.error)}${unit}을 고치거나 빼면 ${act} 수\u00a0있어요.`, "font-semibold text-red"]
         : p.failed
           ? ["등록된 것과 견주지 못했어요. 다시 살펴봐 주세요.", "font-semibold text-red"]
           : p.request

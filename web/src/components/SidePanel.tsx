@@ -1,9 +1,10 @@
 import { Dialog } from "radix-ui";
-import { useEffect, useId, useRef, type FormEvent, type KeyboardEvent, type ReactNode } from "react";
+import { useEffect, useId, useLayoutEffect, useRef, type FormEvent, type KeyboardEvent, type ReactNode, type RefObject } from "react";
 import { cn } from "../lib/cn";
+import { canMove, clearLeaving, DUR, EASE_DRAWER, keepScroll, leaveBehind, play } from "../lib/motion";
+import { BeforeChange } from "./BeforeChange";
 import { IconButton } from "./Button";
 import { Icon } from "./Icon";
-import { overlayClass } from "./Modal";
 
 /**
  * 창 높이를 채우는 화면(4판): 제목 줄은 그대로 두고 표와 판이 화면 아래까지 차서 안에서만 넘긴다.
@@ -13,16 +14,201 @@ export function FillPage({ children, className }: { children: ReactNode; classNa
   return <div className={cn("flex h-[max(560px,calc(100dvh-36px))] min-h-0 flex-col", className)}>{children}</div>;
 }
 
+/** 화면 오른쪽 끝을 막 벗어난 자리까지의 거리. AppShell의 본문이 넘친 쪽을 잘라 가로 스크롤은 생기지 않는다. */
+const offscreen = (box: HTMLElement, left: number) => (box.closest("main") ?? box).getBoundingClientRect().right - left + 8;
+
 /**
  * 왼쪽 목록 + 오른쪽 판(600px). panel이 없으면 목록이 다 쓴다.
  * 창이 1200px보다 좁으면(FHD 반 화면) 나란히 두지 않고, 판이 열린 동안 목록 자리를 판이 쓴다.
+ *
+ * 판은 화면 오른쪽 끝에서 밀려 들어오고 나가며, 목록의 오른쪽 끝이 그 앞에서 같은 빠르기로 물러나고 따라 나온다.
+ * 목록 자체는 곧바로 끝 모습으로 짠다(표를 장면마다 다시 짜지 않게). 그 위에서 자르는 자리(clip-path)와 칸의 자리(transform)만 움직인다.
  */
 export function SplitView({ panel, children, className }: { panel: ReactNode; children: ReactNode; className?: string }) {
   const open = !!panel;
+  const box = useRef<HTMLDivElement>(null);
+  const list = useRef<HTMLDivElement>(null);
+  const before = useRef<ListBefore | null>(null);
+  // 이 화면이 떠 있는 동안에만 움직인다: 처음부터 판이 열린 주소로 왔거나 다른 화면으로 떠날 때는 그대로.
+  // 안쪽의 효과가 먼저 돌아서 처음 그릴 때는 아직 false이고, 정리는 바깥이 먼저라 떠날 때도 false다.
+  const settled = useRef(false);
+  useLayoutEffect(() => {
+    settled.current = true;
+    return () => {
+      settled.current = false;
+    };
+  }, []);
+
+  useLayoutEffect(() => {
+    const was = before.current;
+    before.current = null;
+    if (was && box.current && list.current) joinList(was, list.current, box.current, open);
+  }, [open]);
+
   return (
-    <div className={cn("grid min-h-0 flex-1 grid-rows-[minmax(0,1fr)] gap-5", open && "min-[1200px]:grid-cols-[minmax(0,1fr)_600px]", className)}>
-      <div className={cn("flex min-h-0 min-w-0 flex-col gap-3.5", open && "max-[1199px]:hidden")}>{children}</div>
-      {panel}
+    <BeforeChange
+      of={open}
+      onChange={() => {
+        before.current = list.current && canMove() ? captureList(list.current) : null;
+      }}
+    >
+      <div ref={box} className={cn("relative grid min-h-0 flex-1 grid-rows-[minmax(0,1fr)] gap-5", open && "min-[1200px]:grid-cols-[minmax(0,1fr)_600px]", className)}>
+        <div ref={list} className={cn("relative z-[1] flex min-h-0 min-w-0 flex-col gap-3.5", open && "max-[1199px]:hidden")}>
+          {children}
+        </div>
+        {open && (
+          <PanelSlot box={box} settled={settled}>
+            {panel}
+          </PanelSlot>
+        )}
+      </div>
+    </BeforeChange>
+  );
+}
+
+interface ListBefore {
+  at: DOMRect;
+  /** 칸과 도구 줄 조각이 있던 자리. 같은 요소가 남아 있으면 거기서부터 옮겨 온다. */
+  places: Map<Element, DOMRect>;
+  /** 바뀌기 전 목록의 그림과, 진짜 요소마다 그림 속의 짝. */
+  copy: HTMLElement;
+  pairs: Map<Element, HTMLElement>;
+  restore: () => void;
+}
+
+const toolsOf = (list: HTMLElement) => [...list.children].filter((el) => !(el.matches("table") || el.querySelector("table"))).flatMap((el) => [...el.children]);
+/** 보이는 줄의 칸. 스크롤로 가려진 줄은 움직여도 보이지 않으니 뺀다. */
+function cellsOf(list: HTMLElement): Element[] {
+  const view = list.getBoundingClientRect();
+  return [...list.querySelectorAll("tr")]
+    .filter((tr) => {
+      const r = tr.getBoundingClientRect();
+      return r.bottom > view.top && r.top < view.bottom;
+    })
+    .flatMap((tr) => [...tr.children]);
+}
+
+function captureList(list: HTMLElement): ListBefore {
+  const places = new Map<Element, DOMRect>();
+  for (const el of [...cellsOf(list), ...toolsOf(list)]) {
+    const r = el.getBoundingClientRect();
+    if (r.width > 0) places.set(el, r);
+  }
+  const copy = list.cloneNode(true) as HTMLElement;
+  const from = [...list.querySelectorAll<HTMLElement>("*")];
+  const to = [...copy.querySelectorAll<HTMLElement>("*")];
+  // 고른 값은 cloneNode가 옮기지 않는다.
+  from.forEach((n, i) => n instanceof HTMLSelectElement && ((to[i] as HTMLSelectElement).selectedIndex = n.selectedIndex));
+  return { at: list.getBoundingClientRect(), places, copy, pairs: new Map(from.map((n, i) => [n, to[i]!])), restore: keepScroll(list, copy) };
+}
+
+/** 오른쪽만 자른다. 나머지는 그림자와 초점 테두리만큼 남긴다. */
+const clip = (right: number, radius = 16) => ({ clipPath: `inset(-8px ${right}px -8px -8px round 0 ${radius}px ${radius}px 0)` });
+
+function joinList(was: ListBefore, list: HTMLElement, box: HTMLElement, open: boolean) {
+  const now = list.getBoundingClientRect();
+  const ms = open ? DUR.panel : DUR.panelOut;
+  if (!open) clearLeaving(box);
+  // 좁은 창: 열 때는 판이 목록 자리를 통째로 덮고, 닫을 때는 있던 목록이 드러난다.
+  if (now.width === 0) {
+    leaveBehind(was.copy, box, was.at, [{}, {}], ms, undefined, 0);
+    return was.restore();
+  }
+  if (was.at.width === 0) return;
+
+  // 판에 밀리고 따라 나오듯, 넓은 쪽 모습의 오른쪽 끝을 판과 같은 빠르기로 자른다.
+  const cells = cellsOf(list);
+  const sameRows = cells.every((el) => {
+    const r = was.places.get(el);
+    return !r || Math.abs(r.top - el.getBoundingClientRect().top) < 1;
+  });
+  if (open) {
+    leaveBehind(was.copy, box, was.at, [clip(-8), clip(was.at.width - now.width)], ms, EASE_DRAWER, 0);
+    was.restore();
+  } else play(list, [clip(now.width - was.at.width), clip(-8)], ms, EASE_DRAWER);
+
+  // 줄 높이가 달라지는 표(제공 내역)는 칸을 옮기면 엇갈려 보인다. 두 모습을 짧게 갈아 끼운다.
+  if (!sameRows || !cells.some((el) => was.places.has(el))) {
+    if (open) {
+      play(list, [{ opacity: 0 }, { opacity: 1 }], DUR.fast);
+      // 판이 덮기 전 옆에 남는 자리에 옛 줄이 보이지 않게 그림의 글은 함께 옅어진다(바탕은 남는다).
+      for (const el of was.places.keys()) {
+        const twin = was.pairs.get(el);
+        if (!twin) continue;
+        twin.style.opacity = "0";
+        play(twin, [{ opacity: 1 }, { opacity: 0 }], DUR.fast);
+      }
+    } else {
+      leaveBehind(was.copy, box, was.at, [{}, { opacity: 0 }], DUR.fast, undefined, 1);
+      was.restore();
+    }
+    return;
+  }
+
+  // 고른 줄의 바탕이 자른 자리에서 끊기지 않게.
+  if (open) for (const tr of list.querySelectorAll('tr[aria-selected="true"]')) was.pairs.get(tr)?.classList.add("bg-sprout");
+  let last: Animation | null = null;
+  for (const el of [...cells, ...toolsOf(list)]) {
+    const r = el.getBoundingClientRect();
+    if (r.width === 0) continue;
+    const from = was.places.get(el);
+    if (!from) {
+      last = play(el, [{ opacity: 0 }, { opacity: 1 }], ms);
+      continue;
+    }
+    // 글이 붙은 쪽(오른쪽으로 맞춘 칸은 오른쪽 끝)을 맞춘다.
+    const dx = getComputedStyle(el).textAlign === "right" ? from.right - r.right : from.left - r.left;
+    const twin = open ? was.pairs.get(el) : undefined;
+    if (Math.abs(dx) > 0.5) {
+      last = play(el, [{ transform: `translateX(${dx}px)` }, { transform: "none" }], ms, EASE_DRAWER);
+      // 옮겨 가는 것이 둘로 보이지 않게 그림 쪽은 감춘다.
+      if (twin) twin.style.opacity = "0";
+    } else if (!el.matches("td, th") && Math.abs(from.width - r.width) > 0.5) {
+      // 폭만 바뀐 것(찾기 칸)은 넓은 쪽을 잘라, 옆의 것이 옮겨 가는 만큼 줄고 늘게.
+      const wide = open ? twin : el;
+      const cut = Math.abs(from.width - r.width);
+      play(wide, open ? [clip(-8, 13), clip(cut, 13)] : [clip(cut, 13), clip(-8, 13)], ms, EASE_DRAWER);
+    }
+  }
+  // 옮겨 오는 칸이 잠깐 바깥에 걸쳐도 가로 스크롤 막대가 생기지 않게.
+  const scroller = list.querySelector("table")?.parentElement;
+  if (last && scroller) {
+    scroller.style.overflowX = "hidden";
+    last.onfinish = last.oncancel = () => scroller.style.removeProperty("overflow-x");
+  }
+}
+
+/** 판의 자리. 판이 있는 동안 그대로라, 다른 줄을 열어 내용만 바뀔 때는 움직이지 않는다. */
+function PanelSlot({ box, settled, children }: { box: RefObject<HTMLDivElement | null>; settled: RefObject<boolean>; children: ReactNode }) {
+  const ref = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    const el = ref.current;
+    const b = box.current;
+    if (!el || !b) return;
+    if (settled.current && canMove()) {
+      // 나가던 판이 있으면 그 자리에서 되돌아 들어온다.
+      const leaving = b.querySelector<HTMLElement>(":scope > [data-panel-slot][data-leaving]");
+      const { left } = el.getBoundingClientRect();
+      const from = leaving ? leaving.getBoundingClientRect().left - left : offscreen(b, left);
+      clearLeaving(b);
+      play(el, [{ transform: `translateX(${from}px)` }, { transform: "none" }], DUR.panel, EASE_DRAWER);
+    }
+    return () => {
+      if (!settled.current || !box.current || !canMove()) return;
+      const at = el.getBoundingClientRect();
+      const restore = keepScroll(el);
+      // 지워지기 직전이다. React가 지운 뒤 그림으로만 되돌려 놓는다. 정말 지워지지 않았으면(StrictMode의 되감기) 아무 일도 하지 않는다.
+      queueMicrotask(() => {
+        if (el.isConnected || !b.isConnected) return;
+        leaveBehind(el, b, at, [{ transform: "none" }, { transform: `translateX(${offscreen(b, at.left)}px)` }], DUR.panelOut, EASE_DRAWER, 2);
+        restore();
+      });
+    };
+  }, [box, settled]);
+  return (
+    // 목록(1)과 걷히는 그림(0)보다 위.
+    <div ref={ref} data-panel-slot className="relative z-[2] grid min-h-0 min-w-0 grid-cols-[minmax(0,1fr)] grid-rows-[minmax(0,1fr)]">
+      {children}
     </div>
   );
 }
@@ -41,6 +227,8 @@ interface SidePanelProps {
   /** 제목 아래(안내 띠, 적어 둔 줄 등). 스크롤하지 않는다. */
   top?: ReactNode;
   children: ReactNode;
+  /** 본문이 무엇을 보여 주는지. 받아 와서 채워지거나 바뀌면 본문이 스며 나온다(받는 중이면 비운다). */
+  shown?: string | number | null;
   /** 단추 줄 바로 위 안내. */
   info?: ReactNode;
   /** 아래 단추 줄. 왼쪽 단추, 오른쪽 묶음 둘을 준다. */
@@ -83,6 +271,8 @@ export function SidePanel(props: SidePanelProps) {
     latest.current = props;
   });
 
+  const scrim = useRef<HTMLDivElement>(null);
+
   // 목록 옆 판은 열릴 때 스스로 초점을 받는다(떠 있는 판은 아래 Dialog가 한다). 다른 고객으로 바꿀 때는 부르는 쪽이 key로 새로 연다.
   useEffect(() => {
     // 확인 띠를 띄운 채 열리면 띠의 안전한 단추가 이미 초점을 가졌다(autoFocus). 뒤에 깔린 칸으로 빼앗지 않는다.
@@ -124,7 +314,8 @@ export function SidePanel(props: SidePanelProps) {
   return (
     <Dialog.Root open onOpenChange={(o) => !o && onClose()}>
       <Dialog.Portal>
-        <Dialog.Overlay className={overlayClass} />
+        {/* 찾기 창의 가림막이 있던 자리를 이어받는다. 다시 옅은 데서 시작하면 화면이 한 번 번쩍인다. */}
+        <Dialog.Overlay ref={scrim} className="fixed inset-0 z-40 bg-scrim" />
         <Dialog.Content
           ref={(el) => {
             ref.current = el;
@@ -150,10 +341,11 @@ export function SidePanel(props: SidePanelProps) {
             }
           }}
           className={cn(
-            "side-panel fixed inset-y-[18px] right-[22px] z-50 flex w-[min(600px,calc(100vw-44px))] flex-col rounded-panel bg-surface shadow-dialog outline-none",
+            "side-panel panel-in fixed inset-y-[18px] right-[22px] z-50 flex w-[min(600px,calc(100vw-44px))] flex-col rounded-panel bg-surface shadow-dialog outline-none",
             props.className,
           )}
         >
+          <FloatingLeave panel={ref} scrim={scrim} />
           <PanelBody {...props} titleId={titleId} titleTag="dialog" />
         </Dialog.Content>
       </Dialog.Portal>
@@ -161,12 +353,45 @@ export function SidePanel(props: SidePanelProps) {
   );
 }
 
-function PanelBody({ title, description, onClose, onSubmit, top, children, info, footer, bar, titleId, titleTag }: SidePanelProps & { titleId: string; titleTag: "h2" | "dialog" }) {
+/** 떠 있는 판은 부르는 쪽이 통째로 지운다. 나가는 모습만 그림으로 남긴다(가림막도 함께 옅어진다). */
+function FloatingLeave({ panel, scrim }: { panel: RefObject<HTMLElement | null>; scrim: RefObject<HTMLElement | null> }) {
+  // 지워질 때는 바깥의 ref가 먼저 비므로 떠 있는 동안 적어 둔다.
+  const shown = useRef<[HTMLElement, HTMLElement] | null>(null);
+  useEffect(() => {
+    if (panel.current && scrim.current) shown.current = [panel.current, scrim.current];
+  });
+  useLayoutEffect(
+    () => () => {
+      if (!shown.current || !canMove()) return;
+      const [el, back] = shown.current;
+      const at = el.getBoundingClientRect();
+      const restore = keepScroll(el);
+      queueMicrotask(() => {
+        if (el.isConnected) return;
+        const { body } = document;
+        leaveBehind(back, body, new DOMRect(0, 0, window.innerWidth, window.innerHeight), [{}, { opacity: 0 }], DUR.panelOut, undefined, 40);
+        leaveBehind(el, body, at, [{ transform: "none" }, { transform: `translateX(${window.innerWidth - at.left + 8}px)` }], DUR.panelOut, EASE_DRAWER, 50);
+        restore();
+      });
+    },
+    [],
+  );
+  return null;
+}
+
+function PanelBody({ title, description, onClose, onSubmit, top, children, shown, info, footer, bar, titleId, titleTag }: SidePanelProps & { titleId: string; titleTag: "h2" | "dialog" }) {
   const titleClass = "text-[20px] leading-snug font-extrabold tracking-[-0.02em] text-forest";
+  const content = useRef<HTMLDivElement>(null);
+  const showed = useRef(shown);
+  useLayoutEffect(() => {
+    if (showed.current === shown) return;
+    showed.current = shown;
+    if (shown != null) play(content.current, [{ opacity: 0 }, { opacity: 1 }], DUR.base);
+  }, [shown]);
   const inner = (
     <>
       {top && <div className="mx-6 mt-2 flex shrink-0 flex-col items-stretch gap-2">{top}</div>}
-      <div className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto overscroll-contain px-6 pt-3 pb-3">{children}</div>
+      <div ref={content} className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto overscroll-contain px-6 pt-3 pb-3">{children}</div>
       {info && <div className="mr-5 mb-2.5 ml-6 shrink-0">{info}</div>}
       {bar ? (
         <div className="shrink-0 pt-1.5 pr-5 pb-[18px] pl-6">{bar}</div>
@@ -234,7 +459,7 @@ export function PanelBar({ title, items, children, tone = "yellow" }: { title: s
     <div
       role="group"
       aria-labelledby={id}
-      className={cn("flex flex-col gap-2.5 rounded-[15px] px-4 py-3.5", tone === "red" ? "bg-redbg text-red" : "bg-warnbg text-warn2")}
+      className={cn("bar-in flex flex-col gap-2.5 rounded-[15px] px-4 py-3.5", tone === "red" ? "bg-redbg text-red" : "bg-warnbg text-warn2")}
     >
       <p id={id} role="alert" className="flex items-center gap-2 text-[16px] font-bold">
         <Icon name="alert" size={20} />
