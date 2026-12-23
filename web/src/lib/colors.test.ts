@@ -16,7 +16,21 @@ const tokenBlock = /:root \{[^}]*\}/.exec(css)![0];
 /** 줄 번호는 그대로 두고 주석만 지운다. 이슈 번호(#42)와 설명 속 색 이름을 세지 않게. */
 const withoutComments = (text: string) => text.replace(/\/\*[\s\S]*?\*\/|(^|\s)\/\/.*$/gm, (c) => c.replace(/[^\n]/g, " "));
 
-const NAMES = "white|black|gray|grey|red|green|blue|yellow|orange|purple|pink|brown|silver|navy|teal|lime";
+/** CSS가 이름으로 아는 색 모두. */
+const NAMES = [
+  "aliceblue antiquewhite aqua aquamarine azure beige bisque black blanchedalmond blue blueviolet brown burlywood cadetblue chartreuse chocolate coral",
+  "cornflowerblue cornsilk crimson cyan darkblue darkcyan darkgoldenrod darkgr[ae]y darkgreen darkkhaki darkmagenta darkolivegreen darkorange darkorchid",
+  "darkred darksalmon darkseagreen darkslateblue darkslategr[ae]y darkturquoise darkviolet deeppink deepskyblue dimgr[ae]y dodgerblue firebrick",
+  "floralwhite forestgreen fuchsia gainsboro ghostwhite gold goldenrod gr[ae]y green greenyellow honeydew hotpink indianred indigo ivory khaki lavender",
+  "lavenderblush lawngreen lemonchiffon lightblue lightcoral lightcyan lightgoldenrodyellow lightgr[ae]y lightgreen lightpink lightsalmon lightseagreen",
+  "lightskyblue lightslategr[ae]y lightsteelblue lightyellow lime limegreen linen magenta maroon mediumaquamarine mediumblue mediumorchid mediumpurple",
+  "mediumseagreen mediumslateblue mediumspringgreen mediumturquoise mediumvioletred midnightblue mintcream mistyrose moccasin navajowhite navy oldlace",
+  "olive olivedrab orange orangered orchid palegoldenrod palegreen paleturquoise palevioletred papayawhip peachpuff peru pink plum powderblue purple",
+  "rebeccapurple red rosybrown royalblue saddlebrown salmon sandybrown seagreen seashell sienna silver skyblue slateblue slategr[ae]y snow springgreen",
+  "steelblue tan teal thistle tomato turquoise violet wheat white whitesmoke yellow yellowgreen",
+]
+  .join(" ")
+  .replaceAll(" ", "|");
 const PALETTE = "slate|gray|zinc|neutral|stone|red|orange|amber|yellow|lime|green|emerald|teal|cyan|sky|blue|indigo|violet|purple|fuchsia|pink|rose";
 const LITERAL = [
   // #fff, #ffffffcc. 글자 코드(&#39;), 화면 안 링크(href="#add", to="/x#add"), 그림 조각(url(#fade)), CSS의 id 고르기(#add {)는 아니다.
@@ -24,7 +38,7 @@ const LITERAL = [
   // rgb(0 0 0), oklch(…)
   /\b(?:rgba?|hsla?|hwb|lab|lch|oklab|oklch|color)\(\s*[\d.]/i,
   // color: "red", fill="white", background: black;
-  new RegExp(`\\b(?:color|background|fill|stroke|border|outline|boxShadow|box-shadow)[\\w-]*\\s*[:=]\\s*\\{?\\s*["'\`]?(?:[^"'\`;,}]*\\s)?(?:${NAMES})\\b`, "i"),
+  new RegExp(`\\b(?:color|background|fill|stroke|border|outline|boxShadow|box-shadow)[\\w-]*\\s*[:=]\\s*\\{?\\s*["'\`]?(?:[^"'\`;}]*[\\s(,])?(?:${NAMES})(?![\\w-])`, "i"),
   // bg-white, text-red-500, bg-[red]
   new RegExp(`(?<![\\w-])(?:bg|text|border(?:-[trblxyse])?|ring|outline|fill|stroke|shadow|from|via|to|divide|placeholder|caret|accent|decoration)-(?:white|black|(?:${PALETTE})-\\d{2,3}|\\[(?:${NAMES})\\])(?![\\w-])`),
 ];
@@ -48,8 +62,8 @@ describe("색 묶음(토큰)", () => {
   it("쓰는 색 이름은 모두 색 묶음이나 스타일에 있다", () => {
     const all = files.map((f) => [f, withoutComments(read(f))] as const);
     const defined = new Set(all.flatMap(([, t]) => [...t.matchAll(/(--[\w-]+)["'\]]*\s*:|["'`](--[\w-]+)["'`]/g)].map((m) => m[1] ?? m[2])));
-    // 값이 없을 때를 적어 둔 것(var(--room, 100dvh))은 없어도 된다. Tailwind가 만드는 것(--tw-, --radix- …)은 뺀다.
-    const missing = all.flatMap(([f, t]) => [...t.matchAll(/var\((--[\w-]+)\)/g)].map((m) => m[1]!).filter((n) => !defined.has(n) && !/^--(?:tw|radix|spacing|text|font|default)/.test(n)).map((n) => `${f} ${n}`));
+    // 값이 없을 때를 적어 둔 것(var(--room, 100dvh))은 없어도 된다. Tailwind와 radix가 그때그때 넣는 것(--tw-, --radix-)은 뺀다.
+    const missing = all.flatMap(([f, t]) => [...t.matchAll(/var\(\s*(--[\w-]+)\s*\)/g)].map((m) => m[1]!).filter((n) => !defined.has(n) && !/^--(?:tw|radix)-/.test(n)).map((n) => `${f} ${n}`));
     expect(missing).toEqual([]);
   });
 
@@ -69,6 +83,9 @@ describe("색 묶음(토큰)", () => {
       `{ from: "#000", to: "#fff" }`,
       `--x: linear-gradient(#fff,`,
       `background: black;`,
+      `fill="crimson"`,
+      `background: linear-gradient(red, blue);`,
+      `color: color-mix(in srgb, var(--pine) 50%, tan);`,
       `border: 1px solid red;`,
       `className="text-white"`,
       `className="hover:bg-red-500"`,
