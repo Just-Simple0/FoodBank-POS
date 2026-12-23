@@ -441,7 +441,7 @@ function Preview({
         {stops && <Count label="중단될 고객" value={s.stop} tone="orange" />}
       </dl>
       <Tabs.Root value={shownTab} onValueChange={(v) => setTab(v as RowGroup)} className="flex min-h-[180px] flex-1 flex-col gap-4">
-        <PageTabList aria-label="미리 보기 묶음" className="shrink-0 border-b border-line">
+        <PageTabList aria-label="미리 보기 묶음" className="mx-0! shrink-0 border-b border-line">
           {tabs.map((t) => (
             <PageTab key={t.key} value={t.key}>
               {t.label} <span className="num ml-1">{formatCount(t.n)}</span>

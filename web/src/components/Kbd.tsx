@@ -14,7 +14,7 @@ export function ariaKeys(keys: readonly string[]): string {
  */
 export function Kbd({ keys, onDark = false, className }: { keys: readonly string[]; onDark?: boolean; className?: string }) {
   return (
-    <span aria-hidden className={cn("inline-flex", className)}>
+    <span aria-hidden className={cn("inline-flex shrink-0 whitespace-nowrap", className)}>
       {keys.map((k) => (
         <kbd
           key={k}

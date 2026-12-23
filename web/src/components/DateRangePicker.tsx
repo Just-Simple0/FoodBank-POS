@@ -22,6 +22,9 @@ export interface RangeQuick extends DateRange {
 }
 type Edge = "from" | "to";
 
+/** 날짜를 되풀이 잘못 쳐도 알림은 한 장만. */
+const DAY_TOAST = "date-range-day";
+
 const pad = (n: number) => String(n).padStart(2, "0");
 /** 달력 부품은 Date로 말한다. 시간대와 상관없이 그날을 가리키게 PC 시간의 0시로 만들고 다시 글자로 되돌린다. */
 const toDate = (day: string) => new Date(Number(day.slice(0, 4)), Number(day.slice(5, 7)) - 1, Number(day.slice(8, 10)));
@@ -125,8 +128,8 @@ export function DateRangePicker({
     const from = e === "to" && start !== null ? start : value.from;
     if (text.trim() === "" || (text === formatDay(value[e]) && from === value.from)) return value[e];
     const day = parseDay(text, today);
-    if (day === null) toastInfo("날짜를 알아보지 못했어요. 2026. 12. 18.처럼 적어 주세요.");
-    else if (day > today) toastInfo("오늘 뒤의 날짜는 고를 수 없어요.");
+    if (day === null) toastInfo("날짜를 알아보지 못했어요. 2026. 12. 18.처럼 적어 주세요.", DAY_TOAST);
+    else if (day > today) toastInfo("오늘 뒤의 날짜는 고를 수 없어요.", DAY_TOAST);
     else {
       if (day !== value[e] || from !== value.from) onChange({ ...value, from, [e]: day });
       setStart(null);
@@ -183,6 +186,18 @@ export function DateRangePicker({
       focusGrid(at);
     }
   };
+
+  const nowGuide =
+    edge === "from"
+      ? "시작일을 고르세요."
+      : start === null
+        ? "끝일을 고르세요."
+        : moved
+          ? `시작일보다 앞이라 ${formatDay(start)} 날짜를 새 시작일로 잡았어요. 끝일을 고르세요.`
+          : `시작일은 ${formatDay(start)} 이제 끝일을 고르세요.`;
+  // 닫히며 옅어지는 동안에는 있던 글을 그대로 둔다.
+  const [guide, setGuide] = useState(nowGuide);
+  if (edge !== null && guide !== nowGuide) setGuide(nowGuide);
 
   const shown: DateRange = start ? { from: start, to: start } : inverted ? { from: value.from, to: value.from } : value;
   const after: Matcher = { after: toDate(today) };
@@ -290,13 +305,7 @@ export function DateRangePicker({
           )}
           <div className="flex min-w-0 flex-1 flex-col">
             <p aria-live="polite" className="keep-lines mb-1.5 px-1 text-[13px] font-semibold text-pine">
-              {edge === "from"
-                ? "시작일을 고르세요."
-                : start === null
-                  ? "끝일을 고르세요."
-                  : moved
-                    ? `시작일보다 앞이라 ${formatDay(start)} 날짜를 새 시작일로 잡았어요. 끝일을 고르세요.`
-                    : `시작일은 ${formatDay(start)} 이제 끝일을 고르세요.`}
+              {guide}
             </p>
             <DayPicker
               mode="range"

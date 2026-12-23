@@ -54,6 +54,17 @@ describe("짧은 알림", () => {
     expect(calls.shown[1]!.opts).toMatchObject({ duration: Infinity, closeButton: true });
   });
 
+  it("key가 같은 알림과 안내는 쌓지 않고 그 자리에서 바뀐다", () => {
+    toastInfo("날짜를 알아보지 못했어요", "day");
+    toastInfo("날짜를 알아보지 못했어요", "day");
+    toastSuccess("지웠어요", "delete");
+    toastSuccess("지웠어요", "delete");
+    expect(calls.shown.map((t) => t.id)).toEqual(["day", "day", "delete", "delete"]);
+    toastSuccess("셋째");
+    // 두 장으로만 센다
+    expect(calls.dismissed).toEqual([]);
+  });
+
   it("되돌리기가 있는 알림은 조금 더 오래 두고, 되돌릴 수 없게 되면 거둘 수 있다", () => {
     const undo = vi.fn();
     const id = toastUndo("뺐어요", undo);

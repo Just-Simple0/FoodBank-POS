@@ -67,9 +67,10 @@ export function dismissToast(id: string) {
   toast.dismiss(id);
 }
 
-/** 할 일이 없었다는 안내(성공도 오류도 아닌 것). */
-export function toastInfo(message: string) {
-  show("info", message, { duration: 3000 });
+/** 할 일이 없었다는 안내(성공도 오류도 아닌 것). key는 toastSuccess와 같다. */
+export function toastInfo(message: string, key?: string) {
+  if (key) forget(key);
+  show("info", message, { duration: 3000 }, key);
 }
 
 /** 오류는 사람이 읽을 때까지 남겨 둔다. 서버가 준 안내 문구를 그대로 보여 준다. */

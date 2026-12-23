@@ -14,7 +14,8 @@ const LineContext = createContext("");
 export function PageTabList({ className, ...rest }: ComponentProps<typeof Tabs.List>) {
   return (
     <LineContext value={useId()}>
-      <Tabs.List className={cn("flex gap-[22px] overflow-x-auto", className)} {...rest} />
+      {/* 탭의 양옆 여백만큼 밖으로 내어, 첫·끝 글자가 줄 끝에 맞는다. */}
+      <Tabs.List className={cn("-mx-2 flex gap-1.5 overflow-x-auto", className)} {...rest} />
     </LineContext>
   );
 }
@@ -24,9 +25,9 @@ export function PageTab({ className, children, ...rest }: ComponentProps<typeof 
     <Tabs.Trigger
       asChild
       className={cn(
-        "relative inline-flex shrink-0 items-center px-0.5 pt-1 pb-2.5 text-[15px] font-semibold whitespace-nowrap text-mut transition-colors duration-150 ease-out hover:text-forest",
-        // 줄이 가로로 넘칠 때 스크롤하는 상자라 바깥에 그린 초점 테두리는 위아래가 잘린다. 안쪽에 그린다.
-        "focus-visible:-outline-offset-[2.5px]",
+        "relative inline-flex shrink-0 items-center px-2.5 pt-1 pb-2.5 text-[15px] font-semibold whitespace-nowrap text-mut transition-colors duration-150 ease-out hover:text-forest",
+        // 줄이 가로로 넘칠 때 스크롤하는 상자라 바깥에 그린 초점 테두리는 위아래가 잘린다. 안쪽에 그리고, 글자에 붙지 않게 양옆을 비워 둔다(밑줄은 글자 폭).
+        "rounded-key focus-visible:-outline-offset-[2.5px]",
         "data-[state=active]:font-extrabold data-[state=active]:text-forest",
         className,
       )}
@@ -44,7 +45,7 @@ function TabButton({ children, ...rest }: ComponentProps<"button"> & { "data-sta
   return (
     <button {...rest}>
       {children}
-      {rest["data-state"] === "active" && <m.span aria-hidden className="absolute inset-x-0 bottom-0 h-[3px] rounded-t-[3px] bg-pine" {...markMotion(moves, `${line}-line`, String(rest.id))} />}
+      {rest["data-state"] === "active" && <m.span aria-hidden className="absolute inset-x-2 bottom-0 h-[3px] rounded-t-[3px] bg-pine" {...markMotion(moves, `${line}-line`, String(rest.id))} />}
     </button>
   );
 }

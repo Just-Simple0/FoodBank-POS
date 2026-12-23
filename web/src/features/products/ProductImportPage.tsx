@@ -341,7 +341,7 @@ function Preview({ preview, parsed }: { preview: ProductImportPreview; parsed: P
         <Count label="오류" value={s.error} tone={s.error > 0 ? "red" : "muted"} />
       </dl>
       <Tabs.Root value={tab} onValueChange={(v) => setTab(v as Group)} activationMode="manual" className="flex min-h-0 flex-1 flex-col gap-3">
-        <PageTabList aria-label="미리 보기 묶음" className="shrink-0 border-b border-line">
+        <PageTabList aria-label="미리 보기 묶음" className="mx-0! shrink-0 border-b border-line">
           {tabs.map((t) => (
             <PageTab key={t.key} value={t.key}>
               {t.label}&nbsp;<span className="num">{formatCount(t.count)}</span>

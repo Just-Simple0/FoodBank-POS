@@ -6,7 +6,10 @@ import { DateRangePicker, parseDay, type DateRange } from "./DateRangePicker";
 
 // 오늘은 2026. 12. 18.(금)로 둔다.
 beforeEach(() => vi.useFakeTimers({ now: new Date("2026-12-18T03:00:00Z"), toFake: ["Date"] }));
-afterEach(() => vi.useRealTimers());
+afterEach(() => {
+  vi.useRealTimers();
+  vi.restoreAllMocks();
+});
 
 function setup(initial: DateRange = { from: "2026-12-12", to: "2026-12-18" }) {
   const onChange = vi.fn();
@@ -146,6 +149,28 @@ describe("기간 고르기", () => {
     expect(onChange).toHaveBeenCalledTimes(1);
     expect(from).toHaveFocus();
     expect(from).toHaveValue("2026. 10. 4.");
+  });
+
+  it("닫히며 사라지는 동안 달력 위의 글이 바뀌지 않는다", async () => {
+    const { user, from } = setup();
+    // 브라우저처럼 닫힐 때 움직임(CSS animation)이 있는 것으로 본다.
+    const real = window.getComputedStyle.bind(window);
+    vi.spyOn(window, "getComputedStyle").mockImplementation((el, pseudo) => {
+      const style = real(el, pseudo);
+      if (el.getAttribute("role") !== "dialog") return style;
+      const get = (t: CSSStyleDeclaration, k: string | symbol): unknown => {
+        const v: unknown = k === "animationName" ? `pop-${el.getAttribute("data-state")}` : Reflect.get(t, k, t);
+        return typeof v === "function" ? v.bind(t) : v;
+      };
+      return new Proxy(style, { get });
+    });
+    await user.click(from);
+    const pop = await screen.findByRole("dialog", { name: "기간 고르기" });
+    expect(pop).toHaveTextContent("시작일을 고르세요.");
+    await user.keyboard("{Escape}");
+    await waitFor(() => expect(pop).toHaveAttribute("data-state", "closed"));
+    expect(pop).toBeInTheDocument();
+    expect(pop).toHaveTextContent("시작일을 고르세요.");
   });
 
   it("왼쪽 바로 고르기로도 고른다", async () => {
