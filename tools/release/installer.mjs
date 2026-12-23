@@ -212,8 +212,12 @@ export function fileNameOf(url) {
 
 /** PostgreSQL 묶음(pgsql\ 아래 경로, / 구분)에서 설치 파일에 넣을 것. 관리 도구·문서·헤더·디버그 기호는 뺀다. */
 const PG_DROP = ["pgadmin 4", "stackbuilder", "doc", "include", "symbols"];
-/** 뺀 관리 도구가 쓰는 파일과 그 고지. wx*는 StackBuilder의 화면 라이브러리다. */
-const PG_DROP_FILES = /^(bin\/(stackbuilder\.exe|wx(base|msw)[^/]*\.dll|testplug\.dll)|(pgadmin|stackbuilder)_[^/]*\.txt)$/i;
+/**
+ * 뺀 관리 도구가 쓰는 파일과 그 고지. wx*는 StackBuilder의 화면 라이브러리, plugin_debugger(pldbgapi)와 system_stats는
+ * pgAdmin이 쓰는 확장이다. PostgreSQL에 든 것이 아니라 라이선스도 따로인데, 묶음의 고지에는 없다.
+ */
+const PG_DROP_FILES =
+  /^(bin\/(stackbuilder\.exe|wx(base|msw)[^/]*\.dll|testplug\.dll)|lib\/(plugin_debugger|system_stats)\.dll|share\/extension\/(pldbgapi|system_stats)[^/]*|(pgadmin|stackbuilder)_[^/]*\.txt)$/i;
 export function keepPgPath(rel) {
   const parts = rel.replace(/\\/g, "/").split("/").filter(Boolean);
   if (!parts.length || parts.includes("..")) return false;

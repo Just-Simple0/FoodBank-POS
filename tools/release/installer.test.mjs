@@ -171,9 +171,9 @@ test("Windows PowerShell 5.1에는 pwsh의 모듈 경로를 넘기지 않는다"
   assert.deepEqual(env, { PATH: "p", FBPOS_SIGNED_FILE: "C:\\x.exe" });
 });
 
-test("StackBuilder와 그 화면 라이브러리, 뺀 도구의 고지는 넣지 않고 서버 고지는 넣는다", () => {
-  for (const p of ["bin/stackbuilder.exe", "bin/wxbase3212u_vc_x64_custom.dll", "bin\\wxmsw3212u_core_vc_x64_custom.dll", "pgAdmin_license.txt", "StackBuilder_3rd_party_licenses.txt"]) assert.equal(keepPgPath(p), false, p);
-  for (const p of ["server_license.txt", "commandlinetools_3rd_party_licenses.txt", "bin/libpq.dll", "bin/postgres.exe", "share/wx.txt"]) assert.equal(keepPgPath(p), true, p);
+test("StackBuilder와 그 화면 라이브러리, 뺀 도구의 확장과 고지는 넣지 않고 서버 고지는 넣는다", () => {
+  for (const p of ["bin/stackbuilder.exe", "bin/wxbase3212u_vc_x64_custom.dll", "bin\\wxmsw3212u_core_vc_x64_custom.dll", "lib/plugin_debugger.dll", "share/extension/pldbgapi--1.1.sql", "share\\extension\\system_stats.control", "pgAdmin_license.txt", "StackBuilder_3rd_party_licenses.txt"]) assert.equal(keepPgPath(p), false, p);
+  for (const p of ["server_license.txt", "commandlinetools_3rd_party_licenses.txt", "bin/libpq.dll", "bin/postgres.exe", "lib/plpgsql.dll", "share/extension/pg_trgm.control", "share/wx.txt"]) assert.equal(keepPgPath(p), true, p);
 });
 
 test("라이선스 모음에 없는 PostgreSQL DLL을 찾아낸다", () => {

@@ -30,7 +30,7 @@ export function markSaved(list: SavedList, ids: readonly number[], columns: read
 export function useKeepSaved(list: SavedList, missing: boolean) {
   useEffect(() => {
     if (!missing) return;
-    const mine = () => [...waiting].filter(([key]) => key.startsWith(`${list}/`)).map(([, w]) => w);
+    const mine = () => [...waiting].filter(([key, w]) => key.startsWith(`${list}/`) && Date.now() <= w.until).map(([, w]) => w);
     const keep = () => mine().forEach((w) => (w.until = Infinity));
     keep();
     tables.add(keep);
@@ -44,7 +44,7 @@ export function useKeepSaved(list: SavedList, missing: boolean) {
 /** 시험이 다음 시험에 저장한 줄을 남기지 않게. */
 export const resetSavedRowsForTest = () => waiting.clear();
 
-/** 표가 부른다: 보이는 줄 가운데 방금 저장한 것을 물들인다. 다시 받는 중(refreshing)이거나 못 받아 앞 값이 남아 있으면(stale) 새 값이 온 뒤에. */
+/** 표가 부른다: 보이는 줄 가운데 방금 저장한 것을 물들인다. 다시 받는 중(refreshing)이거나, 못 받아 앞 값이 남았거나 아직 뼈대뿐이면(stale) 새 값이 온 뒤에. */
 export function useSavedRows(list: SavedList | undefined, body: RefObject<HTMLElement | null>, refreshing: boolean, stale: boolean) {
   const busy = useRef(refreshing);
   const old = useRef(stale);
@@ -53,13 +53,13 @@ export function useSavedRows(list: SavedList | undefined, body: RefObject<HTMLEl
     for (const [key, w] of waiting) {
       const { from, until, columns } = w;
       const [of, id] = key.split("/");
+      if (Date.now() > until) {
+        waiting.delete(key);
+        continue;
+      }
       // 못 받은 동안은 잊지 않는다. 다시 받으면 그때부터 센다.
       if (of === list && old.current) {
         w.until = Infinity;
-        continue;
-      }
-      if (Date.now() > until) {
-        waiting.delete(key);
         continue;
       }
       if (busy.current || Date.now() < from) continue;

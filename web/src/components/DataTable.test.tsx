@@ -401,8 +401,9 @@ describe("줄의 움직임", () => {
     function Page() {
       const list = useQuery({ queryKey: ["줄"], retry: false, queryFn: () => (++tries === 1 ? Promise.reject(new Error("끊김")) : new Promise<Row[]>((r) => (answer = r))) });
       useKeepSaved("products", !list.isSuccess);
-      if (list.data) return <DataTable label="표" columns={columns} data={list.data} getRowId={(r) => String(r.id)} savedList="products" onOpenRow={() => {}} />;
-      return <button onClick={() => void list.refetch()}>{list.isError ? "다시 시도" : "받는 중"}</button>;
+      if (list.isError) return <button onClick={() => void list.refetch()}>다시 시도</button>;
+      // 다시 받는 동안에는 화면들처럼 뼈대만 있는 표가 보인다.
+      return <DataTable label="표" columns={columns} data={list.data} loading={list.isPending} getRowId={(r) => String(r.id)} savedList="products" onOpenRow={() => {}} />;
     }
     const pass = (ms: number) => act(() => vi.advanceTimersByTimeAsync(ms));
     render(
@@ -414,7 +415,8 @@ describe("줄의 움직임", () => {
     await pass(100);
     fireEvent.click(screen.getByRole("button", { name: "다시 시도" }));
     await pass(20_000);
-    expect(screen.getByRole("button", { name: "받는 중" })).toBeInTheDocument();
+    expect(screen.getByRole("table", { name: "표" })).toBeInTheDocument();
+    expect(stub.played.filter((p) => p.ms === DUR.saved)).toHaveLength(0);
     answer(some);
     await pass(100);
     expect(stub.played.filter((p) => p.ms === DUR.saved)).toHaveLength(2);

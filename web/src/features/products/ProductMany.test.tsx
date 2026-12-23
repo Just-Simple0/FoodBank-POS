@@ -401,6 +401,18 @@ describe("상품 여러 개 이어서 추가(#38)", () => {
     expect(screen.getByRole("button", { name: "50건 점검하기" })).toBeInTheDocument();
   }, 20_000);
 
+  it("줄표만 다른 바코드로 적은 두 상품도 펼치면 바코드 칸에 겹쳤다고 보인다", async () => {
+    routes();
+    const { user } = await open();
+    await jot(user, "콩나물", "1", A);
+    await jot(user, "깍두기", "2", `${A.slice(0, 3)}-${A.slice(3)}`);
+    await user.keyboard(CTRL_ENTER);
+    await waitFor(() => expect(rows()[0]).toHaveFocus());
+    await user.keyboard("{Enter}");
+    expect(input("바코드")).toHaveFocus();
+    expect(input("바코드")).toHaveAccessibleDescription(/적어 둔 2번째 상품과 바코드가 같아요/);
+  });
+
   it("점검에서 고치고 돌아오면 채운 칸에 오류가 남지 않고, 모두 뺐으면 묻지 않고 닫힌다", async () => {
     routes();
     const { user, router } = await open();

@@ -526,7 +526,7 @@ function PanelFor({ target, manager, onClose, onOpen, onCreated, onDeleted, take
           editor={(key, finish) => {
             const j = many.jots.find((x) => x.key === key)!;
             const owner = found.get(askKey(askOf(j.form)))?.barcodeOwner?.name;
-            const twin = twinOf(many.jots.map((x) => x.form.barcode.trim() || null), many.jots.indexOf(j));
+            const twin = twinOf(many.jots.map((x) => tidyBarcode(x.form.barcode) || null), many.jots.indexOf(j));
             const barcodeProblem = owner ? `${josa(`‘${owner}’`, "이/가")} 쓰는 바코드예요.` : twin >= 0 ? `적어 둔 ${twin + 1}번째 상품과 바코드가 같아요.` : undefined;
             return <RowEditor form={j.form} barcodeProblem={barcodeProblem} taken={!!owner} finish={finish} onSave={(f) => many.update(key, f)} />;
           }}

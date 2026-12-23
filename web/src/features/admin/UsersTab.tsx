@@ -539,6 +539,7 @@ export function UsersTab({ target }: { target: UserTarget | null }) {
         fill
         label="계정 목록"
         savedList="users"
+        stale={users.isError}
         columns={columns}
         data={shown}
         getRowId={(u) => String(u.id)}
