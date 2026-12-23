@@ -448,6 +448,8 @@ function useRowsClosing(on: boolean, body: RefObject<HTMLElement | null>, ids: r
   const before = useRef<{ rows: Map<string, number>; cols: number[] } | null>(null);
   const shown = useRef({ view, ids });
   const rowsOf = () => [...(body.current?.querySelectorAll<HTMLTableRowElement>("tr[data-row]") ?? [])];
+  /** 칸이 옮겨 가는 동안 옆으로 넘기지 못하게 막아 둔 움직임. 잇달아 빠지면 마지막 것이 끝날 때 푼다. */
+  const held = useRef<Animation | null>(null);
   const colsOf = () => [...(body.current?.closest("table")?.querySelectorAll("th") ?? [])].map((th) => th.getBoundingClientRect().left);
   useLayoutEffect(() => {
     shown.current = { view, ids };
@@ -456,8 +458,16 @@ function useRowsClosing(on: boolean, body: RefObject<HTMLElement | null>, ids: r
     if (!was) return;
     // 가장 긴 글이 빠지면 칸의 자리도 달라진다. 줄과 같은 시간·곡선으로 옮겨 간다.
     const cols = colsOf().map((left, i) => (was.cols[i] ?? left) - left);
+    const box = body.current!.closest("table")!.parentElement!;
+    const fits = box.style.overflowX === "hidden" || box.scrollWidth <= box.clientWidth;
+    const moves: Animation[] = [];
     for (const row of [body.current!.closest("table")!.tHead?.rows[0], ...rowsOf()])
-      cols.forEach((dx, i) => Math.abs(dx) > 0.5 && play(row?.cells[i], [{ transform: `translateX(${dx}px)` }, { transform: "none" }], DUR.move, EASE_MOVE));
+      cols.forEach((dx, i) => {
+        const a = Math.abs(dx) > 0.5 && play(row?.cells[i], [{ transform: `translateX(${dx}px)` }, { transform: "none" }], DUR.move, EASE_MOVE);
+        if (a) moves.push(a);
+      });
+    // 칸이 표 밖에서부터 옮겨 오는 동안 가로 스크롤 막대가 번쩍 나타났다 사라지지 않게. 본래 넘쳐서 넘기던 표는 그대로 둔다.
+    if (moves.length > 0 && fits) holdSide(box, moves.at(-1)!);
     for (const row of rowsOf()) {
       const top = row.getBoundingClientRect().top;
       const dy = (was.rows.get(row.dataset.row!) ?? top) - top;
@@ -465,6 +475,15 @@ function useRowsClosing(on: boolean, body: RefObject<HTMLElement | null>, ids: r
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [key, view]);
+  function holdSide(box: HTMLElement, until: Animation) {
+    held.current = until;
+    box.style.overflowX = "hidden";
+    until.onfinish = until.oncancel = () => {
+      if (held.current !== until) return;
+      held.current = null;
+      box.style.removeProperty("overflow-x");
+    };
+  }
   return {
     of: on ? key : "",
     onChange: () => {

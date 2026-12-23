@@ -189,6 +189,7 @@ export function ApprovalsTab({ openId }: { openId: number | null }) {
               <Checkbox
                 aria-label="보이는 요청 모두 고르기"
                 checked={allPicked}
+                some={picked.length > 0 && !allPicked}
                 disabled={!rows?.length || busy}
                 onChange={(e) => {
                   setStopped(null);
@@ -327,7 +328,7 @@ export function ApprovalsTab({ openId }: { openId: number | null }) {
         countText={
           (rows?.length ?? 0) > 50
             ? undefined
-            : `${APPROVAL_STATUS_LABEL[status]} ${formatCount(rows?.length ?? 0)}건${pending ? (picked.length ? ` · ${formatCount(picked.length)}건 고름` : "") : " · 최근 200건까지"}`
+            : `${APPROVAL_STATUS_LABEL[status]} ${formatCount(rows?.length ?? 0)}건${pending ? (picked.length ? ` · ${formatCount(picked.length)}건 고름` : "") : ""}`
         }
       />
     );

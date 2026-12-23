@@ -263,6 +263,29 @@ describe("줄의 움직임", () => {
     expect((moved()[0]!.frames as Keyframe[])[0]).toEqual({ transform: "translateY(40px)" });
   });
 
+  it("줄이 빠져 칸이 표 밖에서부터 옮겨 오는 동안에는 가로 스크롤 막대를 막고, 끝나면 푼다. 본래 넘치던 표는 그대로(F111)", () => {
+    // 줄이 넷이면 칸이 40px 더 오른쪽에 있다.
+    const spy = vi.mocked(Element.prototype.getBoundingClientRect);
+    const was = spy.getMockImplementation()!;
+    spy.mockImplementation(function (this: Element) {
+      return this.matches("th") ? new DOMRect(bodyRows().length * 40, 0, 600, 40) : was.call(this);
+    });
+    const { rerender } = render(table(some));
+    const box = screen.getByRole("table").parentElement!;
+    rerender(table(some.slice(1)));
+    expect(box.style.overflowX).toBe("hidden");
+    // 잇달아 빠지면 마지막 것이 끝날 때 푼다
+    const first = stub.played.filter((p) => p.el.matches("td, th"));
+    rerender(table(some.slice(2)));
+    first.forEach((p) => p.finish());
+    expect(box.style.overflowX).toBe("hidden");
+    stub.played.filter((p) => p.el.matches("td, th")).forEach((p) => p.finish());
+    expect(box.style.overflowX).toBe("");
+    vi.spyOn(box, "scrollWidth", "get").mockReturnValue(900);
+    rerender(table(some.slice(3)));
+    expect(box.style.overflowX).toBe("");
+  });
+
   it("거르기를 바꿔 달라진 줄과 새로 온 줄에는 쓰지 않는다. 움직임 줄이기면 없다", () => {
     const { rerender } = render(table(some));
     rerender(table(some.slice(1), "b"));
