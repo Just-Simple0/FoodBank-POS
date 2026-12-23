@@ -195,17 +195,20 @@ function Finder({ manager, onChoose }: { manager: boolean; onChoose: (item: Item
   const debounced = useDebounced(typed, DEBOUNCE_MS);
   const asked = debounced !== "" && debounced === typed;
 
+  // 창을 닫으면 답을 버린다(gcTime 0). 그사이 고치거나 지운 것을 옛 답으로 잠깐 보이면, 그때 친 Enter가 없어진 것이나 엉뚱한 화면을 연다.
   const customers = useQuery({
     queryKey: ["quick-find", "customers", debounced],
     queryFn: () => api.get<CustomerPage>(`/api/customers?q=${encodeURIComponent(debounced)}`),
     enabled: debounced !== "",
     staleTime: 10_000,
+    gcTime: 0,
   });
   const products = useQuery({
     queryKey: ["quick-find", "products", debounced],
-    queryFn: () => api.get<{ products: Product[] }>(`/api/products/search?q=${encodeURIComponent(debounced.slice(0, 50))}`),
+    queryFn: () => api.get<{ products: Product[]; total: number }>(`/api/products/search?q=${encodeURIComponent(debounced.slice(0, 50))}`),
     enabled: debounced !== "",
     staleTime: 10_000,
+    gcTime: 0,
   });
 
   const screens = useMemo(() => matchScreens(typed, manager), [typed, manager]);
@@ -219,6 +222,7 @@ function Finder({ manager, onChoose }: { manager: boolean; onChoose: (item: Item
   const custList = custData?.customers ?? NONE_C;
   const custTotal = custData?.total ?? 0;
   const prodList = prodData?.products ?? NONE_P;
+  const prodTotal = Math.max(prodData?.total ?? 0, prodList.length);
 
   const groups = useMemo(() => {
     const out: { name: string; count: number | null; items: Item[]; empty?: string; loading?: boolean; failed?: boolean }[] = [];
@@ -235,10 +239,10 @@ function Finder({ manager, onChoose }: { manager: boolean; onChoose: (item: Item
         failed: custFailed,
       });
       const pi: Item[] = prodList.slice(0, PER_GROUP).map((p) => ({ kind: "product", key: `p${p.id}`, product: p }));
-      if (prodList.length > PER_GROUP) pi.push({ kind: "more", key: "more-p", what: "products", label: typed });
+      if (prodTotal > pi.length) pi.push({ kind: "more", key: "more-p", what: "products", label: typed });
       out.push({
         name: "상품",
-        count: prodData ? prodList.length : null,
+        count: prodData ? prodTotal : null,
         items: pi,
         empty: "맞는 상품이 없어요",
         loading: !prodData && !prodFailed,
@@ -248,7 +252,7 @@ function Finder({ manager, onChoose }: { manager: boolean; onChoose: (item: Item
     out.push({ name: "화면", count: showData ? screens.length : null, items: screens.map((s) => ({ kind: "screen", key: `s${s.to}`, screen: s })) });
     // 결과가 있는 묶음을 먼저, 없는 묶음은 뒤로(순서는 고객 → 상품 → 화면).
     return showData ? [...out.filter((g) => g.items.length), ...out.filter((g) => !g.items.length && g.name !== "화면")] : out;
-  }, [showData, custData, custList, custTotal, prodData, prodList, screens, custFailed, prodFailed, typed, manager]);
+  }, [showData, custData, custList, custTotal, prodData, prodList, prodTotal, screens, custFailed, prodFailed, typed, manager]);
 
   const items = useMemo(() => groups.flatMap((g) => g.items), [groups]);
   /** 두 검색이 모두 잘 끝났다. */

@@ -82,7 +82,7 @@ const filterQuery = z.object({
 const listQuery = filterQuery.extend({
   sort: z.enum(["name", "category", "price", "barcode", "created"]).default("name"),
   dir: z.enum(["asc", "desc"]).default("asc"),
-  /** 방금 추가한 상품들. 순서와 상관없이 맨 앞에 둔다. */
+  /** 방금 추가한 상품들. 정렬과 상관없이 적힌 차례 그대로 맨 앞에 둔다. */
   first: z.string().regex(/^\d{1,15}(,\d{1,15}){0,49}$/).optional(),
   page: z.coerce.number().int().min(1).max(100000).default(1),
 });
@@ -260,18 +260,23 @@ export function productsRouter(pool: Pool, deps: AccessDeps): Router {
   const actor = (req: Request) => req.access!.user.tailscale_login;
   const makeStoreBarcode = storeBarcodeMaker();
 
-  // 이름(어디든 포함) 또는 바코드(앞부분)로 찾는다. 이름이 정확히 같은 것, 이름이 그걸로 시작하는 것 순.
+  // 이름(어디든 포함) 또는 바코드(앞부분, 두 자리부터)로 찾는다. 이름이 정확히 같은 것, 이름이 그걸로 시작하는 것 순.
+  // total은 같은 말로 상품 탭에서 찾을 때의 수. 전체 찾기에 적힌 수와 '더 보기'로 가서 보는 수가 같게.
   r.get("/search", async (req, res) => {
     const { q } = searchQuery.parse(req.query);
     const like = escapeLike(q.toLowerCase());
-    const { rows } = await pool.query<ProductRow>(
-      `SELECT ${PRODUCT_COLS} FROM products
-        WHERE lower(name) LIKE '%' || $1 || '%' OR barcode LIKE $1 || '%'
-        ORDER BY lower(name) = $2 DESC, lower(name) LIKE $1 || '%' DESC, name COLLATE "C", id
-        LIMIT 10`,
-      [like, q.toLowerCase()],
-    );
-    res.json({ products: rows.map(productView) });
+    const all = listFilter(filterQuery.parse({ q }));
+    const [{ rows }, count] = await Promise.all([
+      pool.query<ProductRow>(
+        `SELECT ${PRODUCT_COLS} FROM products
+          WHERE lower(name) LIKE '%' || $1 || '%' OR (length($2) >= 2 AND barcode LIKE $1 || '%')
+          ORDER BY lower(name) = $2 DESC, lower(name) LIKE $1 || '%' DESC, name COLLATE "C", id
+          LIMIT 10`,
+        [like, q.toLowerCase()],
+      ),
+      pool.query<{ n: number }>(`SELECT count(*) AS n FROM products p WHERE ${all.where}`, all.params),
+    ]);
+    res.json({ products: rows.map(productView), total: count.rows[0]!.n });
   });
 
   r.get("/barcode/:code", async (req, res) => {
@@ -315,7 +320,7 @@ export function productsRouter(pool: Pool, deps: AccessDeps): Router {
     const first = qy.first?.split(",").map(Number);
     const [{ rows }, dup, nobc] = await Promise.all([
       pool.query<ListRow>(
-        `${listSql(where)} ORDER BY ${first ? `(p.id = ANY($${params.length + 1}::bigint[])) DESC, ` : ""}${order} ${paging}`,
+        `${listSql(where)} ORDER BY ${first ? `array_position($${params.length + 1}::bigint[], p.id) NULLS LAST, ` : ""}${order} ${paging}`,
         first ? [...params, first] : params,
       ),
       pool.query<{ n: number; codes: number }>(`SELECT count(*) AS n, count(DISTINCT p.barcode) AS codes FROM products p WHERE ${DUP_SQL}`),

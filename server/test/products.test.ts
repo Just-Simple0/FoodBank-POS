@@ -139,6 +139,8 @@ describe("상품 목록", () => {
     assert.deepEqual(await names({}), ["3분 카레", "Milk 1L", "가래떡", "혼합 견과"]);
     assert.deepEqual(await names({ dir: "desc" }), ["혼합 견과", "가래떡", "Milk 1L", "3분 카레"]);
     assert.deepEqual(await names({ first: String(ids.get("혼합 견과")) }), ["혼합 견과", "3분 카레", "Milk 1L", "가래떡"]);
+    // 여럿이면 이름순이 아니라 적힌 차례 그대로
+    assert.deepEqual(await names({ first: ["혼합 견과", "Milk 1L", "3분 카레"].map((n) => ids.get(n)).join(",") }), ["혼합 견과", "Milk 1L", "3분 카레", "가래떡"]);
     assert.equal((await as(staff).get("/api/products").query({ first: "1;2" })).status, 400);
     await pool.query("DELETE FROM products WHERE category = '순서'");
     const byPrice = await as(staff).get("/api/products").query({ sort: "price", dir: "asc" });

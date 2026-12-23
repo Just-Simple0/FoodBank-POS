@@ -205,6 +205,49 @@ describe("전체 찾기(Ctrl+K)", () => {
     expect(await screen.findByRole("dialog", { name: "상품 정보" })).toBeInTheDocument();
   });
 
+  it("상품 수는 상품 탭에서 보게 될 수와 같고, 다 보이지 않으면 더 보기로 넘긴다", async () => {
+    const products = Array.from({ length: 3 }, (_, i) => ({ id: i + 1, name: `과자 ${i}`, category: "간식", price: 1, barcode: null }));
+    mockFetch({
+      "GET /api/me": () => ({ body: staff() }),
+      "GET /api/customers?q=00": () => ({ body: page([]) }),
+      "GET /api/products/search?q=00": () => ({ body: { products, total: 42 } }),
+    });
+    renderApp();
+    await screen.findByRole("navigation", { name: "메뉴" });
+    ctrlK();
+    await userEvent.type(await finder(), "00");
+    await waitFor(() => expect(options()).toHaveLength(4));
+    expect(screen.getByRole("group", { name: /^상품/ })).toHaveTextContent(/^상품 42/);
+    expect(options().at(-1)).toContain("상품 탭에서 더 보기");
+  });
+
+  it("닫았다 다시 열면 그사이 바뀌었을 수 있는 앞의 답을 보이지 않고 새로 받는다", async () => {
+    const soy = { id: 5, name: "간장", category: "양념", price: 4, barcode: null };
+    let answer: (() => void) | null = null;
+    let deleted = false;
+    mockFetch({
+      "GET /api/me": () => ({ body: staff() }),
+      [`GET /api/customers?q=${encodeURIComponent("간장")}`]: () => ({ body: page([]) }),
+      [`GET /api/products/search?q=${encodeURIComponent("간장")}`]: async () => {
+        if (deleted) await new Promise<void>((r) => (answer = r));
+        return { body: deleted ? { products: [], total: 0 } : { products: [soy], total: 1 } };
+      },
+    });
+    renderApp();
+    await screen.findByRole("navigation", { name: "메뉴" });
+    ctrlK();
+    await userEvent.type(await finder(), "간장");
+    await waitFor(() => expect(options()[0]).toContain("간장"));
+    await userEvent.keyboard("{Escape}");
+    deleted = true;
+    ctrlK();
+    await userEvent.type(await finder(), "간장");
+    await waitFor(() => expect(answer).not.toBeNull());
+    expect(options()).toEqual([]);
+    act(() => answer!());
+    expect(await screen.findByText("‘간장’과 맞는 것이 없어요")).toBeInTheDocument();
+  });
+
   it("맞는 게 없으면 책임자에게는 고객 등록을 권하고, Enter로 찾던 이름을 적어 둔 고객 추가 창을 연다", async () => {
     mockFetch({
       "GET /api/me": () => ({ body: me() }),

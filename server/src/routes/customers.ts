@@ -54,7 +54,7 @@ const listQuery = z.object({
   sort: z.enum(["name", "birth", "region1", "lastVisit"]).default("name"),
   dir: z.enum(["asc", "desc"]).default("asc"),
   page: z.coerce.number().int().min(1).max(100000).default(1),
-  /** 맨 앞에 둘 고객 번호(쉼표로). 방금 여러 명을 추가한 뒤 새 고객이 바로 보이게(#38). */
+  /** 맨 앞에 둘 고객 번호(쉼표로). 정렬과 상관없이 적힌 차례 그대로다. 방금 여러 명을 추가한 뒤 새 고객이 바로 보이게(#38). */
   first: z.string().regex(/^\d{1,15}(,\d{1,15}){0,49}$/).optional(),
 });
 const createBody = (today: () => string) => z.object({ customer: customerInput(today), allowDuplicate: z.boolean().default(false) });
@@ -191,7 +191,7 @@ export function customersRouter(pool: Pool, deps: AccessDeps, now: () => Date): 
     const paging = `LIMIT $${params.length - 1} OFFSET $${params.length}`;
     const first = qy.first?.split(",").map(Number);
     const { rows } = await pool.query<ListRow>(
-      `${listSql(where)} ORDER BY ${first ? `(c.id = ANY($${params.length + 1}::bigint[])) DESC, ` : ""}${order} ${paging}`,
+      `${listSql(where)} ORDER BY ${first ? `array_position($${params.length + 1}::bigint[], c.id) NULLS LAST, ` : ""}${order} ${paging}`,
       first ? [...params, first] : params,
     );
     const total = rows[0]?.total ?? (qy.page > 1 ? await countList(pool, where, params.slice(0, -2)) : 0);

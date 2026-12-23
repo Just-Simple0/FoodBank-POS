@@ -933,6 +933,9 @@ describe("고객 여러 명 한 번에 추가(#38)", () => {
     const list = (q: string) => as(manager).get(`/api/customers?sort=lastVisit&dir=desc${q}`).then((r) => r.body.customers.map((c: { id: number }) => c.id));
     assert.equal((await list(""))[0], old);
     assert.equal((await list(`&first=${res.body.ids.join(",")}`))[3], old);
+    // 이름순(박구름, 오하늘, 한가람)도 번호순도 아니고, 적힌 차례 그대로
+    const typed = [res.body.ids[2], res.body.ids[0], res.body.ids[1]];
+    assert.deepEqual(await list(`&first=${typed.join(",")}`), [...typed, old]);
     assert.equal((await as(manager).get("/api/customers?first=1;2")).status, 400);
   });
 
