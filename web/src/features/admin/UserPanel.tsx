@@ -344,7 +344,7 @@ function Devices({ devices, busy, onRevoke, onUnblock }: { devices: readonly Dev
               </td>
               <td className="num border-t border-line2 px-4 py-2 whitespace-nowrap">{shortWhen(d.lastSeen)}</td>
               <td className="border-t border-line2 py-2 pr-3 pl-0 text-right">
-                <span className="invisible inline-flex group-hover/row:visible group-focus-within/row:visible group-data-active/row:visible">
+                <span className="row-buttons inline-flex">
                   {canRevoke(d) && (
                     <Button size="sm" variant="danger-soft" keys={["Delete"]} tabIndex={-1} disabled={busy} aria-label={`${d.name} 해제`} onClick={() => onRevoke(d)}>
                       해제

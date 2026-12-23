@@ -360,7 +360,7 @@ export function DataTable<T>({
                     {...(rowNav
                       ? {
                           "data-row": row.id,
-                          // 고른 줄(Tab으로 들어오는 줄). 안의 단추를 이 줄에서만 보이게 할 때 쓴다(group-data-active/row).
+                          // Tab으로 들어오는 줄. 이 줄의 단추만 Tab으로 이어 갈 수 있다(styles.css의 row-buttons).
                           "data-active": row.id === tabStop ? "" : undefined,
                           tabIndex: row.id === tabStop ? 0 : -1,
                           onFocus: () => setActiveId(row.id),

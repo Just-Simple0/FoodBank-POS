@@ -70,10 +70,10 @@ export function DevicesCard() {
         enableSorting: false,
         header: () => <span className="sr-only">기기 해제</span>,
         meta: { align: "right", className: "w-[132px]" },
-        // 고른 줄(또는 마우스가 올라간 줄)에만 보인다.
+        // 키보드로 고른 줄과 마우스가 올라간 줄에만 보인다.
         cell: ({ row: { original: d } }) =>
           canRevoke(d) && (
-            <span className="invisible inline-flex group-hover/row:visible group-data-active/row:visible">
+            <span className="row-buttons inline-flex">
               <Button
                 size="sm"
                 variant="danger-soft"

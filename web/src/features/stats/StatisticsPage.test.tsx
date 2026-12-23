@@ -1295,8 +1295,9 @@ describe("기록의 표", () => {
     renderApp("/records/life");
     const table = await screen.findByRole("table", { name: "생명사랑 제공 현황" });
     await within(table).findByText("김하늘");
-    // 마우스만 올라간 줄에는 단추만 보인다
-    expect(within(table).getByText("Delete").parentElement).toHaveClass("invisible", "group-focus/row:visible");
+    // 마우스만 올라간 줄에는 단추만 보이고, 들어오자마자 첫 줄에 나와 있지 않는다(#20)
+    expect(within(table).getByText("Delete").parentElement).toHaveClass("invisible", "group-focus-visible/row:visible");
+    expect(within(table).getByRole("button", { name: /생명사랑 지우기$/ }).parentElement).toHaveClass("row-buttons");
     await user.selectOptions(screen.getByLabelText("찾을 칸"), "제공일");
     await user.type(search(), "12. 16.");
     const p = () => lastCall(calls, "/api/stats/lifelove")!.url.searchParams;

@@ -89,13 +89,13 @@ export function LifeloveTab({ manager }: { manager: boolean }) {
         header: () => <span className="sr-only">지우기</span>,
         enableSorting: false,
         meta: { align: "right", className: cell("w-[230px]", "max-[1339px]:w-[190px]") },
-        // 단추는 고른 줄과 마우스가 올라간 줄에 보인다. Delete 꼬리표는 그 키가 지울 줄(초점이 있는 줄)에만 붙어, 둘이 함께 보여도 어느 줄인지 안다.
+        // 단추는 키보드로 고른 줄과 마우스가 올라간 줄에만 보인다. Delete 꼬리표는 그 키가 지울 줄(초점이 있는 줄)에만 붙어, 둘이 함께 보여도 어느 줄인지 안다.
         cell: ({ row }) => (
-          <span className="invisible inline-flex items-center gap-2 group-hover/row:visible group-data-active/row:visible">
+          <span className="row-buttons inline-flex items-center gap-2">
             <Button size="sm" variant="danger-soft" onClick={() => ask(row.original)} aria-label={`${row.original.name} ${formatDateTime(row.original.providedAt)} ${manager ? "생명사랑 지우기" : "삭제 요청"}`}>
               {manager ? "생명사랑 지우기" : "삭제 요청"}
             </Button>
-            <Kbd keys={["Delete"]} className="invisible group-focus/row:visible" />
+            <Kbd keys={["Delete"]} className="invisible group-focus-visible/row:visible group-focus/row:group-hover/row:visible" />
           </span>
         ),
       },
