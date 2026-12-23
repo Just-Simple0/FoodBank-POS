@@ -216,6 +216,8 @@ function listColumns(onPick: (p: Provision) => void): ColumnDef<Provision>[] {
       id: "tags",
       header: () => <span className="sr-only">표시</span>,
       enableSorting: false,
+      // 꼬리표가 처음 생겨도 옆 칸이 밀리지 않게 두 개의 자리를 잡아 둔다.
+      meta: { className: "min-[1280px]:w-[180px]" },
       cell: ({ row: { original: p } }) => (
         <span className="flex flex-wrap gap-1.5">
           {p.lifelove && <Tag tone="green">생명사랑</Tag>}

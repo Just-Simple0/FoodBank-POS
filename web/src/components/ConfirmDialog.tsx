@@ -110,7 +110,10 @@ export function ConfirmDialog({
   return (
     <AlertDialog.Root open={open} onOpenChange={(o) => !pending && onOpenChange(o)}>
       <AlertDialog.Portal>
-        <AlertDialog.Overlay ref={scrimRef} className={overlayClass} />
+        <AlertDialog.Overlay ref={scrimRef} className={overlayClass}>
+          {/* 지우고 나면 창을 띄운 판까지 함께 없어진다. 그때도 닫을 때(styles.css의 dialog-out)처럼 옅어지며 나가게. */}
+          <LeaveImage box={dialogRef} scrim={scrimRef} scrimMs={DUR.base} ms={DUR.fast} out={() => ({ opacity: 0, transform: "scale(0.98)" })} />
+        </AlertDialog.Overlay>
         <AlertDialog.Content
           ref={dialogRef}
           onKeyDown={(e: KeyboardEvent) => {
@@ -139,8 +142,6 @@ export function ConfirmDialog({
           // 화면이 낮거나 크게 키워도 버튼이 밖으로 밀리지 않게, 창은 화면 높이 안에 두고 본문만 스크롤한다(Modal과 같은 85vh).
           className={cn(dialogClass, wide ? "w-[min(92vw,35rem)]" : "w-[min(92vw,27.5rem)]")}
         >
-          {/* 지우고 나면 창을 띄운 판까지 함께 없어진다. 그때도 닫을 때(styles.css의 dialog-out)처럼 옅어지며 나가게. */}
-          <LeaveImage box={dialogRef} scrim={scrimRef} scrimMs={DUR.base} ms={DUR.fast} out={() => ({ opacity: 0, transform: "scale(0.98)" })} />
           <div className="shrink-0 px-6 pt-5 pb-1">
             <AlertDialog.Title className={cn(dialogTitleClass, destructive ? "text-red" : "text-forest")}>{title}</AlertDialog.Title>
           </div>

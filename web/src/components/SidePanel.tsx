@@ -408,7 +408,9 @@ export function SidePanel(props: SidePanelProps) {
     <Dialog.Root open onOpenChange={(o) => !o && onClose()}>
       <Dialog.Portal>
         {/* 찾기 창의 가림막이 있던 자리를 이어받는다. 다시 옅은 데서 시작하면 화면이 한 번 번쩍인다. */}
-        <Dialog.Overlay ref={scrim} className="fixed inset-0 z-40 bg-scrim" />
+        <Dialog.Overlay ref={scrim} className="fixed inset-0 z-40 bg-scrim">
+          <LeaveImage box={ref} scrim={scrim} scrimMs={DUR.panelOut} ms={DUR.panelOut} ease={EASE_DRAWER} out={(at) => ({ transform: `translateX(${window.innerWidth - at.left + 8}px)` })} />
+        </Dialog.Overlay>
         <Dialog.Content
           ref={(el) => {
             ref.current = el;
@@ -438,7 +440,6 @@ export function SidePanel(props: SidePanelProps) {
             props.className,
           )}
         >
-          <LeaveImage box={ref} scrim={scrim} scrimMs={DUR.panelOut} ms={DUR.panelOut} ease={EASE_DRAWER} out={(at) => ({ transform: `translateX(${window.innerWidth - at.left + 8}px)` })} />
           <PanelBody {...props} titleId={titleId} titleTag="dialog" />
         </Dialog.Content>
       </Dialog.Portal>

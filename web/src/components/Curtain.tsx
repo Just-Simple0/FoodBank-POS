@@ -94,12 +94,11 @@ const Bone = ({ className, light = false }: { className: string; light?: boolean
 const Box = ({ className = "gap-4 p-[26px]", children }: { className?: string; children?: ReactNode }) => <div className={cn("flex min-w-0 flex-col rounded-panel bg-surface shadow-card", className)}>{children}</div>;
 const times = (n: number, f: (i: number) => ReactNode) => Array.from({ length: n }, (_, i) => f(i));
 
-/** 도구 줄 + 표. note는 표 위의 안내 줄(담당자의 고객·분류 정책), tools는 찾기 줄에 있는 것. */
-function List({ note, tools = "filter" }: { note?: "short" | "long"; tools?: "filter" | "search" | "none" }) {
+/** 도구 줄 + 표. note는 표 위의 안내 줄(담당자의 고객), tools는 찾기 줄에 있는 것. */
+function List({ note, tools = "filter" }: { note?: boolean; tools?: "filter" | "search" | "none" }) {
   return (
     <>
-      {/* 긴 안내는 좁은 창에서 두 줄이 된다. */}
-      {note && <Bone className={cn("shrink-0 rounded-note", note === "long" ? "h-[66px] @min-[1080px]:h-[45px]" : "h-[45px]")} />}
+      {note && <Bone className="h-[45px] shrink-0 rounded-note" />}
       {tools !== "none" && (
         <div className="flex shrink-0 gap-3">
           <Bone className="h-11.5 flex-1 rounded-ctl" />
@@ -116,6 +115,36 @@ function List({ note, tools = "filter" }: { note?: "short" | "long"; tools?: "fi
             <Bone light className="ml-auto h-4 w-24" />
           </span>
         ))}
+      </Box>
+    </>
+  );
+}
+
+/** 분류 정책: 긴 안내 줄 + 표 + 아래 줄. 분류 수는 많지 않아 화면을 다 채우지 않는다. */
+function Policies() {
+  return (
+    <>
+      {/* 긴 안내는 좁은 창에서 두 줄이 된다. */}
+      <Bone className="h-[66px] shrink-0 rounded-note @min-[1080px]:h-[45px]" />
+      <Box className="min-h-0 flex-1 overflow-hidden">
+        <span className="block h-[42px] shrink-0 bg-surface2" />
+        <span className="flex min-h-0 flex-1 flex-col overflow-hidden">
+          {times(9, (i) => (
+            <span key={i} className="flex h-[57px] shrink-0 items-center border-t border-line2 px-4">
+              <span className="w-[12.4%] shrink-0">
+                <Bone light className="h-4 w-20" />
+              </span>
+              <span className="w-[11%] shrink-0">
+                <Bone light className="h-6 w-16 rounded-ctl-sm" />
+              </span>
+              <span className="w-[20%] shrink-0">
+                <Bone light className="h-8 w-40 max-w-[90%] rounded-ctl-sm" />
+              </span>
+              <Bone light className="h-9.5 w-[84px] rounded-ctl" />
+            </span>
+          ))}
+        </span>
+        <span className="block h-[59px] shrink-0 border-t border-line" />
       </Box>
     </>
   );
@@ -367,7 +396,8 @@ function Cards() {
     <div className="flex flex-1 flex-col gap-5 min-[1200px]:flex-row">
       <div className="flex shrink-0 flex-col gap-3.5 min-[1200px]:w-[560px]">
         {times(2, (i) => (
-          <Box key={i} className="gap-4 p-[22px]">
+          // 둘째(이 PC)가 조금 더 높다.
+          <Box key={i} className={cn("gap-4 p-[22px]", i === 1 && "min-h-[228px]")}>
             <Bone light className="h-5 w-24" />
             {times(4, (k) => (
               <Bone light key={k} className="h-4 w-3/4" />
@@ -438,10 +468,10 @@ function Exchange() {
 const PANELS = {
   list: <List />,
   /** 담당자의 고객 탭: 안내 줄 + 찾기 칸 + 표. */
-  noted: <List note="short" tools="search" />,
+  noted: <List note tools="search" />,
   requests: <Requests />,
   /** 분류 정책: 긴 안내 줄 + 표. */
-  policies: <List note="long" tools="none" />,
+  policies: <Policies />,
   audit: <Audit />,
   products: <Products />,
   "records/provisions": <Records tab="provisions" />,

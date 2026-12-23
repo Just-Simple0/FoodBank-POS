@@ -94,6 +94,24 @@ describe("ConfirmDialog", () => {
       expect(left()).toHaveLength(0);
     });
 
+    it("닫히는 도중에 판과 함께 지워지면 가림막도 그때 옅기에서 이어서 옅어진다(한 번에 환해지지 않는다)", async () => {
+      stub = stubAnimate();
+      vi.spyOn(Element.prototype, "getBoundingClientRect").mockReturnValue(new DOMRect(300, 200, 440, 200));
+      render(<Panel />);
+      const dialog = screen.getByRole("alertdialog");
+      const scrim = document.querySelector<HTMLElement>(".overlay")!;
+      for (const [el, opacity] of [[dialog, "0.5"], [scrim, "0.7"]] as const) {
+        el.dataset.state = "closed";
+        el.style.opacity = opacity;
+        el.getAnimations = () => [{ playState: "running", currentTime: 60, effect: { getComputedTiming: () => ({ endTime: 160 }) } } as unknown as Animation];
+      }
+      await userEvent.click(screen.getByRole("button", { name: "지우기" }));
+      await waitFor(() => expect(left()).toHaveLength(2));
+      expect(stub.played.find((x) => x.el === scrim)!.frames).toMatchObject([{ opacity: "0.7" }, { opacity: 0 }]);
+      expect(stub.played.find((x) => x.el === dialog)!.frames).toMatchObject([{ opacity: "0.5" }, { opacity: 0 }]);
+      for (const el of left()) stub.played.find((x) => x.el === el)!.finish();
+    });
+
     it("판이 남아 있으면 창이 스스로 닫히고 그림을 남기지 않는다", async () => {
       await setup(true);
       await waitFor(() => expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument());

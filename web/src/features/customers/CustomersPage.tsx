@@ -239,7 +239,8 @@ function CustomerList({ target, fromImport }: { target: EditorTarget | null; /**
         enableSorting: false,
         meta: { className: "w-[148px] min-[1800px]:w-[170px]" },
         cell: ({ row: { original: c } }) => (
-          <span className="num whitespace-nowrap">{c.phonePrimary ? formatPhone(c.phonePrimary) : <span className="text-mut">없음</span>}</span>
+          // 보조 번호만 있는 분은 그 번호를 보인다. 연락할 길이 있는데 "없음"이면 다시 묻게 된다.
+          <span className="num whitespace-nowrap">{c.phonePrimary || c.phoneSecondary ? formatPhone(c.phonePrimary || c.phoneSecondary) : <span className="text-mut">없음</span>}</span>
         ),
       },
       !split &&
