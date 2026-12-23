@@ -96,6 +96,8 @@ export function leaveBehind(el: HTMLElement, box: HTMLElement, at: DOMRect, fram
     transform: "none",
     pointerEvents: "none",
     zIndex: String(zIndex),
+    // 목록(ul) 밖에 두면 줄 앞에 점이 찍힌다.
+    listStyle: "none",
     // 움직임이 끝나고 지우기까지 한 장면이 비어도 다시 보이지 않게.
     opacity: "0",
   });
