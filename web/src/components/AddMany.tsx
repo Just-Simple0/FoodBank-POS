@@ -81,14 +81,14 @@ export function JotTray<F extends object>({ many, asking, onLoad, onRemove }: { 
                   <span className="num flex h-[18px] min-w-[18px] shrink-0 items-center justify-center rounded-full bg-mint px-1 text-[11px] font-extrabold text-pine">{i + 1}</span>
                   <span className="max-w-40 truncate">{name}</span>
                 </button>
-                {/* 마우스를 올리거나 초점이 갈 때만 보인다. 자리는 늘 있어 알약 폭이 바뀌지 않는다. 키보드로는 Delete. */}
+                {/* 마우스를 올리거나 초점이 갈 때만 보인다. 자리는 늘 있어 알약 폭이 바뀌지 않는다. 보이는 원보다 넓게(28px) 눌린다. 키보드로는 Delete. */}
                 <button
                   type="button"
                   tabIndex={-1}
                   aria-label={`${name} 빼기`}
                   title="빼기"
                   onClick={() => onRemove(j.key)}
-                  className="absolute top-1/2 right-1 flex size-5 -translate-y-1/2 items-center justify-center rounded-full bg-line2 text-mut opacity-0 group-hover:opacity-100 group-has-[button:focus-visible]:opacity-100 hover:bg-line3 hover:text-forest focus-visible:opacity-100 pointer-coarse:opacity-100"
+                  className="absolute top-1/2 right-1 flex size-5 -translate-y-1/2 items-center justify-center rounded-full bg-line2 text-mut opacity-0 before:absolute before:-inset-1 group-hover:opacity-100 group-has-[button:focus-visible]:opacity-100 hover:bg-line3 hover:text-forest focus-visible:opacity-100 pointer-coarse:opacity-100"
                 >
                   <Icon name="x" size={12} />
                 </button>
