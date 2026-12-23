@@ -1,17 +1,18 @@
-import { useEffect, useId, useRef, useState, type FormEvent, type KeyboardEvent } from "react";
+import { useEffect, useId, useLayoutEffect, useRef, useState, type FormEvent, type KeyboardEvent } from "react";
 import { ApiError } from "../../api/client";
 import { useCategories, useCreateProduct, type Product } from "../../api/provision";
 import { Button } from "../../components/Button";
 import { ComboArrow, comboClass, inputClass } from "../../components/Field";
 import { Icon } from "../../components/Icon";
 import { josa } from "../../lib/josa";
+import { growIn } from "../../lib/motion";
 import { isEan13 } from "../../lib/points";
 import { validateProduct, type ProductErrors, type ProductForm } from "../products/validate";
 import { useScanBurst } from "./scanBurst";
 
 /** 열려 있는 등록 칸의 비어 있는 첫 칸(다 적었으면 이름)으로 초점을 옮긴다. 열려 있지 않으면 false. */
 export function focusPanel(): boolean {
-  const all = [...document.querySelectorAll<HTMLInputElement>("[data-new-product] input")];
+  const all = [...document.querySelectorAll<HTMLInputElement>("[data-new-product] input:not([data-leaving] *)")];
   const el = all.find((i) => i.value === "") ?? all[0];
   el?.focus();
   return el !== undefined;
@@ -54,6 +55,9 @@ export function NewProductPanel({
   const [askedCategory, setAskedCategory] = useState<string | null>(null);
   const bursts = { name: useScanBurst(), category: useScanBurst(), price: useScanBurst(), barcode: useScanBurst() };
   const pending = create.isPending;
+  // 아래의 담은 물품이 툭 밀리지 않게 높이를 늘리며 열린다.
+  const slot = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => growIn(slot.current!), []);
   useEffect(() => {
     onPendingChange(pending);
     return () => onPendingChange(false);
@@ -180,72 +184,74 @@ export function NewProductPanel({
   const alike = asking ? (categories.data ?? []).filter((c) => c.includes(typedCategory) || typedCategory.includes(c)).slice(0, 3) : [];
 
   return (
-    <form
-      ref={formRef}
-      noValidate
-      data-new-product=""
-      aria-labelledby={`${id}-title`}
-      aria-describedby={`${id}-desc`}
-      onSubmit={(e: FormEvent) => {
-        e.preventDefault();
-        void submit(form);
-      }}
-      onKeyDown={onKeyDown}
-      className="mt-1.5 flex flex-col gap-3.5 rounded-panel bg-surface px-[18px] py-4 shadow-[0_0_0_2px_var(--carrot),0_10px_26px_var(--shadow3)]"
-    >
-      <div className="flex items-center gap-3">
-        <span className="flex size-9.5 shrink-0 items-center justify-center rounded-ctl bg-carrotbg text-carrotink">
-          <Icon name="scan" />
-        </span>
-        <div className="min-w-0">
-          <h3 id={`${id}-title`} className="text-[16px] font-bold text-forest">
-            {barcode ? "처음 보는 바코드예요" : "새 상품으로 등록"}
-          </h3>
-          <p id={`${id}-desc`} className="num text-[13px] text-mut">
-            {barcode && `${barcode} · `}등록하면 {customerName}님에게 바로 담겨요
-          </p>
+    <div ref={slot} className="flow-root">
+      <form
+        ref={formRef}
+        noValidate
+        data-new-product=""
+        aria-labelledby={`${id}-title`}
+        aria-describedby={`${id}-desc`}
+        onSubmit={(e: FormEvent) => {
+          e.preventDefault();
+          void submit(form);
+        }}
+        onKeyDown={onKeyDown}
+        className="mt-1.5 flex flex-col gap-3.5 rounded-panel bg-surface px-[18px] py-4 shadow-[0_0_0_2px_var(--carrot),0_10px_26px_var(--shadow3)]"
+      >
+        <div className="flex items-center gap-3">
+          <span className="flex size-9.5 shrink-0 items-center justify-center rounded-ctl bg-carrotbg text-carrotink">
+            <Icon name="scan" />
+          </span>
+          <div className="min-w-0">
+            <h3 id={`${id}-title`} className="text-[16px] font-bold text-forest">
+              {barcode ? "처음 보는 바코드예요" : "새 상품으로 등록"}
+            </h3>
+            <p id={`${id}-desc`} className="num text-[13px] text-mut">
+              {barcode && `${barcode} · `}등록하면 {customerName}님에게 바로 담겨요
+            </p>
+          </div>
         </div>
-      </div>
-      <div className="grid grid-cols-[minmax(0,3fr)_minmax(0,2fr)_minmax(6rem,1fr)] items-start gap-3.5">
-        {field("name", "상품 이름", undefined, { maxLength: 60 })}
-        {field("category", "분류", "고르거나 새로 적어요", { maxLength: 30, list: `${id}-categories` })}
-        {field("price", "점수", "0.5점 단위", { inputMode: "decimal", placeholder: "예: 1.5" })}
-      </div>
-      <datalist id={`${id}-categories`}>
-        {categories.data?.map((c) => (
-          <option key={c} value={c} />
-        ))}
-      </datalist>
-      {!barcode && field("barcode", "바코드", "상품에 붙은 바코드를 찍어 주세요", { inputMode: "numeric", spellCheck: false, onFocus: (e) => e.target.select() })}
-      <div role="alert" className="flex flex-col gap-1 text-[13px] font-semibold text-red empty:hidden">
-        {shownErrors.map((f) => (
-          <p key={f} id={`${id}-${f}-error`} className="flex items-start gap-[5px]">
-            <Icon name="alert" size={14} className="mt-[3px]" />
-            {errors[f]}
-          </p>
-        ))}
-        {formError && <p>{formError}</p>}
-      </div>
-      <div role="status" className="empty:hidden">
-        {asking && (
-          <p className="keep-lines flex items-start gap-[5px] text-[13px] font-semibold text-warn">
-            <Icon name="alert" size={14} className="mt-[3px]" />
-            {`${josa(`‘${typedCategory}’`, "은/는")} 아직 없는 분류예요.${alike.length ? ` 있는 분류: ${alike.join(", ")}.` : ""}\n새 분류로 만들려면 한 번 더 누르고, 아니면 분류를 고쳐 주세요.`}
-          </p>
-        )}
-      </div>
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <span className="num text-[13px] text-mut">{barcode && `바코드 ${barcode}`}</span>
-        <span className="flex gap-2">
-          <Button keys={["Esc"]} disabled={pending} onClick={onClose}>
-            취소
-          </Button>
-          {/* 두 번 누르기의 둘째가 방금 물은 것에 답하지 않게. */}
-          <Button type="submit" variant="primary" keys={["Enter"]} pending={pending} onClick={(e) => e.detail > 1 && e.preventDefault()}>
-            등록하고 담기
-          </Button>
-        </span>
-      </div>
-    </form>
+        <div className="grid grid-cols-[minmax(0,3fr)_minmax(0,2fr)_minmax(6rem,1fr)] items-start gap-3.5">
+          {field("name", "상품 이름", undefined, { maxLength: 60 })}
+          {field("category", "분류", "고르거나 새로 적어요", { maxLength: 30, list: `${id}-categories` })}
+          {field("price", "점수", "0.5점 단위", { inputMode: "decimal", placeholder: "예: 1.5" })}
+        </div>
+        <datalist id={`${id}-categories`}>
+          {categories.data?.map((c) => (
+            <option key={c} value={c} />
+          ))}
+        </datalist>
+        {!barcode && field("barcode", "바코드", "상품에 붙은 바코드를 찍어 주세요", { inputMode: "numeric", spellCheck: false, onFocus: (e) => e.target.select() })}
+        <div role="alert" className="flex flex-col gap-1 text-[13px] font-semibold text-red empty:hidden">
+          {shownErrors.map((f) => (
+            <p key={f} id={`${id}-${f}-error`} className="flex items-start gap-[5px]">
+              <Icon name="alert" size={14} className="mt-[3px]" />
+              {errors[f]}
+            </p>
+          ))}
+          {formError && <p>{formError}</p>}
+        </div>
+        <div role="status" className="empty:hidden">
+          {asking && (
+            <p className="keep-lines flex items-start gap-[5px] text-[13px] font-semibold text-warn">
+              <Icon name="alert" size={14} className="mt-[3px]" />
+              {`${josa(`‘${typedCategory}’`, "은/는")} 아직 없는 분류예요.${alike.length ? ` 있는 분류: ${alike.join(", ")}.` : ""}\n새 분류로 만들려면 한 번 더 누르고, 아니면 분류를 고쳐 주세요.`}
+            </p>
+          )}
+        </div>
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <span className="num text-[13px] text-mut">{barcode && `바코드 ${barcode}`}</span>
+          <span className="flex gap-2">
+            <Button keys={["Esc"]} disabled={pending} onClick={onClose}>
+              취소
+            </Button>
+            {/* 두 번 누르기의 둘째가 방금 물은 것에 답하지 않게. */}
+            <Button type="submit" variant="primary" keys={["Enter"]} pending={pending} onClick={(e) => e.detail > 1 && e.preventDefault()}>
+              등록하고 담기
+            </Button>
+          </span>
+        </div>
+      </form>
+    </div>
   );
 }

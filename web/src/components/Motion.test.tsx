@@ -50,6 +50,36 @@ describe("목록 옆 판의 들고 남", () => {
     expect(ghost()).toBeNull();
   });
 
+  it("판의 내용은 처음 채워질 때만 스며 나온다. 다른 줄로 옮겨 받는 동안에는 앞 내용의 그림을 두고, 오래 걸리면 걷는다", () => {
+    vi.useFakeTimers();
+    try {
+      const panel = (shown: string | null) => (
+        <SidePanel title="정보" onClose={() => {}} shown={shown}>
+          {shown === null ? <p>받는 중</p> : <input aria-label="이름" defaultValue={shown} key={shown} />}
+        </SidePanel>
+      );
+      const kept = () => document.querySelector<HTMLElement>("[data-leaving]");
+      const fades = () => stub.played.filter((p) => JSON.stringify(p.frames) === JSON.stringify([{ opacity: 0 }, { opacity: 1 }])).length;
+      const { rerender } = render(panel(null));
+      rerender(panel("김하나"));
+      expect(fades()).toBe(1);
+      rerender(panel(null));
+      expect(kept()).toHaveAttribute("inert");
+      expect(kept()!.querySelector("input")!.value).toBe("김하나");
+      rerender(panel("이두리"));
+      expect(kept()).toBeNull();
+      rerender(panel("박세나"));
+      expect(fades()).toBe(1);
+      rerender(panel(null));
+      act(() => vi.advanceTimersByTime(300));
+      expect(kept()).toBeNull();
+      rerender(panel("최넷"));
+      expect(fades()).toBe(2);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("좁은 창에서는 판이 덮을 때까지 옛 목록을 읽히지 않는 그림으로 뒤에 둔다", () => {
     vi.stubGlobal("matchMedia", (q: string) => ({ matches: q.includes("max-width"), media: q, addEventListener: () => {}, removeEventListener: () => {} }));
     // 판이 열리면 목록은 숨는다(display: none).
@@ -199,13 +229,14 @@ describe("목록 옆 판의 들고 남", () => {
       expect(sheet()).toBeUndefined();
     });
 
-    it("제자리에 있는 글은 가만히 두고, 자리가 바뀐 글은 새 자리에서 스며 나온다", () => {
+    it("제자리에 있는 글은 가만히 두고, 자리가 바뀐 글은 옛 자리에서 옮겨 온다. 한 장면도 비지 않는다", () => {
       const { rerender } = render(list({ open: false }));
       rerender(list({ open: true }));
       expect(of(cell("쌀"))).toEqual([]);
-      expect(of(cell("쌀 방문"))).toEqual([FADE]);
+      const slide = [{ transform: expect.stringMatching(/^translate\([1-9]\d*px, 0px\)$/) }, { transform: "none" }];
+      expect(of(cell("쌀 방문"))).toEqual([slide]);
       expect(of(screen.getByRole("columnheader", { name: "이름" }))).toEqual([]);
-      expect(of(screen.getByRole("columnheader", { name: "최근 방문" }))).toEqual([FADE]);
+      expect(of(screen.getByRole("columnheader", { name: "최근 방문" }))).toEqual([slide]);
     });
 
     it("닫을 때는 넓은 새 목록의 오른쪽을 드러낼 뿐, 옛 목록이나 바탕을 겹치지 않는다. 그사이 줄이 바뀌어도 어긋나지 않는다", async () => {
@@ -221,10 +252,9 @@ describe("목록 옆 판의 들고 남", () => {
       // 늦게 다시 받은 줄도 제 열 자리에 바로 있다.
       rerender(list({ open: false, names: ["늦은 것", "새것", "쌀"] }));
       expect(of(cell("늦은 것 방문"))).toEqual([]);
-      expect(stub.played.filter((p) => p.el.matches("td, th") && JSON.stringify(p.frames).includes("transform"))).toEqual([]);
     });
 
-    it("줄 높이가 달라지는 표(제공 내역)는 글이 모두 새 자리에서 스며 나온다", () => {
+    it("줄 높이가 달라지는 표(제공 내역)도 글이 비지 않고 옛 자리에서 옮겨 온다", () => {
       const { rerender } = render(list({ open: true }));
       row = 80;
       // 재는 것은 바뀌기 앞뒤로 한 번씩이라, 앞에서는 50으로 재게 한다.
@@ -234,9 +264,7 @@ describe("목록 옆 판의 들고 남", () => {
         return measure.call(this);
       });
       rerender(list({ open: false }));
-      expect(of(cell("쌀"))).toEqual([FADE]);
-      // 머리줄의 첫 칸은 그대로다.
-      expect(of(screen.getByRole("columnheader", { name: "이름" }))).toEqual([]);
+      expect(of(cell("쌀"))).toEqual([[{ transform: expect.stringMatching(/^translate\(0px, -\d+px\)$/) }, { transform: "none" }]]);
     });
 
     it("도구 줄: 찾기 칸은 진짜 폭이 줄고 늘며, 옆 조각은 옛 자리에서 옮겨 오고, 없어지는 단추는 옅어진다", () => {
@@ -287,14 +315,14 @@ describe("목록 옆 판의 들고 남", () => {
       const played = (el: Element) => stub.played.filter((p) => p.el === el);
       const band = () => screen.getByText("지원 중인 고객만 보여요.").closest("[data-band]")!;
 
-      it("닫을 때 새 조각은 그 자리를 지나는 찾기·날짜 칸이 비켜난 뒤에 나타난다. 비어 있던 자리면 바로", () => {
+      it("닫을 때 새 조각은 그 자리를 지나는 찾기·날짜 칸이 비켜나는 동안 끝까지 옅게 나타난다. 비어 있던 자리면 바로", () => {
         const { rerender } = render(records(true));
         rerender(records(false));
         const ms = played(screen.getByTestId("card"))[0]!.ms;
         for (const id of ["field", "exact"]) {
           const [p] = played(screen.getByTestId(id));
-          expect(p).toMatchObject({ frames: FADE, delay: ms / 2 });
-          expect(p!.delay + p!.ms).toBeLessThanOrEqual(ms);
+          expect(p).toMatchObject({ frames: FADE, delay: ms / 3 });
+          expect(p!.delay + p!.ms).toBeCloseTo(ms);
         }
         expect(played(screen.getByTestId("quick"))[0]).toMatchObject({ frames: FADE, delay: 0 });
       });

@@ -132,7 +132,7 @@ export function PickBar({ label, count, unit, message, hint, onClear, disabled, 
   ref?: Ref<HTMLDivElement>;
 }) {
   return (
-    <div ref={ref} role="region" aria-label={label} className="flex shrink-0 flex-wrap items-center gap-x-3 gap-y-2 rounded-ctl-lg bg-mint py-2.5 pr-3.5 pl-[18px] text-[15px]">
+    <div ref={ref} role="region" aria-label={label} className="bar-in flex shrink-0 flex-wrap items-center gap-x-3 gap-y-2 rounded-ctl-lg bg-mint py-2.5 pr-3.5 pl-[18px] text-[15px]">
       <b className="whitespace-nowrap text-forest">
         <span className="num">{formatCount(count)}</span>
         {unit} 고름

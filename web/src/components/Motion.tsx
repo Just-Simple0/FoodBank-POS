@@ -34,7 +34,7 @@ export function MotionProvider({ children }: { children: ReactNode }) {
   );
 }
 
-const timing = (ease: Ease) => ({ duration: DUR.move / 1000, ease: [...ease] as [number, number, number, number] });
+const timing = (ease: Ease, ms: number = DUR.move) => ({ duration: ms / 1000, ease: [...ease] as [number, number, number, number] });
 /** 자리를 옮길 때. */
 const MOVE = timing(EASE_MOVE);
 /** 손에서 놓은 것이 자리를 찾아갈 때: 손의 빠르기를 이어받아 바로 움직이기 시작한다. */
@@ -88,8 +88,10 @@ export function MotionItem({ place, ...rest }: Omit<ComponentProps<typeof m.li>,
   return <m.li ref={el} {...placeMotion(moves, place)} {...rest} />;
 }
 
+/** 바로 옆으로 조금 옮길 때(고르기 조각의 흰 바탕). 320ms면 글이 바뀐 뒤 늦게 따라오는 것처럼 보인다. */
+export const NEAR = timing(EASE_MOVE, DUR.base);
 /** 고른 것의 표시(탭 밑줄, 조각 바탕)가 앞 자리에서 옮겨 온다. */
-export const markMotion = (moves: boolean, id: string, place: string) => (moves ? { layoutId: id, layoutDependency: place, transition: MOVE } : {});
+export const markMotion = (moves: boolean, id: string, place: string, transition = MOVE) => (moves ? { layoutId: id, layoutDependency: place, transition } : {});
 
 /** 닫히는 움직임(styles.css)이 아직 돌고 있으면 남은 시간. 다 돌았거나 없으면 null. */
 function leftOf(el: Element): number | null {

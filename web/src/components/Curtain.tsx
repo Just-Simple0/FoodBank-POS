@@ -19,9 +19,9 @@ export function useEntrance(run: () => void | (() => void)) {
 }
 
 /**
- * 탭을 바꿀 때 새 내용 위를 스켈레톤으로 0.5초 덮는다(심플의 결정).
+ * 탭을 바꿀 때 새 내용 위를 스켈레톤으로 0.3초 덮는다(심플의 결정).
  * 새 내용은 그 밑에서 이미 다 움직인다: 초점·바코드·단축키·누르기가 그대로 들어가고, 무엇이든 치거나 누르면 바로 걷힌다.
- * 자료가 0.5초 안에 오지 않으면 걷힌 뒤 화면마다의 빈 자리가 이어서 보인다. 움직임 줄이기면 덮지 않는다.
+ * 자료가 0.3초 안에 오지 않으면 걷힌 뒤 화면마다의 빈 자리가 이어서 보인다. 움직임 줄이기면 덮지 않는다.
  */
 function Cover({ tab, shape, className, children }: { tab: string; shape: ReactNode; className: string; children: ReactNode }) {
   const outer = useContext(CoveredContext);

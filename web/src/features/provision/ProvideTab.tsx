@@ -447,17 +447,17 @@ function VisitorPanel({
       ? `지원 중인 고객이 아니에요(${s.customer.status}).`
       : s.visitedThisMonth && !unanswered
         ? "이번 달에 이미 받아 간 고객이에요."
-        : entryBusy === "scan" || entryBusy === "search"
-          ? SEARCHING[entryBusy]
-          : panelOpen(entryBusy)
-            ? `${panelText(entryBusy)} 등록하거나 닫으면 기록할 수 있어요.`
-            : lines.length === 0
-              ? "담은 물품이 없어요."
-              : pointsOver
-                ? `합계가 ${POINT_LIMIT}점을 넘어요. 물품을 빼 주세요.`
-                : lines.some((l) => l.productId === null)
-                  ? "지워진 상품이 있어요. 빼고 다시 담아 주세요."
-                  : null;
+        : panelOpen(entryBusy)
+          ? `${panelText(entryBusy)} 등록하거나 닫으면 기록할 수 있어요.`
+          : lines.length === 0
+            ? "담은 물품이 없어요."
+            : pointsOver
+              ? `합계가 ${POINT_LIMIT}점을 넘어요. 물품을 빼 주세요.`
+              : lines.some((l) => l.productId === null)
+                ? "지워진 상품이 있어요. 빼고 다시 담아 주세요."
+                : null;
+  // 찾는 것은 바코드를 찍을 때마다 잠깐이다. 단추를 흐리게 하면 찍을 때마다 깜빡이므로 모습은 두고, 그 사이 누르면 까닭을 알린다.
+  const searching = entryBusy === "scan" || entryBusy === "search" ? SEARCHING[entryBusy] : null;
 
   // 보내는 동안에는 담은 내용을 바꾸지 못하게 한다(보낸 것과 화면이 어긋나지 않게).
   const [locked, setLocked] = useState(false);
@@ -577,6 +577,7 @@ function VisitorPanel({
 
   function submit() {
     if (blocked || lockedRef.current) return;
+    if (searching) return toastInfo(searching);
     // 이미 묻는 중이면 한 번 더 보내지 않고 확인 단추로.
     if (warn) return barRef.current?.focus();
     void once(() => send({}));
@@ -584,7 +585,7 @@ function VisitorPanel({
 
   function confirmWarn() {
     if (!warn || lockedRef.current) return;
-    if (blocked) return toastInfo(blocked);
+    if (blocked ?? searching) return toastInfo((blocked ?? searching)!);
     void once(() => send({ categoryLimits: warn.w.violations, lifeloveRepeat: warn.w.lifeloveRepeat !== null }));
   }
 
@@ -671,7 +672,7 @@ function VisitorPanel({
           />
         ) : (
           <div className="shrink-0">
-            {blocked && <Why>{blocked}</Why>}
+            {blocked ? <Why>{blocked}</Why> : searching && <Why late>{searching}</Why>}
             <Button
               variant="primary"
               size="lg"

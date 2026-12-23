@@ -31,6 +31,7 @@ import { formatCount } from "../../lib/format";
 import { josa } from "../../lib/josa";
 import { usePressGuard } from "../../lib/pressGuard";
 import { useSlashFocus } from "../../lib/useSlashFocus";
+import { markSaved } from "../../lib/savedRows";
 import { StateCard } from "../products/StateCard";
 import { usePageKeys } from "../products/usePageKeys";
 import { AddStaffPanel } from "./AddStaffPanel";
@@ -525,6 +526,7 @@ export function UsersTab({ target }: { target: UserTarget | null }) {
       <DataTable
         fill
         label="계정 목록"
+        savedList="users"
         columns={columns}
         data={shown}
         getRowId={(u) => String(u.id)}
@@ -564,6 +566,8 @@ export function UsersTab({ target }: { target: UserTarget | null }) {
       onAdded={(id, name, pin) => {
         takeFocus.current = true;
         nav.open(`/admin/users/${id}`, true);
+        // 임시 PIN을 알려 주고 판을 닫으면 새 줄이 어디에 들어갔는지 초록으로 보인다.
+        markSaved("users", [id], [], 5 * 60_000);
         setGiven({ name, pin });
       }}
       refresh={() => refreshAdmin(qc)}

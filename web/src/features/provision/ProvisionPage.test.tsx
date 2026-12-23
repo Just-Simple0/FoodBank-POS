@@ -572,7 +572,6 @@ describe("물품 제공", () => {
     const table = await screen.findByRole("table", { name: "담은 물품" });
     await user.type(entry(), "컵{Enter}");
     expect(await screen.findByText("상품을 찾는 중이에요. 다 담기면 기록할 수 있어요.")).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: /제공 기록/ })).toBeDisabled();
     release();
     expect(await within(table).findByText("컵라면")).toBeInTheDocument();
   });
@@ -580,7 +579,12 @@ describe("물품 제공", () => {
   it("바코드를 찾는 동안에는 기록하지 않는다", async () => {
     let release!: () => void;
     const gate = new Promise<void>((r) => (release = r));
+    let recorded = 0;
     routes({
+      "POST /api/provisions": () => {
+        recorded++;
+        return { status: 500, body: {} };
+      },
       "GET /api/customers/search?q=%EA%B9%80%EB%B0%94": () => ({ body: { customers: [hit({ id: 8, name: "김바다" })] } }),
       "GET /api/products/barcode/2000000000022": async () => {
         await gate;
@@ -592,16 +596,19 @@ describe("물품 제공", () => {
     await screen.findByRole("table", { name: "담은 물품" });
     await user.type(entry(), "2000000000022{Enter}");
     const save = screen.getByRole("button", { name: /제공 기록/ });
-    await waitFor(() => expect(save).toBeDisabled());
-    expect(screen.getByText("바코드를 찾는 중이에요. 다 담기면 기록할 수 있어요.")).toBeInTheDocument();
+    expect(await screen.findByText("바코드를 찾는 중이에요. 다 담기면 기록할 수 있어요.")).toBeInTheDocument();
+    // 찍을 때마다 단추가 흐려지지 않는다. 그사이 누르면 기록하지 않고 까닭을 알린다.
+    expect(save).toBeEnabled();
+    await user.click(save);
+    expect(await screen.findAllByText("바코드를 찾는 중이에요. 다 담기면 기록할 수 있어요.")).toHaveLength(2);
+    expect(recorded).toBe(0);
     // 찾는 동안에는 다른 고객으로 바꾸거나 이 고객을 뺄 수 없다(바꾸면 찾던 물건이 빠진다).
     await pickCustomer(user, await customerBox(), "김바", "김바다");
     expect(await screen.findByText("상품을 찾거나 기록하는 중이에요. 끝난 뒤에 고객을 바꿀 수 있어요.")).toBeInTheDocument();
     expect(screen.getByRole("heading", { name: "김하늘" })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "김하늘 대기에서 빼기" })).toBeDisabled();
     release();
-    await waitFor(() => expect(save).toBeEnabled());
-    expect(within(screen.getByRole("table", { name: "담은 물품" })).getByText("컵라면")).toBeInTheDocument();
+    expect(await within(screen.getByRole("table", { name: "담은 물품" })).findByText("컵라면")).toBeInTheDocument();
   });
 
   it("다른 고객을 확인하는 사이 바코드 조회가 시작되면 고객을 바꾸지 않는다", async () => {
@@ -626,7 +633,7 @@ describe("물품 제공", () => {
     // 김바다를 넣으려고 확인을 보낸 뒤, 답이 오기 전에 김하늘 칸에서 바코드를 찍는다.
     await pickCustomer(user, await customerBox(), "김바", "김바다");
     await user.type(entry(), "2000000000022{Enter}");
-    await waitFor(() => expect(screen.getByRole("button", { name: /제공 기록/ })).toBeDisabled());
+    await screen.findByText("바코드를 찾는 중이에요. 다 담기면 기록할 수 있어요.");
     releaseStatus();
     expect(await screen.findByText("상품을 찾거나 기록하는 중이에요. 끝난 뒤에 고객을 바꿀 수 있어요.")).toBeInTheDocument();
     expect(screen.getByRole("heading", { name: "김하늘" })).toBeInTheDocument();

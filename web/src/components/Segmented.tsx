@@ -1,7 +1,7 @@
 import * as m from "motion/react-m";
 import { useId, type ReactNode } from "react";
 import { cn } from "../lib/cn";
-import { markMotion, useMoves } from "./Motion";
+import { markMotion, NEAR, useMoves } from "./Motion";
 
 /**
  * 몇 개 중 하나 고르기(4판): 옅은 초록 바탕 위에 고른 칸만 흰 바탕. 라디오 묶음이라 ←→로 옮긴다.
@@ -53,7 +53,7 @@ export function Segmented<T extends string>({
           >
             <input type="radio" name={group} value={o.value} checked={value === o.value} disabled={disabled} onChange={() => onChange(o.value)} className="sr-only" />
             {/* 고른 칸의 흰 바탕. 옮겨 가는 동안 지나는 칸의 글자를 가리지 않게 모든 글자 아래에 둔다. */}
-            {value === o.value && <m.span aria-hidden className="absolute inset-0 -z-10 rounded-ctl-sm bg-surface shadow-card" {...markMotion(moves, `${group}-mark`, value)} />}
+            {value === o.value && <m.span aria-hidden className="absolute inset-0 -z-10 rounded-ctl-sm bg-surface shadow-card" {...markMotion(moves, `${group}-mark`, value, NEAR)} />}
             {o.label}
           </label>
         ))}

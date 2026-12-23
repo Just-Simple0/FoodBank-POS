@@ -5,6 +5,7 @@ import { Button } from "../../components/Button";
 import { EmptyState } from "../../components/EmptyState";
 import { ErrorBox } from "../../components/ErrorBox";
 import { Kbd } from "../../components/Kbd";
+import { MotionItem, MotionList } from "../../components/Motion";
 import { Segmented } from "../../components/Segmented";
 import { toastError } from "../../components/toast";
 import { cn } from "../../lib/cn";
@@ -31,7 +32,8 @@ export function NotificationsTab({ onGo }: { onGo: (tab: AdminTab, open?: number
   const users = useUsers();
   const approvals = useApprovals("pending");
   const update = useUpdateInfo();
-  const [busy, setBusy] = useState<number | null>(null);
+  // 확인하는 중인 알림들. 다른 알림의 단추는 그대로 누를 수 있다(모두 흐려졌다 돌아오면 하나 누를 때마다 줄 전체가 깜빡인다).
+  const [busy, setBusy] = useState<ReadonlySet<number>>(new Set());
   const [active, setActive] = useState<number | null>(null);
   const listRef = useRef<HTMLUListElement>(null);
 
@@ -70,16 +72,16 @@ export function NotificationsTab({ onGo }: { onGo: (tab: AdminTab, open?: number
   }, [list.data]);
 
   async function resolve(n: Notification) {
-    if (busy !== null) return;
+    if (busy.has(n.id)) return;
     const at = rows.findIndex((x) => x.id === n.id);
-    setBusy(n.id);
+    setBusy((b) => new Set(b).add(n.id));
     try {
       await resolveNotification(n.id);
     } catch (err) {
       toastError(err);
     } finally {
       await refreshAdmin(qc);
-      setBusy(null);
+      setBusy((b) => new Set([...b].filter((id) => id !== n.id)));
       // 확인한 줄이 빠지면(확인 단추가 사라지면) 그 자리의 줄로, 줄이 없으면 보기 고르는 칸으로.
       requestAnimationFrame(() => {
         if (document.activeElement && document.activeElement !== document.body) return;
@@ -118,48 +120,51 @@ export function NotificationsTab({ onGo }: { onGo: (tab: AdminTab, open?: number
     );
   else
     body = (
-      <ul ref={listRef} aria-label="알림" aria-busy={list.isFetching || undefined} className="min-h-0 flex-1 overflow-y-auto overscroll-contain rounded-note ring-1 ring-line ring-inset">
-        {rows.map((n, i) => {
-          const { text, tab } = notificationText(n, userName);
-          const label = notificationLabel(n.kind);
-          const here = n.id === stop;
-          return (
-            <li
-              key={n.id}
-              tabIndex={here ? 0 : -1}
-              onFocus={() => setActive(n.id)}
-              onKeyDown={(e) => onKey(e, i, n, tab)}
-              className={cn(
-                "flex flex-wrap items-center gap-x-[18px] gap-y-1.5 border-line2 px-[18px] py-3 not-last:border-b hover:bg-off",
-                "focus-visible:bg-surface2 focus-visible:outline-[2.5px] focus-visible:-outline-offset-3 focus-visible:outline-pine",
-              )}
-            >
-              <span className="flex w-[180px] shrink-0 flex-col max-[1599px]:w-full max-[1599px]:flex-row max-[1599px]:items-baseline max-[1599px]:gap-2">
-                <b className={cn("text-[14.5px]", n.resolvedAt ? "text-mut" : "text-forest")}>{label}</b>
-                <span className="num text-[13px] whitespace-nowrap text-mut">
-                  {shortWhen(n.createdAt)}
-                  {n.resolvedAt && " · 확인함"}
+      <ul key={view} ref={listRef} aria-label="알림" aria-busy={list.isFetching || undefined} className="relative min-h-0 flex-1 overflow-y-auto overscroll-contain rounded-note ring-1 ring-line ring-inset">
+        <MotionList>
+          {rows.map((n, i) => {
+            const { text, tab } = notificationText(n, userName);
+            const label = notificationLabel(n.kind);
+            const here = n.id === stop;
+            return (
+              <MotionItem
+                key={n.id}
+                place={rows.map((x) => x.id).join()}
+                tabIndex={here ? 0 : -1}
+                onFocus={() => setActive(n.id)}
+                onKeyDown={(e) => onKey(e, i, n, tab)}
+                className={cn(
+                  "flex flex-wrap items-center gap-x-[18px] gap-y-1.5 border-line2 px-[18px] py-3 not-last:border-b hover:bg-off",
+                  "focus-visible:bg-surface2 focus-visible:outline-[2.5px] focus-visible:-outline-offset-3 focus-visible:outline-pine",
+                )}
+              >
+                <span className="flex w-[180px] shrink-0 flex-col max-[1599px]:w-full max-[1599px]:flex-row max-[1599px]:items-baseline max-[1599px]:gap-2">
+                  <b className={cn("text-[14.5px]", n.resolvedAt ? "text-mut" : "text-forest")}>{label}</b>
+                  <span className="num text-[13px] whitespace-nowrap text-mut">
+                    {shortWhen(n.createdAt)}
+                    {n.resolvedAt && " · 확인함"}
+                  </span>
                 </span>
-              </span>
-              <p className={cn("min-w-0 flex-1 basis-56 text-[15px] leading-normal break-words", n.resolvedAt ? "text-mut" : "text-ink2")}>
-                {text}
-                {requestOf(n)}
-              </p>
-              <span className="ml-auto flex gap-2">
-                {tab && (
-                  <Button size="sm" tabIndex={here ? 0 : -1} onClick={() => go(n, tab)}>
-                    {GO_LABEL[tab]}
-                  </Button>
-                )}
-                {!n.resolvedAt && (
-                  <Button size="sm" icon="check" tabIndex={here ? 0 : -1} pending={busy === n.id} disabled={busy !== null && busy !== n.id} onClick={() => void resolve(n)} aria-label={`${label} 알림 확인`}>
-                    확인
-                  </Button>
-                )}
-              </span>
-            </li>
-          );
-        })}
+                <p className={cn("min-w-0 flex-1 basis-56 text-[15px] leading-normal break-words", n.resolvedAt ? "text-mut" : "text-ink2")}>
+                  {text}
+                  {requestOf(n)}
+                </p>
+                <span className="ml-auto flex gap-2">
+                  {tab && (
+                    <Button size="sm" tabIndex={here ? 0 : -1} onClick={() => go(n, tab)}>
+                      {GO_LABEL[tab]}
+                    </Button>
+                  )}
+                  {!n.resolvedAt && (
+                    <Button size="sm" icon="check" tabIndex={here ? 0 : -1} pending={busy.has(n.id)} onClick={() => void resolve(n)} aria-label={`${label} 알림 확인`}>
+                      확인
+                    </Button>
+                  )}
+                </span>
+              </MotionItem>
+            );
+          })}
+        </MotionList>
       </ul>
     );
 

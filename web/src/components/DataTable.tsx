@@ -10,7 +10,7 @@ import {
 import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode, type RefObject } from "react";
 import { cn } from "../lib/cn";
 import { formatCount } from "../lib/format";
-import { DUR, EASE_MOVE, leaveRow, play } from "../lib/motion";
+import { DUR, EASE_MOVE, holdSide, leaveRow, play } from "../lib/motion";
 import { useSavedRows, type SavedList } from "../lib/savedRows";
 import { BeforeChange } from "./BeforeChange";
 import { IconButton } from "./Button";
@@ -68,8 +68,10 @@ interface DataTableProps<T> {
   onRowKey?: (e: KeyboardEvent<HTMLTableRowElement>, row: T) => void;
   /** 저장한 줄을 초록으로 한 번 물들일 때(고객·상품·제공 내역). */
   savedList?: SavedList;
-  /** 처리해서 빠지는 줄이 옅어지고 아래 줄이 올라와 채울 때(승인 요청). 거르기·정렬·쪽을 바꿔 달라진 것에는 쓰지 않는다. */
+  /** 처리하거나 지워서 빠지는 줄이 옅어지고 아래 줄이 올라와 채울 때(승인 요청, 고객·상품·기록). 거르기·정렬·쪽을 바꿔 달라진 것에는 쓰지 않는다. */
   closeGaps?: boolean;
+  /** 조건을 바꾸고 새 목록을 기다리는 동안 앞 조건의 것을 보이는 중. 그 뒤에 달라지는 줄은 빠진 것이 아니라 closeGaps로 움직이지 않는다. */
+  outdated?: boolean;
   /**
    * 표에 더할 클래스. table-fixed를 주면 열 폭이 글 길이가 아니라 열마다의 className(w-…)으로 정해져, 찾을 때마다 열이 옆으로 움직이지 않는다.
    * 폭을 적지 않은 열 하나가 남는 자리를 갖고, 판이 열릴 때와 폭이 같은 열은 그 자리에 가만히 있는다.
@@ -137,6 +139,7 @@ export function DataTable<T>({
   onRowKey: onKeyFirst,
   savedList,
   closeGaps = false,
+  outdated = false,
   tableClass,
   sideScroll,
   rowClass,
@@ -224,7 +227,7 @@ export function DataTable<T>({
   const bodyRef = useRef<HTMLTableSectionElement>(null);
   const pageRows = loading ? [] : table.getRowModel().rows;
   useSavedRows(savedList, bodyRef, refreshing, stale);
-  const beforeRemoval = useRowsClosing(closeGaps, bodyRef, pageRows.map((r) => r.id), `${String(pageResetKey)}/${pageIndex}/${JSON.stringify(sorting)}/${loading}`);
+  const beforeRemoval = useRowsClosing(closeGaps, bodyRef, pageRows.map((r) => r.id), `${String(pageResetKey)}/${pageIndex}/${JSON.stringify(sorting)}/${loading}/${outdated}`);
   const [activeId, setActiveId] = useState<string | null>(null);
   const tabStop = !rowNav
     ? null
@@ -445,19 +448,20 @@ export function useRowPlace(list: RefObject<HTMLElement | null>, ids: readonly s
 /** 줄이 빠질 때: 빠지는 줄은 옅어지는 그림만 남고, 아래 줄이 있던 자리에서 올라온다. view가 바뀐 것(거르기·정렬·쪽)은 그냥 바뀐다. */
 function useRowsClosing(on: boolean, body: RefObject<HTMLElement | null>, ids: readonly string[], view: string) {
   const key = ids.join();
-  const before = useRef<{ rows: Map<string, number>; cols: number[] } | null>(null);
+  const before = useRef<{ rows: Map<string, number>; cols: number[]; width: number } | null>(null);
   const shown = useRef({ view, ids });
   const rowsOf = () => [...(body.current?.querySelectorAll<HTMLTableRowElement>("tr[data-row]") ?? [])];
-  /** 칸이 옮겨 가는 동안 옆으로 넘기지 못하게 막아 둔 움직임. 잇달아 빠지면 마지막 것이 끝날 때 푼다. */
-  const held = useRef<Animation | null>(null);
   const colsOf = () => [...(body.current?.closest("table")?.querySelectorAll("th") ?? [])].map((th) => th.getBoundingClientRect().left);
+  const widthOf = () => body.current?.closest("table")?.parentElement?.clientWidth ?? 0;
   useLayoutEffect(() => {
     shown.current = { view, ids };
     const was = before.current;
     before.current = null;
     if (!was) return;
     // 가장 긴 글이 빠지면 칸의 자리도 달라진다. 줄과 같은 시간·곡선으로 옮겨 간다.
-    const cols = colsOf().map((left, i) => (was.cols[i] ?? left) - left);
+    // 판이 함께 닫혀 칸 수가 달라졌으면 판을 여닫는 쪽(SplitView)이 칸을 잇는다.
+    const left = colsOf();
+    const cols = left.length === was.cols.length && was.width === widthOf() ? left.map((x, i) => was.cols[i]! - x) : [];
     const box = body.current!.closest("table")!.parentElement!;
     const fits = box.style.overflowX === "hidden" || box.scrollWidth <= box.clientWidth;
     const moves: Animation[] = [];
@@ -475,15 +479,6 @@ function useRowsClosing(on: boolean, body: RefObject<HTMLElement | null>, ids: r
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [key, view]);
-  function holdSide(box: HTMLElement, until: Animation) {
-    held.current = until;
-    box.style.overflowX = "hidden";
-    until.onfinish = until.oncancel = () => {
-      if (held.current !== until) return;
-      held.current = null;
-      box.style.removeProperty("overflow-x");
-    };
-  }
   return {
     of: on ? key : "",
     onChange: () => {
@@ -491,7 +486,11 @@ function useRowsClosing(on: boolean, body: RefObject<HTMLElement | null>, ids: r
       const now = new Set(ids);
       const rows = rowsOf();
       if (!rows.some((r) => !now.has(r.dataset.row!))) return;
-      before.current = { rows: new Map(rows.map((r) => [r.dataset.row!, r.getBoundingClientRect().top])), cols: colsOf() };
+      // 새 줄이 끝에 채워진 것까지만. 위에 끼었으면(방금 추가한 것) 빠진 자리를 메우는 것이 아니라 목록이 달라진 것이다.
+      const old = new Set(rows.map((r) => r.dataset.row!));
+      const firstNew = ids.findIndex((id) => !old.has(id));
+      if (firstNew >= 0 && ids.slice(firstNew).some((id) => old.has(id))) return;
+      before.current = { rows: new Map(rows.map((r) => [r.dataset.row!, r.getBoundingClientRect().top])), cols: colsOf(), width: widthOf() };
       for (const r of rows) if (!now.has(r.dataset.row!)) leaveRow(r, DUR.move);
     },
   };

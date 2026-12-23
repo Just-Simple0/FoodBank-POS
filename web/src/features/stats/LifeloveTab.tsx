@@ -158,6 +158,8 @@ export function LifeloveTab({ manager }: { manager: boolean }) {
       <DataTable
         fill
         label="생명사랑 제공 현황"
+        closeGaps
+        outdated={list.isPlaceholderData}
         // 반 화면(960px)까지는 다 들어온다. 더 좁으면 옆으로 넘긴다.
         tableClass={cn("table-fixed", manager ? "min-w-[1020px] max-[1339px]:min-w-[780px]" : "min-w-[760px]")}
         sideScroll={manager ? "@max-[780px]:overflow-x-auto min-[1340px]:@max-[1020px]:overflow-x-auto" : "@max-[760px]:overflow-x-auto"}

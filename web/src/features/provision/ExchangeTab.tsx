@@ -309,22 +309,21 @@ function ExchangeEditor({
     return () => onSendingChange(false);
   }, [sending, onSendingChange]);
 
-  const blocked =
-    entryBusy === "scan" || entryBusy === "search"
-      ? SEARCHING[entryBusy]
-      : panelOpen(entryBusy)
-        ? `${panelText(entryBusy)} 등록하거나 닫으면 기록할 수 있어요.`
-        : lines.length === 0
-          ? "담은 물품이 없어요. 바꿀 물품을 담아 주세요."
-          : nothing
-            ? "바뀐 품목이나 비고가 없어요."
-            : noteOnly
-              ? null
-              : total < from
-                ? `원래 합계(${formatPoints(from)}점)보다 적을 수 없어요. 물품을 더 담아 주세요.`
-                : total > POINT_LIMIT
-                  ? `합계가 ${POINT_LIMIT}점을 넘어요. 물품을 빼 주세요.`
-                  : null;
+  const blocked = panelOpen(entryBusy)
+    ? `${panelText(entryBusy)} 등록하거나 닫으면 기록할 수 있어요.`
+    : lines.length === 0
+      ? "담은 물품이 없어요. 바꿀 물품을 담아 주세요."
+      : nothing
+        ? "바뀐 품목이나 비고가 없어요."
+        : noteOnly
+          ? null
+          : total < from
+            ? `원래 합계(${formatPoints(from)}점)보다 적을 수 없어요. 물품을 더 담아 주세요.`
+            : total > POINT_LIMIT
+              ? `합계가 ${POINT_LIMIT}점을 넘어요. 물품을 빼 주세요.`
+              : null;
+  // 찾는 동안에는 단추 모습을 두고, 누르면 까닭을 알린다(ProvideTab과 같다).
+  const searching = entryBusy === "scan" || entryBusy === "search" ? SEARCHING[entryBusy] : null;
 
   // 보내는 동안에는 담은 내용을 바꾸지 못하게 한다.
   // 화면이 잠기기 전에 온 두 번째 누르기도 막게, 보내는 중인지는 이것으로 바로 본다.
@@ -406,6 +405,7 @@ function ExchangeEditor({
 
   function submit() {
     if (blocked || lockedRef.current) return;
+    if (searching) return toastInfo(searching);
     // 이미 묻는 중이면 한 번 더 묻지 않고 확인 단추로.
     if (warn) return barRef.current?.focus();
     // 분류 한도를 넘었으면 확인 창 대신 단추 자리 띠로 묻는다.
@@ -415,7 +415,7 @@ function ExchangeEditor({
 
   async function confirmWarn() {
     if (!warn || lockedRef.current) return;
-    if (blocked) return toastInfo(blocked);
+    if (blocked ?? searching) return toastInfo((blocked ?? searching)!);
     try {
       await send({ categoryLimits: warn.w.violations });
     } catch (err) {
@@ -490,7 +490,7 @@ function ExchangeEditor({
             />
           ) : (
             <div className="shrink-0">
-              {blocked && <Why>{blocked}</Why>}
+              {blocked ? <Why>{blocked}</Why> : searching && <Why late>{searching}</Why>}
               <Button variant="primary" size="lg" className={wideButton} keys={["Ctrl", "Enter"]} pending={locked} disabled={!!blocked} onClick={submit}>
                 <span className="num min-w-0 truncate">
                   {noteOnly ? (

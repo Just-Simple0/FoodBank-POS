@@ -401,6 +401,8 @@ export function ProductListTab({
         tableClass="table-fixed"
         savedList="products"
         stale={list.isError}
+        closeGaps
+        outdated={list.isPlaceholderData}
         unit="개"
         columns={columns}
         data={data?.products}

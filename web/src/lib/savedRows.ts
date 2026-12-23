@@ -2,7 +2,7 @@ import { useEffect, useLayoutEffect, useRef, type RefObject } from "react";
 import { DUR, glow } from "./motion";
 
 /** 저장한 줄이 있는 표. */
-export type SavedList = "customers" | "products" | "provisions";
+export type SavedList = "customers" | "products" | "provisions" | "users";
 
 // 저장은 판(CustomerEditor 등)이 하고 줄은 표가 그린다. 새 줄은 목록을 다시 받은 뒤에야 생기므로 잠깐 적어 두고 표가 찾아 쓴다.
 const waiting = new Map<string, { from: number; until: number; columns: readonly string[] }>();
@@ -12,10 +12,13 @@ const KEEP_MS = 6000;
 /** 저장하면 목록을 다시 받는데, 그 시작이 표에 전해지기까지 조금 걸린다. 그 전에 물들이면 바뀌기 전 값을 강조한다. */
 const SETTLE_MS = 50;
 
-/** 방금 저장한 것. 판이 닫혀 목록에 그 줄이 보이면 초록으로 한 번 물든다. 고친 칸(columns, 표의 열 id)은 더 진하게. */
-export function markSaved(list: SavedList, ids: readonly number[], columns: readonly string[] = []) {
+/**
+ * 방금 저장한 것. 판이 닫혀 목록에 그 줄이 보이면 초록으로 한 번 물든다. 고친 칸(columns, 표의 열 id)은 더 진하게.
+ * 판이 바로 닫히지 않는 곳(직원 추가 뒤의 임시 PIN과 그 사람의 판)은 keep을 넉넉히 준다.
+ */
+export function markSaved(list: SavedList, ids: readonly number[], columns: readonly string[] = [], keep = KEEP_MS) {
   const from = Date.now() + SETTLE_MS;
-  for (const id of ids) waiting.set(`${list}/${id}`, { from, until: Date.now() + KEEP_MS, columns });
+  for (const id of ids) waiting.set(`${list}/${id}`, { from, until: Date.now() + keep, columns });
   // 시계와 타이머가 1ms쯤 어긋날 수 있어 조금 더 기다린다. 이르게 보면 다시 볼 기회가 없다.
   setTimeout(() => tables.forEach((look) => look()), SETTLE_MS + 10);
 }

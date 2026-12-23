@@ -1318,6 +1318,33 @@ describe("승인 요청", () => {
 describe("알림", () => {
   const n = (id: number, over = {}) => ({ id, kind: "pending_user", detail: { user_id: 4 }, createdAt: "2026-12-16T01:00:00.000Z", resolvedBy: null, resolvedAt: null, ...over });
 
+  it("알림 하나를 확인하는 동안 다른 알림의 「확인」은 흐려지지 않고, 이어서 누르면 그것도 확인한다", async () => {
+    const u = userEvent.setup();
+    const done = new Set<number>();
+    let release!: () => void;
+    const gate = new Promise<void>((r) => (release = r));
+    base({
+      "GET /api/admin/approvals": () => ({ body: { approvals: [] } }),
+      "GET /api/admin/notifications": () => ({ body: { notifications: [n(22), n(21), n(20)].filter((x) => !done.has(x.id)) } }),
+      "POST /api/admin/notifications/22/resolve": () => (done.add(22), { body: { ok: true } }),
+      "POST /api/admin/notifications/21/resolve": () => (done.add(21), { body: { ok: true } }),
+    });
+    const answer = globalThis.fetch;
+    vi.stubGlobal("fetch", async (...a: Parameters<typeof fetch>) => {
+      if (String(a[0]).includes("/resolve")) await gate;
+      return answer(...a);
+    });
+    renderApp("/admin/alerts");
+    const buttons = () => within(screen.getByRole("list", { name: "알림" })).getAllByRole("button", { name: /알림 확인$/ });
+    await screen.findByRole("list", { name: "알림" });
+    await u.click(buttons()[0]!);
+    expect(buttons()[0]).toHaveAttribute("aria-busy", "true");
+    expect(buttons()[1]).toBeEnabled();
+    await u.click(buttons()[1]!);
+    release();
+    await waitFor(() => expect(buttons()).toHaveLength(1));
+  });
+
   it("알림을 확인하면 다음 알림으로 가고, 처리할 탭으로 간다", async () => {
     const u = userEvent.setup();
     const done = new Set<number>();

@@ -286,6 +286,21 @@ describe("줄의 움직임", () => {
     expect(box.style.overflowX).toBe("");
   });
 
+  it("조건을 바꿔 새 목록을 기다린 뒤 달라진 줄, 위에 새로 끼어 밀려난 줄에는 쓰지 않는다", () => {
+    const listed = (data: Row[], key: string, outdated = false) => (
+      <DataTable label="표" columns={columns} data={data} getRowId={(r) => String(r.id)} pageResetKey={key} onOpenRow={() => {}} closeGaps outdated={outdated} />
+    );
+    const { rerender } = render(listed(some, "a"));
+    rerender(listed(some, "b", true));
+    rerender(listed(some.slice(2), "b"));
+    expect(stub.played).toHaveLength(0);
+    rerender(listed([rows[8]!, some[2]!], "b"));
+    expect(stub.played).toHaveLength(0);
+    // 빠진 만큼 끝에 채워진 것은 빠진 것이다.
+    rerender(listed([some[2]!, rows[9]!], "b"));
+    expect(document.querySelector("[data-leaving]")).toHaveTextContent("고객009");
+  });
+
   it("거르기를 바꿔 달라진 줄과 새로 온 줄에는 쓰지 않는다. 움직임 줄이기면 없다", () => {
     const { rerender } = render(table(some));
     rerender(table(some.slice(1), "b"));

@@ -422,6 +422,8 @@ function CustomerList({ target, fromImport }: { target: EditorTarget | null; /**
               sideScroll={split ? undefined : "@max-[800px]:overflow-x-auto"}
               savedList="customers"
               stale={list.isError}
+              closeGaps
+              outdated={list.isPlaceholderData}
               unit="명"
               columns={columns}
               data={data?.customers}

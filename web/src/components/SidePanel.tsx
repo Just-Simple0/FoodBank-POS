@@ -1,7 +1,7 @@
 import { Dialog } from "radix-ui";
 import { useEffect, useId, useLayoutEffect, useRef, type FormEvent, type KeyboardEvent, type ReactNode, type RefObject } from "react";
 import { cn } from "../lib/cn";
-import { canMove, clearLeaving, DUR, EASE_DRAWER, keepScroll, leaveBehind, play, type Ease } from "../lib/motion";
+import { asPicture, canMove, clearLeaving, DUR, EASE_DRAWER, holdSide, keepScroll, leaveBehind, play, type Ease } from "../lib/motion";
 import { maxWidthQuery } from "../lib/textSize";
 import { BeforeChange } from "./BeforeChange";
 import { IconButton } from "./Button";
@@ -136,6 +136,7 @@ const clipBand = (right: number) => ({ clipPath: `inset(0px ${right}px 0px 0px r
 /** 두 자리가 겹치는지. */
 const overlap = (a: DOMRect, b: DOMRect) => a.left < b.right && b.left < a.right && a.top < b.bottom && b.top < a.bottom;
 const FADE: Keyframe[] = [{ opacity: 0 }, { opacity: 1 }];
+const middle = (r: DOMRect | undefined) => (r ? r.top + r.height / 2 : 0);
 /** 움직이는 내내 그대로 두는 모습. */
 const hold = (style: Keyframe): Keyframe[] => [style, style];
 
@@ -143,7 +144,7 @@ const hold = (style: Keyframe): Keyframe[] => [style, style];
  * 목록을 여닫힌 모습으로 잇는다. 목록은 이미 끝 모습이고 하나뿐이다. 옛 목록을 겹쳐 놓고 맞추면 줄 수·열 폭·스크롤 막대가 하나만 달라도 두 벌로 보인다.
  * - 닫을 때: 넓은 새 목록의 오른쪽을 판이 나가는 만큼 드러낸다.
  * - 열 때: 좁은 새 목록 뒤에 글 없는 바탕(줄·머리줄의 띠)만 옛 폭으로 깔고, 판이 들어오는 만큼 줄인다.
- * - 제자리에 있는 글은 가만히 두고, 자리가 바뀐 글은 새 자리에서 스며 나온다. 도구 줄의 조각은 옛 자리에서 옮겨 온다.
+ * - 제자리에 있는 글은 가만히 두고, 자리가 바뀐 글과 도구 줄의 조각은 옛 자리에서 옮겨 온다. 글이 한 장면이라도 비면 표가 번쩍인다. 새로 생긴 칸만 스며 나온다.
  * - 새로 생기는 조각은 그 자리를 아직 지나는 조각이 있으면 비켜난 뒤에 나타나고, 없어지는 조각은 그 자리로 오는 조각이 있으면 먼저 걷힌다.
  */
 function moveList(was: ListBefore, list: HTMLElement, box: HTMLElement, open: boolean): ListMove | null {
@@ -186,26 +187,36 @@ function moveList(was: ListBefore, list: HTMLElement, box: HTMLElement, open: bo
       go(card.querySelector("table")?.parentElement, hold({ scrollbarColor: "transparent transparent" }), ms);
     } else lead = go(card, edge(now.width), ms, EASE_DRAWER);
 
+    const scroller = card.querySelector("table")?.parentElement;
+    const fits = scroller && scroller.scrollWidth <= scroller.clientWidth;
+    let slid: Animation | null = null;
     for (const [el, r] of texts) {
       const from = was.texts.get(el);
+      if (!from) {
+        go(el, FADE, DUR.base);
+        continue;
+      }
+      // 칸의 글은 위아래 가운데에 있다. 줄 높이가 달라도 글이 있던 자리에서 온다.
       const side = getComputedStyle(el).textAlign === "right" ? "right" : "left";
-      const still = from && Math.abs(from[side] - r[side]) < 1 && Math.abs(from.top - was.cardTop - (r.top - at.top)) < 1;
-      if (!still) go(el, FADE, DUR.fast);
+      const dx = from[side] - r[side];
+      const dy = middle(from) - was.cardTop - (middle(r) - at.top);
+      if (Math.abs(dx) >= 1 || Math.abs(dy) >= 1) slid = go(el, [{ transform: `translate(${dx}px, ${dy}px)` }, { transform: "none" }], ms, EASE_DRAWER) ?? slid;
     }
+    // 칸이 표 밖에서부터 옮겨 오는 동안 가로 스크롤 막대가 번쩍이지 않게.
+    if (slid && fits) holdSide(scroller, slid);
   }
 
   // 앞뒤로 다 있는 조각이 옛 자리와 새 자리 가운데 어디든 걸치는지.
   const stays = [...tools].filter(([el]) => el.parentElement !== list && was.tools.has(el));
   const crossed = (el: Element, r: DOMRect) => stays.some(([o, to]) => !o.contains(el) && !el.contains(o) && (overlap(was.tools.get(o)!, r) || overlap(to, r)));
-  const middle = (r: DOMRect | undefined) => (r ? r.top + r.height / 2 : 0);
   for (const [el, r] of tools) {
     const from = was.tools.get(el);
     const inside = el.parentElement !== list;
     if (!from) {
       // 줄째 새로 생겼으면 그 줄 하나로 나타난다.
-      // 빠르게 시작해 느리게 앉는 곡선이라, 반쯤 지나면 거의 다 비켜났다.
+      // 빠르게 시작해 느리게 앉는 곡선이라, 삼분의 일쯤이면 거의 다 비켜났다. 거기서부터 끝까지 옅게 나타나 맨 끝에 툭 생기지 않는다.
       if (!inside || was.tools.has(el.parentElement!)) {
-        if (crossed(el, r)) go(el, FADE, DUR.fast, undefined, ms / 2);
+        if (crossed(el, r)) go(el, FADE, (ms * 2) / 3, undefined, ms / 3);
         else go(el, FADE, DUR.base);
       }
       continue;
@@ -447,17 +458,62 @@ export function SidePanel(props: SidePanelProps) {
   );
 }
 
+/** 이보다 오래 걸리면 앞 줄의 내용을 걷는다. */
+const KEEP_CONTENT_MS = 250;
+/** 판 본문의 그림. 넘긴 자리와 적힌 값까지 그대로. */
+function pictureOf(el: HTMLElement): HTMLElement {
+  const copy = el.cloneNode(true) as HTMLElement;
+  const to = copy.querySelectorAll<HTMLInputElement>("input, select, textarea");
+  el.querySelectorAll<HTMLInputElement>("input, select, textarea").forEach((n, i) => {
+    to[i]!.value = n.value;
+    to[i]!.checked = n.checked;
+  });
+  asPicture(copy);
+  Object.assign(copy.style, { position: "absolute", left: `${el.offsetLeft}px`, top: `${el.offsetTop}px`, width: `${el.offsetWidth}px`, height: `${el.offsetHeight}px`, pointerEvents: "none", background: "var(--surface)" });
+  const top = el.scrollTop;
+  queueMicrotask(() => (copy.scrollTop = top));
+  return copy;
+}
+
 function PanelBody({ title, description, onClose, onSubmit, top, children, shown, info, footer, bar, titleId, titleTag }: SidePanelProps & { titleId: string; titleTag: "h2" | "dialog" }) {
   const titleClass = "text-[20px] leading-snug font-extrabold tracking-[-0.02em] text-forest";
   const content = useRef<HTMLDivElement>(null);
   const showed = useRef(shown);
+  /** 다른 줄로 옮겨 새 내용을 받는 동안 그 자리에 두는 앞 내용의 그림. */
+  const kept = useRef<HTMLElement | null>(null);
+  const before = useRef<HTMLElement | null>(null);
   useLayoutEffect(() => {
     if (showed.current === shown) return;
+    const was = showed.current;
     showed.current = shown;
-    if (shown != null) play(content.current, [{ opacity: 0 }, { opacity: 1 }], DUR.base);
+    const el = content.current;
+    const copy = before.current;
+    before.current = null;
+    if (shown == null) {
+      if (!el || !copy) return;
+      // 받아 오는 잠깐 동안 판이 하얗게 비지 않게 한다. 오래 걸리면 걷어, 받는 중인 자리를 보인다.
+      el.parentElement!.append(copy);
+      kept.current = copy;
+      const timer = setTimeout(() => drop(copy), KEEP_CONTENT_MS);
+      return () => clearTimeout(timer);
+    }
+    const waited = was == null && !kept.current;
+    if (kept.current) drop(kept.current);
+    // 처음 채워질 때만 스며 나온다. 줄을 옮길 때마다 하면 판이 깜빡인다.
+    if (waited) play(el, [{ opacity: 0 }, { opacity: 1 }], DUR.base);
   }, [shown]);
+  useEffect(() => () => kept.current?.remove(), []);
+  function drop(el: HTMLElement) {
+    el.remove();
+    if (kept.current === el) kept.current = null;
+  }
   const inner = (
-    <>
+    <BeforeChange
+      of={shown ?? null}
+      onChange={() => {
+        before.current = shown == null && content.current && canMove() ? pictureOf(content.current) : null;
+      }}
+    >
       {top && <div className="mx-6 mt-2 flex shrink-0 flex-col items-stretch gap-2">{top}</div>}
       <div ref={content} className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto overscroll-contain px-6 pt-3 pb-3">{children}</div>
       {info && <div className="mr-5 mb-2.5 ml-6 shrink-0">{info}</div>}
@@ -466,7 +522,7 @@ function PanelBody({ title, description, onClose, onSubmit, top, children, shown
       ) : (
         footer && <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-t border-line2 pt-3.5 pr-5 pb-[18px] pl-6">{footer}</div>
       )}
-    </>
+    </BeforeChange>
   );
   return (
     <>
