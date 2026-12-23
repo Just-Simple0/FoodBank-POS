@@ -2,6 +2,7 @@ import path from "node:path";
 import { parse as parseConnectionString } from "pg-connection-string";
 import { MIN_PASSWORD } from "./backup.js";
 import { isLoopback } from "./net.js";
+import { defaultTailscaleBin } from "./tailscale/self.js";
 
 export interface Config {
   databaseUrl: string;
@@ -116,7 +117,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     host,
     port,
     httpsPort,
-    tailscaleBin: (env.TAILSCALE_BIN ?? "tailscale").trim() || "tailscale",
+    tailscaleBin: defaultTailscaleBin(env),
     pgDumpBin: (env.PG_DUMP_BIN ?? "pg_dump").trim() || "pg_dump",
     maxDevicesPerUser,
     webDir: env.WEB_DIR?.trim() ? path.resolve(env.WEB_DIR.trim()) : undefined,

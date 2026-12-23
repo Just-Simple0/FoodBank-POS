@@ -356,7 +356,7 @@
 
 ## 6. 설치와 업데이트 (Windows)
 
-메인 PC와 직원 PC 모두 Windows. 직원 PC는 Tailscale만 설치하고 브라우저로 접속한다. Tailscale은 공식 설치 파일로 따로 설치한다.
+메인 PC와 직원 PC 모두 Windows. 직원 PC는 Tailscale만 설치하고 브라우저로 접속한다. Tailscale은 공식 경로에서 따로 받는다(아래 "메인·직원 PC 쉬운 설치").
 
 설치는 GitHub Releases의 `.exe` 설치 파일 하나로 한다(아래 "`.exe` 설치 파일"). 9단계에서 먼저 만든 Scoop 설치는 #29에서 없앴다. 예전 Scoop 설치에서 옮기는 순서는 install.md의 "예전 설정에서 옮기기".
 
@@ -375,6 +375,14 @@
 - 이 앱 전용 클러스터: `initdb -U postgres -A scram-sha-256 -E UTF8 --locale=C`(관리자 암호는 임시 파일로만 넘기고 지운다) → `listen_addresses='127.0.0.1'` → 임시로 띄워 앱 계정 `pos`(로그인만)와 DB `foodbank_pos`(주인 `pos`, `PUBLIC` 접속 권한 없음) → `pos.env` → 마이그레이션·첫 책임자 → 멈춤. 관리자 암호는 어디에도 남기지 않는다(필요하면 `pg_hba.conf`로 다시 정한다).
 - 설치가 끝나면 설치한 사람 권한을 빼는데, 실패하면 백업 암호는 보여 주되 실패(1)로 끝낸다. `service install`은 등록 전에 설정 폴더를 다시 막고, 막지 못하면 등록하지 않는다. 임시 권한을 준 뒤 중간에 실패해도(initdb, DB 준비, 예외) PostgreSQL을 멈춘 다음 권한을 빼고, 빼지 못하면 따로 알린다.
 - PostgreSQL은 설치 파일이 16으로 고정해 넣는다. 큰 버전이 바뀌면 데이터 폴더를 그대로 못 쓰므로 업데이트로 올리지 않는다. 큰 버전 올리기는 따로(덤프 → 새 클러스터 → 되살리기).
+
+### 메인·직원 PC 쉬운 설치 (#52)
+- Tailscale은 우리 설치 파일에 넣지 않고(약관) 그 PC가 공식 경로에서 직접 받는다: winget `Tailscale.Tailscale`, 안 되면 pkgs.tailscale.com의 안정판 목록에서 고른 MSI. MSI는 관리자·SYSTEM만 쓰는 새 폴더에 받아 Authenticode 서명(Valid, 조직이 하나뿐이고 정확히 `Tailscale Inc.`)을 확인한 뒤 설치하고, 깐 `tailscale.exe`의 서명도 본다. winget.exe는 PATH가 아니라 Windows 앱 폴더에서 찾는다(`server/src/ops/tailscale-install.ts`).
+- 메인 PC 마법사(`main-pc.ts`): `pos setup`이 설치할 수 있는 PC인지 확인한 뒤, 아무것도 만들기 전에 부른다. `pos prepare`로 따로 다시 할 수 있다. 표준 입력과 출력이 모두 터미널일 때만 돈다. 못 끝낸 것은 남은 일로 보여 주고 설치는 막지 않는다(앱은 Tailscale이 준비될 때까지 스스로 다시 본다).
+- 방금 깐 Tailscale은 PC를 다시 시작하기 전까지 서비스의 PATH에 없을 수 있어, `TAILSCALE_BIN`이 없으면 `%ProgramFiles%\Tailscale\tailscale.exe`를 먼저 찾고 없을 때 PATH를 쓴다.
+- 직원 PC 준비 파일(`pos staff-kit`, `staff-kit.ts`·`staff-kit-script.ts`): cmd 머리와 PowerShell 본문이 든 파일 하나. cmd 머리는 영문만 쓰고 PowerShell이 자기 파일을 UTF-8로 읽어, 코드 페이지와 상관없이 한글이 깨지지 않는다. 넣는 값은 형식을 확인한 `*.ts.net` 이름과 포트뿐이다.
+- 관리자 창은 설치만 한다. 표준 계정이 다른 관리자 암호로 "예"를 하면 그 창은 다른 Windows 계정이라, 로그인·초대·바로가기는 처음 연 창에서 한다. 관리자 창은 본문의 임시 사본을 읽고 SHA-256이 다르면 돌리지 않는다. 설치 프로그램이 관리자 계정으로 띄운 Tailscale 창은 닫는다(남으면 직원 계정에서 '다른 사용자가 쓰는 중'이 된다).
+- 시험: Windows CI의 단위 테스트가 PowerShell 5.1로 구문, `.cmd` 실행(한글·빈칸 경로), 서명 판정, 관리자 명령의 해시 확인, 가짜 `tailscale`로 처음부터 끝까지와 다시 실행을 본다. 실제 설치·로그인·관리자 허용 창은 시험 PC에서 사람이 본다.
 
 ### `pos service`
 - PostgreSQL: `pg_ctl register -N FoodBankPOS-PostgreSQL -S auto`(LocalSystem), 실패하면 1분 뒤 다시 시작(`sc failure`, 걸지 못하면 알리고 등록은 그대로).
