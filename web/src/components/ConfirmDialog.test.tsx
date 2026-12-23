@@ -40,6 +40,23 @@ describe("ConfirmDialog", () => {
     expect(confirm).toHaveAttribute("aria-keyshortcuts", "Enter");
   });
 
+  it("돌아갈 곳을 따로 주지 않으면 연 단추로 초점이 돌아간다", async () => {
+    function Opener() {
+      const [open, setOpen] = useState(false);
+      return (
+        <>
+          <button onClick={() => setOpen(true)}>열기</button>
+          <ConfirmDialog open={open} onOpenChange={setOpen} title="지울까요?" description="되돌릴 수 없어요." confirmLabel="지우기" onConfirm={() => undefined} />
+        </>
+      );
+    }
+    render(<Opener />);
+    await userEvent.click(screen.getByRole("button", { name: "열기" }));
+    await screen.findByRole("alertdialog");
+    await userEvent.keyboard("{Escape}");
+    await waitFor(() => expect(screen.getByRole("button", { name: "열기" })).toHaveFocus());
+  });
+
   describe("실행하면 창을 띄운 판까지 없어질 때(고객·상품 지우기)", () => {
     let stub: ReturnType<typeof stubAnimate>;
     afterEach(() => {

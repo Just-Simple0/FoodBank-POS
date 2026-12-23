@@ -3,6 +3,7 @@ import { useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from 
 import { ApiError } from "../api/client";
 import { cn } from "../lib/cn";
 import { DUR } from "../lib/motion";
+import { useOpener } from "../lib/useOpener";
 import { Button } from "./Button";
 import { dialogBodyClass, dialogClass, dialogFooterClass, dialogTitleClass, overlayClass } from "./Modal";
 import { LeaveImage } from "./Motion";
@@ -59,6 +60,7 @@ export function ConfirmDialog({
   restoreFocus,
   children,
 }: ConfirmDialogProps) {
+  const opener = useOpener();
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const confirmRef = useRef<HTMLButtonElement>(null);
@@ -117,6 +119,7 @@ export function ConfirmDialog({
             void confirm();
           }}
           onOpenAutoFocus={(e) => {
+            opener.see();
             const field = initialFocus === "content" ? contentRef.current?.querySelector<HTMLElement>("textarea, input, select") : null;
             if (field) {
               e.preventDefault();
@@ -131,7 +134,7 @@ export function ConfirmDialog({
             if (restoreFocus) {
               e.preventDefault();
               restoreFocus();
-            }
+            } else opener.back(e);
           }}
           // 화면이 낮거나 크게 키워도 버튼이 밖으로 밀리지 않게, 창은 화면 높이 안에 두고 본문만 스크롤한다(Modal과 같은 85vh).
           className={cn(dialogClass, wide ? "w-[min(92vw,35rem)]" : "w-[min(92vw,27.5rem)]")}

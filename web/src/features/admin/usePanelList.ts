@@ -1,4 +1,5 @@
 import { useEffect, useRef, type KeyboardEvent } from "react";
+import { GUARD_MS } from "../../lib/pressGuard";
 import { useAdminNav } from "./useAdminNav";
 
 /** ↑↓를 누르고 있을 때 지나가는 줄마다 새로 받지 않게, 잠깐 멈춘 줄만 판에 연다. */
@@ -27,6 +28,8 @@ export function usePanelList({ base, pathOf, openId, panelOpen = openId !== null
   const focusRowsRef = useRef<((id?: string) => boolean | void) | null>(null);
   /** 판이 열릴 때 초점을 가져갈지. ↑↓로 목록을 넘겨 보는 동안에는 초점을 목록에 둔다. */
   const takeFocus = useRef(true);
+  /** 초점을 가져가며 판을 연 때. */
+  const openedAt = useRef(-GUARD_MS);
   const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
   useEffect(() => () => clearTimeout(timer.current), []);
 
@@ -36,6 +39,7 @@ export function usePanelList({ base, pathOf, openId, panelOpen = openId !== null
   const open = (id: number, focus = true) => {
     clearTimeout(timer.current);
     takeFocus.current = focus;
+    if (focus) openedAt.current = performance.now();
     if (id !== openId) nav.open(pathOf(id), panelOpen);
     else if (focus) panelFocus()?.focus();
   };
@@ -88,6 +92,8 @@ export function usePanelList({ base, pathOf, openId, panelOpen = openId !== null
     },
     /** 판을 감싼 자리의 onKeyDown. 좁은 창에서는 목록이 가려져 있어 판에서도 넘길 수 있어야 한다. */
     onPanelKey: (e: KeyboardEvent) => {
+      // 줄에서 Enter를 두 번 치면 둘째가 막 초점을 받은 「닫기」를 눌러 판이 열리자마자 닫힌다.
+      if ((e.key === "Enter" || e.key === " ") && !e.ctrlKey && !e.metaKey && e.target === panelFocus() && performance.now() - openedAt.current < GUARD_MS) return e.preventDefault();
       if ((e.key !== "ArrowDown" && e.key !== "ArrowUp") || e.defaultPrevented || e.ctrlKey || e.metaKey || e.altKey || e.shiftKey || openId === null) return;
       if (!(e.target instanceof HTMLElement) || !e.target.closest("aside") || e.target.closest("table, [role=radiogroup], input, textarea, select")) return;
       const to = neighbor(openId, e.key === "ArrowDown" ? 1 : -1);
