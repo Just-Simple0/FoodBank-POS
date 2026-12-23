@@ -6,7 +6,7 @@ import { HttpError } from "../errors.js";
 import { requireAccess, type AccessDeps } from "../gate.js";
 import { addDays, businessDays, type HolidayCalendar } from "../holidays.js";
 import { dayKey, kstDate, kstStartSql, monthRange } from "../kst.js";
-import { handlerNameSql, listHandlers } from "../provision-store.js";
+import { handlerNameSql, listHandlers, waitingRequest } from "../provision-store.js";
 import { text } from "../text.js";
 import { monthNumbers } from "../today.js";
 import { monthVisit } from "./customers.js";
@@ -300,7 +300,7 @@ function lifeSql(req: Request, qy: z.infer<typeof lifeQuery>, paged: boolean, ma
   const params: unknown[] = [qy.quarter];
   const join = manager ? "LEFT JOIN customers c ON c.id = p.customer_id" : "JOIN customers c ON c.id = p.customer_id AND c.status = '지원'";
   // 담당자는 이용자구분·분류를 보지 않는다(설계 3장). 검색에서도 뺀다.
-  const fields: Record<string, SearchField> = { name: { expr: "l.name" }, birth: { expr: "l.birth_text", date: true }, gender: { expr: "l.gender" } };
+  const fields: Record<string, SearchField> = { name: { expr: "l.name" }, birth: { expr: "l.birth_text", date: true }, date: { expr: "l.at_text", date: true, exact: "l.day_text" }, gender: { expr: "l.gender" } };
   if (manager) Object.assign(fields, { userType: { expr: "l.user_type" }, category: { expr: "l.category" } });
   const where = searchWhere(qy, fields, params);
   const order = {
@@ -320,6 +320,8 @@ function lifeSql(req: Request, qy: z.infer<typeof lifeQuery>, paged: boolean, ma
              COALESCE(c.name, p.customer_name) AS name,
              COALESCE(c.birth, p.customer_birth)::text AS birth,
              ${dot("COALESCE(c.birth, p.customer_birth)")} AS birth_text,
+             to_char(p.provided_at AT TIME ZONE 'Asia/Seoul', 'YYYY.MM.DD HH24:MI') AS at_text,
+             to_char(p.provided_at AT TIME ZONE 'Asia/Seoul', 'YYYY.MM.DD') AS day_text,
              c.gender, c.user_type, c.category
         FROM provisions p ${join}
        WHERE p.lifelove AND p.quarter_key = $1
@@ -435,7 +437,9 @@ export function statsRouter(pool: Pool, deps: AccessDeps, now: () => Date, holid
       const provision = (await provisionRows(c, rows))[0];
       if (!provision) throw provisionNotFound();
       const cust = await c.query<{ id: number; gender: string | null; phone: string | null }>("SELECT id, gender, phone_primary AS phone FROM customers WHERE id = $1", [provision.customerId]);
-      return { provision, customer: cust.rows[0] ?? null };
+      // 담당자가 헛걸음하지 않게, 기다리는 승인 요청이 있으면 판을 열 때 알린다.
+      const waiting = isManager(req) ? null : await waitingRequest(c, id);
+      return { provision, customer: cust.rows[0] ?? null, waiting };
     });
     res.json(out);
   });

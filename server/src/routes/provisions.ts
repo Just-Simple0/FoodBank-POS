@@ -21,6 +21,7 @@ import {
   loadTarget,
   planChanges,
   provisionStale,
+  refuseSecondRequest,
   type ProvisionTarget,
 } from "../provision-store.js";
 import { text } from "../text.js";
@@ -530,6 +531,7 @@ export function provisionsRouter(pool: Pool, deps: AccessDeps, now: () => Date):
       checkVisible(manager, target, customers);
       if (target.version !== body.version) throw provisionStale();
       const changes = planChanges(target, body);
+      if (!manager) await refuseSecondRequest(c, id);
       const next = changes.customerId ? checkNewCustomer(manager, changes.customerId.to, customers) : undefined;
       const handler = changes.handledBy ? await checkHandler(c, changes.handledBy.to) : undefined;
       if (!manager) {
@@ -569,6 +571,7 @@ export function provisionsRouter(pool: Pool, deps: AccessDeps, now: () => Date):
       checkVisible(manager, target, customers);
       if (target.version !== version) throw provisionStale();
       if (!manager) {
+        await refuseSecondRequest(c, id);
         const approvalId = await requestApproval(
           c,
           { type: "provision_delete", targetId: id, payload: { version, summary: summaryOf(target) } },
@@ -595,6 +598,7 @@ export function provisionsRouter(pool: Pool, deps: AccessDeps, now: () => Date):
       if (target.version !== version) throw provisionStale();
       if (!target.lifelove) throw new HttpError(409, "NOT_LIFELOVE", "생명사랑으로 제공한 기록이 아니에요.");
       if (!manager) {
+        await refuseSecondRequest(c, id);
         const approvalId = await requestApproval(
           c,
           { type: "lifelove_delete", targetId: id, payload: { version, summary: summaryOf(target) } },

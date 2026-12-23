@@ -66,6 +66,29 @@ const provisionNotFound = () => new HttpError(404, "PROVISION_NOT_FOUND", "제�
 const customerNotFound = () => new HttpError(404, "CUSTOMER_NOT_FOUND", "고객을 찾지 못했어요.");
 export const provisionStale = () => new HttpError(409, "STALE", "그사이 다른 자리에서 이 제공을 바꿨어요. 목록을 새로 불러와 주세요.");
 
+const WAITING_FOR: Record<string, string> = {
+  provision_update: "이 제공을 고치는",
+  provision_delete: "이 제공을 지우는",
+  lifelove_delete: "이 제공의 생명사랑 표시를 지우는",
+};
+/** 이 제공에 기다리는 승인 요청이 있으면 그 안내. 없으면 null. */
+export async function waitingRequest(db: Pick<Client, "query">, id: number): Promise<string | null> {
+  const { rows } = await db.query<{ type: string }>(
+    "SELECT type FROM approvals WHERE type = ANY($1::text[]) AND target_id = $2 AND status = 'pending' ORDER BY id LIMIT 1",
+    [[...PROVISION_APPROVAL_TYPES], String(id)],
+  );
+  return rows[0] ? `${WAITING_FOR[rows[0].type]} 승인 요청이 이미 기다리고 있어요.` : null;
+}
+/**
+ * 담당자의 요청은 한 제공에 하나만 기다린다. 종류가 달라도 막는다: 하나를 승인하면 판(version)이 바뀌거나 제공이 지워져 다른 하나는 어차피 승인할 수 없다.
+ * 같은 제공을 두 번 눌러 동시에 와도 하나만 남게 제공마다 차례로 본다.
+ */
+export async function refuseSecondRequest(c: Client, id: number): Promise<void> {
+  await c.query("SELECT pg_advisory_xact_lock(hashtext('provision-request:' || $1))", [String(id)]);
+  const waiting = await waitingRequest(c, id);
+  if (waiting) throw new HttpError(409, "ALREADY_REQUESTED", waiting);
+}
+
 /** 담당자는 지원 중인 고객의 기록만 다룬다(설계 3장). 고객이 지워진 기록은 책임자만. */
 export function checkVisible(manager: boolean, target: ProvisionTarget, customers: Map<number, CustomerRef>) {
   if (manager) return;

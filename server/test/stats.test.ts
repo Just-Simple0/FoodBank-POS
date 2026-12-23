@@ -559,6 +559,19 @@ describe("생명사랑", () => {
     assert.equal((await as(manager).get("/api/stats/lifelove", { quarter: "2026-Q4", q: "독거" })).body.total, 1);
   });
 
+  it("제공일로도 찾는다: 화면에 보이는 모양의 날짜·시각, 날짜만으로 정확히", async () => {
+    const a = await customer("가나다");
+    const b = await customer("라마바");
+    const p1 = await prov(a, "2026-10-05T01:00:00Z", [["쌀", 1, 1]], { lifelove: true }); // 10:00 KST
+    const p2 = await prov(b, "2026-10-05T15:30:00Z", [["쌀", 1, 1]], { lifelove: true }); // 10월 6일 00:30 KST
+    const ids = async (q: object) => (await as(staff).get("/api/stats/lifelove", { quarter: "2026-Q4", ...q })).body.lifelove.map((r: { id: number }) => r.id);
+    assert.deepEqual(await ids({ field: "date", fq: "2026. 10. 5." }), [p1]);
+    assert.deepEqual(await ids({ field: "date", fq: "2026. 10. 6. 00:30" }), [p2]);
+    assert.deepEqual(await ids({ field: "date", fq: "2026. 10. 6.", exact: "1" }), [p2]);
+    assert.deepEqual(await ids({ field: "date", fq: "10. 5.", exact: "1" }), []);
+    assert.deepEqual(await ids({ q: "10. 5." }), [p1]);
+  });
+
   it("담당자의 내려받기에도 지원 고객만, 숨긴 칸 없이", async () => {
     const a = await customer("가나다", { userType: "기초", category: "독거" });
     const s2 = await customer("사아자", { status: "중단" });
@@ -677,10 +690,12 @@ describe("제공 고치기", () => {
     await pool.query("UPDATE customers SET status = '중단' WHERE id = $1", [b]);
     assert.equal((await as(manager).post(`/api/admin/approvals/${r1.body.approval.id}/approve`)).body.error, "CUSTOMER_NOT_SUPPORTED");
     await pool.query("UPDATE customers SET status = '지원' WHERE id = $1", [b]);
-    const r2 = await as(staff).post(`/api/provisions/${id}/delete`, { version: 0 });
-    assert.equal((await as(manager).patch(`/api/provisions/${id}`, { version: 0, handledBy: "manager@example.com" })).status, 200);
+    // 한 제공에는 요청이 하나만 기다리므로 다른 제공으로 본다.
+    const id2 = await prov(a, "2026-12-11T01:00:00Z");
+    const r2 = await as(staff).post(`/api/provisions/${id2}/delete`, { version: 0 });
+    assert.equal((await as(manager).patch(`/api/provisions/${id2}`, { version: 0, handledBy: "manager@example.com" })).status, 200);
     assert.equal((await as(manager).post(`/api/admin/approvals/${r2.body.approval.id}/approve`)).body.error, "STALE");
-    assert.equal(await version(id), 1);
+    assert.equal(await version(id2), 1);
     await pool.query("DELETE FROM provisions WHERE id = $1", [id]);
     assert.equal((await as(manager).post(`/api/admin/approvals/${r1.body.approval.id}/approve`)).body.error, "TARGET_GONE");
   });
@@ -867,6 +882,44 @@ describe("제공 지우기·생명사랑 취소", () => {
     const p = (await pool.query("SELECT lifelove, version FROM provisions WHERE id = $1", [id])).rows[0];
     assert.deepEqual(p, { lifelove: false, version: 1 });
     assert.equal((await as(manager).get("/api/stats/lifelove", { quarter: "2026-Q4" })).body.total, 0);
+  });
+
+  it("담당자의 요청은 한 제공에 하나만 기다린다. 종류가 달라도, 동시에 와도. 거부·취소하면 다시 요청할 수 있다", async () => {
+    const a = await customer("가나다");
+    const b = await customer("라마바");
+    const id = await prov(a, "2026-12-10T01:00:00Z", [["쌀", 1, 1]], { lifelove: true });
+    const other = await prov(b, "2026-12-10T02:00:00Z");
+    const send = {
+      edit: () => as(staff).patch(`/api/provisions/${id}`, { version: 0, handledBy: "manager@example.com" }),
+      del: () => as(staff).post(`/api/provisions/${id}/delete`, { version: 0 }),
+      life: () => as(staff).post(`/api/provisions/${id}/lifelove-cancel`, { version: 0 }),
+    };
+    const waiting = async (who = staff, of = id) => (await as(who).get(`/api/stats/provisions/${of}`)).body.waiting;
+    assert.equal(await waiting(), null);
+
+    const said = { edit: "이 제공을 고치는", del: "이 제공을 지우는", life: "이 제공의 생명사랑 표시를 지우는" };
+    for (const first of ["edit", "del", "life"] as const) {
+      const r = await send[first]();
+      assert.equal(r.status, 202, first);
+      const message = `${said[first]} 승인 요청이 이미 기다리고 있어요.`;
+      for (const second of ["edit", "del", "life"] as const) {
+        const again = await send[second]();
+        assert.deepEqual([again.status, again.body.error, again.body.message], [409, "ALREADY_REQUESTED", message], `${first} 뒤 ${second}`);
+      }
+      // 판을 열면 미리 안다. 바로 고치는 책임자와 다른 제공에는 말하지 않는다
+      assert.equal(await waiting(), message);
+      assert.equal(await waiting(manager), null);
+      assert.equal(await waiting(staff, other), null);
+      if (first === "del") await as(staff).post(`/api/me/approvals/${r.body.approval.id}/cancel`);
+      else await as(manager).post(`/api/admin/approvals/${r.body.approval.id}/reject`, {});
+      assert.equal(await waiting(), null);
+    }
+
+    const both = await Promise.all([send.del(), send.del(), send.life(), send.edit()]);
+    assert.deepEqual(both.map((r) => r.status).sort(), [202, 409, 409, 409]);
+    assert.equal((await pool.query("SELECT count(*)::int AS n FROM approvals WHERE status = 'pending'")).rows[0].n, 1);
+    // 다른 제공은 상관없다
+    assert.equal((await as(staff).post(`/api/provisions/${other}/delete`, { version: 0 })).status, 202);
   });
 
   it("같은 제공을 두 자리에서 동시에 고치면 하나만 된다", async () => {
