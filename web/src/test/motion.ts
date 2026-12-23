@@ -36,6 +36,33 @@ export function stubAnimate() {
   return { played, restore: () => void delete proto.animate };
 }
 
+/**
+ * jsdom은 styles.css를 읽지 않아 창이 닫히라는 말에 바로 사라진다. 진짜 브라우저에서는 dialog-out이 도는 동안 data-state="closed"인 채 남아 있고,
+ * 그사이 창을 띄운 판이 없어지기도 한다. 그 때를 흉내 낸다. runs를 false로 하면 다 옅어진 뒤와 같다.
+ */
+export function stubDialogStyles() {
+  const state = { runs: true };
+  const moving = (el: Element) => el.matches(".dialog, .overlay") && !el.hasAttribute("data-leaving");
+  const real = window.getComputedStyle.bind(window);
+  vi.spyOn(window, "getComputedStyle").mockImplementation((el, pseudo) => {
+    const style = real(el, pseudo);
+    if (!moving(el)) return style;
+    return new Proxy(style, {
+      get(t, k) {
+        if (k === "animationName") return el.getAttribute("data-state") === "closed" ? "out" : "in";
+        if (k === "opacity") return el.getAttribute("data-state") === "closed" ? "0.75" : "1";
+        const v = Reflect.get(t, k, t) as unknown;
+        return typeof v === "function" ? (v.bind(t) as unknown) : v;
+      },
+    });
+  });
+  const proto = Element.prototype as { getAnimations?: unknown };
+  proto.getAnimations = function (this: Element) {
+    return moving(this) && this.getAttribute("data-state") === "closed" ? [{ playState: state.runs ? "running" : "finished", currentTime: 40 }] : [];
+  };
+  return { state, restore: () => void delete proto.getAnimations };
+}
+
 /** 움직임 줄이기를 켠 PC처럼. */
 export const stubReducedMotion = () =>
   vi.stubGlobal("matchMedia", (q: string) => ({ matches: q.includes("prefers-reduced-motion"), media: q, addEventListener: () => {}, removeEventListener: () => {} }));

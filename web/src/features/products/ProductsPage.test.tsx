@@ -5,6 +5,7 @@ import type { PolicyBoard, ProductImportPreview, ProductPage, ProductView } from
 import { writeSheet } from "../../lib/xlsx";
 import { mockFetch } from "../../test/fetchMock";
 import { me } from "../../test/fixtures";
+import { stubAnimate, stubDialogStyles } from "../../test/motion";
 import { renderApp } from "../../test/render";
 
 // 모두 지어낸 가짜 데이터. 바코드는 200으로 시작하는 매장 내부용 번호.
@@ -364,6 +365,33 @@ describe("상품 목록", () => {
     expect(JSON.parse(String(del.init!.body))).toEqual({ version: "v1" });
     // 판이 닫히고 초점은 다음 줄로
     await waitFor(() => expect(row(2)).toHaveFocus());
+  });
+
+  it("지우면 판이 없어져도 묻던 창과 가림막은 그 자리에서 이어서 옅어진다", async () => {
+    const user = userEvent.setup();
+    routes({
+      "GET /api/products/1": () => ({ body: { product: prod() } }),
+      "POST /api/products/1/delete": () => ({ body: { deleted: 1 } }),
+    });
+    const { played, restore } = stubAnimate();
+    const css = stubDialogStyles();
+    vi.spyOn(Element.prototype, "getBoundingClientRect").mockReturnValue(new DOMRect(300, 200, 440, 200));
+    try {
+      renderApp("/products");
+      await openRow(user, "쌀 10kg");
+      await user.click(await within(await panel("상품 정보")).findByRole("button", { name: "상품 지우기" }));
+      await user.click(within(await screen.findByRole("alertdialog")).getByRole("button", { name: "상품 지우기" }));
+      for (const name of [".overlay", ".dialog"]) {
+        const left = await waitFor(() => document.querySelector(`${name}[data-leaving]`) ?? expect.fail(`${name} 없음`));
+        const fade = played.find((p) => p.el === left)!;
+        expect(fade.frames).toMatchObject([{ opacity: "0.75" }, { opacity: 0 }]);
+        fade.finish();
+      }
+      expect(document.querySelector(".overlay, .dialog")).toBeNull();
+    } finally {
+      css.restore();
+      restore();
+    }
   });
 
   it("엑셀을 미리 보고, 바뀌는 값을 보여 준 뒤 반영한다", async () => {

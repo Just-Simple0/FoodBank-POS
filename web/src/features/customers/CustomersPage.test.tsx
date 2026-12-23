@@ -5,7 +5,7 @@ import type { CustomerDetail, CustomerPage, CustomerView, ImportPreview } from "
 import { writeSheet } from "../../lib/xlsx";
 import { mockFetch } from "../../test/fetchMock";
 import { me } from "../../test/fixtures";
-import { stubGlow } from "../../test/motion";
+import { stubAnimate, stubDialogStyles, stubGlow } from "../../test/motion";
 import { renderApp } from "../../test/render";
 
 // 모두 지어낸 가짜 데이터.
@@ -957,6 +957,34 @@ describe("고객 추가·고치기", () => {
     await noPanel();
     await waitFor(() => expect(screen.getByText("이바다").closest("tr")).toHaveFocus());
     expect(JSON.parse(String(calls.find((c) => c.url === "/api/customers/7/delete")!.init!.body))).toEqual({ version: "v1" });
+  });
+
+  it("지우면 판이 없어져도 묻던 창과 가림막은 그 자리에서 이어서 옅어진다", async () => {
+    const user = userEvent.setup();
+    routes({
+      "GET /api/customers/7": () => ({ body: { customer: detail() } }),
+      "POST /api/customers/7/delete": () => ({ body: { deleted: 7 } }),
+    });
+    const { played, restore } = stubAnimate();
+    const css = stubDialogStyles();
+    vi.spyOn(Element.prototype, "getBoundingClientRect").mockReturnValue(new DOMRect(300, 200, 440, 200));
+    try {
+      renderApp("/customers");
+      await user.click(await screen.findByText("김하늘"));
+      await user.click(await within(await panel()).findByRole("button", { name: "고객 지우기" }));
+      await user.click(within(await screen.findByRole("alertdialog")).getByRole("button", { name: "고객 지우기" }));
+      await noPanel();
+      for (const name of [".overlay", ".dialog"]) {
+        const left = await waitFor(() => document.querySelector(`${name}[data-leaving]`) ?? expect.fail(`${name} 없음`));
+        const fade = played.find((p) => p.el === left)!;
+        expect(fade.frames).toMatchObject([{ opacity: "0.75" }, { opacity: 0 }]);
+        fade.finish();
+      }
+      expect(document.querySelector(".overlay, .dialog")).toBeNull();
+    } finally {
+      css.restore();
+      restore();
+    }
   });
 });
 

@@ -91,9 +91,26 @@ export function MotionItem({ place, ...rest }: Omit<ComponentProps<typeof m.li>,
 /** 고른 것의 표시(탭 밑줄, 조각 바탕)가 앞 자리에서 옮겨 온다. */
 export const markMotion = (moves: boolean, id: string, place: string) => (moves ? { layoutId: id, layoutDependency: place, transition: MOVE } : {});
 
+/** 닫히는 움직임(styles.css)이 아직 돌고 있으면 남은 시간. 다 돌았거나 없으면 null. */
+function leftOf(el: Element): number | null {
+  const a = el.getAnimations?.().find((x) => x.playState === "running");
+  if (!a) return null;
+  const all = a.effect?.getComputedTiming().endTime;
+  return Math.max(1, Number(all ?? DUR.fast) - Number(a.currentTime ?? 0));
+}
+
+/** 줄어드는 중이어도 줄기 전의 자리와, 지금 얼마나 줄었는지. 줄어든 폭으로 다시 짜면 글이 다음 줄로 넘어갈 수 있다. */
+function unscaled(el: HTMLElement): { rect: DOMRect; scale: number } {
+  const r = el.getBoundingClientRect();
+  const w = el.offsetWidth;
+  if (!w || Math.abs(w - r.width) < 1) return { rect: r, scale: 1 };
+  const h = el.offsetHeight;
+  return { rect: new DOMRect(r.left - (w - r.width) / 2, r.top - (h - r.height) / 2, w, h), scale: r.width / w };
+}
+
 /**
  * 떠 있는 판이나 창을 부르는 쪽이 통째로 지웠을 때(지우고 나면 그 창을 띄운 판까지 없어진다) 나가는 모습만 그림으로 남긴다. 가림막도 함께 옅어진다.
- * 창 안에 둔다. 스스로 닫히는 중이면(data-state="closed") 이미 옅어지고 있으니 아무 일도 하지 않는다.
+ * 창 안에 둔다. 스스로 닫히다가 다 옅어져 없어지는 것이면 아무 일도 하지 않고, 닫히는 도중에 판과 함께 지워지면(주소가 한 박자 늦게 바뀐다) 그때 모습에서 이어서 나간다.
  */
 export function LeaveImage({
   box,
@@ -120,14 +137,19 @@ export function LeaveImage({
     () => () => {
       if (!shown.current || !canMove()) return;
       const [el, back] = shown.current;
-      if (el.dataset.state === "closed") return;
-      const at = el.getBoundingClientRect();
+      const closing = el.dataset.state === "closed";
+      if (closing && !leftOf(el)) return;
+      const at = unscaled(el);
+      const from = closing ? { opacity: getComputedStyle(el).opacity, transform: `scale(${at.scale})` } : { transform: "none" };
+      const scrimFrom = closing ? { opacity: getComputedStyle(back).opacity } : {};
+      const time = closing ? (leftOf(el) ?? ms) : ms;
+      const scrimTime = closing ? (leftOf(back) ?? scrimMs) : scrimMs;
       const restore = keepScroll(el);
       queueMicrotask(() => {
         if (el.isConnected) return;
         const { body } = document;
-        leaveBehind(back, body, new DOMRect(0, 0, window.innerWidth, window.innerHeight), [{}, { opacity: 0 }], scrimMs, undefined, 40);
-        leaveBehind(el, body, at, [{ transform: "none" }, out(at)], ms, ease, 50);
+        leaveBehind(back, body, new DOMRect(0, 0, window.innerWidth, window.innerHeight), [scrimFrom, { opacity: 0 }], scrimTime, undefined, 40);
+        leaveBehind(el, body, at.rect, [from, out(at.rect)], time, ease, 50);
         restore();
       });
     },
