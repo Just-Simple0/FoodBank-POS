@@ -11,9 +11,9 @@ import { PanelBar, SidePanel } from "../../components/SidePanel";
 import { Tag } from "../../components/Tag";
 import { toastError, toastSuccess } from "../../components/toast";
 import { cn } from "../../lib/cn";
-import { formatDateTime, formatDay, formatMonthDay, formatPhone, todayKst } from "../../lib/format";
+import { formatDateTime, formatDay, formatPhone } from "../../lib/format";
 import { josa } from "../../lib/josa";
-import { itemsBrief } from "../admin/labels";
+import { itemsBrief, shortWhen } from "../admin/labels";
 import { CandidateSearch } from "./CandidateSearch";
 import { points, REQUESTED, withFallback } from "./messages";
 import { quarterText } from "./periods";
@@ -408,7 +408,7 @@ function SwapLine({ what, when, items, total, from, to }: { what: string; when: 
     <>
       <dt className="font-bold text-mut">{what}</dt>
       <dd className="min-w-0 break-words">
-        {`${formatMonthDay(todayKst(new Date(when)))} · ${itemsBrief(items)} · ${points(total)}`}
+        {`${shortWhen(when)} · ${itemsBrief(items)} · ${points(total)}`}
         <span className="ml-2 inline-block">
           <span className="text-mut line-through">{from}</span> → <b className="text-forest">{to}</b>
         </span>

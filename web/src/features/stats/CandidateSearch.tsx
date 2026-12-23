@@ -5,9 +5,10 @@ import { inputClass } from "../../components/Field";
 import { Icon } from "../../components/Icon";
 import { Kbd } from "../../components/Kbd";
 import { cn } from "../../lib/cn";
-import { formatDay, formatMonthDay, formatPhone, todayKst } from "../../lib/format";
+import { formatDay, formatPhone } from "../../lib/format";
 import { josa } from "../../lib/josa";
-import { itemsBrief } from "../admin/labels";
+import { itemsBrief, shortWhen } from "../admin/labels";
+import { points } from "./messages";
 
 /** 서버가 한 번에 주는 최대 수. */
 const MAX = 20;
@@ -171,7 +172,8 @@ export function CandidateSearch({
                   </span>
                   {swap && (
                     <span className="num block text-[13px] text-mut">
-                      {formatMonthDay(todayKst(new Date(swap.providedAt)))}에 받음 · {itemsBrief(swap.items)}
+                      {/* 하루에 두 번 받은 고객도 가리게 시각까지. */}
+                      {`${shortWhen(swap.providedAt)}에 받음 · ${itemsBrief(swap.items)} · ${points(swap.total)}`}
                     </span>
                   )}
                 </span>

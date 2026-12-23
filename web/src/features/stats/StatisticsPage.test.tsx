@@ -346,7 +346,7 @@ describe("제공 내역", () => {
     renderApp("/records");
     const panel = await openPanel(user);
     await user.type(within(panel).getByRole("combobox", { name: "고객" }), "이바");
-    const got = await within(panel).findByRole("option", { name: /이바람.*12월 3일에 받음 · 라면 외 1개.*맞바꾸기/ });
+    const got = await within(panel).findByRole("option", { name: /이바람.*12\. 3\. 10:00에 받음 · 라면 외 1개 · 6점.*맞바꾸기/ });
     // 위에 있어도, 그냥 옮길 수 있는 고객에서 시작한다.
     expect(within(panel).getByRole("option", { name: /이바다/ })).toHaveAttribute("aria-selected", "true");
     await user.keyboard("{ArrowDown}");
@@ -354,10 +354,36 @@ describe("제공 내역", () => {
     await user.keyboard("{Enter}");
     expect(within(panel).getByText("맞바꿀 고객")).toBeInTheDocument();
     expect(within(panel).getByText("이 제공").nextElementSibling).toHaveTextContent(/김하늘 → 이바람$/);
-    expect(within(panel).getByText("맞바꿀 제공").nextElementSibling).toHaveTextContent(/^12월 3일 · 라면 외 1개 · 6점\s*이바람 → 김하늘$/);
+    expect(within(panel).getByText("맞바꿀 제공").nextElementSibling).toHaveTextContent(/^12\. 3\. 10:00 · 라면 외 1개 · 6점\s*이바람 → 김하늘$/);
     await user.keyboard("{Control>}{Enter}{/Control}");
     expect((await screen.findAllByText("두 제공의 고객을 맞바꿨어요.")).length).toBeGreaterThan(0);
     expect(body(calls, "/api/provisions/7")).toEqual({ version: 1, swapWith: { id: 21, version: 3 } });
+  });
+
+  it("같은 고객이 같은 날 같은 것을 두 번 받았어도 시각으로 가려 고른다(#21)", async () => {
+    const user = userEvent.setup();
+    const first = swapCand().swaps[0]!;
+    const calls = base(me(), {
+      "GET /api/stats/provisions/7/candidates": () => ({ body: { customers: [swapCand({ swaps: [first, { ...first, id: 22, version: 0, providedAt: "2026-12-03T05:30:00Z" }] })] } }),
+      "PATCH /api/provisions/7": () => ({ body: { provision: { id: 7, version: 2 } } }),
+    });
+    renderApp("/records");
+    const panel = await openPanel(user);
+    const input = within(panel).getByRole("combobox", { name: "고객" });
+    await user.type(input, "이바");
+    const list = () => within(panel).findByRole("listbox", { name: "고객 목록" });
+    expect((await within(await list()).findAllByRole("option")).map((o) => /12\. 3\. \d\d:\d\d/.exec(o.textContent)?.[0])).toEqual(["12. 3. 10:00", "12. 3. 14:30"]);
+    await user.keyboard("{Enter}");
+    const other = () => within(panel).getByText("맞바꿀 제공").nextElementSibling;
+    expect(other()).toHaveTextContent(/^12\. 3\. 10:00 ·/);
+    await user.click(within(panel).getByRole("button", { name: "되돌리기" }));
+    await user.type(within(panel).getByRole("combobox", { name: "고객" }), "이바");
+    await within(await list()).findAllByRole("option");
+    await user.keyboard("{ArrowDown}{Enter}");
+    expect(other()).toHaveTextContent(/^12\. 3\. 14:30 ·/);
+    await user.click(within(panel).getByRole("button", { name: "저장" }));
+    await screen.findAllByText("두 제공의 고객을 맞바꿨어요.");
+    expect(body(calls, "/api/provisions/7")).toEqual({ version: 1, swapWith: { id: 22, version: 0 } });
   });
 
   it("맞바꾸기를 되돌리고 다른 고객을 고르면 옮기기로 보낸다", async () => {
