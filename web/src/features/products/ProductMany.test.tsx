@@ -274,6 +274,14 @@ describe("상품 여러 개 이어서 추가(#38)", () => {
     await waitFor(() => expect(rows()[1]).toHaveFocus());
     expect(go).toBeDisabled();
     expect(router.state.location.pathname).toBe("/products/new");
+    // 사이에 줄표만 넣은 것은 같은 바코드다. 고친 것으로 보고 돌려놓지 않는다.
+    await user.keyboard("{Enter}");
+    const code = input("바코드");
+    await user.clear(code);
+    await user.type(code, `${B.slice(0, 3)}-${B.slice(3)}`);
+    await user.click(side().getByRole("button", { name: "고치기 끝" }));
+    expect(side().getByRole("button", { name: "고치기 끝" })).toBeInTheDocument();
+    expect(code).toHaveFocus();
   });
 
   it("답을 못 받으면 같은 요청 번호로 다시 보내고, 두 번 누름은 한 번만 보낸다", async () => {

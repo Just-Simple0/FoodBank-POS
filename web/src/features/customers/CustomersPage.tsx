@@ -20,6 +20,7 @@ import { cn } from "../../lib/cn";
 import { formatDay, formatPhone, todayKst } from "../../lib/format";
 import { josa } from "../../lib/josa";
 import { useSlashFocus } from "../../lib/useSlashFocus";
+import { useKeepSaved } from "../../lib/savedRows";
 import { CustomerEditor, type EditorTarget } from "./CustomerEditor";
 import { ImportPage } from "./ImportPage";
 import { StatusTag } from "./StatusTag";
@@ -90,6 +91,7 @@ function CustomerList({ target, fromImport }: { target: EditorTarget | null; /**
   // 방금 추가했으면 그 고객들을 맨 앞에 둔다(이름 순서로는 어디 있는지 찾아야 한다). 찾는 조건을 바꾸면 푼다.
   const added = useJustAdded();
   const list = useCustomerList(added.ids.length ? { ...params, first: added.ids } : params);
+  useKeepSaved("customers", list.isError);
   const [exporting, setExporting] = useState(false);
   const openId = target?.kind === "edit" ? target.id : null;
 

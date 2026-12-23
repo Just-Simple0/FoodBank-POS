@@ -23,6 +23,23 @@ export function markSaved(list: SavedList, ids: readonly number[], columns: read
   setTimeout(() => tables.forEach((look) => look()), SETTLE_MS + 10);
 }
 
+/**
+ * 목록을 받지 못해 표 대신 오류 카드가 보이는 동안(failed) 저장한 줄을 잊지 않게 한다. 표가 돌아오면 거기서부터 다시 센다.
+ */
+export function useKeepSaved(list: SavedList, failed: boolean) {
+  useEffect(() => {
+    if (!failed) return;
+    const mine = () => [...waiting].filter(([key]) => key.startsWith(`${list}/`)).map(([, w]) => w);
+    const keep = () => mine().forEach((w) => (w.until = Infinity));
+    keep();
+    tables.add(keep);
+    return () => {
+      tables.delete(keep);
+      for (const w of mine()) if (w.until === Infinity) w.until = Date.now() + KEEP_MS;
+    };
+  }, [list, failed]);
+}
+
 /** 시험이 다음 시험에 저장한 줄을 남기지 않게. */
 export const resetSavedRowsForTest = () => waiting.clear();
 

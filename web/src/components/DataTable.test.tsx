@@ -3,7 +3,7 @@ import { act, fireEvent, render, screen, waitFor, within } from "@testing-librar
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { DUR } from "../lib/motion";
-import { markSaved } from "../lib/savedRows";
+import { markSaved, useKeepSaved } from "../lib/savedRows";
 import { stubAnimate, stubReducedMotion } from "../test/motion";
 import { DataTable, pageWindow } from "./DataTable";
 
@@ -361,6 +361,36 @@ describe("줄의 움직임", () => {
     const tinted = stub.played.filter((p) => p.ms === DUR.saved).map((p) => p.el.textContent);
     expect(tinted).toHaveLength(2);
     expect(tinted[1]).toBe("바뀐 이름");
+  });
+
+  it("저장한 뒤 목록을 못 받아 표 대신 오류 카드가 보였어도, 표가 돌아오면 물들인다", () => {
+    vi.useFakeTimers();
+    function Page({ data }: { data?: Row[] }) {
+      useKeepSaved("products", !data);
+      return data ? <DataTable label="표" columns={columns} data={data} getRowId={(r) => String(r.id)} savedList="products" onOpenRow={() => {}} /> : <p>불러오지 못했어요</p>;
+    }
+    const names = () => stub.played.filter((p) => p.ms === DUR.saved).map((p) => p.el.textContent);
+    // 저장이 먼저, 오류 카드가 나중
+    const { rerender } = render(<Page data={some} />);
+    markSaved("products", [2], ["name"]);
+    rerender(<Page />);
+    vi.advanceTimersByTime(20_000);
+    rerender(<Page data={some} />);
+    expect(names()).toHaveLength(2);
+    // 오류 카드가 보이는 동안 저장
+    rerender(<Page />);
+    markSaved("products", [1], ["name"]);
+    vi.advanceTimersByTime(20_000);
+    rerender(<Page data={some} />);
+    expect(names()).toHaveLength(4);
+    // 돌아온 표에 그 줄이 없으면 오래 기다리지 않고 잊는다
+    rerender(<Page />);
+    markSaved("products", [99], ["name"]);
+    vi.advanceTimersByTime(100);
+    rerender(<Page data={some} />);
+    vi.advanceTimersByTime(7000);
+    rerender(<Page data={[...some, { id: 99, name: "늦은 줄" }]} />);
+    expect(names()).toHaveLength(4);
   });
 
   it("판이 열린 줄은 판이 닫힐 때 물들고, 고친 칸은 더 진하다. 움직임 줄이기여도 보인다", () => {

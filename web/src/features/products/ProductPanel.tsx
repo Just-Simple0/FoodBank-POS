@@ -30,7 +30,7 @@ import { formatPoints } from "../../lib/points";
 import { markSaved } from "../../lib/savedRows";
 import { askKey, askOf, checkProducts, ownedBy } from "./check";
 import { FIELDS, LABEL, productFieldId, ProductFields } from "./ProductFields";
-import { BARCODE_REQUIRED, validateProduct, type ProductErrors, type ProductForm } from "./validate";
+import { BARCODE_REQUIRED, tidyBarcode, validateProduct, type ProductErrors, type ProductForm } from "./validate";
 
 export type ProductTarget = { kind: "new" } | { kind: "edit"; id: number };
 
@@ -702,7 +702,7 @@ function RowEditor({ form: from, barcodeProblem, taken, finish, onSave }: { form
   /** 빈 칸·형식과, 점검에서 찾은 겹친 바코드(바코드를 바꾸지 않은 동안). */
   const check = (f: ProductForm, problem: string | undefined): ProductErrors => {
     const e = validateProduct(f).errors;
-    return e.barcode || !problem || f.barcode.trim() !== from.barcode.trim() ? e : { ...e, barcode: problem };
+    return e.barcode || !problem || tidyBarcode(f.barcode) !== tidyBarcode(from.barcode) ? e : { ...e, barcode: problem };
   };
   const [errors, setErrors] = useState<ProductErrors>(() => check(from, barcodeProblem));
   const [madeCode, setMadeCode] = useState<string | null>(null);

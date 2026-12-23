@@ -21,6 +21,7 @@ import { formatCount, formatDay, todayKst } from "../../lib/format";
 import { particle } from "../../lib/josa";
 import { formatPoints } from "../../lib/points";
 import { useSlashFocus } from "../../lib/useSlashFocus";
+import { useKeepSaved } from "../../lib/savedRows";
 import { isStoreBarcode } from "./ean";
 import { ProductPanel, type ProductTarget } from "./ProductPanel";
 import { StateCard } from "./StateCard";
@@ -78,6 +79,7 @@ export function ProductListTab({
   // 방금 추가했으면 그 상품들을 맨 앞에 둔다(이름 순서로는 어디 있는지 찾아야 한다). 찾는 조건을 바꾸면 푼다.
   const added = useJustAdded();
   const list = useProductList(added.ids.length ? { ...params, first: added.ids } : params);
+  useKeepSaved("products", list.isError);
   const categories = useCategories();
   const [exporting, setExporting] = useState(false);
   const searchRef = useRef<HTMLInputElement>(null);

@@ -31,7 +31,7 @@ import { formatCount } from "../../lib/format";
 import { josa } from "../../lib/josa";
 import { usePressGuard } from "../../lib/pressGuard";
 import { useSlashFocus } from "../../lib/useSlashFocus";
-import { markSaved } from "../../lib/savedRows";
+import { markSaved, useKeepSaved } from "../../lib/savedRows";
 import { StateCard } from "../products/StateCard";
 import { usePageKeys } from "../products/usePageKeys";
 import { AddStaffPanel } from "./AddStaffPanel";
@@ -67,6 +67,7 @@ export function UsersTab({ target }: { target: UserTarget | null }) {
   const me = useActiveMe();
   const qc = useQueryClient();
   const users = useUsers();
+  useKeepSaved("users", users.isError);
   const [q, setQ] = useState("");
   const [role, setRole] = useState<RoleFilter>("");
   const [status, setStatus] = useState<StatusFilter>("");
