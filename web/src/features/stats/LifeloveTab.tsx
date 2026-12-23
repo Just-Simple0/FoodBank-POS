@@ -12,6 +12,7 @@ import { Kbd } from "../../components/Kbd";
 import { Note } from "../../components/Note";
 import { Segmented } from "../../components/Segmented";
 import { toastError, toastInfo, toastSuccess } from "../../components/toast";
+import { cn } from "../../lib/cn";
 import { formatDateTime, formatDay } from "../../lib/format";
 import { josa } from "../../lib/josa";
 import { useSlashFocus } from "../../lib/useSlashFocus";
@@ -66,15 +67,15 @@ export function LifeloveTab({ manager }: { manager: boolean }) {
 
   const columns = useMemo<ColumnDef<LifeRow>[]>(
     () => [
-      { id: "name", accessorFn: (r) => r.name, header: "성명", cell: ({ row }) => <b className="block max-w-36 truncate font-bold">{row.original.name}</b> },
-      { id: "birth", accessorFn: (r) => r.birth, header: "생년월일", cell: ({ row }) => <span className="num whitespace-nowrap text-mut">{formatDay(row.original.birth)}</span> },
+      { id: "name", accessorFn: (r) => r.name, header: "성명", meta: { className: "w-[120px] min-[1800px]:w-[180px]" }, cell: ({ row }) => <b className="block truncate font-bold">{row.original.name}</b> },
+      { id: "birth", accessorFn: (r) => r.birth, header: "생년월일", meta: { className: "w-[124px] min-[1800px]:w-[160px]" }, cell: ({ row }) => <span className="num whitespace-nowrap text-mut">{formatDay(row.original.birth)}</span> },
       // 한 분기에 두 번 받은 고객의 두 줄을 가린다.
-      { id: "date", accessorFn: (r) => r.providedAt, header: "제공일시", cell: ({ row }) => <span className="num whitespace-nowrap">{formatDateTime(row.original.providedAt)}</span> },
-      { id: "gender", header: "성별", enableSorting: false, cell: ({ row }) => row.original.gender ?? "-" },
+      { id: "date", accessorFn: (r) => r.providedAt, header: "제공일시", meta: { className: "w-[164px] min-[1800px]:w-[200px]" }, cell: ({ row }) => <span className="num whitespace-nowrap">{formatDateTime(row.original.providedAt)}</span> },
+      { id: "gender", header: "성별", enableSorting: false, meta: { className: manager ? "w-[64px] min-[1800px]:w-[100px]" : undefined }, cell: ({ row }) => row.original.gender ?? "-" },
       ...(manager
         ? ([
-            { id: "userType", header: "이용자구분", enableSorting: false, cell: ({ row }) => <span className="block max-w-56 truncate">{row.original.userType || "-"}</span> },
-            { id: "category", header: "이용자분류", enableSorting: false, cell: ({ row }) => <span className="block max-w-56 truncate">{row.original.category || "-"}</span> },
+            { id: "userType", header: "이용자구분", enableSorting: false, meta: { className: "w-[194px] min-[1800px]:w-[240px]" }, cell: ({ row }) => <span className="block truncate">{row.original.userType || "-"}</span> },
+            { id: "category", header: "이용자분류", enableSorting: false, cell: ({ row }) => <span className="block truncate">{row.original.category || "-"}</span> },
           ] satisfies ColumnDef<LifeRow>[])
         : []),
       {
@@ -152,6 +153,8 @@ export function LifeloveTab({ manager }: { manager: boolean }) {
       <DataTable
         fill
         label="생명사랑 제공 현황"
+        // 좁은 창에서는 열을 줄이지 않고 옆으로 넘긴다.
+        tableClass={cn("table-fixed", manager ? "min-w-[1020px]" : "min-w-[800px]")}
         columns={columns}
         data={data?.lifelove}
         getRowId={(r) => String(r.id)}

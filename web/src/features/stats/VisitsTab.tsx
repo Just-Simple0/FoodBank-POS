@@ -143,7 +143,7 @@ export function VisitsTab({ manager }: { manager: boolean }) {
   const openChip = open ? { key: open.row.key, day: open.day } : null;
   const columns = useMemo<ColumnDef<VisitRow>[]>(() => {
     const narrow = openChip !== null;
-    const name = (r: VisitRow) => (r.name === null ? <span className="text-mut">지워진 고객</span> : <b className="block max-w-36 truncate font-bold">{r.name}</b>);
+    const name = (r: VisitRow) => (r.name === null ? <span className="text-mut">지워진 고객</span> : <b className="block truncate font-bold">{r.name}</b>);
     const chips = (r: VisitRow) => (
       <ul className="flex flex-wrap gap-1.5 py-1" aria-label={`방문 ${r.dates.length}번`}>
         {r.dates.map((d) => {
@@ -187,7 +187,7 @@ export function VisitsTab({ manager }: { manager: boolean }) {
           id: "name",
           accessorFn: (r) => r.name,
           header: "고객",
-          meta: { className: "whitespace-nowrap" },
+          meta: { className: "w-[170px] whitespace-nowrap max-[1359px]:w-[132px]" },
           cell: ({ row }) => (
             <>
               {name(row.original)}
@@ -198,8 +198,8 @@ export function VisitsTab({ manager }: { manager: boolean }) {
         dates,
       ];
     return [
-      { id: "name", accessorFn: (r) => r.name, header: "고객", meta: { className: "whitespace-nowrap" }, cell: ({ row }) => name(row.original) },
-      { id: "birth", accessorFn: (r) => r.birth, header: "생년월일", meta: { className: "whitespace-nowrap" }, cell: ({ row }) => <span className="num text-mut">{formatDay(row.original.birth)}</span> },
+      { id: "name", accessorFn: (r) => r.name, header: "고객", meta: { className: "w-[170px] whitespace-nowrap" }, cell: ({ row }) => name(row.original) },
+      { id: "birth", accessorFn: (r) => r.birth, header: "생년월일", meta: { className: "w-[150px] whitespace-nowrap" }, cell: ({ row }) => <span className="num text-mut">{formatDay(row.original.birth)}</span> },
       dates,
     ];
     // openChip은 매번 새로 만들어지므로 값으로 본다.
@@ -272,6 +272,7 @@ export function VisitsTab({ manager }: { manager: boolean }) {
       <DataTable
         fill
         label="이용자별 방문 일자"
+        tableClass="table-fixed"
         columns={columns}
         data={rows}
         getRowId={(v) => v.key}
@@ -382,7 +383,7 @@ export function VisitsTab({ manager }: { manager: boolean }) {
           </>
         )}
       </ToolRow>
-      {!manager && !isOpen && <Note className="shrink-0">지원 중인 고객의 방문 기록만 보여요.</Note>}
+      {!manager && <Note className="shrink-0">지원 중인 고객의 방문 기록만 보여요.</Note>}
       {body}
       <p className="sr-only" aria-live="polite">
         {cursor && !isOpen ? `${formatDay(cursor.day)} 고름` : ""}

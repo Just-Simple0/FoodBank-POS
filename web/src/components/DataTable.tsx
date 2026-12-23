@@ -70,6 +70,11 @@ interface DataTableProps<T> {
   savedList?: SavedList;
   /** 처리해서 빠지는 줄이 옅어지고 아래 줄이 올라와 채울 때(승인 요청). 거르기·정렬·쪽을 바꿔 달라진 것에는 쓰지 않는다. */
   closeGaps?: boolean;
+  /**
+   * 표에 더할 클래스. table-fixed를 주면 열 폭이 글 길이가 아니라 열마다의 className(w-…)으로 정해져, 찾을 때마다 열이 옆으로 움직이지 않는다.
+   * 폭을 적지 않은 열 하나가 남는 자리를 갖고, 판이 열릴 때와 폭이 같은 열은 그 자리에 가만히 있는다.
+   */
+  tableClass?: string;
   /** 줄에 더할 클래스. */
   rowClass?: (row: T) => string | undefined;
   /**
@@ -130,6 +135,7 @@ export function DataTable<T>({
   onRowKey: onKeyFirst,
   savedList,
   closeGaps = false,
+  tableClass,
   rowClass,
   focusRowsRef,
   footHint,
@@ -256,7 +262,7 @@ export function DataTable<T>({
             </div>
           )}
           {/* 나눔 선은 줄(tr)에 긋는다. border-collapse면 줄이 움직일 때 표에 남고, 칸마다 그으면 칸이 옮겨 갈 때 끊긴다. */}
-          <table className="w-full border-separate border-spacing-0 text-[14.5px]" aria-label={label} aria-busy={loading || refreshing || undefined}>
+          <table className={cn("w-full border-separate border-spacing-0 text-[14.5px]", tableClass)} aria-label={label} aria-busy={loading || refreshing || undefined}>
             <thead className={cn(fill && "sticky top-0 z-10")}>
               {table.getHeaderGroups().map((hg) => (
                 <tr key={hg.id} className="bg-surface2">

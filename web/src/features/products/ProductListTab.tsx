@@ -195,10 +195,11 @@ export function ProductListTab({
     if (params.q) search("");
     searchRef.current?.focus();
   }
-  function clearFilters() {
-    setQ("");
-    lastUrlQ.current = "";
-    update({ q: "", category: "", uncategorized: false, dup: false, nobc: false });
+  /** 거르기를 모두 푼다. 찾던 말로 없었던 때는 그 말(keep)로 다시 찾는다. */
+  function clearFilters(keep = "") {
+    setQ(keep);
+    lastUrlQ.current = keep;
+    update({ q: keep, category: "", uncategorized: false, dup: false, nobc: false });
     searchRef.current?.focus();
   }
 
@@ -239,6 +240,7 @@ export function ProductListTab({
         id: "name",
         accessorKey: "name",
         header: "상품 이름",
+        meta: { className: "@min-[980px]:w-[440px]" },
         cell: ({ row }) => <span className="font-bold">{row.original.name}</span>,
       },
       {
@@ -246,20 +248,22 @@ export function ProductListTab({
         accessorKey: "category",
         header: "분류",
         // 좁아지면 덜 중요한 칸부터 감춘다(표가 놓인 자리의 너비 기준).
-        meta: { className: "@max-[520px]:hidden" },
+        meta: { className: "w-[124px] @min-[680px]:w-[140px] @min-[980px]:w-[190px] @max-[520px]:hidden" },
         cell: ({ row }) => (row.original.category ? <CategoryTag name={row.original.category} /> : <span className="text-mut">없음</span>),
       },
       {
         id: "price",
         accessorKey: "price",
         header: "점수",
-        meta: { align: "right", className: "@max-[400px]:hidden" },
+        meta: { align: "right", className: "w-[84px] @min-[680px]:w-[96px] @min-[980px]:w-[130px] @max-[400px]:hidden" },
         cell: ({ row }) => <span className="num whitespace-nowrap">{formatPoints(row.original.price)}점</span>,
       },
       {
         id: "barcode",
         accessorKey: "barcode",
         header: "바코드",
+        // 넓으면 이름 대신 이 열이 남는 자리를 갖는다. 판이 열려도 앞의 네 칸이 제자리에 있게.
+        meta: { className: "w-[160px] @min-[680px]:w-[212px] @min-[980px]:w-auto" },
         cell: ({ row: { original: p } }) =>
           p.barcode ? (
             <span className="inline-flex flex-wrap items-center gap-x-2 gap-y-1">
@@ -279,7 +283,7 @@ export function ProductListTab({
               id: "created",
               accessorKey: "createdAt",
               header: "등록일",
-              meta: { className: "@max-[680px]:hidden" },
+              meta: { className: "w-[136px] @min-[980px]:w-[160px] @max-[680px]:hidden" },
               cell: ({ row }) => <span className="num whitespace-nowrap text-mut">{formatDay(todayKst(new Date(row.original.createdAt)))}</span>,
             } satisfies ColumnDef<ProductView>,
           ]),
@@ -344,18 +348,25 @@ export function ProductListTab({
           <EmptyState
             title={`‘${asked.q}’${particle(asked.q, "(으)로")} 찾은 상품이 없어요`}
             action={
-              <Button size="sm" icon="plus" onClick={() => openPanel("new")}>
-                상품 추가
-              </Button>
+              <span className="flex flex-wrap justify-center gap-2">
+                {filtered && (
+                  <Button size="sm" onClick={() => clearFilters(params.q)}>
+                    필터 해제
+                  </Button>
+                )}
+                <Button size="sm" icon="plus" onClick={() => openPanel("new")}>
+                  상품 추가
+                </Button>
+              </span>
             }
           >
-            {"다른 낱말로 찾거나 필터를 해제해 보세요. \n바코드를 찍었다면 아직 없는 상품이에요."}
+            {`${filtered ? "다른 낱말로 찾거나 필터를 해제해 보세요." : "다른 낱말로 찾아보세요."} \n바코드를 찍었다면 아직 없는 상품이에요.`}
           </EmptyState>
         ) : filtered ? (
           <EmptyState
             title="필터에 맞는 상품이 없어요"
             action={
-              <Button size="sm" onClick={clearFilters}>
+              <Button size="sm" onClick={() => clearFilters()}>
                 필터 해제
               </Button>
             }
@@ -386,6 +397,7 @@ export function ProductListTab({
       <DataTable
         fill
         label="상품 목록"
+        tableClass="table-fixed"
         savedList="products"
         stale={list.isError}
         unit="개"
@@ -446,7 +458,7 @@ export function ProductListTab({
       }
     >
       <div className="flex flex-wrap items-center gap-3">
-        <div className="relative min-w-0 flex-1 basis-56">
+        <div data-grow className="relative min-w-0 flex-1 basis-56">
           <label htmlFor="product-q" className="sr-only">
             상품 찾기
           </label>

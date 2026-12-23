@@ -131,6 +131,46 @@ function List({ stats = false, note, tools = "filter" }: { stats?: boolean; note
   );
 }
 
+/** 상품 목록. 칸 나눔과 열 폭은 ProductListTab과 같다. */
+function Products() {
+  const cell = "shrink-0 px-4";
+  return (
+    <>
+      <div className="flex shrink-0 flex-wrap items-center gap-3">
+        <Bone className="h-11.5 min-w-0 flex-1 basis-56 rounded-ctl" />
+        <Bone className="h-11.5 w-[200px] rounded-ctl max-[1199px]:w-40" />
+        <span className="ml-2 flex gap-3 max-[1199px]:ml-auto">
+          {["w-[128px]", "w-[128px]", "w-[110px]", "w-[114px]"].map((w, i) => (
+            <Bone key={i} className={cn("h-10.5 rounded-ctl", w)} />
+          ))}
+        </span>
+      </div>
+      <Box className="min-h-0 flex-1 overflow-hidden">
+        <span className="block h-[42px] shrink-0 bg-surface2" />
+        {times(20, (i) => (
+          <span key={i} className="flex h-[50px] shrink-0 items-center border-b border-line2">
+            <span className="min-w-0 flex-1 px-4 @min-[980px]:w-[440px] @min-[980px]:flex-none">
+              <Bone light className={cn("h-4 max-w-full", ["w-36", "w-24", "w-44"][i % 3])} />
+            </span>
+            <span className={cn(cell, "w-[124px] @min-[680px]:w-[140px] @min-[980px]:w-[190px] @max-[520px]:hidden")}>
+              <Bone light className="h-6 w-20" />
+            </span>
+            <span className={cn(cell, "w-[84px] @min-[680px]:w-[96px] @min-[980px]:w-[130px] @max-[400px]:hidden")}>
+              <Bone light className="ml-auto h-4 w-10" />
+            </span>
+            <span className={cn(cell, "w-[160px] @min-[680px]:w-[212px] @min-[980px]:w-auto @min-[980px]:flex-1")}>
+              <Bone light className="h-4 w-28" />
+            </span>
+            <span className={cn(cell, "w-[136px] @min-[980px]:w-[160px] @max-[680px]:hidden")}>
+              <Bone light className="h-4 w-20" />
+            </span>
+          </span>
+        ))}
+      </Box>
+    </>
+  );
+}
+
 function Today() {
   return (
     // 아래 안내 줄만큼 비워 카드 높이를 맞춘다.
@@ -257,8 +297,9 @@ const PANELS = {
   list: <List />,
   /** 담당자의 고객 탭: 안내 줄 + 찾기 칸 + 표. */
   noted: <List note="short" tools="search" />,
-  /** 내 요청: 안내 줄 + 표. */
+  /** 내 요청, 분류 정책: 안내 줄 + 표. */
   requests: <List note="long" tools="none" />,
+  products: <Products />,
   cards: <Cards />,
   counter: <Counter />,
   exchange: <Exchange />,
@@ -269,6 +310,7 @@ const SCREENS: Record<string, ReactNode> = {
   "": <Today />,
   provision: PANELS.counter,
   "customers/staff": PANELS.noted,
+  products: PANELS.products,
   records: <List stats />,
   me: PANELS.cards,
   "me/requests": PANELS.requests,

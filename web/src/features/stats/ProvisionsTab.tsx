@@ -63,57 +63,57 @@ function CustomerName({ row }: { row: ProvisionRow }) {
   );
 }
 
-// 좁은 창에서는 덜 중요한 칸부터 감춘다: 생년월일 → 비고 → 점수 → 처리자(모두 오른쪽 판에서 볼 수 있다).
+// 폭을 적지 않은 '받은 것'이 남는 자리를 갖는다. 좁은 창에서는 덜 중요한 칸부터 감춘다: 생년월일 → 비고 → 점수 → 처리자(모두 오른쪽 판에서 볼 수 있다).
 const wideColumns: ColumnDef<ProvisionRow>[] = [
-  { id: "date", accessorFn: (r) => r.providedAt, header: "제공일시", meta: { className: top }, cell: ({ row }) => <span className={cn("num", line)}>{formatDateTime(row.original.providedAt)}</span> },
-  { id: "name", accessorFn: (r) => r.customerName, header: "고객", meta: { className: top }, cell: ({ row }) => <CustomerName row={row.original} /> },
+  { id: "date", accessorFn: (r) => r.providedAt, header: "제공일시", meta: { className: cn(top, "w-[170px]") }, cell: ({ row }) => <span className={cn("num", line)}>{formatDateTime(row.original.providedAt)}</span> },
+  { id: "name", accessorFn: (r) => r.customerName, header: "고객", meta: { className: cn(top, "w-[190px] min-[1800px]:w-[230px]") }, cell: ({ row }) => <CustomerName row={row.original} /> },
   {
     id: "birth",
     header: "생년월일",
     enableSorting: false,
-    meta: { className: cn(top, "max-[1559px]:hidden") },
+    meta: { className: cn(top, "w-[124px] min-[1800px]:w-[136px] max-[1559px]:hidden") },
     cell: ({ row }) => <span className={cn("num text-mut", line)}>{formatDay(row.original.customerBirth)}</span>,
   },
   {
     id: "items",
     header: "받은 것",
     enableSorting: false,
-    meta: { className: cn(tall, "max-w-64 min-w-32") },
+    meta: { className: tall },
     cell: ({ row }) => <Lines row={row.original} pick={(it) => it.name} total="소계" />,
   },
   {
     id: "qty",
     header: "수량",
     enableSorting: false,
-    meta: { align: "right", className: top },
+    meta: { align: "right", className: cn(top, "w-[72px] min-[1800px]:w-[84px]") },
     cell: ({ row }) => <Lines row={row.original} right pick={(it) => formatCount(it.quantity)} total={formatCount(row.original.items.reduce((a, it) => a + it.quantity, 0))} />,
   },
   {
     id: "price",
     header: "점수",
     enableSorting: false,
-    meta: { align: "right", className: cn(top, "max-[1279px]:hidden") },
+    meta: { align: "right", className: cn(top, "w-[84px] min-[1800px]:w-[96px] max-[1279px]:hidden") },
     cell: ({ row }) => <Lines row={row.original} right pick={(it) => points(it.price)} total=" " />,
   },
   {
     id: "total",
     header: "합계",
     enableSorting: false,
-    meta: { align: "right", className: top },
+    meta: { align: "right", className: cn(top, "w-[88px] min-[1800px]:w-[100px]") },
     cell: ({ row }) => <Lines row={row.original} right pick={(it) => points(it.price * it.quantity)} total={points(row.original.total)} />,
   },
   {
     id: "handler",
     accessorFn: (r) => handlerOf(r),
     header: "처리자",
-    meta: { className: cn(top, "max-[1099px]:hidden") },
-    cell: ({ row }) => <span className={cn("block max-w-56 truncate max-[1599px]:max-w-40", line)} title={handlerOf(row.original) ?? undefined}>{handlerOf(row.original) ?? "-"}</span>,
+    meta: { className: cn(top, "w-[130px] min-[1800px]:w-[160px] max-[1099px]:hidden") },
+    cell: ({ row }) => <span className={cn("block truncate", line)} title={handlerOf(row.original) ?? undefined}>{handlerOf(row.original) ?? "-"}</span>,
   },
   {
     id: "note",
     header: "비고",
     enableSorting: false,
-    meta: { className: cn(tall, "min-w-32 max-w-[262px] max-[1439px]:hidden") },
+    meta: { className: cn(tall, "w-[190px] min-[1800px]:w-[262px] max-[1439px]:hidden") },
     // 두 줄까지 보이고 넘치면 줄인다. 전체는 오른쪽 판에서 본다.
     cell: ({ row }) =>
       row.original.note && (
@@ -127,10 +127,10 @@ const wideColumns: ColumnDef<ProvisionRow>[] = [
 /** 판이 열렸을 때의 좁은 목록: 한 제공 = 한 줄. */
 const brief = (r: ProvisionRow) => (r.items.length > 1 ? `${r.items[0]!.name} 외 ${r.items.length - 1}개` : (r.items[0]?.name ?? "-"));
 const narrowColumns: ColumnDef<ProvisionRow>[] = [
-  { id: "date", accessorFn: (r) => r.providedAt, header: "제공일시", meta: { className: "whitespace-nowrap" }, cell: ({ row }) => <ShortWhen iso={row.original.providedAt} /> },
-  { id: "name", accessorFn: (r) => r.customerName, header: "고객", meta: { className: "whitespace-nowrap" }, cell: ({ row }) => <CustomerName row={row.original} /> },
-  { id: "items", header: "받은 것", enableSorting: false, meta: { className: "max-w-56 max-[1499px]:hidden" }, cell: ({ row }) => <span className="block truncate">{brief(row.original)}</span> },
-  { id: "total", header: "합계", enableSorting: false, meta: { align: "right", className: "max-[1349px]:hidden" }, cell: ({ row }) => <span className="num">{points(row.original.total)}</span> },
+  { id: "date", accessorFn: (r) => r.providedAt, header: "제공일시", meta: { className: "w-[170px] whitespace-nowrap" }, cell: ({ row }) => <ShortWhen iso={row.original.providedAt} /> },
+  { id: "name", accessorFn: (r) => r.customerName, header: "고객", meta: { className: "whitespace-nowrap min-[1500px]:w-[190px] min-[1800px]:w-[230px]" }, cell: ({ row }) => <CustomerName row={row.original} /> },
+  { id: "items", header: "받은 것", enableSorting: false, meta: { className: "max-[1499px]:hidden" }, cell: ({ row }) => <span className="block truncate">{brief(row.original)}</span> },
+  { id: "total", header: "합계", enableSorting: false, meta: { align: "right", className: "w-[100px] max-[1349px]:hidden" }, cell: ({ row }) => <span className="num">{points(row.original.total)}</span> },
 ];
 
 function ShortWhen({ iso }: { iso: string }) {
@@ -315,6 +315,7 @@ export function ProvisionsTab({ manager, openId }: { manager: boolean; openId: n
       <DataTable
         fill
         label="제공 내역"
+        tableClass={cn("table-fixed", !splitOpen && "min-w-[760px]")}
         columns={splitOpen ? narrowColumns : wideColumns}
         data={rows}
         getRowId={(p) => String(p.id)}
@@ -399,7 +400,7 @@ export function ProvisionsTab({ manager, openId }: { manager: boolean; openId: n
             </>
           )}
         </ToolRow>
-        {!manager && !splitOpen && (
+        {!manager && (
           <Note className="shrink-0">지원 중인 고객의 내역만 보여요. 고치기·지우기는 책임자가 승인하면 반영돼요. 위 숫자는 모든 고객을 세요.</Note>
         )}
         {body}

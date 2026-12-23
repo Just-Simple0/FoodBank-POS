@@ -90,6 +90,7 @@ describe("화면마다의 스켈레톤", () => {
     expect(viewOf("/me/requests/3", false)).toBe("me/requests");
     expect(viewOf("/admin/alerts", true)).toBe("admin/alerts");
     expect(viewOf("/admin/users/3", true)).toBe("admin");
+    expect(viewOf("/products/5", true)).toBe("products");
     expect(viewOf("/", true)).toBe("");
   });
 });

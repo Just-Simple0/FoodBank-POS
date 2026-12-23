@@ -180,7 +180,7 @@ export function ProvisionPanel({ provision: latest, customer, manager, onClose, 
     const items = [picked && `고객을 ${josa(picked.name, "(으)로")} 바꿨어요.`, nextHandler !== undefined && `처리자를 ${josa(nameOf(nextHandler), "(으)로")} 바꿨어요.`].filter((x): x is string => !!x);
     items[items.length - 1] += " 저장하지 않으면 사라져요.";
     bar = (
-      <PanelBar key="discard" title="고친 내용을 버릴까요?" items={items}>
+      <PanelBar key="discard" again={blocker.location} title="고친 내용을 버릴까요?" items={items}>
         <Button variant="danger-soft" onClick={() => blocker.proceed?.()}>
           {blocker.location?.pathname === "/records" ? "버리고 닫기" : "버리고 이동"}
         </Button>

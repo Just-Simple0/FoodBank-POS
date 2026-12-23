@@ -106,7 +106,7 @@ export function SearchField({
     }
   };
   return (
-    <div role="search" className="relative min-w-[200px] flex-1 basis-[240px]">
+    <div role="search" data-grow className="relative min-w-[200px] flex-1 basis-[240px]">
       <Icon name="search" size={18} className="pointer-events-none absolute top-1/2 left-3.5 -translate-y-1/2 text-mut" />
       <input
         ref={inputRef}

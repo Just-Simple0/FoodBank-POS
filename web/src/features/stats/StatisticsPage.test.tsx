@@ -1114,6 +1114,21 @@ describe("생명사랑", () => {
   });
 });
 
+describe("기록의 표", () => {
+  it.each([
+    ["/records", "제공 내역", "받은 것"],
+    ["/records/visits", "이용자별 방문 일자", "방문일"],
+    ["/records/life", "생명사랑 제공 현황", "이용자분류"],
+  ])("%s의 열 폭은 글 길이로 정하지 않고, 한 열만 남는 자리를 갖는다", async (path, name, rest) => {
+    base();
+    renderApp(path);
+    const table = await screen.findByRole("table", { name });
+    expect(table).toHaveClass("table-fixed");
+    const loose = within(table).getAllByRole("columnheader").filter((th) => !/(^| )w-/.test(th.className));
+    expect(loose.map((th) => th.textContent!.replace(/[▲▼]/g, ""))).toEqual([rest]);
+  });
+});
+
 describe("예전 주소", () => {
   it.each([
     ["/statistics", "/records"],
