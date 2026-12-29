@@ -9,7 +9,7 @@ import { DeskView } from "./DeskView";
 import { ErrorScreen } from "./ErrorScreen";
 import { useNoHeldPress } from "./heldKeys";
 import { PinIdleLock } from "./PinIdleLock";
-import { usePinLocked } from "./pinLocal";
+import { usePinDoorHeld, usePinLocked } from "./pinLocal";
 import { PinChangeScreen, PinPickScreen } from "./PinScreens";
 import { Checking } from "./StateScreen";
 
@@ -33,6 +33,8 @@ export function Gate({ openDesk }: { openDesk: OpenDesk }) {
   const data = me.data;
   // 이 브라우저에서 잠근 세션이면, 서버가 아직 세션을 끝냈다고 알려 주지 않았어도 직원 고르기로 가린다.
   const pinLocked = usePinLocked(data?.pin?.id);
+  // 로그인을 보낸 뒤에는 화면에 보이는 사람의 세션인 것이 확실해질 때까지 열지 않는다.
+  const held = usePinDoorHeld();
   // 직원을 고르기 전이면 곧 필요한 직원 목록을 내 상태와 나란히 받는다. 차례로 받으면 밖에서 열 때 한 번 더 기다린다.
   useEffect(() => {
     void qc.prefetchQuery(pinStaffQuery);
@@ -50,7 +52,7 @@ export function Gate({ openDesk }: { openDesk: OpenDesk }) {
   // 막힌 것(4xx)은 이 PC를 더 쓸 수 없게 된 것이니 바로 안내 화면으로.
   const refused = me.error instanceof ApiError && me.error.status >= 400 && me.error.status < 500;
 
-  const usable = !refused && data?.state === "ok" && !pinLocked ? data : null;
+  const usable = !refused && data?.state === "ok" && !pinLocked && !held ? data : null;
   /** 안쪽 화면을 볼 사람. 임시 PIN이면 바꾸기 전에는 열지 않는다. */
   const inside = usable && !usable.pin.mustChange ? usable : null;
   // 중지했다 재연결한 PC는 번호가 같아도 새로 시작한다. 그사이 이 탭이 묻지 않았어도(잠든 컴퓨터) 중지한 횟수로 안다.

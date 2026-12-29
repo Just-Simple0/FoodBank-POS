@@ -6,11 +6,15 @@ import { useSyncExternalStore } from "react";
  * - 잠금: 누르는 즉시 이 세션을 가린다. 서버에 닿지 못해 세션이 남아 있어도, 새로 고쳐도, 다른 탭에서도 가린 채로 둔다.
  *   잠근 세션은 하나씩 따로 적어 두어, 다른 직원이 잠가도 앞 잠금이 지워지지 않는다. 새로 들어가면 세션 번호가 바뀌므로 저절로 풀린다.
  * - 잠그는 중: 이 탭에서 보낸 잠금 요청이 끝난 뒤에 다음 로그인을 보낸다(순서를 지키려고. 서버의 잠금은 쿠키를 지우지 않아 다른 탭의 늦은 응답도 새 세션에 닿지 않는다).
+ * - 문 잡아 두기: 로그인을 보낸 뒤 화면에 보이는 사람의 세션인 것이 확실해질 때까지 안쪽 화면을 열지 않는다.
+ *   답을 받지 못해 세션이 열렸는지 모르면, 그 세션을 닫았거나 새로 들어갈 때까지(새로 고쳐도) 잡아 둔다.
  * - 마지막 입력: 한 탭에서 쓰는 동안 다른 탭이 혼자 잠그지 않게 한다.
  * 브라우저 저장소를 쓸 수 없으면 이 탭 안에서만 기억한다.
  */
 const LOCK_KEY = "pos.pin.locked";
 const ACTIVITY_KEY = "pos.pin.activity";
+/** 이 탭의 것(sessionStorage). */
+const UNSURE_KEY = "pos.pin.unsure";
 
 /** 적어 두는 잠근 세션 수. 세션 번호는 늘기만 하므로 오래된 것부터 버린다. */
 const KEEP_LOCKED = 50;
@@ -23,6 +27,8 @@ const memoryLocked = new Set<string>();
 let memoryActivity: string | null = null;
 let lockingCount = 0;
 let lockingDone: Promise<void> = Promise.resolve();
+let entering = 0;
+let unsure: boolean | null = null;
 const listeners = new Set<() => void>();
 const notify = () => {
   for (const fn of listeners) fn();
@@ -115,6 +121,44 @@ export function usePinLocking(): boolean {
   return useSyncExternalStore(subscribe, () => lockingCount > 0);
 }
 
+/** 열렸는지 모르는 세션이 남아 있으면 true. */
+export function pinUnsure(): boolean {
+  if (unsure === null) {
+    try {
+      unsure = window.sessionStorage.getItem(UNSURE_KEY) !== null;
+    } catch {
+      unsure = false;
+    }
+  }
+  return unsure;
+}
+
+export function setPinUnsure(value: boolean): void {
+  unsure = value;
+  try {
+    if (value) window.sessionStorage.setItem(UNSURE_KEY, "1");
+    else window.sessionStorage.removeItem(UNSURE_KEY);
+  } catch {
+    // 저장소를 못 쓰면 메모리 값만 쓴다.
+  }
+  notify();
+}
+
+/** 로그인을 보내기 전에 부른다. 돌려준 함수를 부를 때까지 안쪽 화면을 열지 않는다. */
+export function holdPinDoor(): () => void {
+  entering += 1;
+  notify();
+  return () => {
+    entering -= 1;
+    notify();
+  };
+}
+
+/** 지금은 서버가 세션이 있다고 해도 안쪽 화면을 열면 안 되면 true. */
+export function usePinDoorHeld(): boolean {
+  return useSyncExternalStore(subscribe, () => entering > 0 || pinUnsure());
+}
+
 /** 이 세션에서 손댄 시각을 적는다. */
 export function sharePinActivity(sessionId: number, at: number): void {
   memoryActivity = `${sessionId}:${at}`;
@@ -144,7 +188,10 @@ export function resetPinLocal(): void {
   memoryActivity = null;
   lockingCount = 0;
   lockingDone = Promise.resolve();
+  entering = 0;
+  unsure = null;
   try {
+    window.sessionStorage.removeItem(UNSURE_KEY);
     window.localStorage.removeItem(LOCK_KEY);
     window.localStorage.removeItem(ACTIVITY_KEY);
   } catch {
