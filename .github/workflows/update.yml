@@ -1,0 +1,57 @@
+name: 업데이트 시험
+
+# 예전 버전을 깔고 가짜 자료를 넣은 진짜 Windows에서 새 버전으로 올려 본다. 도중에 잘못된 때도 차례로 만들어 본다
+# (받다 끊김, sha256이 다름, Windows가 막음, DB 구조 변경 실패, 새 버전이 안 켜짐, 도중에 PC가 꺼짐).
+# 설치 파일을 여러 개 만들어 오래 걸리므로, 업데이트에 영향을 주는 파일이 바뀐 때만 돈다. 릴리스는 만들지 않는다.
+
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - ".github/workflows/update.yml"
+      - "packaging/windows/**"
+      - "tools/release/**"
+      - "server/migrations/**"
+      - "server/src/cli.ts"
+      - "server/src/migrate.ts"
+      - "server/src/*backup*.ts"
+      - "server/src/update-*.ts"
+      - "server/src/routes/admin-update.ts"
+      - "server/src/ops/**"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: update-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  update:
+    name: Windows에서 업데이트해 보기
+    runs-on: windows-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm run build
+      - name: 받은 프로그램 캐시(Node·PostgreSQL·WinSW)
+        uses: actions/cache@v4
+        with:
+          path: .cache/installer
+          key: installer-deps-${{ hashFiles('packaging/windows/deps.json') }}
+      - name: Inno Setup 준비
+        shell: pwsh
+        run: |
+          $found = @("${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe", "$env:ProgramFiles\Inno Setup 6\ISCC.exe") | Where-Object { Test-Path $_ }
+          if (-not $found) { choco install innosetup -y --no-progress }
+      - name: 버전만 올린 설치 파일들 만들기
+        timeout-minutes: 20
+        run: node tools/release/update-walk.mjs build ${{ runner.temp }}\update-walk
+      - name: 되는 업데이트와 안 되는 업데이트를 차례로 해 보기
+        timeout-minutes: 35
+        run: node tools/release/update-walk.mjs run ${{ runner.temp }}\update-walk

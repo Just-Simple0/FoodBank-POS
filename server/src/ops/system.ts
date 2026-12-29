@@ -18,6 +18,8 @@ export interface RunOptions {
    * 출력 통로를 물려받아 쥐고 있으면 통로가 닫힐 때까지 기다리는 보통 방식은 끝나지 않는다.
    */
   capture?: boolean;
+  /** 이보다 오래 걸리면 끊는다. */
+  timeoutMs?: number;
   env?: NodeJS.ProcessEnv;
 }
 
@@ -25,6 +27,8 @@ export interface RunResult {
   code: number;
   stdout: string;
   stderr: string;
+  /** 프로그램을 아예 띄우지 못했다(파일이 없음, 스마트 앱 컨트롤이나 백신이 막음 등). */
+  notStarted?: boolean;
 }
 
 export type Runner = (cmd: string, args: string[], opts?: RunOptions) => Promise<RunResult>;
@@ -38,14 +42,22 @@ export function childEnv(env: NodeJS.ProcessEnv = process.env, extra: Record<str
   return { ...base, ...extra };
 }
 
-/** 찾지 못한 프로그램은 코드 127. 비밀값은 물려주지 않는다. */
+/** 찾지 못한 프로그램은 코드 127. 비밀값은 물려주지 않는다. 띄우지 못해도 던지지 않는다. */
 export const spawnRunner: Runner = (cmd, args, opts = {}) =>
   new Promise((resolve) => {
-    const child = spawn(cmd, args, {
-      stdio: opts.inherit ? ["ignore", "inherit", "inherit"] : ["ignore", "pipe", "pipe"],
-      windowsHide: true,
-      env: childEnv(opts.env ?? process.env),
-    });
+    let child: ReturnType<typeof spawn>;
+    try {
+      child = spawn(cmd, args, {
+        stdio: opts.inherit ? ["ignore", "inherit", "inherit"] : ["ignore", "pipe", "pipe"],
+        windowsHide: true,
+        env: childEnv(opts.env ?? process.env),
+        ...(opts.timeoutMs ? { timeout: opts.timeoutMs } : {}),
+      });
+    } catch (err) {
+      // Windows가 실행을 막은 것(정책, 깨진 파일)은 error 이벤트가 아니라 여기서 바로 던져진다.
+      resolve({ code: 1, stdout: "", stderr: err instanceof Error ? err.message : String(err), notStarted: true });
+      return;
+    }
     let stdout = "";
     let stderr = "";
     child.stdout?.on("data", (d: Buffer) => {
@@ -55,7 +67,7 @@ export const spawnRunner: Runner = (cmd, args, opts = {}) =>
       if (stderr.length < 100_000) stderr += d.toString("utf8");
     });
     child.once("error", (err: NodeJS.ErrnoException) =>
-      resolve({ code: err.code === "ENOENT" ? 127 : 1, stdout, stderr: stderr || err.message }),
+      resolve({ code: err.code === "ENOENT" ? 127 : 1, stdout, stderr: stderr || err.message, notStarted: true }),
     );
     child.once("close", (code) => resolve({ code: code ?? 1, stdout, stderr }));
     if (opts.capture && !opts.inherit) {

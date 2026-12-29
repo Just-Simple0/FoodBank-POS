@@ -739,7 +739,7 @@ describe("pos service", () => {
 });
 
 describe("pos update", () => {
-  function updateDeps(opts: { installedAfter?: string; migrateCode?: number; healthy?: boolean; backupOk?: boolean; backupThrows?: boolean; appState?: string; directApp?: boolean; rollbackStopFails?: boolean; admin?: boolean; host?: string } = {}) {
+  function updateDeps(opts: { installedAfter?: string; migrateCode?: number; healthy?: boolean; backupOk?: boolean; backupThrows?: boolean; appState?: string; directApp?: boolean; rollbackStopFails?: boolean; admin?: boolean; host?: string; oldHealthy?: boolean } = {}) {
     const g = fakeInstall(path.join(tmp, "Program Files", "FoodBankPOS"), ["pos", "node"]);
     const states: Record<string, string> = opts.appState === "Missing" ? {} : { [APP_SERVICE]: opts.appState ?? "Running" };
     const out: string[] = [];
@@ -751,6 +751,13 @@ describe("pos update", () => {
     let stops = 0;
     const fake = fakeRunner((c) => {
       if (isPs(c, "IsInRole")) return { stdout: opts.admin === false ? "False" : "True" };
+      // 켜지는지만 보는 실행: 표시만 남긴다.
+      const probe = c.args.find((a) => a.startsWith("/PROBE="));
+      if (probe) {
+        fs.mkdirSync(g.updates, { recursive: true });
+        fs.writeFileSync(probe.slice("/PROBE=".length), "ok");
+        return { code: 1 };
+      }
       // 설치 파일: 새 버전은 opts.installedAfter(기본 0.2.0)를, 이전 버전은 0.1.0을 깐다.
       if (base(c.cmd) === base(installerName("0.2.0"))) {
         assert.deepEqual(c.args, INSTALLER_ARGS);
@@ -801,6 +808,7 @@ describe("pos update", () => {
       waitForHealth: async (_port, host) => {
         healthChecks++;
         healthHosts.push(host);
+        if (opts.oldHealthy === false) return false;
         // 첫 확인(새 버전)만 opts.healthy를 따르고, 되돌린 뒤에는 정상.
         return healthChecks > 1 ? true : (opts.healthy ?? true);
       },
@@ -813,7 +821,7 @@ describe("pos update", () => {
   }
 
   /** 설치 파일 실행(그 버전). */
-  const ranSetup = (c: Call, v: string) => base(c.cmd) === base(installerName(v));
+  const ranSetup = (c: Call, v: string) => base(c.cmd) === base(installerName(v)) && c.args.includes("/UPDATER=1");
 
   it("이미 최신이거나 --check면 아무것도 바꾸지 않는다", async () => {
     const t = updateDeps();
@@ -887,16 +895,20 @@ describe("pos update", () => {
     assert.ok(!ok.calls.some((c) => isPs(c, "Start-Service")));
   });
 
-  it("마이그레이션이 실패하면 이전 버전으로 되돌리고 백업으로 되살리는 방법을 알려 준다(DB는 건드리지 않음)", async () => {
-    const t = updateDeps({ migrateCode: 1 });
+  it("마이그레이션이 실패하면 이전 버전으로 되돌리고, 그래도 앱이 켜지지 않으면 백업으로 되살리는 방법을 알려 준다", async () => {
+    const back = updateDeps({ migrateCode: 1 });
+    assert.equal(await runUpdate({ yes: true }, back.deps), 1);
+    assert.equal(back.states[APP_SERVICE], "Running");
+    assert.doesNotMatch(back.errs.join("\n"), /decrypt-backup/);
+
+    const t = updateDeps({ migrateCode: 1, oldHealthy: false });
     assert.equal(await runUpdate({ yes: true }, t.deps), 1);
     assert.ok(t.calls.some((c) => ranSetup(c, "0.1.0")));
     assert.equal(t.states[APP_SERVICE], "Running");
     const guide = t.errs.join("\n");
     assert.match(guide, /pos decrypt-backup "E:\\backup\\foodbank-pos-update-20261217-1000\.posbak"/);
-    assert.match(guide, /DROP SCHEMA public CASCADE; CREATE SCHEMA public;/);
+    assert.match(guide, /DROP SCHEMA public CASCADE; DROP SCHEMA IF EXISTS pos_before_restore CASCADE; CREATE SCHEMA public;/);
     assert.match(guide, /pg_restore\.exe" --single-transaction --exit-on-error --no-owner -h 127\.0\.0\.1 -p 5432 -U pos -d foodbank_pos/);
-    assert.match(guide, /자동으로 DB를 덮어쓰지 않았어요/);
   });
 
   it("새 버전이 응답하지 않아도 되돌린다", async () => {
