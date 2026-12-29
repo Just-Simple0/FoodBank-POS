@@ -35,7 +35,7 @@ import { verifyLegacy } from "./legacy/verify.js";
 import { createPrivateDir, PrivateFileError, publishNoOverwrite, sealPrivateFile } from "./private-file.js";
 import { runRetentionChecks } from "./retention.js";
 import { directUrl, startDirectHttps } from "./tailscale/https.js";
-import { cliExec, defaultTailscaleBin, findTailscaleExe, readSelf } from "./tailscale/self.js";
+import { cliExec, defaultTailscaleBin, findTailscaleExe, readSelf, type TailnetSelf } from "./tailscale/self.js";
 import { cliWhoIs, WhoIsUnavailableError } from "./tailscale/whois.js";
 
 const cliFile = fileURLToPath(import.meta.url);
@@ -895,18 +895,20 @@ async function main(argv: string[]): Promise<number> {
       });
       if (!server) return 1;
       console.log(`POS API: http://${config.host}:${config.port} (상태 확인용)`);
-      // 메인 PC의 tailnet 주소에 HTTPS를 연다. 127.0.0.1 쪽은 상태 확인용으로만 남는다(그 밖은 403).
+      // 메인 PC의 tailnet 주소에 HTTPS를 연다(주소가 바뀌면 따라 옮긴다). 127.0.0.1 쪽은 상태 확인용으로만 남는다(그 밖은 403).
+      const addressLine = (self: TailnetSelf) => `주소: ${directUrl(self, config.httpsPort)} (HTTPS, ${self.ip}:${config.httpsPort})`;
       const directHttps = startDirectHttps({
         handler: app,
         exec: cliExec(config.tailscaleBin),
         dir: path.join(dataLayout().dir, "tls"),
         port: config.httpsPort,
         log: (m) => console.error(m),
+        onMove: (self) => console.log(`이 PC의 Tailscale 주소가 바뀌어 옮겼어요. ${addressLine(self)}`),
       });
       // ready는 그만둘 때 말고는 끝나지 않는다(읽기·TLS 오류도 다시 시도). 그래도 예상 못 한 오류로 프로세스가 죽지 않게 적어만 둔다.
       void directHttps.ready.then(
         (self) => {
-          if (self) console.log(`주소: ${directUrl(self, config.httpsPort)} (HTTPS, ${self.ip}:${config.httpsPort})`);
+          if (self) console.log(addressLine(self));
         },
         (e: Error) => console.error(`HTTPS를 열지 못했어요: ${e.message}`),
       );
