@@ -1,6 +1,7 @@
 import { Router } from "express";
 import { z } from "zod";
-import { audit, countActive, DEVICE_COLS, USER_COLS, type DeviceRow, type UserRow } from "../access.js";
+import { approveUser, setShared } from "../accounts.js";
+import { audit, DEVICE_COLS, USER_COLS, type DeviceRow, type UserRow } from "../access.js";
 import type { Client, Pool } from "../db.js";
 import { withTx } from "../db.js";
 import { HttpError } from "../errors.js";
@@ -113,29 +114,7 @@ export function adminRouter(pool: Pool, deps: AccessDeps, now: () => Date = () =
     const result = await withTx(pool, async (c) => {
       const u = await lockUser(c, id);
       if (u.status !== "pending") throw new HttpError(409, "NOT_PENDING", "승인 대기 중인 계정이 아니에요.");
-      const { rows } = await c.query<UserRow>(
-        `UPDATE users SET status = 'active', role = $2, approved_by = $3, approved_at = now()
-          WHERE id = $1 RETURNING ${USER_COLS}`,
-        [id, role, actor.id],
-      );
-      const slots = Math.max(0, deps.maxDevices - (await countActive(c, id)));
-      const { rows: activated } = await c.query<{ id: number }>(
-        `UPDATE devices SET status = 'active'
-          WHERE id IN (SELECT id FROM devices WHERE user_id = $1 AND status = 'pending' ORDER BY first_seen LIMIT $2)
-          RETURNING id`,
-        [id, slots],
-      );
-      await c.query(
-        `UPDATE notifications SET resolved_by = $2, resolved_at = now()
-          WHERE kind = 'pending_user' AND resolved_at IS NULL AND detail->>'user_id' = $1::text`,
-        [id, actor.id],
-      );
-      await audit(c, "user_approved", actor.tailscale_login, {
-        user_id: id,
-        role,
-        devices_activated: activated.map((d) => d.id),
-      });
-      return rows[0]!;
+      return approveUser(c, id, role, actor, deps.maxDevices);
     });
     res.json({ user: userView(result) });
   });
@@ -266,20 +245,14 @@ export function adminRouter(pool: Pool, deps: AccessDeps, now: () => Date = () =
         if (u.status !== "active") throw new HttpError(409, "NOT_ACTIVE", "사용 중인 계정만 공용 계정으로 정할 수 있어요.");
         if (u.role !== "staff") throw new HttpError(409, "NOT_STAFF", "책임자 계정은 공용 계정으로 정할 수 없어요. 먼저 담당자로 바꾸세요.");
       }
+      await setShared(c, id, shared, actor, at);
       const { rows } = await c.query<UserListRow>(
-        `UPDATE users SET shared_account = $2, pin_hash = CASE WHEN $2 THEN NULL ELSE pin_hash END,
-                pin_must_change = CASE WHEN $2 THEN false ELSE pin_must_change END
-          WHERE id = $1
-          RETURNING ${USER_COLS}, approved_at, created_at, last_seen_at,
-                    (SELECT count(*) FROM devices d WHERE d.user_id = users.id AND d.status = 'active')::int AS active_devices,
-                    pin_hash IS NOT NULL AS has_pin, pin_must_change, pin_locked_at IS NOT NULL AS pin_locked`,
-        [id, shared],
+        `SELECT ${USER_COLS}, approved_at, created_at, last_seen_at,
+                (SELECT count(*) FROM devices d WHERE d.user_id = users.id AND d.status = 'active')::int AS active_devices,
+                pin_hash IS NOT NULL AS has_pin, pin_must_change, pin_locked_at IS NOT NULL AS pin_locked
+           FROM users WHERE id = $1`,
+        [id],
       );
-      // 공용 계정이 되면 이 계정은 직원으로 고를 수 없으니 받아 둔 PIN도 지운다(해시만 비움).
-      // 되돌리면 그 기기들에서 열린 직원 세션을 끝낸다(다음 요청부터 공용 계정 자신으로 쓰임).
-      if (shared) await endPinSessions(c, { userId: id }, "user_changed", at);
-      else await endPinSessions(c, { sharedAccountId: id }, "not_shared", at);
-      await audit(c, "account_shared", actor.tailscale_login, { user_id: id, shared });
       return rows[0]!;
     });
     res.json({ user: userView(user) });

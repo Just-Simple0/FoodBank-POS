@@ -2,6 +2,7 @@ import fs from "node:fs";
 import path from "node:path";
 import pg from "pg";
 import { normalizeLogin } from "../identity.js";
+import { weakPinReason } from "../pin.js";
 import {
   dataLayout,
   exe,
@@ -17,6 +18,7 @@ import {
   type InstallPaths,
   type Layout,
   type Runner,
+  type RunResult,
 } from "./system.js";
 
 /**
@@ -52,6 +54,9 @@ export async function setupThenService(setupCode: number, install: () => Promise
   return EXIT_SERVICE_PENDING;
 }
 
+/** 중간에 멈췄을 때 다시 하는 방법을 알리는 줄의 첫머리. 설치 마법사의 도우미는 이 줄 대신 자기 안내를 쓴다. */
+export const STOPPED_MIDWAY = "설정이 중간에 멈췄어요.";
+
 /** 시험 설치 표시. pos setup --test-install이 pos.env에 1로 쓰고, import-legacy --demo가 본다. */
 export const TEST_INSTALL_KEY = "POS_TEST_INSTALL";
 
@@ -61,6 +66,8 @@ export interface SetupOptions {
   backupDir?: string;
   pgPort?: number;
   appPort?: number;
+  /** 첫 책임자가 사무실 PC에서 쓸 PIN(본인이 정한 6자리). 없으면 정하지 않는다. 화면이나 기록에 남기지 않는다. */
+  managerPin?: string;
   /** 개발자가 직접 확인해 보는 시험 설치. pos.env에 POS_TEST_INSTALL=1을 남겨 시험용 합성 데이터(import-legacy --demo)를 넣을 수 있게 한다. */
   testInstall?: boolean;
 }
@@ -77,13 +84,21 @@ export interface SetupDeps {
   /** DB 계정과 DB를 만든다. */
   provision: (superUrl: string, spec: ProvisionSpec) => Promise<void>;
   /** 마이그레이션과 첫 책임자 계정. */
-  prepareApp: (appUrl: string, manager: { login: string; name: string }) => Promise<void>;
+  prepareApp: (appUrl: string, manager: { login: string; name: string; pin?: string }) => Promise<void>;
   now: () => Date;
   /** 메인 PC 준비 마법사(main-pc.ts). 물어볼 수 있는 창에서만 준다. 못 끝낸 것이 있어도 설정은 이어서 한다. */
   prepare?: () => Promise<void>;
   /** .exe 설치 폴더. 설치 파일로 깐 곳이 아니면 null(아무것도 하지 않고 멈춘다). */
   install: InstallPaths | null;
+  /** 자동 백업 암호를 log로 보여 줄지(기본 예). 설치 마법사는 설정 파일에서 읽어 화면에만 보이므로 끈다. */
+  showPassword?: boolean;
+  /** 만든 비밀값(기록에서 가리도록). */
+  onSecrets?: (values: string[]) => void;
+  /** 어디까지 했는지(설치 마법사의 진행 막대). folders를 부를 때는 설정 폴더의 권한을 이미 막았다. */
+  onStage?: (stage: SetupStage) => void;
 }
+
+export type SetupStage = "check" | "folders" | "initdb" | "start" | "database" | "app" | "stop";
 
 export interface ProvisionSpec {
   role: string;
@@ -113,6 +128,11 @@ export async function provisionDatabase(superUrl: string, spec: ProvisionSpec): 
   }
 }
 
+/** 데이터 폴더에 무엇이든 들어 있는지(있으면 pos setup은 멈춘다). */
+export function hasPgdata(L: Layout): boolean {
+  return fs.existsSync(L.pgdata) && fs.readdirSync(L.pgdata).length > 0;
+}
+
 const isWinAbsolute = (p: string) => path.win32.isAbsolute(p) && /^[A-Za-z]:[\\/]|^\\\\/.test(p);
 
 export async function runSetup(o: SetupOptions, d: SetupDeps): Promise<number> {
@@ -131,12 +151,18 @@ export async function runSetup(o: SetupOptions, d: SetupDeps): Promise<number> {
     err("구조 변경만 적용하려면 pos migrate, 책임자 계정을 더 만들려면 pos create-manager를 쓰세요.");
     return 1;
   }
-  if (fs.existsSync(L.pgdata) && fs.readdirSync(L.pgdata).length > 0) {
+  if (hasPgdata(L)) {
     err(`데이터 폴더가 이미 있어요: ${L.pgdata}`);
     err("지금 데이터를 덮어쓰지 않으려고 멈췄어요. 이 PC에 쓰던 데이터가 없다는 것을 확인한 경우에만 그 폴더를 치우고 다시 하세요.");
     return 1;
   }
 
+  const weak = o.managerPin === undefined ? null : weakPinReason(o.managerPin);
+  if (weak) {
+    err(`첫 책임자의 PIN: ${weak}`);
+    return 2;
+  }
+  d.onStage?.("check");
   const pgPort = o.pgPort ?? 5432;
   const appPort = o.appPort ?? 3000;
   for (const [label, port] of [
@@ -249,6 +275,8 @@ export async function runSetup(o: SetupOptions, d: SetupDeps): Promise<number> {
   const superPassword = generateSecret(32);
   const appPassword = generateSecret(32);
   const backupPassword = generateSecret(24);
+  d.onSecrets?.([superPassword, appPassword, backupPassword]);
+  d.onStage?.("folders");
   const pgCtl = path.join(bin, exe(d.platform, "pg_ctl"));
   // 여기부터는 설치한 계정에 임시 권한이 있다. 중간에 멈춰도 그 권한은 빼고 끝낸다.
   const giveBack = async () => {
@@ -270,6 +298,7 @@ export async function runSetup(o: SetupOptions, d: SetupDeps): Promise<number> {
     }
 
     // 2. 데이터 폴더. 관리자 계정 암호는 initdb에 파일로만 넘기고 남기지 않는다(앱은 pos 계정만 쓴다).
+    d.onStage?.("initdb");
     const pwDir = fs.mkdtempSync(path.join(L.dir, ".setup-"));
     try {
       const pwFile = path.join(pwDir, "pw");
@@ -280,7 +309,7 @@ export async function runSetup(o: SetupOptions, d: SetupDeps): Promise<number> {
         { inherit: true },
       );
       if (init.code !== 0) {
-        err("PostgreSQL 데이터 폴더를 만들지 못했어요(initdb). 위 메시지를 확인하세요.");
+        err(`PostgreSQL 데이터 폴더를 만들지 못했어요(initdb). ${lastLine(init) || "위 메시지를 확인하세요."}`);
         return await giveBack();
       }
     } finally {
@@ -289,6 +318,7 @@ export async function runSetup(o: SetupOptions, d: SetupDeps): Promise<number> {
     fs.appendFileSync(path.join(L.pgdata, "postgresql.conf"), `\n# FoodBank POS: 이 PC 안에서만 접속\nlisten_addresses = '127.0.0.1'\nport = ${pgPort}\n`);
 
     // 3~4. 임시로 띄워 DB를 준비하고 다시 멈춘다.
+    d.onStage?.("start");
     const started = await run(pgCtl, ["start", "-D", L.pgdata, "-w", "-l", path.join(L.logs, "postgresql-setup.log")], { inherit: true });
     if (started.code !== 0) {
       err(`PostgreSQL을 띄우지 못했어요. ${path.join(L.logs, "postgresql-setup.log")}를 확인하세요.`);
@@ -298,15 +328,18 @@ export async function runSetup(o: SetupOptions, d: SetupDeps): Promise<number> {
     const appUrl = `postgres://${APP_ROLE}:${appPassword}@127.0.0.1:${pgPort}/${APP_DB}`;
     let prepared = false;
     try {
+      d.onStage?.("database");
       await d.provision(`postgres://postgres:${superPassword}@127.0.0.1:${pgPort}/postgres`, { role: APP_ROLE, password: appPassword, database: APP_DB });
       const text = envText(appUrl, backupPassword);
       fs.writeFileSync(L.envFile, text, { flag: "wx" });
-      await d.prepareApp(appUrl, { login, name });
+      d.onStage?.("app");
+      await d.prepareApp(appUrl, { login, name, ...(o.managerPin === undefined ? {} : { pin: o.managerPin }) });
       prepared = true;
     } catch (e) {
       err(`DB를 준비하지 못했어요: ${(e as Error).message}`);
       failedHint(err, L, o.testInstall);
     } finally {
+      d.onStage?.("stop");
       await run(pgCtl, ["stop", "-D", L.pgdata, "-m", "fast", "-w"], { inherit: true });
     }
     // 권한은 PostgreSQL을 멈춘 뒤에 뺀다.
@@ -331,11 +364,13 @@ export async function runSetup(o: SetupOptions, d: SetupDeps): Promise<number> {
   log(`  첫 책임자: ${login}`);
   if (o.testInstall) log("  시험 설치예요. 시험용 합성 데이터를 넣을 수 있어요(docs/try-on-windows.md).");
   log("");
-  log("──────────────────────────────────────────────");
-  log(`자동 백업 암호: ${backupPassword}`);
-  log("종이에 적어 메인 PC와 떨어진 곳에 보관하세요. 메인 PC가 망가지면 이 암호 없이는 백업을 풀 수 없어요.");
-  log("──────────────────────────────────────────────");
-  log("");
+  if (d.showPassword !== false) {
+    log("──────────────────────────────────────────────");
+    log(`자동 백업 암호: ${backupPassword}`);
+    log("종이에 적어 메인 PC와 떨어진 곳에 보관하세요. 메인 PC가 망가지면 이 암호 없이는 백업을 풀 수 없어요.");
+    log("──────────────────────────────────────────────");
+    log("");
+  }
   if (!relocked) {
     err(`${L.dir} 폴더에서 설치한 계정의 권한을 빼지 못했어요(설정 파일의 암호가 이 계정에 열려 있어요).`);
     err("폴더 속성 → 보안에서 SYSTEM·Administrators만 남기거나, pos service install로 다시 막아 보세요. 막지 못하면 서비스를 등록하지 않아요.");
@@ -349,8 +384,14 @@ export async function runSetup(o: SetupOptions, d: SetupDeps): Promise<number> {
   return 0;
 }
 
+/** 모은 출력의 마지막 줄(까닭이 보통 끝에 있다). 창에 바로 보여 준 출력이거나 글자가 깨졌으면(CP949) 빈 글자. */
+function lastLine(r: RunResult): string {
+  const line = (r.stderr.trim() || r.stdout.trim()).split(/\r?\n/).pop()?.trim() ?? "";
+  return line.includes("\ufffd") ? "" : line;
+}
+
 function failedHint(err: (m: string) => void, L: Layout, testInstall?: boolean) {
   // 시험 설치는 다시 할 때도 표시를 붙여야 시험용 합성 데이터를 넣을 수 있다.
   const again = testInstall ? "pos setup --test-install" : "pos setup";
-  err(`설정이 중간에 멈췄어요. 이 PC에 아직 쓰던 데이터가 없다면 ${L.dir} 폴더를 치운 뒤 ${again}을 다시 하세요.`);
+  err(`${STOPPED_MIDWAY} 이 PC에 아직 쓰던 데이터가 없다면 ${L.dir} 폴더를 치운 뒤 ${again}을 다시 하세요.`);
 }

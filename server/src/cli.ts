@@ -13,14 +13,18 @@ import { BackupDecryptError, createDecryptor, pgDumpSource } from "./backup.js";
 import { ConfigError, loadConfig, type Config } from "./config.js";
 import { createPool } from "./db.js";
 import { normalizeLogin } from "./identity.js";
-import { createManager } from "./manager.js";
+import { accountKind, createManager, managerPins, registerSharedAccount, setFirstPin } from "./manager.js";
 import { migrate, pendingMigrations } from "./migrate.js";
 import { serviceInstall, serviceStatus, serviceUninstall, type ServiceDeps } from "./ops/service.js";
 import { provisionDatabase, runSetup, setupThenService } from "./ops/setup.js";
-import { prepareMainPc, isYes } from "./ops/main-pc.js";
-import { defaultKitDir, parseKitAddress, writeStaffKit } from "./ops/staff-kit.js";
+import { prepareMainPc, isYes, settle } from "./ops/main-pc.js";
+import { finishOffice } from "./ops/office-setup.js";
+import { openAppDb } from "./ops/app-db.js";
+import { LINK_FILE, writeAppLink } from "./ops/desktop-link.js";
+import { runInstaller } from "./ops/installer-steps.js";
+import { defaultKitDir, KIT_FILE, parseKitAddress, writeStaffKit } from "./ops/staff-kit.js";
 import { downloadInstaller, pruneInstallers } from "./ops/installer-download.js";
-import { appHosts, dataLayout, installPaths, listeningOnAny, portInUse, spawnRunner, isElevated, readEnvFile, waitForHealth, type InstallPaths } from "./ops/system.js";
+import { appHosts, dataLayout, installPaths, listeningOnAny, portInUse, powershell, PROTECT_DIR, spawnRunner, isElevated, readEnvFile, waitForHealth, type InstallPaths } from "./ops/system.js";
 import { DEFAULT_RELEASES_URL, fetchLatestVersion, runUpdate, type UpdateStatus } from "./ops/update.js";
 import { copyRunnerNode, launchUpdateTask, pruneRunnerDirs, samePath, updateLogName, withQueuedCleanup } from "./ops/update-launch.js";
 import { notify } from "./access.js";
@@ -62,7 +66,7 @@ const HELP = `pos <명령>
                                 처음 한 번: 데이터 폴더·DB·설정 파일(pos.env)·첫 책임자 계정
                                 (--service: 끝나면 이어서 서비스 등록, --test-install: 개발자 확인용 시험 설치로 표시)
   prepare                       메인 PC 준비 확인: 절전 끄기, Tailscale 설치·로그인·Run unattended, MagicDNS·HTTPS 인증서,
-                                로그인 만료 끄기(이미 된 것은 건너뜀. setup을 창에서 하면 먼저 물어봄)
+                                로그인 만료 끄기. 설치한 PC면 공용 계정과 첫 PIN도(이미 된 것은 건너뜀. setup을 창에서 하면 먼저 물어봄)
   staff-kit [<폴더>] [--url <메인 PC 주소>]
                                 직원 PC에서 더블클릭할 준비 파일(직원PC-준비.cmd) 만들기
                                 (폴더를 빼면 이 PC의 공용 바탕화면, 주소를 빼면 Tailscale에서 읽음)
@@ -186,26 +190,36 @@ function loadEnv(file: string): boolean {
 const log = (m: string) => console.log(m);
 const errLog = (m: string) => console.error(m);
 
-/** 메인 PC 준비 마법사를 돌리고 남은 일을 보여 준다. 다 됐으면 true. 예상 못 한 오류가 나도 던지지 않는다(설치를 막지 않게). */
-async function runPrepare(ask: (q: string) => Promise<string>): Promise<boolean> {
-  let left: string[];
+const wait = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
+const tailscaleExe = () => process.env.TAILSCALE_BIN?.trim() || findTailscaleExe();
+
+/** 메인 PC 준비 마법사를 돌리고 남은 일을 돌려준다. 예상 못 한 오류가 나도 던지지 않는다(설치를 막지 않게). */
+async function runPrepare(ask: (q: string) => Promise<string>, manager?: string): Promise<string[]> {
   try {
-    left = await prepareMainPc({
-      run: spawnRunner,
-      log,
-      ask,
-      findTailscale: () => process.env.TAILSCALE_BIN?.trim() || findTailscaleExe(),
-      exec: cliExec,
-      sleep: (ms) => new Promise((r) => setTimeout(r, ms)),
-      tempDir: () => {
-        const dir = createPrivateDir(os.tmpdir());
-        return { dir, remove: () => fs.rmSync(dir, { recursive: true, force: true }) };
+    return await prepareMainPc(
+      {
+        run: spawnRunner,
+        log,
+        ask,
+        findTailscale: tailscaleExe,
+        exec: cliExec,
+        sleep: wait,
+        tempDir: () => {
+          const dir = createPrivateDir(os.tmpdir());
+          return { dir, remove: () => fs.rmSync(dir, { recursive: true, force: true }) };
+        },
       },
-    });
+      { manager },
+    );
   } catch (e) {
     errLog(`메인 PC 준비 확인이 도중에 멈췄어요: ${e instanceof Error ? e.message : String(e)}`);
-    left = ["메인 PC 준비 확인"];
+    return ["메인 PC 준비 확인"];
   }
+}
+
+/** 남은 일을 보여 준다. 다 됐으면 true. */
+function showLeft(items: string[]): boolean {
+  const left = [...new Set(items)];
   log("");
   if (left.length) {
     log("아직 남은 일이 있어요:");
@@ -214,6 +228,134 @@ async function runPrepare(ask: (q: string) => Promise<string>): Promise<boolean>
   } else log("메인 PC 준비가 다 됐어요.");
   log("");
   return left.length === 0;
+}
+
+/** 앱 주소(https://…/)가 답하는지 한 번 본다. */
+async function appAnswers(url: string): Promise<boolean> {
+  try {
+    return (await fetch(`${url}api/health`, { signal: AbortSignal.timeout(5000) })).ok;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * 설치가 끝난 PC에서 준비의 마무리(창에서만): 공용 계정, 책임자의 PIN, 앱 주소 확인, 바탕화면 파일. 남은 일을 돌려준다.
+ * 아직 pos setup을 하지 않은 PC면 아무것도 하지 않는다. 예상 못 한 오류가 나도 던지지 않는다.
+ */
+async function runOffice(ask: (q: string) => Promise<string>): Promise<string[]> {
+  const L = dataLayout();
+  if (!fs.existsSync(L.envFile)) return [];
+  const left: string[] = [];
+  try {
+    const config = loadConfig({ ...readEnvFile(L.envFile) });
+    const bin = tailscaleExe();
+    const s = bin ? await settle({ sleep: wait }, cliExec(bin), 3) : null;
+    const pool = createPool(config.databaseUrl, () => undefined);
+    try {
+      if (!(await waitForDb(pool, 3)) || (await pendingMigrations(pool)).length) {
+        log("");
+        log("DB가 준비되지 않아 공용 계정과 책임자의 PIN은 건너뛰었어요. pos service status로 서비스가 켜져 있는지 보세요.");
+        left.push("공용 계정과 책임자의 PIN 정하기(서비스가 켜진 뒤 pos prepare)");
+      } else {
+        left.push(
+          ...(await finishOffice(
+            {
+              log,
+              ask,
+              askHidden,
+              accountKind: (login) => accountKind(pool, login),
+              registerShared: (login) => registerSharedAccount(pool, login),
+              managers: () => managerPins(pool),
+              setPin: (login, pin) => setFirstPin(pool, login, pin),
+            },
+            s?.state === "Running" ? s.login : "",
+          )),
+        );
+      }
+    } finally {
+      await pool.end();
+    }
+
+    // 앱 서비스가 아직 없거나 인증서를 켜기 전이면 주소를 볼 것이 없다.
+    if (!s?.self || !(await waitForHealth(config.port, 3000, fetch, config.host))) return left;
+    const url = directUrl(s.self, config.httpsPort);
+    if (s.certReady) {
+      log("");
+      log(`앱이 ${url} 에서 열리는지 보고 있어요. 계정을 바꿨으면 앱이 새 주소로 옮기는 데 1~2분 걸려요…`);
+      let open = await appAnswers(url);
+      for (const until = Date.now() + 2 * 60_000; !open && Date.now() < until; ) {
+        await wait(3000);
+        open = await appAnswers(url);
+      }
+      if (open) log(`   열려요. 주소: ${url}`);
+      else {
+        log("   아직 열리지 않아요. 몇 분 뒤에도 안 열리면 Restart-Service FoodBankPOS를 하세요.");
+        left.push(`앱 주소가 열리는지 보기(${url})`);
+      }
+    }
+    await offerDesktopFiles(ask, url);
+  } catch (e) {
+    errLog(`준비를 마무리하지 못했어요: ${e instanceof Error ? e.message : String(e)}`);
+    left.push("공용 계정과 책임자의 PIN 정하기(pos prepare)");
+  }
+  return left;
+}
+
+/** 바탕화면의 바로가기와 직원 PC 준비 파일이 없거나 다른 주소면, 물어보고 이 주소로 만든다. */
+async function offerDesktopFiles(ask: (q: string) => Promise<string>, url: string): Promise<void> {
+  const dir = defaultKitDir(process.env, process.platform, process.cwd());
+  const has = (name: string, text: string) => {
+    try {
+      return fs.readFileSync(path.join(dir, name), "utf8").includes(text);
+    } catch {
+      return false;
+    }
+  };
+  if (has(LINK_FILE, `URL=${url}\r\n`) && has(KIT_FILE, `'${new URL(url).hostname}'`)) return;
+  if (!isYes(await ask("\n바탕화면에 앱 바로가기와 직원 PC 준비 파일을 이 주소로 만들까요? (y를 누르고 Enter): "))) return;
+  try {
+    log(`바로가기를 만들었어요: ${writeAppLink(dir, url)}`);
+  } catch (e) {
+    errLog(`바로가기를 만들지 못했어요: ${e instanceof Error ? e.message : String(e)}`);
+  }
+  await makeStaffKit(dir, url, undefined);
+}
+
+/** 설치 마법사가 창 없이 띄운 도우미. 이 프로세스에는 보여 줄 창이 없다. */
+function installerCommand(args: string[], pin: string | undefined): Promise<number> {
+  return runInstaller(args, {
+    run: spawnRunner,
+    platform: process.platform,
+    env: process.env,
+    install: install(),
+    findTailscale: tailscaleExe,
+    exec: cliExec,
+    // 권한을 막는 PowerShell을 기다리는 동안에도 상태 파일이 새로 써지게 createPrivateDir(동기) 대신 쓴다.
+    tempDir: async () => {
+      const dir = fs.mkdtempSync(path.join(os.tmpdir(), "pos-cert-"));
+      const remove = () => fs.rmSync(dir, { recursive: true, force: true, maxRetries: 3 });
+      if ((await powershell(spawnRunner, PROTECT_DIR, { POS_TARGET: dir })).code !== 0) {
+        remove();
+        throw new Error("임시 폴더를 막지 못함");
+      }
+      return { dir, remove };
+    },
+    sleep: wait,
+    now: () => new Date(),
+    portInUse: (port) => portInUse(port),
+    provision: provisionDatabase,
+    openDb: openAppDb,
+    waitForHealth: (port, ms, host) => waitForHealth(port, ms, fetch, host),
+    probe: appAnswers,
+    desktop: defaultKitDir(process.env, process.platform, process.cwd()),
+    pin,
+    onCrash: (handler) => {
+      const last = (e: unknown) => void handler(e).finally(() => process.exit(1));
+      process.once("uncaughtException", last);
+      process.once("unhandledRejection", last);
+    },
+  });
 }
 
 /** 직원 PC 준비 파일을 만들고 다음에 할 일을 알린다. */
@@ -552,6 +694,9 @@ function updateControl(): UpdateControl {
 
 async function main(argv: string[]): Promise<number> {
   const [cmd = "help", ...rest] = argv;
+  // 첫 책임자의 PIN은 읽자마자 환경에서 지운다(이 프로세스가 띄우는 프로그램에 물려주지 않게).
+  const setupPin = process.env.POS_SETUP_PIN || undefined;
+  delete process.env.POS_SETUP_PIN;
   const major = Number(process.versions.node.split(".")[0]);
   if (!(major >= 22) || typeof process.loadEnvFile !== "function") {
     console.error(`Node.js ${process.versions.node}은(는) 너무 오래됐어요. 22 이상이 필요해요.`);
@@ -565,6 +710,9 @@ async function main(argv: string[]): Promise<number> {
     console.log(appVersion());
     return 0;
   }
+
+  // 설치 마법사(packaging/windows)의 도우미. 사람이 치는 명령이 아니라 안내(HELP)에 넣지 않는다.
+  if (cmd === "installer") return installerCommand(rest, setupPin);
 
   // 처음 설치: 설정 파일을 이 명령이 만든다.
   if (cmd === "setup") {
@@ -586,6 +734,7 @@ async function main(argv: string[]): Promise<number> {
     const ask = lineAsker();
     // 답할 사람이 창을 보고 있을 때만 메인 PC 준비를 묻는다(CI·스크립트로 돌리면 묻지도 바꾸지도 않는다).
     const guide = process.stdout.isTTY ? ask : null;
+    let left: string[] = [];
     let code = await runSetup(
       {
         manager: values.manager,
@@ -603,7 +752,12 @@ async function main(argv: string[]): Promise<number> {
         platform: process.platform,
         env: process.env,
         ask,
-        prepare: guide ? async () => void (await runPrepare(guide)) : undefined,
+        prepare: guide
+          ? async () => {
+              left = await runPrepare(guide, values.manager);
+              showLeft(left);
+            }
+          : undefined,
         portInUse: (port) => portInUse(port),
         provision: provisionDatabase,
         prepareApp: async (url, m) => {
@@ -623,10 +777,10 @@ async function main(argv: string[]): Promise<number> {
       log("");
       log("이어서 서비스 등록…");
       code = await setupThenService(code, () => serviceInstall(serviceDeps()), errLog);
-      // 현장에서 명령을 치지 않아도 되게, 창에서 한 설치는 직원 PC 준비 파일까지 만들어 둔다.
-      if (code === 0 && guide && isYes(await guide("\n직원 PC 준비 파일을 이 PC의 바탕화면에 만들까요? (y를 누르고 Enter): "))) {
-        await makeStaffKit(undefined, undefined, readEnvFile(dataLayout().envFile).HTTPS_PORT);
-      }
+      // 현장에서 명령을 치지 않아도 되게, 창에서 한 설치는 공용 계정·PIN·바탕화면 파일까지 이어서 한다.
+      if (code === 0 && guide) showLeft([...left, ...(await runOffice(guide))]);
+    } else if (code === 0 && guide) {
+      log("서비스를 등록한 뒤 pos prepare를 하면 공용 계정과 책임자의 PIN도 정할 수 있어요.");
     }
     if (values.pause && process.stdin.isTTY) {
       await lineAsker()!(code === 0 ? "\n다 됐어요. Enter를 누르면 창이 닫혀요. " : "\nEnter를 누르면 창이 닫혀요. ");
@@ -649,7 +803,8 @@ async function main(argv: string[]): Promise<number> {
       console.error("관리자 권한 PowerShell에서 실행하세요(시작 메뉴에서 PowerShell을 오른쪽 클릭 → 관리자 권한으로 실행).");
       return 1;
     }
-    return (await runPrepare(ask)) ? 0 : 1;
+    const left = await runPrepare(ask);
+    return showLeft([...left, ...(await runOffice(ask))]) ? 0 : 1;
   }
 
   // 서비스 등록은 설치 폴더의 설정 파일을 직접 본다.

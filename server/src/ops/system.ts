@@ -13,6 +13,11 @@ import { parseEnv } from "node:util";
 export interface RunOptions {
   /** 출력을 이 창에 그대로 보여 준다(오래 걸리는 설치·업데이트). 이때 stdout·stderr는 비어 있다. */
   inherit?: boolean;
+  /**
+   * 출력을 모으되, 명령이 끝나면 바로 돌아온다. 그 명령이 띄우고 남긴 프로그램(pg_ctl start의 PostgreSQL, 설치 뒤 켜진 Tailscale 창)이
+   * 출력 통로를 물려받아 쥐고 있으면 통로가 닫힐 때까지 기다리는 보통 방식은 끝나지 않는다.
+   */
+  capture?: boolean;
   env?: NodeJS.ProcessEnv;
 }
 
@@ -25,7 +30,7 @@ export interface RunResult {
 export type Runner = (cmd: string, args: string[], opts?: RunOptions) => Promise<RunResult>;
 
 /** 설정 파일에서 읽은 비밀값. 이 명령이 띄우는 프로그램(PowerShell·pg_ctl·설치 파일 등)에는 물려주지 않는다. */
-const SECRET_ENV = new Set(["database_url", "backup_password", "pos_backup_password", "pgpassword"]);
+const SECRET_ENV = new Set(["database_url", "backup_password", "pos_backup_password", "pgpassword", "pos_setup_pin"]);
 
 /** 비밀값을 뺀 환경 변수. */
 export function childEnv(env: NodeJS.ProcessEnv = process.env, extra: Record<string, string> = {}): NodeJS.ProcessEnv {
@@ -53,7 +58,29 @@ export const spawnRunner: Runner = (cmd, args, opts = {}) =>
       resolve({ code: err.code === "ENOENT" ? 127 : 1, stdout, stderr: stderr || err.message }),
     );
     child.once("close", (code) => resolve({ code: code ?? 1, stdout, stderr }));
+    if (opts.capture && !opts.inherit) {
+      child.once("exit", (code) => {
+        // 남은 출력이 들어올 잠깐만 준다. 그 안에 통로가 닫히면 위의 close가 먼저 끝낸다.
+        setTimeout(() => {
+          child.stdout?.destroy();
+          child.stderr?.destroy();
+          resolve({ code: code ?? 1, stdout, stderr });
+        }, CAPTURE_GRACE_MS);
+      });
+    }
   });
+
+const CAPTURE_GRACE_MS = 1000;
+
+/** 창이 없는 프로세스(설치 마법사의 도우미)용. 창에 보여 줄 출력(inherit)을 모아 onOutput에 넘긴다. */
+export function windowlessRunner(run: Runner, onOutput: (cmd: string, r: RunResult) => void): Runner {
+  return async (cmd, args, opts = {}) => {
+    if (!opts.inherit) return run(cmd, args, opts);
+    const r = await run(cmd, args, { ...opts, inherit: false, capture: true });
+    onOutput(cmd, r);
+    return r;
+  };
+}
 
 // ── 폴더 ─────────────────────────────────────────────
 
