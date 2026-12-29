@@ -3,11 +3,13 @@ import { z } from "zod";
 import { audit, USER_COLS, type UserRow } from "../access.js";
 import type { Client, Pool, Queryable } from "../db.js";
 import { withTx } from "../db.js";
+import { cancelBrokenInvites, forgetInvites, lockInvites } from "../device-store.js";
 import { HttpError } from "../errors.js";
 import { requireAccess, requireManager, type AccessDeps } from "../gate.js";
 import { idParam } from "../input.js";
 import { hashPin, isPinShape } from "../pin.js";
 import { endPinSessions } from "../pin-session.js";
+import { stillManager } from "../still-manager.js";
 import { text } from "../text.js";
 
 const roleSchema = z.enum(["staff", "manager"]);
@@ -195,10 +197,13 @@ export function adminRouter(pool: Pool, deps: AccessDeps, now: () => Date = () =
     const { id } = idParam.parse(req.params);
     const body = patchBody.parse(req.body);
     const actor = req.access!.user;
-    const ended = await withTx(pool, async (c) => {
+    const at = now();
+    const { ended, closed } = await withTx(pool, async (c) => {
       if (body.name !== undefined) await checkStaffName(c, body.name, id);
+      await lockInvites(c, at);
       const managers = await lockActiveManagers(c);
       const u = await lockUser(c, id);
+      await stillManager(c, req.access!);
       const nextRole = body.role ?? u.role;
       const nextStatus = body.status ?? u.status;
       const losesManager = u.role === "manager" && u.status === "active" && (nextRole !== "manager" || nextStatus !== "active");
@@ -216,8 +221,7 @@ export function adminRouter(pool: Pool, deps: AccessDeps, now: () => Date = () =
       await c.query("UPDATE users SET display_name = $2, role = $3, status = $4 WHERE id = $1", [id, name, nextRole, nextStatus]);
 
       const stops = nextStatus !== "active" && u.status === "active";
-      if (!stops && !losesManager) return false;
-      const at = now();
+      if (!stops && !losesManager) return { ended: false, closed: [] };
       // 사용 중지하면 그 직원이 연 세션도 같은 트랜잭션에서 끝낸다(다시 사용하게 해도 예전 세션이 살아나지 않게).
       if (stops) await endPinSessions(c, { userId: id }, "user_changed", at);
       else {
@@ -225,11 +229,12 @@ export function adminRouter(pool: Pool, deps: AccessDeps, now: () => Date = () =
         const { rows: own } = await c.query<{ device_id: number }>("SELECT m.device_id FROM device_managers m JOIN devices d ON d.id = m.device_id WHERE m.user_id = $1 AND d.kind = 'managers'", [id]);
         for (const { device_id } of own) await endPinSessions(c, { userId: id, deviceId: device_id }, "user_changed", at);
       }
-      return true;
+      return { ended: true, closed: losesManager ? await cancelBrokenInvites(c, actor, at) : [] };
     });
-    res.json({ user: (await listUsers(pool, id))[0] });
-    // 처리 중이던 요청(백업 내려받기 등)까지 끊는다.
+    // 저장하자마자 처리 중이던 요청(백업 내려받기 등)까지 끊는다. 답을 만들다 실패해도 끊기도록 먼저 한다.
     if (ended) deps.hub.cutUser(id, req.socket);
+    forgetInvites(deps.hub, closed);
+    res.json({ user: (await listUsers(pool, id))[0] });
   });
 
   /**
@@ -240,20 +245,25 @@ export function adminRouter(pool: Pool, deps: AccessDeps, now: () => Date = () =
     const { id } = idParam.parse(req.params);
     const actor = req.access!.user;
     if (id === actor.id) throw new HttpError(409, "SELF", "본인은 삭제할 수 없어요. 다른 책임자에게 부탁하세요.");
-    const removed = await withTx(pool, async (c) => {
+    const at = now();
+    const { removed, closed } = await withTx(pool, async (c) => {
+      await lockInvites(c, at);
       const managers = await lockActiveManagers(c);
       const u = await lockUser(c, id);
+      await stillManager(c, req.access!);
       if (managers.some((m) => m.id === id)) assertManagerLeft(managers, id);
-      await endPinSessions(c, { userId: id }, "user_changed", now());
+      await endPinSessions(c, { userId: id }, "user_changed", at);
       await resolvePinLocked(c, id, actor.id);
       await c.query("DELETE FROM device_managers WHERE user_id = $1", [id]);
       await audit(c, "user_deleted", actor.tailscale_login, { user_id: id, role: u.role });
+      // 줄까지 지우는 직원은 만든 링크도 없으므로(있으면 지울 수 없다), 고른 책임자가 사라진 링크까지 여기서 함께 걸린다.
       const removed = !(await hasRecords(c, u)) && (await removeUnused(c, id));
       if (!removed) await markDeleted(c, id);
-      return removed;
+      return { removed, closed: await cancelBrokenInvites(c, actor, at) };
     });
-    res.json({ ok: true, removed });
     deps.hub.cutUser(id, req.socket);
+    forgetInvites(deps.hub, closed);
+    res.json({ ok: true, removed });
   });
 
   // 직원 추가: 이름과 임시 PIN만으로 만든다. 처음 쓸 때 PIN을 바꿔야 한다.
@@ -265,6 +275,7 @@ export function adminRouter(pool: Pool, deps: AccessDeps, now: () => Date = () =
     const hash = await hashPin(body.pin);
     const id = await withTx(pool, async (c) => {
       await checkStaffName(c, body.name);
+      await stillManager(c, req.access!);
       const { rows } = await c.query<{ id: number }>(
         `WITH n AS (SELECT nextval(pg_get_serial_sequence('users', 'id')) AS id)
          INSERT INTO users(id, tailscale_login, display_name, role, status, approved_by, approved_at,
@@ -288,7 +299,9 @@ export function adminRouter(pool: Pool, deps: AccessDeps, now: () => Date = () =
     const at = now();
     const hash = await hashPin(pin);
     await withTx(pool, async (c) => {
+      await lockActiveManagers(c);
       const u = await lockUser(c, id);
+      await stillManager(c, req.access!);
       if (u.status !== "active") throw new HttpError(409, "NOT_ACTIVE", "사용 중인 직원에게만 PIN을 줄 수 있어요.");
       await c.query(
         `UPDATE users SET pin_hash = $2, pin_set_at = $3, pin_must_change = true, pin_failed = 0, pin_locked_at = NULL WHERE id = $1`,
@@ -298,8 +311,8 @@ export function adminRouter(pool: Pool, deps: AccessDeps, now: () => Date = () =
       await resolvePinLocked(c, id, actor.id);
       await audit(c, "pin_reset", actor.tailscale_login, { user_id: id });
     });
-    res.json({ ok: true });
     deps.hub.cutUser(id, req.socket);
+    res.json({ ok: true });
   });
 
   // 잠긴 PIN 풀기. PIN은 그대로 두고 틀린 횟수만 0으로.
@@ -307,7 +320,9 @@ export function adminRouter(pool: Pool, deps: AccessDeps, now: () => Date = () =
     const { id } = idParam.parse(req.params);
     const actor = req.access!.user;
     await withTx(pool, async (c) => {
+      await lockActiveManagers(c);
       await lockUser(c, id);
+      await stillManager(c, req.access!);
       const { rowCount } = await c.query("UPDATE users SET pin_failed = 0, pin_locked_at = NULL WHERE id = $1 AND pin_locked_at IS NOT NULL", [id]);
       if (!rowCount) throw new HttpError(409, "NOT_LOCKED", "잠긴 PIN이 아니에요.");
       await resolvePinLocked(c, id, actor.id);
