@@ -1,9 +1,11 @@
 import { Router, type Request } from "express";
 import { z } from "zod";
+import { audit } from "../access.js";
 import { NAME_NORM_SQL, nameNormSql, normalizeName } from "../customer-data.js";
 import { readSnapshot as snapshot, type Pool, type Queryable } from "../db.js";
 import { HttpError } from "../errors.js";
 import { requireAccess, type AccessDeps } from "../gate.js";
+import { idParam, rowIdText } from "../input.js";
 import { addDays, businessDays, type HolidayCalendar } from "../holidays.js";
 import { dayKey, kstDate, kstStartSql, monthRange } from "../kst.js";
 import { handlerNameSql, listHandlers, waitingRequest } from "../provision-store.js";
@@ -41,8 +43,7 @@ const provisionQuery = z
 const visitQuery = z
   .object({ from: day, to: day, sort: z.enum(["name", "birth", "dates"]).default("name"), ...searchQuery })
   .refine((v) => v.from <= v.to, { message: "시작일이 끝일보다 늦어요.", path: ["to"] });
-const visitDayQuery = z.object({ customerId: z.coerce.number().int().positive(), day });
-const idParam = z.object({ id: z.coerce.number().int().positive() });
+const visitDayQuery = z.object({ customerId: rowIdText, day });
 const candidateQuery = z.object({ q: text().pipe(z.string().trim().min(1).max(30)) });
 const lifeQuery = z.object({ quarter: z.string().regex(/^\d{4}-Q[1-4]$/), sort: z.enum(["date", "name", "birth"]).default("date"), ...searchQuery });
 const monthQuery = z.object({ month: z.string().regex(/^\d{4}-(0[1-9]|1[0-2])$/) });
@@ -362,6 +363,9 @@ export function statsRouter(pool: Pool, deps: AccessDeps, now: () => Date, holid
   const r = Router();
   r.use(requireAccess(deps));
 
+  /** 엑셀로 한꺼번에 내려받은 것을 감사 기록에 남긴다: 누가, 어느 기간을, 몇 건. 찾은 말은 고객 이름일 수 있어 적지 않는다. */
+  const exported = (req: Request, type: string, data: { count: number; [period: string]: unknown }) => audit(pool, type, req.access!.user.tailscale_login, data);
+
   /** 방문 일자의 기간. 오늘 뒤는 받지 않는다. */
   const visitRange = (req: Request) => {
     const qy = visitQuery.parse(req.query);
@@ -421,6 +425,7 @@ export function statsRouter(pool: Pool, deps: AccessDeps, now: () => Date, holid
       if (rows.length > exportMax || provisionSheetLines(rows) > exportMax) throw tooMany(exportMax, "줄", "기간을 줄이거나 검색으로 좁혀 주세요.");
       return provisionRows(c, rows);
     });
+    await exported(req, "provision_export", { from: qy.from, to: qy.to, count: provisions.length });
     res.json({ provisions });
   });
 
@@ -509,6 +514,7 @@ export function statsRouter(pool: Pool, deps: AccessDeps, now: () => Date, holid
     const { sql, params } = visitSql(req, qy, false, exportMax);
     const { rows } = await pool.query<VisitRow>(sql, params);
     if (rows.length > exportMax) throw tooMany(exportMax, "명", "기간을 줄이거나 검색으로 좁혀 주세요.");
+    await exported(req, "visit_export", { from: qy.from, to: qy.to, count: rows.length });
     res.json({ visits: rows.map(visitView) });
   });
 
@@ -529,6 +535,7 @@ export function statsRouter(pool: Pool, deps: AccessDeps, now: () => Date, holid
     const { sql, params } = lifeSql(req, qy, false, exportMax);
     const { rows } = await pool.query<LifeRow>(sql, params);
     if (rows.length > exportMax) throw tooMany(exportMax, "건", "검색으로 좁혀 주세요.");
+    await exported(req, "lifelove_export", { quarter: qy.quarter, count: rows.length });
     res.json({ lifelove: rows.map((x) => lifeView(x, isManager(req))) });
   });
 

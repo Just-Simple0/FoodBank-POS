@@ -17,6 +17,7 @@ import type { Pool } from "../db.js";
 import { readSnapshot } from "../db.js";
 import { HttpError } from "../errors.js";
 import { requireAccess, requireManager, type AccessDeps } from "../gate.js";
+import { list, rowId } from "../input.js";
 import {
   countOldRecords,
   cutoffDay,
@@ -51,10 +52,7 @@ const purgeBody = z.object({
   cutoff: day,
   confirm: z.string(),
   /** 화면이 본 지울 고객과 그때의 판. 예전 화면처럼 보내지 않으면 기록만 지운다. */
-  customers: z
-    .array(z.object({ id: z.number().int().positive(), version: z.string().min(1).max(64) }))
-    .max(MAX_PURGE_CUSTOMERS)
-    .optional(),
+  customers: list(z.object({ id: rowId, version: z.string().min(1).max(64) }), 0, MAX_PURGE_CUSTOMERS).optional(),
 });
 const cleanupRowsQuery = z.object({ kind: z.enum(CLEANUP_KINDS), page: z.coerce.number().int().min(1).max(100_000).default(1) });
 const backupBody = z.object({ password: z.string().min(MIN_PASSWORD, `암호는 ${MIN_PASSWORD}자 이상이어야 해요.`).max(200) });
@@ -130,6 +128,7 @@ export function adminDataRouter(pool: Pool, deps: AccessDeps, now: () => Date, o
       }
       return rows;
     });
+    await audit(pool, "visit_backup", req.access!.user.tailscale_login, { from, to, count: visits.length });
     res.json({ visits: visits.map((v) => ({ day: v.visit_date, customerId: v.customer_id, customerRef: v.customer_ref_id ?? v.legacy_customer_id, name: v.name })) });
   });
 

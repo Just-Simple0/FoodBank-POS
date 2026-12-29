@@ -36,6 +36,7 @@ import type { Pool, Queryable } from "../db.js";
 import { withTx } from "../db.js";
 import { HttpError } from "../errors.js";
 import { requireAccess, type AccessDeps } from "../gate.js";
+import { idParam, list, rowId } from "../input.js";
 import { dayKey, kstDate, monthRange, quarterKey } from "../kst.js";
 import { escapeLike } from "./products.js";
 import { text } from "../text.js";
@@ -64,13 +65,13 @@ const updateBody = (today: () => string) =>
     customer: customerInput(today, { emptyBirth: true }),
     allowDuplicate: z.boolean().default(false),
     /** 화면에서 고친 칸. 적혀 있으면 그 칸만 본다. */
-    fields: z.array(z.enum(FIELD_NAMES as [FieldName, ...FieldName[]])).min(1).max(FIELD_NAMES.length).optional(),
+    fields: list(z.enum(FIELD_NAMES as [FieldName, ...FieldName[]]), 1, FIELD_NAMES.length).optional(),
   });
 /** seen: 점검에서 이미 본, 이름·생년월일이 같은 고객. 그사이 더 생겼으면 저장하지 않고 다시 보게 한다. */
 const batchBody = z.object({
   requestId: batchRequestId,
   customers: batchRows,
-  seen: z.array(z.array(z.number().int().positive()).max(1000)).max(MAX_BATCH).default([]),
+  seen: list(list(rowId, 0, 1000), 0, MAX_BATCH).default([]),
 });
 /** 점검은 덜 적은 줄도 함께 보낸다(빈 칸·형식은 화면이 본다). */
 const batchCheckBody = z.object({ customers: batchRows.pipe(z.array(z.object({ name: text().pipe(z.string().max(200)), birth: z.string().max(40) }))) });
@@ -82,7 +83,6 @@ const commitBody = importBody.extend({ expected: summarySchema, fileName: text()
 
 
 const searchQuery = z.object({ q: text().pipe(z.string().trim().min(1).max(30)) });
-const idParam = z.object({ id: z.coerce.number().int().positive() });
 
 interface CustomerRow {
   id: number;

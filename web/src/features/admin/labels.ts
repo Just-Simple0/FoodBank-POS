@@ -4,6 +4,7 @@ import { ROLE_LABEL } from "../../api/me";
 import { formatCount, formatDateTime, formatDay, formatPhone, todayKst } from "../../lib/format";
 import { formatPoints } from "../../lib/points";
 import { josa } from "../../lib/josa";
+import { quarterText } from "../stats/periods";
 
 /** 관리 화면의 글자들. 서버의 영어 이름을 사람이 읽는 말로 바꾼다. */
 
@@ -75,9 +76,13 @@ const AUDIT_TYPE_LABEL: Record<string, string> = {
   provision_update: "제공 내역 수정",
   provision_delete: "제공 내역 삭제",
   lifelove_cancel: "생명사랑 취소",
+  provision_export: "제공 내역 엑셀 내려받기",
+  visit_export: "방문 일자 엑셀 내려받기",
+  lifelove_export: "생명사랑 엑셀 내려받기",
   records_purged: "3년 지난 기록 정리",
   customers_purged: "오래된 고객 정리",
   backup_exported: "백업 파일 내보내기",
+  visit_backup: "방문 기록 백업 내려받기",
   update_started: "프로그램 업데이트 시작",
   // 예전 앱 관리자 작업의 이름(옮겨 온 기록에만 있다).
   approveUser: "계정 승인",
@@ -512,6 +517,14 @@ export function auditDetail(l: AuditLog): string {
       return `새 고객 ${formatCount(Number(d.created) || 0)}, 고침 ${formatCount(Number(d.updated) || 0)}${Number(d.stopped) ? `, 중단 ${formatCount(Number(d.stopped))}` : ""}`;
     case "customer_export":
       return `${formatCount(Number(d.count) || 0)}명`;
+    case "provision_export":
+    case "visit_export":
+    case "lifelove_export":
+    case "visit_backup":
+      return [
+        d.quarter ? quarterText(str(d.quarter)) : `${formatDay(str(d.from))} ~ ${formatDay(str(d.to))}`,
+        `${formatCount(Number(d.count) || 0)}${l.type === "visit_export" ? "명" : "건"}`,
+      ].join(" · ");
     case "product_updated":
       return (Array.isArray(d.fields) ? d.fields : [])
         .map((f) => `${ownLabel(PRODUCT_FIELD_LABEL, f) ?? str(f)} ${shown(obj(d.before)[str(f)])} → ${shown(obj(d.after)[str(f)])}`)
@@ -539,7 +552,7 @@ export function auditTarget(l: AuditLog): string {
   if (l.subject) return l.subject;
   if (l.target) return l.target.name ?? l.target.login ?? "-";
   if (l.group === "customers" && d.customerId !== undefined) return "지워진 고객";
-  if (l.group === "provisions") return "지워진 제공 내역";
+  if (l.group === "provisions" && (d.provisionId ?? d.provision_id) !== undefined) return "지워진 제공 내역";
   if (l.group === "products" && d.product_id !== undefined) return "지워진 상품";
   return "-";
 }

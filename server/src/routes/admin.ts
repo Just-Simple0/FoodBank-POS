@@ -5,11 +5,12 @@ import type { Client, Pool } from "../db.js";
 import { withTx } from "../db.js";
 import { HttpError } from "../errors.js";
 import { requireAccess, requireManager, type AccessDeps } from "../gate.js";
+import { idParam } from "../input.js";
 import { hashPin, isPinShape } from "../pin.js";
 import { endPinSessions } from "../pin-session.js";
+import { text } from "../text.js";
 import { deviceView } from "../views.js";
 
-const idParam = z.object({ id: z.coerce.number().int().positive() });
 const roleSchema = z.enum(["staff", "manager"]);
 const approveBody = z.object({ role: roleSchema });
 const patchBody = z

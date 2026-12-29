@@ -8,7 +8,7 @@ import { pipeline } from "node:stream/promises";
 import { after, afterEach, before, beforeEach, describe, it } from "node:test";
 import pg from "pg";
 import { checkOldBackups, nightlyDue, runBackup, startBackupSchedule } from "../src/auto-backup.js";
-import { createDecryptor, DumpFailedError, DumpUnavailableError, type DumpRun, type DumpSource } from "../src/backup.js";
+import { createDecryptor, DumpFailedError, DumpUnavailableError, pgDumpSource, type DumpRun, type DumpSource } from "../src/backup.js";
 import type { Pool } from "../src/db.js";
 import { provisionDatabase } from "../src/ops/setup.js";
 import { createTestDb } from "./helpers/db.js";
@@ -122,6 +122,14 @@ describe("백업 한 번", () => {
     n = await notices("backup_failed");
     assert.equal(n.length, 2);
     assert.equal(n[1]!.detail.failures, 1);
+  });
+
+  it("작은 DB라 pg_dump가 금방 끝나도 내용이 다 들어간다. 내용이 없으면 실패로 본다", async () => {
+    const r = await runBackup(pool, pgDumpSource(db.url), { dir, password: PASSWORD }, "manual", new Date());
+    assert.ok(r.ok, r.ok ? "" : r.message);
+    assert.ok(r.size > 10_000, String(r.size));
+    const empty = await runBackup(pool, fakeDump([]), { dir, password: PASSWORD }, "manual", new Date());
+    assert.deepEqual(empty.ok ? null : empty.reason, "verify_failed");
   });
 
   it("pg_dump가 실패하면 쓰다 만 파일을 남기지 않는다", async () => {

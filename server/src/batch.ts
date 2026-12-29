@@ -1,12 +1,13 @@
 import { z } from "zod";
 import type { Client, Queryable } from "./db.js";
 import { HttpError } from "./errors.js";
+import { list } from "./input.js";
 
 /** 여러 건 이어서 추가(#38) 한 번에 받는 건수. 화면(web/src/lib/addMany.ts)도 같은 수에서 막는다. */
 export const MAX_BATCH = 50;
 
 /** 한 번에 넣을 줄들. 줄마다 따로 읽어, 틀리면 몇 번째 줄인지 알려 준다. */
-export const batchRows = z.array(z.unknown()).min(1).max(MAX_BATCH);
+export const batchRows = list(z.unknown(), 1, MAX_BATCH);
 /** 화면이 저장 한 번에 하나씩 붙이는 번호. 응답을 못 받아 같은 것을 다시 보내도 두 번 넣지 않는다. */
 export const batchRequestId = z.string().uuid();
 

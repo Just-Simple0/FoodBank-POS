@@ -5,10 +5,11 @@ import type { Pool } from "../db.js";
 import { withTx } from "../db.js";
 import { HttpError } from "../errors.js";
 import { requireAccess, type AccessDeps } from "../gate.js";
+import { rowId } from "../input.js";
 import { dummyPinHash, newSessionToken, PIN_MAX_FAILS, tokenHash, verifyPin } from "../pin.js";
 import { readPinCookie, setPinCookie } from "../pin-session.js";
 
-const loginBody = z.object({ userId: z.number().int().positive(), pin: z.string().max(32) });
+const loginBody = z.object({ userId: rowId, pin: z.string().max(32) });
 
 /** 공용 계정의 기기(메인 PC)로 들어온 요청인지 확인하고 그 기기를 돌려준다. */
 async function sharedDevice(deps: AccessDeps, req: Request): Promise<DeviceRow> {

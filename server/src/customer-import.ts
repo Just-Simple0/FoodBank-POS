@@ -19,6 +19,7 @@ import {
 } from "./customer-data.js";
 import type { Queryable } from "./db.js";
 import { HttpError } from "./errors.js";
+import { list } from "./input.js";
 
 /** 한 번에 올릴 수 있는 줄 수. */
 export const MAX_IMPORT_ROWS = 5000;
@@ -62,12 +63,12 @@ const importRow = z.object({
   category: cell,
   note: cell,
   /** 엑셀 오류 값(#N/A 등)이 들어 있던 칸 이름. 이런 줄은 오류로 둔다. */
-  broken: z.array(z.string().max(20)).max(30).default([]),
+  broken: list(z.string().max(20), 0, 30).default([]),
 });
 export type ImportRow = z.infer<typeof importRow>;
 
 export const importBody = z.object({
-  rows: z.array(importRow).min(1, "올릴 줄이 없어요.").max(MAX_IMPORT_ROWS, `한 번에 ${MAX_IMPORT_ROWS}줄까지 올릴 수 있어요.`),
+  rows: list(importRow, 1, MAX_IMPORT_ROWS),
   mode: z.enum(IMPORT_MODES),
 });
 

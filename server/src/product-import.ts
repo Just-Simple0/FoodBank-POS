@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import { z } from "zod";
 import { tidyName, tidyNameSql } from "./customer-data.js";
 import type { Queryable } from "./db.js";
+import { list } from "./input.js";
 import { CATEGORY_MAX, COLUMN, readPrice, NAME_MAX, tidyBarcode, type ProductFields } from "./product-data.js";
 import { isEan13 } from "./points.js";
 
@@ -24,15 +25,12 @@ const productImportRow = z.object({
   price: cell,
   barcode: cell,
   /** 엑셀 오류 값(#N/A 등)이 들어 있던 칸 이름. 이런 줄은 오류로 둔다. */
-  broken: z.array(z.string().max(20)).max(10).default([]),
+  broken: list(z.string().max(20), 0, 10).default([]),
 });
 export type ProductImportRow = z.infer<typeof productImportRow>;
 
 export const productImportBody = z.object({
-  rows: z
-    .array(productImportRow)
-    .min(1, "올릴 줄이 없어요.")
-    .max(MAX_PRODUCT_IMPORT_ROWS, `한 번에 ${MAX_PRODUCT_IMPORT_ROWS}줄까지 올릴 수 있어요.`),
+  rows: list(productImportRow, 1, MAX_PRODUCT_IMPORT_ROWS),
 });
 
 export const productSummarySchema = z.object({
