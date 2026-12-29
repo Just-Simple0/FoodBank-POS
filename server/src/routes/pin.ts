@@ -24,7 +24,7 @@ export function pinRouter(pool: Pool, deps: AccessDeps, now: () => Date): Router
       `SELECT u.id, u.display_name, u.role, ${LOCKED_HERE} AS locked
          FROM users u JOIN devices d ON d.id = $1
         WHERE u.status = 'active' AND u.pin_hash IS NOT NULL AND ${MAY_USE}
-        ORDER BY u.display_name, u.id`,
+        ORDER BY u.display_name COLLATE "C", u.id`,
       [req.device!.id],
     );
     res.json({ staff: rows.map((u) => ({ id: u.id, name: u.display_name || `직원 ${u.id}`, role: u.role, locked: u.locked })) });
