@@ -989,9 +989,13 @@ async function main(argv: string[]): Promise<number> {
           acquireLock: () => acquireUpdateLock(L.updates, "cli", { adopt: !!values["from-screen"] }),
           dbReady: () => waitForDb(pool),
           restoreDb: target
-            ? (file) => restoreIfNewer(file, { pool, dump, target, databaseUrl: config.databaseUrl, pgRestoreBin: path.join(g?.pgBin ?? "", exe(process.platform, "pg_restore")), now: () => new Date() })
+            ? (file, stoppedAt) => restoreIfNewer(file, stoppedAt, { pool, dump, target, databaseUrl: config.databaseUrl, pgRestoreBin: path.join(g?.pgBin ?? "", exe(process.platform, "pg_restore")), now: () => new Date() })
             : undefined,
           journal: g && process.platform === "win32" ? journalStore(spawnRunner, g.updates) : undefined,
+          interrupted: () => {
+            const st = readStatus(L.updates);
+            return { status: st?.state === "running" ? st : null, journal: g ? readJournal(g.updates) : null };
+          },
           freeBytes: () => freeBytes(g?.root),
           // 지금 버전은 깔 때 설치 폴더에 남겨 둔 것을 쓴다(그 버전의 릴리스가 없어져도 되돌릴 수 있게).
           fetchInstaller: async (v, dir) => (v === appVersion() ? keptInstaller(v, dir) : null) ?? downloadInstaller(v, { dir, base: process.env.POS_DOWNLOAD_BASE?.trim() || undefined }),

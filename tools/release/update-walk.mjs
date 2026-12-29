@@ -159,6 +159,7 @@ function serve() {
 /** 켜 둔 서비스의 프로세스 번호. 바뀌지 않았으면 앱을 멈춘 적이 없다. */
 const appPid = () => ps("(Get-CimInstance Win32_Service -Filter \"Name='FoodBankPOS'\").ProcessId");
 const service = (name) => ps(`(Get-Service '${name}' -ErrorAction SilentlyContinue).Status`);
+const startType = (name) => ps(`(Get-Service '${name}' -ErrorAction SilentlyContinue).StartType`);
 const resumeTask = () => ps("@(Get-ScheduledTask -TaskName 'FoodBankPOS-UpdateResume' -ErrorAction SilentlyContinue).Count");
 const installed = () => {
   try {
@@ -235,6 +236,7 @@ async function settled(version, m) {
   eq(installed(), version, `${m}: 깔린 버전 ${version}`);
   eq(await service("FoodBankPOS"), "Running", `${m}: 앱 서비스가 돈다`);
   eq(await service("FoodBankPOS-PostgreSQL"), "Running", `${m}: DB 서비스가 돈다`);
+  eq([await startType("FoodBankPOS"), await startType("FoodBankPOS-PostgreSQL")], ["Automatic", "Automatic"], `${m}: 두 서비스가 자동으로 시작한다`);
   eq(await resumeTask(), "0", `${m}: 이어서 하기 작업이 남지 않았다`);
   eq(fs.existsSync(path.join(updates, "resume.json")), false, `${m}: 이어서 하기 기록이 남지 않았다`);
   eq((await enter()).status, 200, `${m}: 쓰던 PIN으로 들어간다`);
@@ -242,6 +244,16 @@ async function settled(version, m) {
   eq(body.current, version, `${m}: 화면의 지금 버전`);
   eq(body.running, false, `${m}: 화면에 진행 중으로 남지 않았다`);
   return body.run;
+}
+
+/** 터미널에서 업데이트하다 창을 닫은 것처럼 끊는다(설치 파일은 창과 따로라 계속 돈다). */
+async function closeWindow(to, when) {
+  feed.latest = to;
+  const p = spawn(`"${posCmd}"`, ["update", "--yes"], { env: process.env, windowsHide: true, shell: true, stdio: "ignore" });
+  for (const until = Date.now() + 300_000; !(await when()); await sleep(20)) if (Date.now() > until) throw new Error("끊을 때를 잡지 못했어요");
+  await ps("Get-Process | Where-Object { $_.Name -like 'node-runner*' } | Stop-Process -Force");
+  p.kill();
+  eq(status().state, "running", "끊은 뒤 끝나지 않은 채 남았다");
 }
 
 /** 새 버전을 깔다가 전원이 나간 것처럼 모두 끊고, 다시 켠 것처럼 서비스와 부팅 작업을 돌린다. */
@@ -339,6 +351,25 @@ async function walk() {
     must(/켜지지 않았어요.*이전 버전으로 되돌렸고/.test(last.message), "화면에 결과가 보인다");
     await same(base, "자료와 설정이 그대로");
 
+    say("\n■ 깔기 전에 창을 닫음: 앱이 멈춘 채 남고, pos update를 다시 하면 켜진다");
+    const journal = path.join(updates, "resume.json");
+    await closeWindow(V.noStart, async () => !(await healthy()));
+    must(!fs.existsSync(journal), "아직 깔기 전이다");
+    const again = await update(BASE);
+    eq(again.code, 0, "새 버전이 없다고 하고 끝난다");
+    must(/앱을 다시 켜요/.test(again.out), "앱을 다시 켰다고 알린다");
+    await settled(BASE, "깔기 전에 닫은 뒤");
+    await same(base, "자료와 설정이 그대로");
+
+    say("\n■ 까는 도중에 창을 닫음: pos update를 다시 하면 그것부터 끝낸다");
+    await closeWindow(V.badMigration, () => fs.existsSync(journal) && !fs.existsSync(path.join(root, "node", "node.exe")));
+    await waitFor("혼자 도는 설치 파일이 끝나기", async () => (await ps("@(Get-Process | Where-Object { $_.Name -like 'FoodBankPOS-Setup-*' }).Count")) === "0", 300);
+    must(!(await healthy()) && fs.existsSync(journal), "앱은 꺼져 있고 기록이 남아 있다");
+    eq((await update(V.badMigration)).code, 1, "구조 변경이 실패하는 버전이라 실패로 끝난다");
+    last = await settled(BASE, "까는 도중에 닫은 뒤");
+    say(`  화면의 결과: ${last.message}`);
+    await same(base, "자료와 설정이 그대로");
+
     say("\n■ 되돌리는 도중에 PC가 꺼짐: 다시 켜면 이전 버전으로 마저 되돌린다");
     await powerCut(V.noStart, "revert");
     last = await settled(BASE, "되돌리다 꺼진 뒤");
@@ -363,7 +394,13 @@ async function walk() {
     eq((await api("POST", "/api/admin/update", {})).status, 409, "두 번 눌러도 한 번만 한다");
     const t0 = Date.now();
     let down = 0;
+    let poked = false;
     for (const until = t0 + 420_000; Date.now() < until; await sleep(500)) {
+      // 까는 중에 다른 직원이 Windows에 들어와도(이어서 하기 작업이 돌아도) 방해하지 않는다.
+      if (!poked && fs.existsSync(journal)) {
+        poked = true;
+        await ps("Start-ScheduledTask -TaskName 'FoodBankPOS-UpdateResume'");
+      }
       const ok = await healthy();
       if (!ok && !down) down = Date.now();
       if (ok && down && installed() === V.good2) break;
@@ -374,6 +411,17 @@ async function walk() {
     last = await settled(V.good2, "화면으로 업데이트한 뒤");
     eq([last.ok, last.from, last.to], [true, V.good, V.good2], "화면에 성공으로 보인다");
     must((await appPid()) !== pid, "새 버전의 앱이 돈다");
+    await same(base, "자료와 설정이 그대로");
+
+    must(poked, "까는 중에 이어서 하기 작업을 한 번 돌려 봤다");
+
+    say("\n■ 이어서 하기 기록이 깨짐: 있는 앱을 켜고 그만둔다");
+    await ps("Stop-Service FoodBankPOS-PostgreSQL -Force; Set-Service FoodBankPOS -StartupType Disabled; Set-Service FoodBankPOS-PostgreSQL -StartupType Disabled");
+    fs.writeFileSync(journal, '{"phase":');
+    eq((await run("powershell.exe", ["-NoProfile", "-ExecutionPolicy", "Bypass", "-File", path.join(updates, "resume.ps1")])).code, 1, "이어서 하지 않는다");
+    fs.rmSync(journal);
+    await waitFor("앱이 다시 답하기", healthy, 120);
+    await settled(V.good2, "기록이 깨진 뒤");
     await same(base, "자료와 설정이 그대로");
 
     say("\n■ 백업과 남은 파일");

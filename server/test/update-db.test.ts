@@ -16,6 +16,8 @@ import { createTestDb } from "./helpers/db.js";
 
 const PASSWORD = "예시-암호-12345678";
 const NOW = new Date("2026-12-17T01:00:00Z");
+/** 업데이트하려고 앱을 멈춘 때. */
+const STOPPED = "2026-12-17T00:59:00.000Z";
 
 let db: Awaited<ReturnType<typeof createTestDb>>;
 let pool: Pool;
@@ -56,7 +58,7 @@ async function updateBackup() {
 describe("업데이트가 실패한 뒤의 DB", () => {
   it("새 버전이 구조를 바꾸지 않았으면 그대로 둔다", async () => {
     const file = await updateBackup();
-    assert.deepEqual(await restoreIfNewer(file, d), { state: "same" });
+    assert.deepEqual(await restoreIfNewer(file, STOPPED, d), { state: "same" });
     assert.equal(fs.readdirSync(dir).length, 1);
   });
 
@@ -65,14 +67,14 @@ describe("업데이트가 실패한 뒤의 DB", () => {
     await migrate(pool, newer);
     await pool.query("INSERT INTO users(tailscale_login, display_name, role, status, approved_at) VALUES ('b@example.com', '새 버전', 'staff', 'active', now())");
     assert.ok(await newerDbProblem(pool));
-    const r = await restoreIfNewer(file, d);
+    const r = await restoreIfNewer(file, STOPPED, d);
     assert.deepEqual(r, { state: "restored", kept: "foodbank-pos-update-20261217-1000-2.posbak" });
     assert.equal(await newerDbProblem(pool), null);
     assert.deepEqual(await names(), ["예시"]);
     assert.deepEqual(await schemas(), ["public"]);
     // 남겨 둔 것에는 새 버전이 쓴 것이 들어 있고, 새 버전으로 다시 올릴 수도 있다.
     assert.deepEqual(await migrate(pool, newer), ["900"]);
-    assert.deepEqual(await restoreIfNewer(path.join(dir, "foodbank-pos-update-20261217-1000-2.posbak"), { ...d, migrationsDir: newer }), { state: "same" });
+    assert.deepEqual(await restoreIfNewer(path.join(dir, "foodbank-pos-update-20261217-1000-2.posbak"), STOPPED, { ...d, migrationsDir: newer }), { state: "same" });
   });
 
   it("되살리지 못하면 새 버전이 바꾼 DB를 그대로 도로 놓는다", async () => {
@@ -86,7 +88,7 @@ describe("업데이트가 실패한 뒤의 DB", () => {
       [file, { ...d, pgRestoreBin: "pg_restore-없음" }],
       [file, { ...d, target: { dir, password: "다른-암호-12345678" } }],
     ] as const) {
-      const r = await restoreIfNewer(f, deps);
+      const r = await restoreIfNewer(f, STOPPED, deps);
       assert.equal(r.state, "failed");
       assert.deepEqual(await schemas(), ["public"]);
       assert.deepEqual(await names(), ["예시"]);
@@ -97,7 +99,7 @@ describe("업데이트가 실패한 뒤의 DB", () => {
   it("바뀐 DB를 먼저 백업하지 못하면 아무것도 바꾸지 않는다", async () => {
     const file = await updateBackup();
     await migrate(pool, newer);
-    const r = await restoreIfNewer(file, { ...d, target: { dir: path.join(dir, "빠진 디스크"), password: PASSWORD } });
+    const r = await restoreIfNewer(file, STOPPED, { ...d, target: { dir: path.join(dir, "빠진 디스크"), password: PASSWORD } });
     assert.equal(r.state, "failed");
     assert.ok(await newerDbProblem(pool));
   });
@@ -108,9 +110,41 @@ describe("업데이트가 실패한 뒤의 DB", () => {
     await pool.query("ALTER SCHEMA public RENAME TO pos_before_restore");
     await pool.query("CREATE SCHEMA public");
     await pool.query("CREATE TABLE half (id int)");
-    assert.equal((await restoreIfNewer(file, d)).state, "restored");
+    assert.equal((await restoreIfNewer(file, STOPPED, d)).state, "restored");
     assert.deepEqual(await schemas(), ["public"]);
     assert.deepEqual(await names(), ["예시"]);
+  });
+});
+
+describe("되돌리기가 두 번 돌거나 늦게 돌 때", () => {
+  const log = (type: string, actor: string | null, at: string) => pool.query("INSERT INTO audit_logs(created_at, type, actor, data) VALUES ($1, $2, $3, '{}')", [at, type, actor]);
+
+  it("다 되살린 뒤 옮겨 둔 것이 남아 있으면, 되살린 것(그 뒤에 적은 것까지)을 두고 옮겨 둔 것을 지운다", async () => {
+    const file = await updateBackup();
+    await pool.query("CREATE SCHEMA pos_before_restore");
+    await pool.query("CREATE TABLE pos_before_restore.users (id int)");
+    await pool.query("INSERT INTO users(tailscale_login, display_name, role, status, approved_at) VALUES ('b@example.com', '되살린 뒤', 'staff', 'active', now())");
+    assert.deepEqual(await restoreIfNewer(file, STOPPED, d), { state: "same" });
+    assert.deepEqual(await names(), ["예시", "되살린 뒤"]);
+    assert.deepEqual(await schemas(), ["public"]);
+  });
+
+  it("새 버전에서 직원이 이미 적었으면 되살리지 않는다", async () => {
+    const file = await updateBackup();
+    await migrate(pool, newer);
+    await log("provision_created", "a@example.com", "2026-12-17T01:05:00Z");
+    assert.deepEqual(await restoreIfNewer(file, STOPPED, d), { state: "used" });
+    assert.ok(await newerDbProblem(pool));
+    assert.equal(fs.readdirSync(dir).length, 1);
+  });
+
+  it("앱을 멈추기 전에 적은 것, 저절로 남은 기록, 들어오기만 한 것은 적은 것으로 보지 않는다", async () => {
+    await log("provision_created", "a@example.com", "2026-12-17T00:58:59Z");
+    const file = await updateBackup();
+    await migrate(pool, newer);
+    await log("records_purged", null, "2026-12-17T01:05:00Z");
+    await log("pin_login", "a@example.com", "2026-12-17T01:05:00Z");
+    assert.equal((await restoreIfNewer(file, STOPPED, d)).state, "restored");
   });
 });
 
@@ -140,5 +174,9 @@ describe("시작하다 만 업데이트의 기록", () => {
     fs.writeFileSync(path.join(up, "resume.json"), JSON.stringify({ phase: "install", from: "0.1.0", to: "0.2.0", newSetup: "a", oldSetup: "b", backupFile: "c", appWasRunning: true, startedAt: run.startedAt }));
     assert.equal(await settleInterrupted(pool, dir, up, "0.1.0", NOW), false);
     assert.equal(readStatus(dir)!.state, "running");
+    // 세 번 해도 안 돼 그만둔 것은 닫는다.
+    fs.writeFileSync(path.join(up, "resume.tries"), "4");
+    assert.equal(await settleInterrupted(pool, dir, up, "0.1.0", NOW), true);
+    assert.match(readStatus(dir)!.message!, /이어서 끝내지 못했어요/);
   });
 });

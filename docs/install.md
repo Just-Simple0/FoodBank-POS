@@ -210,7 +210,7 @@ pos update --check     # 새 버전이 있는지만
 pos update             # 업데이트
 ```
 
-순서: 새 버전의 설치 파일을 받아(`.sha256`으로 확인) 이 PC에서 켜지는지 본 뒤 → 앱 서비스 멈춤 → 업데이트 전 백업(`foodbank-pos-update-….posbak`) → PostgreSQL 멈춤 → 새 설치 파일을 조용히 실행 → PostgreSQL 시작 → DB 구조 변경 적용 → 앱 서비스 시작·응답 확인. 도중에 실패하면 깔 때 남겨 둔 지금 버전의 설치 파일로 되돌리고, 새 버전이 DB 구조를 바꿔 놓았으면 DB도 업데이트 전 백업으로 되돌린 뒤 책임자 알림 **업데이트 실패**를 남깁니다. 화면에서 띄운 업데이트의 기록은 `C:\ProgramData\FoodBankPOS\logs\update-<시각>.log`에 있습니다.
+순서: 새 버전의 설치 파일을 받아(`.sha256`으로 확인) 이 PC에서 켜지는지 본 뒤 → 앱 서비스 멈춤 → 업데이트 전 백업(`foodbank-pos-update-….posbak`) → PostgreSQL 멈춤 → 새 설치 파일을 조용히 실행 → PostgreSQL 시작 → DB 구조 변경 적용 → 앱 서비스 시작·응답 확인. 도중에 실패하면 깔 때 남겨 둔 지금 버전의 설치 파일로 되돌리고, 새 버전이 DB 구조를 바꿔 놓았으면 DB도 업데이트 전 백업으로 되돌린 뒤 책임자 알림 **업데이트 실패**를 남깁니다. 도중에 PC가 꺼지면 다시 켤 때 저절로 이어서 하고, 터미널 창을 닫았으면 `pos update`를 다시 실행하면 이어서 합니다. 화면에서 띄운 업데이트의 기록은 `C:\ProgramData\FoodBankPOS\logs\update-<시각>.log`에 있습니다.
 
 - 앱을 먼저 멈추는 것은 백업 뒤에 들어온 기록이 업데이트 전 백업에서 빠지지 않게 하려는 것입니다. 서비스가 아니라 `pos start`로 직접 띄운 창이 있으면(설정한 주소와 이 PC 안 주소 모두 확인) 업데이트하지 않으니 그 창을 먼저 닫으세요. 백업이 실패하면 설치 파일을 실행하지 않고 앱을 다시 켭니다. 업데이트 전에 앱이 멈춰 있었다면 멈춘 채로 둡니다.
 - 업데이트하는 동안에는 메인 PC를 끄지 마세요. 꺼졌다면 다시 켜고 몇 분 기다리면 이어서 끝냅니다(기록은 `C:\ProgramData\FoodBankPOS\logs\update-resume-<시각>.log`).
@@ -246,7 +246,7 @@ pos update             # 업데이트
   if ($LASTEXITCODE -ne 0) { throw "백업 파일을 풀지 못해 멈췄어요. DB는 그대로예요." }
   & "$pg\pg_restore.exe" --list $dump > $null
   if ($LASTEXITCODE -ne 0) { throw "풀어 낸 파일을 읽을 수 없어 멈췄어요. DB는 그대로예요." }
-  & "$pg\psql.exe" -v ON_ERROR_STOP=1 -h 127.0.0.1 -p 5432 -U pos -d foodbank_pos -c "DROP SCHEMA public CASCADE; CREATE SCHEMA public;"
+  & "$pg\psql.exe" -v ON_ERROR_STOP=1 -h 127.0.0.1 -p 5432 -U pos -d foodbank_pos -c "DROP SCHEMA public CASCADE; DROP SCHEMA IF EXISTS pos_before_restore CASCADE; CREATE SCHEMA public;"
   if ($LASTEXITCODE -ne 0) { throw "지금 DB를 비우지 못해 멈췄어요." }
   & "$pg\pg_restore.exe" --single-transaction --exit-on-error --no-owner -h 127.0.0.1 -p 5432 -U pos -d foodbank_pos $dump
   if ($LASTEXITCODE -ne 0) { throw "되살리지 못했어요. 앱은 멈춘 채로 두고 아래 안내를 보세요." }

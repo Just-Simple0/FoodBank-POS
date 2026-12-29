@@ -907,7 +907,7 @@ describe("pos update", () => {
     assert.equal(t.states[APP_SERVICE], "Running");
     const guide = t.errs.join("\n");
     assert.match(guide, /pos decrypt-backup "E:\\backup\\foodbank-pos-update-20261217-1000\.posbak"/);
-    assert.match(guide, /DROP SCHEMA public CASCADE; CREATE SCHEMA public;/);
+    assert.match(guide, /DROP SCHEMA public CASCADE; DROP SCHEMA IF EXISTS pos_before_restore CASCADE; CREATE SCHEMA public;/);
     assert.match(guide, /pg_restore\.exe" --single-transaction --exit-on-error --no-owner -h 127\.0\.0\.1 -p 5432 -U pos -d foodbank_pos/);
   });
 
