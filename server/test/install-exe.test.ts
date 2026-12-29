@@ -690,15 +690,18 @@ describe("업데이트 잠금", () => {
         return { child, line: async () => (await lines.next()).value as string | undefined, ended: once(child, "exit") };
       });
       let outs: (string | undefined)[];
+      let codes: unknown[];
       try {
         for (const w of workers) assert.equal(await w.line(), "ready");
         for (const w of workers) w.child.stdin.write("go\n");
         outs = await Promise.all(workers.map((w) => w.line()));
       } finally {
         for (const w of workers) w.child.stdin.end();
-        await Promise.all(workers.map((w) => w.ended));
+        codes = (await Promise.all(workers.map((w) => w.ended))).map(([code]) => code);
       }
-      assert.equal(outs.filter((o) => o === "ok").length, 1, `round ${round}: ${outs.join(",")}`);
+      // 모두 답하고 제대로 끝나야 겨룬 것이다. 하나만 잡고 나머지는 물러난다.
+      assert.deepEqual([...outs].sort(), ["no", "no", "no", "no", "no", "ok"], `round ${round}: ${outs.join(",")}`);
+      assert.deepEqual(codes, [0, 0, 0, 0, 0, 0], `round ${round}`);
       assert.notEqual(JSON.parse(fs.readFileSync(lockPath(dir), "utf8")).pid, 999);
     }
   });
