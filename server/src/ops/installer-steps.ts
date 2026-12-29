@@ -2,7 +2,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { parseArgs } from "node:util";
 import { PUBLIC_ACCESS_DEFAULT } from "../config.js";
-import type { ManagerInfo } from "../manager.js";
+import { canEnter, type ManagerInfo } from "../manager.js";
 import { funnelConsentUrl } from "../tailscale/funnel.js";
 import type { TailscaleExec } from "../tailscale/self.js";
 import { writeAppLink } from "./desktop-link.js";
@@ -52,7 +52,7 @@ export interface AppDb {
   backupBeforeMigrate: (env: Record<string, string>) => Promise<{ file: string } | { problem: string } | "none">;
   createManager: (name: string, pin: string | null) => Promise<unknown>;
   /** 사용 중인 책임자들. */
-  managers: () => Promise<Pick<ManagerInfo, "hasPin">[]>;
+  managers: () => Promise<Pick<ManagerInfo, "hasPin" | "locked">[]>;
   close: () => Promise<void>;
 }
 
@@ -235,13 +235,12 @@ export async function runInstaller(args: string[], d: InstallerDeps): Promise<nu
   try {
     let { step } = p;
     if (oneAtATime) {
-      const turn = await waitTurn(c);
-      release = turn.release;
+      release = await waitTurn(c);
       watch();
       if (ac.signal.aborted) throw new Stopped();
       cancellable = false;
-      // 기다리는 사이 앞의 것이 처음 설정을 끝냈으면 남은 것은 서비스 등록뿐이다.
-      if (turn.waited && step === "finish" && fs.existsSync(dataLayout(d.env).envFile)) step = "repair";
+      // 앞의 것이 처음 설정을 끝냈으면(기다리는 사이든, 다시 누르기 전이든) 설정은 덮어쓰지 않고 남은 서비스 등록만 한다.
+      if (step === "finish" && fs.existsSync(dataLayout(d.env).envFile)) step = "repair";
     }
     await STEPS[step](c);
     await status.end("done", { percent: 100 });
@@ -264,11 +263,11 @@ export async function runInstaller(args: string[], d: InstallerDeps): Promise<nu
 }
 
 /** 앞서 띄운 finish·repair나 창에서 하던 pos setup이 정말 끝날 때까지 기다렸다가 차례를 잡는다. 마법사는 대답 없는 도우미를 끝난 것으로 보고 다시 띄울 수 있다. */
-async function waitTurn(c: Ctx): Promise<{ release: () => void; waited: boolean }> {
+async function waitTurn(c: Ctx): Promise<() => void> {
   const start = c.d.now().getTime();
   for (let waited = false; ; waited = true) {
     const release = c.d.takeTurn();
-    if (release) return { release, waited };
+    if (release) return release;
     if (!waited) c.say("앞서 하던 설치 작업이 아직 끝나지 않아 기다리고 있어요.");
     if (c.d.now().getTime() - start >= TURN_MAX_MS) {
       throw new StepFailed("앞서 하던 설치 작업이 끝나지 않아 새로 시작하지 않았어요.", "PC를 다시 시작한 뒤 설치 파일을 다시 여세요. 지금까지 만든 설정과 데이터는 그대로 있어요.", { service: "no", retry: "yes" });
@@ -450,15 +449,6 @@ async function finish(c: Ctx): Promise<void> {
   if (!o.name?.trim()) throw new StepFailed("첫 책임자의 이름이 없어요.", "앞 화면에서 첫 책임자의 이름을 적으세요.", { password: "no", service: "no" });
   const test = o["test-install"] ? " --test-install" : "";
 
-  // 이미 설정된 PC(같은 마법사에서 다시 눌렀거나 도우미가 도중에 꺼짐): 설정은 덮어쓰지 않는다.
-  if (fs.existsSync(L.envFile)) {
-    throw new StepFailed(
-      "이 PC에는 설정 파일이 이미 있어 처음 설정을 다시 하지 않았어요.",
-      `${OPEN_ADMIN} 아래 명령을 하세요. 그래도 안 되면 개발자에게 알리세요.`,
-      { again: "pos service install", password: "yes", service: "no", retry: "no" },
-    );
-  }
-
   c.say("이 PC의 Tailscale을 보고 있어요.", 2);
   const left: string[] = [];
   await readyTailscale(c, left);
@@ -568,13 +558,21 @@ async function repair(c: Ctx): Promise<void> {
     }
     if (typeof backup === "object") c.log.add(`백업: ${backup.file}`);
     c.say("DB 구조를 이 버전에 맞추고 있어요.", 45);
-    const migrated = await withDb(d, env, (db) => db.migrate()).catch((e: Error) => (c.log.add(`DB 구조를 맞추지 못했어요: ${e.message}`), null));
-    if (migrated) {
-      c.log.add(migrated.length ? `DB 구조 적용: ${migrated.join(", ")}` : "적용할 구조 변경이 없어요.");
-      c.say("서비스를 한 번 더 등록하고 있어요.", 55);
-      reg = collector(c);
-      ok = await registerService(c, reg);
+    let migrated: string[];
+    try {
+      migrated = await withDb(d, env, (db) => db.migrate());
+    } catch (e) {
+      // 서비스가 켜지지 않은 까닭은 이것이다. 앞서 나온 서비스 오류로 알리면 엉뚱한 것을 고치게 된다.
+      throw new StepFailed(
+        `DB 구조를 이 버전에 맞추지 못했어요: ${(e as Error).message}`,
+        `${typeof backup === "object" ? `바꾸기 전에 백업해 두었어요(${backup.file}). ` : ""}데이터는 그대로 있어요(${L.dir}). ${OPEN_ADMIN} 아래 명령을 하세요. 같은 문제가 또 나오면 이 화면을 찍어 개발자에게 보내세요.`,
+        { again: BACKUP_THEN_REGISTER, service: "no", retry: "yes" },
+      );
     }
+    c.log.add(migrated.length ? `DB 구조 적용: ${migrated.join(", ")}` : "적용할 구조 변경이 없어요.");
+    c.say("서비스를 한 번 더 등록하고 있어요.", 55);
+    reg = collector(c);
+    ok = await registerService(c, reg);
   }
   if (!ok) throw serviceFailed(reg.errs, L);
   left.push(...reg.errs);
@@ -586,7 +584,7 @@ async function repair(c: Ctx): Promise<void> {
     left.push("첫 책임자 만들기(관리자 권한 PowerShell에서 pos create-manager --name 뒤에 이름)");
     // 처음 설정이 끊긴 PC는 자동 백업 암호를 보여 준 적이 없다.
     if (env.BACKUP_PASSWORD) left.push(`자동 백업 암호를 종이에 적기(관리자 권한 메모장으로 ${L.envFile}의 BACKUP_PASSWORD)`);
-  } else if (!managers.some((m) => m.hasPin)) left.push(LEFT_PIN);
+  } else if (!managers.some(canEnter)) left.push(LEFT_PIN);
   await wrapUp(c, left);
 }
 

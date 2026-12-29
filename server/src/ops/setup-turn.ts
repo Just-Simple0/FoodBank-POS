@@ -28,3 +28,29 @@ export function takeSetupTurn(file: string, platform: NodeJS.Platform = process.
     if (!win) fs.rmSync(file, { force: true });
   };
 }
+
+/** 창에서 하는 명령도 마법사가 하던 일과 겹치지 않게 한다. */
+export async function runInTurn(take: () => (() => void) | null, err: (m: string) => void, work: () => Promise<number>): Promise<number> {
+  let release: (() => void) | null;
+  try {
+    release = take();
+  } catch (e) {
+    // 겹치지 않는지 알 수 없으면 아무것도 바꾸지 않는다.
+    const code = (e as NodeJS.ErrnoException).code;
+    err(
+      code === "EPERM" || code === "EACCES"
+        ? "관리자 권한이 필요해요. 시작 메뉴에서 PowerShell을 오른쪽 클릭 → 관리자 권한으로 실행한 뒤 다시 하세요. 아무것도 바꾸지 않았어요."
+        : `다른 설치 작업이 하는 중인지 확인하지 못해 시작하지 않았어요: ${(e as Error).message}`,
+    );
+    return 1;
+  }
+  if (!release) {
+    err("다른 설치 작업이 아직 끝나지 않았어요. 설치 화면이 열려 있으면 끝날 때까지 기다리고, 10분이 넘으면 PC를 다시 시작한 뒤 다시 하세요.");
+    return 1;
+  }
+  try {
+    return await work();
+  } finally {
+    release();
+  }
+}

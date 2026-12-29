@@ -25,7 +25,7 @@ import { prepareMainPc } from "./ops/main-pc.js";
 import { openAppDb } from "./ops/app-db.js";
 import { publicDesktop, refreshAppLink } from "./ops/desktop-link.js";
 import { runInstaller } from "./ops/installer-steps.js";
-import { takeSetupTurn, TURN_FILE } from "./ops/setup-turn.js";
+import { runInTurn, takeSetupTurn, TURN_FILE } from "./ops/setup-turn.js";
 import { finishPublic, localUrl, publicAnswers, publicSettings } from "./ops/public-setup.js";
 import { downloadInstaller, pruneInstallers } from "./ops/installer-download.js";
 import { appHosts, dataLayout, installPaths, listeningOnAny, portInUse, spawnRunner, isElevated, readEnvFile, setEnvValue, startService, stopService, waitForHealth, type InstallPaths } from "./ops/system.js";
@@ -260,25 +260,7 @@ function setupTurn(): (() => void) | null {
   const root = install()?.root;
   return root ? takeSetupTurn(path.join(root, TURN_FILE)) : () => undefined;
 }
-/** 창에서 하는 명령도 마법사가 하던 일과 겹치지 않게 한다. */
-async function inTurn(work: () => Promise<number>): Promise<number> {
-  let release: (() => void) | null;
-  try {
-    release = setupTurn();
-  } catch {
-    // 관리자가 아니라 표시를 만들지 못한 것. 까닭은 각 명령이 알린다.
-    return work();
-  }
-  if (!release) {
-    console.error("다른 설치 작업이 아직 끝나지 않았어요. 설치 화면이 열려 있으면 끝날 때까지 기다리고, 10분이 넘으면 PC를 다시 시작한 뒤 다시 하세요.");
-    return 1;
-  }
-  try {
-    return await work();
-  } finally {
-    release();
-  }
-}
+const inTurn = (work: () => Promise<number>) => runInTurn(setupTurn, errLog, work);
 
 /** pos setup. */
 async function setupCommand(rest: string[]): Promise<number> {
