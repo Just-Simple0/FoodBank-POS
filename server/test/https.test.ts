@@ -512,6 +512,6 @@ describe("듣기 시작한 뒤 Tailscale 이름·주소가 바뀌면 따라간�
       restore();
     }
     assert.ok(ports.size >= 12);
-    for (const port of ports) assert.equal(await certName(port), null);
+    assert.deepEqual(new Set(await Promise.all([...ports].map(certName))), new Set([null]));
   });
 });

@@ -238,7 +238,7 @@ export function startDirectHttps(o: DirectHttpsOptions): DirectHttps {
         else await follow(current!, s.self);
         if (!stopped && performance.now() >= renewAt) await renew(current!);
       } catch (e) {
-        note(`Tailscale 주소를 확인하다 예상하지 못한 오류가 났어요(${(e as Error).message}). 다시 볼게요.`);
+        if (!stopped) note(`Tailscale 주소를 확인하다 예상하지 못한 오류가 났어요(${(e as Error).message}). 다시 볼게요.`);
       }
     }
   }
