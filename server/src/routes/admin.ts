@@ -22,7 +22,7 @@ const NOTIFICATION_DAYS = 30;
 const pinBody = z.object({ pin: z.string().max(32) });
 const sharedBody = z.object({ shared: z.boolean() });
 const mainPcUserBody = z.object({
-  name: z.string().trim().min(1, "이름을 적으세요.").max(40, "이름은 40자까지예요."),
+  name: text().pipe(z.string().trim().min(1, "이름을 적으세요.").max(40, "이름은 40자까지예요.")),
   role: roleSchema,
   pin: z.string().max(32),
 });
