@@ -526,10 +526,10 @@ describe("옆 줄 접기", () => {
     expect(within(nav).getAllByRole("link").map((a) => a.textContent)).toEqual(["오늘", "창구", "고객", "상품", "기록"]);
   });
 
-  it("메인 PC에서 고른 직원으로 쓰는 중이면 사용자 줄에 잠금과 ‘메인 PC’가 보인다", async () => {
+  it("사무실 PC에서 고른 직원으로 쓰는 중이면 사용자 줄에 잠금과 ‘사무실 PC’가 보인다", async () => {
     mockFetch({ "GET /api/me": () => ({ body: { ...staff(), pin: { id: 9, mustChange: false, idleMs: 600000 } } }) });
     renderApp();
     expect(await screen.findByRole("button", { name: "잠금" })).toBeInTheDocument();
-    expect(screen.getByText(/· 메인 PC/)).toBeInTheDocument();
+    expect(screen.getByText(/· 사무실 PC/)).toBeInTheDocument();
   });
 });

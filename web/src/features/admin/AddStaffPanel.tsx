@@ -14,7 +14,7 @@ import { Hint } from "./ui";
 
 export const ROLE_OPTIONS = (["staff", "manager"] as const).map((r) => ({ value: r, label: ROLE_LABEL[r] }));
 
-/** Tailscale 계정이 없는 직원을 이름·역할·임시 PIN으로 추가(AD-10). 메인 PC에서 고를 때만 쓸 수 있다. */
+/** Tailscale 계정이 없는 직원을 이름·역할·임시 PIN으로 추가(AD-10). 사무실 PC에서 고를 때만 쓸 수 있다. */
 export function AddStaffPanel({ onClose, onAdded, refresh }: { onClose: () => void; onAdded: (id: number, name: string, pin: string) => void; refresh: () => Promise<unknown> }) {
   const [name, setName] = useState("");
   const [role, setRole] = useState<Role>("staff");
@@ -81,8 +81,8 @@ export function AddStaffPanel({ onClose, onAdded, refresh }: { onClose: () => vo
 
   return (
     <SidePanel
-      title="메인 PC 전용 직원 추가"
-      description={"Tailscale 계정이 없는 직원도 메인 PC에서 이름을 고르고 PIN을 넣어 일할 수 있어요. \n기록에는 이 이름이 남아요."}
+      title="사무실 PC 전용 직원 추가"
+      description={"개인 Tailscale 계정이 없는 직원도 사무실 PC에서 이름을 고르고 PIN을 넣어 일할 수 있어요. \n기록에는 이 이름이 남아요."}
       onClose={close}
       onSubmit={() => void submit()}
       initialFocus={() => nameRef.current}

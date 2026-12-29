@@ -128,21 +128,21 @@ export type UserStatus = "pending" | "active" | "disabled";
 
 export interface AdminUser {
   id: number;
-  /** Tailscale 로그인. 메인 PC 전용 직원은 null. */
+  /** Tailscale 로그인. 사무실 PC 전용 직원은 null. */
   login: string | null;
   mainPcOnly: boolean;
   displayName: string | null;
   role: Role;
   status: UserStatus;
   approvedAt: string | null;
-  /** 승인한(메인 PC 전용 직원이면 만든) 책임자. */
+  /** 승인한(사무실 PC 전용 직원이면 만든) 책임자. */
   approvedByName?: string;
   createdAt: string;
   lastSeenAt: string | null;
   activeDevices: number;
-  /** 공용 계정(메인 PC의 사무실 계정): 이 계정의 기기에서는 직원을 고르고 PIN을 넣는다. */
+  /** 공용 계정(사무실 PC들이 로그인한 사무실 계정): 이 계정의 기기에서는 직원을 고르고 PIN을 넣는다. */
   sharedAccount: boolean;
-  /** 메인 PC에서 고를 때 쓰는 PIN: 받았는지, 임시 PIN인지, 틀려서 잠겼는지. */
+  /** 사무실 PC에서 고를 때 쓰는 PIN: 받았는지, 임시 PIN인지, 틀려서 잠겼는지. */
   pin: { set: boolean; mustChange: boolean; locked: boolean };
   /** PIN이 잠긴 때. */
   pinLockedAt?: string;
@@ -255,7 +255,7 @@ export interface Approval {
   // ── 책임자의 승인 화면에만 오는 것 ──
   /** 담당자가 이 요청과 함께 고쳐 바로 저장된 비고(#34). 비웠으면 "". */
   savedNote?: string;
-  /** 메인 PC에서 고른 직원으로 보낸 요청. */
+  /** 사무실 PC에서 고른 직원으로 보낸 요청. */
   fromMainPc?: boolean;
   /** 한 번에 함께 보낸 고객 등록 모두(이 요청도 들어 있다, #38). */
   batch?: { id: number; name: string | null; status: ApprovalStatus }[];

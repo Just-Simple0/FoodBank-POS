@@ -45,12 +45,12 @@ const AUDIT_TYPE_LABEL: Record<string, string> = {
   device_revoked: "기기 해제",
   device_unblocked: "기기 다시 허용",
   manager_created_cli: "책임자 계정 만들기(메인 PC)",
-  user_created_main_pc: "메인 PC 전용 직원 추가",
+  user_created_main_pc: "사무실 PC 전용 직원 추가",
   account_shared: "공용 계정 설정",
-  pin_login: "메인 PC 들어감",
+  pin_login: "사무실 PC 들어감",
   pin_failed: "PIN 틀림",
   pin_locked: "PIN 잠김",
-  pin_lock: "메인 PC 잠금",
+  pin_lock: "사무실 PC 잠금",
   pin_changed: "PIN 바꿈",
   pin_reset: "임시 PIN 줌",
   pin_unlocked: "PIN 잠금 풀기",
@@ -411,7 +411,7 @@ export function approvalBrief(a: Approval): { text: string; sub: string } {
     text = `새 ${formatCount(Number(s?.new) || 0)}명 · 고칠 ${formatCount(Number(s?.update) || 0)}명${title}`;
     if (Number(s?.stop) > 0) sub.push(`명단에 없는 지원 고객 ${formatCount(Number(s!.stop))}명 중단`);
   }
-  if (a.fromMainPc) sub.push("메인 PC에서");
+  if (a.fromMainPc) sub.push("사무실 PC에서");
   return { text, sub: sub.join(" · ") };
 }
 const IMPORT_MODE_SHORT = { file: "", "all-support": "상태: 모두 지원으로", "all-support-stop-others": "상태: 모두 지원으로" } as const;
@@ -532,6 +532,9 @@ export function auditDetail(l: AuditLog): string {
 /** 감사 기록의 '종류' 꼬리표. */
 export const auditGroupLabel = (g: AuditLog["group"]) => (g === null ? "그 밖" : AUDIT_GROUP_LABEL[g]);
 
+/** 행위자를 모르는 기록의 '행위자' 칸. PIN을 틀린 것은 직원을 고르던 사무실 PC, 나머지(첫 접속, 명령 창)는 앱이 도는 메인 PC가 남긴 것이다. */
+export const noActorLabel = (l: Pick<AuditLog, "type">) => (l.type.startsWith("pin_") ? "사무실 PC" : "메인 PC");
+
 /** 감사 기록의 '대상': 계정, 요청(유형 · 이름), 고객·상품·제공의 지금 이름. */
 export function auditTarget(l: AuditLog): string {
   const d = l.data ?? {};
@@ -544,12 +547,12 @@ export function auditTarget(l: AuditLog): string {
   return "-";
 }
 
-/** 감사 기록의 '내용': 한 일과 자세한 것. 메인 PC에서 고른 직원으로 한 일이면 그렇다고 덧붙인다. */
+/** 감사 기록의 '내용': 한 일과 자세한 것. 사무실 PC에서 고른 직원으로 한 일이면 그렇다고 덧붙인다. */
 export function auditContent(l: AuditLog): string {
   const d = l.data ?? {};
   const what = l.group === "legacy" ? auditTypeLabel(l.type).replace(/^예전 앱: /, "") : auditTypeLabel(l.type);
   const detail = l.group === "approvals" ? `요청 ${str(d.approvalId)}번` : l.type === "product_deleted" ? "" : auditDetail(l);
-  const at = d.shared_device_id !== undefined && l.type !== "pin_login" ? "메인 PC에서" : "";
+  const at = d.shared_device_id !== undefined && l.type !== "pin_login" ? "사무실 PC에서" : "";
   return [what, l.device ?? "", detail, at].filter(Boolean).join(" · ");
 }
 

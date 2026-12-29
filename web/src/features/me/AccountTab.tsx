@@ -26,7 +26,7 @@ function AccountCard() {
         </Row>
         <Row label="Tailscale 계정">
           {me.user.mainPcOnly ? (
-            <span className="text-mut">없음 · 메인 PC에서만 쓰는 계정</span>
+            <span className="text-mut">없음 · 사무실 PC에서만 쓰는 계정</span>
           ) : (
             <span translate="no" className="break-all">
               {me.user.login}
@@ -37,7 +37,7 @@ function AccountCard() {
         <Row label="지금 기기">
           {me.pin ? (
             <>
-              메인 PC <Tag tone="dark">공용</Tag>
+              사무실 PC <Tag tone="dark">공용</Tag>
               <span translate="no" className="text-[13.5px] break-all text-mut">
                 {me.device.name}
               </span>
@@ -66,7 +66,7 @@ export function AccountTab() {
         <AccountCard />
         <PcCard />
         {me.user.pinSet && (
-          <Card title="PIN" description="메인 PC에서 나를 고른 뒤 넣는 숫자 6자리예요. 다른 사람이 알게 됐으면 바꾸세요.">
+          <Card title="PIN" description="사무실 PC에서 나를 고른 뒤 넣는 숫자 6자리예요. 다른 사람이 알게 됐으면 바꾸세요.">
             <PinChangeForm />
           </Card>
         )}

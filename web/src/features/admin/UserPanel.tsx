@@ -18,7 +18,7 @@ import { Block, Hint, Quiet, Skeleton } from "./ui";
 
 export const nameOf = (u: AdminUser) => u.displayName?.trim() || u.login || "이름 없음";
 
-/** 메인 PC에서 고를 때 쓰는 PIN의 상태. 공용 계정은 직원으로 고르지 않으므로 PIN이 없다. */
+/** 사무실 PC에서 고를 때 쓰는 PIN의 상태. 공용 계정은 직원으로 고르지 않으므로 PIN이 없다. */
 export function PinState({ u }: { u: AdminUser }) {
   if (u.sharedAccount) return <span className="text-mut">-</span>;
   if (u.pin.locked) return <Tag tone="red">잠김</Tag>;
@@ -111,7 +111,7 @@ export function UserPanel({ user: u, busy, onClose, actions, takeFocus }: { user
   const to = blocker.location?.pathname ?? "";
 
   const sub = u.mainPcOnly ? (
-    `메인 PC 전용 직원 · 만든 때 ${day(u.createdAt)}${u.approvedByName ? ` · ${u.approvedByName}` : ""}`
+    `사무실 PC 전용 직원 · 만든 때 ${day(u.createdAt)}${u.approvedByName ? ` · ${u.approvedByName}` : ""}`
   ) : (
     <>
       <span translate="no" className="break-all">
@@ -200,16 +200,22 @@ export function UserPanel({ user: u, busy, onClose, actions, takeFocus }: { user
           </Line>
         </Block>
         <PinBlock u={u} busy={busy} actions={actions} />
-        <Block label={u.mainPcOnly ? "기기" : `기기 ${formatCount(u.activeDevices)} / ${formatCount(me.maxDevices)}대`}>
+        <Block label={u.mainPcOnly ? "기기" : u.sharedAccount ? `기기 ${formatCount(u.activeDevices)}대` : `기기 ${formatCount(u.activeDevices)} / ${formatCount(me.maxDevices)}대`}>
           {u.mainPcOnly ? (
-            <Quiet>{"Tailscale 계정이 없는 직원이라 등록된 기기가 없어요. \n메인 PC에서 이름을 고르고 PIN을 넣어 들어와요."}</Quiet>
+            <Quiet>{"개인 Tailscale 계정이 없는 직원이라 등록된 기기가 없어요. \n사무실 PC에서 이름을 고르고 PIN을 넣어 들어와요."}</Quiet>
           ) : devices.data ? (
             devices.data.length === 0 ? (
               <Quiet>아직 접속한 기기가 없어요.</Quiet>
             ) : (
               <>
                 <Devices devices={devices.data} busy={busy} onRevoke={(d) => actions.revoke(u, d)} onUnblock={(d) => actions.unblock(u, d)} />
-                {!waiting && <Hint>{`기기는 ${formatCount(me.maxDevices)}대까지 등록돼요. 지금 ${formatCount(u.activeDevices)}대가 등록돼 있어요.`}</Hint>}
+                {!waiting && (
+                  <Hint>
+                    {u.sharedAccount
+                      ? "공용 계정은 기기 수 제한이 없어요. 이 계정으로 로그인한 PC는 처음 접속할 때 저절로 등록돼요."
+                      : `기기는 ${formatCount(me.maxDevices)}대까지 등록돼요. 지금 ${formatCount(u.activeDevices)}대가 등록돼 있어요.`}
+                  </Hint>
+                )}
               </>
             )
           ) : devices.isError ? (
@@ -227,21 +233,21 @@ export function UserPanel({ user: u, busy, onClose, actions, takeFocus }: { user
 function PinBlock({ u, busy, actions }: { u: AdminUser; busy: boolean; actions: UserActions }) {
   const active = u.status === "active" && !u.sharedAccount;
   const hint = u.sharedAccount
-    ? "공용 계정에는 PIN을 주지 않아요. 메인 PC에서 고를 직원에게 주세요."
+    ? "공용 계정에는 PIN을 주지 않아요. 사무실 PC에서 고를 직원에게 주세요."
     : u.status === "pending"
       ? "승인한 뒤에 임시 PIN을 줄 수 있어요."
       : u.pin.locked
-        ? `${u.pinLockedAt ? `${shortWhen(u.pinLockedAt)} ` : ""}메인 PC에서 5번 틀려 잠겼어요. \n본인이 맞으면 잠금을 풀고, 다른 사람이 알게 됐을 수 있으면 임시 PIN을 주세요.`
+        ? `${u.pinLockedAt ? `${shortWhen(u.pinLockedAt)} ` : ""}사무실 PC에서 5번 틀려 잠겼어요. \n본인이 맞으면 잠금을 풀고, 다른 사람이 알게 됐을 수 있으면 임시 PIN을 주세요.`
         : u.pin.mustChange
           ? u.mainPcOnly && !u.lastSeenAt
             ? "아직 처음 들어오지 않았어요. 처음 들어올 때 자기 PIN으로 바꿔요."
-            : "직원이 메인 PC에서 처음 들어올 때 자기 PIN으로 바꿔요."
+            : "직원이 사무실 PC에서 처음 들어올 때 자기 PIN으로 바꿔요."
           : !u.pin.set && active
-            ? "임시 PIN을 주면 메인 PC에서 이 직원을 고를 수 있게 돼요."
+            ? "임시 PIN을 주면 사무실 PC에서 이 직원을 고를 수 있게 돼요."
             : null;
   return (
     <Block label="PIN">
-      <Line label="메인 PC PIN">
+      <Line label="사무실 PC PIN">
         <PinState u={u} />
         {active && (
           <Button size="sm" disabled={busy} onClick={() => actions.givePin(u)}>
@@ -259,18 +265,18 @@ function PinBlock({ u, busy, actions }: { u: AdminUser; busy: boolean; actions: 
   );
 }
 
-/** 공용 계정(메인 PC의 사무실 계정) 정하기·해제. 서버도 같은 것을 막는다. */
+/** 공용 계정(사무실 PC들이 로그인한 사무실 계정) 정하기·해제. 서버도 같은 것을 막는다. */
 function SharedBlock({ u, mine, busy, actions }: { u: AdminUser; mine: boolean; busy: boolean; actions: UserActions }) {
   if (u.mainPcOnly || u.status === "pending") return null;
   let text: string;
   let button: string | null = null;
   if (u.sharedAccount) {
-    text = "공용 계정이에요. \n이 계정으로 들어온 기기에서는 직원을 고르고 PIN을 넣어야 쓸 수 있어요.";
+    text = "사무실 PC에 로그인한 사무실 공용 계정이에요. \n이 계정의 기기에서는 직원을 고르고 PIN을 넣어야 쓸 수 있어요.";
     button = "공용 계정 해제";
   } else if (u.role === "manager") text = "책임자 계정은 공용 계정이 될 수 없어요. 먼저 담당자로 바꾸세요.";
   else if (u.status !== "active") text = "사용 중인 계정만 공용 계정으로 정할 수 있어요.";
   else {
-    text = "메인 PC에 로그인한 사무실 계정이면 공용 계정으로 정하세요. 그 뒤로 이 계정의 기기에서는 직원을 고르고 PIN을 넣어야 써요.";
+    text = "사무실 PC에 로그인한 사무실 계정이면 공용 계정으로 정하세요. 그 뒤로 이 계정의 기기에서는 직원을 고르고 PIN을 넣어야 써요.";
     button = "공용 계정으로 정하기";
   }
   return (

@@ -157,7 +157,7 @@ describe("승인 표(4판)", () => {
     });
     expect(approvalName(upd)).toBe("고객 수정(한여름)");
     expect(approvalDiff(upd).map((d) => [d.label, d.from, d.to])).toEqual([["전화번호", "010-0000-0001", "010-0000-0002"], ["비고", "비움", "문 앞"]]);
-    expect(approvalBrief(upd).sub).toBe("같이 고친 비고는 바로 저장됨 · 메인 PC에서");
+    expect(approvalBrief(upd).sub).toBe("같이 고친 비고는 바로 저장됨 · 사무실 PC에서");
     const batch = [{ id: 1, name: "문가을", status: "pending" as const }, { id: 2, name: "정하린", status: "pending" as const }];
     expect(approvalBrief(approval({ id: 2, payload: { customer: { name: "정하린", region1: "가나동", status: "지원" } }, batch }))).toEqual({
       text: "새 고객 · 가나동 · 지원",
@@ -174,12 +174,12 @@ describe("승인 표(4판)", () => {
 });
 
 describe("감사 로그 내용", () => {
-  it("대상은 지금 이름, 지워졌으면 그렇게. 메인 PC에서 한 일은 덧붙인다", () => {
+  it("대상은 지금 이름, 지워졌으면 그렇게. 사무실 PC에서 한 일은 덧붙인다", () => {
     expect(auditTarget(log({ group: "customers", type: "customer_updated", subject: "한여름", data: { customerId: 3 } }))).toBe("한여름");
     expect(auditTarget(log({ group: "customers", type: "customer_updated", data: { customerId: 3 } }))).toBe("지워진 고객");
     expect(auditTarget(log({ group: "approvals", type: "approval_approved", subject: "박구름", data: { approvalId: 4, type: "provision_update" } }))).toBe("제공 내역 수정 · 박구름");
     expect(auditTarget(log({ target: { id: 2, login: "lee.staff@example.com", name: null } }))).toBe("lee.staff@example.com");
-    expect(auditContent(log({ type: "user_approved", data: { user_id: 2, role: "staff", shared_device_id: 7 } }))).toMatch(/ · 메인 PC에서$/);
+    expect(auditContent(log({ type: "user_approved", data: { user_id: 2, role: "staff", shared_device_id: 7 } }))).toMatch(/ · 사무실 PC에서$/);
     expect(auditGroupLabel("legacy")).toBe("예전 앱");
     expect(auditGroupLabel(null)).toBe("그 밖");
   });

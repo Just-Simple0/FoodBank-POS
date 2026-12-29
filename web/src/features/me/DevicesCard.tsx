@@ -27,7 +27,7 @@ function DeviceStatus({ d }: { d: Device }) {
 
 const canRevoke = (d: Device) => !d.current && d.status !== "revoked";
 
-/** 내 기기(ME-04)와 해제(ME-06). 메인 PC에서만 쓰는 직원은 기기가 없어 안내만 보인다. */
+/** 내 기기(ME-04)와 해제(ME-06). 사무실 PC에서만 쓰는 직원은 기기가 없어 안내만 보인다. */
 export function DevicesCard() {
   const me = useActiveMe();
   const mainPcOnly = me.user.mainPcOnly;
@@ -98,7 +98,7 @@ export function DevicesCard() {
       <Card title="내 기기">
         <p className="flex items-start gap-2.5 rounded-ctl bg-surface2 px-4 py-3.5 text-[14.5px] leading-[1.55] text-ink2">
           <Icon name="info" size={20} className="mt-0.5 text-pine" />
-          메인 PC에서만 쓰는 계정이라 등록된 기기가 없어요. 내 기기로도 쓰려면 책임자에게 Tailscale 계정을 만들어 달라고 하세요.
+          사무실 PC에서만 쓰는 계정이라 등록된 기기가 없어요. 내 기기로도 쓰려면 책임자에게 말해 개인 Tailscale 계정으로 들어오세요.
         </p>
       </Card>
     );
@@ -111,7 +111,7 @@ export function DevicesCard() {
       description={active === undefined ? limit : `${limit} 지금 ${active}대가 등록돼 있어요. 쓰지 않는 기기를 해제하면 책임자에게 알림이 가요.`}
       className="min-h-[320px] flex-1"
     >
-      {me.pin && <Note className="shrink-0">지금은 메인 PC에서 들어와 있어요. 메인 PC는 여럿이 함께 쓰는 기기라 이 목록에 없어요.</Note>}
+      {me.pin && <Note className="shrink-0">지금은 사무실 PC에서 들어와 있어요. 사무실 PC는 여럿이 함께 쓰는 기기라 이 목록에 없어요.</Note>}
       {devices.isError && !devices.data ? (
         <div className="flex min-h-0 flex-1 items-center justify-center overflow-y-auto">
           <ErrorBox title="기기 목록을 불러오지 못했어요" onRetry={() => void devices.refetch()} retrying={devices.isFetching} />

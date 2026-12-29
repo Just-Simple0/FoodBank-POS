@@ -8,7 +8,7 @@ import { stubAnimate } from "../test/motion";
 import { renderApp } from "../test/render";
 import { resetPinLocal } from "./pinLocal";
 
-// 메인 PC(공용 계정의 기기)에서 직원 고르기와 PIN. 모두 지어낸 가짜 데이터.
+// 사무실 PC(공용 계정의 기기)에서 직원 고르기와 PIN. 모두 지어낸 가짜 데이터.
 afterEach(() => {
   resetPinLocal();
   vi.useRealTimers();
@@ -200,6 +200,8 @@ describe("직원 고르기", () => {
     });
     renderApp();
     expect(await screen.findByText(/아직 PIN을 받은 직원이 없어요/)).toBeInTheDocument();
+    expect(screen.getByText(/책임자가 자기 계정으로 들어온 기기에서 관리 → 사용자 관리로 가서/)).toBeInTheDocument();
+    expect(screen.getByText(/여러 직원이 함께 쓰는 사무실 PC예요/)).toBeInTheDocument();
   });
 });
 

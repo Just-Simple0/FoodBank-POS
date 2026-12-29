@@ -59,7 +59,7 @@ export function useLockNow() {
   };
 }
 
-const SHARED_NOTE = "여러 직원이 함께 쓰는 메인 PC예요.\n다 쓰면 ‘잠금’을 누르세요. 한동안 자리 비우면 다시 잠겨요.";
+const SHARED_NOTE = "여러 직원이 함께 쓰는 사무실 PC예요.\n다 쓰면 ‘잠금’을 누르세요. 한동안 자리 비우면 다시 잠겨요.";
 
 /** 왼쪽 띠에 적을 것. 방금 잠가 서버가 아직 앞 직원으로 답하는 동안에는 그 이름을 적지 않는다. */
 function sharedWho(me: Me): WhoRow[] {
@@ -122,7 +122,7 @@ function PinBoxes({ id, value, onChange, invalid, describedBy, inputRef }: { id:
 }
 
 /**
- * 메인 PC(공용 계정의 기기): 누가 쓰는지 고르고(AC-08) PIN을 넣는다(AC-09).
+ * 사무실 PC(공용 계정의 기기): 누가 쓰는지 고르고(AC-08) PIN을 넣는다(AC-09).
  * 고를 수 있는 사람은 책임자에게 PIN을 받은 사용 중 계정이다. 5번 틀리면 그 직원은 책임자가 풀 때까지 잠긴다.
  * lastUserId: 이 창에서 앞서 쓰던 직원. 다른 직원이 들어오면 앞 직원이 보던 화면 대신 오늘 화면부터 연다.
  */
@@ -205,7 +205,7 @@ export function PinPickScreen({ me, lastUserId = null }: { me: Me; lastUserId?: 
     }
   }
 
-  const layout = { tag: <Tag tone="green">메인 PC</Tag>, who: sharedWho(me), sideNote: SHARED_NOTE };
+  const layout = { tag: <Tag tone="green">사무실 PC</Tag>, who: sharedWho(me), sideNote: SHARED_NOTE };
 
   if (picked) {
     // 그사이 잠겼으면 새로 받은 목록의 상태로 보인다.
@@ -277,7 +277,7 @@ export function PinPickScreen({ me, lastUserId = null }: { me: Me; lastUserId?: 
         <GiftBox size={40} outline />
         <div>
           <p className="text-[18px] font-bold text-forest">아직 PIN을 받은 직원이 없어요</p>
-          <p className="mt-1.5 text-[16px] leading-[1.6] text-mut">책임자가 자기 기기에서 관리 → 사용자 관리로 가서 직원에게 임시 PIN을 주세요.</p>
+          <p className="mt-1.5 text-[16px] leading-[1.6] text-mut">책임자가 자기 계정으로 들어온 기기에서 관리 → 사용자 관리로 가서, 책임자 자신과 직원에게 임시 PIN을 주세요.</p>
         </div>
       </div>
     );
@@ -463,7 +463,7 @@ export function PinChangeScreen({ me }: { me: Me }) {
       tag={<Tag tone="yellow">임시 PIN</Tag>}
       title={`${name}님, 내 PIN을 정하세요`}
       who={[
-        { label: "고른 직원", value: displayNameOf(me), sub: me.user.mainPcOnly ? "메인 PC 전용" : me.user.login },
+        { label: "고른 직원", value: displayNameOf(me), sub: me.user.mainPcOnly ? "사무실 PC 전용" : me.user.login },
         ...(device ? [{ label: DEVICE_LABEL, value: device }] : []),
       ]}
       sideNote={SHARED_NOTE}
