@@ -1,13 +1,15 @@
 import { TAILSCALE_INSTALL_PS } from "./tailscale-install.js";
 
 /**
- * 직원 PC 준비 파일(직원PC-준비.cmd)의 내용. 파일 하나 안에 cmd 머리와 PowerShell 본문이 함께 있다.
+ * 사무실 PC 준비 파일(직원PC-준비.cmd)의 내용. 파일 하나 안에 cmd 머리와 PowerShell 본문이 함께 있다.
  *
+ * - 사무실 PC는 모두 사무실 공용 Tailscale 계정으로 로그인하고, 앱에서 직원을 고르고 PIN을 넣는다. 본인 계정으로 메인 PC를
+ *   공유받은 PC(메인 PC가 이미 보임)는 계정을 바꾸지 않고 그대로 쓴다.
  * - cmd 머리는 영문·숫자만 쓴다. cmd는 한국어 Windows에서 CP949로 읽으므로 한글이 있으면 깨진다. 본문은 cmd가 읽기 전에
  *   끝나고(exit /b), PowerShell이 이 파일을 UTF-8로 직접 읽어 돌린다. 그래서 chcp도 BOM도 필요 없다(BOM이 있으면 cmd 첫 줄이 깨진다).
  * - 파일 위치는 환경 변수로 넘겨 빈칸·한글·따옴표가 있는 폴더에서도 된다.
  * - 관리자 권한은 Tailscale 설치에만 쓴다. 직원이 표준 계정이면 관리자 창은 다른 Windows 계정으로 돌기 때문에,
- *   로그인·초대·바로가기는 모두 처음 연 창(직원 계정)에서 한다.
+ *   로그인·바로가기는 모두 처음 연 창(직원 계정)에서 한다.
  */
 
 export const KIT_MARKER = "#POS-KIT-PS1#";
@@ -36,6 +38,7 @@ export const KIT_PS = String.raw`${KIT_MARKER}
 $ErrorActionPreference = 'Stop'
 $PosHost = '${HOST_SLOT}'
 $PosPort = ${PORT_SLOT}
+$script:PosSignedIn = $false
 $PosUrl = 'https://' + $PosHost + $(if ($PosPort -eq 443) { '/' } else { ':' + $PosPort + '/' })
 ${TAILSCALE_INSTALL_PS}
 # ── 화면 ──
@@ -57,7 +60,13 @@ function Stop-Kit([string]$What, [string]$Next) {
   Write-Host ('  [멈춤] ' + $What) -ForegroundColor Red
   Write-Host ('    ' + $Next)
   Write-Host '    고친 뒤 이 파일을 다시 더블클릭하면 남은 것부터 이어서 해요.'
+  Show-SignOut
   throw 'POS-KIT-STOP'
+}
+
+function Show-SignOut {
+  # 로그인하거나 관리 화면을 연 브라우저에는 사무실 계정(메일, Tailscale 관리)이 열린 채 남는다.
+  if ($script:PosSignedIn) { Show-Note '끝나면 인터넷 창에서 사무실 계정은 로그아웃하세요. 로그아웃해도 이 PC의 연결은 그대로예요.' }
 }
 
 # ── 바깥과 닿는 것(시험에서 바꿔 끼운다) ──
@@ -132,8 +141,39 @@ function Find-MainPc($Status) {
   }
   return $null
 }
+function Wait-MainPc([string]$Exe) {
+  # 막 연결된 직후에는 기기 목록이 비어 있을 수 있어 잠깐 기다린다.
+  foreach ($try in 1..5) {
+    if (Find-MainPc (Get-TailscaleStatus $Exe)) { return $true }
+    Wait-Seconds 2
+  }
+  return $false
+}
+function Get-LoginName($Status) {
+  if (-not $Status.Self -or -not $Status.User) { return '' }
+  $id = [string]$Status.Self.UserID
+  if (-not $id) { return '' }
+  $user = $Status.User.PSObject.Properties[$id]
+  if (-not $user) { return '' }
+  return [string]$user.Value.LoginName
+}
+function Get-KeyExpiry($Status) {
+  # 로그인이 풀리는 날(yyyy-MM-dd). 만료를 껐으면 값이 없거나 0001년이다.
+  if (-not $Status.Self) { return '' }
+  $day = ([string]$Status.Self.KeyExpiry -split 'T')[0]
+  if ($day -match '\A0001-') { return '' }
+  return $day
+}
+function Test-OfficeAccount($Status) {
+  # 메인 PC와 같은 계정(같은 tailnet)인지. 공유받은 메인 PC는 이름 뒤쪽(tailnet)이 이 PC와 다르다.
+  $mine = (Get-NodeName $Status.Self) -replace '\A[^.]*\.', ''
+  $main = $PosHost -replace '\A[^.]*\.', ''
+  return ($mine -eq $main)
+}
+function Test-Yes([string]$Answer) { return ($Answer.Trim() -match '\A(y|yes|ㅛ|네|예|응)\z') }
+function Test-No([string]$Answer) { return ($Answer.Trim() -match '\A(n|no|ㅜ|아니요|아니오)\z') }
 function Test-TailscaleLink([string]$Url) {
-  # 로그인·초대 링크는 Tailscale 사이트의 https 주소만 연다.
+  # 로그인 링크는 Tailscale 사이트의 https 주소만 연다.
   return ($Url -cmatch '\Ahttps://login\.tailscale\.com/[A-Za-z0-9/_?=&%.\-]+\z')
 }
 
@@ -222,8 +262,69 @@ function Step-Install {
   return $exe
 }
 
+function Stop-NoMainPc {
+  Stop-Kit '이 계정에서는 메인 PC가 보이지 않아요.' '책임자에게 이 화면을 보여 주고, 메인 PC와 같은 사무실 계정이 맞는지 확인해 달라고 하세요.'
+}
+
+function Confirm-Switch([string]$Exe) {
+  # 로그인은 됐는데 메인 PC가 안 보일 때. 바꾸겠다고 해야만 계정을 바꾼다.
+  $name = Get-LoginName (Get-TailscaleStatus $Exe)
+  Write-Host ''
+  Show-Note '로그인은 돼 있는데 메인 PC가 보이지 않아요. 사무실 공용 계정이 아닌 것 같아요.'
+  Show-Note ('지금 계정: ' + $(if ($name) { $name } else { '(이름을 읽지 못했어요)' }))
+  Show-Note '바꿔도 지금 계정은 지워지지 않아요. 시계 옆 Tailscale 아이콘에서 다시 고를 수 있어요.'
+  foreach ($try in 1..3) {
+    $answer = Read-Answer '    사무실 계정으로 바꿀까요? (y 또는 n을 누르고 Enter)'
+    if (Test-Yes $answer) { return }
+    if (Test-No $answer) { break }
+  }
+  Stop-NoMainPc
+}
+
+function Invoke-Login([string]$Exe, [string]$Command) {
+  # up: 로그인이 풀린 계정으로 다시. login: 지금 계정은 남겨 두고 새 계정을 더한다.
+  Show-Todo '인터넷 창이 열리면 사무실 공용 계정으로 로그인하고 [Connect]를 누르세요.'
+  Show-Note '사무실 계정 암호를 아는 분(책임자)이 직접 넣어 주세요. 본인 계정이 아니에요.'
+  Show-Note '인터넷 창에 다른 계정이 먼저 보이면 그대로 누르지 말고, 사무실 계정으로 바꿔 로그인하세요.'
+  Show-Note '로그인하면 여기서 저절로 넘어가요. 인터넷 창이 안 열리면 화면 오른쪽 아래(시계 옆) Tailscale 아이콘을 누르고 [Log in]을 누르세요.'
+  $run = Start-Process -FilePath $Exe -ArgumentList $Command, '--timeout=10m' -WindowStyle Hidden -PassThru
+  $opened = ''
+  $approval = $false
+  # 계정을 바꿀 때는 시작하고 잠깐 예전 계정이 Running으로 보인다. 그것을 로그인된 것으로 보지 않는다.
+  $moved = ($Command -eq 'up')
+  $limit = (Get-Date).AddMinutes(10)
+  try {
+    while ((Get-Date) -lt $limit) {
+      $ended = (-not $run -or $run.HasExited)
+      $status = Get-TailscaleStatus $Exe
+      $state = [string]$status.BackendState
+      if ($state -eq 'Running') {
+        if ($moved -or $ended) {
+          $script:PosSignedIn = $true
+          return
+        }
+      } elseif ($state) {
+        $moved = $true
+        if ($state -eq 'NeedsMachineAuth' -and -not $approval) {
+          Show-Note '이 계정은 기기 승인이 필요해요. Tailscale 관리 화면의 Machines에서 이 PC를 승인(Approve)하세요.'
+          $approval = $true
+        }
+        $link = [string]$status.AuthURL
+        if ($link -and $link -cne $opened -and (Test-TailscaleLink $link)) {
+          Open-Link $link
+          $opened = $link
+        }
+      }
+      Wait-Seconds 2
+    }
+  } finally {
+    if ($run -and -not $run.HasExited) { try { $run.Kill() } catch { } }
+  }
+  Stop-Kit '10분 동안 로그인이 끝나지 않았어요.' '사무실 계정 암호를 아는 분(책임자)과 함께 다시 하세요.'
+}
+
 function Step-Login([string]$Exe) {
-  Show-Step 2 'Tailscale 로그인'
+  Show-Step 2 '사무실 계정으로 로그인'
   Start-TailscaleApp $Exe
   # 막 켠 직후에는 상태가 비어 있거나 Starting이다. 이미 로그인한 PC에서 로그인 창을 띄우지 않게 잠깐 기다린다.
   $status = Get-TailscaleStatus $Exe
@@ -237,72 +338,60 @@ function Step-Login([string]$Exe) {
     Stop-Kit '이 PC의 다른 Windows 계정이 Tailscale을 쓰고 있어요.' 'PC를 다시 시작하고, 평소 쓰는 계정으로만 로그인한 뒤 다시 하세요.'
   }
   if ((Get-NodeName $status.Self) -eq $PosHost) {
-    Stop-Kit '여기는 메인 PC예요. 이 파일은 직원 PC에서 쓰는 거예요.' '이 파일을 USB에 담아 직원 PC로 옮긴 뒤 거기서 더블클릭하세요.'
+    Stop-Kit '여기는 메인 PC예요. 메인 PC는 이미 준비돼 있어요.' '이 파일을 USB에 담아 다른 사무실 PC로 옮긴 뒤 거기서 더블클릭하세요.'
   }
+  $command = 'up'
   if ([string]$status.BackendState -eq 'Running') {
-    Show-Done '이미 로그인돼 있어요.'
+    if (Wait-MainPc $Exe) {
+      Show-Done '이미 로그인돼 있고 메인 PC가 보여요.'
+      return
+    }
+    Confirm-Switch $Exe
+    $command = 'login'
+  }
+  foreach ($round in 1..3) {
+    Invoke-Login $Exe $command
+    if (Wait-MainPc $Exe) {
+      Show-Done '로그인했어요. 메인 PC가 보여요.'
+      return
+    }
+    if ($round -lt 3) { Confirm-Switch $Exe }
+    $command = 'login'
+  }
+  Stop-NoMainPc
+}
+
+function Step-KeyExpiry([string]$Exe) {
+  Show-Step 3 '로그인 만료 끄기'
+  $status = Get-TailscaleStatus $Exe
+  if (-not (Test-OfficeAccount $status)) {
+    Show-Done '본인 계정으로 쓰는 PC라 건너뛰어요. 나중에 로그인이 풀리면 시계 옆 Tailscale 아이콘에서 본인 계정으로 다시 로그인하세요.'
     return
   }
-  Show-Todo '인터넷 창이 열리면 본인 계정(Google 등)으로 로그인하고 [Connect]를 누르세요.'
-  Show-Note '사무실 공용 계정이 아니라 본인 계정이에요. 로그인하면 여기서 저절로 넘어가요.'
-  Show-Note '인터넷 창이 안 열리면 화면 오른쪽 아래(시계 옆) Tailscale 아이콘을 누르고 [Log in]을 누르세요.'
-  $up = Start-Process -FilePath $Exe -ArgumentList 'up', '--timeout=10m' -WindowStyle Hidden -PassThru
-  $opened = ''
-  $approval = $false
-  $limit = (Get-Date).AddMinutes(10)
-  try {
-    while ((Get-Date) -lt $limit) {
+  $until = Get-KeyExpiry $status
+  if (-not $until) {
+    Show-Done '이미 꺼져 있어요.'
+    return
+  }
+  $name = ((Get-NodeName $status.Self) -split '\.')[0]
+  Show-Note ('그대로 두면 ' + $until + '에 로그인이 풀려 이 PC에서 프로그램이 안 열려요(기본 180일).')
+  $script:PosSignedIn = $true
+  foreach ($round in 1..3) {
+    Open-Link 'https://login.tailscale.com/admin/machines'
+    Show-Todo ('인터넷 창에서 [' + $name + '] 줄의 오른쪽 끝 점 세 개를 누르고 [Disable key expiry]를 누르세요.')
+    Show-Note '로그인을 물으면 이번에도 사무실 계정으로 하세요.'
+    if (Test-No (Read-Answer '    다 했으면 Enter, 나중에 하려면 n을 누르고 Enter')) { break }
+    foreach ($try in 1..5) {
       $status = Get-TailscaleStatus $Exe
-      if ([string]$status.BackendState -eq 'Running') {
-        Show-Done '로그인했어요.'
+      if ([string]$status.BackendState -eq 'Running' -and -not (Get-KeyExpiry $status)) {
+        Show-Done '껐어요.'
         return
-      }
-      if ([string]$status.BackendState -eq 'NeedsMachineAuth' -and -not $approval) {
-        Show-Note '이 계정은 기기 승인이 필요해요. 계정을 관리하는 분에게 이 PC를 승인해 달라고 하세요.'
-        $approval = $true
-      }
-      $link = [string]$status.AuthURL
-      if ($link -and $link -cne $opened -and (Test-TailscaleLink $link)) {
-        Open-Link $link
-        $opened = $link
       }
       Wait-Seconds 2
     }
-  } finally {
-    if ($up -and -not $up.HasExited) { try { $up.Kill() } catch { } }
+    Show-Note ('아직 켜져 있어요. [' + $name + '] 줄이 맞는지 보세요.')
   }
-  Stop-Kit '10분 동안 로그인이 끝나지 않았어요.' '계정이나 암호를 모르면 책임자에게 물어보세요.'
-}
-
-function Step-Invite([string]$Exe) {
-  Show-Step 3 '메인 PC 초대 받기'
-  if (Find-MainPc (Get-TailscaleStatus $Exe)) {
-    Show-Done '이미 메인 PC가 연결돼 있어요.'
-    return
-  }
-  Show-Note '책임자가 메일이나 메신저로 보낸 초대 링크가 필요해요. 없으면 책임자에게 "메인 PC 공유 초대"를 보내 달라고 하세요.'
-  foreach ($round in 1..5) {
-    Show-Todo '초대 링크를 여기에 붙여 넣고(마우스 오른쪽 단추) Enter를 누르세요.'
-    Show-Note '메일에서 링크를 이미 눌렀으면 그냥 Enter를 누르세요.'
-    $link = (Read-Answer '    초대 링크').Trim()
-    if ($link -and -not (Test-TailscaleLink $link)) {
-      Show-Note 'Tailscale 초대 링크가 아니에요. https://login.tailscale.com/ 으로 시작하는 링크를 붙여 넣거나, 메일에서 링크를 직접 누르세요.'
-      continue
-    }
-    if ($link) { Open-Link $link }
-    Show-Todo '인터넷 창에서 [Accept](수락)를 누르세요. 방금 로그인한 본인 계정이어야 해요.'
-    Show-Note '메인 PC가 보이면 저절로 넘어가요. 3분까지 기다려요…'
-    $limit = (Get-Date).AddMinutes(3)
-    while ((Get-Date) -lt $limit) {
-      if (Find-MainPc (Get-TailscaleStatus $Exe)) {
-        Show-Done '메인 PC가 보여요.'
-        return
-      }
-      Wait-Seconds 3
-    }
-    Show-Note '아직 메인 PC가 보이지 않아요. 수락했는지, 본인 계정이 맞는지 확인하고 한 번 더 해 볼게요.'
-  }
-  Stop-Kit '메인 PC 초대가 아직 이 PC에 보이지 않아요.' '책임자에게 초대를 새로 보내 달라고 하세요. 쓰지 않은 초대는 30일이 지나면 못 써요.'
+  Show-Note ('지금은 넘어갈게요. ' + $until + ' 전에 이 파일을 다시 더블클릭하면 이어서 할 수 있어요.')
 }
 
 function Step-Connect([string]$Exe) {
@@ -315,7 +404,8 @@ function Step-Connect([string]$Exe) {
     Wait-Seconds 3
   }
   $main = Find-MainPc (Get-TailscaleStatus $Exe)
-  if ($main -and $main.Online -eq $false) {
+  if (-not $main) { Stop-NoMainPc }
+  if ($main.Online -eq $false) {
     Stop-Kit '메인 PC가 꺼져 있거나 Tailscale이 꺼져 있어요.' '메인 PC를 켜고 1분쯤 뒤에 다시 하세요.'
   }
   Stop-Kit '메인 PC는 보이는데 프로그램이 열리지 않아요.' '책임자에게 "메인 PC에서 FoodBank POS가 열리는지" 확인해 달라고 하세요.'
@@ -338,18 +428,23 @@ function Invoke-StaffKit {
     Stop-Kit '준비 파일 안의 메인 PC 주소가 이상해요.' '책임자에게 준비 파일을 새로 만들어 달라고 하세요.'
   }
   Write-Host ''
-  Write-Host '  FoodBank POS 직원 PC 준비' -ForegroundColor Cyan
+  Write-Host '  FoodBank POS 사무실 PC 준비' -ForegroundColor Cyan
   Show-Note ('메인 PC: ' + $PosUrl)
   Show-Note '다섯 단계예요. 노란 글씨가 나오면 그대로 따라 하세요. 도중에 닫아도 다시 하면 이어져요.'
   $exe = Step-Install
   Step-Login $exe
-  Step-Invite $exe
+  Step-KeyExpiry $exe
   Step-Connect $exe
   Step-Shortcut
   Open-Link $PosUrl
   Write-Host ''
   Show-Done '준비가 끝났어요. 인터넷 창에 FoodBank POS가 열려요.'
-  Show-Todo '"책임자 승인을 기다리고 있어요"가 보이면 책임자에게 승인해 달라고 하세요. 승인되면 저절로 바뀌어요.'
+  if (Test-OfficeAccount (Get-TailscaleStatus $exe)) {
+    Show-Todo '직원을 고르고 PIN을 넣으면 돼요. PIN이 없으면 책임자에게 임시 PIN을 달라고 하세요.'
+  } else {
+    Show-Todo '본인 계정으로 바로 들어가요. "책임자 승인을 기다리고 있어요"가 보이면 책임자에게 승인해 달라고 하세요.'
+  }
+  Show-SignOut
 }
 
 if ($PosKitMode -eq 'lib') { return }

@@ -3,8 +3,8 @@ import path from "node:path";
 import { HOST_SLOT, KIT_CMD_HEADER, KIT_MARKER, KIT_PS, PORT_SLOT } from "./staff-kit-script.js";
 
 /**
- * `pos staff-kit`(#52): 메인 PC 주소를 넣은 직원 PC 준비 파일을 만든다. 직원 PC에서 더블클릭하면
- * Tailscale 설치부터 바탕화면 바로가기까지 차례로 한다. 비밀값·초대 링크·이름은 넣지 않는다.
+ * `pos staff-kit`(#52): 메인 PC 주소를 넣은 사무실 PC 준비 파일을 만든다. 다른 사무실 PC에서 더블클릭하면
+ * Tailscale 설치부터 바탕화면 바로가기까지 차례로 한다. 비밀값·계정·이름은 넣지 않는다.
  */
 
 export const KIT_FILE = "직원PC-준비.cmd";
