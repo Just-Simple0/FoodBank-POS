@@ -64,7 +64,7 @@ const HELP = `pos <명령>
   prepare                       메인 PC 준비 확인: 절전 끄기, Tailscale 설치·로그인·Run unattended, MagicDNS·HTTPS 인증서,
                                 로그인 만료 끄기(이미 된 것은 건너뜀. setup을 창에서 하면 먼저 물어봄)
   staff-kit [<폴더>] [--url <메인 PC 주소>]
-                                직원 PC에서 더블클릭할 준비 파일(직원PC-준비.cmd) 만들기
+                                다른 사무실 PC에서 더블클릭할 준비 파일(직원PC-준비.cmd) 만들기
                                 (폴더를 빼면 이 PC의 공용 바탕화면, 주소를 빼면 Tailscale에서 읽음)
   service install|status|uninstall
                                 PostgreSQL과 앱을 Windows 서비스로 등록·상태 보기·등록 지우기
@@ -216,7 +216,7 @@ async function runPrepare(ask: (q: string) => Promise<string>): Promise<boolean>
   return left.length === 0;
 }
 
-/** 직원 PC 준비 파일을 만들고 다음에 할 일을 알린다. */
+/** 사무실 PC 준비 파일을 만들고 다음에 할 일을 알린다. */
 async function makeStaffKit(dir: string | undefined, url: string | undefined, httpsPort: string | undefined): Promise<number> {
   let address = url;
   if (address === undefined) {
@@ -234,9 +234,9 @@ async function makeStaffKit(dir: string | undefined, url: string | undefined, ht
   }
   try {
     const file = writeStaffKit(path.resolve(dir ?? defaultKitDir(process.env, process.platform, process.cwd())), address);
-    log(`직원 PC 준비 파일을 만들었어요: ${file}`);
-    log("USB에 담아 직원 PC로 옮긴 뒤 더블클릭하세요(메일은 .cmd 파일을 막는 곳이 많아요). 비밀값은 들어 있지 않아요.");
-    log("그 전에 Tailscale 관리 콘솔 → Machines → 이 PC → Share에서 직원에게 초대를 보내세요(docs/guide/메인PC.md).");
+    log(`사무실 PC 준비 파일을 만들었어요: ${file}`);
+    log("USB에 담아 다른 사무실 PC로 옮긴 뒤 더블클릭하세요(메일은 .cmd 파일을 막는 곳이 많아요). 비밀값은 들어 있지 않아요.");
+    log("처음 한 번은 사무실 공용 계정 암호를 아는 분이 그 PC에서 Tailscale에 로그인해 주세요(docs/guide/직원PC.md).");
     return 0;
   } catch (e) {
     errLog(`준비 파일을 만들지 못했어요: ${e instanceof Error ? e.message : String(e)}`);

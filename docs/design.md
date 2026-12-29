@@ -417,8 +417,9 @@
 - Tailscale은 우리 설치 파일에 넣지 않고(약관) 그 PC가 공식 경로에서 직접 받는다: winget `Tailscale.Tailscale`, 안 되면 pkgs.tailscale.com의 안정판 목록에서 고른 MSI. MSI는 관리자·SYSTEM만 쓰는 새 폴더에 받아 Authenticode 서명(Valid, 조직이 하나뿐이고 정확히 `Tailscale Inc.`)을 확인한 뒤 설치하고, 깐 `tailscale.exe`의 서명도 본다. winget.exe는 PATH가 아니라 Windows 앱 폴더에서 찾는다(`server/src/ops/tailscale-install.ts`).
 - 메인 PC 마법사(`main-pc.ts`): `pos setup`이 설치할 수 있는 PC인지 확인한 뒤, 아무것도 만들기 전에 부른다. `pos prepare`로 따로 다시 할 수 있다. 표준 입력과 출력이 모두 터미널일 때만 돈다. 못 끝낸 것은 남은 일로 보여 주고 설치는 막지 않는다(앱은 Tailscale이 준비될 때까지 스스로 다시 본다).
 - 방금 깐 Tailscale은 PC를 다시 시작하기 전까지 서비스의 PATH에 없을 수 있어, `TAILSCALE_BIN`이 없으면 `%ProgramFiles%\Tailscale\tailscale.exe`를 먼저 찾고 없을 때 PATH를 쓴다.
-- 직원 PC 준비 파일(`pos staff-kit`, `staff-kit.ts`·`staff-kit-script.ts`): cmd 머리와 PowerShell 본문이 든 파일 하나. cmd 머리는 영문만 쓰고 PowerShell이 자기 파일을 UTF-8로 읽어, 코드 페이지와 상관없이 한글이 깨지지 않는다. 넣는 값은 형식을 확인한 `*.ts.net` 이름과 포트뿐이다.
-- 관리자 창은 설치만 한다. 표준 계정이 다른 관리자 암호로 "예"를 하면 그 창은 다른 Windows 계정이라, 로그인·초대·바로가기는 처음 연 창에서 한다. 관리자 창은 본문의 임시 사본을 읽고 SHA-256이 다르면 돌리지 않는다. 설치 프로그램이 관리자 계정으로 띄운 Tailscale 창은 닫는다(남으면 직원 계정에서 '다른 사용자가 쓰는 중'이 된다).
+- 사무실 PC 준비 파일(`pos staff-kit`, `staff-kit.ts`·`staff-kit-script.ts`): cmd 머리와 PowerShell 본문이 든 파일 하나. cmd 머리는 영문만 쓰고 PowerShell이 자기 파일을 UTF-8로 읽어, 코드 페이지와 상관없이 한글이 깨지지 않는다. 넣는 값은 형식을 확인한 `*.ts.net` 이름과 포트뿐이다. 단계는 Tailscale 설치 → 사무실 공용 계정 로그인 → 로그인 만료 끄기(미룰 수 있음) → 연결 확인 → 바로가기.
+- 준비 파일은 메인 PC가 기기 목록에 보이면 지금 계정을 그대로 쓴다(본인 계정으로 공유받은 PC 포함, 이때는 만료도 건드리지 않는다). 안 보이면 지금 계정을 보여 주고 물어본 뒤에만 `tailscale login`으로 사무실 계정을 더한다. 예전 프로필은 남는다. 로그인은 Tailscale 사이트의 주소만 연다.
+- 관리자 창은 설치만 한다. 표준 계정이 다른 관리자 암호로 "예"를 하면 그 창은 다른 Windows 계정이라, 로그인·바로가기는 처음 연 창에서 한다. 관리자 창은 본문의 임시 사본을 읽고 SHA-256이 다르면 돌리지 않는다. 설치 프로그램이 관리자 계정으로 띄운 Tailscale 창은 닫는다(남으면 직원 계정에서 '다른 사용자가 쓰는 중'이 된다).
 - 시험: Windows CI의 단위 테스트가 PowerShell 5.1로 구문, `.cmd` 실행(한글·빈칸 경로), 서명 판정, 관리자 명령의 해시 확인, 가짜 `tailscale`로 처음부터 끝까지와 다시 실행을 본다. 실제 설치·로그인·관리자 허용 창은 시험 PC에서 사람이 본다.
 
 ### `pos service`

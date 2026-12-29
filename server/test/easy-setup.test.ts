@@ -28,7 +28,7 @@ afterEach(() => {
   fs.rmSync(tmp, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
 });
 
-describe("직원 PC 준비 파일", () => {
+describe("사무실 PC 준비 파일", () => {
   it("메인 PC 주소는 https의 *.ts.net 이름과 포트만 받는다", () => {
     assert.deepEqual(parseKitAddress(URL_), { host: HOST, port: 443 });
     assert.deepEqual(parseKitAddress("https://Main-PC.example.ts.net:8443"), { host: HOST, port: 8443 });
@@ -81,6 +81,22 @@ describe("직원 PC 준비 파일", () => {
     // 다운로드는 공식 주소 한 곳뿐.
     const hosts = new Set([...text.replaceAll("\\.", ".").matchAll(/https:\/\/([a-z0-9.-]+)/g)].map((m) => m[1]));
     assert.deepEqual([...hosts].sort(), ["login.tailscale.com", "pkgs.tailscale.com"]);
+  });
+
+  it("사무실 계정 로그인 → 만료 끄기 → 연결 확인 순서이고, 초대 단계는 없다", () => {
+    const text = renderStaffKit(URL_);
+    const run = text.slice(text.indexOf("function Invoke-StaffKit"));
+    assert.deepEqual([...run.matchAll(/^ {2}(?:\$exe = )?(Step-[A-Za-z]+)/gm)].map((m) => m[1]), ["Step-Install", "Step-Login", "Step-KeyExpiry", "Step-Connect", "Step-Shortcut"]);
+    assert.deepEqual([...text.matchAll(/Show-Step (\d) '/g)].map((m) => m[1]), ["1", "2", "3", "4", "5"]);
+    assert.doesNotMatch(text, /초대|invite|\[Accept\]/i);
+    // 부르는 우리 함수는 모두 이 파일 안에 있다(오타면 그 PC에서야 멈춘다).
+    const defined = new Set([...text.matchAll(/^function ([A-Za-z]+-[A-Za-z]+)/gm)].map((m) => m[1]));
+    const windows = new Set(["Write-Host", "Read-Host", "Join-Path", "Test-Path", "Split-Path", "New-Object", "Start-Process", "Stop-Process", "Get-Process", "Start-Sleep", "Get-Date", "Where-Object", "ForEach-Object", "Sort-Object", "Select-Object", "ConvertFrom-Json", "Remove-Item", "Get-CimInstance", "Invoke-CimMethod", "Get-AuthenticodeSignature", "Get-AppxPackage", "Invoke-WebRequest"]);
+    const code = text.slice(text.indexOf(KIT_MARKER)).replace(/^\s*#.*$/gm, "").replace(/'(?:[^']|'')*'/g, "''");
+    const called = new Set([...code.matchAll(/(?<![\w$.-])[A-Z][A-Za-z]+-[A-Z][A-Za-z]+/g)].map((m) => m[0]));
+    assert.deepEqual([...called].filter((c) => !defined.has(c) && !windows.has(c)), []);
+    // Windows PowerShell 5.1에 없는 문법(??, ?., &&, ||, 삼항)을 쓰지 않는다.
+    assert.doesNotMatch(code, /\?\?|\?\.|&&|\|\||\s\?\s/);
   });
 
   it("다시 만들면 새 주소로 바꾸고, 이름만 같은 다른 파일은 덮어쓰지 않는다", () => {
@@ -403,66 +419,197 @@ $page = 'tailscale-setup-1.9.0-amd64.msi tailscale-setup-1.10.2-amd64.msi tailsc
     assert.deepEqual(out.trim().split(/\r?\n/), ["ms=False", "none=False", "good=True", "other=False", "trick=False", "two=False", "broken=False", "msi=tailscale-setup-1.10.2-amd64.msi", "nomsi="]);
   });
 
-  it("가짜 Tailscale로 처음부터 끝까지 돌고, 다시 하면 이미 된 단계를 모두 건너뛴다", () => {
+  it("상태에서 계정 이름, 만료일, 메인 PC와 같은 계정인지를 읽는다", () => {
+    const kit = writeStaffKit(tmp, URL_);
+    const out = runPs(
+      `${LOAD_KIT}
+function Read-Status([string]$Json) { return ($Json | ConvertFrom-Json) }
+$office = Read-Status '{"BackendState":"Running","User":{"7123456789012345":{"LoginName":"office@example.com"}},"Self":{"UserID":7123456789012345,"DNSName":"pc-2.example.ts.net.","KeyExpiry":"2027-06-20T01:02:03Z"}}'
+$off = Read-Status '{"Self":{"UserID":7,"DNSName":"pc-2.example.ts.net.","KeyExpiry":"0001-01-01T00:00:00Z"},"User":{}}'
+$own = Read-Status '{"Self":{"DNSName":"laptop.example2.ts.net."},"User":null}'
+$none = Read-Status '{"Self":null,"User":null}'
+foreach ($s in @($office, $off, $own, $none)) { '[' + (Get-LoginName $s) + '|' + (Get-KeyExpiry $s) + '|' + (Test-OfficeAccount $s) + ']' }
+'yes=' + (Test-Yes ' Y ') + (Test-Yes 'ㅛ') + (Test-Yes '') + (Test-Yes 'yy')
+'no=' + (Test-No 'n') + (Test-No 'ㅜ') + (Test-No '') + (Test-No 'y')`,
+      { KIT_FILE: kit },
+    );
+    assert.deepEqual(out.trim().split(/\r?\n/), ["[office@example.com|2027-06-20|True]", "[||True]", "[||False]", "[||False]", "yes=TrueTrueFalseFalse", "no=TrueTrueFalseFalse"]);
+  });
+
+  /** 가짜 tailscale과 바깥 함수. 로그인 주소를 열면 login.json, 관리 화면을 열면 expiry-off.json이 지금 상태가 된다. */
+  function fakeOffice() {
     const kit = writeStaffKit(tmp, URL_);
     const fake = path.join(tmp, "fake");
     const desktop = path.join(tmp, "바탕 화면");
     fs.mkdirSync(fake);
     fs.mkdirSync(desktop);
-    const self = { DNSName: "staff-pc.example2.ts.net.", HostName: "직원 PC" };
     const write = (name: string, v: unknown) => fs.writeFileSync(path.join(fake, name), JSON.stringify(v));
-    write("status.json", { BackendState: "NeedsLogin", AuthURL: "https://login.tailscale.com/a/abc123", Self: self, Peer: null });
-    write("login.json", { BackendState: "Running", AuthURL: "", Self: self, Peer: null });
-    write("shared.json", { BackendState: "Running", AuthURL: "", Self: self, Peer: { "nodekey:1": { DNSName: `${HOST}.`, Online: true } } });
-    fs.writeFileSync(path.join(fake, "tailscale.cmd"), '@echo off\r\nif "%1"=="status" type "%~dp0status.json"\r\nexit /b 0\r\n');
+    const self = (over: object = {}) => ({ UserID: 7, DNSName: "pc-2.example.ts.net.", HostName: "직원 PC", ...over });
+    const user = (login: string) => ({ "7": { LoginName: login } });
+    const main = { "nodekey:1": { DNSName: `${HOST}.`, Online: true } };
+    const needs = { BackendState: "NeedsLogin", AuthURL: "https://login.tailscale.com/a/abc123", Self: self({ DNSName: "" }), Peer: null };
+    const office = { BackendState: "Running", AuthURL: "", Self: self({ KeyExpiry: "2027-06-20T00:00:00Z" }), User: user("office@example.com"), Peer: main };
+    const personal = { BackendState: "Running", AuthURL: "", Self: self({ DNSName: "pc-2.example2.ts.net.", KeyExpiry: "2027-06-20T00:00:00Z" }), User: user("staff@example.com"), Peer: null };
+    write("needs.json", needs);
+    write("login.json", office);
+    write("expiry-off.json", { ...office, Self: self() });
+    // login은 실제처럼 새 프로필로 바꿔 로그인이 필요한 상태를 만든다. status가 읽는 중이면 복사가 막힐 수 있어 될 때까지 한다.
+    const cmd = [
+      "@echo off",
+      'if "%1"=="status" goto status',
+      'echo TS %1 %2 %3>>"%~dp0ts.txt"',
+      'if not "%1"=="login" exit /b 0',
+      ":again",
+      'copy /y "%~dp0needs.json" "%~dp0status.json" >nul 2>nul || goto again',
+      "exit /b 0",
+      ":status",
+      'type "%~dp0status.json"',
+      "exit /b 0",
+      "",
+    ];
+    fs.writeFileSync(path.join(fake, "tailscale.cmd"), cmd.join("\r\n"));
     const script = `${LOAD_KIT}
 function Add-Log([string]$Line) { [System.IO.File]::AppendAllText((Join-Path $env:FAKE 'log.txt'), $Line + [char]10) }
 function Find-TailscaleExe { if (Test-Path (Join-Path $env:FAKE 'installed')) { return (Join-Path $env:FAKE 'tailscale.cmd') } }
 function Install-WithAdmin { Add-Log 'ADMIN'; [System.IO.File]::WriteAllText((Join-Path $env:FAKE 'installed'), ''); return 0 }
 function Start-TailscaleApp { Add-Log 'APP' }
-function Read-Answer { Add-Log 'ASK'; return 'https://login.tailscale.com/admin/invite/example' }
-function Wait-Seconds { }
+function Read-Answer([string]$Question) {
+  if ($Question -match '바꿀까요') { Add-Log 'ASK switch'; return $env:SWITCH }
+  Add-Log 'ASK expiry'
+  return $env:EXPIRY
+}
+# 가짜 명령이 끝나 상태 파일이 바뀔 틈만 준다.
+function Wait-Seconds { Start-Sleep -Milliseconds 200 }
 function Get-DesktopDir { return $env:DESK }
 function Open-Link([string]$Url) {
   Add-Log ('OPEN ' + $Url)
-  $next = if ($Url -like '*/a/*') { 'login.json' } elseif ($Url -like '*/invite/*') { 'shared.json' } else { '' }
+  # 로그인이 끝나면 명령을 닫으므로, 명령이 기록을 남긴 뒤에 로그인한 것으로 한다.
+  if ($Url -like '*/a/*') { foreach ($i in 1..100) { if (Test-Path (Join-Path $env:FAKE 'ts.txt')) { break }; Start-Sleep -Milliseconds 100 } }
+  $next = if ($Url -like '*/a/*') { 'login.json' } elseif ($Url -like '*/admin/machines' -and $env:EXPIRY -ne 'n') { 'expiry-off.json' } else { '' }
   if ($next) { Copy-Item (Join-Path $env:FAKE $next) (Join-Path $env:FAKE 'status.json') -Force }
 }
-# 실제 연결 확인 함수는 이 PC 안의 포트로만 본다.
+function Test-TcpPort([string]$HostName, [int]$Port, [int]$TimeoutMs) { Add-Log ('TCP ' + $HostName + ':' + $Port); return $true }
+`;
+    const log = path.join(fake, "log.txt");
+    const tsLog = path.join(fake, "ts.txt");
+    return {
+      desktop,
+      needs,
+      personal,
+      office,
+      write,
+      installed: () => fs.writeFileSync(path.join(fake, "installed"), ""),
+      /** 끝까지 돌거나(stop: false) 멈춰야 한다(stop: true). 화면 글, 바깥과 닿은 순서, tailscale 명령을 돌려준다. */
+      go(o: { answer?: string; expiry?: string; stop?: boolean } = {}) {
+        fs.rmSync(log, { force: true });
+        fs.rmSync(tsLog, { force: true });
+        const call = o.stop ? "try { Invoke-StaffKit; throw 'no stop' } catch { if ($_.Exception.Message -ne 'POS-KIT-STOP') { throw } }" : "Invoke-StaffKit";
+        const text = runPs(`${script}${call}\n`, { KIT_FILE: kit, FAKE: fake, DESK: desktop, SWITCH: o.answer ?? "", EXPIRY: o.expiry ?? "" });
+        const lines = (f: string) => (fs.existsSync(f) ? fs.readFileSync(f, "utf8").trim().split(/\r?\n/).map((l) => l.trim()) : []);
+        return { text, log: lines(log), ts: lines(tsLog) };
+      },
+    };
+  }
+  const LOGIN = "OPEN https://login.tailscale.com/a/abc123";
+  const MACHINES = "OPEN https://login.tailscale.com/admin/machines";
+  const END = [`TCP ${HOST}:443`, `OPEN ${URL_}`];
+
+  it("연결 확인은 열린 포트와 닫힌 포트를 가린다", () => {
+    const kit = writeStaffKit(tmp, URL_);
+    // 이 PC 안의 포트로만 본다.
+    runPs(
+      `${LOAD_KIT}
 $listener = [System.Net.Sockets.TcpListener]::new([System.Net.IPAddress]::Loopback, 0)
 $listener.Start()
 $port = $listener.LocalEndpoint.Port
 if (-not (Test-TcpPort '127.0.0.1' $port 3000)) { throw 'port should be open' }
 $listener.Stop()
-if (Test-TcpPort '127.0.0.1' $port 3000) { throw 'port should be closed' }
-function Test-TcpPort([string]$HostName, [int]$Port, [int]$TimeoutMs) { Add-Log ('TCP ' + $HostName + ':' + $Port); return $true }
-Invoke-StaffKit
-`;
-    const env = { KIT_FILE: kit, FAKE: fake, DESK: desktop };
-    const log = path.join(fake, "log.txt");
-    const first = runPs(script, env);
-    assert.match(first, /준비가 끝났어요/);
-    assert.deepEqual(fs.readFileSync(log, "utf8").trim().split("\n"), [
-      "ADMIN",
-      "APP",
-      "OPEN https://login.tailscale.com/a/abc123",
-      "ASK",
-      "OPEN https://login.tailscale.com/admin/invite/example",
-      `TCP ${HOST}:443`,
-      `OPEN ${URL_}`,
-    ]);
-    assert.equal(fs.readFileSync(path.join(desktop, "FoodBank POS.url"), "utf8"), `[InternetShortcut]\r\nURL=${URL_}\r\n`);
+if (Test-TcpPort '127.0.0.1' $port 3000) { throw 'port should be closed' }`,
+      { KIT_FILE: kit },
+    );
+  });
 
-    fs.rmSync(log);
-    const second = runPs(script, env);
-    assert.match(second, /이미 설치돼 있어요[\s\S]*이미 로그인돼 있어요[\s\S]*이미 메인 PC가 연결돼 있어요[\s\S]*이미 있어요/);
-    assert.deepEqual(fs.readFileSync(log, "utf8").trim().split("\n"), ["APP", `TCP ${HOST}:443`, `OPEN ${URL_}`]);
+  it("가짜 Tailscale로 처음부터 끝까지 돌고, 다시 하면 이미 된 단계를 모두 건너뛴다", () => {
+    const t = fakeOffice();
+    t.write("status.json", t.needs);
+    const first = t.go();
+    assert.match(first.text, /사무실 공용 계정으로 로그인[\s\S]*\[pc-2\] 줄[\s\S]*껐어요[\s\S]*준비가 끝났어요[\s\S]*직원을 고르고 PIN을 넣으면 돼요[\s\S]*사무실 계정은 로그아웃하세요/);
+    assert.deepEqual(first.log, ["ADMIN", "APP", LOGIN, MACHINES, "ASK expiry", ...END]);
+    assert.deepEqual(first.ts, ["TS up --timeout 10m"]);
+    assert.equal(fs.readFileSync(path.join(t.desktop, "FoodBank POS.url"), "utf8"), `[InternetShortcut]\r\nURL=${URL_}\r\n`);
 
-    // 메인 PC에서 잘못 연 경우: 로그인·초대로 가지 않고 멈춘다.
-    write("status.json", { BackendState: "Running", Self: { DNSName: `${HOST}.` }, Peer: null });
-    fs.rmSync(log);
-    const onMain = runPs(`${script.replace(/Invoke-StaffKit\n$/, "")}try { Invoke-StaffKit; throw 'no stop' } catch { if ($_.Exception.Message -ne 'POS-KIT-STOP') { throw } }`, env);
-    assert.match(onMain, /여기는 메인 PC예요/);
-    assert.deepEqual(fs.readFileSync(log, "utf8").trim().split("\n"), ["APP"]);
+    const second = t.go();
+    assert.match(second.text, /이미 설치돼 있어요[\s\S]*이미 로그인돼 있고 메인 PC가 보여요[\s\S]*이미 꺼져 있어요[\s\S]*이미 있어요/);
+    assert.doesNotMatch(second.text, /로그아웃하세요/);
+    assert.deepEqual(second.log, ["APP", ...END]);
+    assert.deepEqual(second.ts, []);
+
+    // 메인 PC에서 잘못 연 경우: 로그인으로 가지 않고 멈춘다.
+    t.write("status.json", { BackendState: "Running", Self: { DNSName: `${HOST}.` }, Peer: null });
+    const onMain = t.go({ stop: true });
+    assert.match(onMain.text, /여기는 메인 PC예요/);
+    assert.deepEqual(onMain.log, ["APP"]);
+  });
+
+  it("다른 계정이면 지금 계정을 보여 주고, y라고 할 때만 사무실 계정을 더한다", () => {
+    const t = fakeOffice();
+    t.installed();
+    t.write("status.json", t.personal);
+    const no = t.go({ answer: "n", stop: true });
+    assert.match(no.text, /지금 계정: staff@example\.com[\s\S]*이 계정에서는 메인 PC가 보이지 않아요/);
+    assert.deepEqual(no.log, ["APP", "ASK switch"]);
+    assert.deepEqual(no.ts, []);
+    // 답을 알 수 없으면 바꾸지 않고 세 번까지만 묻는다.
+    const blank = t.go({ stop: true });
+    assert.deepEqual(blank.log, ["APP", "ASK switch", "ASK switch", "ASK switch"]);
+    assert.deepEqual(blank.ts, []);
+
+    const yes = t.go({ answer: "y" });
+    assert.match(yes.text, /로그인했어요\. 메인 PC가 보여요/);
+    assert.deepEqual(yes.log, ["APP", "ASK switch", LOGIN, MACHINES, "ASK expiry", ...END]);
+    assert.deepEqual(yes.ts, ["TS login --timeout 10m"]);
+  });
+
+  it("바꾸고도 사무실 계정이 아니면 다시 묻고, 세 번 뒤에는 멈춘다", () => {
+    const t = fakeOffice();
+    t.installed();
+    t.write("status.json", t.personal);
+    t.write("login.json", t.personal);
+    const r = t.go({ answer: "y", stop: true });
+    assert.match(r.text, /이 계정에서는 메인 PC가 보이지 않아요[\s\S]*사무실 계정은 로그아웃하세요/);
+    assert.deepEqual(r.log, ["APP", "ASK switch", LOGIN, "ASK switch", LOGIN, "ASK switch", LOGIN]);
+    assert.equal(r.ts.length, 3);
+  });
+
+  it("만료 끄기는 나중에(n) 해도 멈추지 않는다. 본인 계정으로 공유받은 PC는 계정과 만료를 건드리지 않는다", () => {
+    const t = fakeOffice();
+    t.installed();
+    t.write("status.json", t.office);
+    const later = t.go({ expiry: "n" });
+    assert.match(later.text, /2027-06-20에 로그인이 풀려[\s\S]*지금은 넘어갈게요[\s\S]*준비가 끝났어요/);
+    assert.deepEqual(later.log, ["APP", MACHINES, "ASK expiry", ...END]);
+
+    t.write("status.json", { ...t.personal, Peer: t.office.Peer });
+    const own = t.go();
+    assert.match(own.text, /본인 계정으로 쓰는 PC라 건너뛰어요[\s\S]*본인 계정으로 바로 들어가요/);
+    assert.deepEqual(own.log, ["APP", ...END]);
+    assert.deepEqual(own.ts, []);
+  });
+
+  it("연결이 안 되는데 메인 PC가 목록에 없으면 사무실 계정이 맞는지 보라고 한다", () => {
+    const kit = writeStaffKit(tmp, URL_);
+    const out = runPs(
+      `${LOAD_KIT}
+function Wait-Seconds { }
+function Test-TcpPort { return $false }
+$script:Peers = $null
+function Get-TailscaleStatus { return [pscustomobject]@{ BackendState = 'Running'; Self = $null; Peer = $script:Peers } }
+foreach ($peers in @($null, [pscustomobject]@{ a = [pscustomobject]@{ DNSName = '${HOST}.'; Online = $false } })) {
+  $script:Peers = $peers
+  try { Step-Connect 'x'; throw 'no stop' } catch { if ($_.Exception.Message -ne 'POS-KIT-STOP') { throw } }
+}`,
+      { KIT_FILE: kit },
+    );
+    assert.match(out, /같은 사무실 계정이 맞는지[\s\S]*메인 PC가 꺼져 있거나/);
   });
 });
