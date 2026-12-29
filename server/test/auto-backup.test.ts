@@ -422,6 +422,10 @@ describe("오래된 매일 밤 백업 정리", () => {
     let n = await notices("backup_prune_failed");
     assert.deepEqual(n.map((x) => x.detail), [{ count: 14 }]);
 
+    // 방금 만든 파일이 보이지 않는 목록으로는 지우지도, 알림을 닫지도 않는다.
+    assert.equal(await pruneNightlyBackups(pool, path.join(dir, "foodbank-pos-nightly-20261230-0200.posbak")), null);
+    assert.equal((await notices("backup_prune_failed"))[0]!.resolved_at, null);
+
     assert.deepEqual(await pruneNightlyBackups(pool, latest), { removed: 14, failed: 0 });
     n = await notices("backup_prune_failed");
     assert.equal(n.length, 1);

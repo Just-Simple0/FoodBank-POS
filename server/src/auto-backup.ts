@@ -340,7 +340,7 @@ export async function checkOldBackups(pool: Pool, dir: string, now: Date): Promi
 
 /**
  * 새로 받아 확인까지 마친 매일 밤 백업(file)이 있는 폴더에서 오래된 매일 밤 백업을 지운다.
- * 폴더를 못 읽으면 아무것도 하지 않는다. 지우지 못한 파일은 두고 알림(backup_prune_failed)에 개수만 남기며, 다음 밤에 다시 해 본다.
+ * 폴더를 못 읽거나 그 파일이 보이지 않으면 아무것도 하지 않는다. 지우지 못한 파일은 두고 알림(backup_prune_failed)에 개수만 남기며, 다음 밤에 다시 해 본다.
  */
 export async function pruneNightlyBackups(pool: Pool, file: string, remove: (f: string) => void = fs.unlinkSync): Promise<{ removed: number; failed: number } | null> {
   const dir = path.dirname(file);
@@ -353,6 +353,8 @@ export async function pruneNightlyBackups(pool: Pool, file: string, remove: (f: 
   } catch {
     return null;
   }
+  // 방금 만든 파일이 보이지 않으면 믿을 수 없는 목록이다: 지우지도, 지난번에 지우지 못했다는 알림을 닫지도 않는다.
+  if (!names.includes(path.basename(file))) return null;
   let removed = 0;
   let failed = 0;
   for (const name of nightlyToPrune(names, path.basename(file))) {
