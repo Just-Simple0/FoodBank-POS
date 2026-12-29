@@ -6,6 +6,7 @@ import net, { type AddressInfo } from "node:net";
 import os from "node:os";
 import path from "node:path";
 import { after, before, describe, it } from "node:test";
+import { migrate } from "../src/migrate.js";
 import { createTestDb } from "./helpers/db.js";
 
 /** pos start를 정말 띄워 본다. tailscale은 파일에 설정을 적기만 하는 가짜로 바꾸고, 아무것도 인터넷에 열지 않는다. 이름은 예시 값. */
@@ -114,16 +115,14 @@ describe("앱 켜고 끄기(pos start)", () => {
   it("켜지 못하면(정전 뒤에 DB가 맞지 않는 등) 지난번에 켜 둔 Funnel을 닫는다", async () => {
     const publicPort = await freePort();
     leftOpen(publicPort);
-    // 아직 적용하지 않은 변경이 있는 것처럼 번호만 바꿔 둔다.
-    const rename = (from: string, to: string) => db.pool.query("UPDATE schema_migrations SET version = $2 WHERE version = $1", [from, to]);
-    await rename("011", "x11");
+    await db.pool.query("DELETE FROM schema_migrations WHERE version = '013'");
     try {
       const app = start(await freePort(), publicPort);
       assert.equal(await app.ended, 1);
       assert.match(app.out(), /pos migrate를 먼저/);
       assert.deepEqual(readState().config, {});
     } finally {
-      await rename("x11", "011");
+      await migrate(db.pool);
     }
   });
 

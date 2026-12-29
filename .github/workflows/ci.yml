@@ -35,6 +35,17 @@ jobs:
       - run: npm ci
       - run: npm run typecheck
       - run: npm run build
+      # 백업과 되살리기 시험은 진짜 pg_dump, pg_restore를 쓴다. 설치 파일에 넣는 것과 같은 16으로 맞춘다(새 pg_restore는 16에 넣지 못할 때가 있다).
+      - name: PostgreSQL 16 도구
+        run: |
+          bin=/usr/lib/postgresql/16/bin
+          if [ ! -x "$bin/pg_restore" ]; then
+            sudo apt-get update
+            sudo apt-get install -y postgresql-common
+            sudo /usr/share/postgresql-common/pgdg/apt.postgresql.org.sh -y
+            sudo apt-get install -y postgresql-client-16
+          fi
+          echo "$bin" >> "$GITHUB_PATH"
       - run: npm test
       - name: 예전 앱 내보내기 도구의 값 변환 시험(가짜 값, firebase-admin 없이)
         run: node --test tools/migration/encode.test.mjs tools/migration/protect.test.mjs
@@ -63,7 +74,7 @@ jobs:
     name: Windows 설치 파일 만들어 깔아 보기
     runs-on: windows-latest
     # 설치 파일이 창을 띄워 기다리면 아무도 닫지 못한다. 멈추면 여기서 끊는다.
-    timeout-minutes: 45
+    timeout-minutes: 85
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -123,12 +134,61 @@ jobs:
           if (-not ($machinePath -split ';' -contains "$root\app")) { throw "PATH에 $root\app이 없어요" }
           & "$root\app\pos.cmd" version
           if ($LASTEXITCODE -ne 0) { throw "pos version 실패" }
-          & "$root\app\pos.cmd" setup --manager ci-manager@example.com --name "CI" --backup-dir C:\fbpos-ci-backup --pg-port 5433 --service
+          # 설치하기 전에 표준 계정이 데이터 폴더를 만들어 두었으면 그 안의 설정을 쓰지 않고, 아무것도 만들지 않고 멈춘다.
+          $data = "$env:ProgramData\FoodBankPOS"
+          net user fbpos-std "$((New-Guid).ToString('N').Substring(0, 10))aA1!" /add | Out-Null
+          if ($LASTEXITCODE -ne 0) { throw "시험용 표준 계정을 만들지 못했어요" }
+          New-Item -ItemType Directory $data | Out-Null
+          Set-Content "$data\pos.env" 'DATABASE_URL=postgres://pos:x@127.0.0.1:5433/pos'
+          icacls $data /setowner fbpos-std /T /Q | Out-Null
+          # node는 UTF-8로 쓴다. 받은 글을 견주려면 그렇게 읽어야 한다.
+          [Console]::OutputEncoding = [System.Text.Encoding]::UTF8
+          foreach ($cmd in @(@('setup', '--name', 'CI', '--backup-dir', 'C:\fbpos-ci-backup', '--pg-port', '5433'), @('service', 'install'))) {
+            $said = (& "$root\app\pos.cmd" @cmd 2>&1 | Out-String)
+            if ($LASTEXITCODE -ne 1 -or $said -notmatch '관리자가 아닌 계정') { throw "표준 계정이 만든 폴더인데 멈추지 않았어요(pos $cmd, $LASTEXITCODE): $said" }
+          }
+          if (@(Get-ChildItem $data -Force).Count -ne 1) { throw "멈췄는데 폴더에 무엇을 만들었어요" }
+          if (Get-Service 'FoodBankPOS*' -ErrorAction SilentlyContinue) { throw "멈췄는데 서비스를 등록했어요" }
+          Remove-Item -Recurse -Force $data
+          net user fbpos-std /delete | Out-Null
+          # 예전 버전이 만든 443 방화벽 규칙이 남아 있으면 설치하면서 지운다.
+          New-NetFirewallRule -Name 'FoodBankPOS-HTTPS' -DisplayName 'FoodBank POS (HTTPS)' -Direction Inbound -Action Allow -Protocol TCP -LocalPort 443 | Out-Null
+          & "$root\app\pos.cmd" setup --name "CI" --backup-dir C:\fbpos-ci-backup --pg-port 5433 --service
           if ($LASTEXITCODE -ne 0) { throw "pos setup 실패" }
+          if (Get-NetFirewallRule -Name 'FoodBankPOS-HTTPS' -ErrorAction SilentlyContinue) { throw "예전 방화벽 규칙이 남았어요" }
           & "$root\app\pos.cmd" service status
           if ($LASTEXITCODE -ne 0) { Get-ChildItem "$env:ProgramData\FoodBankPOS\logs" | ForEach-Object { Get-Content $_.FullName -Tail 50 }; throw "서비스 상태 확인 실패" }
           $h = Invoke-RestMethod http://127.0.0.1:3000/api/health
           $h | ConvertTo-Json -Compress
+          # 데이터 폴더와 그 안의 주인은 모두 Administrators이고, 권한은 SYSTEM과 Administrators뿐이다.
+          foreach ($f in $data, "$data\pos.env", "$data\pgdata\PG_VERSION", "$data\service\FoodBankPOS.exe") {
+            $acl = Get-Acl $f
+            $sid = [System.Security.Principal.SecurityIdentifier]
+            $who = @($acl.GetAccessRules($true, $true, $sid) | ForEach-Object { $_.IdentityReference.Value } | Sort-Object -Unique)
+            if ($acl.GetOwner($sid).Value -ne 'S-1-5-32-544' -or (Compare-Object $who @('S-1-5-18', 'S-1-5-32-544'))) { throw "$f 의 주인이나 권한이 달라요: $($acl.Owner), $who" }
+          }
+          # localhost의 IPv4와 IPv6 자리를 모두 앱이 잡고, localhost로 연 화면은 127.0.0.1로 넘긴다.
+          $at = @(Get-NetTCPConnection -LocalPort 3000 -State Listen | ForEach-Object LocalAddress | Sort-Object)
+          if (Compare-Object $at @('127.0.0.1', '::1')) { throw "3000번을 듣는 주소가 달라요: $at" }
+          foreach ($name in 'localhost', '[::1]') {
+            $r = Invoke-WebRequest "http://${name}:3000/" -Headers @{ Accept = 'text/html' }
+            if ($r.BaseResponse.RequestMessage.RequestUri.Host -ne '127.0.0.1') { throw "$name 을 127.0.0.1로 넘기지 않았어요" }
+          }
+      - name: 되살린 뒤의 명령은 앱을 멈춘 뒤에만 하고, 하고 나면 앱이 다시 켜진다
+        timeout-minutes: 5
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $pos = "$env:ProgramFiles\FoodBankPOS\app\pos.cmd"
+          & $pos after-restore
+          if ($LASTEXITCODE -ne 1) { throw "앱이 도는데 after-restore를 했어요($LASTEXITCODE)" }
+          Stop-Service FoodBankPOS
+          & $pos after-restore
+          if ($LASTEXITCODE -ne 0) { throw "after-restore 실패($LASTEXITCODE)" }
+          Start-Service FoodBankPOS
+          # Start-Service는 앱이 답할 때까지 기다리지 않는다.
+          for ($i = 0; $i -lt 10; $i++) { & $pos service status; if ($LASTEXITCODE -eq 0) { break }; Start-Sleep -Seconds 3 }
+          if ($LASTEXITCODE -ne 0) { throw "after-restore 뒤 앱이 켜지지 않았어요" }
       - name: pos.cmd는 0만 성공으로 돌려준다
         timeout-minutes: 5
         shell: pwsh
@@ -221,3 +281,56 @@ jobs:
           if ($machinePath -split ';' -contains "$root\app") { throw "PATH에 $root\app이 남았어요" }
           if (-not (Test-Path "$env:ProgramData\FoodBankPOS\pos.env")) { throw "설정 파일까지 지워졌어요" }
           if (-not (Test-Path "$env:ProgramData\FoodBankPOS\pgdata\PG_VERSION")) { throw "데이터 폴더까지 지워졌어요" }
+      - name: 설치 마법사를 눌러 보기(그만두기, 처음 설치, 도중에 꺼진 뒤 이어서, 다시 설치)
+        timeout-minutes: 40
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $v = node -p "require('./server/package.json').version"
+          $exe = "release\FoodBankPOS-Setup-$v.exe"
+          $root = "$env:ProgramFiles\FoodBankPOS"
+          $out = Join-Path $env:RUNNER_TEMP 'wizard-screens'
+          $walk = ".\tools\release\wizard-walk.ps1"
+          # 앞 설치의 데이터는 지우지 않고 옆으로 옮겨, 처음 까는 PC처럼 만든다.
+          # 방금 끝난 프로그램을 백신 등이 아직 쥐고 있으면 잠깐 안 될 수 있어 몇 번 다시 한다.
+          for ($i = 0; $i -lt 10 -and (Test-Path "$env:ProgramData\FoodBankPOS"); $i++) {
+            try { Rename-Item "$env:ProgramData\FoodBankPOS" 'FoodBankPOS-ci-silent' } catch { if ($i -eq 9) { throw }; Start-Sleep -Seconds 3 }
+          }
+          # 마법사는 기본 포트를 쓴다. 다른 프로그램이 쓰고 있으면 마법사의 잘못이 아니라는 것을 먼저 알린다.
+          foreach ($port in 5432, 3000) {
+            $busy = @(Get-NetTCPConnection -LocalPort $port -State Listen -ErrorAction SilentlyContinue)
+            if ($busy.Count) { throw "$port 포트를 이미 쓰고 있어요($((Get-Process -Id $busy[0].OwningProcess).ProcessName))" }
+          }
+          # 설정 전에 그만두고, 설치 파일을 다시 실행하면 처음 설치로 이어진다.
+          & $walk -Installer $exe -OutDir $out -Mode quit
+          & $walk -Installer $exe -OutDir $out -Mode fresh
+          & "$root\app\pos.cmd" service status
+          if ($LASTEXITCODE -ne 0) { throw "마법사로 설치한 뒤 서비스 상태 확인 실패" }
+          # 서비스를 등록하기 전에 전원이 나간 PC처럼, 프로그램과 설정은 있는데 앱 서비스만 없고 DB 서비스는 도는 채로 둔다.
+          # 설치 파일을 다시 실행하면 거절하지 않고 이어서 등록한다.
+          Stop-Service FoodBankPOS
+          & "$env:ProgramData\FoodBankPOS\service\FoodBankPOS.exe" uninstall
+          if ($LASTEXITCODE -ne 0) { throw "앱 서비스만 지우지 못했어요" }
+          # 설치 파일은 레지스트리의 서비스 자리를 본다. 지우기는 서비스를 쥔 것이 모두 놓은 뒤에 끝난다.
+          for ($i = 0; $i -lt 30 -and (Test-Path 'HKLM:\SYSTEM\CurrentControlSet\Services\FoodBankPOS'); $i++) { Start-Sleep -Seconds 1 }
+          & $walk -Installer $exe -OutDir (Join-Path $out 'midway') -Mode reinstall
+          & "$root\app\pos.cmd" service status
+          if ($LASTEXITCODE -ne 0) { throw "도중에 꺼진 뒤 이어서 한 설치의 서비스 상태 확인 실패" }
+          $link = "$env:PUBLIC\Desktop\FoodBank POS.url"
+          # 지웠다가(데이터는 남음) 다시 깔면 검은 창 없이 서비스만 다시 등록한다.
+          Start-Process "$root\unins000.exe" -ArgumentList '/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART' -Wait
+          for ($i = 0; $i -lt 60 -and (Test-Path "$root\unins000.exe"); $i++) { Start-Sleep -Seconds 2 }
+          if (Test-Path "$root\app") { throw "프로그램 파일이 남았어요" }
+          if (Test-Path $link) { throw "바탕화면 바로가기가 남았어요" }
+          & $walk -Installer $exe -OutDir $out -Mode reinstall
+          & "$root\app\pos.cmd" service status
+          if ($LASTEXITCODE -ne 0) { throw "다시 설치한 뒤 서비스 상태 확인 실패" }
+      # 화면을 눈으로 보려고 남긴다. 실패했을 때는 멈춘 화면이 들어 있다. 이름과 암호는 이 러너에서 만든 가짜다.
+      - name: 마법사 화면 남기기
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: wizard-screens
+          path: ${{ runner.temp }}/wizard-screens
+          if-no-files-found: ignore
+          retention-days: 14

@@ -48,6 +48,14 @@ export async function pendingMigrations(pool: Pool, dir = defaultMigrationsDir):
   return listMigrations(dir).filter((m) => !done.has(m.version));
 }
 
+/** DB에 이 프로그램이 모르는 변경이 있으면(더 새 버전이 쓰던 DB) 무엇을 하면 되는지, 없으면 null. 옛 프로그램으로 쓰면 기록이 어긋날 수 있다. */
+export async function newerDbProblem(pool: Pool, dir = defaultMigrationsDir): Promise<string | null> {
+  const known = new Set(listMigrations(dir).map((m) => m.version));
+  const unknown = [...(await appliedVersions(pool))].filter((v) => !known.has(v)).sort();
+  if (!unknown.length) return null;
+  return `이 DB는 더 새 버전의 FoodBank POS가 쓰던 것이에요(모르는 DB 변경 ${unknown.join(", ")}). 이 버전으로는 열지 않아요. 새 버전 설치 파일로 다시 깔거나, 이 버전에서 받은 백업으로 되살리세요.`;
+}
+
 /** 아직 적용하지 않은 파일을 차례로 적용한다. 파일 하나는 한 트랜잭션. 적용한 버전 목록을 돌려준다. */
 export async function migrate(pool: Pool, dir = defaultMigrationsDir): Promise<string[]> {
   const client = await pool.connect();

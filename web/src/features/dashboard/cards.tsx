@@ -244,6 +244,8 @@ const NOTICE_TONE: Record<string, TagTone> = {
   pin_locked: "red",
   backup_failed: "red",
   update_failed: "red",
+  db_restored: "red",
+  local_port_taken: "red",
   pending_approval: "yellow",
 };
 

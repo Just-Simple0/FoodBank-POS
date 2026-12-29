@@ -12,7 +12,7 @@ export const AUDIT_GROUPS: Record<string, readonly string[]> = {
   customers: ["customer_create", "customer_update", "customer_note_changed", "customer_delete", "customer_import", "customer_export"],
   products: ["product_created", "product_updated", "product_deleted", "product_import", "category_policies_updated"],
   provisions: ["provision_created", "provision_exchanged", "provision_note_changed", "provision_update", "provision_delete", "lifelove_cancel", "provision_export", "visit_export", "lifelove_export"],
-  data: ["records_purged", "customers_purged", "backup_exported", "visit_backup", "update_started"],
+  data: ["records_purged", "customers_purged", "backup_exported", "visit_backup", "update_started", "db_restored"],
 };
 const GROUP_OF = new Map(Object.entries(AUDIT_GROUPS).flatMap(([g, types]) => types.map((t) => [t, g] as const)));
 

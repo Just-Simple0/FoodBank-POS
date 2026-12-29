@@ -482,7 +482,7 @@ async function rollback(c: Ctx, backupFile: string) {
     err(`${APP_SERVICE} 서비스를 멈추지 못해 되돌리지 않았어요. Stop-Service ${APP_SERVICE} 뒤 ${track.manualRevert}, Start-Service ${APP_SERVICE}를 직접 하세요.`);
     err("");
     err("앱이 이상하면 업데이트 전 백업으로 되살리세요:");
-    for (const line of restoreSteps(backupFile, d.restoreArgs)) err(`  ${line}`);
+    for (const line of restoreSteps(backupFile, d.restoreArgs, g.pgBin)) err(`  ${line}`);
     err("자동으로 DB를 덮어쓰지 않았어요.");
     return;
   }
@@ -502,21 +502,25 @@ async function rollback(c: Ctx, backupFile: string) {
     }
   }
   err("");
-  err("DB에 새 버전의 구조 변경이 일부 들어갔을 수 있어요. 앱이 이상하면 업데이트 전 백업으로 되살리세요:");
-  for (const line of restoreSteps(backupFile, d.restoreArgs)) err(`  ${line}`);
+  err("DB에 새 버전의 구조 변경이 일부 들어갔을 수 있어요. 앱이 켜지지 않거나 이상하면 업데이트 전 백업으로 되살리세요:");
+  for (const line of restoreSteps(backupFile, d.restoreArgs, g.pgBin)) err(`  ${line}`);
   err("자동으로 DB를 덮어쓰지 않았어요.");
 }
 
-/** 업데이트 전 백업으로 되살리는 순서(안내만). 풀어 낸 파일은 외장 디스크가 아니라 메인 PC의 내 문서에 둔다. */
-export function restoreSteps(backupFile: string, restoreArgs: string): string[] {
+/**
+ * 업데이트 전 백업으로 되살리는 순서(안내만). 풀어 낸 파일은 외장 디스크가 아니라 메인 PC의 내 문서에 둔다.
+ * PATH에는 pos만 있어 PostgreSQL 도구는 설치 폴더의 전체 경로(pgBin)로 적는다.
+ */
+export function restoreSteps(backupFile: string, restoreArgs: string, pgBin: string): string[] {
   const dump = "$env:USERPROFILE\\Documents\\foodbank-restore.dump";
   return [
     `1. Stop-Service ${APP_SERVICE}`,
     `2. pos decrypt-backup "${backupFile}" "${dump}"   (암호: 설정 파일의 BACKUP_PASSWORD)`,
-    `3. psql ${restoreArgs} -c "DROP SCHEMA public CASCADE; CREATE SCHEMA public;"`,
-    `4. pg_restore --single-transaction --exit-on-error --no-owner ${restoreArgs} "${dump}"`,
+    `3. & "${pgBin}\\psql.exe" -v ON_ERROR_STOP=1 ${restoreArgs} -c "DROP SCHEMA public CASCADE; CREATE SCHEMA public;"`,
+    `4. & "${pgBin}\\pg_restore.exe" --single-transaction --exit-on-error --no-owner ${restoreArgs} "${dump}"`,
     "   (3·4에서 암호를 물으면 설정 파일 DATABASE_URL의 암호)",
-    `5. Start-Service ${APP_SERVICE}`,
-    `6. 다 되면 ${dump} 파일을 지우세요(고객 정보가 암호 없이 들어 있어요).`,
+    "5. pos after-restore   (DB 구조를 맞추고 메인 PC 말고 모든 PC를 중지해요. 실패하면 앱을 켜지도 풀어 낸 파일을 지우지도 마세요)",
+    `6. Start-Service ${APP_SERVICE}`,
+    `7. 다 되면 ${dump} 파일을 지우세요(고객 정보가 암호 없이 들어 있어요). 책임자가 PC 탭에서 재연결하고, 직원 탭에서 그만둔 사람을 다시 지워 주세요.`,
   ];
 }

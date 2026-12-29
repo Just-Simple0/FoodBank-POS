@@ -321,6 +321,16 @@ describe("알림 내용", () => {
     );
   });
 
+  it("백업을 되살렸으면 PC와 직원 탭에서 할 일을, 주소가 겹치면 여는 방법을 알린다", () => {
+    expect(notificationLabel("db_restored")).toBe("백업 되살림");
+    expect(notificationText(n("db_restored", { devices: 3 }))).toEqual({
+      text: "백업을 되살려 메인 PC 말고 모든 PC를 중지했어요(3대). PC 탭에서 쓰는 PC를 재연결하고, 직원 탭에서 그만둔 사람을 다시 지워 주세요.",
+      tab: "devices",
+    });
+    expect(notificationText(n("db_restored", { devices: 0 })).text).toContain("중지했어요. PC 탭");
+    expect(notificationText(n("local_port_taken", { port: 3000 })).text).toBe("메인 PC의 다른 프로그램이 앱과 같은 번호(3000)를 쓰고 있어요. 메인 PC에서는 바탕화면의 FoodBank POS로만 열어 주세요.");
+  });
+
   it("마지막 업데이트 결과", () => {
     const run = { state: "done" as const, from: "0.1.0", to: "0.2.0", startedAt: "2026-12-16T16:55:00.000Z", finishedAt: "2026-12-16T17:00:00.000Z" };
     expect(updateRunText({ ...run, ok: true }, "0.2.0")).toBe("2026. 12. 17. 02:00 0.1.0 → 0.2.0 업데이트를 마쳤어요.");

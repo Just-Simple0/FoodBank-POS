@@ -44,6 +44,17 @@ export interface ManagerInfo {
   locked: boolean;
 }
 
+/** 지금 메인 PC에 들어올 수 있는지. PIN이 있고 잠기지 않아야 한다. */
+export const canEnter = (m: Pick<ManagerInfo, "hasPin" | "locked">) => m.hasPin && !m.locked;
+
+/** 들어올 수 있는 책임자가 없으면 메인 PC에서 할 일, 있으면 null. */
+export async function managerHint(pool: Pool): Promise<string | null> {
+  const managers = await listManagers(pool);
+  if (managers.some(canEnter)) return null;
+  if (!managers.length) return "사용 중인 책임자가 없어요. pos create-manager --name <이름>으로 만드세요.";
+  return managers.some((m) => m.hasPin) ? "책임자의 PIN이 모두 잠겨 있어요. pos reset-pin으로 임시 PIN을 만드세요." : "PIN이 있는 책임자가 없어요. pos reset-pin으로 임시 PIN을 만드세요.";
+}
+
 /** 사용 중인 책임자. */
 export async function listManagers(pool: Pool): Promise<ManagerInfo[]> {
   const { rows } = await pool.query<ManagerInfo>(

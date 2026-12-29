@@ -21,7 +21,7 @@
 - 9단계: 메인 PC 설치·운영(`pos setup`, `pos service`, 매일 밤 백업, `pos update`). 설치 방법은 [`docs/install.md`](docs/install.md)
 - 10단계: 예전 앱 데이터 옮기기 도구(`pos import-legacy`, `pos verify-legacy`, 연습용 `pos legacy-fake`). 순서는 [`docs/migration.md`](docs/migration.md)
 - 11단계: `.exe` 설치 파일(GitHub Releases)과 책임자 화면의 업데이트 안내
-- 접속 방식 바꾸기: Tailscale 신원 대신 PC 등록과 PIN(서버와 화면까지. 설치 마법사는 다음)
+- 접속 방식 바꾸기: Tailscale 신원 대신 PC 등록과 PIN(서버와 화면, 설치 마법사까지)
 
 개발자가 시험 PC에 깔아 합성 데이터로 화면을 보는 순서는 [`docs/try-on-windows.md`](docs/try-on-windows.md)에 있습니다.
 
@@ -62,7 +62,7 @@ npm test
 | 명령 | 하는 일 |
 |---|---|
 | `pos setup` | 메인 PC 처음 설치: 데이터 폴더·DB·설정 파일·첫 책임자 계정(`--test-install`: 개발자가 확인해 보는 시험 설치로 표시) |
-| `pos prepare` | 메인 PC 준비를 이어서: 절전, Tailscale, 다른 PC에서 쓸 앱 주소 |
+| `pos prepare` | 메인 PC 준비를 이어서: 절전, Tailscale, 다른 PC에서 쓸 앱 주소(설치 마법사가 하는 일) |
 | `pos public-access on\|off` | 다른 PC에서 쓰는 앱 주소를 열거나 닫기 |
 | `pos service install\|status\|uninstall` | PostgreSQL과 앱을 Windows 서비스로 등록·상태 보기·등록 지우기 |
 | `pos update [--check]` | 새 버전 확인 → 설치 파일 받기 → 앱 멈춤 → 백업 → 새 버전 설치 파일 실행 → DB 구조 변경 → 다시 시작 |
@@ -71,6 +71,7 @@ npm test
 | `pos migrate` | DB 구조 변경 적용 |
 | `pos create-manager --name <이름>` | 책임자 만들기(PIN은 물어봄) |
 | `pos reset-pin [--id <번호>]` | 책임자에게 임시 PIN을 만들어 한 번 보여 주기(잊었거나 잠겼을 때) |
+| `pos after-restore` | 백업을 되살린 뒤 앱을 켜기 전에: DB 구조를 맞추고 메인 PC 말고 모든 PC를 중지 |
 | `pos decrypt-backup <백업 파일>` | 백업을 암호로 풀어 `pg_restore`용 파일로 |
 | `pos import-legacy <내보낸 폴더>` | 예전 앱에서 내보낸 데이터를 빈 DB에 옮기기([`docs/migration.md`](docs/migration.md)) |
 | `pos verify-legacy <내보낸 폴더>` | 옮긴 데이터를 내보낸 파일과 맞춰 보기 |

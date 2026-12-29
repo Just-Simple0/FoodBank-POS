@@ -214,3 +214,98 @@ test("설치 파일의 아이콘: pos.iss가 쓰는 파일이 있고 16~256px이
   assert.deepEqual(sizes(path.join(dir, "foodbank-pos.ico")), [16, 20, 24, 32, 40, 48, 64, 128, 256]);
   assert.deepEqual(sizes(path.join(root, "web", "public", "favicon.ico")), [16, 32, 48]);
 });
+
+// ── 설치 마법사(pos.iss, wizard.iss) ────────────────────────────────
+// 실제로 돌려 보는 것은 CI의 Windows(wizard-walk.ps1)다. 여기서는 잊기 쉬운 약속만 글로 본다.
+
+const iss = (name) => fs.readFileSync(path.join(root, "packaging", "windows", name), "utf8");
+/** 주석({ … }와 ; 줄)을 뺀 코드. 글자열 안의 중괄호({tmp} 등)는 남긴다. */
+const codeOf = (text) => text.replace(/'[^'\r\n]*'|\{[^}]*\}/g, (m) => (m[0] === "'" ? m : "")).replace(/^;.*$/gm, "");
+const wizard = codeOf(iss("wizard.iss"));
+const setup = codeOf(iss("pos.iss"));
+
+test("마법사 파일은 UTF-8 BOM이고 pos.iss가 끼워 넣는다", () => {
+  // BOM이 없으면 Inno가 한글을 시스템 코드 페이지로 읽어 깨진다.
+  for (const n of ["pos.iss", "wizard.iss"]) assert.equal(iss(n).charCodeAt(0), 0xfeff, n);
+  assert.match(setup, /#include "wizard\.iss"/);
+});
+
+test("마법사는 검은 창을 띄우지 않는다", () => {
+  const calls = [...`${setup}\n${wizard}`.matchAll(/\bExec\([\s\S]*?\bew\w+\b/g)].map((m) => m[0]);
+  assert.equal(calls.length, 3, "vc_redist, DB 서비스 멈추기, 도우미뿐"); // 새 Exec를 더하면 여기서 다시 본다.
+  for (const c of calls) assert.match(c, /SW_HIDE/, c);
+  assert.doesNotMatch(`${setup}\n${wizard}`, /\{cmd\}|pause|SW_SHOW(?!NORMAL, ewNoWait)/);
+  // 인터넷 창은 설치 파일을 실행한 사람의 권한으로만 연다.
+  assert.doesNotMatch(wizard, /\bShellExec\(/);
+});
+
+test("마법사가 부르는 단계와 읽는 키는 도우미에 있다", () => {
+  const steps = fs.readFileSync(path.join(root, "server", "src", "ops", "installer-steps.ts"), "utf8");
+  const known = /INSTALLER_STEPS = \[([^\]]+)\]/.exec(steps)[1].match(/\w+/g);
+  const body = /function JobName[\s\S]*?\nend;/.exec(wizard.replace(/\r/g, ""))[0];
+  const used = [...new Set([...body.matchAll(/Result := '(\w+)'/g)].map((m) => m[1]))];
+  assert.deepEqual(used.sort(), [...known].sort());
+  const status = fs.readFileSync(path.join(root, "server", "src", "ops", "installer-status.ts"), "utf8");
+  const keys = new Set([...wizard.matchAll(/(?:Status\(|Keep\(\w+, )'(\w+)'\)/g)].map((m) => m[1]));
+  assert.ok(keys.size > 15);
+  for (const k of keys) assert.match(`${steps}\n${status}`, new RegExp(`\\b${k}\\b`), k);
+  for (const o of new Set([...wizard.matchAll(/' ?(--[a-z-]+)/g)].map((m) => m[1]))) assert.ok(steps.includes(o.slice(2)), o);
+});
+
+test("PIN과 백업 암호는 명령줄, 기록, 파일로 나가지 않는다", () => {
+  const code = wizard.replace(/\r/g, "");
+  // PIN은 환경 변수로만 건네고, 도우미를 띄우자마자 지운다.
+  assert.match(code, /SetEnvVar\('POS_SETUP_PIN', Pin\);\n\s*try\n\s*StartJob\(jobFinish, Params\);\n\s*finally\n\s*ClearEnvVar\('POS_SETUP_PIN', 0\);/);
+  for (const line of code.split("\n")) {
+    if (/Params :=|Exec\(|StartJob\(/.test(line)) assert.doesNotMatch(line, /\bPin\b|Values\[[12]\]|Password/, line);
+    if (/\bLog\(|SaveStringToFile|MsgBox\(/.test(line)) assert.doesNotMatch(line, /\bPin\b|Values\[[12]\]|PasswordEdit|ReadPassword/, line);
+  }
+  // 백업 암호는 그 화면의 칸에만 넣고 떠날 때 비운다.
+  assert.equal([...code.matchAll(/\bReadPassword\b/g)].length, 2);
+  assert.match(code, /PasswordEdit\.Text := ReadPassword;/);
+  assert.match(code, /PasswordEdit\.Text := '';/);
+});
+
+test("조용히 실행하거나 업데이트할 때는 마법사 화면을 만들지 않는다", () => {
+  const code = setup.replace(/\r/g, "");
+  assert.match(code, /Result := \(Mode <> modeUpdate\) and not WizardSilent;/);
+  for (const call of ["CreateWizardPages;", "LeaveWizardPage(CurPageID);", "EnterWizardPage(CurPageID);", "OpenAppAtEnd;"]) {
+    const at = code.indexOf(call);
+    assert.ok(at > 0, call);
+    assert.match(code.slice(0, at).split("\n").slice(-2).join("\n"), /HasPages/, call);
+  }
+  // 조용히 실행될 수 있는 pos.iss의 알림 창은 /SUPPRESSMSGBOXES가 닫는 종류여야 한다(지우기 알림은 UninstallSilent를 본다).
+  const plain = [...code.matchAll(/(?<!Suppressible)\bMsgBox\(/g)].map((m) => code.slice(0, m.index).split("\n").slice(-2).join("\n"));
+  for (const before of plain) assert.match(before, /UninstallSilent/);
+});
+
+test("마법사를 눌러 보는 CI 도구가 기다리는 화면이 마법사에 있다", () => {
+  const walk = fs.readFileSync(path.join(root, "tools", "release", "wizard-walk.ps1"), "utf8");
+  assert.equal(walk.charCodeAt(0), 0xfeff);
+  const pages = [...walk.matchAll(/Wait-Page '([^']+)'/g)].map((m) => m[1]);
+  assert.ok(pages.length >= 8);
+  for (const p of pages) assert.ok(wizard.includes(`'${p}'`), p);
+  for (const [, d] of walk.matchAll(/Answer-Dialog '([^']+)'/g)) assert.ok(wizard.includes(d), d);
+});
+
+test("설치 파일이 우리 것으로 알아보는 표시와 이름이 서버의 것과 같다", () => {
+  const ops = (f) => fs.readFileSync(path.join(root, "server", "src", "ops", f), "utf8");
+  const link = ops("desktop-link.ts");
+  assert.ok(setup.includes(`\\${/LINK_FILE = "([^"]+)"/.exec(link)[1]}'`), "바탕화면 바로가기 이름");
+  assert.ok(setup.includes(`'${/LINK_MARK = "([^"]+)"/.exec(link)[1]}'`), "바로가기의 표시");
+  const service = ops("service.ts");
+  assert.match(setup, new RegExp(`Services\\\\${/APP_SERVICE = "([^"]+)"/.exec(service)[1]}'`));
+  assert.ok(setup.includes(`'stop ${/PG_SERVICE = "([^"]+)"/.exec(service)[1]}'`));
+  // 마침 뒤에 여는 주소는 도우미가 주는 것과 같은 모양만 받는다.
+  const url = /localUrl = [^`]*`([^$]+)\$/.exec(ops("public-setup.ts"))[1];
+  assert.ok(wizard.includes(`StartsWith('${url}', S) and (Length(S) > ${url.length + 1})`), url);
+  assert.ok(wizard.includes(`for I := ${url.length + 1} to Length(S) - 1`));
+});
+
+test("백업 폴더 이름에 설정 파일에 쓸 수 없는 글자가 있으면 파일을 깔기 전에 막는다", () => {
+  const check = /function CheckBackupPage[\s\S]*?\nend;/.exec(wizard.replace(/\r/g, ""))[0];
+  const refused = [...check.matchAll(/Pos\((?:'([^']+)'|#(\d+)), Dir\) > 0/g)].map((m) => m[1] ?? String.fromCharCode(Number(m[2])));
+  const system = fs.readFileSync(path.join(root, "server", "src", "ops", "system.ts"), "utf8");
+  const [, set] = /if \(\/\[\\r\\n([^\]]+)\]\/\.test\(e\.value\)/.exec(system);
+  assert.deepEqual(refused.sort(), [...set].sort());
+});
