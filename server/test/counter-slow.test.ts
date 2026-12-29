@@ -515,3 +515,64 @@ describe("창구 함께 보기: 느린 연결에서 기록", () => {
     assert.deepEqual((await pool.query("SELECT total FROM provisions")).rows.map((p) => Number(p.total)), [8]);
   });
 });
+
+describe("창구 함께 보기: 못 보낸 것이 있을 때 빼기", () => {
+  it("뺀다고 한 뒤 남이 담은 것이 있으면 빼지 않고 다시 확인하게 한다", async () => {
+    const [a, b] = [await pc("김담당", () => 20), await pc("이담당", () => 20)];
+    const c = await customer("박구름");
+    const all = await products(2);
+    a.sync.addVisitor(c);
+    await until(() => a.settled() && b.of(c)?.id, "둘에게 보임");
+    const [ka, kb] = [a.of(c)!.key, b.of(c)!.key];
+    // 김담당이 담은 것이 아직 가는 사이 빼기를 확인하고, 이담당 것이 먼저 닿는다.
+    a.lag = () => [400, 20];
+    a.sync.addLine(ka, all[0], 1);
+    a.sync.removeVisitor(ka);
+    assert.equal(a.visitors().length, 0);
+    b.sync.addLine(kb, all[1], 3);
+    await until(b.settled, "이담당 것은 감");
+    await until(a.settled, "보냄");
+    await sleep(100);
+    assert.deepEqual(a.notices, [{ type: "not-removed", name: "박구름" }]);
+    assert.deepEqual(await stored(c), [[all[1]!.name, 3], [all[0]!.name, 1]]);
+    assert.deepEqual(a.cart(c), await stored(c));
+    // 보고 다시 빼면 빠진다.
+    a.lag = () => 20;
+    a.sync.removeVisitor(ka);
+    await until(() => a.settled() && b.visitors().length === 0, "빠짐");
+    assert.equal(a.notices.length, 1);
+  });
+
+  it("막 넣은 고객을 다른 자리에서 먼저 넣고 담아 두었으면 빼지 않는다", async () => {
+    const [a, b] = [await pc("김담당", () => 20), await pc("이담당", () => 20)];
+    const c = await customer("박구름");
+    const [one] = await products(1);
+    await until(() => a.settled() && b.settled(), "처음 봄");
+    a.lag = () => [400, 20];
+    a.sync.removeVisitor(a.sync.addVisitor(c));
+    b.sync.addLine(b.sync.addVisitor(c), one, 2);
+    await until(b.settled, "이담당 것은 감");
+    await until(a.settled, "보냄");
+    await sleep(100);
+    assert.deepEqual(a.notices.map((n) => n.type), ["not-removed"]);
+    assert.deepEqual(await stored(c), [[one!.name, 2]]);
+  });
+
+  it("그사이 더해진 것이 내 것뿐이면 묻지 않고 뺀다", async () => {
+    const a = await pc("김담당", () => 60);
+    const c = await customer("박구름");
+    const all = await products(2);
+    const key = a.sync.addVisitor(c);
+    a.sync.addLine(key, all[0], 2);
+    a.sync.addLine(key, all[1], 1);
+    a.sync.removeLine(key, `p${all[1]!.id}`);
+    a.sync.undo(key);
+    a.sync.setNote(key, "봉투 둘", "");
+    a.sync.setLifelove(key, true);
+    a.sync.removeVisitor(key);
+    await until(a.settled, "보냄");
+    assert.deepEqual(a.notices, []);
+    assert.equal(a.visitors().length, 0);
+    assert.deepEqual((await pool.query("SELECT state FROM counter_visitors")).rows, [{ state: "removed" }]);
+  });
+});

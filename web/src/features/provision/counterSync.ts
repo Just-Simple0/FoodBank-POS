@@ -103,7 +103,8 @@ const NO_HISTORY: History = { past: [], future: [] };
 
 type LocalOp =
   | { type: "add_visitor"; customerId: number; lifelove: boolean; info: ProvisionStatus | null; partial: boolean }
-  | { type: "remove_visitor"; version: number | null }
+  /** seen: 뺀다고 할 때 보던 모습(내가 못 보낸 것까지). */
+  | { type: "remove_visitor"; seen: Seen }
   | { type: "set_lifelove"; value: boolean }
   | { type: "set_note"; note: string; from: string }
   | { type: "add_line"; product: ProductInfo; delta: number }
@@ -429,10 +430,9 @@ export class CounterSync {
   removeVisitor(key: number) {
     const v = this.visitor(key);
     if (!v || this.job(key).sending) return;
-    // 못 보낸 것이 없으면 지금 본 그대로일 때만 뺀다. 있으면 그것까지 반영된 뒤의 판으로 견준다.
-    const version = this.pending.some((p) => p.visitor === key) ? null : v.version;
     if (this.active === key) this.active = null;
-    this.push([this.make(key, { type: "remove_visitor", version })]);
+    const { lines, lifelove, note } = v;
+    this.push([this.make(key, { type: "remove_visitor", seen: { lines, lifelove, note } })]);
   }
   setLifelove(key: number, value: boolean) {
     if (this.visitor(key)?.lifelove !== value) this.edit(key, [this.make(key, { type: "set_lifelove", value })]);
@@ -645,7 +645,8 @@ export class CounterSync {
     switch (op.type) {
       case "remove_visitor": {
         if (touched.has(p.visitor)) return "wait";
-        const version = op.version ?? this.base.visitors.find((v) => v.id === visitorId)?.version;
+        // 여기까지 남았으면 지금 모습은 뺀다고 할 때 본 그대로다(accept). 그 뒤에 바뀐 것은 서버가 이 판으로 가린다.
+        const version = this.base.visitors.find((v) => v.id === visitorId)?.version;
         return { ...on, type: op.type, ...(version === undefined ? {} : { version }) };
       }
       case "set_lifelove":
@@ -918,6 +919,14 @@ export class CounterSync {
         if (!job.sending) queueMicrotask(() => this.onUnclear(v.key));
       } else this.reportGone(v, why, all, ended);
     }
+    // 뺀다고 한 뒤 내가 먼저 보낸 것까지 반영된 모습이 그때 본 것과 다르면, 남이 바꾼 것이다. 빼지 않고 다시 보게 한다.
+    const kept = this.pending.filter((p) => {
+      if (p.op.type !== "remove_visitor" || this.pending.find((q) => q.visitor === p.visitor) !== p) return false;
+      const v = r.visitors!.find((x) => x.id === this.realId(p.visitor));
+      return v !== undefined && !sameContent(p.op.seen, v);
+    });
+    this.pending = this.pending.filter((p) => !kept.includes(p));
+    kept.forEach(drop);
     const { over } = this;
     if (over && over.total === null) {
       const e = r.ended?.find((x) => x.visitorId === over.visitor.id);
@@ -927,6 +936,7 @@ export class CounterSync {
     // 고른 고객에게 남이 담은 것, 점수가 바뀐 것.
     const was = before.visitors.find((v) => v.key === this.active);
     this.changed();
+    for (const p of kept) this.say({ type: "not-removed", name: nameOf(this.visitor(p.visitor)) });
     const now = this.visitor(this.active);
     if (!was || !now || !before.ready) return;
     const had = new Map(was.lines.map((l) => [l.key, l]));
@@ -1077,6 +1087,9 @@ function leftOver(lost: readonly Pending[]): { left: CartLine[]; kept: string[] 
 }
 
 const sameLine = (a: CartLine, b: CartLine) => a.key === b.key && a.productId === b.productId && a.quantity === b.quantity && a.price === b.price && a.name === b.name && a.category === b.category;
+/** 물품과 수량, 생명사랑, 비고가 같은지(차례와 점수는 보지 않는다). */
+const sameContent = (a: Seen, b: Seen) =>
+  a.lifelove === b.lifelove && a.note === b.note && a.lines.length === b.lines.length && a.lines.every((l) => b.lines.some((x) => x.key === l.key && x.quantity === l.quantity));
 const samePresence = (a: Presence, b: Presence) => a.device.id === b.device.id && a.user.id === b.user.id && a.user.name === b.user.name && a.device.name === b.device.name;
 const sameList = <T>(a: readonly T[], b: readonly T[], same: (x: T, y: T) => boolean) => a.length === b.length && a.every((x, i) => same(x, b[i]!));
 /** 달라지지 않은 것은 앞의 것을 그대로 써서, 다른 고객이 바뀔 때 화면이 다시 움직이거나 그려지지 않게 한다. */
