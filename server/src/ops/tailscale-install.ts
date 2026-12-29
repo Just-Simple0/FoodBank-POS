@@ -1,7 +1,7 @@
 import { powershell, type Runner } from "./system.js";
 
 /**
- * 공식 경로에서 Tailscale을 받아 까는 PowerShell(5.1) 함수들. 메인 PC 마법사와 직원 PC 준비 파일이 같이 쓴다.
+ * 공식 경로에서 Tailscale을 받아 까는 PowerShell(5.1) 함수들. 메인 PC 마법사와 사무실 PC 준비 파일이 같이 쓴다.
  * 설치 파일은 우리 .exe에 넣지 않는다(약관, #52). 그 PC가 직접 받는다: winget, 안 되면 공식 MSI.
  * 관리자 권한에서만 부른다. 바뀌는 값은 없다.
  *

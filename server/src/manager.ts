@@ -1,4 +1,4 @@
-import { activatePending, approveUser, setShared } from "./accounts.js";
+import { approveUser, setShared } from "./accounts.js";
 import { audit, USER_COLS, type UserRow } from "./access.js";
 import type { Client, Pool } from "./db.js";
 import { withTx } from "./db.js";
@@ -37,7 +37,7 @@ export const SHARED_NAME = "사무실 공용 계정";
  */
 export type AccountKind = "shared" | "manager" | "disabled" | "new" | "bad";
 
-/** 앱이 받는 Tailscale 로그인 이름인지. 태그가 붙은 기기의 이름(tagged-devices)과 메인 PC 전용 직원의 이름('main-pc:<id>')은 아니다. */
+/** 앱이 받는 Tailscale 로그인 이름인지. 태그가 붙은 기기의 이름(tagged-devices)과 사무실 PC 전용 직원의 이름('main-pc:<id>')은 아니다. */
 const isAccountLogin = (login: string) => /^[^\s:]+@[^\s:]+$/.test(login);
 
 function kindOf(u: UserRow | undefined): AccountKind {
@@ -72,12 +72,9 @@ export async function registerSharedAccount(pool: Pool, login: string, now: Date
     const kind = kindOf(u);
     if (!u) throw new Error("user row missing after upsert");
     if (kind !== "new") return kind;
-    // 공용 계정은 기기 수를 제한하지 않으므로 기다리던 기기를 모두 등록한다.
+    // 기다리던 기기는 공용 계정으로 정하면서 모두 등록한다.
     if (u.status === "pending") await approveUser(c, u.id, "staff", null, null);
-    else {
-      for (const id of await activatePending(c, u.id, null)) await audit(c, "device_registered", null, { user_id: u.id, device_id: id });
-    }
-    await setShared(c, u.id, true, null, now);
+    await setShared(c, u.id, true, null, now, 0);
     return "shared";
   });
 }

@@ -65,7 +65,7 @@ const railItem =
 /**
  * 화면 틀(4판): 왼쪽 옆 줄 + 본문. 옆 줄은 기본으로 넓게 열고(로고 · 찾기 · 메뉴 · 사용자 줄),
  * 접으면 예전의 좁은 아이콘 줄이 된다. 접힘은 PC마다 기억한다.
- * 사용자 줄: 이름(누르면 내 정보) 오른쪽에 잠금(메인 PC에서 고른 직원으로 쓰는 중일 때)과 접기.
+ * 사용자 줄: 이름(누르면 내 정보) 오른쪽에 잠금(사무실 PC에서 고른 직원으로 쓰는 중일 때)과 접기.
  */
 export function AppShell() {
   const me = useActiveMe();
@@ -186,7 +186,7 @@ export function AppShell() {
       <Icon name={collapsed ? "panelOpen" : "panelClose"} size={18} />
     </button>
   );
-  // 메인 PC(공용 계정의 기기)에서 고른 직원으로 쓰는 중이면 잠금. 누르면 직원 고르기로 돌아간다.
+  // 사무실 PC(공용 계정의 기기)에서 고른 직원으로 쓰는 중이면 잠금. 누르면 직원 고르기로 돌아간다.
   const lockButton = me.pin && (
     <button type="button" data-part="lock" aria-label="잠금" title="잠금" disabled={locking} onClick={lock} className={cn(toolButton, tool)}>
       <Icon name="lock" size={18} />
@@ -322,13 +322,14 @@ export function AppShell() {
               </Link>
             </>
           ) : (
-            <div className="mt-1.5 flex items-center gap-2 border-t border-on/15 pt-2.5 pl-1">
+            // 잠금과 접기가 함께 있어도 「담당자 · 사무실 PC」가 잘리지 않게 사이를 좁혀 둔다.
+            <div className="mt-1.5 flex items-center gap-1 border-t border-on/15 pt-2.5 pl-1">
               <Link
                 to={mePath}
                 data-part="me"
                 aria-current={onMe ? "page" : undefined}
                 className={cn(
-                  "flex min-w-0 flex-1 items-center gap-2 rounded-[10px] py-1 pr-1 pl-0.5 transition-colors duration-150 ease-out hover:bg-forest2/60",
+                  "flex min-w-0 flex-1 items-center gap-1.5 rounded-[10px] py-1 px-0.5 transition-colors duration-150 ease-out hover:bg-forest2/60",
                   onMe && "bg-forest2",
                 )}
               >
@@ -339,7 +340,7 @@ export function AppShell() {
                   <b className="truncate text-[14px]">{name}</b>
                   <small className="truncate text-[12px] tracking-[-0.02em] text-on-soft">
                     {role}
-                    {me.pin ? " · 메인 PC" : ""}
+                    {me.pin ? " · 사무실 PC" : ""}
                   </small>
                 </span>
                 {meLabel}

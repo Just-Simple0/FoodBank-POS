@@ -76,7 +76,7 @@ export function ApprovalPanel({ approval: a, preview, loaded, error, retrying, o
       description={
         <span className="num">
           {requester(a)} · {formatDateTime(a.requestedAt)}
-          {a.fromMainPc && " · 메인 PC에서"}
+          {a.fromMainPc && " · 사무실 PC에서"}
         </span>
       }
       onClose={onClose}

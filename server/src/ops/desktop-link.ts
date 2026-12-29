@@ -2,7 +2,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { parseKitAddress } from "./staff-kit.js";
 
-/** 바탕화면의 앱 바로가기. 직원 PC 준비 파일이 만드는 것과 이름이 같다. */
+/** 바탕화면의 앱 바로가기. 사무실 PC 준비 파일이 만드는 것과 이름이 같다. */
 export const LINK_FILE = "FoodBank POS.url";
 /** 우리가 만든 파일이라는 표시. Windows는 모르는 칸을 그냥 지나친다. */
 const LINK_MARK = "[FoodBankPOS]";
@@ -12,7 +12,7 @@ export function renderAppLink(url: string): string {
   return `[InternetShortcut]\r\nURL=${url}\r\n${LINK_MARK}\r\nShortcut=1\r\n`;
 }
 
-/** 우리가 만든 바로가기인지: 표시가 있거나, 직원 PC 준비 파일이 만든 모양(*.ts.net 주소 한 줄뿐). */
+/** 우리가 만든 바로가기인지: 표시가 있거나, 사무실 PC 준비 파일이 만든 모양(*.ts.net 주소 한 줄뿐). */
 function isOurs(text: string): boolean {
   if (text.includes(LINK_MARK)) return true;
   const lines = text.split(/\r?\n/).map((l) => l.trim()).filter(Boolean);

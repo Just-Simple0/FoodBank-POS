@@ -13,9 +13,9 @@ export interface UserRow {
   display_name: string;
   role: Role;
   status: UserStatus;
-  /** 메인 PC 전용 직원: Tailscale 계정 없이 책임자가 이름과 임시 PIN으로 만든 계정. tailscale_login은 'main-pc:<id>'. */
+  /** 사무실 PC 전용 직원: Tailscale 계정 없이 책임자가 이름과 임시 PIN으로 만든 계정. tailscale_login은 'main-pc:<id>'. */
   main_pc_only: boolean;
-  /** 공용 계정(메인 PC의 사무실 계정): 이 계정의 기기는 모두 직원을 고르고 PIN을 넣어야 쓴다. */
+  /** 공용 계정(사무실 PC들이 함께 로그인하는 사무실 계정): 이 계정의 기기는 모두 직원을 고르고 PIN을 넣어야 쓰고, 기기 수 제한이 없다. */
   shared_account: boolean;
 }
 
@@ -47,11 +47,11 @@ export interface PinSession {
  * - ok: 승인된 계정 + 등록된 기기
  * - pending_user: 책임자 승인 대기
  * - disabled: 사용 중지된 계정
- * - device_limit: 등록 기기가 이미 최대(기존 기기를 해제해야 함)
+ * - device_limit: 등록 기기가 이미 최대(기존 기기를 해제해야 함). 공용 계정에는 없다
  * - device_conflict: 이 기기가 다른 계정에 등록돼 있음(책임자가 해제해야 함)
  * - device_blocked: 책임자가 해제한 기기(책임자가 다시 허용해야 함)
- * - pin_required: 공용 계정의 기기(메인 PC)인데 아직 직원을 고르지 않았거나 세션이 끝남. user는 공용 계정
- * 메인 PC에서 직원을 고른 뒤의 ok는 user가 고른 직원이고 pin이 있다.
+ * - pin_required: 공용 계정의 기기(사무실 PC)인데 아직 직원을 고르지 않았거나 세션이 끝남. user는 공용 계정
+ * 사무실 PC에서 직원을 고른 뒤의 ok는 user가 고른 직원이고 pin이 있다.
  */
 export type AccessState =
   | { state: "ok"; user: UserRow; device: DeviceRow; pin?: PinSession }
@@ -154,7 +154,8 @@ async function countActive(c: Queryable, userId: number): Promise<number> {
 /**
  * 계정·기기 상태를 확인하고 필요하면 등록한다.
  * 처음 보는 계정은 승인 대기로 만들고 책임자 알림을 남긴다.
- * 승인된 계정의 새 기기는 최대 대수까지 자동 등록한다.
+ * 승인된 계정의 새 기기는 최대 대수까지 자동 등록한다. 공용 계정은 사무실 PC가 몇 대든 모두 등록한다
+ * (기기를 등록해도 직원을 고르고 PIN을 넣어야 쓸 수 있다).
  * 이 함수는 어떤 행도 지우지 않는다.
  */
 export async function resolveAccess(pool: Pool, id: Identity, maxDevices: number): Promise<AccessState> {
@@ -209,8 +210,10 @@ export async function resolveAccess(pool: Pool, id: Identity, maxDevices: number
       return { state: "ok", user, device: existing };
     }
 
-    const active = await countActive(c, user.id);
-    if (active >= maxDevices) return { state: "device_limit", user, activeDevices: active };
+    if (!user.shared_account) {
+      const active = await countActive(c, user.id);
+      if (active >= maxDevices) return { state: "device_limit", user, activeDevices: active };
+    }
 
     let device: DeviceRow;
     if (existing) {

@@ -14,7 +14,7 @@ export type Actor = Pick<UserRow, "id" | "tailscale_login"> | null;
 export async function activatePending(c: Client, userId: number, slots: number | null): Promise<number[]> {
   const { rows } = await c.query<{ id: number }>(
     `UPDATE devices SET status = 'active'
-      WHERE id IN (SELECT id FROM devices WHERE user_id = $1 AND status = 'pending' ORDER BY first_seen LIMIT $2)
+      WHERE id IN (SELECT id FROM devices WHERE user_id = $1 AND status = 'pending' ORDER BY first_seen, id LIMIT $2)
       RETURNING id`,
     [userId, slots],
   );
@@ -38,12 +38,25 @@ export async function approveUser(c: Client, id: number, role: Role, actor: Acto
   return rows[0]!;
 }
 
+/** 먼저 등록한 keep대만 남기고 나머지 등록 기기를 대기로 돌린다. 돌린 기기 번호를 돌려준다. */
+async function waitBeyond(c: Client, userId: number, keep: number): Promise<number[]> {
+  const { rows } = await c.query<{ id: number }>(
+    `UPDATE devices SET status = 'pending'
+      WHERE id IN (SELECT id FROM devices WHERE user_id = $1 AND status = 'active' ORDER BY first_seen, id OFFSET $2)
+      RETURNING id`,
+    [userId, keep],
+  );
+  return rows.map((r) => r.id);
+}
+
 /**
  * 공용 계정으로 정하거나 되돌린다.
  * 공용 계정이 되면 이 계정은 직원으로 고를 수 없으니 받아 둔 PIN도 지운다(해시만 비움).
- * 되돌리면 그 기기들에서 열린 직원 세션을 끝낸다(다음 요청부터 공용 계정 자신으로 쓰임).
+ * 공용 계정은 기기 수 제한이 없으므로 한도 때문에 기다리던 기기를 모두 등록한다.
+ * 되돌리면 그 기기들에서 열린 직원 세션을 끝내고(다음 요청부터 공용 계정 자신으로 쓰임), 먼저 등록한 maxDevices대만 남긴다
+ * (PIN 없이 그 계정으로 쓰이는 기기가 한도를 넘지 않게). 넘는 기기는 대기로 돌아가 막힌다.
  */
-export async function setShared(c: Client, id: number, shared: boolean, actor: Actor, at: Date): Promise<void> {
+export async function setShared(c: Client, id: number, shared: boolean, actor: Actor, at: Date, maxDevices: number): Promise<void> {
   await c.query(
     `UPDATE users SET shared_account = $2, pin_hash = CASE WHEN $2 THEN NULL ELSE pin_hash END,
             pin_must_change = CASE WHEN $2 THEN false ELSE pin_must_change END
@@ -52,5 +65,10 @@ export async function setShared(c: Client, id: number, shared: boolean, actor: A
   );
   if (shared) await endPinSessions(c, { userId: id }, "user_changed", at);
   else await endPinSessions(c, { sharedAccountId: id }, "not_shared", at);
-  await audit(c, "account_shared", actor?.tailscale_login ?? null, { user_id: id, shared });
+  const changed = shared ? await activatePending(c, id, null) : await waitBeyond(c, id, maxDevices);
+  await audit(c, "account_shared", actor?.tailscale_login ?? null, {
+    user_id: id,
+    shared,
+    ...(changed.length ? { [shared ? "devices_activated" : "devices_waiting"]: changed } : {}),
+  });
 }

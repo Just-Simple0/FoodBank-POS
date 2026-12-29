@@ -39,7 +39,7 @@ import { verifyLegacy } from "./legacy/verify.js";
 import { createPrivateDir, PrivateFileError, publishNoOverwrite, sealPrivateFile } from "./private-file.js";
 import { runRetentionChecks } from "./retention.js";
 import { directUrl, startDirectHttps } from "./tailscale/https.js";
-import { cliExec, defaultTailscaleBin, findTailscaleExe, readSelf } from "./tailscale/self.js";
+import { cliExec, defaultTailscaleBin, findTailscaleExe, readSelf, type TailnetSelf } from "./tailscale/self.js";
 import { cliWhoIs, WhoIsUnavailableError } from "./tailscale/whois.js";
 
 const cliFile = fileURLToPath(import.meta.url);
@@ -68,7 +68,7 @@ const HELP = `pos <명령>
   prepare                       메인 PC 준비 확인: 절전 끄기, Tailscale 설치·로그인·Run unattended, MagicDNS·HTTPS 인증서,
                                 로그인 만료 끄기. 설치한 PC면 공용 계정과 첫 PIN도(이미 된 것은 건너뜀. setup을 창에서 하면 먼저 물어봄)
   staff-kit [<폴더>] [--url <메인 PC 주소>]
-                                직원 PC에서 더블클릭할 준비 파일(직원PC-준비.cmd) 만들기
+                                다른 사무실 PC에서 더블클릭할 준비 파일(직원PC-준비.cmd) 만들기
                                 (폴더를 빼면 이 PC의 공용 바탕화면, 주소를 빼면 Tailscale에서 읽음)
   service install|status|uninstall
                                 PostgreSQL과 앱을 Windows 서비스로 등록·상태 보기·등록 지우기
@@ -302,7 +302,7 @@ async function runOffice(ask: (q: string) => Promise<string>): Promise<string[]>
   return left;
 }
 
-/** 바탕화면의 바로가기와 직원 PC 준비 파일이 없거나 다른 주소면, 물어보고 이 주소로 만든다. */
+/** 바탕화면의 바로가기와 사무실 PC 준비 파일이 없거나 다른 주소면, 물어보고 이 주소로 만든다. */
 async function offerDesktopFiles(ask: (q: string) => Promise<string>, url: string): Promise<void> {
   const dir = defaultKitDir(process.env, process.platform, process.cwd());
   const has = (name: string, text: string) => {
@@ -313,7 +313,7 @@ async function offerDesktopFiles(ask: (q: string) => Promise<string>, url: strin
     }
   };
   if (has(LINK_FILE, `URL=${url}\r\n`) && has(KIT_FILE, `'${new URL(url).hostname}'`)) return;
-  if (!isYes(await ask("\n바탕화면에 앱 바로가기와 직원 PC 준비 파일을 이 주소로 만들까요? (y를 누르고 Enter): "))) return;
+  if (!isYes(await ask("\n바탕화면에 앱 바로가기와 사무실 PC 준비 파일을 이 주소로 만들까요? (y를 누르고 Enter): "))) return;
   try {
     log(`바로가기를 만들었어요: ${writeAppLink(dir, url)}`);
   } catch (e) {
@@ -358,7 +358,7 @@ function installerCommand(args: string[], pin: string | undefined): Promise<numb
   });
 }
 
-/** 직원 PC 준비 파일을 만들고 다음에 할 일을 알린다. */
+/** 사무실 PC 준비 파일을 만들고 다음에 할 일을 알린다. */
 async function makeStaffKit(dir: string | undefined, url: string | undefined, httpsPort: string | undefined): Promise<number> {
   let address = url;
   if (address === undefined) {
@@ -376,9 +376,9 @@ async function makeStaffKit(dir: string | undefined, url: string | undefined, ht
   }
   try {
     const file = writeStaffKit(path.resolve(dir ?? defaultKitDir(process.env, process.platform, process.cwd())), address);
-    log(`직원 PC 준비 파일을 만들었어요: ${file}`);
-    log("USB에 담아 직원 PC로 옮긴 뒤 더블클릭하세요(메일은 .cmd 파일을 막는 곳이 많아요). 비밀값은 들어 있지 않아요.");
-    log("그 전에 Tailscale 관리 콘솔 → Machines → 이 PC → Share에서 직원에게 초대를 보내세요(docs/guide/메인PC.md).");
+    log(`사무실 PC 준비 파일을 만들었어요: ${file}`);
+    log("USB에 담아 다른 사무실 PC로 옮긴 뒤 더블클릭하세요(메일은 .cmd 파일을 막는 곳이 많아요). 비밀값은 들어 있지 않아요.");
+    log("처음 한 번은 사무실 공용 계정 암호를 아는 분이 그 PC에서 Tailscale에 로그인해 주세요(docs/guide/직원PC.md).");
     return 0;
   } catch (e) {
     errLog(`준비 파일을 만들지 못했어요: ${e instanceof Error ? e.message : String(e)}`);
@@ -725,8 +725,6 @@ async function main(argv: string[]): Promise<number> {
         "pg-port": { type: "string" },
         port: { type: "string" },
         service: { type: "boolean" },
-        // .exe 설치 마법사가 띄운 창: 끝나면 Enter를 누를 때까지 창을 닫지 않는다(백업 암호를 적어 둘 수 있게).
-        pause: { type: "boolean" },
         // 개발자가 직접 확인해 보는 PC: pos.env에 시험 설치 표시를 남긴다(이 설치에만 시험용 합성 데이터를 넣을 수 있다).
         "test-install": { type: "boolean" },
       },
@@ -781,9 +779,6 @@ async function main(argv: string[]): Promise<number> {
       if (code === 0 && guide) showLeft([...left, ...(await runOffice(guide))]);
     } else if (code === 0 && guide) {
       log("서비스를 등록한 뒤 pos prepare를 하면 공용 계정과 책임자의 PIN도 정할 수 있어요.");
-    }
-    if (values.pause && process.stdin.isTTY) {
-      await lineAsker()!(code === 0 ? "\n다 됐어요. Enter를 누르면 창이 닫혀요. " : "\nEnter를 누르면 창이 닫혀요. ");
     }
     return code;
   }
@@ -860,7 +855,7 @@ async function main(argv: string[]): Promise<number> {
   const envFile = envFilePath();
   if (!loadEnv(envFile)) return 1;
 
-  // 직원 PC 준비 파일은 DB 없이 만든다. 설정 파일에서는 HTTPS 포트만 쓴다.
+  // 사무실 PC 준비 파일은 DB 없이 만든다. 설정 파일에서는 HTTPS 포트만 쓴다.
   if (cmd === "staff-kit") {
     let parsed;
     try {
@@ -1050,18 +1045,20 @@ async function main(argv: string[]): Promise<number> {
       });
       if (!server) return 1;
       console.log(`POS API: http://${config.host}:${config.port} (상태 확인용)`);
-      // 메인 PC의 tailnet 주소에 HTTPS를 연다. 127.0.0.1 쪽은 상태 확인용으로만 남는다(그 밖은 403).
+      // 메인 PC의 tailnet 주소에 HTTPS를 연다(주소가 바뀌면 따라 옮긴다). 127.0.0.1 쪽은 상태 확인용으로만 남는다(그 밖은 403).
+      const addressLine = (self: TailnetSelf) => `주소: ${directUrl(self, config.httpsPort)} (HTTPS, ${self.ip}:${config.httpsPort})`;
       const directHttps = startDirectHttps({
         handler: app,
         exec: cliExec(config.tailscaleBin),
         dir: path.join(dataLayout().dir, "tls"),
         port: config.httpsPort,
         log: (m) => console.error(m),
+        onMove: (self) => console.log(`이 PC의 Tailscale 주소가 바뀌어 옮겼어요. ${addressLine(self)}`),
       });
       // ready는 그만둘 때 말고는 끝나지 않는다(읽기·TLS 오류도 다시 시도). 그래도 예상 못 한 오류로 프로세스가 죽지 않게 적어만 둔다.
       void directHttps.ready.then(
         (self) => {
-          if (self) console.log(`주소: ${directUrl(self, config.httpsPort)} (HTTPS, ${self.ip}:${config.httpsPort})`);
+          if (self) console.log(addressLine(self));
         },
         (e: Error) => console.error(`HTTPS를 열지 못했어요: ${e.message}`),
       );

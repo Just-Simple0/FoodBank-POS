@@ -115,7 +115,7 @@ export function GivenPinDialog({ given, onClosed }: { given: GivenPin | null; on
   );
 }
 
-/** 임시 PIN 주기(처음 주기·잊었을 때·잠겼을 때, AD-09). 그 직원이 메인 PC에 열어 둔 화면은 잠긴다. */
+/** 임시 PIN 주기(처음 주기·잊었을 때·잠겼을 때, AD-09). 그 직원이 사무실 PC에 열어 둔 화면은 잠긴다. */
 export function TempPinDialog({
   user,
   name,
@@ -187,8 +187,8 @@ export function TempPinDialog({
           {given
             ? GIVEN_TEXT
               : user.pin.set
-              ? "지금 PIN은 더 쓸 수 없게 되고, 메인 PC에 열어 둔 화면도 잠겨요. \n잠긴 PIN도 이걸로 풀려요."
-              : "메인 PC에서 이 직원을 고를 수 있게 돼요."}
+              ? "지금 PIN은 더 쓸 수 없게 되고, 사무실 PC에 열어 둔 화면도 잠겨요. \n잠긴 PIN도 이걸로 풀려요."
+              : "사무실 PC에서 이 직원을 고를 수 있게 돼요."}
         </span>
       }
       initialFocus={() => ref.current}

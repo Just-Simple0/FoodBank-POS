@@ -3,7 +3,7 @@ import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { AdminUser, Approval, AuditLog, OldData, UpdateInfo } from "../../api/admin";
 import type { ProvisionRow } from "../../api/stats";
-import { me } from "../../test/fixtures";
+import { device, me } from "../../test/fixtures";
 import { renderApp } from "../../test/render";
 
 // 모두 지어낸 가짜 데이터.
@@ -275,11 +275,11 @@ describe("사용자 관리", () => {
     expect(within(ask).getByLabelText("고른 계정")).toHaveTextContent("이사무, 박사무");
   });
 
-  it("메인 PC 전용 직원의 안에서만 쓰는 이름은 로그인 칸에 보이지 않는다", async () => {
+  it("사무실 PC 전용 직원의 안에서만 쓰는 이름은 로그인 칸에 보이지 않는다", async () => {
     base({ "GET /api/admin/users": () => ({ body: { users: [user({}), user({ id: 9, login: "main-pc-9", displayName: "박전용", role: "staff", mainPcOnly: true })] } }) });
     renderApp("/admin/users");
     const row = (await within(await screen.findByRole("table", { name: "계정 목록" })).findByText("박전용")).closest("tr")!;
-    expect(row).toHaveTextContent("메인 PC 전용");
+    expect(row).toHaveTextContent("사무실 PC 전용");
     expect(row).not.toHaveTextContent("main-pc");
   });
 
@@ -399,8 +399,8 @@ describe("사용자 관리", () => {
     base();
     const { router } = renderApp("/admin/users");
     const table = await screen.findByRole("table", { name: "계정 목록" });
-    await u.click(await screen.findByRole("button", { name: "메인 PC 전용 직원 추가" }));
-    await screen.findByRole("complementary", { name: "메인 PC 전용 직원 추가" });
+    await u.click(await screen.findByRole("button", { name: "사무실 PC 전용 직원 추가" }));
+    await screen.findByRole("complementary", { name: "사무실 PC 전용 직원 추가" });
     await u.click(within(table).getByText("이사무"));
     await screen.findByRole("complementary", { name: "이사무" });
     await u.keyboard("{Escape}");
@@ -510,8 +510,8 @@ describe("사용자 관리", () => {
   });
 });
 
-describe("메인 PC와 PIN", () => {
-  it("메인 PC 전용 직원을 이름과 임시 PIN으로 추가하고, 같은 이름이면 그 칸에 알린다. 추가하면 그 직원의 판이 열린다", async () => {
+describe("사무실 PC와 PIN", () => {
+  it("사무실 PC 전용 직원을 이름과 임시 PIN으로 추가하고, 같은 이름이면 그 칸에 알린다. 추가하면 그 직원의 판이 열린다", async () => {
     const u = userEvent.setup();
     let taken = true;
     let added = false;
@@ -525,8 +525,8 @@ describe("메인 PC와 PIN", () => {
     });
     const { router } = renderApp("/admin/users");
     await screen.findByRole("table", { name: "계정 목록" });
-    await u.click(screen.getByRole("button", { name: "메인 PC 전용 직원 추가" }));
-    const panel = await screen.findByRole("complementary", { name: "메인 PC 전용 직원 추가" });
+    await u.click(screen.getByRole("button", { name: "사무실 PC 전용 직원 추가" }));
+    const panel = await screen.findByRole("complementary", { name: "사무실 PC 전용 직원 추가" });
     expect(router.state.location.pathname).toBe("/admin/users/new");
     expect(within(panel).getByLabelText("이름")).toHaveFocus();
     await u.keyboard("{Control>}{Enter}{/Control}");
@@ -550,7 +550,7 @@ describe("메인 PC와 PIN", () => {
     const made = await screen.findByRole("complementary", { name: "박전용" });
     await waitFor(() => expect(within(made).getAllByRole("button", { name: "닫기" }).at(-1)).toHaveFocus());
     expect(router.state.location.pathname).toBe("/admin/users/9");
-    expect(made).toHaveTextContent(/메인 PC 전용 직원 · 만든 때 2026\. 11\. 1\. · 김관리/);
+    expect(made).toHaveTextContent(/사무실 PC 전용 직원 · 만든 때 2026\. 11\. 1\. · 김관리/);
     expect(made).toHaveTextContent("아직 처음 들어오지 않았어요.");
     expect(within(made).queryByRole("region", { name: "공용 계정" })).not.toBeInTheDocument();
     expect(sent(calls, "POST", "/api/admin/users")).toEqual([
@@ -563,8 +563,8 @@ describe("메인 PC와 PIN", () => {
     const u = userEvent.setup();
     base();
     const { router } = renderApp("/admin/users");
-    await u.click(await screen.findByRole("button", { name: "메인 PC 전용 직원 추가" }));
-    const panel = await screen.findByRole("complementary", { name: "메인 PC 전용 직원 추가" });
+    await u.click(await screen.findByRole("button", { name: "사무실 PC 전용 직원 추가" }));
+    const panel = await screen.findByRole("complementary", { name: "사무실 PC 전용 직원 추가" });
     await u.type(within(panel).getByLabelText("이름"), "한결");
     await u.keyboard("{Escape}");
     expect(await screen.findByRole("group", { name: "적은 내용을 버릴까요?" })).toBeInTheDocument();
@@ -575,7 +575,7 @@ describe("메인 PC와 PIN", () => {
     await u.keyboard("{Escape}");
     await u.click(await screen.findByRole("button", { name: "버리고 닫기" }));
     await waitFor(() => expect(router.state.location.pathname).toBe("/admin/users"));
-    await waitFor(() => expect(screen.getByRole("button", { name: "메인 PC 전용 직원 추가" })).toHaveFocus());
+    await waitFor(() => expect(screen.getByRole("button", { name: "사무실 PC 전용 직원 추가" })).toHaveFocus());
   });
 
   it("PIN 상태를 보이고, 임시 PIN을 주거나 잠금을 푼다", async () => {
@@ -598,7 +598,7 @@ describe("메인 PC와 PIN", () => {
     const lee = (await within(table).findByText("이사무")).closest("tr")!;
     expect(within(lee).getByText("잠김")).toBeInTheDocument();
     const park = within(table).getByText("박전용").closest("tr")!;
-    expect(within(park).getByText("메인 PC 전용")).toBeInTheDocument();
+    expect(within(park).getByText("사무실 PC 전용")).toBeInTheDocument();
     expect(within(park).getByText("임시 PIN", { selector: "span" })).toBeInTheDocument();
 
     await u.click(within(lee).getByRole("button", { name: "이사무 잠금 풀기" }));
@@ -628,10 +628,10 @@ describe("메인 PC와 PIN", () => {
     await waitFor(() => expect(within(table).getByRole("row", { name: /박전용/ })).toHaveFocus());
 
     await u.click(within(table).getByText("이사무"));
-    expect(await screen.findByText(/12\. 16\. 14:02 메인 PC에서 5번 틀려 잠겼어요/)).toBeInTheDocument();
+    expect(await screen.findByText(/12\. 16\. 14:02 사무실 PC에서 5번 틀려 잠겼어요/)).toBeInTheDocument();
   });
 
-  it("판에서 메인 PC의 사무실 계정을 공용 계정으로 정한다", async () => {
+  it("판에서 사무실 PC의 사무실 계정을 공용 계정으로 정한다", async () => {
     const u = userEvent.setup();
     const calls = base({ "POST /api/admin/users/2/shared": () => ({ body: { user: {} } }) });
     renderApp("/admin/users/2");
@@ -659,6 +659,33 @@ describe("메인 PC와 PIN", () => {
     expect(panel).toHaveTextContent("공용 계정은 담당자로만 둬요");
     expect(within(panel).queryByRole("button", { name: "임시 PIN 주기" })).toBeNull();
     expect(within(panel).getByRole("button", { name: "공용 계정 해제" })).toBeInTheDocument();
+  });
+
+  it("공용 계정의 기기는 한도 없이 대수만 보이고, 해제하기 전에 PIN 없이 쓰이는 것과 못 들어오게 될 기기 수를 알린다", async () => {
+    const u = userEvent.setup();
+    const office = user({ id: 2, displayName: "사무실 공용", login: "office@example.com", role: "staff", sharedAccount: true, activeDevices: 7 });
+    const calls = base({
+      "GET /api/admin/users": () => ({ body: { users: [office, user({ id: 4, displayName: "박사무", login: "park.staff@example.com", role: "staff", activeDevices: 1 })] } }),
+      "GET /api/admin/users/2/devices": () => ({ body: { devices: [device({ id: 21, name: "office-desk-1" })] } }),
+      "GET /api/admin/users/4/devices": () => ({ body: { devices: [device({ id: 41, name: "park-laptop" })] } }),
+      "POST /api/admin/users/2/shared": () => ({ body: { user: { ...office, sharedAccount: false } } }),
+    });
+    const { router } = renderApp("/admin/users/2");
+    const panel = await screen.findByRole("complementary", { name: "사무실 공용" });
+    expect(within(panel).getByRole("region", { name: "기기 7대" })).toBeInTheDocument();
+    expect(await within(panel).findByText(/공용 계정은 기기 수 제한이 없어요/)).toBeInTheDocument();
+    expect(panel).not.toHaveTextContent("3대");
+    await u.click(within(panel).getByRole("button", { name: "공용 계정 해제" }));
+    const ask = await screen.findByRole("alertdialog", { name: "사무실 공용의 공용 계정을 해제할까요?" });
+    expect(ask).toHaveTextContent("PIN 없이 누구나");
+    expect(ask).toHaveTextContent("먼저 등록한 3대만 남고, 나머지 4대는 들어오지 못해요.");
+    await u.click(within(ask).getByRole("button", { name: /공용 계정 해제/ }));
+    await waitFor(() => expect(sent(calls, "POST", "/api/admin/users/2/shared")).toEqual([{ shared: false }]));
+    // 개인 계정은 그대로 한도와 함께 보인다.
+    await act(() => router.navigate("/admin/users/4"));
+    const park = await screen.findByRole("complementary", { name: "박사무" });
+    expect(within(park).getByRole("region", { name: "기기 1 / 3대" })).toBeInTheDocument();
+    expect(await within(park).findByText(/기기는 3대까지 등록돼요/)).toBeInTheDocument();
   });
 
   it("역할을 한꺼번에 책임자로 바꿀 때 공용 계정은 빼고 알린다", async () => {
@@ -737,10 +764,11 @@ describe("감사 기록", () => {
     expect(await screen.findByText("1건")).toBeInTheDocument();
   });
 
-  it("사람이 아닌 행위자는 메인 PC, 옮겨 온 기록은 예전 앱으로 보인다", async () => {
+  it("행위자를 모르는 기록은 PIN이면 사무실 PC, 그 밖은 메인 PC, 옮겨 온 기록은 예전 앱으로 보인다", async () => {
     base({
       "GET /api/admin/audit-logs": () =>
         auditBody([
+          log(3, { type: "user_first_access", actor: null, actorName: null, data: { user_id: 2 } }),
           log(2, { type: "pin_locked", actor: null, actorName: null, data: { user_id: 2 } }),
           log(1, { type: "legacy_setRole", group: "legacy", source: "legacy", target: null, data: {} }),
         ]),
@@ -748,6 +776,7 @@ describe("감사 기록", () => {
     renderApp("/admin/audit");
     const table = await screen.findByRole("table", { name: "감사 기록" });
     expect(await within(table).findByText("메인 PC")).toBeInTheDocument();
+    expect(within(table).getByText("사무실 PC")).toBeInTheDocument();
     expect(within(table).getByText("예전 앱")).toBeInTheDocument();
     expect(within(table).getByText("역할 변경")).toBeInTheDocument();
   });
@@ -759,7 +788,7 @@ describe("감사 기록", () => {
     const table = await screen.findByRole("table", { name: "감사 기록" });
     expect(table).toHaveClass("table-fixed");
     expect(await within(table).findByText("고객 등록")).toBeInTheDocument();
-    // 메인 PC 전용 직원의 안쪽 이름은 풍선 도움말에도 없다
+    // 사무실 PC 전용 직원의 안쪽 이름은 풍선 도움말에도 없다
     expect(within(table).getByText("박전용")).toHaveAttribute("title", "박전용");
     await u.selectOptions(screen.getByRole("combobox", { name: "종류" }), "예전 앱");
     await waitFor(() => expect(calls.filter((c) => c.url.pathname === "/api/admin/audit-logs").at(-1)!.url.searchParams.get("group")).toBe("legacy"));

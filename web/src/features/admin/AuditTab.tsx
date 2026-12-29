@@ -13,11 +13,11 @@ import { Tag } from "../../components/Tag";
 import { useSlashFocus } from "../../lib/useSlashFocus";
 import { StateCard } from "../products/StateCard";
 import { countOf, useClampPage } from "../stats/ListControls";
-import { AUDIT_GROUP_LABEL, auditContent, auditGroupLabel, auditTarget, shortWhen } from "./labels";
+import { AUDIT_GROUP_LABEL, auditContent, auditGroupLabel, auditTarget, noActorLabel, shortWhen } from "./labels";
 
 /** 열 폭을 정해 둔다. 글 길이로 나누면 찾을 때마다 열이 옆으로 움직이고, 글자를 크게 하면 옆으로 넘친다. */
 export const AUDIT_TABLE = "table-fixed";
-/** 메인 PC 전용 직원의 안에서만 쓰는 이름은 보이지 않는다. */
+/** 사무실 PC 전용 직원의 안에서만 쓰는 이름은 보이지 않는다. */
 const isInner = (login: string | null) => !!login?.startsWith("main-pc:");
 
 /** 감사 기록 표의 칸. 지울 기록 자세히 보기도 같은 칸을 쓴다. */
@@ -35,7 +35,7 @@ export const auditColumns: ColumnDef<AuditLog>[] = [
           {name}
         </span>
       ) : (
-        <span className="whitespace-nowrap text-mut">메인 PC</span>
+        <span className="whitespace-nowrap text-mut">{noActorLabel(l)}</span>
       );
     },
   },

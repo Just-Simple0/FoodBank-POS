@@ -95,20 +95,20 @@ describe("계정·기기", () => {
     expect(ask).not.toHaveTextContent("들어올 수 없어요");
   });
 
-  it("메인 PC에서 들어왔으면 공용 표시와 잠금 시간, 목록에 메인 PC가 없는 까닭을 보인다", async () => {
+  it("사무실 PC에서 들어왔으면 공용 표시와 잠금 시간, 목록에 사무실 PC가 없는 까닭을 보인다", async () => {
     open(me({ user: staffUser, device: device({ id: 7, name: "office-main" }), shared: true, pin: { id: 31, mustChange: false, idleMs: 600_000 } }));
     const account = await region("계정");
-    expect(account).toHaveTextContent("메인 PC 공용");
+    expect(account).toHaveTextContent("사무실 PC 공용");
     expect(account).toHaveTextContent("손대지 않으면 10분 뒤 저절로 잠겨요");
-    expect(screen.getByText(/메인 PC는 여럿이 함께 쓰는 기기라 이 목록에 없어요/)).toBeInTheDocument();
+    expect(screen.getByText(/사무실 PC는 여럿이 함께 쓰는 기기라 이 목록에 없어요/)).toBeInTheDocument();
   });
 
-  it("메인 PC에서만 쓰는 직원은 기기 목록 대신 안내를 보이고, 목록을 부르지 않는다", async () => {
+  it("사무실 PC에서만 쓰는 직원은 기기 목록 대신 안내를 보이고, 목록을 부르지 않는다", async () => {
     const { calls } = open(
       me({ user: { ...staffUser, login: null, mainPcOnly: true }, device: device({ id: 7, name: "office-main" }), shared: true, pin: { id: 31, mustChange: false, idleMs: 600_000 } }),
     );
-    expect(await region("계정")).toHaveTextContent("없음 · 메인 PC에서만 쓰는 계정");
-    expect(await region("내 기기")).toHaveTextContent("메인 PC에서만 쓰는 계정이라 등록된 기기가 없어요.");
+    expect(await region("계정")).toHaveTextContent("없음 · 사무실 PC에서만 쓰는 계정");
+    expect(await region("내 기기")).toHaveTextContent("사무실 PC에서만 쓰는 계정이라 등록된 기기가 없어요.");
     expect(calls.some((c) => c.url === "/api/me/devices")).toBe(false);
   });
 

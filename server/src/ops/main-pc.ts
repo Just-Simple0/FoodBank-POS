@@ -182,7 +182,7 @@ export async function prepareMainPc(d: MainPcDeps, opts: { manager?: string } = 
   let bin = d.findTailscale();
   if (bin) log("   이미 설치돼 있어요.");
   else {
-    log("   직원 PC와 안전하게 이어 주는 프로그램이에요. 공식 사이트에서 받아 설치하고, 이용 약관(tailscale.com/terms)에 동의하는 것으로 봐요.");
+    log("   다른 사무실 PC와 안전하게 이어 주는 프로그램이에요. 공식 사이트에서 받아 설치하고, 이용 약관(tailscale.com/terms)에 동의하는 것으로 봐요.");
     if (!isYes(await d.ask("   지금 설치할까요? (y를 누르고 Enter): "))) return [...left, "Tailscale 설치와 그다음 단계"];
     const code = await installTailscale(d.run);
     bin = d.findTailscale();

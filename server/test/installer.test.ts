@@ -633,7 +633,7 @@ describe("finish", () => {
     writeAppLink(t.deps.desktop, URL_);
     writeAppLink(t.deps.desktop, "https://other-pc.example.ts.net/");
     assert.match(fs.readFileSync(file, "utf8"), /other-pc/);
-    // 직원 PC 준비 파일이 만든 모양도 우리 것이다.
+    // 사무실 PC 준비 파일이 만든 모양도 우리 것이다.
     fs.writeFileSync(file, `[InternetShortcut]\r\nURL=${URL_}\r\n`);
     writeAppLink(t.deps.desktop, "https://other-pc.example.ts.net/");
     assert.throws(() => writeAppLink(t.deps.desktop, "https://example.com/"), /올바르지 않아요/);

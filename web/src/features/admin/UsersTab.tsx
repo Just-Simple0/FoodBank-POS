@@ -335,8 +335,12 @@ export function UsersTab({ target }: { target: UserTarget | null }) {
       confirm({
         title: next ? `${josa(name, "을/를")} 공용 계정으로 정할까요?` : `${name}의 공용 계정을 해제할까요?`,
         description: next
-          ? `여러 직원이 함께 쓰는 메인 PC의 계정에 써요. \n이 계정으로 들어온 기기는 모두 ${josa(name, "(으)로")} 쓰이지 않고, 직원을 고르고 PIN을 넣어야 해요. 기록은 고른 직원으로 남아요.`
-          : `이 계정의 기기에서 직원이 고른 화면은 모두 잠기고, \n다시 ${josa(name, "(으)로")} 들어가요.`,
+          ? `사무실 PC에 로그인한 사무실 계정에만 써요. 직원 개인 계정이면 정하지 마세요. \n이 계정의 기기는 모두 직원을 고르고 PIN을 넣어야 쓸 수 있고, 기록은 고른 직원으로 남아요. 기기 수는 제한이 없어요.`
+          : `이 계정의 기기에서 직원이 쓰던 화면은 모두 잠겨요. \n그 뒤로는 PIN 없이 누구나 ${josa(name, "(으)로")} 들어가요.${
+              u.activeDevices > me.maxDevices
+                ? ` 기기는 먼저 등록한 ${formatCount(me.maxDevices)}대만 남고, 나머지 ${formatCount(u.activeDevices - me.maxDevices)}대는 들어오지 못해요.`
+                : ""
+            }`,
         confirmLabel: next ? "공용 계정으로 정하기" : "공용 계정 해제",
         destructive: !next,
         run: () =>
@@ -361,7 +365,7 @@ export function UsersTab({ target }: { target: UserTarget | null }) {
     unblock: (u, d) =>
       direct([u], async () => {
         await unblockDevice(d.id);
-        toastSuccess(`${d.name} 기기를 다시 허용했어요. 다음에 접속할 때 자리가 있으면 등록돼요.`);
+        toastSuccess(`${d.name} 기기를 다시 허용했어요. 다음에 접속할 때 ${u.sharedAccount ? "" : "자리가 있으면 "}등록돼요.`);
       }),
   };
 
@@ -388,7 +392,7 @@ export function UsersTab({ target }: { target: UserTarget | null }) {
           {u.id === me.user.id && <span className="text-[13px] text-mut">(나)</span>}
           {u.sharedAccount && <Tag tone="yellow">공용 계정</Tag>}
         </span>
-        {u.mainPcOnly && <span className="block text-[12.5px] text-mut">메인 PC 전용</span>}
+        {u.mainPcOnly && <span className="block text-[12.5px] text-mut">사무실 PC 전용</span>}
       </span>
     ),
   };
@@ -440,7 +444,7 @@ export function UsersTab({ target }: { target: UserTarget | null }) {
           accessorFn: (u) => (u.mainPcOnly ? "" : (u.login ?? "")),
           meta: { className: "max-[1399px]:hidden" },
           cell: ({ row: { original: u } }) =>
-            // 메인 PC 전용 직원은 Tailscale 로그인이 없다. 안에서만 쓰는 이름(main-pc…)이 와도 보이지 않는다.
+            // 사무실 PC 전용 직원은 Tailscale 로그인이 없다. 안에서만 쓰는 이름(main-pc…)이 와도 보이지 않는다.
             u.login && !u.mainPcOnly ? (
               <span translate="no" className="block max-w-72 truncate text-mut" title={u.login}>
                 {u.login}
@@ -648,7 +652,7 @@ export function UsersTab({ target }: { target: UserTarget | null }) {
           </select>
           {!split && (
             <Button id={ADD_ID} icon="plus" className="ml-auto" onClick={() => nav.open("/admin/users/new", false)}>
-              메인 PC 전용 직원 추가
+              사무실 PC 전용 직원 추가
             </Button>
           )}
         </div>

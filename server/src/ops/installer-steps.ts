@@ -666,7 +666,7 @@ function serviceFailed(errs: string[], L: Layout): StepFailed {
 async function wrapUp(c: Ctx, left: string[], shared: string): Promise<void> {
   const { d } = c;
   c.status.set({ service: "yes", shared, open: "no" });
-  c.say("바탕화면에 바로가기와 직원 PC 준비 파일을 만들고 있어요.", 82);
+  c.say("바탕화면에 바로가기와 사무실 PC 준비 파일을 만들고 있어요.", 82);
   const f = await facts(c, 5);
   const url = typeof f.url === "string" ? f.url : "";
 
@@ -690,7 +690,7 @@ async function wrapUp(c: Ctx, left: string[], shared: string): Promise<void> {
     try {
       c.status.set({ kit: writeStaffKit(d.desktop, url) });
     } catch (e) {
-      left.push(`직원 PC 준비 파일을 만들지 못했어요. ${(e as Error).message}`);
+      left.push(`사무실 PC 준비 파일을 만들지 못했어요. ${(e as Error).message}`);
     }
   } else if (f.signedIn === "yes") left.push(`MagicDNS를 켠 뒤 바탕화면 파일 만들기(${PREPARE_LATER})`);
 

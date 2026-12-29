@@ -21,9 +21,9 @@ export interface Me {
   state: AccessState;
   user: {
     id: number;
-    /** Tailscale 로그인. 메인 PC 전용 직원은 Tailscale 계정이 없어 null. */
+    /** Tailscale 로그인. 사무실 PC 전용 직원은 Tailscale 계정이 없어 null. */
     login: string | null;
-    /** 책임자가 이름과 임시 PIN으로 만든, 메인 PC에서만 쓰는 직원. */
+    /** 책임자가 이름과 임시 PIN으로 만든, 사무실 PC에서만 쓰는 직원. */
     mainPcOnly: boolean;
     displayName: string | null;
     role: Role;
@@ -35,9 +35,9 @@ export interface Me {
   device: Device | null;
   /** 이 기기의 이름. 막힌 상태(device가 null)에서도 온다. */
   deviceName?: string | null;
-  /** 공용 계정의 기기(메인 PC)면 true. pin_required면 user는 공용 계정이다. */
+  /** 공용 계정의 기기(사무실 PC)면 true. pin_required면 user는 공용 계정이다. */
   shared: boolean;
-  /** 메인 PC에서 고른 직원으로 쓰는 중이면 그 세션. */
+  /** 사무실 PC에서 고른 직원으로 쓰는 중이면 그 세션. */
   pin: { id: number; mustChange: boolean; idleMs: number } | null;
   maxDevices: number;
   activeDevices?: number;
@@ -59,7 +59,7 @@ export function useMe() {
 
 export const myDevicesKey = ["me", "devices"] as const;
 
-/** 메인 PC에서만 쓰는 직원은 기기가 없어 부르지 않는다. */
+/** 사무실 PC에서만 쓰는 직원은 기기가 없어 부르지 않는다. */
 export function useMyDevices(enabled = true) {
   return useQuery({
     enabled,
@@ -138,7 +138,7 @@ export function useCancelMyApproval() {
   });
 }
 
-// ── 메인 PC(공용 계정의 기기): 직원 고르기와 PIN ──
+// ── 사무실 PC(공용 계정의 기기): 직원 고르기와 PIN ──
 
 export interface PinStaff {
   id: number;

@@ -3,7 +3,7 @@ import { maxWidthQuery, onTextSizeChange } from "../lib/textSize";
 
 /**
  * 옆 줄을 접었는지. PC(브라우저)마다 기억한다: 서버·DB를 건드리지 않고,
- * 메인 PC에서 PIN으로 직원이 바뀌어도 옆 줄 모양이 그대로다.
+ * 사무실 PC에서 PIN으로 직원이 바뀌어도 옆 줄 모양이 그대로다.
  */
 const KEY = "fbpos.sidebar";
 const listeners = new Set<() => void>();
