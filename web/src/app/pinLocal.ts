@@ -8,6 +8,7 @@ import { useSyncExternalStore } from "react";
  * - 잠그는 중: 이 탭에서 보낸 잠금 요청이 끝난 뒤에 다음 로그인을 보낸다(순서를 지키려고. 서버의 잠금은 쿠키를 지우지 않아 다른 탭의 늦은 응답도 새 세션에 닿지 않는다).
  * - 모르는 세션: 로그인을 보내기 바로 전에 적고, 서버가 알려 준 사람과 세션이 방금 연 것과 같거나 열린 세션이 없다고 확인한 뒤에만 지운다.
  *   적혀 있는 동안에는 새로 고쳐도, 다른 탭에서도 안쪽 화면을 새로 열지 않는다(이미 쓰고 있던 화면은 그대로다).
+ * - 차례: 로그인부터 그 확인이나 뒷정리까지는 이 브라우저에서 한 번에 하나만 한다. 다른 탭이 하는 중인 것을 확인된 것으로 지우지 않게.
  * - 마지막 입력: 한 탭에서 쓰는 동안 다른 탭이 혼자 잠그지 않게 한다.
  * 브라우저 저장소를 쓸 수 없으면 이 탭 안에서만 기억한다.
  */
@@ -26,6 +27,7 @@ const memoryLocked = new Set<string>();
 let memoryActivity: string | null = null;
 let lockingCount = 0;
 let lockingDone: Promise<void> = Promise.resolve();
+let lastTurn: Promise<unknown> = Promise.resolve();
 /** 저장소에 적지 못했을 때만 쓴다. */
 let memoryUnsure = false;
 const listeners = new Set<() => void>();
@@ -120,6 +122,22 @@ export function usePinLocking(): boolean {
   return useSyncExternalStore(subscribe, () => lockingCount > 0);
 }
 
+const TURN = "pos.pin.turn";
+
+/**
+ * 로그인이나 뒷정리를 앞의 것이 모두 끝난 뒤에 한다. 탭끼리도 차례를 선다(하던 탭이 닫히면 브라우저가 차례를 넘긴다).
+ * 탭끼리 차례를 세울 수 없는 브라우저면 이 탭 안에서만 선다.
+ */
+export function inPinTurn(run: () => Promise<void>): Promise<void> {
+  const locks = (navigator as { locks?: LockManager }).locks;
+  const mine = lastTurn.then(async () => {
+    if (locks) await locks.request(TURN, run);
+    else await run();
+  });
+  lastTurn = mine.catch(() => undefined);
+  return mine;
+}
+
 /** 누구의 것인지 확인하지 못한 세션이 있을 수 있으면 true. */
 export const pinUnsure = (): boolean => memoryUnsure || read(UNSURE_KEY) !== null;
 
@@ -156,6 +174,7 @@ export function resetPinLocal(): void {
   memoryActivity = null;
   lockingCount = 0;
   lockingDone = Promise.resolve();
+  lastTurn = Promise.resolve();
   memoryUnsure = false;
   try {
     window.localStorage.removeItem(UNSURE_KEY);

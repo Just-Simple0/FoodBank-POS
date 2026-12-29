@@ -549,6 +549,67 @@ describe("책임자만 쓰는 PC", () => {
     });
   });
 
+  it("다른 탭이 들어가는 중이면 그 표시를 지우거나 끼어들지 않고, 끝난 뒤 차례로 한다", async () => {
+    const u = userEvent.setup();
+    const lee: PinStaff = { id: 5, name: "정관리", role: "manager", locked: false };
+    // 브라우저의 잠금처럼 온 차례대로 하나씩.
+    let queue: Promise<unknown> = Promise.resolve();
+    const request = (_: string, run: () => Promise<unknown>) => (queue = queue.then(run, run));
+    vi.stubGlobal("navigator", Object.assign(Object.create(navigator), { locks: { request } }));
+    const UNSURE = "pos.pin.unsure";
+    const otherTab = () => {
+      let end = () => {};
+      void request("", () => new Promise<void>((r) => (end = r)));
+      localStorage.setItem(UNSURE, "1");
+      return (sure: boolean) => {
+        if (sure) localStorage.removeItem(UNSURE);
+        end();
+      };
+    };
+    let state: Me = own;
+    const { calls } = mockFetch({
+      "GET /api/me": () => ({ body: state }),
+      "GET /api/pin/staff": () => ({ body: { staff: [lee] } }),
+      "POST /api/pin/lock": () => ((state = own), { body: { ok: true } }),
+      "POST /api/pin/login": () => {
+        state = { ...me({ user: { id: 5, displayName: "정관리", role: "manager", status: "active" } }), device: own.device, pin: { id: 52, mustChange: false, idleMs: 5 * MIN } } as Me;
+        return { body: { ok: true, sessionId: 52 } };
+      },
+    });
+    const sent = () => calls.map((c) => c.url).filter((x) => x === "/api/pin/login" || x === "/api/pin/lock");
+    const pause = () => act(() => new Promise((r) => setTimeout(r, 50)));
+
+    // 다른 탭이 보내 둔 동안 연 탭: 닫지도 지우지도 않는다. 확인이 끝났으면 할 일이 없다.
+    const first = otherTab();
+    renderApp();
+    await screen.findByRole("heading", { name: "정관리님, PIN을 넣으세요" });
+    await pause();
+    expect(sent()).toEqual([]);
+    expect(localStorage.getItem(UNSURE)).toBe("1");
+    await act(async () => first(true));
+    await pause();
+    expect(sent()).toEqual([]);
+    cleanup();
+
+    // 확인하지 못한 채 닫힌 탭의 것은 치운다.
+    const second = otherTab();
+    renderApp();
+    await screen.findByRole("heading", { name: "정관리님, PIN을 넣으세요" });
+    await act(async () => second(false));
+    await waitFor(() => expect(localStorage.getItem(UNSURE)).toBeNull());
+    expect(sent()).toEqual(["/api/pin/lock"]);
+
+    // 이 탭에서 넣어도 다른 탭의 것이 끝난 뒤에 보낸다.
+    const third = otherTab();
+    await u.type(screen.getByLabelText("PIN"), "482913{Enter}");
+    await pause();
+    expect(sent()).toEqual(["/api/pin/lock"]);
+    await act(async () => third(true));
+    expect(await screen.findByRole("navigation", { name: "메뉴" })).toBeInTheDocument();
+    expect(sent()).toEqual(["/api/pin/lock", "/api/pin/login"]);
+    expect(localStorage.getItem(UNSURE)).toBeNull();
+  });
+
   it("여럿이면 그 사람들만 고르고, 고르는 사이 이름이 바뀌면 따라가며 삭제되면 고르기로 돌아간다", async () => {
     vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"], shouldAdvanceTime: true });
     try {
