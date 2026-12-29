@@ -14,8 +14,8 @@ import { APP_SERVICE, PG_SERVICE } from "../src/ops/service.js";
 import { runSetup, type SetupDeps } from "../src/ops/setup.js";
 import { exeInstall, installPaths, LAYOUT_MARKER, PS_UTF8, type InstallPaths, type RunOptions, type Runner } from "../src/ops/system.js";
 import { copyRunnerNode, finishQueued, withQueuedCleanup, launchUpdateTask, pruneRunnerDirs, RUN_DIR_KEEP_MS, RUNNER_NODE, samePath, UPDATE_TASK, updateLogName } from "../src/ops/update-launch.js";
-import { HOLD_SERVICES, INSTALLER_ARGS, installerName, MIN_FREE_BYTES, resumeUpdate, runUpdate, type DbRestore, type UpdateDeps, type UpdateJournal, type UpdateStatus } from "../src/ops/update.js";
-import { journalStore, readJournal, RESUME_SCRIPT, RESUME_TASK } from "../src/ops/update-resume.js";
+import { HOLD_SERVICES, INSTALLER_ARGS, installerName, MIN_FREE_BYTES, RESUME_TASK, resumeUpdate, runUpdate, type DbRestore, type UpdateDeps, type UpdateJournal, type UpdateStatus } from "../src/ops/update.js";
+import { journalStore, readJournal, RESUME_SCRIPT } from "../src/ops/update-resume.js";
 import { acquireUpdateLock, GUARD_FILE, lockPath, parseBootId, takeGuard, tasklistIsPos, updateLocked, type LockEnv } from "../src/update-lock.js";
 import { inProgress, readStatus, STALE_MS, statusPath, writeStatus } from "../src/update-status.js";
 
@@ -486,6 +486,53 @@ describe(".exe 설치에서 pos update", () => {
       assert.equal(await runUpdate({ yes: true }, t.deps), 0, t.errs.join("\n"));
       assert.equal(t.states[APP_SERVICE], "Running");
       assert.deepEqual(t.statuses.map((s) => [s.state, s.ok]), [["done", false], ["running", undefined], ["done", true]]);
+    });
+
+    it("다 올리고 결과만 못 적은 채 끊겼으면 성공으로 닫는다", async () => {
+      const t = exeUpdate();
+      t.deps.acquireLock = () => ({ ok: true, release: () => undefined });
+      t.deps.latestVersion = async () => "0.1.0";
+      t.deps.interrupted = () => ({ status: { state: "running", from: "0.0.9", to: "0.1.0", startedAt: "2026-12-17T00:00:00.000Z" }, journal: null });
+      assert.equal(await runUpdate({ yes: true }, t.deps), 0);
+      assert.deepEqual(t.statuses.map((s) => [s.state, s.ok, s.message]), [["done", true, undefined]]);
+    });
+
+    it("켤 때 도는 작업이 이어서 하는 중이면 손대지 않는다", async () => {
+      const t = exeUpdate();
+      const run = t.deps.run;
+      t.deps.run = async (cmd, args, o) => (isPs({ cmd, args, opts: o }, "Get-ScheduledTask") ? { code: 0, stdout: "True\r\n", stderr: "" } : run(cmd, args, o));
+      t.deps.acquireLock = () => ({ ok: true, release: () => undefined });
+      t.deps.interrupted = () => ({ status: null, journal: j("install") });
+      assert.equal(await runUpdate({ yes: true }, t.deps), 1);
+      assert.deepEqual(setups(t), []);
+      assert.deepEqual(t.journal, []);
+      assert.match(t.errs.join("\n"), /이어서 하는 중/);
+    });
+
+    it("되돌리다 뜻밖의 오류가 나면 기록을 남긴다", async () => {
+      const t = exeUpdate({ healthFails: 1 });
+      const run = t.deps.run;
+      t.deps.run = async (cmd, args, o) => {
+        if (t.journal.includes("revert")) throw new Error("예시");
+        return run(cmd, args, o);
+      };
+      assert.equal(await runUpdate({ yes: true }, t.deps), 1);
+      assert.deepEqual(t.journal, ["install", "revert", "revert"]);
+    });
+
+    it("앱을 멈춘 뒤의 시각부터를 새 버전에서 적은 것으로 본다", async () => {
+      const t = exeUpdate({ healthFails: 1 });
+      let stopped = false;
+      const run = t.deps.run;
+      t.deps.run = async (cmd, args, o) => {
+        if (isPs({ cmd, args, opts: o }, "Stop-Service") && o?.env?.POS_SERVICE === APP_SERVICE) stopped = true;
+        return run(cmd, args, o);
+      };
+      t.deps.now = () => new Date(stopped ? "2026-12-17T01:00:30Z" : "2026-12-17T01:00:00Z");
+      const since: string[] = [];
+      t.deps.restoreDb = async (_f, at) => (since.push(at), { state: "same" });
+      assert.equal(await runUpdate({ yes: true }, t.deps), 1);
+      assert.deepEqual(since, ["2026-12-17T01:00:30.000Z"]);
     });
 
     it("새 버전에서 이미 적은 기록이 있으면 되돌리지 않고 새 버전을 다시 깔아 계속한다", async () => {

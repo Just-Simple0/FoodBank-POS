@@ -174,8 +174,8 @@ describe("시작하다 만 업데이트의 기록", () => {
     fs.writeFileSync(path.join(up, "resume.json"), JSON.stringify({ phase: "install", from: "0.1.0", to: "0.2.0", newSetup: "a", oldSetup: "b", backupFile: "c", appWasRunning: true, startedAt: run.startedAt }));
     assert.equal(await settleInterrupted(pool, dir, up, "0.1.0", NOW), false);
     assert.equal(readStatus(dir)!.state, "running");
-    // 세 번 해도 안 돼 그만둔 것은 닫는다.
-    fs.writeFileSync(path.join(up, "resume.tries"), "4");
+    // 여러 번 해도 안 돼 그만둔 것은 닫는다.
+    fs.writeFileSync(path.join(up, "resume.tries"), "6");
     assert.equal(await settleInterrupted(pool, dir, up, "0.1.0", NOW), true);
     assert.match(readStatus(dir)!.message!, /이어서 끝내지 못했어요/);
   });

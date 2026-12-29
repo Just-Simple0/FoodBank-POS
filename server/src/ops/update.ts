@@ -162,6 +162,8 @@ export interface UpdateJournalStore {
   save: (j: UpdateJournal) => Promise<string | null>;
   /** 끝났다: 작업과 기록을 치운다. */
   clear: () => Promise<void>;
+  /** 사람이 직접 이어서 한다: 켤 때마다 해 본 횟수를 처음으로. */
+  retry?: () => void;
 }
 
 /** 새 버전을 깔고 되돌리는 방법(설치 파일 실행). */
@@ -323,14 +325,27 @@ async function settleLast(journal: UpdateJournal | null, status: UpdateStatus | 
     d.err("지난 업데이트가 도중에 끊겼어요. 관리자 권한 PowerShell에서 pos update로 다시 실행하면 이어서 끝내요.");
     return 1;
   }
-  if (journal) return await resumeUpdate(journal, d, { setup: true });
+  if (journal) {
+    if ((await powershell(d.run, RESUME_RUNNING)).stdout.trim() === "True") {
+      d.err("도중에 끊긴 업데이트를 이어서 하는 중이에요. 몇 분 뒤 다시 하세요.");
+      return 1;
+    }
+    d.journal?.retry?.();
+    return await resumeUpdate(journal, d, { setup: true });
+  }
   if ((await serviceState(d.run, APP_SERVICE)) === "Stopped") {
     d.log("지난 업데이트가 앱을 멈춰 둔 채 끊겨 앱을 다시 켜요.");
     if (!(await startService(d.run, APP_SERVICE))) d.err(`${APP_SERVICE} 서비스를 다시 시작하지 못했어요. Start-Service ${APP_SERVICE}로 시작하세요.`);
   }
-  d.onStatus?.({ ...status!, state: "done", finishedAt: (d.now ?? (() => new Date()))().toISOString(), ok: false, message: INTERRUPTED });
+  // 다 끝내고 결과만 못 적은 것일 수도 있다.
+  const ok = status!.to === d.currentVersion;
+  d.onStatus?.({ ...status!, state: "done", finishedAt: (d.now ?? (() => new Date()))().toISOString(), ok, ...(ok ? {} : { message: INTERRUPTED }) });
   return null;
 }
+
+/** 도중에 끊긴 업데이트를 이어서 하는 작업(update-resume.ts). */
+export const RESUME_TASK = "FoodBankPOS-UpdateResume";
+const RESUME_RUNNING = `(Get-ScheduledTask -TaskName '${RESUME_TASK}' -ErrorAction SilentlyContinue).State -eq 'Running'`;
 
 /** 새 버전을 깔기 전에 끊긴 업데이트의 결과. */
 export const INTERRUPTED = "업데이트를 시작하다가 PC가 꺼졌거나 작업이 끊겼어요. 바뀐 것은 없으니 다시 업데이트하세요.";
@@ -469,7 +484,6 @@ async function updateInner(o: UpdateOptions, d: UpdateDeps, markStarted: (from: 
   const track = exeTrack(d, newSetup, oldSetup);
   markStarted(d.currentVersion, latest);
 
-  const startedAt = (d.now ?? (() => new Date()))().toISOString();
   // 2. 앱 멈춤: 백업 뒤에 들어온 방문·제공이 복구용 백업에서 빠지지 않게, 앱 쓰기를 먼저 막는다(PostgreSQL은 켜 둔다).
   // 원래 돌고 있던 경우에만 멈추고, 끝나거나 실패하면 그때만 다시 켠다(관리자가 일부러 멈춰 둔 앱은 켜지 않는다).
   let wasRunning = false;
@@ -499,6 +513,8 @@ async function updateInner(o: UpdateOptions, d: UpdateDeps, markStarted: (from: 
     }
     return 1;
   }
+  // 멈춘 뒤에 잰다: 멈추는 사이에 적은 것은 백업에 들어가고, 이 뒤의 것만 「새 버전에서 적은 것」이다.
+  const startedAt = (d.now ?? (() => new Date()))().toISOString();
   const s: UpdateState = { backupFile: null, installTried: false };
   const ctx: Ctx = { d, g, track, latest, wasRunning, restart, s, newSetup, oldSetup, startedAt };
   return await guarded(ctx, () => afterStop(ctx));
@@ -518,6 +534,8 @@ async function guarded(ctx: Ctx, body: () => Promise<number>): Promise<number> {
       if (s.installTried && needsRevert(track, readVersion(g.appDir), d.currentVersion)) return await rollback(ctx, s.backupFile!, "업데이트 중 오류가 났어요.");
       await restart();
     } catch (e2) {
+      // 되돌리다 만 것일 수 있으니 이어서 하기 기록을 남긴다.
+      if (s.installTried) s.stuck = true;
       err(`되돌리는 중에도 오류가 났어요: ${e2 instanceof Error ? e2.message : String(e2)}. Start-Service ${APP_SERVICE}로 앱 상태를 확인하세요.`);
     }
     return 1;
@@ -763,7 +781,7 @@ async function settleOld(c: Ctx, backupFile: string, why: string): Promise<numbe
   // DB만 되돌리지 못한 것(백업 디스크가 빠짐 등)이면 까닭을 고친 뒤 다시 켜서 이어서 할 수 있게 둔다.
   if (!dbOk) c.s.stuck = true;
   showRestore(c, backupFile);
-  d.outcome?.(`${why} 이전 버전으로 되돌렸지만 앱이 켜지지 않아요. 백업 디스크를 확인하고 메인 PC를 다시 시작하세요.`);
+  d.outcome?.(`${why} 이전 버전으로 되돌렸지만 앱이 켜지지 않아요. 백업 디스크를 확인하고 메인 PC의 관리자 권한 PowerShell에서 pos update를 실행하세요.`);
   return 1;
 }
 
@@ -786,7 +804,7 @@ async function keepNew(c: Ctx, backupFile: string, why: string): Promise<number>
 /** 저절로 되돌리지 못했을 때, 업데이트 전 백업으로 직접 되살리는 순서를 보인다. */
 function showRestore({ d, g }: Ctx, backupFile: string) {
   d.err("");
-  d.err("앱이 켜지지 않거나 이상하면 업데이트 전 백업으로 되살리세요:");
+  d.err("앱이 켜지지 않거나 이상하면 업데이트 전 백업으로 되살리세요(업데이트를 시작한 뒤에 적은 기록은 사라져요):");
   for (const line of restoreSteps(backupFile, d.restoreArgs, g.pgBin)) d.err(`  ${line}`);
 }
 
@@ -797,7 +815,7 @@ function showRestore({ d, g }: Ctx, backupFile: string) {
 export function restoreSteps(backupFile: string, restoreArgs: string, pgBin: string): string[] {
   const dump = "$env:USERPROFILE\\Documents\\foodbank-restore.dump";
   return [
-    `1. Stop-Service ${APP_SERVICE}`,
+    `1. Stop-Service ${APP_SERVICE}; pos backup   (지금 DB를 먼저 남겨 둬요)`,
     `2. pos decrypt-backup "${backupFile}" "${dump}"   (암호: 설정 파일의 BACKUP_PASSWORD)`,
     `3. & "${pgBin}\\psql.exe" -v ON_ERROR_STOP=1 ${restoreArgs} -c "DROP SCHEMA public CASCADE; DROP SCHEMA IF EXISTS pos_before_restore CASCADE; CREATE SCHEMA public;"`,
     `4. & "${pgBin}\\pg_restore.exe" --single-transaction --exit-on-error --no-owner ${restoreArgs} "${dump}"`,
