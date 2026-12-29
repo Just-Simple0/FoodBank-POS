@@ -2,6 +2,7 @@ import pg from "pg";
 
 // bigint(int8)와 count(*)를 JS 숫자로 받는다. id와 건수 모두 2^53보다 훨씬 작다.
 pg.types.setTypeParser(20, (v) => Number.parseInt(v, 10));
+pg.types.setTypeParser(1016 as typeof pg.types.TypeId.INT8, (v) => JSON.parse(`[${v.slice(1, -1)}]`) as number[]); // bigint[]
 // date는 'YYYY-MM-DD' 문자열 그대로 받는다(Date로 바꾸면 메인 PC 시간대에 따라 하루가 밀릴 수 있다).
 pg.types.setTypeParser(1082, (v) => v);
 

@@ -6,16 +6,15 @@ import { createApp } from "../src/app.js";
 import { extractPhones, hasRrn, NAME_NORM_SQL, normalizeName, parseBirth, parseGender, pickPhones, stripRrn } from "../src/customer-data.js";
 import { cleanName, MAX_IMPORT_ROWS, type ImportRow } from "../src/customer-import.js";
 import type { Pool } from "../src/db.js";
-import { createTestDb } from "./helpers/db.js";
-import { FakeTailnet, PEER_HEADER, peerFromHeader } from "./helpers/fake.js";
+import { AUDIT_DATA, createTestDb } from "./helpers/db.js";
+import { signIn } from "./helpers/fake.js";
 
 // 고객·계정은 모두 가짜다(지어낸 이름, example.com, 100.64.0.0/10, 0100000000x 번호).
 let db: Awaited<ReturnType<typeof createTestDb>>;
 let pool: Pool;
-let net: FakeTailnet;
 let app: ReturnType<typeof createApp>;
-let staff: { ip: string; login: string };
-let manager: { ip: string; login: string };
+let staff: { cookie: string; login: string };
+let manager: { cookie: string; login: string };
 
 before(async () => {
   db = await createTestDb();
@@ -30,17 +29,16 @@ beforeEach(async () => {
     `TRUNCATE notifications, audit_logs, approvals, devices, login_events, users, provision_exchanges, provision_items, provisions, visits,
               customers, products RESTART IDENTITY CASCADE`,
   );
-  net = new FakeTailnet();
   // 2026-12-16 10:00 KST
   const clock = new Date("2026-12-16T01:00:00Z");
-  app = createApp({ pool, whois: net, remoteAddressOf: peerFromHeader, maxDevicesPerUser: 3, logError: () => undefined, now: () => clock });
+  app = createApp({ pool, origin: "local", logError: () => undefined, now: () => clock });
   staff = await makeUser("staff@example.com", "staff");
   manager = await makeUser("boss@example.com", "manager");
 });
 
-function as(who: { ip: string }) {
+function as(who: { cookie: string }) {
   const agent = request(app);
-  const wrap = (r: request.Test) => r.set(PEER_HEADER, who.ip);
+  const wrap = (r: request.Test) => r.set("Cookie", who.cookie);
   return {
     get: (p: string) => wrap(agent.get(p)),
     post: (p: string, body?: object) => wrap(agent.post(p)).send(body ?? {}),
@@ -50,10 +48,10 @@ function as(who: { ip: string }) {
 
 async function makeUser(login: string, role: "staff" | "manager") {
   await pool.query("INSERT INTO users(tailscale_login, display_name, role, status, approved_at) VALUES ($1, 'Test', $2, 'active', now())", [login, role]);
-  const ip = net.addDevice(login);
-  const me = await as({ ip }).get("/api/me");
+  const cookie = await signIn(pool, login);
+  const me = await as({ cookie }).get("/api/me");
   assert.equal(me.body.state, "ok");
-  return { ip, login };
+  return { cookie, login };
 }
 
 async function customer(over: Record<string, unknown> = {}) {
@@ -356,7 +354,7 @@ describe("고객 추가·수정·삭제", () => {
     const edit = { ...form({ name: "김하늘", birth: "1948-03-12", phonePrimary: "01000000001", region1: "새동", gender: null }) };
     const r = await as(manager).patch(`/api/customers/${id}`, { version: c.version, customer: edit });
     assert.equal(r.status, 200);
-    const log = await pool.query<{ data: { fields: string[] } }>("SELECT data FROM audit_logs WHERE type = 'customer_update'");
+    const log = await pool.query<{ data: { fields: string[] } }>(`SELECT ${AUDIT_DATA} FROM audit_logs WHERE type = 'customer_update'`);
     assert.deepEqual(log.rows[0]!.data.fields.sort(), ["region1"]);
     // 옛 판으로 다시 고치면 막는다
     const old = await as(manager).patch(`/api/customers/${id}`, { version: c.version, customer: { ...edit, region1: "또동" } });
@@ -402,13 +400,13 @@ describe("고객 추가·수정·삭제", () => {
   });
 
   /** 있던 고객의 값을 그대로 두고 몇 칸만 바꾼 저장 요청. */
-  async function patchAs(who: { ip: string }, id: number, over: Record<string, unknown>) {
+  async function patchAs(who: { cookie: string }, id: number, over: Record<string, unknown>) {
     const c = (await as(who).get(`/api/customers/${id}`)).body.customer;
     return as(who).patch(`/api/customers/${id}`, { version: c.version, customer: { ...form({ ...c, phoneSecondary: c.phoneSecondary ?? "" }), ...over }, fields: Object.keys(over) });
   }
   const noteOf = async (id: number) => (await pool.query<{ note: string }>("SELECT note FROM customers WHERE id = $1", [id])).rows[0]!.note;
   const noteLogs = async () =>
-    (await pool.query<{ actor: string; data: Record<string, unknown> }>("SELECT actor, data FROM audit_logs WHERE type = 'customer_note_changed' ORDER BY id")).rows;
+    (await pool.query<{ actor: string; data: Record<string, unknown> }>(`SELECT actor, ${AUDIT_DATA} FROM audit_logs WHERE type = 'customer_note_changed' ORDER BY id`)).rows;
 
   it("담당자가 비고만 고치면 바로 저장하고, 이전 값과 새 값을 감사 기록에 남긴다", async () => {
     const id = await customer({ note: "휠체어" });
@@ -892,7 +890,7 @@ describe("엑셀 올리기", () => {
 
   it("승인되지 않은 신원은 큰 본문을 읽기 전에 막는다", async () => {
     const big = Array.from({ length: 3000 }, (_, i) => row({ row: i + 2, note: "비고".repeat(100) }));
-    const r = await request(app).post("/api/customers/import/preview").set(PEER_HEADER, "100.64.9.9").send({ rows: big, mode: "file" });
+    const r = await request(app).post("/api/customers/import/preview").send({ rows: big, mode: "file" });
     assert.ok(r.status === 401 || r.status === 403, `status ${r.status}`);
   });
 });
@@ -906,7 +904,7 @@ describe("내보내기", () => {
     assert.equal(s.body.customers[0].userType, undefined);
     const m = await as(manager).get("/api/customers/export");
     assert.equal(m.body.customers.length, 2);
-    const log = await pool.query<{ data: object }>("SELECT data FROM audit_logs WHERE type = 'customer_export' ORDER BY id");
+    const log = await pool.query<{ data: object }>(`SELECT ${AUDIT_DATA} FROM audit_logs WHERE type = 'customer_export' ORDER BY id`);
     assert.deepEqual(
       log.rows.map((x) => x.data),
       [{ count: 1 }, { count: 2 }],
@@ -980,7 +978,7 @@ describe("고객 여러 명 한 번에 추가(#38)", () => {
   it("점검에서 보지 못한 같은 고객이 있으면 저장하지 않고 다시 보게 하고, 보고 나면 그대로 넣는다", async () => {
     const id = await customer({ name: "박구름", birth: "1950-07-01" });
     const stopped = await customer({ name: "한 가람", birth: "1952-04-03", status: "중단" });
-    const send = (who: { ip: string }, seen?: number[][]) => as(who).post("/api/customers/batch", { requestId: randomUUID(), customers: three(), ...(seen ? { seen } : {}) });
+    const send = (who: { cookie: string }, seen?: number[][]) => as(who).post("/api/customers/batch", { requestId: randomUUID(), customers: three(), ...(seen ? { seen } : {}) });
     const res = await send(manager);
     assert.equal(res.status, 409);
     assert.deepEqual(res.body.details.rows, [{ row: 1, code: "DUPLICATE", customerIds: [id] }, { row: 2, code: "DUPLICATE", customerIds: [stopped] }]);

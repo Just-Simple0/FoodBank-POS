@@ -196,7 +196,7 @@ export async function serviceInstall(d: ServiceDeps): Promise<number> {
     return 1;
   }
   log(`앱이 ${urlHost(host)}:${port}에서 돌고 있어요.`);
-  log(`메인 PC와 직원 기기 모두 https://<이 PC 이름>.<tailnet>.ts.net${httpsPort === 443 ? "" : `:${httpsPort}`}/ 로 열어요. 열리지 않으면 ${L.logs} 폴더의 로그에서 HTTPS 안내를 확인하세요.`);
+  log(`메인 PC에서는 http://localhost:${port}/ 로 열어요.`);
   return 0;
 }
 

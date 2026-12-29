@@ -4,21 +4,18 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, it } from "node:test";
-import { DNS_PAGE, isYes, MACHINES_PAGE, parseAcSeconds, prepareMainPc, type MainPcDeps } from "../src/ops/main-pc.js";
-import { defaultKitDir, KIT_FILE, parseKitAddress, renderStaffKit, writeStaffKit } from "../src/ops/staff-kit.js";
-import { HOST_SLOT, KIT_CMD_HEADER, KIT_MARKER, PORT_SLOT } from "../src/ops/staff-kit-script.js";
+import { DNS_PAGE, isYes, LEFT_INSTALL, LEFT_SIGNIN, MACHINES_PAGE, parseAcSeconds, prepareMainPc, type MainPcDeps } from "../src/ops/main-pc.js";
 import { runSetup, type SetupDeps } from "../src/ops/setup.js";
 import { exeInstall, powershell, spawnRunner, type Runner } from "../src/ops/system.js";
 import { TAILSCALE_INSTALL_PS } from "../src/ops/tailscale-install.js";
 import { defaultTailscaleBin } from "../src/tailscale/self.js";
 
 /**
- * 메인·직원 PC 쉬운 설치(#52). 실제 설치·로그인·네트워크는 하지 않는다. 이름·주소·계정은 모두 예시 값.
+ * 메인 PC 쉬운 설치(#52). 실제 설치·로그인·네트워크는 하지 않는다. 이름·주소·계정은 모두 예시 값.
  * PowerShell이 필요한 시험은 Windows CI에서만 돈다.
  */
 
 const HOST = "main-pc.example.ts.net";
-const URL_ = `https://${HOST}/`;
 
 let tmp: string;
 beforeEach(() => {
@@ -26,78 +23,6 @@ beforeEach(() => {
 });
 afterEach(() => {
   fs.rmSync(tmp, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
-});
-
-describe("직원 PC 준비 파일", () => {
-  it("메인 PC 주소는 https의 *.ts.net 이름과 포트만 받는다", () => {
-    assert.deepEqual(parseKitAddress(URL_), { host: HOST, port: 443 });
-    assert.deepEqual(parseKitAddress("https://Main-PC.example.ts.net:8443"), { host: HOST, port: 8443 });
-    for (const bad of [
-      "",
-      `http://${HOST}/`,
-      HOST,
-      "https://example.com/",
-      "https://ts.net/",
-      "https://example.ts.net/",
-      `https://${HOST}.evil.example.com/`,
-      `https://user@${HOST}/`,
-      `https://${HOST}/path`,
-      `https://${HOST}/?a=1`,
-      `https://${HOST}:0/`,
-      `https://${HOST}:70000/`,
-      "https://-a.example.ts.net/",
-      "https://a..example.ts.net/",
-      `https://main'pc.example.ts.net/`,
-      `https://main$(calc).example.ts.net/`,
-      "https://main`pc.example.ts.net/",
-      "https://main%PATH%.example.ts.net/",
-      "https://main&calc.example.ts.net/",
-      `https://${HOST}/\r\ncalc`,
-      `https://${"a".repeat(64)}.example.ts.net/`,
-      "https://메인.example.ts.net/",
-    ]) {
-      assert.equal(parseKitAddress(bad), null, JSON.stringify(bad));
-    }
-    assert.throws(() => renderStaffKit("https://example.com/"), /주소가 올바르지 않아요/);
-  });
-
-  it("cmd 머리는 영문·CRLF·BOM 없음, 본문 앞에서 끝난다. 주소가 들어가고 자리 표시는 남지 않는다", () => {
-    const text = renderStaffKit(`https://${HOST}:8443/`);
-    assert.ok(text.startsWith("@echo off\r\n"));
-    assert.ok(!/[^\r]\n/.test(text));
-    const i = text.indexOf(KIT_MARKER);
-    const header = text.slice(0, i);
-    assert.match(header, /^[\x20-\x7e\r\n]+$/);
-    assert.ok(header.trimEnd().endsWith("exit /b %POS_KIT_CODE%"));
-    assert.equal(text.indexOf(KIT_MARKER, i + 1), -1);
-    assert.ok(text.includes(`$PosHost = '${HOST}'`));
-    assert.ok(text.includes("$PosPort = 8443"));
-    assert.ok(!text.includes(HOST_SLOT) && !text.includes(PORT_SLOT));
-  });
-
-  it("시험·운영 비밀이나 로그인 키가 들어갈 자리가 없다", () => {
-    const text = renderStaffKit(URL_);
-    assert.doesNotMatch(text, /tskey|auth-?key=|password|DATABASE_URL|BACKUP_/i);
-    // 다운로드는 공식 주소 한 곳뿐.
-    const hosts = new Set([...text.replaceAll("\\.", ".").matchAll(/https:\/\/([a-z0-9.-]+)/g)].map((m) => m[1]));
-    assert.deepEqual([...hosts].sort(), ["login.tailscale.com", "pkgs.tailscale.com"]);
-  });
-
-  it("다시 만들면 새 주소로 바꾸고, 이름만 같은 다른 파일은 덮어쓰지 않는다", () => {
-    const dir = path.join(tmp, "새 폴더 (1)");
-    const file = writeStaffKit(dir, URL_);
-    assert.equal(file, path.join(dir, KIT_FILE));
-    writeStaffKit(dir, "https://other-pc.example.ts.net/");
-    assert.ok(fs.readFileSync(file, "utf8").includes("'other-pc.example.ts.net'"));
-    fs.writeFileSync(file, "다른 파일");
-    assert.throws(() => writeStaffKit(dir, URL_), /덮어쓰지 않았어요/);
-    assert.equal(fs.readFileSync(file, "utf8"), "다른 파일");
-  });
-
-  it("폴더를 정하지 않으면 모든 계정이 보는 바탕화면", () => {
-    assert.equal(defaultKitDir({ PUBLIC: "C:\\Users\\Public" }, "win32", "C:\\Windows\\System32"), "C:\\Users\\Public\\Desktop");
-    assert.equal(defaultKitDir({}, "linux", "/work"), "/work");
-  });
 });
 
 describe("tailscale 실행 파일 찾기", () => {
@@ -119,7 +44,6 @@ function fakeMainPc(init: Partial<{ installed: boolean; installCode: number; sta
   const out: string[] = [];
   let page = "";
   let signedIn = false;
-  let tempDirs = 0;
   const run: Runner = async (cmd, args) => {
     const ok = (stdout = "", code = 0) => ({ code, stdout, stderr: "" });
     if (cmd === "powershell.exe") {
@@ -165,21 +89,17 @@ function fakeMainPc(init: Partial<{ installed: boolean; installCode: number; sta
           BackendState: w.state,
           AuthURL: running ? "" : "https://login.tailscale.com/a/abc123",
           CurrentTailnet: { MagicDNSEnabled: w.dns },
+          CertDomains: w.https ? [HOST] : null,
           User: { "7": { LoginName: "office@example.com" } },
           Self: { UserID: 7, TailscaleIPs: ["100.64.0.7"], DNSName: w.dns ? `${HOST}.` : "", ...(w.keyExpiry ? { KeyExpiry: w.keyExpiry } : {}) },
         }));
       }
       if (args[0] === "up" && w.upFails && args.includes("--unattended")) return r(1, "", "Error: changing settings via 'tailscale up' requires mentioning all\nnon-default flags.");
-      if (args[0] === "cert") return w.https ? r(0) : r(1, "", "your Tailscale account does not support getting TLS certs");
       return r(0);
     },
     sleep: async () => undefined,
-    tempDir: () => {
-      tempDirs++;
-      return { dir: "/tmp/x", remove: () => void tempDirs-- };
-    },
   };
-  return { w, deps, calls, asked, out, tempDirs: () => tempDirs };
+  return { w, deps, calls, asked, out };
 }
 
 describe("메인 PC 준비 마법사", () => {
@@ -189,15 +109,13 @@ describe("메인 PC 준비 마법사", () => {
     assert.deepEqual(t.asked, []);
     assert.ok(!t.calls.some((c) => c === "install" || c.includes("/change") || c.startsWith("explorer") || c.startsWith("ts up")));
     assert.deepEqual(t.calls.filter((c) => c.startsWith("ts set")), ["ts set --unattended=true"]);
-    assert.equal(t.tempDirs(), 0);
-    assert.match(t.out.join("\n"), new RegExp(`https://${HOST}/`));
   });
 
   it("새 PC: 절전 끄기 → 설치 → 로그인 → unattended → DNS 페이지 → 만료 끄기 페이지", async () => {
     const t = fakeMainPc({ installed: false, state: "NeedsLogin", dns: false, https: false, keyExpiry: "2027-06-20T00:00:00Z", ac: 1800 });
     assert.deepEqual(await prepareMainPc(t.deps), []);
     const seq = t.calls.filter((c) => !c.startsWith("ts status") && !c.includes("/query"));
-    assert.deepEqual(seq.filter((c) => !c.startsWith("ts cert")), [
+    assert.deepEqual(seq, [
       "powercfg.exe /change standby-timeout-ac 0",
       "powercfg.exe /change hibernate-timeout-ac 0",
       "install",
@@ -207,7 +125,6 @@ describe("메인 PC 준비 마법사", () => {
       `explorer.exe ${DNS_PAGE}`,
       `explorer.exe ${MACHINES_PAGE}`,
     ]);
-    assert.equal(t.tempDirs(), 0);
     assert.match(t.out.join("\n"), /2027-06-20에 로그인이 풀려/);
   });
 
@@ -220,7 +137,7 @@ describe("메인 PC 준비 마법사", () => {
 
   it("서명이 다르면 설치에서 멈추고 개발자에게 알리라고 한다", async () => {
     const t = fakeMainPc({ installed: false, installCode: 10 });
-    assert.deepEqual(await prepareMainPc(t.deps), ["Tailscale 설치와 그다음 단계"]);
+    assert.deepEqual(await prepareMainPc(t.deps), [LEFT_INSTALL]);
     assert.match(t.out.join("\n"), /서명과 달라/);
     assert.ok(!t.calls.some((c) => c.startsWith("ts ")));
   });
@@ -233,12 +150,12 @@ describe("메인 PC 준비 마법사", () => {
 
   it("로그인이 끝나지 않으면 기다리다 남은 일로 돌려준다", async () => {
     const t = fakeMainPc({ state: "NeedsLogin", login: false });
-    assert.deepEqual(await prepareMainPc(t.deps), ["Tailscale 로그인과 그다음 단계"]);
+    assert.deepEqual(await prepareMainPc(t.deps), [LEFT_SIGNIN]);
   });
 
   it("다른 Windows 계정이 Tailscale을 쓰고 있으면 로그인 창을 띄우지 않고 알린다", async () => {
     const t = fakeMainPc({ busy: true });
-    assert.deepEqual(await prepareMainPc(t.deps), ["Tailscale 로그인과 그다음 단계"]);
+    assert.deepEqual(await prepareMainPc(t.deps), [LEFT_SIGNIN]);
     assert.match(t.out.join("\n"), /다른 Windows 계정/);
     assert.ok(!t.calls.some((c) => c.startsWith("ts up")));
   });
@@ -250,7 +167,6 @@ describe("메인 PC 준비 마법사", () => {
     assert.match(left[0]!, /HTTPS 인증서/);
     assert.match(left[1]!, /만료 끄기/);
     assert.ok(t.asked.length <= 8);
-    assert.equal(t.tempDirs(), 0);
   });
 
   it("네는 y·ㅛ만, 그냥 Enter는 아니요. 절전 값은 전원 연결 쪽을 읽는다", () => {
@@ -316,28 +232,24 @@ function runPs(script: string, env: Record<string, string> = {}) {
   return r.stdout;
 }
 
-/** 준비 파일의 함수만 불러온다($PosKitMode = 'lib'). */
-const LOAD_KIT = `
-$PosKitMode = 'lib'
-$t = [System.IO.File]::ReadAllText($env:KIT_FILE, [System.Text.Encoding]::UTF8)
-$PosKitText = $t.Substring($t.IndexOf('${KIT_MARKER}'))
-. ([ScriptBlock]::Create($PosKitText))
+/** 설치 스크립트의 함수만 불러온다. */
+const LOAD_PS = `
+. ([ScriptBlock]::Create([System.IO.File]::ReadAllText($env:INST_FILE, [System.Text.Encoding]::UTF8)))
 `;
+function instFile(): string {
+  const file = path.join(tmp, "install.ps1");
+  fs.writeFileSync(file, TAILSCALE_INSTALL_PS);
+  return file;
+}
 
 describe("PowerShell(Windows)", { skip: WIN }, () => {
-  it("준비 파일과 설치 스크립트에 구문 오류가 없다", () => {
-    const kit = writeStaffKit(tmp, URL_);
-    const inst = path.join(tmp, "install.txt");
-    fs.writeFileSync(inst, TAILSCALE_INSTALL_PS);
+  it("설치 스크립트에 구문 오류가 없다", () => {
     runPs(
       `
-$t = [System.IO.File]::ReadAllText($env:KIT_FILE, [System.Text.Encoding]::UTF8)
-foreach ($s in @($t.Substring($t.IndexOf('${KIT_MARKER}')), [System.IO.File]::ReadAllText($env:INST_FILE, [System.Text.Encoding]::UTF8))) {
-  $tokens = $null; $errors = $null
-  $null = [System.Management.Automation.Language.Parser]::ParseInput($s, [ref]$tokens, [ref]$errors)
-  if ($errors.Count) { throw (($errors | ForEach-Object { [string]$_.Extent.StartLineNumber + ': ' + $_.Message }) -join '; ') }
-}`,
-      { KIT_FILE: kit, INST_FILE: inst },
+$tokens = $null; $errors = $null
+$null = [System.Management.Automation.Language.Parser]::ParseInput([System.IO.File]::ReadAllText($env:INST_FILE, [System.Text.Encoding]::UTF8), [ref]$tokens, [ref]$errors)
+if ($errors.Count) { throw (($errors | ForEach-Object { [string]$_.Extent.StartLineNumber + ': ' + $_.Message }) -join '; ') }`,
+      { INST_FILE: instFile() },
     );
   });
 
@@ -347,43 +259,12 @@ foreach ($s in @($t.Substring($t.IndexOf('${KIT_MARKER}')), [System.IO.File]::Re
     assert.equal(r.stdout.trim(), "tailscale-setup-1.2.3-x86.msi");
   });
 
-  it("빈칸·한글·작은따옴표·&가 있는 폴더에서 더블클릭해도 본문을 UTF-8로 읽고 종료 코드를 돌려준다", () => {
-    const dir = path.join(tmp, "새 폴더 (1) & it's 100%");
-    fs.mkdirSync(dir);
-    const file = path.join(dir, KIT_FILE);
-    const mark = path.join(tmp, "out.txt");
-    fs.writeFileSync(file, `${KIT_CMD_HEADER}${KIT_MARKER}\n[System.IO.File]::WriteAllText($env:MARK, '한글 됨')\nexit 5\n`.replace(/\n/g, "\r\n"));
-    // Node는 .cmd를 셸 없이 띄우지 않는다. 경로의 &·%가 다시 풀리지 않게 환경 변수로 넘겨 cmd로 띄운다.
-    const r = spawnSync("cmd.exe", ["/d", "/v:on", "/s", "/c", '""!KIT!""'], { encoding: "utf8", env: psEnv({ MARK: mark, KIT: file }), input: "\r\n", timeout: 60_000, windowsVerbatimArguments: true });
-    assert.equal(r.status, 5, `${r.stdout}\n${r.stderr}`);
-    assert.equal(fs.readFileSync(mark, "utf8"), "한글 됨");
-  });
-
-  it("관리자 창에 넘기는 명령은 파일이 그대로일 때만 돌린다", () => {
-    const kit = writeStaffKit(tmp, URL_);
-    const out = runPs(
-      `${LOAD_KIT}
-$file = Join-Path $env:TMP_DIR "it's 임시.txt"
-$bytes = (New-Object System.Text.UTF8Encoding($false)).GetBytes('if ($PosKitMode -eq ''install'') { exit 7 } else { exit 8 }')
-[System.IO.File]::WriteAllBytes($file, $bytes)
-$line = Get-AdminCommand $file (Get-TextHash $bytes)
-if ($line.Length -gt 8000) { throw 'too long' }
-$p = Start-Process -FilePath powershell.exe -ArgumentList $line -Wait -PassThru -WindowStyle Hidden
-[string]$p.ExitCode
-[System.IO.File]::WriteAllText($file, 'exit 9')
-$p = Start-Process -FilePath powershell.exe -ArgumentList $line -Wait -PassThru -WindowStyle Hidden
-[string]$p.ExitCode`,
-      { KIT_FILE: kit, TMP_DIR: tmp },
-    );
-    assert.deepEqual(out.trim().split(/\s+/), ["7", "20"]);
-  });
-
   it("서명은 Tailscale Inc. 하나일 때만 받는다. MSI는 공식 목록에서 가장 새 것을 고른다", () => {
-    const kit = writeStaffKit(tmp, URL_);
+    const inst = instFile();
     const out = runPs(
-      `${LOAD_KIT}
+      `${LOAD_PS}
 'ms=' + (Test-TailscaleSignature (Join-Path ([Environment]::SystemDirectory) 'WindowsPowerShell\\v1.0\\powershell.exe'))
-'none=' + (Test-TailscaleSignature $env:KIT_FILE)
+'none=' + (Test-TailscaleSignature $env:INST_FILE)
 $script:Status = 'Valid'
 function Get-AuthenticodeSignature($LiteralPath) {
   $name = [System.Security.Cryptography.X509Certificates.X500DistinguishedName]::new($LiteralPath)
@@ -398,71 +279,8 @@ $script:Status = 'HashMismatch'
 $page = 'tailscale-setup-1.9.0-amd64.msi tailscale-setup-1.10.2-amd64.msi tailscale-setup-1.99.0-x86.msi tailscale-setup-1.80.0.exe'
 'msi=' + (Select-TailscaleMsi $page 'amd64')
 'nomsi=' + (Select-TailscaleMsi $page 'arm64')`,
-      { KIT_FILE: kit },
+      { INST_FILE: inst },
     );
     assert.deepEqual(out.trim().split(/\r?\n/), ["ms=False", "none=False", "good=True", "other=False", "trick=False", "two=False", "broken=False", "msi=tailscale-setup-1.10.2-amd64.msi", "nomsi="]);
-  });
-
-  it("가짜 Tailscale로 처음부터 끝까지 돌고, 다시 하면 이미 된 단계를 모두 건너뛴다", () => {
-    const kit = writeStaffKit(tmp, URL_);
-    const fake = path.join(tmp, "fake");
-    const desktop = path.join(tmp, "바탕 화면");
-    fs.mkdirSync(fake);
-    fs.mkdirSync(desktop);
-    const self = { DNSName: "staff-pc.example2.ts.net.", HostName: "직원 PC" };
-    const write = (name: string, v: unknown) => fs.writeFileSync(path.join(fake, name), JSON.stringify(v));
-    write("status.json", { BackendState: "NeedsLogin", AuthURL: "https://login.tailscale.com/a/abc123", Self: self, Peer: null });
-    write("login.json", { BackendState: "Running", AuthURL: "", Self: self, Peer: null });
-    write("shared.json", { BackendState: "Running", AuthURL: "", Self: self, Peer: { "nodekey:1": { DNSName: `${HOST}.`, Online: true } } });
-    fs.writeFileSync(path.join(fake, "tailscale.cmd"), '@echo off\r\nif "%1"=="status" type "%~dp0status.json"\r\nexit /b 0\r\n');
-    const script = `${LOAD_KIT}
-function Add-Log([string]$Line) { [System.IO.File]::AppendAllText((Join-Path $env:FAKE 'log.txt'), $Line + [char]10) }
-function Find-TailscaleExe { if (Test-Path (Join-Path $env:FAKE 'installed')) { return (Join-Path $env:FAKE 'tailscale.cmd') } }
-function Install-WithAdmin { Add-Log 'ADMIN'; [System.IO.File]::WriteAllText((Join-Path $env:FAKE 'installed'), ''); return 0 }
-function Start-TailscaleApp { Add-Log 'APP' }
-function Read-Answer { Add-Log 'ASK'; return 'https://login.tailscale.com/admin/invite/example' }
-function Wait-Seconds { }
-function Get-DesktopDir { return $env:DESK }
-function Open-Link([string]$Url) {
-  Add-Log ('OPEN ' + $Url)
-  $next = if ($Url -like '*/a/*') { 'login.json' } elseif ($Url -like '*/invite/*') { 'shared.json' } else { '' }
-  if ($next) { Copy-Item (Join-Path $env:FAKE $next) (Join-Path $env:FAKE 'status.json') -Force }
-}
-# 실제 연결 확인 함수는 이 PC 안의 포트로만 본다.
-$listener = [System.Net.Sockets.TcpListener]::new([System.Net.IPAddress]::Loopback, 0)
-$listener.Start()
-$port = $listener.LocalEndpoint.Port
-if (-not (Test-TcpPort '127.0.0.1' $port 3000)) { throw 'port should be open' }
-$listener.Stop()
-if (Test-TcpPort '127.0.0.1' $port 3000) { throw 'port should be closed' }
-function Test-TcpPort([string]$HostName, [int]$Port, [int]$TimeoutMs) { Add-Log ('TCP ' + $HostName + ':' + $Port); return $true }
-Invoke-StaffKit
-`;
-    const env = { KIT_FILE: kit, FAKE: fake, DESK: desktop };
-    const log = path.join(fake, "log.txt");
-    const first = runPs(script, env);
-    assert.match(first, /준비가 끝났어요/);
-    assert.deepEqual(fs.readFileSync(log, "utf8").trim().split("\n"), [
-      "ADMIN",
-      "APP",
-      "OPEN https://login.tailscale.com/a/abc123",
-      "ASK",
-      "OPEN https://login.tailscale.com/admin/invite/example",
-      `TCP ${HOST}:443`,
-      `OPEN ${URL_}`,
-    ]);
-    assert.equal(fs.readFileSync(path.join(desktop, "FoodBank POS.url"), "utf8"), `[InternetShortcut]\r\nURL=${URL_}\r\n`);
-
-    fs.rmSync(log);
-    const second = runPs(script, env);
-    assert.match(second, /이미 설치돼 있어요[\s\S]*이미 로그인돼 있어요[\s\S]*이미 메인 PC가 연결돼 있어요[\s\S]*이미 있어요/);
-    assert.deepEqual(fs.readFileSync(log, "utf8").trim().split("\n"), ["APP", `TCP ${HOST}:443`, `OPEN ${URL_}`]);
-
-    // 메인 PC에서 잘못 연 경우: 로그인·초대로 가지 않고 멈춘다.
-    write("status.json", { BackendState: "Running", Self: { DNSName: `${HOST}.` }, Peer: null });
-    fs.rmSync(log);
-    const onMain = runPs(`${script.replace(/Invoke-StaffKit\n$/, "")}try { Invoke-StaffKit; throw 'no stop' } catch { if ($_.Exception.Message -ne 'POS-KIT-STOP') { throw } }`, env);
-    assert.match(onMain, /여기는 메인 PC예요/);
-    assert.deepEqual(fs.readFileSync(log, "utf8").trim().split("\n"), ["APP"]);
   });
 });

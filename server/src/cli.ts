@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 import fs from "node:fs";
+import http from "node:http";
 import os from "node:os";
 import path from "node:path";
 import { createInterface } from "node:readline/promises";
@@ -7,23 +8,25 @@ import { pipeline } from "node:stream/promises";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 import { parse as parseConnectionString } from "pg-connection-string";
+import { AccessHub } from "./access-hub.js";
 import { createApp } from "./app.js";
 import { runBackup, startBackupSchedule } from "./auto-backup.js";
 import { BackupDecryptError, createDecryptor, pgDumpSource } from "./backup.js";
 import { ConfigError, loadConfig, type Config } from "./config.js";
 import { createPool, safeError } from "./db.js";
-import { normalizeLogin } from "./identity.js";
-import { createManager } from "./manager.js";
+import { createManager, listManagers, ManagerError, resetManagerPin } from "./manager.js";
 import { migrate, pendingMigrations } from "./migrate.js";
-import { serviceInstall, serviceStatus, serviceUninstall, type ServiceDeps } from "./ops/service.js";
+import { serviceInstall, serviceStatus, serviceUninstall, APP_SERVICE, type ServiceDeps } from "./ops/service.js";
 import { provisionDatabase, runSetup, setupThenService } from "./ops/setup.js";
-import { prepareMainPc, isYes } from "./ops/main-pc.js";
-import { defaultKitDir, parseKitAddress, writeStaffKit } from "./ops/staff-kit.js";
+import { prepareMainPc } from "./ops/main-pc.js";
+import { finishPublic, localUrl, publicAnswers, publicSettings } from "./ops/public-setup.js";
 import { downloadInstaller, pruneInstallers } from "./ops/installer-download.js";
-import { appHosts, dataLayout, installPaths, listeningOnAny, portInUse, spawnRunner, isElevated, readEnvFile, waitForHealth, type InstallPaths } from "./ops/system.js";
+import { appHosts, dataLayout, installPaths, listeningOnAny, portInUse, spawnRunner, isElevated, readEnvFile, setEnvValue, startService, stopService, waitForHealth, type InstallPaths } from "./ops/system.js";
 import { DEFAULT_RELEASES_URL, fetchLatestVersion, runUpdate, type UpdateStatus } from "./ops/update.js";
 import { copyRunnerNode, launchUpdateTask, pruneRunnerDirs, samePath, updateLogName, withQueuedCleanup } from "./ops/update-launch.js";
 import { notify } from "./access.js";
+import { addressFile, closeOurFunnel, fileAddressStore, PublicAccess } from "./public-access.js";
+import { publicServer } from "./public-server.js";
 import { UpdateBusyError, UpdateChecker, type UpdateControl } from "./update-check.js";
 import { acquireUpdateLock, updateLocked } from "./update-lock.js";
 import { readStatus, writeStatus } from "./update-status.js";
@@ -34,9 +37,8 @@ import { importLegacy } from "./legacy/import.js";
 import { verifyLegacy } from "./legacy/verify.js";
 import { createPrivateDir, PrivateFileError, publishNoOverwrite, sealPrivateFile } from "./private-file.js";
 import { runRetentionChecks } from "./retention.js";
-import { directUrl, startDirectHttps } from "./tailscale/https.js";
-import { cliExec, defaultTailscaleBin, findTailscaleExe, readSelf } from "./tailscale/self.js";
-import { cliWhoIs, WhoIsUnavailableError } from "./tailscale/whois.js";
+import { funnelOpen, readFunnelConfig } from "./tailscale/funnel.js";
+import { cliExec, defaultTailscaleBin, findTailscaleExe } from "./tailscale/self.js";
 
 const cliFile = fileURLToPath(import.meta.url);
 const here = path.dirname(cliFile);
@@ -59,13 +61,11 @@ const HELP = `pos <명령>
 
 메인 PC 설치·운영(관리자 권한 PowerShell, 자세한 순서는 docs/install.md)
   setup [--manager <계정>] [--name <이름>] [--backup-dir <폴더>] [--pg-port <번호>] [--port <번호>] [--service] [--test-install]
-                                처음 한 번: 데이터 폴더·DB·설정 파일(pos.env)·첫 책임자 계정
+                                처음 한 번: 데이터 폴더·DB·설정 파일(pos.env)·첫 책임자(PIN은 끝난 뒤 pos reset-pin으로)
                                 (--service: 끝나면 이어서 서비스 등록, --test-install: 개발자 확인용 시험 설치로 표시)
-  prepare                       메인 PC 준비 확인: 절전 끄기, Tailscale 설치·로그인·Run unattended, MagicDNS·HTTPS 인증서,
-                                로그인 만료 끄기(이미 된 것은 건너뜀. setup을 창에서 하면 먼저 물어봄)
-  staff-kit [<폴더>] [--url <메인 PC 주소>]
-                                직원 PC에서 더블클릭할 준비 파일(직원PC-준비.cmd) 만들기
-                                (폴더를 빼면 이 PC의 공용 바탕화면, 주소를 빼면 Tailscale에서 읽음)
+  prepare                       메인 PC 준비 확인: 절전 끄기, Tailscale 설치·로그인·Run unattended, MagicDNS·HTTPS 인증서, 로그인 만료 끄기,
+                                설치한 PC면 다른 PC에서도 쓸지(이미 된 것은 건너뜀. setup을 창에서 하면 먼저 물어봄)
+  public-access on|off          다른 PC에서 쓰는 앱 주소를 열거나 닫기(닫으면 이 PC에서만 씀)
   service install|status|uninstall
                                 PostgreSQL과 앱을 Windows 서비스로 등록·상태 보기·등록 지우기
   update [--check] [--yes]      새 버전 확인 → 백업 → 새 버전 설치 파일 실행 → 구조 변경 → 다시 시작
@@ -74,9 +74,8 @@ const HELP = `pos <명령>
 앱
   start                         API 서버 시작(마이그레이션이 남아 있으면 시작하지 않음)
   migrate                       DB 구조 변경 적용
-  create-manager --login <계정> [--name <이름>]
-                                책임자 계정 만들기(메인 PC에서). 이미 있으면 책임자·사용으로 바꿈
-  whois <tailnet IP>            tailscale whois 결과에서 앱이 쓰는 값 보기
+  create-manager --name <이름>   책임자 만들기(PIN은 물어봄. 창이 아니면 표준 입력의 첫 줄)
+  reset-pin [--id <번호>]        책임자에게 임시 PIN을 만들어 한 번 보여 줌(PIN을 잊었거나 잠겼을 때. 번호를 빼면 물어봄)
   decrypt-backup <백업 파일> [<풀어 낼 파일>]
                                 백업(.posbak)을 암호로 풀어 pg_restore용 파일로 만들기
                                 (암호는 물어봄. POS_BACKUP_PASSWORD로도 줄 수 있음)
@@ -186,26 +185,22 @@ function loadEnv(file: string): boolean {
 const log = (m: string) => console.log(m);
 const errLog = (m: string) => console.error(m);
 
-/** 메인 PC 준비 마법사를 돌리고 남은 일을 보여 준다. 다 됐으면 true. 예상 못 한 오류가 나도 던지지 않는다(설치를 막지 않게). */
-async function runPrepare(ask: (q: string) => Promise<string>): Promise<boolean> {
-  let left: string[];
+const wait = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
+const tailscaleExe = () => process.env.TAILSCALE_BIN?.trim() || findTailscaleExe();
+
+/** 메인 PC 준비를 돌리고 남은 일을 돌려준다. 예상 못 한 오류가 나도 던지지 않는다(설치를 막지 않게). */
+async function runPrepare(ask: (q: string) => Promise<string>): Promise<string[]> {
   try {
-    left = await prepareMainPc({
-      run: spawnRunner,
-      log,
-      ask,
-      findTailscale: () => process.env.TAILSCALE_BIN?.trim() || findTailscaleExe(),
-      exec: cliExec,
-      sleep: (ms) => new Promise((r) => setTimeout(r, ms)),
-      tempDir: () => {
-        const dir = createPrivateDir(os.tmpdir());
-        return { dir, remove: () => fs.rmSync(dir, { recursive: true, force: true }) };
-      },
-    });
+    return await prepareMainPc({ run: spawnRunner, log, ask, findTailscale: tailscaleExe, exec: cliExec, sleep: wait });
   } catch (e) {
     errLog(`메인 PC 준비 확인이 도중에 멈췄어요: ${e instanceof Error ? e.message : String(e)}`);
-    left = ["메인 PC 준비 확인"];
+    return ["메인 PC 준비 확인"];
   }
+}
+
+/** 남은 일을 보여 준다. 다 됐으면 true. */
+function showLeft(items: string[]): boolean {
+  const left = [...new Set(items)];
   log("");
   if (left.length) {
     log("아직 남은 일이 있어요:");
@@ -216,31 +211,37 @@ async function runPrepare(ask: (q: string) => Promise<string>): Promise<boolean>
   return left.length === 0;
 }
 
-/** 직원 PC 준비 파일을 만들고 다음에 할 일을 알린다. */
-async function makeStaffKit(dir: string | undefined, url: string | undefined, httpsPort: string | undefined): Promise<number> {
-  let address = url;
-  if (address === undefined) {
-    const s = await readSelf(cliExec(defaultTailscaleBin()));
-    if ("problem" in s) {
-      errLog(`이 PC의 주소를 읽지 못했어요: ${s.problem}`);
-      errLog("pos prepare로 Tailscale 준비를 먼저 끝내세요.");
-      return 1;
-    }
-    address = `https://${s.self.dnsName}:${httpsPort?.trim() || "443"}/`;
-  }
-  if (!parseKitAddress(address)) {
-    errLog("메인 PC 주소가 올바르지 않아요. 예: --url https://main-pc.example.ts.net/");
-    return 2;
-  }
+/** 설정 파일의 PUBLIC_ACCESS를 바꾸고 앱 서비스를 다시 시작한다. 됐으면 null, 아니면 까닭. */
+async function setPublicAccess(on: boolean): Promise<string | null> {
+  const file = dataLayout().envFile;
   try {
-    const file = writeStaffKit(path.resolve(dir ?? defaultKitDir(process.env, process.platform, process.cwd())), address);
-    log(`직원 PC 준비 파일을 만들었어요: ${file}`);
-    log("USB에 담아 직원 PC로 옮긴 뒤 더블클릭하세요(메일은 .cmd 파일을 막는 곳이 많아요). 비밀값은 들어 있지 않아요.");
-    log("그 전에 Tailscale 관리 콘솔 → Machines → 이 PC → Share에서 직원에게 초대를 보내세요(docs/guide/메인PC.md).");
-    return 0;
+    setEnvValue(file, "PUBLIC_ACCESS", on ? "on" : "off");
   } catch (e) {
-    errLog(`준비 파일을 만들지 못했어요: ${e instanceof Error ? e.message : String(e)}`);
-    return 1;
+    return `설정 파일을 바꾸지 못했어요(${file}): ${e instanceof Error ? e.message : String(e)}`;
+  }
+  if ((await stopService(spawnRunner, APP_SERVICE)) && (await startService(spawnRunner, APP_SERVICE))) return null;
+  return `설정은 바꿨지만 앱을 다시 시작하지 못했어요. Restart-Service ${APP_SERVICE}를 하세요.`;
+}
+
+/** 설치가 끝난 PC에서 다른 PC에서도 쓸지 묻고 이어서 한다(창에서만). 남은 일을 돌려준다. 아직 설정하지 않은 PC면 아무것도 하지 않는다. */
+async function runPublic(ask: (q: string) => Promise<string>): Promise<string[]> {
+  const L = dataLayout();
+  const bin = tailscaleExe();
+  if (!bin || !fs.existsSync(L.envFile)) return [];
+  try {
+    return await finishPublic({
+      log,
+      ask,
+      sleep: wait,
+      exec: cliExec(bin),
+      open: async (url) => void (await spawnRunner("explorer.exe", [url])),
+      settings: publicSettings(readEnvFile(L.envFile)),
+      turnOn: () => setPublicAccess(true),
+      answers: publicAnswers,
+    });
+  } catch (e) {
+    errLog(`다른 PC에서 쓸 앱 주소를 열다가 멈췄어요: ${e instanceof Error ? e.message : String(e)}`);
+    return ["다른 PC에서 쓸 앱 주소 열기(pos prepare)"];
   }
 }
 
@@ -512,6 +513,65 @@ async function legacyCommand(
   }
 }
 
+/** create-manager, reset-pin. 설정 파일(관리자만 읽음)이 있어야 하므로 메인 PC의 관리자만 할 수 있다. */
+async function managerCommand(cmd: "create-manager" | "reset-pin", rest: string[], pool: ReturnType<typeof createPool>): Promise<number> {
+  let values: { name?: string; id?: string } | null = null;
+  try {
+    values = parseArgs({ args: rest, options: cmd === "create-manager" ? { name: { type: "string" } } : { id: { type: "string" } } }).values;
+  } catch {
+    // 아래에서 사용법을 보인다.
+  }
+  if (!values || (cmd === "create-manager" && !values.name?.trim())) {
+    console.error(cmd === "create-manager" ? "사용법: pos create-manager --name <이름>" : "사용법: pos reset-pin [--id <번호>]");
+    return 2;
+  }
+  if ((await pendingMigrations(pool)).length) {
+    console.error("먼저 pos migrate를 실행하세요.");
+    return 1;
+  }
+  try {
+    if (cmd === "create-manager") {
+      const pin = (await askHidden("PIN(숫자 6자리): ")).trim();
+      if (process.stdin.isTTY && (await askHidden("한 번 더: ")).trim() !== pin) {
+        console.error("두 번 넣은 PIN이 달라요. 아무것도 만들지 않았어요.");
+        return 1;
+      }
+      await createManager(pool, values.name!, pin);
+      console.log("책임자를 만들었어요. 메인 PC의 화면에서 이름을 고르고 PIN을 넣으세요.");
+      return 0;
+    }
+    const managers = await listManagers(pool);
+    if (!managers.length) {
+      console.error("사용 중인 책임자가 없어요. pos create-manager로 만드세요.");
+      return 1;
+    }
+    let chosen = values.id?.trim();
+    if (!chosen) {
+      console.log("사용 중인 책임자:");
+      for (const m of managers) console.log(`  ${m.id}  ${m.name}${m.locked ? " (잠김)" : m.hasPin ? "" : " (PIN 없음)"}`);
+      const ask = lineAsker();
+      if (!ask) {
+        console.error("pos reset-pin --id <번호>로 고르세요.");
+        return 2;
+      }
+      chosen = (await ask("임시 PIN을 줄 책임자의 번호: ")).trim();
+    }
+    const who = managers.find((m) => String(m.id) === chosen);
+    if (!who) {
+      console.error("그 번호의 책임자가 없어요.");
+      return 1;
+    }
+    const pin = await resetManagerPin(pool, who.id);
+    console.log(`${who.name}님의 임시 PIN: ${pin}`);
+    console.log("지금만 보여요. 처음 들어가면 자기 PIN으로 바꾸게 돼요.");
+    return 0;
+  } catch (e) {
+    if (!(e instanceof ManagerError)) throw e;
+    console.error(e.message);
+    return 1;
+  }
+}
+
 /**
  * pos start가 책임자 화면에 넘기는 업데이트 도구.
  * .exe로 설치한 메인 PC(Windows)에서만 화면에서 업데이트를 띄울 수 있다. 그 밖(개발 PC 등)은 버튼 대신 안내만 보인다.
@@ -586,6 +646,7 @@ async function main(argv: string[]): Promise<number> {
     const ask = lineAsker();
     // 답할 사람이 창을 보고 있을 때만 메인 PC 준비를 묻는다(CI·스크립트로 돌리면 묻지도 바꾸지도 않는다).
     const guide = process.stdout.isTTY ? ask : null;
+    let left: string[] = [];
     let code = await runSetup(
       {
         manager: values.manager,
@@ -603,7 +664,12 @@ async function main(argv: string[]): Promise<number> {
         platform: process.platform,
         env: process.env,
         ask,
-        prepare: guide ? async () => void (await runPrepare(guide)) : undefined,
+        prepare: guide
+          ? async () => {
+              left = await runPrepare(guide);
+              showLeft(left);
+            }
+          : undefined,
         portInUse: (port) => portInUse(port),
         provision: provisionDatabase,
         prepareApp: async (url, m) => {
@@ -611,7 +677,8 @@ async function main(argv: string[]): Promise<number> {
           try {
             const applied = await migrate(pool);
             log(`DB 구조 적용: ${applied.join(", ")}`);
-            await createManager(pool, m.login, m.name);
+            // PIN은 서비스를 등록한 뒤 pos reset-pin으로 정한다. 이름을 비웠으면 적어 준 계정 이름을 쓴다.
+            await createManager(pool, m.name || m.login, null);
           } finally {
             await pool.end();
           }
@@ -623,10 +690,7 @@ async function main(argv: string[]): Promise<number> {
       log("");
       log("이어서 서비스 등록…");
       code = await setupThenService(code, () => serviceInstall(serviceDeps()), errLog);
-      // 현장에서 명령을 치지 않아도 되게, 창에서 한 설치는 직원 PC 준비 파일까지 만들어 둔다.
-      if (code === 0 && guide && isYes(await guide("\n직원 PC 준비 파일을 이 PC의 바탕화면에 만들까요? (y를 누르고 Enter): "))) {
-        await makeStaffKit(undefined, undefined, readEnvFile(dataLayout().envFile).HTTPS_PORT);
-      }
+      if (code === 0 && guide) showLeft([...left, ...(await runPublic(guide))]);
     }
     if (values.pause && process.stdin.isTTY) {
       await lineAsker()!(code === 0 ? "\n다 됐어요. Enter를 누르면 창이 닫혀요. " : "\nEnter를 누르면 창이 닫혀요. ");
@@ -649,7 +713,41 @@ async function main(argv: string[]): Promise<number> {
       console.error("관리자 권한 PowerShell에서 실행하세요(시작 메뉴에서 PowerShell을 오른쪽 클릭 → 관리자 권한으로 실행).");
       return 1;
     }
-    return (await runPrepare(ask)) ? 0 : 1;
+    const left = await runPrepare(ask);
+    return showLeft([...left, ...(await runPublic(ask))]) ? 0 : 1;
+  }
+
+  // 다른 PC에서 쓰는 앱 주소를 열고 닫는다. 도는 앱(서비스)이 다시 시작하면서 Funnel을 켜거나 끈다.
+  if (cmd === "public-access") {
+    const on = rest[0] === "on";
+    if (rest.length !== 1 || (!on && rest[0] !== "off")) {
+      console.error("사용법: pos public-access on|off");
+      return 2;
+    }
+    if (process.platform !== "win32" || !fs.existsSync(dataLayout().dir)) {
+      console.error("pos public-access는 설치한 Windows 메인 PC에서 써요.");
+      return 2;
+    }
+    if (!(await isElevated(spawnRunner))) {
+      console.error("관리자 권한 PowerShell에서 실행하세요.");
+      return 1;
+    }
+    const problem = await setPublicAccess(on);
+    if (problem) console.error(problem);
+    // 닫을 때는 앱이 꺼져 있어도 닫히게 여기서도 바로 끈다.
+    const bin = on ? null : tailscaleExe();
+    const { envFile } = dataLayout();
+    const closed = bin ? await closeOurFunnel(cliExec(bin), publicSettings(readEnvFile(envFile)).publicPort, fileAddressStore(addressFile(envFile))) : "none";
+    if (typeof closed === "object") console.error(`${closed.problem} tailscale funnel status로 확인하세요.`);
+    // 우리 것이 없는데도 443이 열려 있으면 "닫았어요"로 안심시키지 않는다.
+    const rest443 = bin && typeof closed === "string" ? await readFunnelConfig(cliExec(bin)) : null;
+    const stillOpen = rest443 !== null && "value" in rest443 && funnelOpen(rest443.value);
+    if (stillOpen) {
+      console.error("443번에 앱이 켜지 않은 다른 Funnel이 열려 있어 그대로 두었어요. tailscale funnel status로 보고, 쓰지 않는 것이면 tailscale funnel --https=443 off로 끄세요.");
+    }
+    if (problem) return 1;
+    console.log(on ? "열기로 했어요. 앱이 1분 안에 주소를 열어요. 허용이 필요하면 pos prepare가 도와줘요." : `닫았어요. 이제 이 PC에서만 써요(${localUrl(publicSettings(readEnvFile(dataLayout().envFile)).appPort)}).`);
+    return typeof closed === "object" || stillOpen ? 1 : 0;
   }
 
   // 서비스 등록은 설치 폴더의 설정 파일을 직접 본다.
@@ -705,38 +803,8 @@ async function main(argv: string[]): Promise<number> {
   const envFile = envFilePath();
   if (!loadEnv(envFile)) return 1;
 
-  // 직원 PC 준비 파일은 DB 없이 만든다. 설정 파일에서는 HTTPS 포트만 쓴다.
-  if (cmd === "staff-kit") {
-    let parsed;
-    try {
-      parsed = parseArgs({ args: rest, allowPositionals: true, options: { url: { type: "string" } } });
-    } catch {
-      parsed = null;
-    }
-    if (!parsed || parsed.positionals.length > 1) {
-      console.error("사용법: pos staff-kit [<폴더>] [--url <메인 PC 주소>]");
-      return 2;
-    }
-    return makeStaffKit(parsed.positionals[0], parsed.values.url, process.env.HTTPS_PORT);
-  }
-
-  // whois는 DB 없이 Tailscale만 확인한다(처음 설치할 때 .env 없이도 쓰도록).
-  if (cmd === "whois") {
-    const ip = rest[0];
-    if (!ip) {
-      console.error("사용법: pos whois <tailnet IP>");
-      return 2;
-    }
-    const bin = defaultTailscaleBin();
-    // 설정 파일에서 읽은 비밀값은 쓰지 않으니 지운다(tailscale에도 물려주지 않음).
-    delete process.env.BACKUP_PASSWORD;
-    const r = await cliWhoIs(bin).lookup(ip);
-    console.log(r ? JSON.stringify(r, null, 2) : "tailnet에서 찾지 못했어요.");
-    return r ? 0 : 1;
-  }
-
   const config = loadConfig();
-  // 백업 암호는 설정에만 두고, 이 프로세스가 띄우는 pg_dump·tailscale 등에는 물려주지 않는다.
+  // 백업 암호는 설정에만 두고, 이 프로세스가 띄우는 pg_dump 등에는 물려주지 않는다.
   delete process.env.BACKUP_PASSWORD;
 
   const pool = createPool(config.databaseUrl);
@@ -753,10 +821,7 @@ async function main(argv: string[]): Promise<number> {
         console.error("설정에 백업 폴더(BACKUP_DIR)와 암호(BACKUP_PASSWORD)가 없어요.");
         return 1;
       }
-      if ((await pendingMigrations(pool)).length) {
-        console.error("먼저 pos migrate를 실행하세요.");
-        return 1;
-      }
+      // 구조를 맞추기 전의 DB도 받을 수 있다(pos migrate 앞에 하는 백업).
       const r = await runBackup(pool, pgDumpSource(config.databaseUrl, config.pgDumpBin), target, "manual", new Date());
       if (!r.ok) {
         console.error(`백업 실패: ${r.message}`);
@@ -854,62 +919,62 @@ async function main(argv: string[]): Promise<number> {
       return await legacyCommand(cmd, rest, pool, dbUrlFromShell, envFile);
     }
 
-    if (cmd === "create-manager") {
-      const { values } = parseArgs({ args: rest, options: { login: { type: "string" }, name: { type: "string" } } });
-      const login = values.login ? normalizeLogin(values.login) : "";
-      if (!login) {
-        console.error("사용법: pos create-manager --login <Tailscale 로그인 계정> [--name <이름>]");
-        return 2;
-      }
-      if ((await pendingMigrations(pool)).length) {
-        console.error("먼저 pos migrate를 실행하세요.");
-        return 1;
-      }
-      const id = await createManager(pool, login, values.name ?? "");
-      console.log(`책임자 계정 준비됨(id ${id}). 이 계정으로 접속하면 기기가 자동 등록돼요.`);
-      return 0;
+    if (cmd === "create-manager" || cmd === "reset-pin") {
+      return await managerCommand(cmd, rest, pool);
     }
 
     if (cmd === "start") {
-      const pending = await pendingMigrations(pool);
-      if (pending.length) {
-        console.error(`적용 안 된 DB 변경이 있어요(${pending.map((m) => m.version).join(", ")}). pos migrate를 먼저 실행하세요.`);
+      const addresses = fileAddressStore(addressFile(envFile));
+      // 시작하지 못하면 바깥 포트를 잡지 못한다. 지난번(정전 등)에 켜 둔 Funnel이 그 포트로 이어져 있지 않게 끈다.
+      const refuse = async (why?: string) => {
+        if (why) console.error(why);
+        if (config.publicAccess) await closeOurFunnel(cliExec(defaultTailscaleBin()), config.publicPort, addresses);
         return 1;
+      };
+      try {
+        const pending = await pendingMigrations(pool);
+        if (pending.length) return refuse(`적용 안 된 DB 변경이 있어요(${pending.map((m) => m.version).join(", ")}). pos migrate를 먼저 실행하세요.`);
+      } catch (e) {
+        // DB에 닿지 못해도 시작하지 못하는 것은 같다. 까닭은 부른 쪽이 보인다.
+        await refuse();
+        throw e;
       }
       const updates = new UpdateChecker(pool, updateControl());
-      const app = createApp({
-        pool,
-        updates,
-        whois: cliWhoIs(config.tailscaleBin),
-        maxDevicesPerUser: config.maxDevicesPerUser,
-        publicHosts: config.publicHosts,
-        webDir: config.webDir ?? defaultWebDir,
-        dump: pgDumpSource(config.databaseUrl, config.pgDumpBin),
-      });
-      // 포트가 이미 쓰이는 등 시작에 실패하면 성공 메시지 없이 오류로 끝낸다(서비스 관리자가 알아채도록).
-      const server = await new Promise<ReturnType<typeof app.listen>>((resolve, reject) => {
-        const s = app.listen(config.port, config.host, (err?: Error) => (err ? reject(err) : resolve(s)));
-      }).catch((err: NodeJS.ErrnoException) => {
-        console.error(`API를 시작하지 못했어요(${config.host}:${config.port}): ${err.code ?? err.message}`);
-        return null;
-      });
-      if (!server) return 1;
-      console.log(`POS API: http://${config.host}:${config.port} (상태 확인용)`);
-      // 메인 PC의 tailnet 주소에 HTTPS를 연다. 127.0.0.1 쪽은 상태 확인용으로만 남는다(그 밖은 403).
-      const directHttps = startDirectHttps({
-        handler: app,
-        exec: cliExec(config.tailscaleBin),
-        dir: path.join(dataLayout().dir, "tls"),
-        port: config.httpsPort,
-        log: (m) => console.error(m),
-      });
-      // ready는 그만둘 때 말고는 끝나지 않는다(읽기·TLS 오류도 다시 시도). 그래도 예상 못 한 오류로 프로세스가 죽지 않게 적어만 둔다.
-      void directHttps.ready.then(
-        (self) => {
-          if (self) console.log(`주소: ${directUrl(self, config.httpsPort)} (HTTPS, ${self.ip}:${config.httpsPort})`);
+      const hub = new AccessHub(pool, { log: (m) => console.error(m) });
+      // 다른 PC가 여는 주소와 바깥 포트. PUBLIC_ACCESS=on일 때만 연다(public-access.ts).
+      const access: PublicAccess = new PublicAccess({
+        enabled: config.publicAccess,
+        publicPort: config.publicPort,
+        localPort: config.port,
+        hub,
+        exec: (signal) => cliExec(defaultTailscaleBin(), signal),
+        listen: async () => {
+          const s = await listen(publicServer(createApp({ ...shared, origin: "public" }), hub), config.publicPort, "127.0.0.1");
+          if (!s) return null;
+          console.log(`다른 PC용 포트: 127.0.0.1:${config.publicPort}`);
+          return { close: () => new Promise<void>((done) => s.close(() => done())) };
         },
-        (e: Error) => console.error(`HTTPS를 열지 못했어요: ${e.message}`),
-      );
+        store: addresses,
+        log: (m) => console.log(m),
+      });
+      const shared = { pool, hub, updates, webDir: config.webDir ?? defaultWebDir, dump: pgDumpSource(config.databaseUrl, config.pgDumpBin) };
+      const listen = (s: http.Server, port: number, host: string) =>
+        new Promise<http.Server>((resolve, reject) => {
+          s.once("error", reject);
+          s.listen(port, host, () => resolve(s));
+        }).catch((err: NodeJS.ErrnoException) => {
+          console.error(`포트를 열지 못했어요(${host}:${port}): ${err.code ?? err.message}`);
+          return null;
+        });
+      // 포트가 이미 쓰이는 등 시작에 실패하면 성공 메시지 없이 오류로 끝낸다(서비스 관리자가 알아채도록).
+      const localApp = createApp({ ...shared, origin: "local", publicAddress: () => access.view() });
+      const server = await listen(http.createServer(localApp), config.port, config.host);
+      // 이미 도는 앱(서비스) 옆에서 또 켠 것이면 그 앱의 주소를 닫지 않는다.
+      if (!server) return (await waitForHealth(config.port, 1000, fetch, config.host)) ? 1 : refuse();
+      console.log(`POS: ${localUrl(config.port)} (메인 PC에서만 열려요)`);
+      // 주소를 열지 못해도 메인 PC에서는 쓸 수 있게 앱은 그대로 돈다.
+      if (!config.publicAccess) console.log("다른 PC에서는 열지 않아요(PUBLIC_ACCESS=off). 메인 PC에서만 열려요.");
+      access.start();
       // 지울 때가 된 기록·고객, 오래 안 쓴 기기를 알림으로만 알린다(설계 4장).
       const check = () => runRetentionChecks(pool, new Date()).catch((e: Error) => console.error("정리 알림 확인 실패:", e.message));
       const first = setTimeout(check, RETENTION_FIRST_MS);
@@ -929,7 +994,9 @@ async function main(argv: string[]): Promise<number> {
           clearInterval(every);
           stopUpdateCheck?.();
           // 도는 백업을 그만두게 하고(쓰다 만 파일은 지움) 끝난 뒤에 연결을 닫는다.
-          void Promise.all([schedule?.stop(), directHttps.stop()]).finally(() => server.close(() => resolve()));
+          const local = () => new Promise<void>((done) => server.close(() => done()));
+          // Funnel 끄기는 백업이 멈추기를 기다리지 않는다(서비스 관리자가 기다려 주는 시간이 정해져 있다).
+          void Promise.allSettled([access.stop(), Promise.resolve(schedule?.stop()).finally(local)]).then(() => resolve());
         };
         process.once("SIGINT", stop);
         process.once("SIGTERM", stop);
@@ -952,7 +1019,6 @@ const fromScreen = cliArgs[0] === "update" && cliArgs.includes("--from-screen");
   (code) => process.exit(code),
   (err) => {
     if (err instanceof ConfigError) console.error(`설정 오류: ${err.message}`);
-    else if (err instanceof WhoIsUnavailableError) console.error(err.message);
     else console.error(safeError(err));
     process.exit(1);
   },

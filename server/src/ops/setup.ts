@@ -1,7 +1,6 @@
 import fs from "node:fs";
 import path from "node:path";
 import pg from "pg";
-import { normalizeLogin } from "../identity.js";
 import {
   dataLayout,
   exe,
@@ -91,6 +90,9 @@ export interface ProvisionSpec {
   database: string;
 }
 
+/** 계정 이름은 대소문자를 가리지 않아 소문자로 맞춘다. */
+const normalizeLogin = (login: string) => login.trim().toLowerCase();
+
 const IDENT = /^[a-z_][a-z0-9_]*$/;
 const SAFE_SECRET = /^[A-Za-z0-9]{16,}$/;
 
@@ -157,7 +159,7 @@ export async function runSetup(o: SetupOptions, d: SetupDeps): Promise<number> {
     return 1;
   }
   if (await d.portInUse(appPort)) {
-    err(`이 PC에서 ${appPort}번 포트를 이미 쓰고 있어요. --port 3001처럼 다른 번호를 정하세요.`);
+    err(`이 PC에서 ${appPort}번 포트를 이미 쓰고 있어요. --port 3010처럼 다른 번호를 정하세요.`);
     return 1;
   }
 
@@ -204,8 +206,7 @@ export async function runSetup(o: SetupOptions, d: SetupDeps): Promise<number> {
       { comment: `FoodBank POS 설정(pos setup, ${d.now().toISOString().slice(0, 10)}). 이 폴더는 관리자 권한과 SYSTEM만 읽을 수 있어요.` },
       { comment: "암호가 들어 있으니 복사해 두거나 다른 곳에 올리지 마세요." },
       { key: "DATABASE_URL", value: appUrl },
-      { comment: "앱은 메인 PC의 tailnet 주소에 HTTPS(HTTPS_PORT)를 열고, 접속한 기기를 Tailscale로 확인해요." },
-      { comment: "127.0.0.1:PORT는 상태 확인용이에요(그 밖의 요청은 받지 않아요)." },
+      { comment: "앱은 이 PC 안(127.0.0.1:PORT)에만 열어요. 이 주소로 온 요청은 메인 PC로 봐요." },
       { key: "HOST", value: "127.0.0.1" },
       { key: "PORT", value: String(appPort) },
       { key: "HTTPS_PORT", value: "443" },
@@ -343,9 +344,9 @@ export async function runSetup(o: SetupOptions, d: SetupDeps): Promise<number> {
     return EXIT_SERVICE_PENDING;
   }
   log("다음 순서:");
-  log("  1. Tailscale 관리 콘솔 → DNS에서 MagicDNS와 HTTPS 인증서를 켜세요(한 번만).");
-  log("  2. pos service install        (이 관리자 PowerShell에서)");
-  log("  3. 이 PC의 Tailscale이 책임자 계정이 아니라 사무실 공용 계정으로 로그인돼 있는지 확인하세요.");
+  log("  1. pos service install        (이 관리자 PowerShell에서)");
+  log("  2. pos reset-pin              (첫 책임자의 임시 PIN 만들기)");
+  log(`  3. 이 PC의 브라우저에서 http://localhost:${appPort}/ 를 열고 이름을 고른 뒤 그 PIN을 넣으세요.`);
   return 0;
 }
 

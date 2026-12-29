@@ -9,10 +9,9 @@ import { describe, it } from "node:test";
 import { backupFileName, createDecryptor, createEncryptor, pgDumpEnv } from "../src/backup.js";
 import { ConfigError, isLocalDatabaseUrl, listenProblem, loadConfig } from "../src/config.js";
 import { cutoffDay } from "../src/retention.js";
-import { clientTailnetIp } from "../src/identity.js";
-import { isAllowedHost, isLoopback, isTailnetIp, normalizeIp } from "../src/net.js";
+import { isLocalHost, isLoopback, isPublicHost, isTailnetIp, normalizeIp } from "../src/net.js";
 import { createPrivateDir, PrivateFileError, psEnv, publishNoOverwrite, sealPrivateFile } from "../src/private-file.js";
-import { isNoMatch, parseWhoIs } from "../src/tailscale/whois.js";
+import { describeUserAgent, isInAppBrowser } from "../src/user-agent.js";
 
 describe("net", () => {
   it("tailnet 주소 대역을 가린다", () => {
@@ -38,78 +37,49 @@ describe("net", () => {
     assert.equal(normalizeIp("::ffff:100.64.0.5"), "100.64.0.5");
   });
 
-  it("Host는 IP, localhost, MagicDNS 이름, *.ts.net, 정한 이름만 받는다", () => {
-    for (const h of ["127.0.0.1:3000", "[::1]:3000", "100.64.0.1", "localhost:3000", "pos-server", "pos-server.example-tailnet.ts.net", "pos-server.example-tailnet.ts.net."]) {
-      assert.equal(isAllowedHost(h), true, h);
+  it("로컬 포트는 이 PC 안의 이름만 받는다", () => {
+    for (const h of ["127.0.0.1:3000", "[::1]:3000", "localhost:3000", "localhost", "LOCALHOST:3000"]) assert.equal(isLocalHost(h), true, h);
+    for (const h of [undefined, "", "attacker.example", "localhost.attacker.example", "localhost@attacker.example", "127.0.0.1.attacker.example:3000", "100.64.0.1", "main-pc.example.ts.net", "localhost:", "local host", "127.0.0.2"]) {
+      assert.equal(isLocalHost(h), false, String(h));
     }
-    for (const h of [undefined, "", "attacker.example", "attacker.example:3000", "ts.net.attacker.example"]) {
-      assert.equal(isAllowedHost(h), false, String(h));
+  });
+
+  it("바깥 포트는 정한 앱 주소의 이름과 포트만 받는다", () => {
+    const origin = "https://main-pc.example.ts.net";
+    for (const h of ["main-pc.example.ts.net", "Main-PC.example.ts.net:443"]) assert.equal(isPublicHost(h, origin), true, h);
+    for (const h of [undefined, "", "localhost:3001", "127.0.0.1:3001", "main-pc.example.ts.net:8443", "other.example.ts.net", "x.main-pc.example.ts.net", "main-pc.example.ts.net.", "main-pc.example.ts.net@evil.example"]) {
+      assert.equal(isPublicHost(h, origin), false, String(h));
     }
-    assert.equal(isAllowedHost("pos.example.com", ["pos.example.com"]), true);
+    assert.equal(isPublicHost("main-pc.example.ts.net:8443", `${origin}:8443`), true);
+    assert.equal(isPublicHost("main-pc.example.ts.net", `${origin}:8443`), false);
   });
 });
 
-describe("clientTailnetIp", () => {
-  it("소켓 주소가 tailnet이어야 한다", () => {
-    assert.equal(clientTailnetIp("100.64.0.8"), "100.64.0.8");
-    assert.equal(clientTailnetIp("::ffff:100.64.0.8"), "100.64.0.8");
-    assert.throws(() => clientTailnetIp("192.0.2.1"), { code: "NOT_TAILNET" });
-    assert.throws(() => clientTailnetIp("127.0.0.1"), { code: "NOT_TAILNET" });
-    assert.throws(() => clientTailnetIp(undefined), { code: "NOT_TAILNET" });
+describe("브라우저 이름", () => {
+  const ua = (tail: string) => `Mozilla/5.0 ${tail}`;
+  it("목록에 보일 브라우저와 OS", () => {
+    assert.deepEqual(describeUserAgent(ua("(Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0 Safari/537.36 Edg/140.0")), { browser: "엣지", os: "Windows" });
+    assert.deepEqual(describeUserAgent(ua("(Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0 Safari/537.36")), { browser: "크롬", os: "Windows" });
+    assert.deepEqual(describeUserAgent(ua("(Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 Version/19.0 Safari/605.1.15")), { browser: "사파리", os: "Mac 또는 iPad" });
+    assert.deepEqual(describeUserAgent(undefined), { browser: "알 수 없는 브라우저", os: "알 수 없음" });
   });
-});
-
-describe("parseWhoIs", () => {
-  it("whois JSON에서 기기·계정을 꺼낸다", () => {
-    const r = parseWhoIs({
-      Node: {
-        ID: 123,
-        StableID: "nEXAMPLE1CNTRL",
-        Name: "office-pc.example-tailnet.ts.net.",
-        ComputedName: "office-pc",
-        Hostinfo: { OS: "windows", Hostname: "OFFICE-PC" },
-      },
-      UserProfile: { ID: 5, LoginName: "staff1@example.com", DisplayName: "Staff One" },
-    });
-    assert.deepEqual(r, {
-      nodeId: "nEXAMPLE1CNTRL",
-      nodeName: "office-pc",
-      os: "windows",
-      tags: [],
-      login: "staff1@example.com",
-      displayName: "Staff One",
-    });
-  });
-  it("ComputedName이 없으면 Name의 첫 부분", () => {
-    const r = parseWhoIs({
-      Node: { StableID: "nX", Name: "laptop.example-tailnet.ts.net.", Tags: ["tag:server"] },
-      UserProfile: { LoginName: "a@example.com" },
-    });
-    assert.equal(r?.nodeName, "laptop");
-    assert.deepEqual(r?.tags, ["tag:server"]);
-  });
-  it("whois 실패 중 '주소 없음'만 모르는 기기로 본다", () => {
-    assert.equal(isNoMatch("Error: 404 Not Found: no match for IP:port"), true);
-    assert.equal(isNoMatch("failed to connect to local tailscaled; it doesn't appear to be running"), false);
-    assert.equal(isNoMatch(""), false);
-  });
-  it("필수 값이 없으면 null", () => {
-    assert.equal(parseWhoIs({ Node: {}, UserProfile: { LoginName: "a@example.com" } }), null);
-    assert.equal(parseWhoIs(null), null);
+  it("앱 안 브라우저를 알아본다", () => {
+    for (const t of ["(iPhone) Mobile/15E148 KAKAOTALK 11.0", "(Linux; Android 15; x; wv) Chrome/140.0", "(iPhone) NAVER(inapp; search; 1)", "Instagram 300.0"]) assert.ok(isInAppBrowser(ua(t)), t);
+    assert.equal(isInAppBrowser(ua("(Linux; Android 15) AppleWebKit/537.36 Chrome/140.0 Mobile Safari/537.36")), false);
+    assert.equal(isInAppBrowser(undefined), false);
   });
 });
 
 describe("loadConfig", () => {
   const base = { DATABASE_URL: "postgres://pos:secret@127.0.0.1:5432/pos" };
-  it("기본값: 127.0.0.1:3000(상태 확인), HTTPS 443, 기기 3대", () => {
+  it("기본값: 127.0.0.1:3000만 열고, 다른 PC에서 쓰는 주소는 열지 않는다", () => {
     const c = loadConfig({ ...base });
     assert.equal(c.host, "127.0.0.1");
     assert.equal(c.port, 3000);
-    assert.equal(c.httpsPort, 443);
-    assert.equal(c.maxDevicesPerUser, 3);
-    assert.deepEqual(c.publicHosts, []);
+    // 보안 점검을 마치기 전에는 꺼 둔다(config.ts의 PUBLIC_ACCESS_DEFAULT).
+    assert.equal(c.publicAccess, false);
+    assert.equal(c.publicPort, 3001);
     assert.equal(c.pgDumpBin, "pg_dump");
-    assert.deepEqual(loadConfig({ ...base, PUBLIC_HOST: "pos.example.com, other.example.com" }).publicHosts, ["pos.example.com", "other.example.com"]);
     assert.equal(c.webDir, undefined);
     // 상대 경로는 시작할 때의 폴더 기준 절대 경로로 바꿔 둔다.
     assert.equal(loadConfig({ ...base, WEB_DIR: "web/dist" }).webDir, path.resolve("web/dist"));
@@ -124,14 +94,25 @@ describe("loadConfig", () => {
     assert.equal(isLocalDatabaseUrl("postgres:///pos"), false);
     assert.equal(isLocalDatabaseUrl("postgres://u@127.0.0.1/pos?hostaddr=192.0.2.5"), false);
   });
-  it("HOST는 127.0.0.1만, tailnet 쪽은 HTTPS_PORT로 따로 연다", () => {
-    assert.equal(loadConfig({ ...base, HTTPS_PORT: "8443" }).httpsPort, 8443);
+  it("HOST는 127.0.0.1만", () => {
     assert.throws(() => loadConfig({ ...base, HOST: "0.0.0.0" }), ConfigError);
     assert.throws(() => loadConfig({ ...base, HOST: "192.0.2.7" }), ConfigError);
-    assert.throws(() => loadConfig({ ...base, HTTPS_PORT: "0" }), ConfigError);
   });
-  it("#14부터 pos setup이 쓰던 IDENTITY_MODE=direct는 그대로 받고, 다른 값은 거절한다", () => {
-    assert.equal(loadConfig({ ...base, IDENTITY_MODE: "direct" }).httpsPort, 443);
+  it("PUBLIC_ACCESS는 on이나 off만, PUBLIC_PORT는 PORT와 달라야 한다", () => {
+    assert.equal(loadConfig({ ...base, PUBLIC_ACCESS: " On " }).publicAccess, true);
+    assert.equal(loadConfig({ ...base, PUBLIC_ACCESS: "off" }).publicAccess, false);
+    assert.equal(loadConfig({ ...base, PUBLIC_ACCESS: "" }).publicAccess, false);
+    assert.throws(() => loadConfig({ ...base, PUBLIC_ACCESS: "yes" }), /PUBLIC_ACCESS/);
+    // 메인 PC 전용 포트를 밖으로 잇는 설정은 꺼져 있어도 받지 않는다.
+    assert.throws(() => loadConfig({ ...base, PUBLIC_PORT: "3000" }), /PUBLIC_PORT/);
+    assert.throws(() => loadConfig({ ...base, PUBLIC_PORT: "0" }), /PUBLIC_PORT/);
+    // 예전에 PORT=3001로 깐 PC도 업데이트한 뒤 그대로 켜진다.
+    assert.equal(loadConfig({ ...base, PORT: "3001" }).publicPort, 3002);
+    // 예전 PUBLIC_URL 줄은 보지 않는다. 그것만으로 열리지 않는다.
+    assert.equal(loadConfig({ ...base, PUBLIC_URL: "https://main-pc.example.ts.net" }).publicAccess, false);
+  });
+  it("예전 설정 파일의 IDENTITY_MODE=direct와 HTTPS_PORT 등은 그대로 두고 켜지고, IDENTITY_MODE의 다른 값은 거절한다", () => {
+    assert.equal(loadConfig({ ...base, IDENTITY_MODE: "direct", HTTPS_PORT: "443", MAX_DEVICES_PER_USER: "3" }).port, 3000);
     assert.throws(() => loadConfig({ ...base, IDENTITY_MODE: "proxy" }), /IDENTITY_MODE 값이 올바르지 않아요/);
   });
   it("예전 serve 설정이 남아 있으면 무엇을 고칠지 알리고 멈춘다", () => {

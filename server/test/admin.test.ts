@@ -8,18 +8,17 @@ import { createApp } from "../src/app.js";
 import { createDecryptor, DumpFailedError, DumpUnavailableError, type DumpRun, type DumpSource } from "../src/backup.js";
 import type { Pool } from "../src/db.js";
 import { purgeOldData, runRetentionChecks } from "../src/retention.js";
-import { createTestDb } from "./helpers/db.js";
-import { FakeTailnet, PEER_HEADER, peerFromHeader } from "./helpers/fake.js";
+import { AUDIT_DATA, createTestDb } from "./helpers/db.js";
+import { signIn } from "./helpers/fake.js";
 
 // 계정·고객은 모두 가짜다(지어낸 이름, example.com, 100.64.0.0/10).
 let db: Awaited<ReturnType<typeof createTestDb>>;
 let pool: Pool;
-let net: FakeTailnet;
 let app: ReturnType<typeof createApp>;
 let clock: Date;
 let dump: DumpSource | undefined;
-let staff: { ip: string; login: string };
-let manager: { ip: string; login: string };
+let staff: { cookie: string; login: string };
+let manager: { cookie: string; login: string };
 
 before(async () => {
   db = await createTestDb();
@@ -32,9 +31,7 @@ after(async () => {
 function makeApp(opts: { exportMax?: number; backupStallMs?: number } = {}) {
   app = createApp({
     pool,
-    whois: net,
-    remoteAddressOf: peerFromHeader,
-    maxDevicesPerUser: 3,
+    origin: "local",
     logError: (e) => {
       if (process.env.SHOW_ERRORS) console.error(e);
     },
@@ -50,7 +47,6 @@ beforeEach(async () => {
     `TRUNCATE notifications, audit_logs, approvals, devices, login_events, users, provision_exchanges, provision_items, provisions, visits,
               customers, products, category_policies, deleted_provision_requests RESTART IDENTITY CASCADE`,
   );
-  net = new FakeTailnet();
   // 2026-12-16(수) 10:00 KST
   clock = new Date("2026-12-16T01:00:00Z");
   dump = undefined;
@@ -59,9 +55,9 @@ beforeEach(async () => {
   manager = await makeUser("manager@example.com", "manager", "관리 나");
 });
 
-function as(u: { ip: string }) {
+function as(u: { cookie: string }) {
   const agent = request(app);
-  const wrap = (r: request.Test) => r.set(PEER_HEADER, u.ip);
+  const wrap = (r: request.Test) => r.set("Cookie", u.cookie);
   return {
     get: (p: string, q: object = {}) => wrap(agent.get(p)).query(q),
     post: (p: string, body?: object) => wrap(agent.post(p)).send(body ?? {}),
@@ -71,10 +67,10 @@ function as(u: { ip: string }) {
 
 async function makeUser(login: string, role: "staff" | "manager", name = "Test") {
   await pool.query("INSERT INTO users(tailscale_login, display_name, role, status, approved_at) VALUES ($1, $2, $3, 'active', now())", [login, name, role]);
-  const ip = net.addDevice(login);
-  const me = await as({ ip }).get("/api/me");
+  const cookie = await signIn(pool, login);
+  const me = await as({ cookie }).get("/api/me");
   assert.equal(me.body.state, "ok");
-  return { ip, login };
+  return { cookie, login };
 }
 
 async function customer(name: string, status = "지원", createdAt = "2020-01-01T00:00:00Z") {
@@ -112,14 +108,13 @@ describe("관리 화면 권한", () => {
 });
 
 describe("탭 배지", () => {
-  it("대기 계정·대기 요청·열린 알림 수", async () => {
-    await pool.query("INSERT INTO users(tailscale_login, status) VALUES ('new1@example.com', 'pending'), ('new2@example.com', 'pending')");
+  it("대기 요청·열린 알림 수", async () => {
     await pool.query("INSERT INTO approvals(type, requested_by, status) VALUES ('customer_add', 'staff@example.com', 'pending'), ('customer_add', 'staff@example.com', 'rejected')");
     await pool.query("INSERT INTO notifications(kind) VALUES ('idle_device'), ('idle_device')");
     await pool.query("UPDATE notifications SET resolved_at = now() WHERE id = 1");
     const r = await as(manager).get("/api/admin/summary");
     assert.equal(r.status, 200);
-    assert.deepEqual(r.body, { pendingUsers: 2, pendingApprovals: 1, openNotifications: 1 });
+    assert.deepEqual(r.body, { pendingApprovals: 1, openNotifications: 1 });
   });
 });
 
@@ -193,7 +188,7 @@ describe("감사 로그", () => {
     const req = (
       await pool.query<{ id: number }>("INSERT INTO approvals(type, requested_by, payload) VALUES ('customer_add', 'staff@example.com', '{\"customer\":{\"name\":\"새소리\"}}') RETURNING id")
     ).rows[0]!.id;
-    const dev = (await pool.query<{ id: number; node_name: string }>("SELECT id, node_name FROM devices ORDER BY id LIMIT 1")).rows[0]!;
+    const dev = (await pool.query<{ id: number; name: string }>("SELECT id, name FROM devices ORDER BY id LIMIT 1")).rows[0]!;
     const add = (type: string, data: object) => pool.query("INSERT INTO audit_logs(type, actor, data) VALUES ($1, 'manager@example.com', $2)", [type, JSON.stringify(data)]);
     await add("customer_update", { customerId: c });
     await add("customer_delete", { customerId: 999_999 });
@@ -207,7 +202,7 @@ describe("감사 로그", () => {
     assert.deepEqual(
       r.body.logs.map((l: { type: string; subject: string | null; device: string | null }) => [l.type, l.subject, l.device]),
       [
-        ["device_revoked", null, dev.node_name],
+        ["device_revoked", null, dev.name],
         ["approval_approved", "새소리", null],
         ["product_deleted", "지운 상품", null],
         ["product_updated", "두유", null],
@@ -403,7 +398,7 @@ describe("방문 기록 백업", () => {
       { day: "2026-12-16", customerId: a, customerRef: String(a), name: "가나다" },
     ]);
     // 내려받은 사람과 건수가 감사 기록에 남는다.
-    const log = await pool.query(`SELECT actor, data FROM audit_logs WHERE type = 'visit_backup'`);
+    const log = await pool.query(`SELECT actor, ${AUDIT_DATA} FROM audit_logs WHERE type = 'visit_backup'`);
     assert.deepEqual(log.rows, [{ actor: "manager@example.com", data: { from: "2026-12-01", to: "2026-12-16", count: 4 } }]);
     assert.equal((await as(manager).get("/api/admin/audit-logs", { group: "data" })).body.logs[0].type, "visit_backup");
     assert.equal((await as(manager).get("/api/admin/backup/visits", { from: "2026-12-16", to: "2026-12-01" })).status, 400);
@@ -492,7 +487,7 @@ describe("오래된 기록 정리(3년)", () => {
     assert.equal((await pool.query("SELECT 1 FROM provision_items WHERE provision_id = $1", [oldP])).rowCount, 0);
     assert.deepEqual((await pool.query("SELECT visit_date::text AS d FROM visits")).rows, [{ d: "2023-12-16" }]);
     assert.deepEqual((await pool.query("SELECT status FROM approvals ORDER BY id")).rows.map((x) => x.status), ["pending", "rejected"]);
-    const log = (await pool.query("SELECT actor, data FROM audit_logs WHERE type = 'records_purged'")).rows[0];
+    const log = (await pool.query(`SELECT actor, ${AUDIT_DATA} FROM audit_logs WHERE type = 'records_purged'`)).rows[0];
     assert.equal(log.actor, "manager@example.com");
     assert.deepEqual(log.data, { cutoff: "2023-12-16", ...ONE_EACH, customers: 0 });
     assert.deepEqual(r.body.customers, { deleted: 0, skipped: 0 });
@@ -557,7 +552,7 @@ describe("오래된 비활성 고객(#45: 기록 정리에 합침)", () => {
     assert.deepEqual(r.body.customers, { deleted: 1, skipped: 0 });
     assert.deepEqual([r.body.deleted.provisions, r.body.deleted.visits], [1, 1]);
     assert.deepEqual(await left(), []);
-    const log = (await pool.query("SELECT data FROM audit_logs WHERE type = 'records_purged'")).rows;
+    const log = (await pool.query(`SELECT ${AUDIT_DATA} FROM audit_logs WHERE type = 'records_purged'`)).rows;
     assert.equal(log.length, 1);
     assert.equal(log[0].data.customers, 1);
   });
@@ -716,7 +711,9 @@ describe("정리 알림 확인", () => {
   it("지울 기록·고객, 90일 넘게 안 쓴 기기를 한 번씩만 알린다", async () => {
     const c = await customer("가", "중단");
     await prov(c, "2020-01-01T00:00:00Z");
-    await pool.query("UPDATE devices SET last_seen = '2026-09-01' WHERE user_id = (SELECT id FROM users WHERE tailscale_login = 'staff@example.com')");
+    // 메인 PC는 오래 안 써도 알리지 않는다.
+    await pool.query("UPDATE devices SET last_used_at = '2026-09-01'");
+    await pool.query("INSERT INTO devices(kind, name, status, public_key, key_id, last_used_at) VALUES ('shared', '창구 2번', 'active', 'k', 'k', '2026-09-01')");
     const first = await runRetentionChecks(pool, clock);
     assert.equal(first.oldCustomers, 1);
     assert.equal(first.idleDevices, 1);
@@ -726,9 +723,9 @@ describe("정리 알림 확인", () => {
     // 오래된 비활성 고객은 따로 알리지 않고 3년 정리 알림에 수를 함께 적는다(#45)
     assert.deepEqual(open.map((n) => n.kind), ["old_records", "idle_device"]);
     assert.equal(open[0].detail.customers, 1);
-    assert.deepEqual(Object.keys(open[1].detail).sort(), ["deviceId", "nodeName", "userId"]);
+    assert.deepEqual(Object.keys(open[1].detail).sort(), ["deviceId", "nodeName"]);
     // 기기를 다시 쓰면 그 알림은 닫힌다. 지울 것이 없어지면 정리 알림도 닫힌다(정리하지 않았으므로 확인한 사람은 없음).
-    await pool.query("UPDATE devices SET last_seen = now()");
+    await pool.query("UPDATE devices SET last_used_at = now()");
     await pool.query("UPDATE customers SET status = '지원' WHERE id = $1", [c]);
     await runRetentionChecks(pool, clock);
     assert.equal((await pool.query("SELECT detail FROM notifications WHERE kind = 'old_records'")).rows[0].detail.customers, 0);
@@ -819,7 +816,7 @@ describe("백업 내보내기", () => {
     // 감사 기록은 응답을 다 보낸 뒤 남는다
     let log;
     for (let i = 0; i < 50 && !log; i++) {
-      log = (await pool.query("SELECT actor, data FROM audit_logs WHERE type = 'backup_exported'")).rows[0];
+      log = (await pool.query(`SELECT actor, ${AUDIT_DATA} FROM audit_logs WHERE type = 'backup_exported'`)).rows[0];
       if (!log) await new Promise((res) => setTimeout(res, 20));
     }
     assert.equal(log.actor, "manager@example.com");
@@ -860,7 +857,7 @@ describe("백업 내보내기", () => {
       const { port } = server.address() as { port: number };
       const got = await new Promise<{ status: number; body: Buffer; complete: boolean }>((resolve, reject) => {
         const req = http.request(
-          { host: "127.0.0.1", port, method: "POST", path: "/api/admin/backup/export", headers: { "Content-Type": "application/json", [PEER_HEADER]: manager.ip } },
+          { host: "127.0.0.1", port, method: "POST", path: "/api/admin/backup/export", headers: { "Content-Type": "application/json", Cookie: manager.cookie } },
           (res) => {
             const chunks: Buffer[] = [];
             res.on("data", (c: Buffer) => chunks.push(c));
@@ -894,7 +891,7 @@ describe("백업 내보내기", () => {
       const { port } = server.address() as { port: number };
       const complete = await new Promise<boolean>((resolve) => {
         const req = http.request(
-          { host: "127.0.0.1", port, method: "POST", path: "/api/admin/backup/export", headers: { "Content-Type": "application/json", [PEER_HEADER]: manager.ip } },
+          { host: "127.0.0.1", port, method: "POST", path: "/api/admin/backup/export", headers: { "Content-Type": "application/json", Cookie: manager.cookie } },
           (res) => {
             res.resume();
             res.on("close", () => resolve(res.complete));
@@ -926,7 +923,7 @@ describe("백업 내보내기", () => {
       const { port } = server.address() as { port: number };
       await new Promise<void>((resolve) => {
         const req = http.request(
-          { host: "127.0.0.1", port, method: "POST", path: "/api/admin/backup/export", headers: { "Content-Type": "application/json", [PEER_HEADER]: manager.ip } },
+          { host: "127.0.0.1", port, method: "POST", path: "/api/admin/backup/export", headers: { "Content-Type": "application/json", Cookie: manager.cookie } },
           (res) => {
             res.resume();
             res.on("close", () => resolve());

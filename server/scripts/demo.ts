@@ -1,22 +1,25 @@
 /**
- * 화면 확인용 데모 서버. 가짜 tailnet과 가짜 데이터만 쓴다(실제 고객·직원 데이터 금지).
+ * 화면 확인용 데모 서버. 가짜 데이터만 쓴다(실제 고객·직원 데이터 금지).
  *
  *   TEST_DATABASE_URL=postgres://postgres@127.0.0.1:5432/postgres npm run demo -w server
  *
- * 임시 DB를 만들어 가짜 계정·기기를 넣고, 127.0.0.1:3100에서 web/dist를 함께 내보낸다.
- * http://127.0.0.1:3100/__demo 에서 누구로 접속할지 고른다. 끝내면(Ctrl+C) 임시 DB를 지운다.
+ * 임시 DB를 만들어 가짜 직원·PC를 넣고, 127.0.0.1에 두 포트를 연다. 끝내면(Ctrl+C) 임시 DB를 지운다.
+ * - http://127.0.0.1:3100  메인 PC. /__demo 에서 누구로 들어갈지 고르면 PIN 없이 바로 들어간다.
+ * - http://localhost:3101  다른 PC. 메인 PC의 관리 화면에서 만든 등록 링크나 번호로 등록해 본다(꼭 localhost로 연다).
  * 배포 빌드(dist)에는 들어가지 않는다.
  */
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import express from "express";
+import { AccessHub } from "../src/access-hub.js";
 import { createApp } from "../src/app.js";
 import { dayKey, kstDate, periodKey, quarterKey } from "../src/kst.js";
-import type { WhoIs, WhoIsResult } from "../src/tailscale/whois.js";
+import { hashPin } from "../src/pin.js";
 import { createTestDb } from "../test/helpers/db.js";
+import { signIn } from "../test/helpers/fake.js";
 
-// 실제 메인 PC에서 잘못 켜는 일을 막는다(이 서버는 누구든 관리직으로 들여보낸다).
+// 실제 메인 PC에서 잘못 켜는 일을 막는다(이 서버는 누구든 책임자로 들여보낸다).
 // 메인 PC는 보통 설정 파일(POS_ENV_FILE이나 .env)로 DB를 정하므로 그것도 본다.
 if (
   process.env.NODE_ENV === "production" ||
@@ -31,81 +34,50 @@ if (
 const PORT = Number(process.env.DEMO_PORT ?? 3100);
 const webDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..", "web", "dist");
 
-// 가짜 기기. IP는 100.64.0.0/10 안의 예시 값, 계정은 example.com.
-const nodes: Record<string, WhoIsResult & { ip: string }> = {};
-function node(key: string, login: string, displayName: string, nodeName: string, os: string) {
-  const n = Object.keys(nodes).length + 1;
-  nodes[key] = { ip: `100.64.10.${n}`, nodeId: `nDEMO${n}CNTRL`, nodeName, os, tags: [], login, displayName };
-}
-node("kimDesk", "kim.manager@example.com", "김관리", "office-desk-1", "windows");
-node("kimLaptop", "kim.manager@example.com", "김관리", "kim-laptop", "macOS");
-node("kimOld", "kim.manager@example.com", "김관리", "old-tablet", "android");
-node("leeDesk", "lee.staff@example.com", "이사무", "office-desk-2", "windows");
-node("leeLost", "lee.staff@example.com", "이사무", "lee-phone", "iOS");
-node("park", "park.new@example.com", "박신규", "front-desk", "windows");
-node("choi", "choi.paused@example.com", "최중지", "choi-pc", "windows");
-node("han1", "han.busy@example.com", "한다기", "han-desk", "windows");
-node("han2", "han.busy@example.com", "한다기", "han-laptop", "windows");
-node("han3", "han.busy@example.com", "한다기", "han-tablet", "android");
-node("han4", "han.busy@example.com", "한다기", "han-new-pc", "windows");
-// 이사무의 사무실 PC를 다른 계정으로 쓰려는 경우
-node("jungOnLee", "jung.other@example.com", "정다른", "office-desk-2", "windows");
-nodes.jungOnLee!.nodeId = nodes.leeDesk!.nodeId;
-
-const personas: Record<string, { label: string; node: string }> = {
-  manager: { label: "관리직(김관리)", node: "kimDesk" },
-  staff: { label: "사무직(이사무)", node: "leeDesk" },
-  pending: { label: "처음 접속, 승인 대기(박신규)", node: "park" },
-  disabled: { label: "사용 중지 계정(최중지)", node: "choi" },
-  limit: { label: "기기 수 초과(한다기의 4번째 기기)", node: "han4" },
-  conflict: { label: "다른 계정에 등록된 기기(정다른)", node: "jungOnLee" },
-  blocked: { label: "관리직이 해제한 기기(이사무의 휴대폰)", node: "leeLost" },
+const personas: Record<string, { label: string; login: string }> = {
+  manager: { label: "책임자(김관리)", login: "kim.manager@example.com" },
+  staff: { label: "담당자(이사무)", login: "lee.staff@example.com" },
 };
-
-const whois: WhoIs = {
-  async lookup(ip) {
-    const n = Object.values(nodes).find((x) => x.ip === ip);
-    return n ? { ...n } : null;
-  },
-};
+/** 데모 직원들의 PIN. */
+const DEMO_PIN = "482913";
 
 const db = await createTestDb();
 const q = (sql: string, params: unknown[] = []) => db.pool.query(sql, params);
 
-async function user(login: string, name: string, role: string, status: string): Promise<number> {
+const pinHash = await hashPin(DEMO_PIN);
+async function user(login: string, name: string, role: string, status = "active"): Promise<number> {
   const { rows } = await q(
-    `INSERT INTO users(tailscale_login, display_name, role, status, approved_at, created_at)
-     VALUES ($1, $2, $3, $4, CASE WHEN $4 <> 'pending' THEN now() - interval '40 days' END, now() - interval '60 days') RETURNING id`,
-    [login, name, role, status],
+    `INSERT INTO users(tailscale_login, display_name, role, status, pin_hash, approved_at, created_at)
+     VALUES ($1, $2, $3, $4, $5, now() - interval '40 days', now() - interval '60 days') RETURNING id`,
+    [login, name, role, status, pinHash],
   );
   return rows[0].id;
 }
-async function device(userId: number, key: string, opts: { status?: string; blocked?: boolean; daysAgo?: number; by?: number } = {}) {
-  const n = nodes[key]!;
-  const days = opts.daysAgo ?? 0;
-  await q(
-    `INSERT INTO devices(user_id, node_id, node_name, os, status, first_seen, last_seen, revoked_by, revoked_at, blocked)
-     VALUES ($1, $2, $3, $4, $5, now() - interval '50 days', now() - make_interval(days => $6), $7,
-             CASE WHEN $5 = 'revoked' THEN now() - make_interval(days => $6) END, $8)`,
-    [userId, n.nodeId, n.nodeName, n.os, opts.status ?? "active", days, opts.by ?? null, opts.blocked ?? false],
+/** 이미 등록된 PC. 키는 지어낸 것이라 실제로 들어올 수는 없고 목록에만 보인다. */
+async function device(name: string, opts: { managers?: number[]; suspended?: boolean; daysAgo?: number; browser?: string; os?: string } = {}) {
+  const { rows } = await q(
+    `INSERT INTO devices(kind, name, status, registered_by, registered_at, last_used_at, stopped_by, stopped_at, public_key, key_id, browser, os)
+     VALUES ($1, $2, $3, $4, now() - interval '50 days', now() - make_interval(days => $5), $6, CASE WHEN $6::bigint IS NOT NULL THEN now() - make_interval(days => $5) END,
+             'demo', $7, $8, $9) RETURNING id`,
+    [opts.managers ? "managers" : "shared", name, opts.suspended ? "suspended" : "active", kim, opts.daysAgo ?? 0, opts.suspended ? kim : null, `demo-${name}`, opts.browser ?? "크롬", opts.os ?? "Windows"],
   );
+  await q("INSERT INTO device_managers(device_id, user_id) SELECT $1, unnest($2::bigint[])", [rows[0].id, opts.managers ?? []]);
 }
 
-const kim = await user("kim.manager@example.com", "김관리", "manager", "active");
-const lee = await user("lee.staff@example.com", "이사무", "staff", "active");
-const choi = await user("choi.paused@example.com", "최중지", "staff", "disabled");
-const han = await user("han.busy@example.com", "한다기", "staff", "active");
-await user("jung.other@example.com", "정다른", "staff", "active");
-await device(kim, "kimDesk");
-await device(kim, "kimLaptop", { daysAgo: 3 });
-await device(kim, "kimOld", { status: "revoked", daysAgo: 20, by: kim });
-await device(lee, "leeDesk", { daysAgo: 1 });
-await device(lee, "leeLost", { status: "revoked", blocked: true, daysAgo: 5, by: kim });
-await device(choi, "choi", { daysAgo: 30 });
-await device(han, "han1");
-await device(han, "han2", { daysAgo: 2 });
-await device(han, "han3", { daysAgo: 9 });
-await q(`INSERT INTO notifications(kind, detail) VALUES ('device_self_revoked', $1)`, [JSON.stringify({ user_id: lee })]);
+const kim = await user("kim.manager@example.com", "김관리", "manager");
+const lee = await user("lee.staff@example.com", "이사무", "staff");
+await user("choi.paused@example.com", "최중지", "staff", "disabled");
+await user("han.busy@example.com", "한다기", "staff");
+const jung = await user("jung.other@example.com", "정다른", "manager");
+const nam = await user("nam.temp@example.com", "남임시", "staff");
+const oh = await user("oh.locked@example.com", "오잠김", "staff");
+await q("UPDATE users SET pin_must_change = true WHERE id = $1", [nam]);
+await q("UPDATE users SET pin_failed = 5, pin_locked_at = now() - interval '2 hours' WHERE id = $1", [oh]);
+await device("창구 1번 PC", { browser: "엣지" });
+await device("창구 2번 PC", { daysAgo: 1 });
+await device("상담실 PC", { daysAgo: 20, suspended: true });
+await device("김관리 노트북", { daysAgo: 3, managers: [kim], os: "Mac 또는 iPad", browser: "사파리" });
+await device("책임자 책상 PC", { managers: [kim, jung] });
 
 // 물품 제공 화면용 가짜 상품·고객. 바코드는 매장 내부용 앞자리(200)로 만든 가짜 EAN-13.
 function fakeEan(n: number): string {
@@ -223,60 +195,42 @@ await q("UPDATE approvals SET status = 'rejected', decided_by = 'kim.manager@exa
 await q("INSERT INTO notifications(kind, user_id, detail) VALUES ('request_rejected', $1, $2)", [lee, JSON.stringify({ approvalId: rejected, type: "customer_add", hasNote: true })]);
 await q("INSERT INTO backup_runs(kind, started_at, finished_at, ok, size) VALUES ('nightly', now() - interval '8 hours', now() - interval '8 hours', true, 48000000)");
 
+const PUBLIC_PORT = PORT + 1;
+const hub = new AccessHub(db.pool, { publicOrigin: `http://localhost:${PUBLIC_PORT}`, log: (m) => console.log(m) });
+const shared = { pool: db.pool, hub, webDir, logError: (err: unknown) => console.error(err) };
+
 const outer = express();
 outer.disable("x-powered-by");
 
-// 누구로 접속할지 고르는 쪽. 실제 앱에는 없다.
+// 누구로 들어갈지 고르는 쪽. 실제 앱에는 없다.
 outer.get("/__demo", (_req, res) => {
   const links = Object.entries(personas)
     .map(([k, p]) => `<li><a href="/__demo/as/${k}">${p.label}</a></li>`)
     .join("");
-  res.type("html").send(`<!doctype html><meta charset="utf-8"><title>데모 접속</title><h1>누구로 접속할까요?</h1><ul>${links}</ul>`);
+  res.type("html").send(`<!doctype html><meta charset="utf-8"><title>데모 접속</title><h1>누구로 들어갈까요?</h1><ul>${links}<li><a href="/__demo/as/none">직원 고르기부터(PIN ${DEMO_PIN})</a></li></ul>`);
 });
-outer.get("/__demo/as/:who", (req, res) => {
-  const who = req.params.who;
-  if (!personas[who]) {
-    res.status(404).send("없는 데모 사용자");
-    return;
-  }
-  res.cookie("demo_as", who, { httpOnly: true, sameSite: "strict" }).redirect("/");
+outer.get("/__demo/as/:who", async (req, res) => {
+  const p = personas[req.params.who];
+  // none: 끝난 세션처럼 아무 값이나 넣어 직원 고르기로.
+  const cookie = p ? await signIn(db.pool, p.login) : "pos_pin_local=none";
+  res.append("Set-Cookie", `${cookie}; Path=/; HttpOnly; SameSite=Strict`).redirect("/");
 });
-
-// 고른 사람의 기기에서 접속한 것처럼, 그 기기의 tailnet 주소를 소켓 주소 대신 넘긴다(실제 앱과 같은 direct 방식).
-// 아직 고르지 않았으면 고르는 쪽으로.
-const demoPeer = new WeakMap<express.Request, string>();
-outer.use((req, res, next) => {
-  const who = /(?:^|;\s*)demo_as=([a-z]+)/.exec(req.headers.cookie ?? "")?.[1];
-  const persona = who ? personas[who] : undefined;
-  if (!persona) {
-    if (req.path.startsWith("/api")) res.status(401).json({ error: "DEMO", message: "/__demo에서 접속할 사람을 고르세요." });
-    else res.redirect("/__demo");
-    return;
-  }
-  demoPeer.set(req, nodes[persona.node]!.ip);
-  next();
-});
-
-outer.use(
-  createApp({
-    pool: db.pool,
-    whois,
-    remoteAddressOf: (req) => demoPeer.get(req),
-    maxDevicesPerUser: 3,
-    webDir,
-    logError: (err) => console.error(err),
-  }),
-);
+outer.use(createApp({ ...shared, origin: "local" }));
 
 const server = outer.listen(PORT, "127.0.0.1", () => {
-  console.log(`데모: http://127.0.0.1:${PORT}/__demo (가짜 데이터, Ctrl+C로 끝내면 임시 DB 삭제)`);
+  console.log(`데모(메인 PC): http://127.0.0.1:${PORT}/__demo (가짜 데이터, Ctrl+C로 끝내면 임시 DB 삭제)`);
+});
+const other = createApp({ ...shared, origin: "public" }).listen(PUBLIC_PORT, "127.0.0.1", () => {
+  console.log(`데모(다른 PC): http://localhost:${PUBLIC_PORT}/`);
 });
 const stop = () => {
   // 브라우저가 붙잡고 있는 연결도 끊어야 close가 끝나고 임시 DB가 지워진다.
   server.close(() => {
     void db.drop().then(() => process.exit(0));
   });
+  other.close();
   server.closeAllConnections();
+  other.closeAllConnections();
 };
 process.once("SIGINT", stop);
 process.once("SIGTERM", stop);

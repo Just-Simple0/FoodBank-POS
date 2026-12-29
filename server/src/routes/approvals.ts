@@ -28,7 +28,7 @@ const TARGET_ID = "CASE WHEN a.target_id ~ '^[0-9]{1,18}$' THEN a.target_id::big
 /**
  * 책임자의 승인 화면에만 싣는 것(4판 AD-01·AD-02).
  * - saved_note: 담당자가 이 요청과 함께 고쳐 바로 저장된 비고(#34). 한 트랜잭션이라 감사 기록의 시각이 요청 시각과 같다.
- * - from_main_pc: 메인 PC(공용 계정의 기기)에서 고른 직원으로 보낸 요청.
+ * - from_device: 요청을 보낸 PC의 지금 이름. from_main_pc: 그 PC가 메인 PC인지.
  * - batch: 한 번에 함께 보낸 고객 등록(#38). 한 트랜잭션으로 들어와 요청 시각이 같다.
  * - provision: 제공 요청의 지금 제공 내역. target_gone: 대상이 그사이 지워졌는지.
  */
@@ -37,10 +37,7 @@ const MANAGER_COLS = `,
                 SELECT COALESCE(l.data->>'to', '') FROM audit_logs l
                  WHERE l.type = 'customer_note_changed' AND l.created_at = a.requested_at AND l.actor = a.requested_by AND l.data->>'customerId' = a.target_id LIMIT 1
               ) END AS saved_note,
-              EXISTS (
-                SELECT 1 FROM audit_logs l
-                 WHERE l.type = 'approval_requested' AND l.created_at = a.requested_at AND l.data->>'approvalId' = a.id::text AND l.data ? 'shared_device_id'
-              ) AS from_main_pc,
+              fd.name AS from_device, fd.kind = 'main' AS from_main_pc,
               CASE WHEN a.type = 'customer_add' THEN (
                 SELECT jsonb_agg(jsonb_build_object('id', b.id, 'name', b.payload->'customer'->>'name', 'status', b.status) ORDER BY b.id) FROM approvals b
                  WHERE b.type = 'customer_add' AND b.requested_by = a.requested_by AND b.requested_at = a.requested_at
@@ -57,6 +54,13 @@ const MANAGER_COLS = `,
                    WHEN a.type = 'product_delete' THEN NOT EXISTS (SELECT 1 FROM products p WHERE p.id = ${TARGET_ID})
                    ELSE false END AS target_gone`;
 
+/** 요청과 같은 트랜잭션에서 남긴 감사 기록에 어느 PC인지 있다. */
+const FROM_DEVICE_JOIN = `
+         LEFT JOIN LATERAL (
+           SELECT d.name, d.kind FROM audit_logs l JOIN devices d ON d.id::text = l.data->>'shared_device_id'
+            WHERE l.type = 'approval_requested' AND l.created_at = a.requested_at AND l.data->>'approvalId' = a.id::text LIMIT 1
+         ) fd ON true`;
+
 /**
  * 목록 화면용: 요청자·처리자 이름과, 고객 고치기·지우기 요청이면 대상 고객의 지금 이름도 함께 읽는다.
  * allSupport가 false면(담당자의 '내가 보낸 승인 요청') 지금 지원 중인 고객의 이름·생년월일만 싣는다.
@@ -67,11 +71,13 @@ export function approvalSelect(allStatuses: boolean): string {
   return `SELECT ${COLS.split(", ").map((c) => `a.${c}`).join(", ")}, ru.display_name AS requested_by_name, du.display_name AS decided_by_name,
               CASE WHEN ${visible} THEN tc.name END AS target_name,
               CASE WHEN ${visible} THEN to_char(tc.birth, 'YYYY-MM-DD') END AS target_birth,
+              CASE WHEN a.changes ? 'handledBy' THEN ${handlerNameSql("a.changes->'handledBy'->>'from'")} END AS handler_from,
+              CASE WHEN a.changes ? 'handledBy' THEN ${handlerNameSql("a.changes->'handledBy'->>'to'")} END AS handler_to,
               (tc.id IS NOT NULL AND NOT (${visible})) AS target_hidden${allStatuses ? MANAGER_COLS : ""}
          FROM approvals a
          LEFT JOIN users ru ON ru.tailscale_login = a.requested_by
          LEFT JOIN users du ON du.tailscale_login = a.decided_by
-         LEFT JOIN customers tc ON a.type IN ('customer_update', 'customer_delete') AND tc.id::text = a.target_id`;
+         LEFT JOIN customers tc ON a.type IN ('customer_update', 'customer_delete') AND tc.id::text = a.target_id${allStatuses ? FROM_DEVICE_JOIN : ""}`;
 }
 
 export type ApprovalListRow = ApprovalRow & {
@@ -80,12 +86,22 @@ export type ApprovalListRow = ApprovalRow & {
   target_name?: string | null;
   target_birth?: string | null;
   target_hidden?: boolean;
+  handler_from?: string | null;
+  handler_to?: string | null;
   saved_note?: string | null;
-  from_main_pc?: boolean;
+  from_device?: string | null;
+  from_main_pc?: boolean | null;
   batch?: { id: number; name: string | null; status: string }[] | null;
   provision?: { handledBy: string | null; handlerName: string | null; total: number; items: { name: string; quantity: number }[] } | null;
   target_gone?: boolean;
 };
+
+/** 처리자를 바꾸는 요청의 요약에 적어 둔 이름을, 이름을 바꾼 직원이면 지금 이름으로. 계정이 없는 옛 기록은 적힌 그대로. */
+function withHandlerNames(a: ApprovalListRow): unknown {
+  const p = a.payload as { summary?: Record<string, unknown> } | null;
+  if (!p?.summary || (!a.handler_from && !a.handler_to)) return a.payload;
+  return { ...p, summary: { ...p.summary, ...(a.handler_from ? { handlerName: a.handler_from } : {}), ...(a.handler_to ? { newHandlerName: a.handler_to } : {}) } };
+}
 
 export function approvalView(a: ApprovalListRow, forManager = true) {
   // 일괄 올리기 요청은 줄이 많아 목록에는 줄 수와 요약, 중단될 고객만 싣는다.
@@ -95,7 +111,7 @@ export function approvalView(a: ApprovalListRow, forManager = true) {
       ? (({ rows, stop, ...rest }: { rows?: unknown[]; stop?: unknown[] }) => ({ ...rest, rowCount: rows?.length ?? 0, ...(forManager && stop ? { stop } : {}) }))(
           a.payload as { rows?: unknown[]; stop?: unknown[] },
         )
-      : a.payload;
+      : withHandlerNames(a);
   return {
     id: a.id,
     type: a.type,
@@ -110,6 +126,7 @@ export function approvalView(a: ApprovalListRow, forManager = true) {
     ...(a.target_name !== undefined ? { target: a.target_name === null ? null : { name: a.target_name, birth: a.target_birth ?? null } } : {}),
     ...(a.target_hidden ? { targetHidden: true } : {}),
     ...(a.saved_note != null ? { savedNote: a.saved_note } : {}),
+    ...(a.from_device ? { fromDevice: a.from_device } : {}),
     ...(a.from_main_pc ? { fromMainPc: true } : {}),
     ...(a.batch && a.batch.length > 1 ? { batch: a.batch } : {}),
     ...(a.provision ? { provision: a.provision } : {}),

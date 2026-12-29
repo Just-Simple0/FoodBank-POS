@@ -258,21 +258,21 @@ export async function runRetentionChecks(pool: Pool, now: Date): Promise<{ oldRe
     const { oldRecords, oldCustomers } = await syncPurgeNotice(c, day);
 
     const idleBefore = new Date(now.getTime() - IDLE_DEVICE_DAYS * 86_400_000);
-    // 다시 쓰기 시작했거나 해제된 기기의 알림은 저절로 닫는다(누가 확인한 것은 아니므로 resolved_by 없음).
+    // 다시 쓰기 시작했거나 중지·삭제한 기기의 알림은 저절로 닫는다(누가 확인한 것은 아니므로 resolved_by 없음).
     await c.query(
       `UPDATE notifications n SET resolved_at = now()
         WHERE n.kind = 'idle_device' AND n.resolved_at IS NULL
-          AND NOT EXISTS (SELECT 1 FROM devices d WHERE d.id = (n.detail->>'deviceId')::bigint AND d.status = 'active' AND d.last_seen < $1)`,
+          AND NOT EXISTS (SELECT 1 FROM devices d WHERE d.id = (n.detail->>'deviceId')::bigint AND d.status = 'active' AND d.last_used_at < $1)`,
       [idleBefore],
     );
-    const { rows: idle } = await c.query<{ id: number; user_id: number; node_name: string }>(
-      `SELECT d.id, d.user_id, d.node_name FROM devices d
-        WHERE d.status = 'active' AND d.last_seen < $1
+    const { rows: idle } = await c.query<{ id: number; name: string }>(
+      `SELECT d.id, d.name FROM devices d
+        WHERE d.status = 'active' AND d.kind <> 'main' AND d.last_used_at < $1
           AND NOT EXISTS (SELECT 1 FROM notifications n WHERE n.kind = 'idle_device' AND n.resolved_at IS NULL AND n.detail->>'deviceId' = d.id::text)
         ORDER BY d.id`,
       [idleBefore],
     );
-    for (const d of idle) await notify(c, "idle_device", { deviceId: d.id, userId: d.user_id, nodeName: d.node_name });
+    for (const d of idle) await notify(c, "idle_device", { deviceId: d.id, nodeName: d.name });
     return { oldRecords, oldCustomers, idleDevices: idle.length };
   });
 }

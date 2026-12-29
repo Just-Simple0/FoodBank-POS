@@ -6,7 +6,7 @@ import type { Pool } from "../src/db.js";
 import type { UpdateStatus } from "../src/ops/update.js";
 import { syncUpdateNotice, UpdateBusyError, UpdateChecker, type UpdateControl, type UpdateMode } from "../src/update-check.js";
 import { createTestDb } from "./helpers/db.js";
-import { FakeTailnet, PEER_HEADER, peerFromHeader } from "./helpers/fake.js";
+import { signIn } from "./helpers/fake.js";
 
 // 책임자 화면 업데이트 안내. 계정은 모두 가짜(example.com, 100.64.0.0/10), 버전 확인·업데이트 작업도 가짜.
 let db: Awaited<ReturnType<typeof createTestDb>>;
@@ -115,36 +115,32 @@ describe("새 버전 알림", () => {
 });
 
 describe("책임자 화면 업데이트 API", () => {
-  let net: FakeTailnet;
   let app: ReturnType<typeof createApp>;
   let clock: Date;
   let control: FakeControl;
-  let staff: { ip: string; login: string };
-  let manager: { ip: string; login: string };
+  let staff: { cookie: string; login: string };
+  let manager: { cookie: string; login: string };
 
-  function as(u: { ip: string }) {
+  function as(u: { cookie: string }) {
     const agent = request(app);
-    const wrap = (r: request.Test) => r.set(PEER_HEADER, u.ip);
+    const wrap = (r: request.Test) => r.set("Cookie", u.cookie);
     return { get: (p: string) => wrap(agent.get(p)), post: (p: string) => wrap(agent.post(p)).send({}) };
   }
 
   async function makeUser(login: string, role: "staff" | "manager") {
     await pool.query("INSERT INTO users(tailscale_login, display_name, role, status, approved_at) VALUES ($1, $2, $3, 'active', now())", [login, "예시", role]);
-    const ip = net.addDevice(login);
-    assert.equal((await as({ ip }).get("/api/me")).body.state, "ok");
-    return { ip, login };
+    const cookie = await signIn(pool, login);
+    assert.equal((await as({ cookie }).get("/api/me")).body.state, "ok");
+    return { cookie, login };
   }
 
   beforeEach(async () => {
     await pool.query("TRUNCATE notifications, audit_logs, devices, login_events, users RESTART IDENTITY CASCADE");
-    net = new FakeTailnet();
     clock = new Date("2026-12-17T01:00:00Z");
     control = new FakeControl(() => clock);
     app = createApp({
       pool,
-      whois: net,
-      remoteAddressOf: peerFromHeader,
-      maxDevicesPerUser: 3,
+      origin: "local",
       logError: (e) => {
         if (process.env.SHOW_ERRORS) console.error(e);
       },

@@ -529,7 +529,7 @@ export function provisionsRouter(pool: Pool, deps: AccessDeps, now: () => Date):
     items: (await c.query<{ name: string; quantity: number }>("SELECT name, quantity FROM provision_items WHERE provision_id = $1 ORDER BY id", [o.id])).rows,
   });
 
-  /** 처리자를 바꾸는 요청의 요약에 넣을 이름. 요청한 뒤 계정 이름이 바뀌어도 요청할 때 고른 사람으로 보인다. */
+  /** 처리자를 바꾸는 요청의 요약에 넣을 이름. 요청한 뒤 직원 이름을 바꾸면 보여 줄 때 지금 이름으로 바꾼다(approvals.ts의 withHandlerNames). */
   const handlerNames = async (c: Client, from: string | null, to: string) => {
     const { rows } = await c.query<{ name: string | null }>(`SELECT ${handlerNameSql("$1::text")} AS name`, [from]);
     return { ...(rows[0]?.name ? { handlerName: rows[0].name } : {}), newHandlerName: to };

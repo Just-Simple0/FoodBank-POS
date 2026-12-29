@@ -1,18 +1,22 @@
 import assert from "node:assert/strict";
 import { after, before, beforeEach, describe, it } from "node:test";
-import request from "supertest";
+import type { PoolClient } from "pg";
+import { AccessHub } from "../src/access-hub.js";
 import { createApp } from "../src/app.js";
+import { cookieNames } from "../src/cookies.js";
 import type { Pool } from "../src/db.js";
 import { hashPin, verifyPin, weakPinReason } from "../src/pin.js";
 import { IDLE_GRACE_MS } from "../src/pin-session.js";
+import { Browser, PUBLIC_ORIGIN, PublicBrowser } from "./helpers/browser.js";
 import { createTestDb } from "./helpers/db.js";
-import { FakeTailnet, PEER_HEADER, peerFromHeader } from "./helpers/fake.js";
+import { signIn } from "./helpers/fake.js";
 
-// 메인 PC(공용 계정의 기기)에서 직원 고르기 + PIN. 모든 계정·기기는 가짜(example.com, 100.64.0.0/10)다.
+// 직원 고르기 + PIN. 모든 직원은 가짜다.
 let db: Awaited<ReturnType<typeof createTestDb>>;
 let pool: Pool;
-let net: FakeTailnet;
 let app: ReturnType<typeof createApp>;
+let outside: ReturnType<typeof createApp>;
+let hub: AccessHub;
 let clock: number;
 
 before(async () => {
@@ -25,41 +29,16 @@ after(async () => {
 
 const MIN = 60_000;
 const START = Date.UTC(2026, 11, 17, 1, 0, 0);
+const PIN = cookieNames.pin.local;
 
 beforeEach(async () => {
-  await pool.query("TRUNCATE notifications, audit_logs, pin_sessions, devices, login_events, users RESTART IDENTITY CASCADE");
-  net = new FakeTailnet();
+  await pool.query("TRUNCATE notifications, audit_logs, pin_sessions, device_invites, devices, login_events, users RESTART IDENTITY CASCADE");
   clock = START;
-  app = createApp({ pool, whois: net, remoteAddressOf: peerFromHeader, maxDevicesPerUser: 3, logError: () => undefined, now: () => new Date(clock) });
+  const now = () => new Date(clock);
+  hub = new AccessHub(pool, { publicOrigin: PUBLIC_ORIGIN, now });
+  app = createApp({ pool, origin: "local", hub, logError: () => undefined, now });
+  outside = createApp({ pool, origin: "public", hub, logError: () => undefined, now });
 });
-
-/** 그 tailnet 주소의 기기에서, 쿠키를 들고 요청하는 브라우저 하나. */
-function browser(ip: string) {
-  let cookie: string | null = null;
-  const agent = request(app);
-  const wrap = (r: request.Test) => {
-    r.set(PEER_HEADER, ip);
-    if (cookie) r.set("Cookie", cookie);
-    return r.then((res) => {
-      for (const c of (res.headers["set-cookie"] as unknown as string[] | undefined) ?? []) {
-        const [pair] = c.split(";");
-        cookie = c.includes("Max-Age=0") ? null : pair!;
-      }
-      return res;
-    });
-  };
-  return {
-    get: (p: string) => wrap(agent.get(p)),
-    post: (p: string, body?: object) => wrap(agent.post(p).send(body ?? {})),
-    patch: (p: string, body: object) => wrap(agent.patch(p).send(body)),
-    get cookie() {
-      return cookie;
-    },
-    set cookie(v: string | null) {
-      cookie = v;
-    },
-  };
-}
 
 async function addUser(login: string, name: string, role: "staff" | "manager") {
   const { rows } = await pool.query<{ id: number }>(
@@ -69,26 +48,13 @@ async function addUser(login: string, name: string, role: "staff" | "manager") {
   return rows[0]!.id;
 }
 
-/** 책임자 개인 기기, 공용 계정(책임자가 정함)이 로그인한 메인 PC, PIN을 받은 담당자·책임자. */
+/** boss: 이미 들어와 있는 책임자. main: 아직 아무도 고르지 않은 메인 PC의 브라우저. PIN을 받은 담당자·책임자. */
 async function setup() {
   await addUser("boss@example.com", "책임자", "manager");
-  const bossIp = net.addDevice("boss@example.com");
-  const boss = browser(bossIp);
-  assert.equal((await boss.get("/api/me")).body.state, "ok");
-
-  const officeId = await addUser("office@example.com", "사무실 공용", "staff");
-  const mainIp = net.addDevice("office@example.com");
-  const main = browser(mainIp);
-  const before = await main.get("/api/me");
-  assert.equal(before.body.state, "ok");
-  const mainDeviceId = before.body.device.id as number;
-  const r = await boss.post(`/api/admin/users/${officeId}/shared`, { shared: true });
-  assert.equal(r.status, 200, JSON.stringify(r.body));
-  assert.equal(r.body.user.sharedAccount, true);
-  // 목록과 같은 모양으로 돌려준다(PIN 상태와 기기 수 포함)
-  assert.deepEqual(r.body.user.pin, { set: false, mustChange: false, locked: false });
-  assert.equal(r.body.user.activeDevices, 1);
-
+  const boss = new Browser(app);
+  boss.cookies.set(...((await signIn(pool, "boss@example.com")).split("=") as [string, string]));
+  const main = new Browser(app);
+  const mainDeviceId = (await main.get("/api/me")).body.device.id as number;
   const staffId = await addUser("kim@example.com", "김사무", "staff");
   const managerId = await addUser("lee@example.com", "이관리", "manager");
   await addUser("nopin@example.com", "PIN없음", "staff");
@@ -98,10 +64,20 @@ async function setup() {
   ] as const) {
     assert.equal((await boss.post(`/api/admin/users/${id}/pin`, { pin })).status, 200);
   }
-  return { boss, main, mainIp, mainDeviceId, officeId, staffId, managerId };
+  await pool.query("UPDATE users SET pin_hash = NULL WHERE tailscale_login = 'nopin@example.com'");
+  return { boss, main, mainDeviceId, staffId, managerId };
 }
 
-async function login(main: ReturnType<typeof browser>, userId: number, pin: string, next?: string) {
+/** 여러 직원이 쓰는 PC로 등록한 하나. */
+async function sharedPc(boss: Browser) {
+  const made = await boss.post("/api/admin/device-invites", { kind: "shared", name: "창구 2번" });
+  assert.equal(made.status, 201, JSON.stringify(made.body));
+  const pc = await PublicBrowser.open(outside);
+  assert.equal((await pc.register({ code: made.body.code })).status, 201);
+  return pc;
+}
+
+async function login(main: Browser, userId: number, pin: string, next?: string) {
   const r = await main.post("/api/pin/login", { userId, pin });
   assert.equal(r.status, 200, JSON.stringify(r.body));
   if (next) assert.equal((await main.post("/api/me/pin", { current: pin, next })).status, 200);
@@ -118,33 +94,25 @@ describe("PIN 해시", () => {
   });
 });
 
-describe("공용 계정(메인 PC)", () => {
-  it("공용 계정으로 정하면 직원을 고르기 전에는 아무것도 열리지 않는다", async () => {
+describe("직원 고르기와 PIN", () => {
+  it("직원을 고르기 전에는 아무것도 열리지 않는다", async () => {
     const { main } = await setup();
     const me = await main.get("/api/me");
-    assert.equal(me.body.state, "pin_required");
-    assert.equal(me.body.shared, true);
+    assert.deepEqual(me.body, { state: "pin_required", user: null, device: { id: me.body.device.id, kind: "main", name: "메인 PC" }, pin: null });
     const c = await main.get("/api/customers");
     assert.equal(c.status, 403);
     assert.equal(c.body.error, "PIN_REQUIRED");
   });
 
-  it("직원 목록에는 PIN을 받은 사용 중 계정만, 공용 계정은 빼고 나온다", async () => {
+  it("직원 목록에는 PIN을 받은 사용 중 직원만 나온다", async () => {
     const { main, staffId, managerId } = await setup();
     const r = await main.get("/api/pin/staff");
     assert.equal(r.status, 200);
     assert.deepEqual(
       r.body.staff.map((s: { id: number }) => s.id).sort(),
-      [staffId, managerId].sort(),
+      [1, staffId, managerId].sort(),
     );
     assert.deepEqual(Object.keys(r.body.staff[0]).sort(), ["id", "locked", "name", "role"]);
-  });
-
-  it("공용 계정의 기기가 아니면 직원 목록을 볼 수 없다", async () => {
-    const { boss } = await setup();
-    const r = await boss.get("/api/pin/staff");
-    assert.equal(r.status, 409);
-    assert.equal(r.body.error, "NOT_SHARED");
   });
 
   it("임시 PIN으로 들어오면 PIN을 바꾸기 전에는 PIN 바꾸기만 열린다", async () => {
@@ -164,7 +132,7 @@ describe("공용 계정(메인 PC)", () => {
     assert.equal((await main.get("/api/customers")).status, 200);
   });
 
-  it("고른 직원으로 기록하고, 메인 PC와 세션을 함께 남긴다", async () => {
+  it("고른 직원으로 기록하고, 어느 PC의 어느 세션인지 함께 남긴다", async () => {
     const { main, mainDeviceId, staffId } = await setup();
     await login(main, staffId, "111111", "482913");
     const { rows } = await pool.query<{ type: string; actor: string; data: Record<string, unknown> }>(
@@ -216,10 +184,110 @@ describe("공용 계정(메인 PC)", () => {
     assert.equal(r.body.details.remaining, 4);
   });
 
-  it("공용 계정이나 PIN 없는 직원, 없는 번호는 고를 수 없다", async () => {
-    const { main, officeId } = await setup();
+  it("PC 하나에서 1분에 30번까지만 확인한다. 이미 쓰는 직원과 다른 PC는 그대로다", async () => {
+    const { boss, main, staffId } = await setup();
+    const pc = await sharedPc(boss);
+    const send = (b: Browser) => b.post("/api/pin/login", { userId: 9999, pin: "111111" });
+    const rs = await Promise.all(Array.from({ length: 40 }, () => send(main)));
+    assert.equal(rs.filter((r) => r.status === 404).length, 30);
+    assert.equal(rs.filter((r) => r.status === 429 && r.body.error === "TOO_MANY").length, 10);
+    assert.equal((await main.post("/api/pin/login", { userId: staffId, pin: "111111" })).status, 429);
+    assert.equal((await boss.get("/api/admin/users")).status, 200);
+    await login(pc, staffId, "111111", "482913");
+    // 막힌 시도는 틀린 것으로 세지 않는다.
+    assert.equal((await pool.query("SELECT pin_failed FROM users WHERE id = $1", [staffId])).rows[0].pin_failed, 0);
+    clock += MIN;
+    await login(main, staffId, "482913");
+  });
+
+  it("PIN을 확인하는 동안 DB 연결을 붙잡지 않는다", async () => {
+    const { main, staffId } = await setup();
+    await login(main, staffId, "111111");
+    const connect = pool.connect.bind(pool) as (...a: unknown[]) => Promise<PoolClient>;
+    let held = 0;
+    // pool.query도 안에서 connect를 부른다(콜백으로). 트랜잭션이 붙잡은 시간만 잰다.
+    pool.connect = (async (...a: unknown[]) => {
+      const c = await connect(...a);
+      if (a.length) return c;
+      const at = performance.now();
+      const release = c.release.bind(c);
+      c.release = (...b) => ((held += performance.now() - at), (c.release = release), release(...b));
+      return c;
+    }) as typeof pool.connect;
+    try {
+      for (const send of [
+        () => main.post("/api/me/pin", { current: "999999", next: "482913" }),
+        () => main.post("/api/pin/login", { userId: staffId, pin: "111111" }),
+      ]) {
+        const shares: number[] = [];
+        for (let i = 0; i < 4; i++) {
+          held = 0;
+          const at = performance.now();
+          await send();
+          shares.push(held / (performance.now() - at));
+        }
+        assert.ok(Math.min(...shares) < 0.5, shares.join(", "));
+      }
+    } finally {
+      pool.connect = connect;
+    }
+  });
+
+  it("여러 PC에서 한꺼번에 틀려도 5번이면 잠긴다", async () => {
+    const { boss, main, staffId } = await setup();
+    const pc = await sharedPc(boss);
+    const rs = await Promise.all(Array.from({ length: 12 }, (_, i) => (i % 2 ? main : pc).post("/api/pin/login", { userId: staffId, pin: i === 11 ? "111111" : "999999" })));
+    assert.deepEqual(rs.map((r) => r.status).sort(), [...Array(4).fill(401), ...Array(8).fill(423)]);
+    assert.equal((await pool.query("SELECT pin_failed FROM users WHERE id = $1", [staffId])).rows[0].pin_failed, 5);
+  });
+
+  it("PIN을 바꾸는 사이 그 PC를 중지하거나 삭제하면 바뀌지도, 틀린 것으로 세지도 않는다", async () => {
+    const { boss, staffId } = await setup();
+    const hashNow = async () => (await pool.query<{ pin_hash: string }>("SELECT pin_hash FROM users WHERE id = $1", [staffId])).rows[0]!.pin_hash;
+    for (const [stop, current] of [["suspend", "111111"], ["delete", "111111"], ["delete", "999999"]] as const) {
+      const pc = await sharedPc(boss);
+      await login(pc, staffId, "111111");
+      const deviceId = (await pc.get("/api/me")).body.device.id as number;
+      const before = await hashNow();
+      // 직원 줄을 잡아 두어, 바꾸는 요청이 확인을 마치고 기다리는 동안 PC를 멈춘다.
+      const c = await pool.connect();
+      try {
+        await c.query("BEGIN");
+        await c.query("SELECT 1 FROM users WHERE id = $1 FOR UPDATE", [staffId]);
+        const sent = pc.post("/api/me/pin", { current, next: "573820" }).catch(() => null);
+        for (let i = 0; i < 200; i++) {
+          if ((await pool.query("SELECT 1 FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock'")).rowCount) break;
+          await new Promise((r) => setTimeout(r, 10));
+        }
+        assert.equal((await boss.post(`/api/admin/devices/${deviceId}/${stop}`)).status, 200);
+        await c.query("COMMIT");
+        await sent;
+      } finally {
+        c.release();
+      }
+      // 연결은 끊겼어도 하던 일은 이어진다. 그 PC의 차례가 끝나기를 기다린다.
+      await hub.pinCheck(deviceId, async () => undefined);
+      assert.equal(await hashNow(), before, stop);
+      assert.equal((await pool.query<{ pin_failed: number }>("SELECT pin_failed FROM users WHERE id = $1", [staffId])).rows[0]!.pin_failed, 0, stop);
+      if (stop === "suspend") assert.equal((await boss.post(`/api/admin/devices/${deviceId}/delete`)).status, 200);
+    }
+  });
+
+  it("확인하는 사이 임시 PIN이 새로 나오면 옛 PIN으로는 들어가지 못한다", async () => {
+    const { boss, main, staffId } = await setup();
+    for (let i = 0; i < 6; i++) {
+      const [old, next] = i % 2 ? ["333333", "111111"] : ["111111", "333333"];
+      const [r] = await Promise.all([main.post("/api/pin/login", { userId: staffId, pin: old }), boss.post(`/api/admin/users/${staffId}/pin`, { pin: next })]);
+      assert.ok(r.status === 200 || r.status === 401, String(r.status));
+      assert.equal((await pool.query("SELECT count(*) AS n FROM pin_sessions WHERE user_id = $1 AND ended_at IS NULL", [staffId])).rows[0].n, 0);
+    }
+  });
+
+  it("PIN 없는 직원, 사용 중지한 직원, 없는 번호는 고를 수 없다", async () => {
+    const { main, staffId } = await setup();
+    await pool.query("UPDATE users SET status = 'disabled' WHERE id = $1", [staffId]);
     const nopin = (await pool.query<{ id: number }>("SELECT id FROM users WHERE tailscale_login = 'nopin@example.com'")).rows[0]!.id;
-    for (const id of [officeId, nopin, 9999]) {
+    for (const id of [staffId, nopin, 9999]) {
       const r = await main.post("/api/pin/login", { userId: id, pin: "111111" });
       assert.equal(r.status, 404, String(id));
     }
@@ -240,7 +308,7 @@ describe("공용 계정(메인 PC)", () => {
     const r = await main.get("/api/admin/users");
     assert.equal(r.body.error, "PIN_REQUIRED");
     assert.equal((await main.get("/api/me")).body.state, "pin_required");
-    const { rows } = await pool.query("SELECT end_reason FROM pin_sessions ORDER BY id");
+    const { rows } = await pool.query("SELECT end_reason FROM pin_sessions WHERE user_id <> 1 ORDER BY id");
     assert.deepEqual(rows.map((r) => r.end_reason), ["idle"]);
   });
 
@@ -264,12 +332,12 @@ describe("공용 계정(메인 PC)", () => {
   it("잠금 버튼을 누르면 세션이 끝나고 다시 고르는 화면으로", async () => {
     const { main, staffId } = await setup();
     await login(main, staffId, "111111", "482913");
-    const token = main.cookie;
+    const token = main.cookies.get(PIN);
     const lock = await main.post("/api/pin/lock");
     assert.equal(lock.status, 200);
     // 쿠키는 지우지 않는다(늦게 온 응답이 다음 직원의 쿠키를 지우지 않게). 끝난 세션의 쿠키로는 들어올 수 없다.
     assert.equal(lock.headers["set-cookie"], undefined);
-    assert.equal(main.cookie, token);
+    assert.equal(main.cookies.get(PIN), token);
     assert.equal((await main.get("/api/me")).body.state, "pin_required");
     assert.ok((await pool.query("SELECT 1 FROM audit_logs WHERE type = 'pin_lock'")).rowCount);
   });
@@ -277,43 +345,53 @@ describe("공용 계정(메인 PC)", () => {
   it("앞 직원의 잠금 요청이 다음 직원이 들어간 뒤에 도착해도 새 세션은 그대로다", async () => {
     const { main, staffId, managerId } = await setup();
     await login(main, staffId, "111111", "482913");
-    const first = main.cookie;
+    const first = main.cookies.get(PIN)!;
     await login(main, managerId, "222222");
-    const second = main.cookie;
+    const second = main.cookies.get(PIN)!;
     // 다른 탭에서 앞 쿠키를 들고 보낸 잠금 요청이 늦게 처리된 경우
-    main.cookie = first;
+    main.cookies.set(PIN, first);
     const late = await main.post("/api/pin/lock");
     assert.equal(late.status, 200);
     // 브라우저의 지금 쿠키(다음 직원의 것)를 지우라는 응답을 보내지 않는다
     assert.equal(late.headers["set-cookie"], undefined);
-    main.cookie = second;
+    main.cookies.set(PIN, second);
     const me = await main.get("/api/me");
     assert.equal(me.body.state, "ok");
     assert.equal(me.body.user.id, managerId);
   });
 
-  it("공용 계정으로 새 기기가 들어와도 PIN 없이는 못 쓰고, 메인 PC의 쿠키도 통하지 않는다", async () => {
-    const { main, staffId } = await setup();
+  it("PIN 세션은 연 PC에서만 통한다: 메인 PC와 다른 PC 사이로 쿠키를 옮겨도 못 쓴다", async () => {
+    const { boss, main, staffId } = await setup();
     await login(main, staffId, "111111", "482913");
-    // Tailscale을 다시 깔았거나 다른 PC에서 같은 공용 계정으로 들어온 경우.
-    const otherIp = net.addDevice("office@example.com");
-    const other = browser(otherIp);
-    const fresh = await other.get("/api/me");
-    assert.equal(fresh.body.state, "pin_required");
-    assert.equal((await other.get("/api/customers")).body.error, "PIN_REQUIRED");
-    // 메인 PC에서 연 세션의 쿠키는 그 기기에서만 통한다.
-    other.cookie = main.cookie;
-    const me = await other.get("/api/me");
-    assert.equal(me.body.state, "pin_required");
-    assert.equal(me.body.pin, null);
+    const pc = await sharedPc(boss);
+    // 이름까지 바꿔 끼워도 그 PC에서 연 세션이 아니다.
+    for (const name of Object.values(cookieNames.pin)) pc.cookies.set(name, main.cookies.get(PIN)!);
+    assert.equal((await pc.get("/api/me")).body.state, "pin_required");
+    assert.equal((await pc.get("/api/customers")).body.error, "PIN_REQUIRED");
     assert.equal((await main.get("/api/me")).body.state, "ok");
+    pc.cookies.delete(PIN);
+    pc.cookies.delete(cookieNames.pin.public);
+    await login(pc, staffId, "482913");
+    const other = new Browser(app);
+    for (const name of Object.values(cookieNames.pin)) other.cookies.set(name, pc.cookies.get(cookieNames.pin.public)!);
+    for (const [k, v] of pc.cookies) if (!other.cookies.has(k)) other.cookies.set(k, v);
+    assert.equal((await other.get("/api/me")).body.state, "pin_required");
+  });
+
+  it("쿠키는 자바스크립트로 읽을 수 없고 다른 사이트 요청에 붙지 않는다. 바깥 포트는 __Host-와 Secure까지", async () => {
+    const { boss, main, staffId } = await setup();
+    const pc = await sharedPc(boss);
+    const local = (await main.post("/api/pin/login", { userId: staffId, pin: "111111" })).headers["set-cookie"] as unknown as string[];
+    const outer = (await pc.post("/api/pin/login", { userId: staffId, pin: "111111" })).headers["set-cookie"] as unknown as string[];
+    assert.match(local[0]!, /^pos_pin_local=[\w-]{43}; Path=\/; HttpOnly; SameSite=Strict$/);
+    assert.match(outer[0]!, /^__Host-pos_pin=[\w-]{43}; Path=\/; Secure; HttpOnly; SameSite=Strict$/);
   });
 
   it("다른 직원으로 바꿔 고르면 앞 세션은 끝난다", async () => {
     const { main, staffId, managerId } = await setup();
     await login(main, staffId, "111111", "482913");
     await login(main, managerId, "222222");
-    const { rows } = await pool.query("SELECT user_id, end_reason FROM pin_sessions ORDER BY id");
+    const { rows } = await pool.query("SELECT user_id, end_reason FROM pin_sessions WHERE user_id <> 1 ORDER BY id");
     assert.deepEqual(rows.map((r) => [Number(r.user_id), r.end_reason]), [
       [staffId, "replaced"],
       [managerId, null],
@@ -341,107 +419,15 @@ describe("공용 계정(메인 PC)", () => {
     assert.equal((await main.get("/api/me")).body.state, "pin_required");
   });
 
-  it("공용 계정을 사용 중지하면 그 기기의 직원 세션도 끝나, 다시 사용하게 해도 PIN부터 넣어야 한다", async () => {
-    const { boss, main, officeId, staffId } = await setup();
-    await login(main, staffId, "111111", "482913");
-    assert.equal((await boss.patch(`/api/admin/users/${officeId}`, { status: "disabled" })).status, 200);
-    const { rows } = await pool.query("SELECT end_reason FROM pin_sessions WHERE user_id = $1", [staffId]);
-    assert.deepEqual(rows.map((r) => r.end_reason), ["user_changed"]);
-    assert.equal((await boss.patch(`/api/admin/users/${officeId}`, { status: "active" })).status, 200);
-    assert.equal((await main.get("/api/me")).body.state, "pin_required");
-  });
-
-  it("직원 로그인과 공용 계정 사용 중지가 겹쳐도 세션이 남지 않는다", async () => {
-    const { main, officeId, staffId } = await setup();
-    await login(main, staffId, "111111", "482913");
-    await main.post("/api/pin/lock");
-    // 책임자의 사용 중지가 공용 계정 줄을 잡은 채 진행되는 동안 직원이 로그인한다
-    const c = await pool.connect();
-    let committed = false;
-    let pending: Promise<unknown> | undefined;
-    try {
-      await c.query("BEGIN");
-      await c.query("SELECT id FROM users WHERE id = $1 FOR UPDATE", [officeId]);
-      await c.query("UPDATE users SET status = 'disabled' WHERE id = $1", [officeId]);
-      const login = main.post("/api/pin/login", { userId: staffId, pin: "482913" });
-      pending = login.then(() => undefined, () => undefined);
-      // 로그인이 공용 계정 줄의 잠금을 기다리기 시작할 때까지 기다린다(시간만 재지 않고 상태로 확인)
-      for (let i = 0; ; i++) {
-        const w = await pool.query(
-          "SELECT count(*)::int AS n FROM pg_stat_activity WHERE wait_event_type = 'Lock' AND query LIKE '%FOR SHARE%' AND datname = current_database()",
-        );
-        if (w.rows[0].n > 0) break;
-        assert.ok(i < 200, "로그인이 공용 계정 줄을 기다리지 않았어요");
-        await new Promise((r) => setTimeout(r, 25));
-      }
-      await c.query(
-        "UPDATE pin_sessions SET ended_at = now(), end_reason = 'user_changed' WHERE ended_at IS NULL AND device_id IN (SELECT id FROM devices WHERE user_id = $1)",
-        [officeId],
-      );
-      await c.query("COMMIT");
-      committed = true;
-      const res = await login;
-      assert.equal(res.status, 409);
-      assert.equal(res.body.error, "NOT_SHARED");
-    } finally {
-      // 중간에 실패해도 열린 트랜잭션을 되돌리고, 기다리던 요청이 끝난 뒤 연결을 돌려준다(다음 테스트가 막히지 않게).
-      if (!committed) await c.query("ROLLBACK").catch(() => undefined);
-      await pending;
-      c.release();
-    }
-    const open = await pool.query("SELECT count(*)::int AS n FROM pin_sessions WHERE ended_at IS NULL");
-    assert.equal(open.rows[0].n, 0);
-  });
-
-  it("공용 계정을 되돌리면 세션이 끝나고 그 계정으로 돌아간다", async () => {
-    const { boss, main, officeId, staffId } = await setup();
-    await login(main, staffId, "111111", "482913");
-    assert.equal((await boss.post(`/api/admin/users/${officeId}/shared`, { shared: false })).status, 200);
-    const me = await main.get("/api/me");
-    assert.equal(me.body.state, "ok");
-    assert.equal(me.body.user.login, "office@example.com");
-    const { rows } = await pool.query("SELECT end_reason FROM pin_sessions");
-    assert.deepEqual(rows.map((r) => r.end_reason), ["not_shared"]);
-  });
-
-  it("내 PIN 바꾸기는 개인 기기에서도 되고, 지금 PIN을 틀리면 같은 횟수로 센다", async () => {
-    const { staffId } = await setup();
-    const kim = browser(net.addDevice("kim@example.com"));
-    assert.equal((await kim.get("/api/me")).body.state, "ok");
-    const wrong = await kim.post("/api/me/pin", { current: "000001", next: "482913" });
+  it("내 PIN을 바꿀 때 지금 PIN을 틀리면 고를 때와 같은 횟수로 센다. 5번째면 잠기고 세션도 끝난다", async () => {
+    const { main, staffId } = await setup();
+    await login(main, staffId, "111111");
+    const wrong = await main.post("/api/me/pin", { current: "000001", next: "482913" });
     assert.equal(wrong.status, 401);
     assert.equal(wrong.body.details.remaining, 4);
-    assert.equal((await kim.post("/api/me/pin", { current: "111111", next: "482913" })).status, 200);
-    const { rows } = await pool.query("SELECT pin_must_change, pin_failed FROM users WHERE id = $1", [staffId]);
-    assert.deepEqual(rows[0], { pin_must_change: false, pin_failed: 0 });
-    const nopin = browser(net.addDevice("nopin@example.com"));
-    assert.equal((await nopin.post("/api/me/pin", { current: "111111", next: "482913" })).body.error, "NO_PIN");
-  });
-
-  it("내 계정·책임자·메인 PC 전용 직원은 공용 계정이 될 수 없고, 공용 계정은 책임자나 PIN을 받을 수 없다", async () => {
-    const { boss, officeId, managerId } = await setup();
-    const bossId = (await boss.get("/api/me")).body.user.id;
-    const shared = (id: number) => boss.post(`/api/admin/users/${id}/shared`, { shared: true });
-    assert.equal((await shared(bossId)).body.error, "SELF");
-    assert.equal((await shared(managerId)).body.error, "NOT_STAFF");
-    assert.equal((await shared(officeId)).body.error, "UNCHANGED");
-    const pc = (await boss.post("/api/admin/users", { name: "박전용", role: "staff", pin: "333333" })).body.user.id;
-    assert.equal((await shared(pc)).body.error, "MAIN_PC_ONLY");
-    assert.equal((await boss.patch(`/api/admin/users/${officeId}`, { role: "manager" })).body.error, "SHARED_ACCOUNT");
-    assert.equal((await boss.post(`/api/admin/users/${officeId}/pin`, { pin: "333333" })).body.error, "SHARED_ACCOUNT");
-    await assert.rejects(pool.query("UPDATE users SET role = 'manager' WHERE id = $1", [officeId]), /users_shared_account_staff/);
-    const listed = (await boss.get("/api/admin/users")).body.users.find((u: { id: number }) => u.id === officeId);
-    assert.equal(listed.sharedAccount, true);
-    assert.ok((await pool.query("SELECT 1 FROM audit_logs WHERE type = 'account_shared'")).rowCount);
-  });
-
-  it("공용 계정이 되면 그 계정이 받아 둔 PIN은 지운다", async () => {
-    const { boss } = await setup();
-    const id = await addUser("desk@example.com", "사무실 2", "staff");
-    assert.equal((await boss.post(`/api/admin/users/${id}/pin`, { pin: "333333" })).status, 200);
-    assert.equal((await boss.post(`/api/admin/users/${id}/shared`, { shared: true })).status, 200);
-    const { rows } = await pool.query("SELECT pin_hash FROM users WHERE id = $1", [id]);
-    assert.equal(rows[0].pin_hash, null);
+    for (let i = 0; i < 3; i++) await main.post("/api/me/pin", { current: "000001", next: "482913" });
+    assert.equal((await main.post("/api/me/pin", { current: "000001", next: "482913" })).status, 423);
+    assert.equal((await main.get("/api/me")).body.state, "pin_required");
   });
 
   it("임시 PIN은 숫자 6자리만, 담당자는 줄 수 없다", async () => {
@@ -452,42 +438,42 @@ describe("공용 계정(메인 PC)", () => {
   });
 });
 
-describe("메인 PC 전용 직원", () => {
-  it("책임자가 이름과 임시 PIN으로 만들면 메인 PC에서 그 이름으로 일한다", async () => {
+describe("직원 추가", () => {
+  it("책임자가 이름과 임시 PIN으로 만들면 그 이름으로 일한다", async () => {
     const { boss, main } = await setup();
     const r = await boss.post("/api/admin/users", { name: "  박  전용 ", role: "staff", pin: "333333" });
     assert.equal(r.status, 201, JSON.stringify(r.body));
     const u = r.body.user;
     assert.equal(u.displayName, "박 전용");
-    assert.equal(u.mainPcOnly, true);
-    assert.equal(u.login, null);
+    // 안에서만 쓰는 이름(main-pc:<id>)은 내보내지 않는다.
+    assert.ok(!JSON.stringify(u).includes("main-pc:"));
     assert.equal(u.status, "active");
     assert.deepEqual(u.pin, { set: true, mustChange: true, locked: false });
 
     const listed = (await boss.get("/api/admin/users")).body.users.find((x: { id: number }) => x.id === u.id);
-    assert.equal(listed.login, null);
-    assert.equal(listed.mainPcOnly, true);
+    assert.equal(listed.displayName, "박 전용");
+    assert.equal(listed.approvedByName, "책임자");
     const staff = (await main.get("/api/pin/staff")).body.staff as { id: number; name: string }[];
     assert.ok(staff.some((s) => s.id === u.id && s.name === "박 전용"));
 
     await login(main, u.id, "333333", "482913");
     const me = (await main.get("/api/me")).body;
     assert.equal(me.user.id, u.id);
-    assert.equal(me.user.mainPcOnly, true);
-    assert.equal(me.user.login, null);
+    assert.ok(!JSON.stringify(me).includes("main-pc:"));
     assert.equal((await main.get("/api/customers")).status, 200);
 
     // 감사 기록은 안에서 쓰는 이름(main-pc:<id>)으로 남고, 화면에는 직원 이름이 붙는다.
-    const logs = (await boss.get("/api/admin/audit-logs")).body.logs as { type: string; actor: string; actorName: string | null; target: { name: string | null } | null }[];
+    const logs = (await boss.get("/api/admin/audit-logs")).body.logs as { type: string; actor: string; actorName: string | null; via: string | null; target: { name: string | null } | null }[];
     const created = logs.find((l) => l.type === "user_created_main_pc")!;
     assert.equal(created.actor, "boss@example.com");
     assert.equal(created.target!.name, "박 전용");
     const changed = logs.find((l) => l.type === "pin_changed")!;
     assert.equal(changed.actor, `main-pc:${u.id}`);
     assert.equal(changed.actorName, "박 전용");
+    assert.equal(changed.via, "메인 PC");
   });
 
-  it("책임자로 만들면 메인 PC에서 관리 기능이 열린다", async () => {
+  it("책임자로 만들면 관리 기능이 열린다", async () => {
     const { boss, main } = await setup();
     const { body } = await boss.post("/api/admin/users", { name: "최관리", role: "manager", pin: "444444" });
     await login(main, body.user.id, "444444", "593024");
@@ -503,22 +489,7 @@ describe("메인 PC 전용 직원", () => {
     assert.equal((await boss.post("/api/admin/users", { name: "가".repeat(41), role: "staff", pin: "333333" })).status, 400);
     await login(main, staffId, "111111", "482913");
     assert.equal((await main.post("/api/admin/users", { name: "박전용", role: "staff", pin: "333333" })).body.error, "MANAGER_ONLY");
-    const { rows } = await pool.query("SELECT 1 FROM users WHERE main_pc_only");
+    const { rows } = await pool.query("SELECT 1 FROM users WHERE display_name LIKE '박%'");
     assert.equal(rows.length, 0);
-  });
-
-  it("':'가 든 Tailscale 로그인은 받지 않고, 'main-pc:'는 전용 직원에게만 쓴다", async () => {
-    const odd = browser(net.addDevice("main-pc:1"));
-    const r = await odd.get("/api/me");
-    assert.equal(r.status, 403);
-    assert.equal(r.body.error, "BAD_LOGIN");
-    await assert.rejects(
-      pool.query("INSERT INTO users(tailscale_login, display_name, status) VALUES ('main-pc:9', 'x', 'active')"),
-      /users_main_pc_only_login/,
-    );
-    await assert.rejects(
-      pool.query("INSERT INTO users(tailscale_login, display_name, status, main_pc_only) VALUES ('a@example.com', 'x', 'active', true)"),
-      /users_main_pc_only_login/,
-    );
   });
 });

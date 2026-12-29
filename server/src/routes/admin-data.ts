@@ -77,13 +77,12 @@ export function adminDataRouter(pool: Pool, deps: AccessDeps, now: () => Date, o
 
   // 탭 배지(예전 앱의 pending-summary).
   r.get("/summary", async (_req, res) => {
-    const { rows } = await pool.query<{ users: number; approvals: number; notifications: number }>(
-      `SELECT (SELECT count(*) FROM users WHERE status = 'pending')::int AS users,
-              (SELECT count(*) FROM approvals WHERE status = 'pending')::int AS approvals,
+    const { rows } = await pool.query<{ approvals: number; notifications: number }>(
+      `SELECT (SELECT count(*) FROM approvals WHERE status = 'pending')::int AS approvals,
               (SELECT count(*) FROM notifications WHERE user_id IS NULL AND resolved_at IS NULL)::int AS notifications`,
     );
     const s = rows[0]!;
-    res.json({ pendingUsers: s.users, pendingApprovals: s.approvals, openNotifications: s.notifications });
+    res.json({ pendingApprovals: s.approvals, openNotifications: s.notifications });
   });
 
   // 감사 기록. 최근 것부터 20개씩 쪽으로.
