@@ -7,6 +7,7 @@ import { mockFetch } from "../test/fetchMock";
 import { stubAnimate } from "../test/motion";
 import { renderApp } from "../test/render";
 import { resetPinLocal } from "./pinLocal";
+import { releaseLocks } from "../test/locks";
 
 // 직원 고르기와 PIN. 모두 지어낸 가짜 데이터.
 afterEach(() => {
@@ -454,6 +455,7 @@ describe("책임자만 쓰는 PC", () => {
       cleanup();
       const kept = [window.localStorage, window.sessionStorage].map((from) => ({ from, items: Object.entries(from) as [string, string][] }));
       resetPinLocal();
+      releaseLocks();
       for (const { from, items } of kept) for (const [k, v] of items) from.setItem(k, v);
       renderApp();
       await screen.findByRole("heading", { name: "최관리님, PIN을 넣으세요" });
@@ -549,17 +551,38 @@ describe("책임자만 쓰는 PC", () => {
     });
   });
 
+  it.each(["탭끼리 차례를 세울 수 없는", "저장소를 쓸 수 없는"])("%s 브라우저면 들어가지 않고 알린다", async (what) => {
+    localStorage.setItem("pos.pin.unsure", "1");
+    if (what.startsWith("탭끼리")) vi.stubGlobal("navigator", Object.create(navigator, { locks: { value: undefined } }));
+    const full = what.startsWith("저장소")
+      ? vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => {
+          throw new DOMException("막힘", "QuotaExceededError");
+        })
+      : null;
+    try {
+      const { calls } = mockFetch({
+        "GET /api/me": () => ({ body: own }),
+        "GET /api/pin/staff": () => ({ body: { staff: [{ id: 5, name: "정관리", role: "manager", locked: false }] } }),
+      });
+      renderApp();
+      expect(await screen.findByRole("heading", { name: "이 브라우저로는 들어갈 수 없어요" })).toBeInTheDocument();
+      expect(screen.queryByLabelText("PIN")).toBeNull();
+      expect(screen.queryByRole("button", { name: /정관리/ })).toBeNull();
+      expect(calls.filter((c) => c.url.startsWith("/api/pin/") && c.url !== "/api/pin/staff")).toEqual([]);
+      // 확인하지 못한 세션이 있다는 표시는 그대로 둔다.
+      expect(localStorage.getItem("pos.pin.unsure")).toBe("1");
+    } finally {
+      full?.mockRestore();
+    }
+  });
+
   it("다른 탭이 들어가는 중이면 그 표시를 지우거나 끼어들지 않고, 끝난 뒤 차례로 한다", async () => {
     const u = userEvent.setup();
     const lee: PinStaff = { id: 5, name: "정관리", role: "manager", locked: false };
-    // 브라우저의 잠금처럼 온 차례대로 하나씩.
-    let queue: Promise<unknown> = Promise.resolve();
-    const request = (_: string, run: () => Promise<unknown>) => (queue = queue.then(run, run));
-    vi.stubGlobal("navigator", Object.assign(Object.create(navigator), { locks: { request } }));
     const UNSURE = "pos.pin.unsure";
     const otherTab = () => {
       let end = () => {};
-      void request("", () => new Promise<void>((r) => (end = r)));
+      void navigator.locks.request("pos.pin.turn", () => new Promise<void>((r) => (end = r)));
       localStorage.setItem(UNSURE, "1");
       return (sure: boolean) => {
         if (sure) localStorage.removeItem(UNSURE);
