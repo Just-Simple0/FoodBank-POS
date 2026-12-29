@@ -4,7 +4,7 @@ import { hasRrn } from "../../lib/rrn";
 
 /**
  * 이번 제공 비고 칸(창구의 물품 제공·교환). 비워도 된다. 고객 비고와 따로 저장된다.
- * 주민번호 모양은 서버가 받지 않으니 칸 아래에 바로 알리고, 임시 저장에서도 그 부분은 빼고 남긴다(draft.ts).
+ * 주민번호 모양은 서버가 받지 않으니 칸 아래에 바로 알린다. 다른 PC에도 보내지 않는다(ProvideTab의 SharedNote).
  */
 export function NoteField({ id, value, onChange, help }: { id: string; value: string; onChange: (v: string) => void; help?: string }) {
   const error = hasRrn(normalizeNote(value)) ? "주민등록번호는 적지 않아요." : undefined;

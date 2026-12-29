@@ -13,6 +13,7 @@ import {
 } from "../backup.js";
 import { AUDIT_GROUPS, auditLogsByIds, auditSearch, LEGACY_LOG } from "../audit-view.js";
 import { CLEANUP_KINDS, CLEANUP_PAGE, cleanupRows } from "../cleanup-rows.js";
+import { clearPastCounter } from "../counter-store.js";
 import type { Pool } from "../db.js";
 import { readSnapshot } from "../db.js";
 import { HttpError } from "../errors.js";
@@ -190,6 +191,8 @@ export function adminDataRouter(pool: Pool, deps: AccessDeps, now: () => Date, o
     res.on("close", onClose);
     try {
       const at = now();
+      // 창구의 지난 날 메모가 백업에 남지 않게. 지우지 못해도 백업은 한다.
+      await clearPastCounter(pool, at).catch((err: unknown) => opts.logError?.(err));
       let size = 0;
       // 키를 먼저 만든다(오래 걸리는 일을 pg_dump 전에).
       let dumpDone: Promise<void> = Promise.resolve();

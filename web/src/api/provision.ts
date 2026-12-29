@@ -1,6 +1,7 @@
-import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { keepPreviousData, useMutation, useQuery, useQueryClient, type QueryClient } from "@tanstack/react-query";
+import type { RecordBody } from "../features/provision/counterSync";
 import type { CategoryPolicy, Violation } from "../lib/points";
-import { api } from "./client";
+import { api, limited } from "./client";
 import { createProduct, type ProductInput } from "./products";
 
 /** 가짜 데이터로만 시험한다. 실제 고객 정보는 서버에서만 온다. */
@@ -98,6 +99,7 @@ export function useProvisionStatus(id: number | null) {
   });
 }
 
+/** 상품 이름으로 서버에서 찾는다. 창구는 미리 받아 둔 목록(features/provision/catalog.ts)에서 바로 찾고, 그것을 아직 못 받았을 때만 쓴다. */
 export function useProductSearch(q: string) {
   const term = q.trim();
   return useQuery({
@@ -108,9 +110,9 @@ export function useProductSearch(q: string) {
   });
 }
 
-export function lookupBarcode(code: string) {
-  return api.get<{ product: Product }>(`/api/products/barcode/${encodeURIComponent(code)}`).then((r) => r.product);
-}
+/** 답을 기다리는 동안 기록과 고객 바꾸기가 막히므로 조금 일찍 끊는다. */
+const LOOKUP_MS = 8_000;
+export const lookupBarcode = (code: string): Promise<Product> => limited((signal) => api.get<{ product: Product }>(`/api/products/barcode/${encodeURIComponent(code)}`, signal), LOOKUP_MS).then((r) => r.product);
 
 export function useCategories() {
   return useQuery({
@@ -136,23 +138,20 @@ export function useCreateProduct() {
   });
 }
 
-export function useCreateProvision() {
-  const qc = useQueryClient();
-  return useMutation({
-    mutationFn: (body: {
-      requestId: string;
-      customerId: number;
-      items: { productId: number; quantity: number }[];
-      lifelove: boolean;
-      note: string;
-      confirm: Confirm;
-    }) => api.post<{ provision: Provision }>("/api/provisions", body).then((r) => r.provision),
-    onSettled: (_d, _e, vars) => {
-      void qc.invalidateQueries({ queryKey: provisionStatusKey(vars.customerId) });
-      void qc.invalidateQueries({ queryKey: exchangeableKey(vars.customerId) });
-      void qc.invalidateQueries({ queryKey: ["stats"] });
-    },
-  });
+/** 창구의 제공 기록 하나를 보낸다. 화면을 옮겨도 끝까지 가게 훅이 아니라 함수다(recordVisitor.ts가 부른다). 오류는 다른 저장처럼 접속 상태를 다시 보게 한다. 답이 오지 않으면 끊고, 같은 번호로 다시 보내 확인한다. */
+export function postProvision(qc: QueryClient, body: RecordBody): Promise<Provision> {
+  return qc
+    .getMutationCache()
+    .build(qc, {
+      networkMode: "always",
+      mutationFn: () => limited((signal) => api.post<{ provision: Provision }>("/api/provisions", body, signal)).then((r) => r.provision),
+      onSettled: () => {
+        void qc.invalidateQueries({ queryKey: provisionStatusKey(body.customerId) });
+        void qc.invalidateQueries({ queryKey: exchangeableKey(body.customerId) });
+        void qc.invalidateQueries({ queryKey: ["stats"] });
+      },
+    })
+    .execute(undefined);
 }
 
 export function useExchangeable(customerId: number | null) {

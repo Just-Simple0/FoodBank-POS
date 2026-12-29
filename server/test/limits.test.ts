@@ -49,6 +49,7 @@ describe("큰 배열", () => {
     ["고객 엑셀 미리 보기", "post", "/api/customers/import/preview", { mode: "file", rows: many(2_000_000) }],
     ["고객 엑셀 반영", "post", "/api/customers/import", { mode: "file", rows: many(2_000_000) }],
     ["상품 엑셀 미리 보기", "post", "/api/products/import/preview", { rows: many(1_500_000) }],
+    ["창구", "post", "/api/counter/ops", { ops: many(400_000) }],
     ["고객 여러 명", "post", "/api/customers/batch", { requestId: randomUUID(), customers: [{}], seen: many(400_000) }],
     ["제공", "post", "/api/provisions", { requestId: randomUUID(), customerId: 1, items: many(400_000) }],
     ["제공의 확인", "post", "/api/provisions", { requestId: randomUUID(), customerId: 1, items: [{ productId: 1, quantity: 1 }], confirm: { categoryLimits: many(400_000) } }],
@@ -111,6 +112,7 @@ describe("너무 큰 번호", () => {
       ["get", "/api/stats/provisions/#"],
       ["get", "/api/stats/visits/day?customerId=#&day=2026-12-16"],
       ["get", "/api/provisions/exchangeable?customerId=#"],
+      ["get", "/api/counter?on=#"],
     ];
     for (const [method, path] of paths) {
       for (const id of big) assert.deepEqual(refused(await boss[method](path.replace("#", id))), [400, "BAD_REQUEST"], `${method} ${path} ${id}`);

@@ -4,6 +4,7 @@ import os from "node:os";
 import path from "node:path";
 import { after, before, describe, it } from "node:test";
 import request from "supertest";
+import zlib from "node:zlib";
 import { AccessHub } from "../src/access-hub.js";
 import { createApp } from "../src/app.js";
 import type { Pool } from "../src/db.js";
@@ -11,12 +12,15 @@ import type { Pool } from "../src/db.js";
 // 화면 파일 내보내기는 DB를 쓰지 않는다.
 let dir: string;
 let app: ReturnType<typeof createApp>;
+const BIG = "console.log('가짜 화면');\n".repeat(200);
 
 before(() => {
   dir = fs.mkdtempSync(path.join(os.tmpdir(), "pos-web-"));
   fs.mkdirSync(path.join(dir, "assets"));
   fs.writeFileSync(path.join(dir, "index.html"), "<!doctype html><title>POS</title>");
   fs.writeFileSync(path.join(dir, "assets", "index-abc123.js"), "console.log(1)");
+  fs.writeFileSync(path.join(dir, "assets", "big-abc123.js"), BIG);
+  fs.writeFileSync(path.join(dir, "assets", "big-abc123.js.br"), zlib.brotliCompressSync(BIG));
   fs.writeFileSync(path.join(dir, "favicon.svg"), "<svg xmlns='http://www.w3.org/2000/svg'/>");
   app = createApp({ pool: {} as Pool, origin: "local", webDir: dir, logError: () => undefined });
 });
@@ -63,6 +67,24 @@ describe("화면 파일", () => {
     const missing = await request(app).get("/assets/nope.js").set("Accept", "text/html");
     assert.equal(missing.status, 404);
     assert.doesNotMatch(missing.text, /<title>POS/);
+  });
+
+  it("빌드할 때 줄여 둔 것이 있으면 그것을 보내고, 브라우저가 못 풀면 그대로 보낸다", async () => {
+    const get = (how: string) => request(app).get("/assets/big-abc123.js").set("Accept-Encoding", how);
+    const small = await get("gzip, deflate, br");
+    assert.equal(small.status, 200);
+    assert.equal(small.headers["content-encoding"], "br");
+    assert.match(small.headers["content-type"] ?? "", /javascript/);
+    assert.match(small.headers["cache-control"] ?? "", /immutable/);
+    assert.match(small.headers.vary ?? "", /Accept-Encoding/i);
+    assert.ok(Number(small.headers["content-length"]) < 200);
+    const plain = await get("identity");
+    assert.equal(plain.headers["content-encoding"], undefined);
+    assert.match(plain.headers.vary ?? "", /Accept-Encoding/i);
+    assert.equal(Number(plain.headers["content-length"]), Buffer.byteLength(BIG));
+    // 줄여 둔 것이 없는 파일은 전처럼. 이름으로 폴더 밖을 볼 수 없다.
+    assert.equal((await request(app).get("/assets/index-abc123.js").set("Accept-Encoding", "br")).headers["content-encoding"], undefined);
+    assert.notEqual((await request(app).get("/assets/..%2findex.html").set("Accept-Encoding", "br")).status, 200);
   });
 
   it("public 파일도 내보낸다", async () => {

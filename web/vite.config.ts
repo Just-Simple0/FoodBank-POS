@@ -1,13 +1,14 @@
 import tailwindcss from "@tailwindcss/vite";
 import react from "@vitejs/plugin-react";
 import { defineConfig } from "vitest/config";
+import { brotliFiles } from "./vite-plugins/brotliFiles.ts";
 import { textSizeCss } from "./vite-plugins/textSizeCss.ts";
 
 // 개발 서버는 데모 서버(가짜 데이터, 127.0.0.1:3100)로 넘긴다. 다른 곳으로 넘기려면 POS_DEV_API를 정한다.
 const devApi = process.env.POS_DEV_API ?? "http://127.0.0.1:3100";
 
 export default defineConfig({
-  plugins: [react(), tailwindcss()],
+  plugins: [react(), tailwindcss(), brotliFiles()],
   // 화면의 px를 뿌리 글자 크기를 따르게 바꾼다(글자 크기 보통 · 크게).
   css: { postcss: { plugins: [textSizeCss()] } },
   server: {

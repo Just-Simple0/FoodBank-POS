@@ -3,6 +3,7 @@ import path from "node:path";
 import express, { type ErrorRequestHandler, type RequestHandler } from "express";
 import { ZodError } from "zod";
 import { AccessHub } from "./access-hub.js";
+import { compressJson, precompressed } from "./compress.js";
 import { safeError, type Pool } from "./db.js";
 import { HttpError } from "./errors.js";
 import { accessDeps, mainPcGate, refuseRelayed, registeredGate, type Origin } from "./gate.js";
@@ -15,6 +16,7 @@ import { adminDevicesRouter } from "./routes/admin-devices.js";
 import { adminUpdateRouter } from "./routes/admin-update.js";
 import type { UpdateChecker } from "./update-check.js";
 import { adminApprovalsRouter, myApprovalsRouter } from "./routes/approvals.js";
+import { counterRouter } from "./routes/counter.js";
 import { customersRouter } from "./routes/customers.js";
 import { meRouter } from "./routes/me.js";
 import { pinRouter } from "./routes/pin.js";
@@ -140,6 +142,9 @@ export function createApp(opts: AppOptions) {
 
   const deps = accessDeps(opts.pool, opts.origin, hub, now);
 
+  // 목록을 주는 길만 줄여 보낸다. 등록 링크·번호와 PIN이 오가는 길(/api/admin, /api/pin, /api/me, 등록)은 넣지 않는다(compress.ts).
+  app.use(["/api/counter", "/api/products", "/api/customers", "/api/provisions", "/api/stats", "/api/dashboard"], compressJson());
+
   app.use("/api/pin", pinRouter(opts.pool, deps, now));
   app.use("/api/me/approvals", myApprovalsRouter(opts.pool, deps));
   app.use("/api/me", myTodayRouter(opts.pool, deps));
@@ -153,6 +158,7 @@ export function createApp(opts: AppOptions) {
   app.use("/api/products", productsRouter(opts.pool, deps));
   app.use("/api/category-policies", categoryPoliciesRouter(opts.pool, deps));
   app.use("/api/provisions", provisionsRouter(opts.pool, deps, now));
+  app.use("/api/counter", counterRouter(opts.pool, deps, now));
   // 통계와 대시보드가 같은 공휴일 목록을 함께 기억한다.
   const holidays = new HolidayCalendar(opts.holidays ?? nagerHolidays(), now);
   app.use("/api/stats", statsRouter(opts.pool, deps, now, holidays, opts.exportMax));
@@ -166,6 +172,7 @@ export function createApp(opts: AppOptions) {
     // 이름에 해시가 붙은 빌드 파일만 오래 캐시한다. index.html은 매번 새로 받아 새 버전이 바로 보이게.
     app.use(
       "/assets",
+      precompressed(path.join(webDir, "assets")),
       express.static(path.join(webDir, "assets"), {
         index: false,
         setHeaders: (res) => res.set("Cache-Control", "public, max-age=31536000, immutable"),

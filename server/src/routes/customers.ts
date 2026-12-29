@@ -95,21 +95,67 @@ interface CustomerRow {
   note: string;
 }
 
-/** 이번 달 방문(제공) 여부. 옛 기록은 방문표에만 있거나 제공표에만 있을 수 있어 둘 다 본다. */
-export async function monthVisit(db: Queryable, customerId: number, now: Date): Promise<string | null> {
-  const { start, end } = monthRange(kstDate(now));
-  const { rows } = await db.query<{ day: string }>(
-    `SELECT day FROM (
-        SELECT visit_date AS day FROM visits WHERE customer_id = $1 AND visit_date >= $2::date AND visit_date < $3::date
+/** 이번 달(날짜 범위) 방문 가운데 가장 이른 날. 옛 기록은 방문표에만 있거나 제공표에만 있을 수 있어 둘 다 본다. 인자는 SQL 조각. */
+const monthVisitSql = (customer: string, start: string, end: string) => `SELECT day FROM (
+        SELECT visit_date AS day FROM visits WHERE customer_id = ${customer} AND visit_date >= ${start}::date AND visit_date < ${end}::date
         UNION ALL
         SELECT (provided_at AT TIME ZONE 'Asia/Seoul')::date FROM provisions
-         WHERE customer_id = $1
-           AND provided_at >= ($2::date)::timestamp AT TIME ZONE 'Asia/Seoul'
-           AND provided_at <  ($3::date)::timestamp AT TIME ZONE 'Asia/Seoul'
-     ) v ORDER BY day LIMIT 1`,
-    [customerId, start, end],
-  );
+         WHERE customer_id = ${customer}
+           AND provided_at >= (${start}::date)::timestamp AT TIME ZONE 'Asia/Seoul'
+           AND provided_at <  (${end}::date)::timestamp AT TIME ZONE 'Asia/Seoul'
+     ) v ORDER BY day LIMIT 1`;
+
+/** 이번 달 방문(제공)한 날. 없으면 null. */
+export async function monthVisit(db: Queryable, customerId: number, now: Date): Promise<string | null> {
+  const { start, end } = monthRange(kstDate(now));
+  const { rows } = await db.query<{ day: string }>(monthVisitSql("$1", "$2", "$3"), [customerId, start, end]);
   return rows[0]?.day ?? null;
+}
+
+/** 창구에 보일 고객 정보. GET /:id/provision-status의 답이고, 창구 대기(counter-store.ts)에도 이 모양 그대로 실린다. */
+export interface ProvisionStatus {
+  customer: ReturnType<typeof searchView> & { address: string; status: string; note: string };
+  lastVisit: string | null;
+  visitedThisMonth: string | null;
+  lifeloveThisQuarter: boolean;
+  quarter: string;
+  lastProvision: { providedAt: string; total: number } | null;
+}
+
+/**
+ * 창구에 보일 고객 정보: 인적 사항과 고객 비고, 이번 달 방문, 이번 분기 생명사랑, 지난 제공. 없는 고객은 결과에 없다.
+ * 이용자구분·분류는 담당자에게 숨기는 열이라 싣지 않는다. 볼 수 있는 고객인지는 부르는 쪽이 본다(담당자는 지원 고객만).
+ */
+export async function provisionStatuses(db: Queryable, ids: readonly number[], at: Date): Promise<Map<number, ProvisionStatus>> {
+  const kd = kstDate(at);
+  const { start, end } = monthRange(kd);
+  const quarter = quarterKey(kd);
+  const { rows } = await db.query<
+    CustomerRow & { address: string; last_visit: string | null; visited_on: string | null; lifelove: boolean; last_at: Date | null; last_total: string | null }
+  >(
+    `SELECT c.id, c.name, c.birth, c.gender, c.status, c.region1, c.address, c.phone_primary, c.note, lv.last_visit,
+            (${monthVisitSql("c.id", "$2", "$3")}) AS visited_on,
+            EXISTS (SELECT 1 FROM provisions p WHERE p.customer_id = c.id AND p.lifelove AND p.quarter_key = $4) AS lifelove,
+            lp.provided_at AS last_at, lp.total AS last_total
+       FROM customers c
+       CROSS JOIN LATERAL (${LAST_VISIT_SQL}) lv
+       LEFT JOIN LATERAL (SELECT provided_at, total FROM provisions p WHERE p.customer_id = c.id ORDER BY provided_at DESC LIMIT 1) lp ON true
+      WHERE c.id = ANY($1::bigint[])`,
+    [ids, start, end, quarter],
+  );
+  return new Map(
+    rows.map((c) => [
+      c.id,
+      {
+        customer: { ...searchView(c), address: c.address, status: c.status, note: c.note },
+        lastVisit: c.last_visit,
+        visitedThisMonth: c.visited_on,
+        lifeloveThisQuarter: c.lifelove,
+        quarter,
+        lastProvision: c.last_at ? { providedAt: c.last_at.toISOString(), total: Number(c.last_total) } : null,
+      },
+    ]),
+  );
 }
 
 export async function lifeloveInQuarter(db: Queryable, customerId: number, quarter: string): Promise<boolean> {
@@ -146,36 +192,10 @@ export function customersRouter(pool: Pool, deps: AccessDeps, now: () => Date): 
   // 제공 화면에 띄울 고객 정보와 이번 달 방문·이번 분기 생명사랑 여부.
   r.get("/:id/provision-status", async (req, res) => {
     const { id } = idParam.parse(req.params);
-    const { rows } = await pool.query<CustomerRow & { address: string; last_visit: string | null }>(
-      `SELECT c.id, c.name, c.birth, c.gender, c.status, c.region1, c.address, c.phone_primary, c.note, lv.last_visit
-         FROM customers c, LATERAL (${LAST_VISIT_SQL}) lv WHERE c.id = $1`,
-      [id],
-    );
-    const c = rows[0];
+    const s = (await provisionStatuses(pool, [id], now())).get(id);
     // 담당자는 지원 중인 고객만 본다(설계 3장).
-    if (!c || (c.status !== "지원" && req.access!.user.role !== "manager")) {
-      throw new HttpError(404, "CUSTOMER_NOT_FOUND", "고객을 찾지 못했어요.");
-    }
-    const at = now();
-    const quarter = quarterKey(kstDate(at));
-    const [visitedOn, lifelove, last] = await Promise.all([
-      monthVisit(pool, id, at),
-      lifeloveInQuarter(pool, id, quarter),
-      pool.query<{ provided_at: Date; total: string }>(
-        "SELECT provided_at, total FROM provisions WHERE customer_id = $1 ORDER BY provided_at DESC LIMIT 1",
-        [id],
-      ),
-    ]);
-    const lastRow = last.rows[0];
-    res.json({
-      // 이용자구분·분류는 담당자에게 숨기는 열이라 여기서는 내보내지 않는다.
-      customer: { ...searchView(c), address: c.address, status: c.status, note: c.note },
-      lastVisit: c.last_visit,
-      visitedThisMonth: visitedOn,
-      lifeloveThisQuarter: lifelove,
-      quarter,
-      lastProvision: lastRow ? { providedAt: lastRow.provided_at.toISOString(), total: Number(lastRow.total) } : null,
-    });
+    if (!s || (s.customer.status !== "지원" && req.access!.user.role !== "manager")) throw notFound();
+    res.json(s);
   });
 
   const today = () => dayKey(kstDate(now()));
