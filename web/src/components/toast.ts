@@ -75,9 +75,17 @@ export function toastInfo(message: string, key?: string) {
 
 /** 오류는 사람이 읽을 때까지 남겨 둔다. 서버가 준 안내 문구를 그대로 보여 준다. key는 toastSuccess와 같다(막힌 키를 거듭 누를 때처럼). */
 export function toastError(err: unknown, fallback = "처리하지 못했어요. 잠시 뒤 다시 시도하세요.", key?: string) {
+  // 등록 안 된 PC, 멈춘 PC는 화면이 통째로 바뀌며 알린다(app/DeviceDoor.tsx).
+  if (err instanceof ApiError && (err.code === "NOT_REGISTERED" || err.code === "DEVICE_SUSPENDED")) return;
   const message = err instanceof ApiError ? err.message : fallback;
   if (key) forget(key);
   show("error", message, { duration: Infinity, closeButton: true }, key);
+}
+
+/** 떠 있는 알림을 모두 거둔다(이 PC를 더 쓸 수 없게 됐을 때. 고객 이름이 적힌 알림도 있다). */
+export function dismissAllToasts() {
+  open.length = 0;
+  toast.dismiss();
 }
 
 /** 시험용: 기억해 둔 알림 목록을 비운다. */

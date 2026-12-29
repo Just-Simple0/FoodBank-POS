@@ -20,7 +20,7 @@ function subscribe(changed: () => void) {
 
 /**
  * 휴대폰에서는 안내만 띄운다(#57). 창구와 표는 휴대폰 폭에 들어가지 않는다.
- * 문(Gate)보다 바깥이라 서버에 묻지 않는다: 열어 보기만 한 휴대폰이 기기로 등록되거나 승인 요청으로 가지 않는다.
+ * 문보다 바깥이라 서버에 묻지 않는다: 등록 링크를 휴대폰에서 열어도 링크가 쓰이지 않는다.
  */
 export function PhoneNotice({ children }: { children: ReactNode }) {
   const phone = useSyncExternalStore(subscribe, isPhone);

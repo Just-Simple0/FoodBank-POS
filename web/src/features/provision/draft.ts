@@ -89,3 +89,13 @@ export function saveDraft(key: string, draft: Draft) {
     // 저장 공간이 꽉 찼거나 막혀 있으면 임시 저장 없이 계속한다.
   }
 }
+
+/** 이 브라우저의 임시 저장을 모두 지운다(중지되거나 등록이 풀린 PC). */
+export function clearDrafts() {
+  const s = storage();
+  if (!s) return;
+  for (let i = s.length - 1; i >= 0; i--) {
+    const k = s.key(i);
+    if (k?.startsWith(PREFIX)) s.removeItem(k);
+  }
+}

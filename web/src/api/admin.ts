@@ -1,7 +1,8 @@
 import { keepPreviousData, useQuery, type QueryClient } from "@tanstack/react-query";
-import { ApiError, api } from "./client";
+import { api, ApiError, connectionLost, send } from "./client";
+import { errorOf, jsonInit } from "./http";
 import type { ImportMode, ImportSummary } from "./customers";
-import type { Device, Role } from "./me";
+import { meKey, pinStaffKey, type PcKind, type Role } from "./me";
 import { policiesKey, productsKey } from "./products";
 import { refreshAfterProvisionChange } from "./stats";
 
@@ -33,6 +34,8 @@ export interface Notification {
   kind: string;
   detail: Record<string, unknown>;
   createdAt: string;
+  /** 알림에 적힌 직원의 지금 이름(삭제한 직원도). */
+  who?: string | null;
   resolvedBy: number | null;
   resolvedAt: string | null;
 }
@@ -102,7 +105,6 @@ export const startUpdate = () => api.post<UpdateInfo>("/api/admin/update");
 // ── 탭 배지 ──
 
 export interface Summary {
-  pendingUsers: number;
   pendingApprovals: number;
   openNotifications: number;
 }
@@ -117,35 +119,40 @@ export function useSummary() {
   return useQuery(summaryQuery);
 }
 
-/** 책임자 메뉴 옆에 띄울 처리할 일 수(기다리는 승인 요청 + 승인 대기 계정). 관리 화면 탭 배지와 같은 값을 1분마다, 창으로 돌아올 때마다 다시 센다. */
+/** 책임자 메뉴 옆에 띄울 처리할 일 수(기다리는 승인 요청). 관리 화면 탭 배지와 같은 값을 1분마다, 창으로 돌아올 때마다 다시 센다. */
 export function useWaitingCount(enabled: boolean) {
-  return useQuery({ ...summaryQuery, select: (s: Summary) => s.pendingApprovals + s.pendingUsers, enabled });
+  return useQuery({ ...summaryQuery, select: (s: Summary) => s.pendingApprovals, enabled });
 }
 
-// ── 사용자 ──
+// ── 직원 ──
 
-export type UserStatus = "pending" | "active" | "disabled";
+/** 직원의 이름을 바꾸거나 삭제한 뒤. 처리자·요청자 이름이 보이는 이 창의 다른 화면와 내 상태, 직원 고르기 목록도 다시 받는다. */
+export function refreshAfterStaffChange(qc: QueryClient) {
+  return Promise.all([refreshAfterApproval(qc), qc.invalidateQueries({ queryKey: pinStaffKey }), qc.invalidateQueries({ queryKey: meKey, exact: true })]);
+}
+
+export type UserStatus = "active" | "disabled";
+/** 표에 적는 한 가지 상태. 여럿이면 서버가 앞의 것을 고른다: 사용 중지 > 잠김 > PIN 없음 > 임시 PIN > 사용 중. */
+export type UserState = "disabled" | "locked" | "no_pin" | "temp" | "active";
 
 export interface AdminUser {
   id: number;
-  /** Tailscale 로그인. 메인 PC 전용 직원은 null. */
-  login: string | null;
-  mainPcOnly: boolean;
-  displayName: string | null;
+  displayName: string;
   role: Role;
   status: UserStatus;
-  approvedAt: string | null;
-  /** 승인한(메인 PC 전용 직원이면 만든) 책임자. */
+  state: UserState;
+  /** 이 직원을 만든 책임자. */
   approvedByName?: string;
   createdAt: string;
-  lastSeenAt: string | null;
-  activeDevices: number;
-  /** 공용 계정(메인 PC의 사무실 계정): 이 계정의 기기에서는 직원을 고르고 PIN을 넣는다. */
-  sharedAccount: boolean;
-  /** 메인 PC에서 고를 때 쓰는 PIN: 받았는지, 임시 PIN인지, 틀려서 잠겼는지. */
+  /** PIN으로 들어온 마지막 때와 그 PC. */
+  lastLoginAt: string | null;
+  lastLoginDevice: string | null;
+  /** 직원 고르기에 쓰는 PIN: 받았는지, 임시 PIN인지, 틀려서 잠겼는지. */
   pin: { set: boolean; mustChange: boolean; locked: boolean };
   /** PIN이 잠긴 때. */
   pinLockedAt?: string;
+  /** 이 책임자를 고른 '책임자만 쓰는 PC'. sole: 이 사람이 빠지면 아무도 못 쓰는 PC. */
+  managerDevices: { id: number; name: string; sole: boolean }[];
 }
 
 export function useUsers() {
@@ -155,25 +162,99 @@ export function useUsers() {
   });
 }
 
-export const approveUser = (id: number, role: Role) => api.post<{ user: AdminUser }>(`/api/admin/users/${id}/approve`, { role });
-export const updateUser = (id: number, patch: { role?: Role; status?: "active" | "disabled" }) =>
-  api.patch<{ user: AdminUser }>(`/api/admin/users/${id}`, patch);
+export const updateUser = (id: number, patch: { name?: string; role?: Role; status?: UserStatus }) => api.patch<{ user: AdminUser }>(`/api/admin/users/${id}`, patch);
+/** 되돌릴 수 없다. 지난 기록에는 이름이 남는다. */
+export const deleteUser = (id: number) => api.post<{ ok: true; removed: boolean }>(`/api/admin/users/${id}/delete`);
+export const giveTempPin = (id: number, pin: string) => api.post<{ ok: true }>(`/api/admin/users/${id}/pin`, { pin });
+export const unlockPin = (id: number) => api.post<{ ok: true }>(`/api/admin/users/${id}/pin/unlock`);
+export const addUser = (body: { name: string; role: Role; pin: string }) => api.post<{ user: AdminUser }>("/api/admin/users", body);
 
-export function useUserDevices(id: number | null) {
+// ── PC ──
+
+export interface Pc {
+  id: number;
+  kind: PcKind;
+  name: string;
+  status: "active" | "suspended";
+  /** 책임자만 쓰는 PC면 고른 책임자. blocked: 책임자가 아니게 됐거나 사용 중지돼 못 들어온다. */
+  managers: { id: number; name: string; blocked: boolean }[];
+  /** 책임자만 쓰는 PC인데 들어올 사람이 하나도 없다. */
+  nobody: boolean;
+  browser: string | null;
+  os: string | null;
+  registeredAt: string | null;
+  registeredByName: string | null;
+  /** 아직 아무도 쓰지 않았으면 null. */
+  lastUsedAt: string | null;
+  suspendedAt: string | null;
+  suspendedByName: string | null;
+  /** 지금 PIN을 넣고 쓰는 직원. */
+  currentUser: { id: number; name: string } | null;
+  /** 지금 이 화면을 보고 있는 PC. */
+  current: boolean;
+}
+
+/** 등록 링크. 주소와 번호는 만들 때 한 번만 온다(NewInvite). */
+export interface Invite {
+  id: number;
+  kind: Exclude<PcKind, "main">;
+  name: string;
+  managers: { id: number; name: string }[];
+  /** 이미 있는 PC(deviceId)를 다시 등록하는 링크. */
+  reregister: boolean;
+  deviceId: number | null;
+  createdByName: string;
+  createdAt: string;
+  expiresAt: string;
+  /** 등록 번호를 넣을 수 있는지. 틀린 번호가 여러 번 왔으면 false이고 링크만 된다. */
+  numberUsable: boolean;
+}
+export interface NewInvite {
+  invite: Invite;
+  url: string;
+  code: string;
+}
+
+export const pcsKey = [...adminKey, "devices"] as const;
+
+/** 다른 PC가 여는 앱 주소. */
+export interface PublicAddress {
+  state: "off" | "checking" | "on" | "no_tailscale" | "not_allowed" | "conflict" | "failed";
+  /** on이 아니면 마지막으로 열려 있던 주소. */
+  url: string | null;
+  changedAt: string | null;
+  previousUrl?: string;
+  /** on이 아닌 까닭이나 할 일. */
+  message?: string;
+  /** 메인 PC 전용 포트가 밖으로 이어져 있음. */
+  localPortExposed?: true;
+}
+
+export function usePublicAddress() {
+  return useQuery({ queryKey: [...adminKey, "public-address"], queryFn: () => api.get<PublicAddress>("/api/admin/public-address"), refetchInterval: 60_000 });
+}
+
+const pcsQuery = { queryKey: pcsKey, queryFn: () => api.get<{ devices: Pc[]; invites: Invite[] }>("/api/admin/devices") };
+/** PC와 기다리는 등록 링크. 기다리는 것이 있으면 몇 초마다 다시 받아, 등록되면 저절로 바뀐다. */
+export function usePcs() {
   return useQuery({
-    queryKey: [...adminKey, "users", id, "devices"],
-    queryFn: () => api.get<{ devices: Device[] }>(`/api/admin/users/${id}/devices`).then((r) => r.devices),
-    enabled: id !== null,
+    ...pcsQuery,
+    refetchInterval: (q) => (q.state.data?.invites.length ? 4_000 : 60_000),
+    staleTime: 0,
   });
 }
 
-export const giveTempPin = (id: number, pin: string) => api.post<{ ok: true }>(`/api/admin/users/${id}/pin`, { pin });
-export const unlockPin = (id: number) => api.post<{ ok: true }>(`/api/admin/users/${id}/pin/unlock`);
-export const addMainPcUser = (body: { name: string; role: Role; pin: string }) => api.post<{ user: AdminUser }>("/api/admin/users", body);
-export const setSharedAccount = (id: number, shared: boolean) => api.post<{ user: AdminUser }>(`/api/admin/users/${id}/shared`, { shared });
+/** 지금 서버에 있는 그 PC. 지워졌으면 undefined. */
+export const fetchPc = (qc: QueryClient, id: number) => qc.fetchQuery({ ...pcsQuery, staleTime: 0 }).then((r) => r.devices.find((d) => d.id === id));
 
-export const revokeDevice = (id: number) => api.post<{ device: Device }>(`/api/admin/devices/${id}/revoke`);
-export const unblockDevice = (id: number) => api.post<{ device: Device }>(`/api/admin/devices/${id}/unblock`);
+export type InviteBody = { kind: "shared"; name: string } | { kind: "managers"; name: string; managerIds: number[] } | { deviceId: number };
+export const createInvite = (body: InviteBody) => api.post<NewInvite>("/api/admin/device-invites", body);
+export const cancelInvite = (id: number) => api.post<{ ok: true }>(`/api/admin/device-invites/${id}/cancel`);
+/** ended: 이 일로 쓰던 사람의 화면이 닫혔는지. */
+export const updatePc = (id: number, patch: { name: string } | { kind: "shared" } | { kind: "managers"; managerIds: number[] }) => api.patch<{ device: Pc; ended: boolean }>(`/api/admin/devices/${id}`, patch);
+export const suspendPc = (id: number) => api.post<{ device: Pc }>(`/api/admin/devices/${id}/suspend`);
+export const resumePc = (id: number) => api.post<{ device: Pc }>(`/api/admin/devices/${id}/resume`);
+export const deletePc = (id: number) => api.post<{ ok: true }>(`/api/admin/devices/${id}/delete`);
 
 // ── 감사 기록 ──
 
@@ -192,8 +273,10 @@ export interface AuditLog {
   target: { id: number; login: string | null; name: string | null } | null;
   /** 고객·상품·제공·요청의 지금 이름(지워졌으면 null). */
   subject: string | null;
-  /** 기기 기록이면 기기 이름. */
+  /** PC 기록이면 그 PC의 이름. */
   device: string | null;
+  /** 이 일을 한 PC의 이름. */
+  via?: string | null;
   data: Record<string, unknown>;
   source: string;
 }
@@ -255,8 +338,8 @@ export interface Approval {
   // ── 책임자의 승인 화면에만 오는 것 ──
   /** 담당자가 이 요청과 함께 고쳐 바로 저장된 비고(#34). 비웠으면 "". */
   savedNote?: string;
-  /** 메인 PC에서 고른 직원으로 보낸 요청. */
-  fromMainPc?: boolean;
+  /** 이 요청을 보낸 PC의 이름. */
+  fromDevice?: string;
   /** 한 번에 함께 보낸 고객 등록 모두(이 요청도 들어 있다, #38). */
   batch?: { id: number; name: string | null; status: ApprovalStatus }[];
   /** 제공 요청의 지금 제공 내역. */
@@ -396,35 +479,14 @@ export function useCleanupRows<K extends CleanupKind>(kind: K, page: number) {
  * 실패하면 서버의 안내 문구를 담은 ApiError.
  */
 export async function exportBackup(password: string): Promise<{ blob: Blob; filename: string }> {
-  let res: Response;
-  try {
-    res = await fetch("/api/admin/backup/export", {
-      method: "POST",
-      credentials: "same-origin",
-      headers: { "Content-Type": "application/json", Accept: "application/octet-stream, application/json" },
-      body: JSON.stringify({ password }),
-    });
-  } catch {
-    throw new ApiError(0, "NETWORK", "서버에 연결하지 못했어요. 메인 PC와 Tailscale이 켜져 있는지 확인하세요.");
-  }
-  if (!res.ok) {
-    let e: { error?: unknown; message?: unknown } = {};
-    try {
-      e = (await res.json()) as typeof e;
-    } catch {
-      // 본문이 JSON이 아니면 기본 문구.
-    }
-    throw new ApiError(
-      res.status,
-      typeof e.error === "string" ? e.error : `HTTP_${res.status}`,
-      typeof e.message === "string" ? e.message : "백업 파일을 만들지 못했어요. 잠시 뒤 다시 시도하세요.",
-    );
-  }
+  const res = await send("/api/admin/backup/export", jsonInit("POST", { password }, "application/octet-stream, application/json"));
+  if (!res.ok) throw await errorOf(res, "백업 파일을 만들지 못했어요. 잠시 뒤 다시 시도하세요.");
   let blob: Blob;
   try {
     blob = await res.blob();
   } catch {
-    // 중간에 끊기면 받은 조각은 풀리지 않으므로 버린다.
+    // 중간에 끊기면 받은 조각은 풀리지 않으므로 버린다. 책임자가 이 PC를 중지해서일 수도 있다.
+    connectionLost();
     throw new ApiError(0, "BACKUP_INTERRUPTED", "백업 파일을 받는 중에 끊겼어요. 다시 시도하세요.");
   }
   const m = /filename="([^"]+)"/.exec(res.headers.get("Content-Disposition") ?? "");

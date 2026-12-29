@@ -37,8 +37,13 @@ describe("josa", () => {
 
   it("영문처럼 받침을 알 수 없으면 둘 다 적는다", () => {
     expect(josa("office-main", "을/를")).toBe("office-main을(를)");
-    expect(particle("PC", "이/가")).toBe("이(가)");
+    expect(particle("USB", "이/가")).toBe("이(가)");
     expect(particle("", "은/는")).toBe("은(는)");
-    expect(finalSound("main-pc")).toBe("unknown");
+    expect(finalSound("office-main")).toBe("unknown");
+  });
+
+  it("PC는 받침 없이 읽는다", () => {
+    expect(josa("창구 1번 PC", "을/를")).toBe("창구 1번 PC를");
+    expect(josa("입구 PC", "(으)로")).toBe("입구 PC로");
   });
 });

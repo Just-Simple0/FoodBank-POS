@@ -44,7 +44,7 @@ const page = (products: ProductView[], over: Partial<ProductPage> = {}): Product
 function routes(extra: Parameters<typeof mockFetch>[0] = {}) {
   return mockFetch({
     "GET /api/me": () => ({ body: me() }),
-    "GET /api/admin/summary": () => ({ body: { pendingUsers: 0, pendingApprovals: 0, openNotifications: 0 } }),
+    "GET /api/admin/summary": () => ({ body: { pendingApprovals: 0, openNotifications: 0 } }),
     "GET /api/products/categories": () => ({ body: { categories: ["곡물", "신선"] } }),
     "GET /api/products": () => ({ body: page([rice, kimchi, old], { missingBarcodes: 1 }) }),
     "GET /api/products/1": () => ({ body: { product: rice } }),

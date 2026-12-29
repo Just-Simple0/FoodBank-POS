@@ -8,6 +8,7 @@ import { OldStatisticsPath, StatisticsPage } from "../features/stats/StatisticsP
 import { MePage } from "../features/me/MePage";
 import { AdminPage } from "../features/admin/AdminPage";
 import { AppShell } from "./AppShell";
+import { DeviceDoor, RegisterPage } from "./DeviceDoor";
 import { Gate } from "./Gate";
 import { PhoneNotice } from "./PhoneNotice";
 import { RequireManager } from "./RequireManager";
@@ -15,12 +16,24 @@ import { RouteError } from "./RouteError";
 
 export const routes = [
   {
+    // 등록 링크. 휴대폰에서는 안내만 띄우고 링크를 쓰지 않는다(주소도 그대로 두어 PC에서 다시 열 수 있다).
+    path: "/register",
+    element: (
+      <PhoneNotice>
+        <RegisterPage />
+      </PhoneNotice>
+    ),
+    errorElement: <RouteError />,
+  },
+  {
     path: "/",
     element: (
       <PhoneNotice>
-        <Gate>
-          <AppShell />
-        </Gate>
+        <DeviceDoor>
+          <Gate>
+            <AppShell />
+          </Gate>
+        </DeviceDoor>
       </PhoneNotice>
     ),
     errorElement: <RouteError />,
@@ -48,7 +61,7 @@ export const routes = [
       {
         path: "me",
         element: <MePage />,
-        // 탭(내 요청·계정·기기)과 열린 요청은 MePage가 주소를 보고 그린다.
+        // 탭(내 요청·계정)과 열린 요청은 MePage가 주소를 보고 그린다.
         children: [
           { index: true, element: null },
           { path: "requests", element: null },
@@ -56,7 +69,7 @@ export const routes = [
         ],
       },
       {
-        // 탭(users·alerts·data·audit)과 연 요청·계정이 주소에 남는다. 판을 열고 닫아도 목록이 그대로 있게 한 화면이 맡는다.
+        // 탭(users·devices·alerts·data·audit)과 연 요청·직원·PC가 주소에 남는다. 판을 열고 닫아도 목록이 그대로 있게 한 화면이 맡는다.
         path: "admin/*",
         element: (
           <RequireManager>

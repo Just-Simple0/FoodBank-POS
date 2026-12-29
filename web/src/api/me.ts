@@ -1,85 +1,51 @@
 import { useMutation, useQuery, useQueryClient, type QueryClient } from "@tanstack/react-query";
 import type { Approval } from "./admin";
-import { api, ApiError } from "./client";
+import { api, ApiError, limited } from "./client";
 
-export type AccessState = "ok" | "pending_user" | "disabled" | "device_limit" | "device_conflict" | "device_blocked" | "pin_required";
 export type Role = "staff" | "manager";
 
-export interface Device {
-  id: number;
-  name: string;
-  os: string;
-  status: "pending" | "active" | "revoked";
-  firstSeen: string;
-  lastSeen: string;
-  revokedAt: string | null;
-  blocked: boolean;
-  current?: boolean;
-}
+/** 누가 쓰는 PC인지. managers는 고른 책임자만. */
+export type PcKind = "main" | "shared" | "managers";
+export const PC_KIND_LABEL: Record<PcKind, string> = { main: "메인 PC", shared: "여러 직원이 쓰는 PC", managers: "책임자만 쓰는 PC" };
 
-export interface Me {
-  state: AccessState;
-  user: {
-    id: number;
-    /** Tailscale 로그인. 메인 PC 전용 직원은 Tailscale 계정이 없어 null. */
-    login: string | null;
-    /** 책임자가 이름과 임시 PIN으로 만든, 메인 PC에서만 쓰는 직원. */
-    mainPcOnly: boolean;
-    displayName: string | null;
-    role: Role;
-    status: "pending" | "active" | "disabled";
-    /** 책임자에게 PIN을 받았는지(내 정보에서 바꿀 수 있음). */
-    pinSet: boolean;
-  };
-  /** ok와 pin_required일 때 이 기기. */
-  device: Device | null;
-  /** 이 기기의 이름. 막힌 상태(device가 null)에서도 온다. */
-  deviceName?: string | null;
-  /** 공용 계정의 기기(메인 PC)면 true. pin_required면 user는 공용 계정이다. */
-  shared: boolean;
-  /** 메인 PC에서 고른 직원으로 쓰는 중이면 그 세션. */
-  pin: { id: number; mustChange: boolean; idleMs: number } | null;
-  maxDevices: number;
-  activeDevices?: number;
+/** 지금 이 PC. */
+export interface ThisPc {
+  id: number;
+  kind: PcKind;
+  name: string;
 }
+export interface PinSession {
+  id: number;
+  /** 책임자가 준 임시 PIN이라 바꾸기 전에는 안쪽을 열지 않는다. */
+  mustChange: boolean;
+  /** 손대지 않으면 잠기는 시간. */
+  idleMs: number;
+}
+/** 직원을 고르고 PIN을 넣은 뒤. */
+export interface ActiveMe {
+  state: "ok";
+  user: { id: number; displayName: string; role: Role; status: "active" | "disabled" };
+  device: ThisPc;
+  pin: PinSession;
+}
+/** 쓸 수 있는 PC의 상태. 등록 안 됐거나 멈춘 PC는 여기까지 오지 못한다(deviceSession.ts). */
+export type Me = ActiveMe | { state: "pin_required"; user: null; device: ThisPc; pin: null };
 
 export const meKey = ["me"] as const;
 
+export const meQuery = { queryKey: meKey, queryFn: () => limited((signal) => api.get<Me>("/api/me", signal)) };
+
 export function useMe() {
   return useQuery({
-    queryKey: meKey,
-    queryFn: () => api.get<Me>("/api/me"),
-    // 승인을 기다리는 동안은 30초마다 다시 확인해, 승인되면 화면이 저절로 바뀐다.
-    // 쓰는 중에도 1분마다, 그리고 창으로 돌아올 때마다 확인한다. 기기의 Tailscale 로그인이 바뀌거나
-    // 책임자가 기기를 해제했는데 아무것도 누르지 않으면 앞사람 정보가 화면에 남기 때문이다.
+    ...meQuery,
+    // 쓰는 중에도 1분마다, 그리고 창으로 돌아올 때마다 확인한다. 책임자가 이 PC를 중지했는데
+    // 아무것도 누르지 않으면 앞사람 정보가 화면에 남기 때문이다.
     refetchInterval: (q) => (q.state.data && q.state.data.state !== "ok" ? 30_000 : 60_000),
     refetchOnWindowFocus: "always",
   });
 }
 
-export const myDevicesKey = ["me", "devices"] as const;
-
-/** 메인 PC에서만 쓰는 직원은 기기가 없어 부르지 않는다. */
-export function useMyDevices(enabled = true) {
-  return useQuery({
-    enabled,
-    queryKey: myDevicesKey,
-    queryFn: () => api.get<{ devices: Device[] }>("/api/me/devices").then((r) => r.devices),
-  });
-}
-
-export function useRevokeMyDevice() {
-  const qc = useQueryClient();
-  return useMutation({
-    mutationFn: (id: number) => api.post<{ device: Device }>(`/api/me/devices/${id}/revoke`),
-    // 실패해도 목록을 새로 받는다(다른 곳에서 이미 해제됐을 수 있음).
-    onSettled: () => qc.invalidateQueries({ queryKey: myDevicesKey }),
-  });
-}
-
-export function displayNameOf(me: Me): string {
-  return me.user.displayName?.trim() || me.user.login || "이름 없음";
-}
+export const displayNameOf = (me: ActiveMe): string => me.user.displayName.trim() || "이름 없음";
 
 export const ROLE_LABEL: Record<Role, string> = { staff: "담당자", manager: "책임자" };
 
@@ -138,7 +104,7 @@ export function useCancelMyApproval() {
   });
 }
 
-// ── 메인 PC(공용 계정의 기기): 직원 고르기와 PIN ──
+// ── 직원 고르기와 PIN ──
 
 export interface PinStaff {
   id: number;
@@ -149,17 +115,16 @@ export interface PinStaff {
 
 export const pinStaffKey = ["pin", "staff"] as const;
 
-export function usePinStaff(enabled: boolean) {
-  return useQuery({
-    queryKey: pinStaffKey,
-    queryFn: () => api.get<{ staff: PinStaff[] }>("/api/pin/staff").then((r) => r.staff),
-    enabled,
-  });
-}
+/** 이 PC에서 고를 수 있는 직원. 책임자만 쓰는 PC면 고른 책임자. */
+export const pinStaffQuery = { queryKey: pinStaffKey, queryFn: () => api.get<{ staff: PinStaff[] }>("/api/pin/staff").then((r) => r.staff) };
+/** 직원 고르기를 띄워 둔 PC에도 바뀐 이름, 새 직원, 삭제한 직원이 저절로 보이게 1분마다 다시 받는다. */
+export const usePinStaff = () => useQuery({ ...pinStaffQuery, refetchInterval: 60_000 });
 
-export const pinLogin = (userId: number, pin: string) => api.post<{ ok: true }>("/api/pin/login", { userId, pin });
-export const pinLock = () => api.post<{ ok: true }>("/api/pin/lock");
-export const pinActivity = () => api.post<{ ok: true }>("/api/pin/activity");
+// 답이 오지 않아도 문 앞에서 멈춰 서지 않게 끊는다. 잠금은 끝내지 못해도 화면은 가려져 있고, 다음 직원이 들어오면 세션이 바뀐다.
+const door = (path: string, body?: unknown) => limited((signal) => api.post<{ ok: true }>(path, body, signal));
+export const pinLogin = (userId: number, pin: string) => door("/api/pin/login", { userId, pin });
+export const pinLock = () => door("/api/pin/lock");
+export const pinActivity = () => door("/api/pin/activity");
 export const changeMyPin = (current: string, next: string) => api.post<{ ok: true }>("/api/me/pin", { current, next });
 
 /** 같은 숫자 반복이나 이어지는 숫자는 서버도 막는다. 미리 알려 주려고 같은 규칙을 둔다. */

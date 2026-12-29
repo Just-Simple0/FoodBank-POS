@@ -2,7 +2,7 @@ import { useEffect, useLayoutEffect, useRef, type RefObject } from "react";
 import { DUR, glow } from "./motion";
 
 /** 저장한 줄이 있는 표. */
-export type SavedList = "customers" | "products" | "provisions" | "users";
+export type SavedList = "customers" | "products" | "provisions" | "users" | "devices";
 
 // 저장은 판(CustomerEditor 등)이 하고 줄은 표가 그린다. 새 줄은 목록을 다시 받은 뒤에야 생기므로 잠깐 적어 두고 표가 찾아 쓴다.
 const waiting = new Map<string, { from: number; until: number; columns: readonly string[] }>();

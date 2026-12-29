@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef, useState, type FormEvent, type Ref } from "react";
+import { useId, useRef, useState, type FormEvent, type Ref } from "react";
 import { giveTempPin, type AdminUser } from "../../api/admin";
 import { ApiError } from "../../api/client";
 import { Button } from "../../components/Button";
@@ -6,6 +6,7 @@ import { Field, inputClass } from "../../components/Field";
 import { Modal } from "../../components/Modal";
 import { toastError, toastSuccess } from "../../components/toast";
 import { Hint } from "./ui";
+import { useChangeEffect } from "../../lib/useChangeEffect";
 
 /** 임시 PIN 무작위 6자리. 직원이 처음 쓸 때 바꾸므로 쉬운 숫자만 피한다. */
 function randomPin(): string {
@@ -91,7 +92,7 @@ export interface GivenPin {
 export function GivenPinDialog({ given, onClosed }: { given: GivenPin | null; onClosed: () => void }) {
   const [open, setOpen] = useState(false);
   const ref = useRef<HTMLParagraphElement>(null);
-  useEffect(() => {
+  useChangeEffect(() => {
     if (given) setOpen(true);
   }, [given]);
   if (!given) return null;
@@ -115,7 +116,7 @@ export function GivenPinDialog({ given, onClosed }: { given: GivenPin | null; on
   );
 }
 
-/** 임시 PIN 주기(처음 주기·잊었을 때·잠겼을 때, AD-09). 그 직원이 메인 PC에 열어 둔 화면은 잠긴다. */
+/** 임시 PIN 주기(처음 주기·잊었을 때·잠겼을 때, AD-09). 그 직원이 열어 둔 화면은 잠긴다. */
 export function TempPinDialog({
   user,
   name,
@@ -140,13 +141,13 @@ export function TempPinDialog({
   const ref = useRef<HTMLInputElement>(null);
   const formId = useId();
   // 앞 직원에게 준 숫자가 다음 직원의 창에 남지 않게.
-  useEffect(() => {
+  useChangeEffect(() => {
     if (!open) return;
     setPin("");
     setError(undefined);
     setGiven(false);
   }, [open]);
-  useEffect(() => {
+  useChangeEffect(() => {
     if (given) shownRef.current?.focus();
   }, [given]);
 
@@ -187,8 +188,8 @@ export function TempPinDialog({
           {given
             ? GIVEN_TEXT
               : user.pin.set
-              ? "지금 PIN은 더 쓸 수 없게 되고, 메인 PC에 열어 둔 화면도 잠겨요. \n잠긴 PIN도 이걸로 풀려요."
-              : "메인 PC에서 이 직원을 고를 수 있게 돼요."}
+              ? "지금 PIN은 더 쓸 수 없게 되고, 열어 둔 화면도 잠겨요. \n잠긴 PIN도 이걸로 풀려요."
+              : "이 직원을 고르고 들어올 수 있게 돼요."}
         </span>
       }
       initialFocus={() => ref.current}

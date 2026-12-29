@@ -1,10 +1,11 @@
-import type { Approval, AuditGroup, AuditLog, BulkRequest, Notification, RecordCounts, UpdateRun } from "../../api/admin";
+import type { Approval, AuditGroup, AuditLog, BulkRequest, Notification, RecordCounts, UpdateRun, UserState } from "../../api/admin";
 import { IMPORT_MODE_TITLE } from "../../api/customers";
 import { ROLE_LABEL } from "../../api/me";
 import { formatCount, formatDateTime, formatDay, formatPhone, todayKst } from "../../lib/format";
 import { formatPoints } from "../../lib/points";
 import { josa } from "../../lib/josa";
 import { quarterText } from "../stats/periods";
+import { usersOf } from "./pcText";
 
 /** 관리 화면의 글자들. 서버의 영어 이름을 사람이 읽는 말로 바꾼다. */
 
@@ -25,11 +26,13 @@ export function shortWhen(iso: string | null | undefined, today = todayKst()): s
   return day.slice(0, 4) === today.slice(0, 4) ? text : `${day.slice(0, 4)}. ${text}`;
 }
 
-export const USER_STATUS_LABEL = { pending: "승인 대기", active: "사용 중", disabled: "사용 중지" } as const;
+export const USER_STATUS_LABEL = { active: "사용 중", disabled: "사용 중지" } as const;
+/** 직원 표의 상태 칸과 거르기. 놓인 순서가 정렬 순서다. */
+export const USER_STATE_LABEL: Record<UserState, string> = { active: "사용 중", temp: "임시 PIN", no_pin: "PIN 없음", locked: "잠김", disabled: "사용 중지" };
 
 export const AUDIT_GROUP_LABEL: Record<AuditGroup, string> = {
   all: "전체",
-  accounts: "계정·기기",
+  accounts: "직원·PC",
   approvals: "승인 요청",
   customers: "고객",
   products: "상품",
@@ -39,19 +42,30 @@ export const AUDIT_GROUP_LABEL: Record<AuditGroup, string> = {
 };
 
 const AUDIT_TYPE_LABEL: Record<string, string> = {
+  user_updated: "직원 변경",
+  user_renamed: "직원 이름 바꾸기",
+  user_deleted: "직원 삭제",
+  device_registered: "PC 등록",
+  device_invite_created: "PC 등록 링크 만들기",
+  device_invite_cancelled: "PC 등록 링크 취소",
+  device_suspended: "PC 중지",
+  device_resumed: "PC 재연결",
+  device_deleted: "PC 삭제",
+  device_renamed: "PC 이름 바꾸기",
+  device_access_changed: "PC 쓰는 사람 바꾸기",
+  device_reregistered: "PC 다시 등록",
+  // 접속 방식을 PC 등록으로 바꾸기 전(2026-12)의 기록.
   user_first_access: "첫 접속",
   user_approved: "계정 승인",
-  user_updated: "계정 변경",
-  device_registered: "기기 등록",
   device_revoked: "기기 해제",
   device_unblocked: "기기 다시 허용",
-  manager_created_cli: "책임자 계정 만들기(메인 PC)",
-  user_created_main_pc: "메인 PC 전용 직원 추가",
   account_shared: "공용 계정 설정",
-  pin_login: "메인 PC 들어감",
+  manager_created_cli: "책임자 만들기(메인 PC)",
+  user_created_main_pc: "직원 추가",
+  pin_login: "들어감",
   pin_failed: "PIN 틀림",
   pin_locked: "PIN 잠김",
-  pin_lock: "메인 PC 잠금",
+  pin_lock: "잠금",
   pin_changed: "PIN 바꿈",
   pin_reset: "임시 PIN 줌",
   pin_unlocked: "PIN 잠금 풀기",
@@ -416,7 +430,7 @@ export function approvalBrief(a: Approval): { text: string; sub: string } {
     text = `새 ${formatCount(Number(s?.new) || 0)}명 · 고칠 ${formatCount(Number(s?.update) || 0)}명${title}`;
     if (Number(s?.stop) > 0) sub.push(`명단에 없는 지원 고객 ${formatCount(Number(s!.stop))}명 중단`);
   }
-  if (a.fromMainPc) sub.push("메인 PC에서");
+  if (a.fromDevice) sub.push(`${a.fromDevice}에서`);
   return { text, sub: sub.join(" · ") };
 }
 const IMPORT_MODE_SHORT = { file: "", "all-support": "상태: 모두 지원으로", "all-support-stop-others": "상태: 모두 지원으로" } as const;
@@ -479,6 +493,12 @@ export const sumCounts = (c: Partial<Record<keyof RecordCounts, unknown>>) => (O
 
 const PRODUCT_FIELD_LABEL: Record<string, string> = { name: "이름", category: "분류", price: "점수", barcode: "바코드" };
 
+/** 감사 기록에 적힌 '누가 쓰는 PC'. 그때의 이름이다. 예전 종류의 기록이면 빈 글자. */
+function pcUsers(d: Record<string, unknown>): string {
+  if (d.kind !== "shared" && d.kind !== "managers") return "";
+  return usersOf({ kind: d.kind, managers: (Array.isArray(d.managers) ? d.managers : []).map((name) => ({ name: str(name) })) });
+}
+
 /** 감사 기록에서 한 일의 자세한 것. 짧게, 알 수 있는 것만. */
 export function auditDetail(l: AuditLog): string {
   const d = l.data ?? {};
@@ -495,6 +515,15 @@ export function auditDetail(l: AuditLog): string {
     }
     case "device_revoked":
       return d.by === "self" ? "본인이 해제" : "책임자가 해제";
+    case "device_invite_created":
+      return [d.reregister ? "다시 등록" : "", pcUsers(d)].filter(Boolean).join(" · ");
+    case "device_registered":
+      return pcUsers(d);
+    case "device_access_changed":
+      return `${pcUsers(obj(d.from))} → ${pcUsers(obj(d.to))}`;
+    case "user_renamed":
+    case "device_renamed":
+      return `${shown(d.from)} → ${shown(d.to)}`;
     case "user_created_main_pc":
       return `역할: ${roleName(d.role)}`;
     case "account_shared":
@@ -557,12 +586,12 @@ export function auditTarget(l: AuditLog): string {
   return "-";
 }
 
-/** 감사 기록의 '내용': 한 일과 자세한 것. 메인 PC에서 고른 직원으로 한 일이면 그렇다고 덧붙인다. */
+/** 감사 기록의 '내용': 한 일과 자세한 것, 어느 PC에서 했는지. */
 export function auditContent(l: AuditLog): string {
   const d = l.data ?? {};
   const what = l.group === "legacy" ? auditTypeLabel(l.type).replace(/^예전 앱: /, "") : auditTypeLabel(l.type);
   const detail = l.group === "approvals" ? `요청 ${str(d.approvalId)}번` : l.type === "product_deleted" ? "" : auditDetail(l);
-  const at = d.shared_device_id !== undefined && l.type !== "pin_login" ? "메인 PC에서" : "";
+  const at = l.via && l.type !== "pin_login" ? `${l.via}에서` : "";
   return [what, l.device ?? "", detail, at].filter(Boolean).join(" · ");
 }
 
@@ -577,15 +606,13 @@ const BACKUP_FAIL_TEXT: Record<string, string> = {
 };
 export const backupFailText = (reason: string) => ownLabel(BACKUP_FAIL_TEXT, reason) ?? "메인 PC에서 pos backup으로 다시 해 보세요.";
 
-export type AdminTab = "approvals" | "users" | "alerts" | "data" | "audit";
+export type AdminTab = "approvals" | "users" | "devices" | "alerts" | "data" | "audit";
 
 const NOTIFICATION_LABEL: Record<string, string> = {
-  pending_user: "승인 대기 계정",
   pending_approval: "승인 요청",
   old_records: "3년 지난 기록",
   old_customers: "오래된 비활성 고객",
-  idle_device: "오래 안 쓴 기기",
-  device_self_revoked: "직원이 해제한 기기",
+  idle_device: "오래 안 쓴 PC",
   backup_exported: "백업 파일 내보냄",
   backup_failed: "백업 실패",
   old_backups: "오래된 백업",
@@ -598,12 +625,10 @@ const NOTIFICATION_LABEL: Record<string, string> = {
 export const notificationLabel = (kind: string) => ownLabel(NOTIFICATION_LABEL, kind) ?? kind;
 
 /** 알림 내용과 보러 갈 탭. 개인 정보(고객 이름 등)는 담지 않는다. */
-export function notificationText(n: Pick<Notification, "kind" | "detail">, userName: (id: number) => string | null): { text: string; tab: AdminTab | null } {
+export function notificationText(n: Pick<Notification, "kind" | "detail" | "who">): { text: string; tab: AdminTab | null } {
   const d = n.detail ?? {};
-  const who = (v: unknown) => userName(Number(v)) ?? "어떤 계정";
+  const who = n.who || "어떤 직원";
   switch (n.kind) {
-    case "pending_user":
-      return { text: `${josa(who(d.user_id), "이/가")} 처음 접속해 승인을 기다려요.`, tab: "users" };
     case "pending_approval":
       return { text: `${approvalTypeLabel(str(d.type))} 승인 요청이 왔어요.`, tab: "approvals" };
     case "old_records": {
@@ -616,18 +641,16 @@ export function notificationText(n: Pick<Notification, "kind" | "detail">, userN
     case "old_customers":
       return { text: `3년 넘게 오지 않은 비활성 고객 ${formatCount(Number(d.count) || 0)}명을 정리할 수 있어요.`, tab: "data" };
     case "pin_locked":
-      return { text: `${who(d.user_id)}의 PIN이 5번 틀려 잠겼어요. 본인이 맞으면 잠금을 풀거나 임시 PIN을 주세요.`, tab: "users" };
+      return { text: `${who}의 PIN이 5번 틀려 잠겼어요. 본인이 맞으면 잠금을 풀거나 임시 PIN을 주세요.`, tab: "users" };
     // 직원에게 간 소식(#47). 관리 탭에서는 「지울 기록」에만 보인다.
     case "request_approved":
       return { text: "직원이 보낸 요청이 승인됐다고 알렸어요.", tab: null };
     case "request_rejected":
       return { text: "직원이 보낸 요청이 거부됐다고 알렸어요.", tab: null };
     case "idle_device":
-      return { text: `${who(d.userId)}의 ${str(d.nodeName)} 기기를 90일 넘게 쓰지 않았어요. 필요 없으면 해제하세요.`, tab: "users" };
-    case "device_self_revoked":
-      return { text: `${josa(who(d.user_id), "이/가")} ${str(d.node_name)} 기기를 직접 해제했어요.`, tab: "users" };
+      return { text: `${josa(str(d.nodeName), "을/를")} 90일 넘게 쓰지 않았어요. 필요 없으면 삭제하세요.`, tab: "devices" };
     case "backup_exported":
-      return { text: `${josa(who(d.userId), "이/가")} 전체 백업 파일${typeof d.size === "number" ? `(${formatBytes(d.size)})` : ""}을 내려받았어요.`, tab: null };
+      return { text: `${josa(who, "이/가")} 전체 백업 파일${typeof d.size === "number" ? `(${formatBytes(d.size)})` : ""}을 내려받았어요.`, tab: null };
     case "backup_failed": {
       const failures = Number(d.failures) || 1;
       const when = str(d.at) ? formatDateTime(str(d.at)) : "";

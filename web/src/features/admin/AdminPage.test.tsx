@@ -32,27 +32,28 @@ function stub(routes: Record<string, Route>) {
   return calls;
 }
 
-const user = (over: Partial<AdminUser>): AdminUser => ({
-  id: 1,
-  login: "kim.manager@example.com",
-  displayName: "김관리",
-  role: "manager",
-  status: "active",
-  approvedAt: "2026-11-01T00:00:00.000Z",
-  createdAt: "2026-11-01T00:00:00.000Z",
-  lastSeenAt: "2026-12-16T01:00:00.000Z",
-  activeDevices: 1,
-  mainPcOnly: false,
-  sharedAccount: false,
-  pin: { set: false, mustChange: false, locked: false },
-  ...over,
-});
+const user = (over: Partial<AdminUser>): AdminUser => {
+  const pin = over.pin ?? { set: true, mustChange: false, locked: false };
+  return {
+    id: 1,
+    displayName: "김관리",
+    role: "manager",
+    status: "active",
+    state: over.status === "disabled" ? "disabled" : pin.locked ? "locked" : !pin.set ? "no_pin" : pin.mustChange ? "temp" : "active",
+    createdAt: "2026-11-01T00:00:00.000Z",
+    lastLoginAt: "2026-12-16T01:00:00.000Z",
+    lastLoginDevice: "창구 2번 PC",
+    managerDevices: [],
+    ...over,
+    pin,
+  };
+};
 
 const USERS = [
   user({}),
-  user({ id: 2, login: "lee.staff@example.com", displayName: "이사무", role: "staff" }),
-  user({ id: 3, login: "park.staff@example.com", displayName: "박사무", role: "staff" }),
-  user({ id: 4, login: "new.person@example.com", displayName: null, role: "staff", status: "pending", approvedAt: null, activeDevices: 0 }),
+  user({ id: 2, displayName: "이사무", role: "staff" }),
+  user({ id: 3, displayName: "박사무", role: "staff" }),
+  user({ id: 4, displayName: "정중지", role: "staff", status: "disabled" }),
 ];
 
 const approval = (over: Partial<Approval>): Approval => ({
@@ -97,7 +98,7 @@ function base(extra: Record<string, Route> = {}) {
   return stub({
     "GET /api/me": () => ({ body: me() }),
     "GET /api/admin/notifications": () => ({ body: { notifications: [] } }),
-    "GET /api/admin/summary": () => ({ body: { pendingUsers: 1, pendingApprovals: 2, openNotifications: 120 } }),
+    "GET /api/admin/summary": () => ({ body: { pendingApprovals: 2, openNotifications: 120 } }),
     "GET /api/admin/users": () => ({ body: { users: USERS } }),
     "GET /api/admin/audit-logs": () => auditBody([]),
     "GET /api/admin/approvals": () => ({ body: { approvals: [] } }),
@@ -122,9 +123,8 @@ describe("관리 화면 탭", () => {
     const { router } = renderApp("/admin");
     const tabs = await screen.findByRole("tablist", { name: "관리 화면 고르기" });
     expect(await within(tabs).findByRole("tab", { name: "승인 요청 대기 2건" })).toHaveAttribute("aria-selected", "true");
-    expect(within(tabs).getByRole("tab", { name: "사용자 관리 대기 1건" })).toBeInTheDocument();
     expect(within(tabs).getByRole("tab", { name: "알림 확인 안 한 알림 99+건" })).toBeInTheDocument();
-    for (const [name, path] of [["사용자 관리", "/admin/users"], ["감사 기록", "/admin/audit"], ["승인 요청", "/admin"]] as const) {
+    for (const [name, path] of [["직원", "/admin/users"], ["PC", "/admin/devices"], ["감사 기록", "/admin/audit"], ["승인 요청", "/admin"]] as const) {
       await u.click(within(tabs).getByRole("tab", { name: new RegExp(name) }));
       await u.keyboard("{Enter}");
       await waitFor(() => expect(router.state.location.pathname).toBe(path));
@@ -143,7 +143,7 @@ describe("관리 화면 탭", () => {
 
   it("담당자는 들어오지 못한다", async () => {
     const calls = stub({
-      "GET /api/me": () => ({ body: me({ user: { id: 2, login: "lee.staff@example.com", displayName: "이사무", role: "staff", status: "active", pinSet: false, mainPcOnly: false } }) }),
+      "GET /api/me": () => ({ body: me({ user: { id: 2, displayName: "이사무", role: "staff", status: "active" } }) }),
     });
     renderApp("/admin/users");
     expect(await screen.findByRole("heading", { name: "책임자만 볼 수 있어요" })).toBeInTheDocument();
@@ -152,32 +152,12 @@ describe("관리 화면 탭", () => {
   });
 });
 
-describe("사용자 관리", () => {
+describe("직원", () => {
   const openPanel = async (name: string) => {
-    const table = await screen.findByRole("table", { name: "계정 목록" });
+    const table = await screen.findByRole("table", { name: "직원 목록" });
     await userEvent.click(await within(table).findByText(name));
     return screen.findByRole("complementary", { name });
   };
-
-  it("승인 대기 계정은 고를 수 없고, 판에서 역할을 골라 승인한다", async () => {
-    const u = userEvent.setup();
-    const calls = base({ "POST /api/admin/users/4/approve": () => ({ body: { user: user({ id: 4, status: "active" }) } }), "GET /api/admin/users/4/devices": () => ({ body: { devices: [] } }) });
-    const { router } = renderApp("/admin/users");
-    const table = await screen.findByRole("table", { name: "계정 목록" });
-    expect(await within(table).findByText("(나)")).toBeInTheDocument();
-    expect(within(table).queryByRole("checkbox", { name: "new.person@example.com 고르기" })).not.toBeInTheDocument();
-    await u.click(within(table).getByRole("button", { name: "new.person@example.com 승인" }));
-    const panel = await screen.findByRole("complementary", { name: "new.person@example.com" });
-    expect(router.state.location.pathname).toBe("/admin/users/4");
-    // 초점은 판에 두어, 이어 누른 Enter가 묻지 않고 승인하지 않는다
-    expect(panel).toHaveFocus();
-    await u.keyboard("{Enter}{Enter} ");
-    expect(sent(calls, "POST", "/api/admin/users/4/approve")).toEqual([]);
-    await u.click(within(panel).getByRole("radio", { name: "책임자" }));
-    await u.keyboard("{Control>}{Enter}{/Control}");
-    await waitFor(() => expect(sent(calls, "POST", "/api/admin/users/4/approve")).toEqual([{ role: "manager" }]));
-    expect(await screen.findByText(/책임자로 승인했어요/)).toBeInTheDocument();
-  });
 
   it("판에서 역할을 고르면 저장 단추가 나오고, 본인을 담당자로 내리면 한 번 더 묻는다", async () => {
     const u = userEvent.setup();
@@ -216,16 +196,16 @@ describe("사용자 관리", () => {
       "PATCH /api/admin/users/3": () => ({ status: 409, body: { error: "CONFLICT", message: "그사이 다른 사람이 바꿨어요." } }),
     });
     renderApp("/admin/users");
-    const table = await screen.findByRole("table", { name: "계정 목록" });
+    const table = await screen.findByRole("table", { name: "직원 목록" });
     await within(table).findByText("박사무");
-    await u.click(within(table).getByRole("checkbox", { name: "보이는 계정 모두 고르기" }));
-    const bar = screen.getByRole("region", { name: "고른 계정 한꺼번에 바꾸기" });
-    expect(bar).toHaveTextContent("3명 고름");
+    await u.click(within(table).getByRole("checkbox", { name: "보이는 직원 모두 고르기" }));
+    const bar = screen.getByRole("region", { name: "고른 직원 한꺼번에 바꾸기" });
+    expect(bar).toHaveTextContent("4명 고름");
     await u.click(within(bar).getByRole("button", { name: "사용 중지" }));
-    const ask = await screen.findByRole("alertdialog", { name: "내 계정이 들어 있어요" });
+    const ask = await screen.findByRole("alertdialog", { name: "본인이 들어 있어요" });
     await u.click(within(ask).getByRole("button", { name: "그래도 사용 중지" }));
     await waitFor(() => expect(bar).toHaveTextContent("1명 처리한 뒤 멈췄어요. 박사무: 그사이 다른 사람이 바꿨어요. 다시 누르면 남은 것부터 이어 해요."));
-    expect(bar).toHaveTextContent("2명 고름");
+    expect(bar).toHaveTextContent("3명 고름");
     expect(sent(calls, "PATCH", "/api/admin/users/2")).toEqual([{ status: "disabled" }]);
     // 멈춘 뒤 다음 계정(본인)은 건드리지 않는다
     expect(sent(calls, "PATCH", "/api/admin/users/1")).toEqual([]);
@@ -238,11 +218,11 @@ describe("사용자 관리", () => {
       "PATCH /api/admin/users/3": () => ({ body: { user: user({ id: 3, status: "disabled" }) } }),
     });
     renderApp("/admin/users");
-    const table = await screen.findByRole("table", { name: "계정 목록" });
+    const table = await screen.findByRole("table", { name: "직원 목록" });
     await within(table).findByText("박사무");
-    await u.click(within(table).getByRole("checkbox", { name: "보이는 계정 모두 고르기" }));
-    await u.click(within(screen.getByRole("region", { name: "고른 계정 한꺼번에 바꾸기" })).getByRole("button", { name: "사용 중지" }));
-    await u.click(within(await screen.findByRole("alertdialog", { name: "내 계정이 들어 있어요" })).getByRole("button", { name: "본인 빼고 하기" }));
+    await u.click(within(table).getByRole("checkbox", { name: "보이는 직원 모두 고르기" }));
+    await u.click(within(screen.getByRole("region", { name: "고른 직원 한꺼번에 바꾸기" })).getByRole("button", { name: "사용 중지" }));
+    await u.click(within(await screen.findByRole("alertdialog", { name: "본인이 들어 있어요" })).getByRole("button", { name: "본인 빼고 하기" }));
     expect(await screen.findByText("2명을 사용 중지했어요.")).toBeInTheDocument();
     await waitFor(() => expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument());
     expect(calls.some((c) => c.init?.method === "PATCH" && c.url.pathname.endsWith("/users/1"))).toBe(false);
@@ -252,12 +232,12 @@ describe("사용자 관리", () => {
     const u = userEvent.setup();
     base();
     renderApp("/admin/users");
-    const table = await screen.findByRole("table", { name: "계정 목록" });
+    const table = await screen.findByRole("table", { name: "직원 목록" });
     await u.click(await within(table).findByRole("checkbox", { name: "김관리 고르기" }));
-    const bar = () => screen.getByRole("region", { name: "고른 계정 한꺼번에 바꾸기" });
+    const bar = () => screen.getByRole("region", { name: "고른 직원 한꺼번에 바꾸기" });
     await u.click(within(bar()).getByRole("button", { name: "사용 중지" }));
-    let ask = await screen.findByRole("alertdialog", { name: "본인 계정 사용 중지" });
-    expect(ask).toHaveTextContent("지금 쓰는 본인 계정이에요.");
+    let ask = await screen.findByRole("alertdialog", { name: "본인 사용 중지" });
+    expect(ask).toHaveTextContent("지금 쓰는 본인이에요.");
     expect(within(ask).queryByRole("button", { name: "본인 빼고 하기" })).toBeNull();
     await u.click(within(ask).getByRole("button", { name: /취소/ }));
     await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
@@ -272,24 +252,16 @@ describe("사용자 관리", () => {
     await u.click(within(table).getByRole("checkbox", { name: "박사무 고르기" }));
     await u.click(within(bar()).getByRole("button", { name: "사용 중지" }));
     ask = await screen.findByRole("alertdialog", { name: "2명 사용 중지" });
-    expect(within(ask).getByLabelText("고른 계정")).toHaveTextContent("이사무, 박사무");
-  });
-
-  it("메인 PC 전용 직원의 안에서만 쓰는 이름은 로그인 칸에 보이지 않는다", async () => {
-    base({ "GET /api/admin/users": () => ({ body: { users: [user({}), user({ id: 9, login: "main-pc-9", displayName: "박전용", role: "staff", mainPcOnly: true })] } }) });
-    renderApp("/admin/users");
-    const row = (await within(await screen.findByRole("table", { name: "계정 목록" })).findByText("박전용")).closest("tr")!;
-    expect(row).toHaveTextContent("메인 PC 전용");
-    expect(row).not.toHaveTextContent("main-pc");
+    expect(within(ask).getByLabelText("고른 직원")).toHaveTextContent("이사무, 박사무");
   });
 
   it("일부만 고르면 모두 고르기 네모는 반만 고른 모양이고, 누르면 모두 고른다", async () => {
     const u = userEvent.setup();
     base();
     renderApp("/admin/users");
-    const table = await screen.findByRole("table", { name: "계정 목록" });
+    const table = await screen.findByRole("table", { name: "직원 목록" });
     await within(table).findByText("박사무");
-    const all = within(table).getByRole("checkbox", { name: "보이는 계정 모두 고르기" });
+    const all = within(table).getByRole("checkbox", { name: "보이는 직원 모두 고르기" });
     expect(all).not.toBePartiallyChecked();
     await u.click(within(table).getByRole("checkbox", { name: "이사무 고르기" }));
     expect(all).toBePartiallyChecked();
@@ -304,7 +276,7 @@ describe("사용자 관리", () => {
     const { router } = renderApp("/admin/users");
     let panel = await openPanel("이사무");
     await u.click(within(panel).getByRole("radio", { name: "책임자" }));
-    await u.click(within(screen.getByRole("table", { name: "계정 목록" })).getByText("박사무"));
+    await u.click(within(screen.getByRole("table", { name: "직원 목록" })).getByText("박사무"));
     let ask = await within(panel).findByRole("group", { name: "고른 역할을 버릴까요?" });
     expect(router.state.location.pathname).toBe("/admin/users/2");
     expect(within(ask).getByRole("button", { name: /계속 고치기/ })).toHaveFocus();
@@ -330,7 +302,7 @@ describe("사용자 관리", () => {
     const u = userEvent.setup();
     base();
     renderApp("/admin/users");
-    const table = await screen.findByRole("table", { name: "계정 목록" });
+    const table = await screen.findByRole("table", { name: "직원 목록" });
     const row = (await within(table).findByText("이사무")).closest("tr")!;
     act(() => row.focus());
     await u.keyboard("{Enter}{Enter}");
@@ -341,32 +313,16 @@ describe("사용자 관리", () => {
     await waitFor(() => expect(screen.queryByRole("complementary", { name: "이사무" })).toBeNull());
   });
 
-  it("승인하면 기다린다던 띠 자리에 승인했다고 적어 아래 칸이 올라오지 않는다", async () => {
-    const u = userEvent.setup();
-    let ok = false;
-    base({
-      "GET /api/admin/users": () => ({ body: { users: USERS.map((x) => (ok && x.id === 4 ? { ...x, status: "active" } : x)) } }),
-      "POST /api/admin/users/4/approve": () => ((ok = true), { body: { user: user({ id: 4 }) } }),
-      "GET /api/admin/users/4/devices": () => ({ body: { devices: [] } }),
-    });
-    renderApp("/admin/users/4");
-    const panel = await screen.findByRole("complementary", { name: "new.person@example.com" });
-    const band = () => within(panel).getByRole("region", { name: "역할 · 상태" }).previousElementSibling;
-    expect(band()).toHaveTextContent("승인을 기다려요");
-    await u.keyboard("{Control>}{Enter}{/Control}");
-    await waitFor(() => expect(band()).toHaveTextContent("승인함이제 이 계정으로 앱을 쓸 수 있어요."));
-  });
-
   it("본인 빼고 하는 동안에는 창이 닫히지 않는다", async () => {
     const u = userEvent.setup();
     let finish = () => {};
     base({ "GET /api/admin/users": () => ({ body: { users: USERS } }) });
     renderApp("/admin/users");
-    const table = await screen.findByRole("table", { name: "계정 목록" });
+    const table = await screen.findByRole("table", { name: "직원 목록" });
     await within(table).findByText("이사무");
-    await u.click(within(table).getByRole("checkbox", { name: "보이는 계정 모두 고르기" }));
-    await u.click(within(screen.getByRole("region", { name: "고른 계정 한꺼번에 바꾸기" })).getByRole("button", { name: "사용 중지" }));
-    const ask = await screen.findByRole("alertdialog", { name: "내 계정이 들어 있어요" });
+    await u.click(within(table).getByRole("checkbox", { name: "보이는 직원 모두 고르기" }));
+    await u.click(within(screen.getByRole("region", { name: "고른 직원 한꺼번에 바꾸기" })).getByRole("button", { name: "사용 중지" }));
+    const ask = await screen.findByRole("alertdialog", { name: "본인이 들어 있어요" });
     const reply = globalThis.fetch;
     vi.stubGlobal("fetch", vi.fn((input: RequestInfo | URL, init?: RequestInit) => (init?.method === "PATCH" ? new Promise<Response>((ok) => (finish = () => ok(new Response("{}", { status: 200 })))) : reply(input, init))));
     await u.click(within(ask).getByRole("button", { name: "본인 빼고 하기" }));
@@ -384,23 +340,23 @@ describe("사용자 관리", () => {
     const u = userEvent.setup();
     base({ "PATCH /api/admin/users/2": () => ({ body: { user: USERS[1] } }) });
     renderApp("/admin/users");
-    const table = await screen.findByRole("table", { name: "계정 목록" });
+    const table = await screen.findByRole("table", { name: "직원 목록" });
     await u.click(await within(table).findByRole("checkbox", { name: "이사무 고르기" }));
     await u.selectOptions(screen.getByLabelText("바꿀 역할"), "책임자");
     await u.click(screen.getByRole("button", { name: "역할 적용" }));
-    await waitFor(() => expect(screen.queryByRole("region", { name: "고른 계정 한꺼번에 바꾸기" })).toBeNull());
+    await waitFor(() => expect(screen.queryByRole("region", { name: "고른 직원 한꺼번에 바꾸기" })).toBeNull());
     await u.click(within(table).getByRole("checkbox", { name: "박사무 고르기" }));
     expect(screen.getByLabelText("바꿀 역할")).toHaveDisplayValue("담당자");
-    expect(table.compareDocumentPosition(screen.getByRole("region", { name: "고른 계정 한꺼번에 바꾸기" })) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(table.compareDocumentPosition(screen.getByRole("region", { name: "고른 직원 한꺼번에 바꾸기" })) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   });
 
   it("직원 추가 판에서 다른 사람 줄을 연 뒤 Esc를 누르면 추가 판이 아니라 목록으로 간다", async () => {
     const u = userEvent.setup();
     base();
     const { router } = renderApp("/admin/users");
-    const table = await screen.findByRole("table", { name: "계정 목록" });
-    await u.click(await screen.findByRole("button", { name: "메인 PC 전용 직원 추가" }));
-    await screen.findByRole("complementary", { name: "메인 PC 전용 직원 추가" });
+    const table = await screen.findByRole("table", { name: "직원 목록" });
+    await u.click(await screen.findByRole("button", { name: "직원 추가" }));
+    await screen.findByRole("complementary", { name: "직원 추가" });
     await u.click(within(table).getByText("이사무"));
     await screen.findByRole("complementary", { name: "이사무" });
     await u.keyboard("{Escape}");
@@ -413,16 +369,16 @@ describe("사용자 관리", () => {
     const u = userEvent.setup();
     const calls = base();
     renderApp("/admin/users");
-    const table = await screen.findByRole("table", { name: "계정 목록" });
+    const table = await screen.findByRole("table", { name: "직원 목록" });
     await u.click(await within(table).findByRole("checkbox", { name: "이사무 고르기" }));
     await u.click(within(table).getByRole("checkbox", { name: "박사무 고르기" }));
-    const bar = screen.getByRole("region", { name: "고른 계정 한꺼번에 바꾸기" });
+    const bar = screen.getByRole("region", { name: "고른 직원 한꺼번에 바꾸기" });
     await u.click(within(bar).getByRole("button", { name: "사용 재개" }));
-    expect(await screen.findByText("고른 계정은 모두 이미 사용 중 상태예요.")).toBeInTheDocument();
+    expect(await screen.findByText("고른 직원은 모두 이미 사용 중 상태예요.")).toBeInTheDocument();
     expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument();
     // 찾기 조건을 바꾸면 고른 것이 풀린다
-    await u.type(screen.getByRole("searchbox", { name: "사용자 검색하기" }), "박");
-    expect(screen.queryByRole("region", { name: "고른 계정 한꺼번에 바꾸기" })).not.toBeInTheDocument();
+    await u.type(screen.getByRole("searchbox", { name: "직원 검색하기" }), "박");
+    expect(screen.queryByRole("region", { name: "고른 직원 한꺼번에 바꾸기" })).not.toBeInTheDocument();
     expect(calls.some((c) => c.init?.method === "PATCH")).toBe(false);
   });
 
@@ -431,24 +387,24 @@ describe("사용자 관리", () => {
     base();
     renderApp("/admin/users");
     await screen.findByText("박사무");
-    await u.type(screen.getByRole("searchbox", { name: "사용자 검색하기" }), "없는이름");
-    expect(screen.getByText("조건에 맞는 계정이 없어요")).toBeInTheDocument();
+    await u.type(screen.getByRole("searchbox", { name: "직원 검색하기" }), "없는이름");
+    expect(screen.getByText("조건에 맞는 직원이 없어요")).toBeInTheDocument();
     await u.click(screen.getByRole("button", { name: "필터 해제" }));
     expect(screen.getByText("박사무")).toBeInTheDocument();
-    expect(screen.getByRole("searchbox", { name: "사용자 검색하기" })).toHaveFocus();
+    expect(screen.getByRole("searchbox", { name: "직원 검색하기" })).toHaveFocus();
   });
 
   it("키보드로 줄을 고르고 열고 닫으면 그 줄로 초점이 돌아온다", async () => {
     const u = userEvent.setup();
     base();
     const { router } = renderApp("/admin/users");
-    const table = await screen.findByRole("table", { name: "계정 목록" });
+    const table = await screen.findByRole("table", { name: "직원 목록" });
     const row = (await within(table).findByText("이사무")).closest("tr")!;
     act(() => row.focus());
     await u.keyboard(" ");
-    expect(screen.getByRole("region", { name: "고른 계정 한꺼번에 바꾸기" })).toHaveTextContent("1명 고름");
+    expect(screen.getByRole("region", { name: "고른 직원 한꺼번에 바꾸기" })).toHaveTextContent("1명 고름");
     await u.keyboard("{Escape}");
-    expect(screen.queryByRole("region", { name: "고른 계정 한꺼번에 바꾸기" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("region", { name: "고른 직원 한꺼번에 바꾸기" })).not.toBeInTheDocument();
     await u.keyboard("{Enter}");
     await screen.findByRole("complementary", { name: "이사무" });
     // 판의 단추에 초점이 있어도 ↓로 다음 계정
@@ -464,69 +420,194 @@ describe("사용자 관리", () => {
     const u = userEvent.setup();
     base();
     renderApp("/admin/users");
-    const table = await screen.findByRole("table", { name: "계정 목록" });
+    const table = await screen.findByRole("table", { name: "직원 목록" });
     await within(table).findByText("이사무");
-    expect(screen.getByRole("searchbox", { name: "사용자 검색하기" })).toHaveFocus();
+    expect(screen.getByRole("searchbox", { name: "직원 검색하기" })).toHaveFocus();
     await u.click(within(table).getByRole("checkbox", { name: "이사무 고르기" }));
     expect(within(table).getByRole("row", { name: /이사무/ })).toHaveFocus();
     await u.keyboard("{ArrowDown} ");
     expect(within(table).getByRole("checkbox", { name: "박사무 고르기" })).toBeChecked();
-    expect(screen.getByRole("region", { name: "고른 계정 한꺼번에 바꾸기" })).toHaveTextContent("2명 고름");
-  });
-
-  const devices = [
-    { id: 5, name: "office-desk-2", os: "windows", status: "active", firstSeen: "2026-11-01T00:00:00.000Z", lastSeen: "2026-12-16T01:00:00.000Z", revokedAt: null, blocked: false },
-    { id: 6, name: "old-tablet", os: "android", status: "revoked", firstSeen: "2026-11-01T00:00:00.000Z", lastSeen: "2026-11-16T01:00:00.000Z", revokedAt: "2026-11-20T01:00:00.000Z", blocked: true },
-  ];
-
-  it("판에서 기기를 Delete로 해제하고, 막아 둔 기기는 다시 허용한다", async () => {
-    const u = userEvent.setup();
-    const calls = base({
-      "GET /api/admin/users/2/devices": () => ({ body: { devices } }),
-      "POST /api/admin/devices/5/revoke": () => ({ body: { device: {} } }),
-      "POST /api/admin/devices/6/unblock": () => ({ body: { device: {} } }),
-    });
-    renderApp("/admin/users/2");
-    const panel = await screen.findByRole("complementary", { name: "이사무" });
-    const row = (await within(panel).findByText("office-desk-2")).closest("tr")!;
-    act(() => row.focus());
-    await u.keyboard("{Delete}");
-    const ask = await screen.findByRole("alertdialog", { name: "office-desk-2 해제" });
-    await u.click(within(ask).getByRole("button", { name: "기기 해제" }));
-    await waitFor(() => expect(sent(calls, "POST", "/api/admin/devices/5/revoke")).toHaveLength(1));
-    // 받침을 알 수 없는 영문 이름 뒤에 "을(를)"이 붙지 않게
-    expect(await screen.findByText("office-desk-2 기기를 해제했어요.")).toBeInTheDocument();
-    await waitFor(() => expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument());
-    expect(document.activeElement).toHaveTextContent("office-desk-2");
-    await u.click(within(panel).getByRole("button", { name: "old-tablet 다시 허용" }));
-    expect(await screen.findByText(/old-tablet 기기를 다시 허용했어요/)).toBeInTheDocument();
-    expect(sent(calls, "POST", "/api/admin/devices/6/unblock")).toHaveLength(1);
+    expect(screen.getByRole("region", { name: "고른 직원 한꺼번에 바꾸기" })).toHaveTextContent("2명 고름");
   });
 
   it("없는 계정 주소면 그렇게 알린다", async () => {
     base();
     renderApp("/admin/users/999");
-    expect(await screen.findByText("계정을 찾지 못했어요")).toBeInTheDocument();
+    expect(await screen.findByText("직원을 찾지 못했어요")).toBeInTheDocument();
   });
 });
 
-describe("메인 PC와 PIN", () => {
-  it("메인 PC 전용 직원을 이름과 임시 PIN으로 추가하고, 같은 이름이면 그 칸에 알린다. 추가하면 그 직원의 판이 열린다", async () => {
+describe("직원 이름, 상태, 삭제", () => {
+  const PEOPLE = [
+    user({}),
+    user({ id: 2, displayName: "이사무", role: "staff" }),
+    user({ id: 3, displayName: "박임시", role: "staff", pin: { set: true, mustChange: true, locked: false }, lastLoginAt: null, lastLoginDevice: null }),
+    user({ id: 4, displayName: "정중지", role: "staff", status: "disabled" }),
+    user({ id: 6, displayName: "한잠김", role: "staff", pin: { set: true, mustChange: true, locked: true } }),
+    user({ id: 7, displayName: "오없음", role: "staff", pin: { set: false, mustChange: false, locked: false } }),
+  ];
+  const people = (get = () => PEOPLE) => ({ "GET /api/admin/users": () => ({ body: { users: get() } }) });
+
+  it("표에 상태와 마지막 접속을 늘 적고(어느 PC인지는 올렸을 때), 같은 상태로 거르며, 줄의 할 일은 상태를 따른다", async () => {
+    const u = userEvent.setup();
+    base(people());
+    renderApp("/admin/users");
+    const table = await screen.findByRole("table", { name: "직원 목록" });
+    await within(table).findByText("이사무");
+    expect(within(table).getAllByRole("columnheader").map((h) => h.textContent?.replace(/[▲▼]/g, ""))).toEqual(["", "이름", "역할", "상태", "마지막 접속", "할 일"]);
+    const cells = (name: string) => [...within(table).getByText(name).closest("tr")!.querySelectorAll("td")].slice(2, 5).map((c) => c.textContent);
+    expect(cells("이사무")).toEqual(["담당자", "사용 중", "12. 16. 10:00"]);
+    expect(cells("박임시")).toEqual(["담당자", "임시 PIN", "아직 없음"]);
+    expect(cells("정중지")[1]).toBe("사용 중지");
+    expect(cells("한잠김")[1]).toBe("잠김");
+    expect(cells("오없음")[1]).toBe("PIN 없음");
+    expect(within(within(table).getByText("이사무").closest("tr")!).getByText("12. 16. 10:00")).toHaveAttribute("title", "창구 2번 PC");
+    const todo = (name: string) => within(within(table).getByText(name).closest("tr")!).getAllByRole("button").map((b) => b.textContent);
+    expect(todo("한잠김")).toEqual(["잠금 풀기", "사용 중지"]);
+    expect(todo("정중지")).toEqual(["사용 재개"]);
+    expect(todo("오없음")).toEqual(["임시 PIN", "사용 중지"]);
+
+    const filter = screen.getByRole("combobox", { name: "상태" });
+    expect(within(filter).getAllByRole("option").map((o) => o.textContent)).toEqual(["모든 상태", "사용 중", "임시 PIN", "PIN 없음", "잠김", "사용 중지"]);
+    await u.selectOptions(filter, "잠김");
+    expect(screen.getByText("1명")).toBeInTheDocument();
+    expect(within(screen.getByRole("table", { name: "직원 목록" })).queryByText("이사무")).toBeNull();
+  });
+
+  it("판에서 이름을 바꾸고, 겹치면 칸 아래에 알린다. 저장하지 않고 닫으면 묻는다", async () => {
+    const u = userEvent.setup();
+    let name = "이사무";
+    const calls = base({
+      ...people(() => PEOPLE.map((x) => (x.id === 2 ? { ...x, displayName: name } : x))),
+      "PATCH /api/admin/users/2": (_url, init) => {
+        const next = (JSON.parse(String(init?.body)) as { name: string }).name;
+        if (next === "박임시") return { status: 409, body: { error: "NAME_TAKEN", message: "같은 이름의 직원이 이미 있어요. 구별되게 적어 주세요." } };
+        name = next;
+        return { body: { user: PEOPLE[1] } };
+      },
+    });
+    const { router } = renderApp("/admin/users/2");
+    const panel = await screen.findByRole("complementary", { name: "이사무" });
+    expect(panel).toHaveTextContent("마지막 접속12. 16. 10:00 · 창구 2번 PC");
+    const field = within(panel).getByLabelText("이름");
+    const save = within(panel).getByRole("button", { name: "이름 저장" });
+    expect(save).toBeDisabled();
+    await u.clear(field);
+    await u.type(field, "박임시{Enter}");
+    expect(await within(panel).findByText("같은 이름의 직원이 이미 있어요. 구별되게 적어 주세요.")).toBeInTheDocument();
+    await u.keyboard("{Escape}");
+    expect(await within(panel).findByRole("group", { name: "고친 내용을 버릴까요?" })).toBeInTheDocument();
+    await u.keyboard("{Escape}");
+    await u.clear(field);
+    await u.type(field, " 이사무  (오전) ");
+    await u.click(save);
+    expect(await screen.findByRole("complementary", { name: "이사무 (오전)" })).toBeInTheDocument();
+    expect(await screen.findByText("이름을 바꿨어요.")).toBeInTheDocument();
+    expect(field).toHaveValue("이사무 (오전)");
+    expect(sent(calls, "PATCH", "/api/admin/users/2")).toEqual([{ name: "박임시" }, { name: "이사무 (오전)" }]);
+    await u.keyboard("{Escape}");
+    await waitFor(() => expect(router.state.location.pathname).toBe("/admin/users"));
+  });
+
+  it("삭제는 이름을 적어 묻고(처음 커서는 취소), 잠깐이면 사용 중지를 쓰라고 한다. 고치던 것이 있어도 지우면 판이 닫힌다. 본인에게는 없다", async () => {
+    const u = userEvent.setup();
+    let left = PEOPLE;
+    const calls = base({ ...people(() => left), "POST /api/admin/users/2/delete": () => ((left = PEOPLE.filter((x) => x.id !== 2)), { body: { ok: true, removed: false } }) });
+    const { router } = renderApp("/admin/users/2");
+    const panel = await screen.findByRole("complementary", { name: "이사무" });
+    await u.type(within(panel).getByLabelText("이름"), " 고침");
+    await u.click(within(panel).getByRole("button", { name: "삭제" }));
+    const ask = await screen.findByRole("alertdialog", { name: "이사무 삭제" });
+    expect(ask).toHaveTextContent("되돌릴 수 없어요. 지난 기록에는 이름이 남아요.");
+    expect(ask).toHaveTextContent("잠깐 막을 것이면 사용 중지를 쓰세요.");
+    expect(within(ask).getByRole("button", { name: /취소/ })).toHaveFocus();
+    expect(sent(calls, "POST", "/api/admin/users/2/delete")).toEqual([]);
+    await u.click(within(ask).getByRole("button", { name: "삭제" }));
+    await waitFor(() => expect(router.state.location.pathname).toBe("/admin/users"));
+    expect(await screen.findByText("이사무를 삭제했어요.")).toBeInTheDocument();
+    await waitFor(() => expect(within(screen.getByRole("table", { name: "직원 목록" })).queryByText("이사무")).toBeNull());
+    await waitFor(() => expect(screen.queryByRole("complementary", { name: /이사무|직원/ })).toBeNull());
+
+    await u.click(within(screen.getByRole("table", { name: "직원 목록" })).getByText("김관리"));
+    const mine = await screen.findByRole("complementary", { name: "김관리" });
+    expect(within(mine).queryByRole("button", { name: "삭제" })).toBeNull();
+    expect(within(mine).getByLabelText("이름")).toBeInTheDocument();
+  });
+
+  it("사용 재개는 PIN이 없거나 잠겨 있으면 그렇다고 알린다", async () => {
+    const u = userEvent.setup();
+    base(people(() => [user({}), user({ id: 4, displayName: "정중지", role: "staff", status: "disabled", pin: { set: false, mustChange: false, locked: false } })]));
+    renderApp("/admin/users");
+    await u.click(await screen.findByRole("button", { name: "정중지 사용 재개" }));
+    expect(await screen.findByRole("alertdialog", { name: "정중지 사용 재개" })).toHaveTextContent("PIN이 없어 임시 PIN도 줘야 해요.");
+  });
+});
+
+describe("책임자만 쓰는 PC가 있는 책임자", () => {
+  const desk = { id: 20, name: "책상 PC", sole: false };
+  const boss = user({ id: 5, displayName: "정관리", managerDevices: [desk, { id: 21, name: "정관리 노트북", sole: true }] });
+  const choi = user({ id: 8, displayName: "최관리", managerDevices: [desk] });
+  const withBoss = { "GET /api/admin/users": () => ({ body: { users: [...USERS, boss, choi] } }), "PATCH /api/admin/users/5": () => ({ body: { user: boss } }), "PATCH /api/admin/users/8": () => ({ body: { user: choi } }) };
+
+  it("담당자로 바꾸거나 사용 중지하거나 삭제하면 아무도 못 쓰게 되는 PC를 먼저 알린다", async () => {
+    const u = userEvent.setup();
+    const calls = base(withBoss);
+    renderApp("/admin/users/5");
+    const panel = await screen.findByRole("complementary", { name: "정관리" });
+    expect(panel).toHaveTextContent("책임자만 PC책상 PC, 정관리 노트북");
+    for (const what of ["사용 중지", "삭제"]) {
+      await u.click(within(panel).getByRole("button", { name: what }));
+      const ask = await screen.findByRole("alertdialog", { name: `정관리 ${what}` });
+      expect(ask).toHaveTextContent("정관리 노트북은 이제 아무도 못 써요.");
+      expect(ask).not.toHaveTextContent("책상 PC");
+      await u.click(within(ask).getByRole("button", { name: /취소/ }));
+      await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
+    }
+    await u.click(within(panel).getByRole("radio", { name: "담당자" }));
+    await u.click(within(panel).getByRole("button", { name: "역할 저장" }));
+    const ask = await screen.findByRole("alertdialog", { name: "정관리 역할 바꾸기" });
+    expect(ask).toHaveTextContent("정관리 노트북은 이제 아무도 못 써요.");
+    expect(sent(calls, "PATCH", "/api/admin/users/5")).toEqual([]);
+    await u.click(within(ask).getByRole("button", { name: "역할 바꾸기" }));
+    await waitFor(() => expect(sent(calls, "PATCH", "/api/admin/users/5")).toEqual([{ role: "staff" }]));
+  });
+
+  it("둘이 함께 쓰는 PC는 둘을 한꺼번에 내릴 때만 알리고, 한 명이면 묻지 않는다", async () => {
+    const u = userEvent.setup();
+    const calls = base(withBoss);
+    renderApp("/admin/users");
+    const table = await screen.findByRole("table", { name: "직원 목록" });
+    await u.click(await within(table).findByRole("checkbox", { name: "최관리 고르기" }));
+    await u.click(within(table).getByRole("checkbox", { name: "정관리 고르기" }));
+    await u.click(screen.getByRole("button", { name: "역할 적용" }));
+    const ask = await screen.findByRole("alertdialog", { name: "2명 역할 바꾸기" });
+    expect(ask).toHaveTextContent("책상 PC, 정관리 노트북은 이제 아무도 못 써요.");
+    await u.click(within(ask).getByRole("button", { name: /취소/ }));
+    await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
+    await u.click(within(table).getByRole("checkbox", { name: "정관리 고르기" }));
+    await u.click(screen.getByRole("button", { name: "역할 적용" }));
+    await waitFor(() => expect(sent(calls, "PATCH", "/api/admin/users/8")).toEqual([{ role: "staff" }]));
+    expect(screen.queryByRole("alertdialog")).toBeNull();
+  });
+});
+
+describe("직원 추가와 PIN", () => {
+  it("직원을 이름과 임시 PIN으로 추가하고, 같은 이름이면 그 칸에 알린다. 추가하면 그 직원의 판이 열린다", async () => {
     const u = userEvent.setup();
     let taken = true;
     let added = false;
-    const park = user({ id: 9, login: null, mainPcOnly: true, displayName: "박전용", role: "staff", activeDevices: 0, pin: { set: true, mustChange: true, locked: false }, approvedByName: "김관리", lastSeenAt: null });
+    const park = user({ id: 9, displayName: "박전용", role: "staff", pin: { set: true, mustChange: true, locked: false }, approvedByName: "김관리", lastLoginAt: null, lastLoginDevice: null });
     const calls = base({
       "GET /api/admin/users": () => ({ body: { users: added ? [...USERS, park] : USERS } }),
       "POST /api/admin/users": () =>
         taken
-          ? ((taken = false), { status: 409, body: { error: "NAME_TAKEN", message: "같은 이름의 계정이 이미 있어요. 구별되게 적어 주세요." } })
+          ? ((taken = false), { status: 409, body: { error: "NAME_TAKEN", message: "같은 이름의 직원이 이미 있어요. 구별되게 적어 주세요." } })
           : ((added = true), { status: 201, body: { user: park } }),
     });
     const { router } = renderApp("/admin/users");
-    await screen.findByRole("table", { name: "계정 목록" });
-    await u.click(screen.getByRole("button", { name: "메인 PC 전용 직원 추가" }));
-    const panel = await screen.findByRole("complementary", { name: "메인 PC 전용 직원 추가" });
+    await screen.findByRole("table", { name: "직원 목록" });
+    await u.click(screen.getByRole("button", { name: "직원 추가" }));
+    const panel = await screen.findByRole("complementary", { name: "직원 추가" });
     expect(router.state.location.pathname).toBe("/admin/users/new");
     expect(within(panel).getByLabelText("이름")).toHaveFocus();
     await u.keyboard("{Control>}{Enter}{/Control}");
@@ -536,7 +617,7 @@ describe("메인 PC와 PIN", () => {
     await u.type(within(panel).getByLabelText("이름"), " 박전용 ");
     await u.type(within(panel).getByLabelText("임시 PIN"), "333333");
     await u.click(within(panel).getByRole("button", { name: /^추가/ }));
-    expect(await within(panel).findByText("같은 이름의 계정이 이미 있어요. 구별되게 적어 주세요.")).toBeInTheDocument();
+    expect(await within(panel).findByText("같은 이름의 직원이 이미 있어요. 구별되게 적어 주세요.")).toBeInTheDocument();
     expect(within(panel).getByLabelText("이름")).toHaveFocus();
     await u.click(within(panel).getByRole("button", { name: /^추가/ }));
     // 직원에게 불러 줄 번호는 이 창에서 한 번만 보인다. 이어 누른 Enter로는 닫히지 않는다
@@ -550,9 +631,8 @@ describe("메인 PC와 PIN", () => {
     const made = await screen.findByRole("complementary", { name: "박전용" });
     await waitFor(() => expect(within(made).getAllByRole("button", { name: "닫기" }).at(-1)).toHaveFocus());
     expect(router.state.location.pathname).toBe("/admin/users/9");
-    expect(made).toHaveTextContent(/메인 PC 전용 직원 · 만든 때 2026\. 11\. 1\. · 김관리/);
-    expect(made).toHaveTextContent("아직 처음 들어오지 않았어요.");
-    expect(within(made).queryByRole("region", { name: "공용 계정" })).not.toBeInTheDocument();
+    expect(made).toHaveTextContent("2026. 11. 1. 추가 · 김관리");
+    expect(made).toHaveTextContent("처음 들어올 때 자기 PIN으로 바꿔요.");
     expect(sent(calls, "POST", "/api/admin/users")).toEqual([
       { name: "박전용", role: "staff", pin: "333333" },
       { name: "박전용", role: "staff", pin: "333333" },
@@ -563,8 +643,8 @@ describe("메인 PC와 PIN", () => {
     const u = userEvent.setup();
     base();
     const { router } = renderApp("/admin/users");
-    await u.click(await screen.findByRole("button", { name: "메인 PC 전용 직원 추가" }));
-    const panel = await screen.findByRole("complementary", { name: "메인 PC 전용 직원 추가" });
+    await u.click(await screen.findByRole("button", { name: "직원 추가" }));
+    const panel = await screen.findByRole("complementary", { name: "직원 추가" });
     await u.type(within(panel).getByLabelText("이름"), "한결");
     await u.keyboard("{Escape}");
     expect(await screen.findByRole("group", { name: "적은 내용을 버릴까요?" })).toBeInTheDocument();
@@ -575,7 +655,7 @@ describe("메인 PC와 PIN", () => {
     await u.keyboard("{Escape}");
     await u.click(await screen.findByRole("button", { name: "버리고 닫기" }));
     await waitFor(() => expect(router.state.location.pathname).toBe("/admin/users"));
-    await waitFor(() => expect(screen.getByRole("button", { name: "메인 PC 전용 직원 추가" })).toHaveFocus());
+    await waitFor(() => expect(screen.getByRole("button", { name: "직원 추가" })).toHaveFocus());
   });
 
   it("PIN 상태를 보이고, 임시 PIN을 주거나 잠금을 푼다", async () => {
@@ -585,8 +665,8 @@ describe("메인 PC와 PIN", () => {
         body: {
           users: [
             user({}),
-            user({ id: 2, login: "lee.staff@example.com", displayName: "이사무", role: "staff", pin: { set: true, mustChange: false, locked: true }, pinLockedAt: "2026-12-16T05:02:00.000Z" }),
-            user({ id: 9, login: null, mainPcOnly: true, displayName: "박전용", role: "staff", activeDevices: 0, pin: { set: true, mustChange: true, locked: false } }),
+            user({ id: 2, displayName: "이사무", role: "staff", pin: { set: true, mustChange: false, locked: true }, pinLockedAt: "2026-12-16T05:02:00.000Z" }),
+            user({ id: 9, displayName: "박전용", role: "staff", pin: { set: true, mustChange: true, locked: false } }),
           ],
         },
       }),
@@ -594,11 +674,10 @@ describe("메인 PC와 PIN", () => {
       "POST /api/admin/users/9/pin": () => ({ body: { ok: true } }),
     });
     renderApp("/admin/users");
-    const table = await screen.findByRole("table", { name: "계정 목록" });
+    const table = await screen.findByRole("table", { name: "직원 목록" });
     const lee = (await within(table).findByText("이사무")).closest("tr")!;
     expect(within(lee).getByText("잠김")).toBeInTheDocument();
     const park = within(table).getByText("박전용").closest("tr")!;
-    expect(within(park).getByText("메인 PC 전용")).toBeInTheDocument();
     expect(within(park).getByText("임시 PIN", { selector: "span" })).toBeInTheDocument();
 
     await u.click(within(lee).getByRole("button", { name: "이사무 잠금 풀기" }));
@@ -628,76 +707,9 @@ describe("메인 PC와 PIN", () => {
     await waitFor(() => expect(within(table).getByRole("row", { name: /박전용/ })).toHaveFocus());
 
     await u.click(within(table).getByText("이사무"));
-    expect(await screen.findByText(/12\. 16\. 14:02 메인 PC에서 5번 틀려 잠겼어요/)).toBeInTheDocument();
+    expect(await screen.findByText(/12\. 16\. 14:02에 5번 틀려 잠겼어요/)).toBeInTheDocument();
   });
 
-  it("판에서 메인 PC의 사무실 계정을 공용 계정으로 정한다", async () => {
-    const u = userEvent.setup();
-    const calls = base({ "POST /api/admin/users/2/shared": () => ({ body: { user: {} } }) });
-    renderApp("/admin/users/2");
-    const panel = await screen.findByRole("complementary", { name: "이사무" });
-    await u.click(within(within(panel).getByRole("region", { name: "공용 계정" })).getByRole("button", { name: "공용 계정으로 정하기" }));
-    const ask = await screen.findByRole("alertdialog", { name: "이사무를 공용 계정으로 정할까요?" });
-    // 창을 연 누르기에 이어진 Enter는 받지 않는다
-    await u.keyboard("{Enter}{Enter}");
-    expect(ask).toBeInTheDocument();
-    expect(sent(calls, "POST", "/api/admin/users/2/shared")).toEqual([]);
-    await u.click(within(ask).getByRole("button", { name: /공용 계정으로 정하기/ }));
-    await waitFor(() => expect(sent(calls, "POST", "/api/admin/users/2/shared")).toEqual([{ shared: true }]));
-  });
-
-  it("공용 계정은 표시하고, 역할은 바꿀 수 없고 PIN 칸은 비운다", async () => {
-    const u = userEvent.setup();
-    base({ "GET /api/admin/users": () => ({ body: { users: [user({ id: 2, displayName: "사무실 공용", login: "office@example.com", role: "staff", sharedAccount: true })] } }) });
-    renderApp("/admin/users");
-    const table = await screen.findByRole("table", { name: "계정 목록" });
-    expect(await within(table).findByText("공용 계정")).toBeInTheDocument();
-    expect(within(table).queryByRole("button", { name: "사무실 공용에게 임시 PIN 주기" })).toBeNull();
-    await u.click(within(table).getByText("사무실 공용"));
-    const panel = await screen.findByRole("complementary", { name: "사무실 공용" });
-    expect(within(panel).queryByRole("radio")).toBeNull();
-    expect(panel).toHaveTextContent("공용 계정은 담당자로만 둬요");
-    expect(within(panel).queryByRole("button", { name: "임시 PIN 주기" })).toBeNull();
-    expect(within(panel).getByRole("button", { name: "공용 계정 해제" })).toBeInTheDocument();
-  });
-
-  it("역할을 한꺼번에 책임자로 바꿀 때 공용 계정은 빼고 알린다", async () => {
-    const u = userEvent.setup();
-    const calls = base({
-      "GET /api/admin/users": () => ({
-        body: {
-          users: [
-            user({ id: 2, displayName: "사무실 공용", login: "office@example.com", role: "staff", sharedAccount: true }),
-            user({ id: 4, displayName: "박사무", login: "park.staff@example.com", role: "staff" }),
-          ],
-        },
-      }),
-      "PATCH /api/admin/users/4": () => ({ body: { user: user({ id: 4, displayName: "박사무", login: "park.staff@example.com", role: "manager" }) } }),
-    });
-    renderApp("/admin/users");
-    const table = await screen.findByRole("table", { name: "계정 목록" });
-    await u.click(await within(table).findByRole("checkbox", { name: "사무실 공용 고르기" }));
-    await u.click(within(table).getByRole("checkbox", { name: "박사무 고르기" }));
-    const bar = screen.getByRole("region", { name: "고른 계정 한꺼번에 바꾸기" });
-    await u.selectOptions(within(bar).getByRole("combobox", { name: "바꿀 역할" }), "manager");
-    await u.click(within(bar).getByRole("button", { name: "역할 적용" }));
-    expect(await screen.findByText("공용 계정 1개는 담당자로만 둘 수 있어 뺐어요.")).toBeInTheDocument();
-    await waitFor(() => expect(sent(calls, "PATCH", "/api/admin/users/4")).toEqual([{ role: "manager" }]));
-    expect(sent(calls, "PATCH", "/api/admin/users/2")).toEqual([]);
-  });
-
-  it("내 계정과 책임자 계정에는 공용 계정 단추가 없다", async () => {
-    const u = userEvent.setup();
-    base({ "GET /api/admin/users": () => ({ body: { users: [user({}), user({ id: 3, login: "choi.manager@example.com", displayName: "최관리" })] } }) });
-    renderApp("/admin/users");
-    const table = await screen.findByRole("table", { name: "계정 목록" });
-    for (const name of ["김관리", "최관리"]) {
-      await u.click(await within(table).findByText(name));
-      const panel = await screen.findByRole("complementary", { name });
-      expect(within(panel).queryByRole("button", { name: "공용 계정으로 정하기" })).toBeNull();
-      expect(within(panel).getByText(/책임자 계정은 공용 계정이 될 수 없어요/)).toBeInTheDocument();
-    }
-  });
 });
 
 describe("감사 기록", () => {
@@ -737,17 +749,19 @@ describe("감사 기록", () => {
     expect(await screen.findByText("1건")).toBeInTheDocument();
   });
 
-  it("사람이 아닌 행위자는 메인 PC, 옮겨 온 기록은 예전 앱으로 보인다", async () => {
+  it("사람이 아닌 행위자는 메인 PC, PIN을 틀린 사람은 모름, 옮겨 온 기록은 예전 앱으로 보인다", async () => {
     base({
       "GET /api/admin/audit-logs": () =>
         auditBody([
-          log(2, { type: "pin_locked", actor: null, actorName: null, data: { user_id: 2 } }),
+          log(2, { type: "pin_reset", actor: null, actorName: null, data: { user_id: 2 } }),
+          log(3, { type: "pin_failed", actor: null, actorName: null, device: "창구 2번 PC", data: { user_id: 2, failed: 1 } }),
           log(1, { type: "legacy_setRole", group: "legacy", source: "legacy", target: null, data: {} }),
         ]),
     });
     renderApp("/admin/audit");
     const table = await screen.findByRole("table", { name: "감사 기록" });
     expect(await within(table).findByText("메인 PC")).toBeInTheDocument();
+    expect(within(table).getByRole("row", { name: /모름.*PIN 틀림 · 창구 2번 PC · 1번째/ })).toBeInTheDocument();
     expect(within(table).getByText("예전 앱")).toBeInTheDocument();
     expect(within(table).getByText("역할 변경")).toBeInTheDocument();
   });
@@ -759,7 +773,7 @@ describe("감사 기록", () => {
     const table = await screen.findByRole("table", { name: "감사 기록" });
     expect(table).toHaveClass("table-fixed");
     expect(await within(table).findByText("고객 등록")).toBeInTheDocument();
-    // 메인 PC 전용 직원의 안쪽 이름은 풍선 도움말에도 없다
+    // 직원의 안쪽 이름은 풍선 도움말에도 없다
     expect(within(table).getByText("박전용")).toHaveAttribute("title", "박전용");
     await u.selectOptions(screen.getByRole("combobox", { name: "종류" }), "예전 앱");
     await waitFor(() => expect(calls.filter((c) => c.url.pathname === "/api/admin/audit-logs").at(-1)!.url.searchParams.get("group")).toBe("legacy"));
@@ -1340,7 +1354,7 @@ describe("승인 요청", () => {
 });
 
 describe("알림", () => {
-  const n = (id: number, over = {}) => ({ id, kind: "pending_user", detail: { user_id: 4 }, createdAt: "2026-12-16T01:00:00.000Z", resolvedBy: null, resolvedAt: null, ...over });
+  const n = (id: number, over = {}) => ({ id, kind: "idle_device", detail: { deviceId: 5, userId: null, nodeName: "창고 PC" }, createdAt: "2026-12-16T01:00:00.000Z", resolvedBy: null, resolvedAt: null, ...over });
 
   it("알림 하나를 확인하는 동안 다른 알림의 「확인」은 흐려지지 않고, 이어서 누르면 그것도 확인한다", async () => {
     const u = userEvent.setup();
@@ -1372,8 +1386,10 @@ describe("알림", () => {
   it("알림을 확인하면 다음 알림으로 가고, 처리할 탭으로 간다", async () => {
     const u = userEvent.setup();
     const done = new Set<number>();
-    const all = [n(22, { kind: "pending_approval", detail: { approvalId: 11, type: "customer_add" } }), n(21)];
+    const all = [n(22, { kind: "pending_approval", detail: { approvalId: 11, type: "customer_add" } }), n(21, { kind: "idle_device", detail: { deviceId: 5, userId: null, nodeName: "창고 PC" } })];
+    const store = { id: 5, kind: "shared", name: "창고 PC", status: "active", managers: [], nobody: false, browser: "크롬", os: "Windows", registeredAt: null, registeredByName: null, lastUsedAt: null, suspendedAt: null, suspendedByName: null, currentUser: null, current: false };
     const calls = base({
+      "GET /api/admin/devices": () => ({ body: { devices: [store], invites: [] } }),
       "GET /api/admin/approvals": () => ({ body: { approvals: [approval({})] } }),
       "GET /api/admin/notifications": (url) => ({
         body: { notifications: url.searchParams.get("open") ? all.filter((x) => !done.has(x.id)) : all.map((x) => (done.has(x.id) ? { ...x, resolvedAt: "2026-12-16T02:00:00.000Z" } : x)) },
@@ -1381,26 +1397,26 @@ describe("알림", () => {
       "POST /api/admin/notifications/22/resolve": () => (done.add(22), { body: { ok: true } }),
     });
     const { router } = renderApp("/admin/alerts");
-    expect(await screen.findByText(/new\.person@example\.com이\(가\) 처음 접속해/)).toBeInTheDocument();
+    expect(await screen.findByText(/창고 PC를 90일 넘게 쓰지 않았어요/)).toBeInTheDocument();
     // 누구의 무슨 요청인지는 기다리는 요청에서 찾아 붙인다
     const first = (await screen.findByText(/고객 등록 승인 요청이 왔어요\. 이사무 · 박구름/)).closest("li")!;
     expect(screen.getByRole("radio", { name: "확인 안 한 알림 2" })).toBeChecked();
     act(() => first.focus());
     await u.keyboard(" ");
     await waitFor(() => expect(calls.some((c) => c.url.pathname === "/api/admin/notifications/22/resolve")).toBe(true));
-    await waitFor(() => expect(document.activeElement).toHaveTextContent("처음 접속해"));
+    await waitFor(() => expect(document.activeElement).toHaveTextContent("90일 넘게"));
     expect(screen.getByRole("radio", { name: "확인 안 한 알림 1" })).toBeChecked();
 
     await u.click(screen.getByRole("radio", { name: "모든 알림(최근 30일)" }));
     expect(await screen.findByText(/· 확인함/)).toBeInTheDocument();
     expect(screen.getByText("최근 30일 · 2건")).toBeInTheDocument();
-    await u.click(screen.getByRole("button", { name: "사용자 관리로" }));
-    // 목록이 아니라 그 사람을 바로 연다
-    await waitFor(() => expect(router.state.location.pathname).toBe("/admin/users/4"));
-    expect(await screen.findByRole("complementary", { name: "new.person@example.com" })).toBeInTheDocument();
+    await u.click(screen.getByRole("button", { name: "PC로" }));
+    // 목록이 아니라 그 PC를 바로 연다
+    await waitFor(() => expect(router.state.location.pathname).toBe("/admin/devices/5"));
+    expect(await screen.findByRole("complementary", { name: "창고 PC" })).toBeInTheDocument();
     // 뒤로 돌아오면 초점은 누르고 떠난 알림에
     await act(() => router.navigate(-1));
-    await waitFor(() => expect(document.activeElement).toHaveTextContent("처음 접속해"));
+    await waitFor(() => expect(document.activeElement).toHaveTextContent("90일 넘게"));
   });
 
   it("승인 요청 알림에서는 그 요청을 바로 연다", async () => {

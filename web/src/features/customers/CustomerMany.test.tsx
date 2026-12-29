@@ -33,13 +33,13 @@ const view = (id: number, name: string): CustomerView => ({
 });
 const LIST = `/api/customers?status=${encodeURIComponent("지원")}`;
 const listed = (customers: CustomerView[]) => ({ body: { customers, total: customers.length, page: 1, pageSize: 50 } });
-const staffMe = () => me({ user: { id: 2, login: "lee.staff@example.com", displayName: "이사무", role: "staff", status: "active", pinSet: false, mainPcOnly: false } });
+const staffMe = () => me({ user: { id: 2, displayName: "이사무", role: "staff", status: "active" } });
 type Asked = { name: string; birth: string };
 
 function routes(extra: Parameters<typeof mockFetch>[0] = {}, who = me()) {
   return mockFetch({
     "GET /api/me": () => ({ body: who }),
-    "GET /api/admin/summary": () => ({ body: { pendingUsers: 0, pendingApprovals: 0, openNotifications: 0 } }),
+    "GET /api/admin/summary": () => ({ body: { pendingApprovals: 0, openNotifications: 0 } }),
     [`GET ${LIST}`]: () => listed([view(7, "김하늘")]),
     "GET /api/customers": () => listed([view(7, "김하늘")]),
     "POST /api/customers/batch/check": sameAs(() => []),

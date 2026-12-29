@@ -2,7 +2,7 @@
  * 이름 뒤 조사를 받침에 맞춘다(#46). 사람·상품·기기 이름처럼 미리 알 수 없는 낱말에 쓴다.
  *   josa("박구름", "을/를") → "박구름을",  josa("두유", "을/를") → "두유를"
  *   josa("책임자", "(으)로") → "책임자로", josa("서울", "(으)로") → "서울로"(ㄹ 받침은 '로')
- * 끝 글자가 한글이나 숫자가 아니면(영문 등) 받침을 알 수 없어 "을(를)"처럼 둘 다 적는다.
+ * "PC"는 받침 없이 읽는다. 끝 글자가 그 밖의 영문 등이면 받침을 알 수 없어 "을(를)"처럼 둘 다 적는다.
  */
 export type Josa = "을/를" | "이/가" | "은/는" | "와/과" | "(으)로" | "이에요/예요";
 
@@ -41,6 +41,8 @@ export function finalSound(word: string): "none" | "rieul" | "other" | "unknown"
       const jong = (code - 0xac00) % 28;
       return jong === 0 ? "none" : jong === 8 ? "rieul" : "other";
     }
+    // 이 앱에서 이름 끝에 오는 영문은 거의 "창구 1번 PC"다(피시).
+    if (/pc$/i.test(chars.slice(0, i + 1).join(""))) return "none";
     return DIGIT[ch] ?? "unknown";
   }
   return "unknown";

@@ -34,7 +34,7 @@ const isFindKey = (e: KeyboardEvent) =>
 /** 다른 창(고치기 창·확인 창)이 떠 있으면 그 위에 찾기를 겹쳐 열지 않고, 뒤의 옆 줄도 접고 펴지 않는다. */
 const otherDialogOpen = () => document.querySelector('[role="dialog"], [role="alertdialog"]') !== null;
 
-/** 처리할 일 수(관리 옆): 기다리는 승인 요청 + 승인 대기 계정. 화면 읽기 프로그램에는 "처리할 일 n건"으로 읽힌다. */
+/** 처리할 일 수(관리 옆): 기다리는 승인 요청. 화면 읽기 프로그램에는 "처리할 일 n건"으로 읽힌다. */
 function Badge({ n, className }: { n: number | undefined; className?: string }) {
   const ref = useRef<HTMLSpanElement>(null);
   const before = useRef(n);
@@ -65,7 +65,7 @@ const railItem =
 /**
  * 화면 틀(4판): 왼쪽 옆 줄 + 본문. 옆 줄은 기본으로 넓게 열고(로고 · 찾기 · 메뉴 · 사용자 줄),
  * 접으면 예전의 좁은 아이콘 줄이 된다. 접힘은 PC마다 기억한다.
- * 사용자 줄: 이름(누르면 내 정보) 오른쪽에 잠금(메인 PC에서 고른 직원으로 쓰는 중일 때)과 접기.
+ * 사용자 줄: 이름(누르면 내 정보) 오른쪽에 잠금과 접기.
  */
 export function AppShell() {
   const me = useActiveMe();
@@ -186,8 +186,8 @@ export function AppShell() {
       <Icon name={collapsed ? "panelOpen" : "panelClose"} size={18} />
     </button>
   );
-  // 메인 PC(공용 계정의 기기)에서 고른 직원으로 쓰는 중이면 잠금. 누르면 직원 고르기로 돌아간다.
-  const lockButton = me.pin && (
+  // 누르면 직원 고르기로 돌아간다.
+  const lockButton = (
     <button type="button" data-part="lock" aria-label="잠금" title="잠금" disabled={locking} onClick={lock} className={cn(toolButton, tool)}>
       <Icon name="lock" size={18} />
     </button>
@@ -339,7 +339,6 @@ export function AppShell() {
                   <b className="truncate text-[14px]">{name}</b>
                   <small className="truncate text-[12px] tracking-[-0.02em] text-on-soft">
                     {role}
-                    {me.pin ? " · 메인 PC" : ""}
                   </small>
                 </span>
                 {meLabel}

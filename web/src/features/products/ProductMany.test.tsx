@@ -26,7 +26,7 @@ type Sent = { name: string; barcode: string };
 function routes(extra: Parameters<typeof mockFetch>[0] = {}) {
   return mockFetch({
     "GET /api/me": () => ({ body: me() }),
-    "GET /api/admin/summary": () => ({ body: { pendingUsers: 0, pendingApprovals: 0, openNotifications: 0 } }),
+    "GET /api/admin/summary": () => ({ body: { pendingApprovals: 0, openNotifications: 0 } }),
     "GET /api/products/categories": () => ({ body: { categories: ["신선", "통조림"] } }),
     "GET /api/products": () => ({ body: listed([tuna]) }),
     "GET /api/category-policies/board": () => ({ body: { version: "p", categories: [] } }),

@@ -47,12 +47,12 @@ async function toastShown(text: string) {
   expect((await screen.findAllByText(text)).length).toBeGreaterThan(0);
 }
 
-const staffMe = () => me({ user: { id: 2, login: "lee.staff@example.com", displayName: "이사무", role: "staff", status: "active", pinSet: false, mainPcOnly: false } });
+const staffMe = () => me({ user: { id: 2, displayName: "이사무", role: "staff", status: "active" } });
 
 function routes(extra: Parameters<typeof mockFetch>[0] = {}, who = me()) {
   return mockFetch({
     "GET /api/me": () => ({ body: who }),
-    "GET /api/admin/summary": () => ({ body: { pendingUsers: 0, pendingApprovals: 0, openNotifications: 0 } }),
+    "GET /api/admin/summary": () => ({ body: { pendingApprovals: 0, openNotifications: 0 } }),
     "GET /api/products/categories": () => ({ body: { categories: ["곡류", "면류"] } }),
     "GET /api/products": () =>
       ({

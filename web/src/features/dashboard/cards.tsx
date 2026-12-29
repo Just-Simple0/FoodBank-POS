@@ -244,7 +244,6 @@ const NOTICE_TONE: Record<string, TagTone> = {
   pin_locked: "red",
   backup_failed: "red",
   update_failed: "red",
-  pending_user: "yellow",
   pending_approval: "yellow",
 };
 
@@ -283,7 +282,7 @@ function ManagerNoticeCard({ d }: { d: Dashboard | undefined }) {
                 id: x.id,
                 tone: NOTICE_TONE[x.kind] ?? "neutral",
                 tag: notificationLabel(x.kind),
-                text: notificationText(x, () => x.who).text,
+                text: notificationText(x).text,
                 at: x.createdAt,
               }))}
             />

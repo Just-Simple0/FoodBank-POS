@@ -1,7 +1,7 @@
 import { useRef } from "react";
 
 /** 바코드 스캐너는 글자를 몇 ms 간격으로 쏟아 낸다. 사람 손은 이보다 느리다. */
-const BURST_MS = 40;
+export const BURST_MS = 40;
 
 /**
  * 숫자 칸(수량)에 스캐너가 찍은 글자만 골라낸다. 칸에 원래 있던 수(사람이 친 수량)는 남긴다.

@@ -9,13 +9,15 @@ import { NotFound } from "../../pages/NotFound";
 import { ApprovalsTab } from "./ApprovalsTab";
 import { AuditTab } from "./AuditTab";
 import { DataTab } from "./DataTab";
+import { DevicesTab, type PcTarget } from "./DevicesTab";
 import type { AdminTab } from "./labels";
 import { NotificationsTab } from "./NotificationsTab";
 import { UsersTab, type UserTarget } from "./UsersTab";
 
-const TABS: { id: AdminTab; label: string; to: string; badge?: "pendingUsers" | "pendingApprovals" | "openNotifications" }[] = [
+const TABS: { id: AdminTab; label: string; to: string; badge?: "pendingApprovals" | "openNotifications" }[] = [
   { id: "approvals", label: "승인 요청", to: "/admin", badge: "pendingApprovals" },
-  { id: "users", label: "사용자 관리", to: "/admin/users", badge: "pendingUsers" },
+  { id: "users", label: "직원", to: "/admin/users" },
+  { id: "devices", label: "PC", to: "/admin/devices" },
   { id: "alerts", label: "알림", to: "/admin/alerts", badge: "openNotifications" },
   { id: "data", label: "데이터 관리", to: "/admin/data" },
   { id: "audit", label: "감사 기록", to: "/admin/audit" },
@@ -24,7 +26,7 @@ const TABS: { id: AdminTab; label: string; to: string; badge?: "pendingUsers" | 
 /** 예전 주소(/admin?tab=…)로 들어오면 갈 탭. */
 const OLD_TABS: Record<string, string> = { users: "/admin/users", approvals: "/admin", notifications: "/admin/alerts", data: "/admin/data" };
 
-type Sub = { tab: AdminTab; request?: number; user?: UserTarget };
+type Sub = { tab: AdminTab; request?: number; user?: UserTarget; pc?: PcTarget };
 const idOf = (s: string | undefined) => (s && /^[1-9]\d{0,14}$/.test(s) ? Number(s) : undefined);
 
 /** /admin 아래 주소. 모르는 주소면 null. */
@@ -35,11 +37,12 @@ function readSub(path: string): Sub | null {
     const request = idOf(rest);
     return request === undefined ? null : { tab: "approvals", request };
   }
-  if (head === "users") {
-    if (rest === undefined) return { tab: "users" };
-    if (rest === "new") return { tab: "users", user: { kind: "new" } };
+  if (head === "users" || head === "devices") {
+    if (rest === undefined) return { tab: head };
     const id = idOf(rest);
-    return id === undefined ? null : { tab: "users", user: { kind: "edit", id } };
+    if (rest !== "new" && id === undefined) return null;
+    const target = id === undefined ? ({ kind: "new" } as const) : ({ kind: "edit", id } as const);
+    return head === "users" ? { tab: head, user: target } : { tab: head, pc: target };
   }
   if (rest !== undefined) return null;
   if (head === "") return { tab: "approvals" };
@@ -47,8 +50,8 @@ function readSub(path: string): Sub | null {
 }
 
 /**
- * 관리(책임자만). 탭과 연 요청·계정은 주소에 남는다:
- * /admin(승인 요청), /admin/requests/:id, /admin/users, /admin/users/:id, /admin/users/new, /admin/alerts, /admin/data, /admin/audit.
+ * 관리(책임자만). 탭과 연 요청·직원·PC는 주소에 남는다:
+ * /admin(승인 요청), /admin/requests/:id, /admin/users, /admin/users/:id, /admin/users/new, /admin/devices(와 /:id, /new), /admin/alerts, /admin/data, /admin/audit.
  */
 export function AdminPage() {
   const path = useParams()["*"] ?? "";
@@ -63,9 +66,9 @@ function Admin({ sub }: { sub: Sub }) {
   const navigate = useNavigate();
   const summary = useSummary();
   const tab = TABS.find((t) => t.id === sub.tab)!;
-  /** open: 그 탭에서 바로 열 요청이나 계정. */
+  /** open: 그 탭에서 바로 열 요청, 직원, PC. */
   const go = (id: AdminTab, open?: number) =>
-    void navigate(open && id === "approvals" ? `/admin/requests/${open}` : open && id === "users" ? `/admin/users/${open}` : TABS.find((t) => t.id === id)!.to);
+    void navigate(open && id === "approvals" ? `/admin/requests/${open}` : open && (id === "users" || id === "devices") ? `/admin/${id}/${open}` : TABS.find((t) => t.id === id)!.to);
 
   return (
     <FillPage>
@@ -89,6 +92,8 @@ function Admin({ sub }: { sub: Sub }) {
             <ApprovalsTab openId={sub.request ?? null} />
           ) : tab.id === "users" ? (
             <UsersTab target={sub.user ?? null} />
+          ) : tab.id === "devices" ? (
+            <DevicesTab target={sub.pc ?? null} base={tab.to} />
           ) : tab.id === "alerts" ? (
             <NotificationsTab onGo={go} />
           ) : tab.id === "data" ? (
