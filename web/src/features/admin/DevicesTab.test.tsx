@@ -72,6 +72,8 @@ function server(devices: Pc[] = [laptop, main, counter, mine], invites: Invite[]
   const { calls } = mockFetch(routes);
   return { db, calls, posts: () => calls.filter((c) => c.init?.method !== "GET" && c.url !== "/api/pin/activity").map((c) => [`${c.init?.method} ${c.url}`, JSON.parse(String(c.init?.body))]) };
 }
+/** 목록을 다시 받는 때(4초)를 한 번 지난다. 보낸 요청이 끝날 때까지 기다려, 다음 때와 겹치지 않게 한다. */
+const poll = () => act(() => vi.advanceTimersByTimeAsync(4_100).then(() => undefined));
 const table = () => screen.findByRole("table", { name: "PC 목록" });
 const names = (t: HTMLElement) => within(t).getAllByRole("row").slice(1).map((r) => r.querySelector("b")?.textContent);
 
@@ -203,7 +205,7 @@ describe("등록 링크 만들기", () => {
 
     s.db.invites = [];
     s.db.devices = [...s.db.devices, pc({ id: 12, name: "창구 2번 PC", lastUsedAt: null, registeredAt: new Date(Date.now()).toISOString() })];
-    act(() => void vi.advanceTimersByTime(4_100));
+    await poll();
     expect(await within(await screen.findByRole("complementary", { name: "창구 2번 PC 등록" })).findByText("등록됐어요")).toBeInTheDocument();
     expect(within(await table()).getByRole("row", { name: /창구 2번 PC .*방금 등록/ })).toBeInTheDocument();
     expect(document.body).not.toHaveTextContent("4827 1593");
@@ -240,7 +242,7 @@ describe("등록 링크 만들기", () => {
 
     s.db.invites = [];
     s.db.devices = [...s.db.devices, pc({ id: 13, kind: "managers", name: "정관리 태블릿", managers: [jung] })];
-    act(() => void vi.advanceTimersByTime(4_100));
+    await poll();
     expect(await screen.findByText("정관리 태블릿이 등록됐어요.")).toBeInTheDocument();
   });
 
@@ -255,7 +257,7 @@ describe("등록 링크 만들기", () => {
     const panel = await screen.findByRole("complementary", { name: "창구 2번 PC 등록" });
     await within(panel).findByText("4827 1593");
     s.db.invites = s.db.invites.map((i) => ({ ...i, numberUsable: false }));
-    act(() => void vi.advanceTimersByTime(4_100));
+    await poll();
     expect(await within(panel).findByText(/이 번호는 이제 쓸 수 없어요/)).toBeInTheDocument();
     expect(panel).not.toHaveTextContent("4827 1593");
     expect(within(panel).getByRole("textbox", { name: "등록 링크" })).toHaveValue(URL_);
@@ -409,12 +411,12 @@ describe("다시 등록", () => {
     const row = within(await table()).getByRole("row", { name: /창구 1번 PC/ });
     expect(within(row).getByText("다시 등록 기다림")).toBeInTheDocument();
     expect(names(await table())).toHaveLength(4);
-    act(() => void vi.advanceTimersByTime(4_100));
+    await poll();
     expect(screen.queryByText("등록됐어요")).toBeNull();
 
     s.db.invites = [];
     s.db.devices = s.db.devices.map((d) => (d.id === 2 ? { ...d, registeredAt: new Date(Date.now()).toISOString(), lastUsedAt: null, currentUser: null } : d));
-    act(() => void vi.advanceTimersByTime(4_100));
+    await poll();
     panel = await screen.findByRole("complementary", { name: "창구 1번 PC 다시 등록" });
     expect(await within(panel).findByText("등록됐어요")).toBeInTheDocument();
     expect(within(panel).queryByRole("button", { name: "하나 더 만들기" })).toBeNull();
@@ -442,7 +444,7 @@ describe("다시 등록", () => {
     await within(await table()).findByText("다시 등록 기다림");
     s2.db.invites = [];
     s2.db.devices = s2.db.devices.map((d) => (d.id === 2 ? { ...d, registeredAt: new Date(Date.now()).toISOString() } : d));
-    act(() => void vi.advanceTimersByTime(4_100));
+    await poll();
     expect(await screen.findByText("창구 1번 PC가 다시 등록됐어요.")).toBeInTheDocument();
     expect(s.posts().map((p) => p[0])).toEqual(["POST /api/admin/device-invites/5/cancel"]);
   });
