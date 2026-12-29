@@ -145,7 +145,7 @@ export async function createInvite(
     return { invite: made[0]!, closed: old };
   });
   forget(hub, closed);
-  hub.links.add(hash);
+  hub.links.add(hash, expiresAt);
   const code = hub.newCode(invite.id, expiresAt);
   return { invite: inviteView(invite, hub, now), url: `${hub.publicOrigin}/register#${token}`, code };
 }
