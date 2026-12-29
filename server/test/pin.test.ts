@@ -80,6 +80,8 @@ async function sharedPc(boss: Browser) {
 async function login(main: Browser, userId: number, pin: string, next?: string) {
   const r = await main.post("/api/pin/login", { userId, pin });
   assert.equal(r.status, 200, JSON.stringify(r.body));
+  // 화면은 이 번호가 내 상태의 것과 같을 때만 안쪽을 연다.
+  assert.equal(r.body.sessionId, (await main.get("/api/me")).body.pin.id);
   if (next) assert.equal((await main.post("/api/me/pin", { current: pin, next })).status, 200);
 }
 

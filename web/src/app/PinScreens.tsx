@@ -26,7 +26,7 @@ import { Tag } from "../components/Tag";
 import { toastError, toastSuccess } from "../components/toast";
 import { cn } from "../lib/cn";
 import { shake } from "../lib/motion";
-import { holdPinDoor, markPinLocked, pinLockingSettled, pinUnsure, setPinUnsure, sharedPinActivity, sharePinActivity, trackPinLocking, usePinLocking } from "./pinLocal";
+import { markPinLocked, pinLockingSettled, pinUnsure, setPinUnsure, sharedPinActivity, sharePinActivity, trackPinLocking, usePinLocking } from "./pinLocal";
 import { DigitBoxes } from "./DigitBoxes";
 import { useScanGuard } from "./scanGuard";
 import { DoorActions, DoorWait, StateLayout, whoOf } from "./StateScreen";
@@ -148,16 +148,23 @@ export function PinPickScreen({ pc, lastUserId = null }: { pc: ThisPc; lastUserI
     setScanned(true);
   });
 
-  /** 열렸는지 모르는 세션을 닫는다. 닫지 못하면 문은 잡아 둔 채로, 다음에 들어갈 때 바뀐다. */
-  const closeUnsure = useRef(() => {});
+  /** 내 상태를 새로 받는다. 받지 못했으면 null. */
+  const askMe = async (): Promise<Me | null> => {
+    await qc.invalidateQueries({ queryKey: meKey, exact: true });
+    const now = qc.getQueryState<Me>(meKey);
+    return now?.status === "success" && !now.isInvalidated ? (now.data ?? null) : null;
+  };
+  /** 화면에 보이는 사람의 것인지 모르는 세션을 닫는다. 닫혔고 열린 세션이 없다는 답까지 받아야 문을 놓아준다. 못 받았으면 다음에 들어갈 때 바뀐다. */
+  const close = async () => {
+    let closed = false;
+    await trackPinLocking(pinLock().then(() => (closed = true)));
+    const now = await askMe();
+    if (closed && now && now.state !== "ok") setPinUnsure(false);
+  };
+  // 확인하지 못한 채 새로 고쳤거나 다른 탭에서 닫힌 때.
+  const closeFirst = useRef(close);
   useEffect(() => {
-    closeUnsure.current = () => {
-      void trackPinLocking(pinLock().then(() => setPinUnsure(false))).then(() => qc.invalidateQueries({ queryKey: meKey, exact: true }));
-    };
-  });
-  // 답을 받지 못한 채 새로 고친 탭.
-  useEffect(() => {
-    if (pinUnsure()) closeUnsure.current();
+    if (pinUnsure()) before.current = closeFirst.current();
   }, []);
 
   const canGoBack = !own && picked !== null && !pending;
@@ -191,42 +198,45 @@ export function PinPickScreen({ pc, lastUserId = null }: { pc: ThisPc; lastUserI
     const here = () => mine === turn.current;
     const last = before.current;
     let done = () => {};
-    const release = holdPinDoor();
     /** 방금 연 세션. */
     let opened: number | null = null;
+    /** 다음 것을 보내기 전에 끝나야 하는 뒷정리. */
+    let tidy: Promise<void> | undefined;
     // 이 화면에서 열면 안 되는 세션이다. 서버에 닿지 못해도 다시 열리지 않게 먼저 가리고 닫는다.
-    const drop = async (id: number) => {
+    const drop = (id: number) => {
       markPinLocked(id);
-      await trackPinLocking(pinLock());
-      await qc.invalidateQueries({ queryKey: meKey, exact: true });
+      tidy = close();
     };
+    /** 앞서 확인하지 못한 것이 아직 남아 있었는지. */
+    let left = false;
     before.current = new Promise((r) => (done = r));
     try {
       await last;
       // 앞 직원의 잠금 요청이 아직 가는 중이면 끝난 뒤에 들어간다.
       await pinLockingSettled();
       if (!here()) return;
+      left = pinUnsure();
+      setPinUnsure(true);
       opened = (await pinLogin(picked.id, pin)).sessionId;
-      // 새로 열면 앞의 세션은 끝난다.
-      setPinUnsure(false);
       // 그사이 넣을 사람이 바뀌었다. 화면에 보이는 사람이 아니므로 방금 연 세션을 닫는다.
-      if (!here()) return await drop(opened);
+      if (!here()) return drop(opened);
       if (lastUserId !== null && lastUserId !== picked.id) await navigate("/", { replace: true });
-      await qc.invalidateQueries({ queryKey: meKey, exact: true });
-      // PIN은 맞았지만 내 상태를 새로 받지 못했다. PIN은 그대로 두어 다시 누르기만 하면 된다.
-      const now = qc.getQueryState<Me>(meKey);
-      if (!here()) return await drop(opened);
-      if (now?.status === "error" || now?.data?.state !== "ok") {
-        setError("들어가지 못했어요. 다시 눌러 주세요.");
-        // 다른 직원을 고른 뒤에 늦게 열리지 않게 이 세션은 쓰지 않는다. 다시 누르면 새로 연다.
+      const now = await askMe();
+      if (!here()) return drop(opened);
+      if (now?.state === "ok" && now.pin.id === opened && now.user.id === picked.id) return setPinUnsure(false);
+      // PIN은 맞았지만 내 상태를 새로 받지 못했거나 그사이 다른 탭에서 바뀌었다. PIN은 그대로 두어 다시 누르기만 하면 된다.
+      setError("들어가지 못했어요. 다시 눌러 주세요.");
+      if (!now) drop(opened);
+      else {
+        // 다른 직원을 고른 뒤에 늦게 열리지 않게 이 세션은 더 쓰지 않는다.
         markPinLocked(opened);
+        if (now.state !== "ok") setPinUnsure(false);
       }
     } catch (err) {
       // 서버가 거절한 것이 아니면 세션이 열렸는지 모른다.
-      if (opened === null && !(err instanceof ApiError && err.status >= 400 && err.status < 500)) {
-        setPinUnsure(true);
-        closeUnsure.current();
-      }
+      if (opened !== null) drop(opened);
+      else if (!(err instanceof ApiError && err.status >= 400 && err.status < 500)) tidy = close();
+      else if (!left) setPinUnsure(false);
       if (!here()) return;
       setPin("");
       if (err instanceof ApiError) {
@@ -237,8 +247,7 @@ export function PinPickScreen({ pc, lastUserId = null }: { pc: ThisPc; lastUserI
       if (err instanceof ApiError && (err.code === "WRONG_PIN" || err.code === "PIN_LOCKED")) shake(pinRef.current?.parentElement);
       pinRef.current?.focus();
     } finally {
-      done();
-      release();
+      void Promise.resolve(tidy).finally(done);
       if (here()) setPending(false);
     }
   }
