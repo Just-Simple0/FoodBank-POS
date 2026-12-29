@@ -63,6 +63,18 @@ interface CustomerRef {
   status: string;
 }
 
+export type ProductRef = { id: number; name: string; category: string; price: string };
+/**
+ * 상품 줄을 id 순서로 잠근다(FOR KEY SHARE: 지우기만 막고 고치기는 막지 않는다). 없는 상품은 결과에 없다.
+ * 상품 지우기는 상품 줄을 먼저 잠근 뒤 그 상품을 담은 줄(제공 품목, 창구에 담은 물품)을 바꾸므로, 그런 줄을 지우거나 넣기 전에
+ * 여기서 먼저 잠가야 잠금 순서가 같아져 교착이 생기지 않는다.
+ */
+export async function lockProductRows(c: Client, ids: readonly number[]): Promise<Map<number, ProductRef>> {
+  if (ids.length === 0) return new Map();
+  const { rows } = await c.query<ProductRef>("SELECT id, name, category, price FROM products WHERE id = ANY($1::bigint[]) ORDER BY id FOR KEY SHARE", [ids]);
+  return new Map(rows.map((r) => [r.id, r]));
+}
+
 const provisionNotFound = () => new HttpError(404, "PROVISION_NOT_FOUND", "제공 기록을 찾지 못했어요.");
 const customerNotFound = () => new HttpError(404, "CUSTOMER_NOT_FOUND", "고객을 찾지 못했어요.");
 /** 맞바꿀 제공이 고른 뒤에 달라졌을 때. 담당자가 볼 수 없는 제공도 같은 답이라, 있는지 알 수 없다. */

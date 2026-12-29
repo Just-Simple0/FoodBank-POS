@@ -5,6 +5,7 @@ import { PageHeader } from "../../components/PageHeader";
 import { PageTab, PageTabList } from "../../components/PageTabs";
 import { FillPage } from "../../components/SidePanel";
 import { ExchangeTab } from "./ExchangeTab";
+import { LinkBand } from "./LinkBand";
 import { ProvideTab } from "./ProvideTab";
 
 /** 창구: 물품 제공 / 교환. 탭은 주소(?tab=exchange)에 남는다. 화면 높이를 채우고 목록·표 안에서만 넘긴다. */
@@ -23,6 +24,7 @@ export function ProvisionPage() {
       <FillPage className="@container">
         <PageHeader
           title="창구"
+          band={tab === "provide" && <LinkBand />}
           tabs={
             <PageTabList aria-label="제공 또는 교환">
               <PageTab value="provide">물품 제공</PageTab>

@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState } from "react";
-import { useBlocker } from "react-router";
 import { ConfirmDialog } from "../../components/ConfirmDialog";
 import { toastInfo } from "../../components/toast";
+import { useLeaveBlocker } from "../../lib/useLeaveBlocker";
+import { useUnloadAsk } from "../../lib/useUnloadAsk";
 
 /**
  * 적던 것이 있을 때(when) 탭을 바꾸거나 다른 화면으로 가려 하면 버릴지 묻는다. 새로 고침·창 닫기는 브라우저가 묻게 한다.
@@ -26,18 +27,13 @@ export function useLeaveGuard({
   /** 화면 안에서 물을 때 버리면 이어서 할 일. */
   const [then, setThen] = useState<(() => void) | null>(null);
   const discarded = useRef(false);
-  const blocker = useBlocker(({ currentLocation: a, nextLocation: b }) => when && (a.pathname !== b.pathname || a.search !== b.search));
+  const blocker = useLeaveBlocker(({ currentLocation: a, nextLocation: b }) => when && (a.pathname !== b.pathname || a.search !== b.search));
   useEffect(() => {
     if (blocker.state !== "blocked" || !sending) return;
     blocker.reset();
     toastInfo("등록하거나 기록하는 중이에요. 끝난 뒤에 옮겨 주세요.");
   }, [blocker, sending]);
-  useEffect(() => {
-    if (!when) return;
-    const warn = (e: BeforeUnloadEvent) => e.preventDefault();
-    window.addEventListener("beforeunload", warn);
-    return () => window.removeEventListener("beforeunload", warn);
-  }, [when]);
+  useUnloadAsk(when);
 
   const open = then !== null || (blocker.state === "blocked" && !sending);
   useEffect(() => {

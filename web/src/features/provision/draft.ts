@@ -1,39 +1,27 @@
 import { normalizeNote, PROVISION_NOTE_MAX } from "../../api/provision";
 import { hasRrn, stripRrn } from "../../lib/rrn";
-import type { CartLine } from "./cart";
+import type { ProductInfo } from "./counterSync";
 
 /**
- * 대기 중인 고객과 담은 물건을 이 브라우저에 잠깐 남긴다(새로 고침, 실수로 닫음 대비).
- * 고객 이름·연락처는 남기지 않고 고객 번호와 상품 줄, 적던 이번 제공 비고만 남긴다. 같은 날, 같은 계정·기기에서만 되살린다.
- * 날짜가 지난 것은 열 때 지운다.
+ * 예전 화면은 대기 고객과 담은 물건을 이 브라우저에 임시로 남겼다. 지금은 서버에 있어 모든 PC가 함께 본다.
+ * 업데이트한 날 이 브라우저에 남아 있던 것을 처음 열 때 한 번 서버로 옮기고 지운다. 새로 적는 것은 없다.
  */
-interface DraftVisitor {
+export interface OldVisitor {
   customerId: number;
   lifelove: boolean;
-  /** 이번 제공 비고. 이 칸이 없던 때의 임시 저장은 빈 글자로 읽는다. */
   note: string;
-  lines: CartLine[];
+  lines: { product: ProductInfo; quantity: number }[];
+  /** 옮길 때 쓸 변경 번호: 넣기, 비고, 줄마다 하나. 옮기다 창을 닫아도 다시 옮길 때 두 번 담기지 않게 적어 둔다. */
+  ids: string[];
 }
-export interface Draft {
-  v: 1;
+interface OldDraft {
+  key: string;
+  /** 담던 고객. */
   active: number | null;
-  visitors: DraftVisitor[];
+  visitors: OldVisitor[];
 }
 
 const PREFIX = "pos.provision.draft:";
-
-export function draftKey(userId: number, deviceId: number, day: string) {
-  return `${PREFIX}${userId}:${deviceId}:${day}`;
-}
-
-/**
- * 임시 저장에 남길 비고. 제공할 때와 같은 모양(normalizeNote)으로 본 뒤 주민번호 모양이 있으면 그 부분을 뺀다(서버도 받지 않는다).
- * 없으면 적은 그대로 남겨, 되살려도 내용이 달라지지 않게 한다.
- */
-function draftNote(note: string): string {
-  const sent = normalizeNote(note);
-  return hasRrn(sent) ? stripRrn(sent) : note;
-}
 
 function storage(): Storage | null {
   try {
@@ -43,51 +31,60 @@ function storage(): Storage | null {
   }
 }
 
-export function loadDraft(key: string, day: string): Draft | null {
-  const s = storage();
-  if (!s) return null;
-  // 오늘 것이 아닌 임시 저장은 지운다.
-  for (let i = s.length - 1; i >= 0; i--) {
-    const k = s.key(i);
-    if (k?.startsWith(PREFIX) && !k.endsWith(`:${day}`)) s.removeItem(k);
-  }
+/** 제공할 때와 같은 모양으로 보고, 주민번호 모양이 있으면 그 부분을 뺀다(서버도 받지 않는다). */
+function noteOf(note: unknown): string {
+  const sent = normalizeNote(typeof note === "string" ? note.slice(0, PROVISION_NOTE_MAX) : "");
+  return hasRrn(sent) ? stripRrn(sent) : sent;
+}
+
+function parse(raw: string | null): Omit<OldDraft, "key"> | null {
   try {
-    const raw = s.getItem(key);
-    if (!raw) return null;
-    const d = JSON.parse(raw) as Draft;
+    const d = JSON.parse(raw ?? "") as { v?: number; active?: unknown; visitors?: Record<string, unknown>[] };
     if (d?.v !== 1 || !Array.isArray(d.visitors)) return null;
-    const visitors = d.visitors
-      .filter((v) => Number.isInteger(v?.customerId) && Array.isArray(v.lines))
-      .map((v) => ({
-        customerId: v.customerId,
-        lifelove: v.lifelove === true,
-        note: typeof v.note === "string" ? draftNote(v.note.slice(0, PROVISION_NOTE_MAX)) : "",
-        lines: v.lines.filter(
-          (l) =>
-            typeof l?.key === "string" &&
-            typeof l.name === "string" &&
-            typeof l.category === "string" &&
-            Number.isFinite(l.price) &&
-            Number.isInteger(l.quantity) &&
-            l.quantity >= 1 &&
-            (l.productId === null || Number.isInteger(l.productId)),
-        ),
-      }));
-    return { v: 1, active: typeof d.active === "number" ? d.active : null, visitors };
+    const visitors = d.visitors.flatMap((v): OldVisitor[] => {
+      if (!Number.isInteger(v?.customerId) || !Array.isArray(v.lines)) return [];
+      const lines = (v.lines as Record<string, unknown>[]).flatMap((l) =>
+        // 지워진 상품은 다시 담을 수 없다.
+        Number.isInteger(l?.productId) && Number.isInteger(l.quantity) && Number(l.quantity) >= 1
+          ? [{ product: { id: Number(l.productId), name: String(l.name ?? ""), category: String(l.category ?? ""), price: Number(l.price) || 0 }, quantity: Number(l.quantity) }]
+          : [],
+      );
+      const had = Array.isArray(v.ids) && v.ids.length === lines.length + 2 ? (v.ids as string[]) : null;
+      return [{ customerId: Number(v.customerId), lifelove: v.lifelove === true, note: noteOf(v.note), lines, ids: had ?? Array.from({ length: lines.length + 2 }, () => crypto.randomUUID()) }];
+    });
+    return { active: typeof d.active === "number" ? d.active : null, visitors };
   } catch {
     return null;
   }
 }
 
-export function saveDraft(key: string, draft: Draft) {
+/** 이 직원이 오늘 남겨 둔 것(어느 기기 번호로 남겼든). 지난 날의 것은 지운다. 돌려주기 전에 변경 번호를 붙여 다시 적어 둔다. */
+export function oldDrafts(userId: number, day: string): OldDraft[] {
   const s = storage();
-  if (!s) return;
-  try {
-    if (draft.visitors.length === 0) s.removeItem(key);
-    else s.setItem(key, JSON.stringify({ ...draft, visitors: draft.visitors.map((v) => ({ ...v, note: draftNote(v.note) })) }));
-  } catch {
-    // 저장 공간이 꽉 찼거나 막혀 있으면 임시 저장 없이 계속한다.
+  if (!s) return [];
+  const out: OldDraft[] = [];
+  for (const key of Array.from({ length: s.length }, (_, i) => s.key(i)!).filter((k) => k.startsWith(PREFIX))) {
+    if (!key.endsWith(`:${day}`)) s.removeItem(key);
+    else if (key.startsWith(`${PREFIX}${userId}:`)) {
+      const d = parse(s.getItem(key));
+      if (!d?.visitors.length) {
+        s.removeItem(key);
+        continue;
+      }
+      try {
+        s.setItem(key, JSON.stringify({ v: 1, active: d.active, visitors: d.visitors.map((v) => ({ ...v, lines: v.lines.map((l) => ({ ...l.product, productId: l.product.id, quantity: l.quantity })) })) }));
+      } catch {
+        // 적어 두지 못하면 옮기다 닫았을 때 두 번 담길 수 있어 옮기지 않는다.
+        continue;
+      }
+      out.push({ key, ...d });
+    }
   }
+  return out;
+}
+
+export function forgetDraft(key: string) {
+  storage()?.removeItem(key);
 }
 
 /** 이 브라우저의 임시 저장을 모두 지운다(중지되거나 등록이 풀린 PC). */

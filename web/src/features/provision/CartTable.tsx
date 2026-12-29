@@ -11,6 +11,7 @@ import { maxQty, type Cart, type CartAction, type CartLine } from "./cart";
 import { KeyHint } from "./CustomerSearch";
 import { isOverLine } from "./limits";
 import { useScanBurst } from "./scanBurst";
+import { useChangeEffect } from "../../lib/useChangeEffect";
 
 const headCell = "h-[42px] px-4 text-[13px] font-bold whitespace-nowrap text-mut";
 const cell = "h-[50px] border-t border-line2 px-4 py-1.5";
@@ -28,14 +29,20 @@ export function CartTable({
   dispatch,
   violations,
   original,
+  seen,
   added,
+  remote,
   onBarcode,
   onLostFocus,
 }: {
-  cart: Cart;
+  cart: Pick<Cart, "lines"> & { past: readonly unknown[]; future: readonly unknown[] };
   dispatch: Dispatch<CartAction>;
   violations: readonly Violation[];
   original?: readonly CartLine[];
+  /** 기록을 누를 때 보던 줄(그사이 남이 바꿔 다시 물을 때). 달라진 줄에 '원래 → 지금' 개수를 붙이고, 빠진 줄은 그은 채 보인다. */
+  seen?: readonly CartLine[];
+  /** 다른 PC에서 담은 줄. 담을 때마다 n이 커진다. 물들기만 하고, 보던 자리(스크롤)와 초점은 그대로 둔다. */
+  remote?: { n: number; lines: readonly string[] };
   /** 방금 담은 줄. 담을 때마다 새 객체로 준다(같은 상품을 또 담아도 다시 번쩍인다). */
   added?: { key: string } | null;
   /** 수량 칸에 바코드가 찍혔을 때 상품 칸으로 넘긴다. */
@@ -46,13 +53,14 @@ export function CartTable({
   const tableRef = useRef<HTMLDivElement>(null);
   const { lines } = cart;
   // 교환은 원래 차례를 지킨다: 뺀 줄도 제자리에, 새로 담은 줄은 그 뒤에.
-  const rows: { line: CartLine; was?: number; gone?: boolean }[] = original
+  const from = original ?? seen;
+  const rows: { line: CartLine; was?: number; gone?: boolean }[] = from
     ? [
-        ...original.map((o) => {
+        ...from.map((o) => {
           const now = lines.find((l) => l.key === o.key);
           return { line: now ?? o, was: o.quantity, gone: !now };
         }),
-        ...lines.filter((l) => !original.some((o) => o.key === l.key)).map((line) => ({ line, was: 0 })),
+        ...lines.filter((l) => !from.some((o) => o.key === l.key)).map((line) => ({ line, was: 0 })),
       ]
     : lines.map((line) => ({ line }));
 
@@ -64,6 +72,13 @@ export function CartTable({
     row.scrollIntoView?.({ block: "nearest", inline: "start" });
     play(row, TINT, DUR.tint);
   }, [added]);
+  const seenRemote = useRef(remote?.n ?? 0);
+  useLayoutEffect(() => {
+    if (!remote || remote.n === seenRemote.current) return;
+    seenRemote.current = remote.n;
+    // 남이 담은 것은 보고 있지 않을 수 있어 내 것보다 조금 더 오래.
+    for (const key of remote.lines) play(rowOf(key), TINT, DUR.saved);
+  }, [remote]);
   // 새로 생긴 줄은 툭 나타나지 않고 스며 나온다. 이미 있던 줄에 수량만 더할 때는 바탕만 바뀐다.
   const known = useRef<Set<string> | null>(null);
   useLayoutEffect(() => {
@@ -172,7 +187,7 @@ export function CartTable({
                       {formatPoints(fromTenths(toTenths(l.price) * now))}점
                     </td>
                     <td className={cn(cell, "pr-[23px] pl-2 text-right")}>
-                      {gone ? (
+                      {gone && !original ? null : gone ? (
                         <IconButton icon="undo" label={`${l.name} 다시 넣기`} data-restore={l.key} onClick={() => restore(l)} />
                       ) : (
                         <IconButton icon="x" label={`${l.name} 빼기`} data-remove={l.key} onClick={() => remove(l)} />
@@ -239,7 +254,14 @@ function Foot({ children, onLostFocus }: { children: ReactNode; onLostFocus: () 
 function QtyStepper({ line, dispatch, onBarcode }: { line: CartLine; dispatch: Dispatch<CartAction>; onBarcode: (code: string) => void }) {
   const [draft, setDraft] = useState(String(line.quantity));
   const [error, setError] = useState<string | null>(null);
-  useEffect(() => setDraft(String(line.quantity)), [line.quantity]);
+  const input = useRef<HTMLInputElement>(null);
+  const shown = useRef(line.quantity);
+  useChangeEffect(() => {
+    const was = String(shown.current);
+    shown.current = line.quantity;
+    // 치는 중에 다른 PC에서 수량을 바꿔도 치던 수는 그대로 둔다. 칸을 떠나면 친 수가 된다.
+    setDraft((d) => (document.activeElement === input.current && d !== was ? d : String(line.quantity)));
+  }, [line.quantity]);
   const max = maxQty(line);
   const burst = useScanBurst();
   const commit = () => {
@@ -274,6 +296,7 @@ function QtyStepper({ line, dispatch, onBarcode }: { line: CartLine; dispatch: D
         {/* 끝에 닿아도 disabled로 바꾸지 않는다(초점이 빠지면 바코드가 갈 곳을 잃는다). */}
         <Step icon="minus" label={`${line.name} 하나 빼기`} end={line.quantity <= 1} onClick={() => step(-1)} />
         <input
+          ref={input}
           inputMode="numeric"
           pattern="[0-9]*"
           name={`qty-${line.key}`}

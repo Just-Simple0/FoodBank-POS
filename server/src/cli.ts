@@ -13,6 +13,7 @@ import { createApp } from "./app.js";
 import { runBackup, startBackupSchedule } from "./auto-backup.js";
 import { BackupDecryptError, createDecryptor, pgDumpSource } from "./backup.js";
 import { ConfigError, loadConfig, type Config } from "./config.js";
+import { clearPastCounter } from "./counter-store.js";
 import { createPool, safeError } from "./db.js";
 import { createManager, listManagers, ManagerError, resetManagerPin } from "./manager.js";
 import { migrate, pendingMigrations } from "./migrate.js";
@@ -96,7 +97,7 @@ const HELP = `pos <명령>
 설정 파일: POS_ENV_FILE, 없으면 지금 폴더의 .env, 그것도 없으면(Windows) %ProgramData%\\FoodBankPOS\\pos.env.
 설정 이름은 .env.example을 보세요.`;
 
-/** 정리 알림 확인 간격. 시작 1분 뒤 한 번, 그다음 6시간마다. 무엇도 지우지 않고 알림만 남긴다. */
+/** 정리 알림 확인 간격. 시작 1분 뒤 한 번, 그다음 6시간마다. 알림만 남기고, 지우는 것은 창구의 지난 날 메모뿐이다. */
 const RETENTION_FIRST_MS = 60_000;
 const RETENTION_EVERY_MS = 6 * 3600_000;
 
@@ -962,6 +963,8 @@ async function main(argv: string[]): Promise<number> {
         new Promise<http.Server>((resolve, reject) => {
           s.once("error", reject);
           s.listen(port, host, () => resolve(s));
+          // 화면은 몇 초마다 묻는다. 기본(5초)이면 그사이 끊겨 매번 새로 연결하므로 넉넉히 열어 둔다.
+          s.keepAliveTimeout = 75_000;
         }).catch((err: NodeJS.ErrnoException) => {
           console.error(`포트를 열지 못했어요(${host}:${port}): ${err.code ?? err.message}`);
           return null;
@@ -976,7 +979,11 @@ async function main(argv: string[]): Promise<number> {
       if (!config.publicAccess) console.log("다른 PC에서는 열지 않아요(PUBLIC_ACCESS=off). 메인 PC에서만 열려요.");
       access.start();
       // 지울 때가 된 기록·고객, 오래 안 쓴 기기를 알림으로만 알린다(설계 4장).
-      const check = () => runRetentionChecks(pool, new Date()).catch((e: Error) => console.error("정리 알림 확인 실패:", e.message));
+      // 창구의 지난 날 메모는 여기서 지운다(기록이 아니라서).
+      const check = () => {
+        clearPastCounter(pool, new Date()).catch((e: Error) => console.error("창구의 지난 날 메모를 지우지 못했어요:", e.message));
+        runRetentionChecks(pool, new Date()).catch((e: Error) => console.error("정리 알림 확인 실패:", e.message));
+      };
       const first = setTimeout(check, RETENTION_FIRST_MS);
       const every = setInterval(check, RETENTION_EVERY_MS);
       // 매일 밤 자동 백업(설계 5장). 실패하면 책임자 알림.

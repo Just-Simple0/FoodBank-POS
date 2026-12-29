@@ -5,6 +5,7 @@ import { Writable } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import { notify } from "./access.js";
 import { createDecryptor, createEncryptor, DumpFailedError, DumpUnavailableError, posbakFileName, type DumpSource } from "./backup.js";
+import { clearPastCounter } from "./counter-store.js";
 import type { Pool } from "./db.js";
 import { KST_OFFSET_MS } from "./kst.js";
 import { cutoffDay, syncOldBackupsNotice } from "./retention.js";
@@ -211,6 +212,8 @@ export async function runBackup(
       const { rows: run } = await pool.query<{ id: number }>("INSERT INTO backup_runs(kind, started_at) VALUES ($1, $2) RETURNING id", [kind, now]);
       const id = run[0]!.id;
       try {
+        // 창구의 지난 날 메모가 백업에 남지 않게. 지우지 못해도 백업은 한다.
+        await clearPastCounter(pool, now).catch(() => undefined);
         const { file, size } = await writeBackupFile(dump, target, freeBackupFileName(target.dir, kind, now), opts.signal, opts.limitMs);
         await pool.query("UPDATE backup_runs SET finished_at = now(), ok = true, size = $2, file = $3 WHERE id = $1", [id, size, path.basename(file)]);
         return { ok: true, file, size };

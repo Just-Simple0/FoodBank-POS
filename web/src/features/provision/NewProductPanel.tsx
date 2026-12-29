@@ -9,6 +9,7 @@ import { growIn } from "../../lib/motion";
 import { isEan13 } from "../../lib/points";
 import { validateProduct, type ProductErrors, type ProductForm } from "../products/validate";
 import { useScanBurst } from "./scanBurst";
+import { useChangeEffect } from "../../lib/useChangeEffect";
 
 /** 열려 있는 등록 칸의 비어 있는 첫 칸(다 적었으면 이름)으로 초점을 옮긴다. 열려 있지 않으면 false. */
 export function focusPanel(): boolean {
@@ -64,7 +65,7 @@ export function NewProductPanel({
   }, [pending, onPendingChange]);
 
   const input = (f: FieldName) => formRef.current?.querySelector<HTMLInputElement>(`[data-field="${f}"]`);
-  useEffect(() => {
+  useChangeEffect(() => {
     // 이름을 이미 적어 왔으면 비어 있는 점수 칸부터.
     const el = input(name ? "price" : "name");
     el?.focus();

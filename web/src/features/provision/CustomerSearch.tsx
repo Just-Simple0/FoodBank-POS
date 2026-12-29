@@ -11,6 +11,7 @@ import { Note } from "../../components/Note";
 import { cn } from "../../lib/cn";
 import { formatDay, formatPhone } from "../../lib/format";
 import { josa } from "../../lib/josa";
+import { useChangeEffect } from "../../lib/useChangeEffect";
 
 export interface CustomerSearchHandle {
   focus: () => void;
@@ -85,7 +86,7 @@ export const CustomerSearch = forwardRef<
   // 고르기 요청 번호. 찾기 칸을 고치거나 Esc를 누르면 올려서, 늦게 온 옛 답이 고객을 넣지 못하게 한다.
   const pickSeq = useRef(0);
 
-  useEffect(() => {
+  useChangeEffect(() => {
     if (autoFocus) inputRef.current?.focus();
     // 화면을 처음 열 때만.
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -110,10 +111,10 @@ export const CustomerSearch = forwardRef<
   const shown = fresh ? search.data : term && !failed ? (search.data ?? []).filter((c) => plain(c.name).startsWith(plain(term))) : [];
   const none = fresh && shown.length === 0;
   const showList = !refusal && (shown.length > 0 || none);
-  useEffect(() => setActive(0), [asked]);
+  useChangeEffect(() => setActive(0), [asked]);
   const current = fresh ? shown[Math.min(active, shown.length - 1)] : undefined;
 
-  useEffect(() => {
+  useChangeEffect(() => {
     if (current) document.getElementById(`${id}-o${current.id}`)?.scrollIntoView?.({ block: "nearest" });
   }, [current, id]);
 

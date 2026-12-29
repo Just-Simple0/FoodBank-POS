@@ -96,6 +96,15 @@ describe("백업 한 번", () => {
     assert.deepEqual(rows, [{ kind: "nightly", ok: true, size: r.size, file: "foodbank-pos-nightly-20261217-0200.posbak", reason: null, finished: true }]);
   });
 
+  it("창구의 지난 날 메모는 백업을 뜨기 전에 지운다", async () => {
+    await pool.query("INSERT INTO counter_days(day) VALUES ('2026-12-16'), ('2026-12-17')");
+    let left: string[] = [];
+    const dump: DumpSource = () =>
+      fakeDump([Buffer.from("x")], "ok", { hold: pool.query<{ day: string }>("SELECT day FROM counter_days").then((r) => void (left = r.rows.map((x) => x.day))) })();
+    assert.ok((await runBackup(pool, dump, { dir, password: PASSWORD }, "nightly", at("2026-12-16T17:00:00Z"))).ok);
+    assert.deepEqual(left, ["2026-12-17"]);
+  });
+
   it("폴더가 없으면 만들지 않고 실패로 남기며, 확인하지 않은 실패 알림은 하나로 모은다", async () => {
     const missing = path.join(dir, "unplugged");
     const t = { dir: missing, password: PASSWORD };

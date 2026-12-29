@@ -11,20 +11,24 @@ export function PageHeader({
   description,
   actions,
   tabs,
+  band,
 }: {
   title: string;
   description?: ReactNode;
   actions?: ReactNode;
   /** PageTabList. 밑줄이 제목 줄의 나눔 줄 위에 놓인다. */
   tabs?: ReactNode;
+  /** 제목과 탭 사이 빈자리에 잠깐 뜨는 안내. 뜨고 사라져도 아래가 밀리지 않는다. */
+  band?: ReactNode;
 }) {
   useDocumentTitle(title);
   return (
-    <header className="mb-5 flex min-h-[53px] flex-wrap items-end justify-between gap-x-8 gap-y-2 border-b border-line">
+    <header className="relative mb-5 flex min-h-[53px] flex-wrap items-end justify-between gap-x-8 gap-y-2 border-b border-line">
       <div className="min-w-0 pb-2.5">
         <h1 className="text-[24px] leading-tight font-extrabold tracking-[-0.03em] text-balance text-forest">{title}</h1>
         {description && <p className="keep-lines mt-1 text-[14px] text-mut">{description}</p>}
       </div>
+      {band}
       {(actions || tabs) && (
         <div className="flex flex-wrap items-end gap-x-6 gap-y-2">
           {actions && <div className="flex flex-wrap items-center gap-2 pb-2.5">{actions}</div>}

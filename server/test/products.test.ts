@@ -92,6 +92,60 @@ const row = (over: Partial<ProductImportRow> & { row: number }): ProductImportRo
   ...over,
 });
 
+describe("창구가 미리 받아 두는 상품 전체", () => {
+  it("만든 차례로 모두 주고, 그대로면 목록 없이 답한다. 넣거나 고치거나 지우면 지문이 달라져 새로 준다", async () => {
+    const a = await product("쌀", 5, "곡류", B1);
+    await product("옛 쌀", 4, "곡류", B1);
+    const get = async (tag?: string) => (await as(staff).get(`/api/products/catalog${tag ? `?tag=${encodeURIComponent(tag)}` : ""}`)).body;
+    const first = await get();
+    assert.deepEqual(first.products.map((p: { id: number; name: string; barcode: string }) => [p.id, p.name, p.barcode]), [[a, "쌀", B1], [a + 1, "옛 쌀", B1]]);
+    assert.deepEqual(Object.keys(first.products[0]).sort(), ["barcode", "category", "id", "name", "price"]);
+    assert.deepEqual(await get(first.tag), { tag: first.tag });
+    // 창구를 볼 때마다 함께 오는 지문과 같다
+    const counter = async () => (await as(manager).get("/api/counter")).body.products;
+    assert.equal(await counter(), first.tag);
+
+    const tags = [first.tag];
+    // 고친 시각(updated_at)을 적지 않는 쪽에서 바꿔도 놓치지 않는다
+    for (const sql of ["UPDATE products SET price = 6 WHERE id = 1", "DELETE FROM products WHERE id = 2", "INSERT INTO products(name, price) VALUES ('새 상품', 1)"]) {
+      await pool.query(sql);
+      const now = await get(tags.at(-1));
+      assert.ok(now.products, sql);
+      assert.equal(await counter(), now.tag);
+      tags.push(now.tag);
+    }
+    assert.equal(new Set(tags).size, 4);
+    assert.deepEqual((await get()).products.map((p: { name: string; price: number }) => [p.name, p.price]), [["쌀", 6], ["새 상품", 1]]);
+  });
+
+  it("상품이 없으면 빈 목록이고, 목록은 줄여 보낸다. 받는 쪽이 못 풀면 그대로 보낸다", async () => {
+    assert.deepEqual((await as(staff).get("/api/products/catalog")).body.products, []);
+    await pool.query("INSERT INTO products(name, category, price) SELECT '가짜 상품 ' || g, '곡류', 1 FROM generate_series(1, 500) g");
+    const ask = (how: string) => as(staff).get("/api/products/catalog").set("Accept-Encoding", how);
+    const plain = await ask("identity");
+    assert.equal(plain.headers["content-encoding"], undefined);
+    for (const how of ["br", "gzip"]) {
+      const r = await ask(how);
+      assert.equal(r.headers["content-encoding"], how);
+      assert.match(r.headers["content-type"] ?? "", /application\/json/);
+      assert.match(r.headers.vary ?? "", /Accept-Encoding/i);
+      assert.equal(r.headers["cache-control"], "no-store");
+      assert.ok(Number(r.headers["content-length"]) < plain.text.length / 5);
+      assert.deepEqual(r.body, plain.body);
+    }
+  });
+
+  it("비밀값이 오가는 길(관리, PIN, 내 상태)의 답은 크더라도 줄이지 않는다", async () => {
+    for (let i = 0; i < 40; i++) await pool.query("INSERT INTO users(tailscale_login, display_name, role, status, pin_hash) VALUES ($1, $2, 'staff', 'active', 'fake')", [`u${i}@example.com`, `가짜 직원 ${i}`]);
+    for (const p of ["/api/admin/users", "/api/pin/staff"]) {
+      const r = await as(manager).get(p).set("Accept-Encoding", "br, gzip");
+      assert.equal(r.status, 200);
+      assert.ok(r.text.length > 1400, p);
+      assert.equal(r.headers["content-encoding"], undefined, p);
+    }
+  });
+});
+
 describe("상품 목록", () => {
   it("이름·분류·바코드로 찾고, 분류·미분류·겹친 바코드로 거르고, 정렬하고, 쪽을 나눈다", async () => {
     await product("매운 라면", 1, "라면", B1);

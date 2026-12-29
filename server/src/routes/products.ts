@@ -6,7 +6,7 @@ import { assertNoBlocked, batchDone, batchRequestId, batchRows, parseBatch, type
 import { requestApproval } from "../customer-store.js";
 import { tidyName, tidyNameSql } from "../customer-data.js";
 import type { Pool, Queryable } from "../db.js";
-import { withTx } from "../db.js";
+import { readSnapshot, withTx } from "../db.js";
 import { HttpError } from "../errors.js";
 import { requireAccess, type AccessDeps } from "../gate.js";
 import { idParam, list } from "../input.js";
@@ -42,6 +42,19 @@ function productView(p: ProductRow) {
 export function escapeLike(s: string): string {
   return s.replace(/[\\%_]/g, (c) => `\\${c}`);
 }
+
+/**
+ * 상품 목록 전체의 지문. 하나라도 넣거나 고치거나 지우면 달라진다.
+ * xmin은 그 줄을 마지막으로 쓴 트랜잭션이라, 고치는 쪽에서 시각을 적지 않았거나 먼저 시작한 트랜잭션이 늦게 끝나도 놓치지 않는다.
+ */
+export async function productsTag(db: Queryable): Promise<string> {
+  const { rows } = await db.query<{ tag: string }>(
+    "SELECT count(*) || '.' || COALESCE(sum(hashtextextended(id || ' ' || xmin::text, 0)::numeric), 0) AS tag FROM products",
+  );
+  return rows[0]!.tag;
+}
+
+const catalogQuery = z.object({ tag: z.string().max(64).optional() });
 
 const PRODUCT_PAGE_SIZE = 50;
 /** 내보내기 한 번에 넣는 최대 줄 수. */
@@ -286,6 +299,20 @@ export function productsRouter(pool: Pool, deps: AccessDeps): Router {
     const { rows } = await pool.query<ProductRow>(`SELECT ${PRODUCT_COLS} FROM products WHERE barcode = $1 ORDER BY id LIMIT 1`, [code]);
     if (!rows[0]) throw new HttpError(404, "PRODUCT_NOT_FOUND", "등록되지 않은 바코드예요.");
     res.json({ product: productView(rows[0]) });
+  });
+
+  // 창구가 미리 받아 두는 상품 전체. 바코드와 이름을 브라우저에서 바로 찾게 한다. tag가 그대로면 목록 없이 답한다.
+  // 만든 차례로 준다: 옛 데이터에 같은 바코드가 둘 있으면 앞의 것(먼저 만든 것)을 쓴다(위의 바코드 찾기와 같게).
+  r.get("/catalog", async (req, res) => {
+    const known = catalogQuery.parse(req.query).tag;
+    res.json(
+      await readSnapshot(pool, async (c) => {
+        const tag = await productsTag(c);
+        if (tag === known) return { tag };
+        const { rows } = await c.query<ProductRow>(`SELECT ${PRODUCT_COLS} FROM products ORDER BY id`);
+        return { tag, products: rows.map(productView) };
+      }),
+    );
   });
 
   r.get("/categories", async (_req, res) => {

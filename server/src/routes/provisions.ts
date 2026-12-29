@@ -1,6 +1,7 @@
 import { Router } from "express";
 import { z } from "zod";
 import { audit, type UserRow } from "../access.js";
+import { checkSameStaff, counterSeen, openRecordSlot } from "../counter-store.js";
 import type { Client, Pool } from "../db.js";
 import { withTx } from "../db.js";
 import { HttpError } from "../errors.js";
@@ -8,7 +9,6 @@ import { requireAccess, type AccessDeps } from "../gate.js";
 import { idParam, list, rowId, rowIdText } from "../input.js";
 import { dayKey, kstDate, periodKey, quarterKey } from "../kst.js";
 import { categoryViolations, fromTenths, POINT_LIMIT, toTenths, type Violation } from "../points.js";
-import { hasRrn } from "../customer-data.js";
 import { requestApproval, type ProvisionSummary, type SwapSummary } from "../customer-store.js";
 import {
   applyDelete,
@@ -22,11 +22,14 @@ import {
   checkVisible,
   handlerNameSql,
   loadTarget,
+  lockProductRows,
   planChanges,
   provisionStale,
   refuseSecondRequest,
+  type ProductRef,
   type ProvisionTarget,
 } from "../provision-store.js";
+import { MAX_LINES, MAX_QTY, provisionNote } from "../provision-input.js";
 import { text } from "../text.js";
 import { lifeloveInQuarter, monthVisit } from "./customers.js";
 import { loadPolicies } from "./products.js";
@@ -35,10 +38,6 @@ import { loadPolicies } from "./products.js";
 const EXCHANGE_DAYS = 50;
 const LIMIT_TENTHS = POINT_LIMIT * 10;
 
-/** 한 상품의 최대 수량. */
-const MAX_QTY = 999;
-/** 한 제공의 최대 줄 수. */
-const MAX_LINES = 200;
 const quantity = z.number().int().min(1).max(MAX_QTY);
 /** 화면이 보여 주고 확인받은 분류 한도 초과 목록. 그사이 정책이 바뀌어 목록이 달라지면 다시 묻는다. */
 const seenViolation = z.union([
@@ -58,23 +57,14 @@ function sameViolations(now: readonly Violation[], seen: readonly Violation[]): 
   return a.every((k, i) => k === b[i]);
 }
 
-/** 이번 제공 비고의 최대 글자 수(DB 검사 provisions_note_length와 같다). */
-export const NOTE_MAX = 200;
-/**
- * 이번 제공 비고(#33). 비워도 된다. 줄바꿈·제어 글자(유니코드 줄·문단 구분자 포함)는 빈칸으로 바꿔 한 줄로 둔다(엑셀·표에서 깨지지 않게).
- * 고객 비고처럼 주민등록번호는 받지 않는다.
- */
-const note = text()
-  .pipe(z.string().transform((s) => s.replace(/[\u0000-\u001f\u007f-\u009f\u2028\u2029]+/g, " ").trim()))
-  .pipe(z.string().max(NOTE_MAX, `비고는 ${NOTE_MAX}자까지 적을 수 있어요.`))
-  .refine((s) => !hasRrn(s), "주민등록번호는 적지 않아요.");
-
 const createBody = z.object({
   requestId: z.string().uuid(),
   customerId: rowId,
   items: list(z.object({ productId: rowId, quantity }), 1, MAX_LINES),
   lifelove: z.boolean().default(false),
-  note: note.default(""),
+  note: provisionNote.default(""),
+  /** 창구의 대기에서 기록할 때 화면이 보고 있던 것(창구 함께 보기). */
+  counter: counterSeen.optional(),
   confirm: confirmSchema,
 });
 
@@ -90,7 +80,7 @@ const exchangeBody = z.object({
     MAX_LINES,
   ),
   /** 보내면 비고를 이 값으로 고친다(빈 글자는 지우기). 보내지 않으면 그대로. */
-  note: note.optional(),
+  note: provisionNote.optional(),
   confirm: confirmSchema,
 });
 
@@ -134,20 +124,9 @@ function mergeByProduct<T extends { productId: number; quantity: number }>(items
   return m;
 }
 
-type ProductRef = { id: number; name: string; category: string; price: string };
-
-/**
- * 품목에 넣을 상품 줄을 id 순서로 잠근다(FOR KEY SHARE: 지우기만 막고 고치기는 막지 않는다).
- * 상품 지우기는 상품 줄을 먼저 잠근 뒤 품목을 바꾸므로, 품목을 지우거나 넣기 전에 여기서 먼저 잠가야
- * 잠금 순서가 같아져 교착이 생기지 않는다. 그사이 지워진 상품은 PRODUCT_GONE으로 알린다.
- */
+/** 품목에 넣을 상품 줄을 잠근다(lockProductRows). 그사이 지워진 상품은 PRODUCT_GONE으로 알린다. */
 async function lockProducts(c: Client, ids: readonly number[]): Promise<Map<number, ProductRef>> {
-  if (ids.length === 0) return new Map();
-  const { rows } = await c.query<ProductRef>(
-    "SELECT id, name, category, price FROM products WHERE id = ANY($1::bigint[]) ORDER BY id FOR KEY SHARE",
-    [ids],
-  );
-  const found = new Map(rows.map((r) => [r.id, r]));
+  const found = await lockProductRows(c, ids);
   const gone = ids.filter((id) => !found.has(id));
   if (gone.length) throw new HttpError(409, "PRODUCT_GONE", "지워진 상품이 있어요. 목록에서 빼고 다시 해 주세요.", { productIds: gone });
   return found;
@@ -286,6 +265,7 @@ export function provisionsRouter(pool: Pool, deps: AccessDeps, now: () => Date):
   r.post("/", async (req, res) => {
     const body = createBody.parse(req.body);
     const me = req.access!;
+    checkSameStaff(body.counter?.by, me.user.id);
     const result = await withTx(pool, async (c) => {
       // 같은 요청 번호가 다른 고객으로 동시에 들어와도 차례로 보게 요청 번호별로 줄을 세운다.
       await c.query("SELECT pg_advisory_xact_lock(hashtext('provision-request:' || $1))", [body.requestId]);
@@ -317,11 +297,15 @@ export function provisionsRouter(pool: Pool, deps: AccessDeps, now: () => Date):
 
       const at = now();
       const kd = kstDate(at);
+      const wanted = mergeByProduct(body.items);
+      // 다른 자리에서 이미 기록했으면 '이번 달에 받음'보다 누가 기록했는지를 먼저 알린다.
+      const slot = await openRecordSlot(c, { customerId: customer.id, seen: body.counter, productIds: [...wanted.keys()], by: me.user.id, at });
       const visited = await monthVisit(c, customer.id, at);
       if (visited) throw new HttpError(409, "MONTHLY_LIMIT", "이번 달에 이미 받아 간 고객이에요.", { visitDate: visited });
 
-      const lines = await productLines(c, mergeByProduct(body.items));
+      const lines = await productLines(c, wanted);
       const total = sumTenths(lines);
+      await slot?.check({ quantities: wanted, lifelove: body.lifelove, totalTenths: total });
       checkLimit(total);
 
       const quarter = quarterKey(kd);
@@ -342,6 +326,7 @@ export function provisionsRouter(pool: Pool, deps: AccessDeps, now: () => Date):
          ON CONFLICT (customer_id, visit_date) WHERE customer_id IS NOT NULL DO NOTHING`,
         [customer.id, dayKey(kd), periodKey(kd), at, me.user.tailscale_login],
       );
+      await slot?.finish(p.id);
       // 감사 기록에는 id와 점수만 남긴다(이름 등 개인정보 없음).
       await audit(c, "provision_created", me.user.tailscale_login, {
         provision_id: p.id,

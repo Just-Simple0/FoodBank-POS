@@ -24,6 +24,7 @@ import { formatDateTime, formatDay } from "../../lib/format";
 import { categoryViolations, formatPoints, fromTenths, POINT_LIMIT, toTenths } from "../../lib/points";
 import { CartTable, sameLines } from "./CartTable";
 import { cartReducer, cartTotal, emptyCart, lineKey, type CartAction, type CartLine } from "./cart";
+import { useCatalog } from "./catalog";
 import { CustomerSearch, KeyHint } from "./CustomerSearch";
 import { exchangeParts, limitChips, pointParts, type ServerWarnings } from "./limits";
 import { NoteField } from "./NoteField";
@@ -32,9 +33,11 @@ import { panelOpen, panelText, ProductEntry, SEARCHING, type EntryBusy, type Pro
 import { RecordBar, Why, wideButton, type RecordBarHandle } from "./RecordBar";
 import { diffText, LimitChips, ScoreCard } from "./ScoreCard";
 import { useCartShortcuts } from "./useCartShortcuts";
+import { useHandoff } from "./useCounter";
 import { useCurrentProducts } from "./useCurrentProducts";
 import { useLeaveGuard } from "./useLeaveGuard";
 import { useOverLimitAlert } from "./useOverLimitAlert";
+import { useChangeEffect } from "../../lib/useChangeEffect";
 
 /** 제공 기록의 품목을 장바구니 줄로. 같은 상품이 두 줄이면 합친다. */
 function linesOf(p: Provision): CartLine[] {
@@ -52,7 +55,9 @@ function linesOf(p: Provision): CartLine[] {
 }
 
 export function ExchangeTab() {
-  const [customer, setCustomer] = useState<CustomerHit | null>(null);
+  const handed = useHandoff();
+  useCatalog(true);
+  const [customer, setCustomer] = useState<CustomerHit | null>(handed);
   const [selected, setSelected] = useState<Provision | null>(null);
   const [dirty, setDirty] = useState(false);
   const [sending, setSending] = useState(false);
@@ -60,7 +65,7 @@ export function ExchangeTab() {
   const listRef = useRef<HTMLDivElement>(null);
   const focusRows = useRef<(() => void) | null>(null);
   /** 목록이 보이면 초점을 둘 줄. 편집을 닫고 돌아오면 그 제공, 고객을 막 골랐으면 첫 줄. */
-  const focusOn = useRef<number | "first" | null>(null);
+  const focusOn = useRef<number | "first" | null>(handed ? "first" : null);
   const [focusAsk, setFocusAsk] = useState(0);
   const focusWhenShown = (target: number | "first") => {
     focusOn.current = target;
@@ -276,8 +281,8 @@ function ExchangeEditor({
   const [entryBusy, setEntryBusy] = useState<EntryBusy>(null);
   const focusEntry = useCallback(() => entryRef.current?.focus(), []);
 
+  useChangeEffect(focusEntry, [focusEntry]);
   useEffect(() => {
-    focusEntry();
     focusRef.current = focusEntry;
     return () => {
       focusRef.current = null;
@@ -435,13 +440,15 @@ function ExchangeEditor({
   const [added, setAdded] = useState<{ key: string } | null>(null);
   /** 원래 받은 상품을 다시 담으면 원래 값(그때 점수·이름)으로 센다. 서버도 그렇게 계산한다. */
   function add(p: Product, quantity: number) {
+    if (lockedRef.current) return false;
     products.seen(p);
     const was = original.find((l) => l.productId === p.id);
     const line = was
       ? { productId: p.id, name: was.name, category: was.category, price: was.price }
       : { productId: p.id, name: p.name, category: p.category, price: p.price };
     edit({ type: "add", line, quantity });
-    if (!lockedRef.current) setAdded({ key: lineKey({ productId: p.id }) });
+    setAdded({ key: lineKey({ productId: p.id }) });
+    return true;
   }
 
   const totals = `원래 ${formatPoints(from)}점 → 교환 ${formatPoints(total)}점(${diffText(diff)})`;

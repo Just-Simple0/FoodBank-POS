@@ -1,4 +1,4 @@
-import { forwardRef, useEffect, useId, useImperativeHandle, useRef, useState, type KeyboardEvent } from "react";
+import { forwardRef, useEffect, useId, useImperativeHandle, useLayoutEffect, useMemo, useReducer, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import { ApiError } from "../../api/client";
 import { lookupBarcode, useProductSearch, type Product } from "../../api/provision";
 import { Spinner } from "../../components/Button";
@@ -12,9 +12,13 @@ import { inputClass } from "../../components/Field";
 import { Icon } from "../../components/Icon";
 import { Kbd } from "../../components/Kbd";
 import { Mark } from "../../components/Mark";
+import { toastError } from "../../components/toast";
+import { josa } from "../../lib/josa";
+import { searchCatalog, useCatalog } from "./catalog";
 import { KeyHint } from "./CustomerSearch";
 import { NewProductPanel } from "./NewProductPanel";
 import { useScanBurst } from "./scanBurst";
+import { useChangeEffect } from "../../lib/useChangeEffect";
 
 export interface ProductEntryHandle {
   focus: () => void;
@@ -48,6 +52,9 @@ type Message = { tone: "info" | "error" | "done"; text: string; create?: NewProd
 const DONE_MS = 3000;
 export const BAD_BARCODE = "바코드 숫자가 맞지 않아요. 다시 찍거나 이름으로 찾아 주세요.";
 const NOT_FOUND_NOW = "상품을 찾지 못했어요. 연결을 확인하고 Enter를 다시 눌러 주세요.";
+/** 못 찾은 바코드를 모두 적는다. 하나이고 칸에 되돌려 놓았으면 Enter로 다시 찾는다. */
+const missedText = (codes: readonly string[], text: string) =>
+  `${codes.length === 1 && codes[0] === text ? NOT_FOUND_NOW : `${codes.length === 1 ? "상품을" : `상품 ${codes.length}개를`} 찾지 못했어요. 연결을 확인하고 다시 찍어 주세요.`} (${codes.join(", ")})`;
 const BAD_QTY: Message = { tone: "error", text: `수량은 1부터 ${MAX_QTY}까지 적을 수 있어요.`, qty: true };
 /** 한꺼번에 몰아 들어온 숫자가 이만큼이면 바코드로 본다. 사람 손으로는 이렇게 몰아 칠 수 없다. */
 const SCAN_BURST = 4;
@@ -68,7 +75,8 @@ function readQty(s: string): number | null {
 }
 
 /**
- * 바코드 또는 상품 이름 한 칸.
+ * 바코드 또는 상품 이름 한 칸. 상품은 미리 받아 둔 목록(catalog.ts)에서 찾아 그 자리에서 담는다. 서버에는 목록에 없는 바코드만 한 번 묻고,
+ * 목록을 아직 못 받았을 때만 전처럼 서버에서 찾는다.
  * - 바코드(13자리)를 찍고 Enter → 칸을 바로 비우고 찾아서 담는다(찾는 동안 다음 바코드를 찍어도 된다).
  *   처음 보는 바코드면 칸 아래에 등록 칸이 열린다(창을 띄우지 않아 이어 찍을 수 있다).
  * - 이름 2글자 이상 → 아래 목록에서 ↑↓로 고르고 Enter. 후보가 여럿이면 저절로 첫 번째를 담지 않는다.
@@ -76,13 +84,21 @@ function readQty(s: string): number | null {
 export const ProductEntry = forwardRef<
   ProductEntryHandle,
   {
-    onAdd: (p: Product, quantity: number) => void;
+    /** 담았으면 true. 그사이 담을 수 없게 됐으면(기록이 시작됐거나 고객이 사라짐) false. */
+    onAdd: (p: Product, quantity: number) => boolean;
     /** 누구에게 담기는지(등록 칸 안내에 쓴다). */
     customerName: string;
     /** 찾거나 등록하는 중인지. 그동안 저장하면 그 물품이 빠지므로 부모가 저장을 막는다. */
     onBusyChange?: (busy: EntryBusy) => void;
+    /** 지금은 담을 수 없는 까닭(기록을 보내는 중). 칸은 그대로 열어 두어 찍힌 바코드가 사라지지 않고, 담지 않았다고 알린다. */
+    hold?: string | null;
+    /** 칸 아래 글 줄의 오른쪽에 둘 것(같이 담는 직원). */
+    aside?: ReactNode;
   }
->(function ProductEntry({ onAdd, customerName, onBusyChange }, ref) {
+>(function ProductEntry({ onAdd, customerName, onBusyChange, hold = null, aside }, ref) {
+  const catalog = useCatalog();
+  const latest = useRef({ catalog, hold });
+  latest.current = { catalog, hold };
   const inputRef = useRef<HTMLInputElement>(null);
   const listId = useId();
   const msgId = useId();
@@ -95,6 +111,9 @@ export const ProductEntry = forwardRef<
   const [saving, setSaving] = useState(false);
   // 찾고 있는 바코드들. 찍은 순서대로 담는다.
   const [pending, setPending] = useState<string[]>([]);
+  /** 연결이 끊겨 찾지 못한 바코드. 그 뒤에 다른 상품을 담아도 묻히지 않게, 찾거나 글을 닫을 때까지 보인다. */
+  const [missed, setMissed] = useState<readonly string[]>([]);
+  const forget = (code: string) => setMissed((list) => (list.includes(code) ? list.filter((c) => c !== code) : list));
   const chain = useRef<Promise<void>>(Promise.resolve());
   // 이름을 적고 결과가 오기 전에 Enter를 누른 것. 결과가 오면 이어서 처리한다.
   const [waiting, setWaiting] = useState<{ term: string; quantity: number; since: number } | null>(null);
@@ -112,14 +131,14 @@ export const ProductEntry = forwardRef<
   function rejectBarcode(code: string, text: string) {
     alertBlocked();
     setMessage({ tone: "error", text });
-    const select = () => {
-      const el = inputRef.current;
-      if (el && document.activeElement === el && el.value === code) el.select();
-    };
-    select();
-    // 서버에 물은 뒤라 칸에 되돌려 놓은 숫자는 다음 그림에서야 보인다.
-    requestAnimationFrame(select);
+    selectCode(code);
   }
+  /** 칸에 남은 바코드를 골라 두어, 다음에 찍으면 뒤에 붙지 않고 덮어쓰이게 한다. 되돌려 놓은 숫자가 칸에 그려지는 바로 그때 고른다. */
+  const [toSelect, selectCode] = useReducer((_: { code: string } | null, code: string) => ({ code }), null);
+  useLayoutEffect(() => {
+    const el = inputRef.current;
+    if (toSelect && el && document.activeElement === el && el.value === toSelect.code) el.select();
+  }, [toSelect]);
   /** 등록 칸을 연다. 막힌 순간(#40) 2(처음 보는 바코드를 찍음, 줄 서 있던 다음 바코드)는 부르는 쪽이 울린다: 직원이 단추로 직접 연 것은 막힌 일이 아니다. */
   function showCreate(c: NewProduct) {
     creatingRef.current = c;
@@ -177,28 +196,45 @@ export const ProductEntry = forwardRef<
   const isDigits = /^\d+$/.test(term);
   // 한 글자 상품(쌀 등)도 이름으로 찾을 수 있게 한 글자부터 찾는다.
   const isName = !isDigits && term.length >= 1;
-  const debounced = useDebounced(isName ? term : "", 150);
+  const local = useMemo(() => (catalog && isName ? searchCatalog(catalog, term) : null), [catalog, isName, term]);
+  const debounced = useDebounced(isName && !catalog ? term : "", 150);
   const search = useProductSearch(debounced);
   // 지금 적은 글자에 맞는 결과인지. 아니면(앞 글자의 결과) 흐리게 보여 주기만 하고 고를 수 없다.
-  const fresh = isName && debounced === term && !search.isPlaceholderData && search.isSuccess;
+  const fresh = isName && (local !== null || (debounced === term && !search.isPlaceholderData && search.isSuccess));
   // 지금 적은 글자로 찾다가 실패했는지(이때는 결과를 기다리지 않고 다시 Enter를 누르게 한다).
-  const failed = isName && debounced === term && search.isError && !search.isFetching;
-  const shown = isName ? (search.data ?? []) : [];
+  const failed = isName && !local && debounced === term && search.isError && !search.isFetching;
+  const shown = isName ? (local ?? search.data ?? []) : [];
   const results = fresh ? shown : [];
   const showList = open && shown.length > 0;
   /** 칸 아래 글(담았다는 글 말고)이 있으면 목록을 그 아래로 내린다. "3개가 맞아요" 같은 안내를 목록이 덮지 않게. */
-  const listBelowMessage = failed || pending.length > 0 || waiting !== null || (message !== null && message.tone !== "done");
-  const searching = isName && !failed && (!fresh || search.isFetching);
+  const listBelowMessage = failed || pending.length > 0 || waiting !== null || missed.length > 0 || (message !== null && message.tone !== "done");
+  const searching = isName && !failed && !local && (!fresh || search.isFetching);
 
-  useEffect(() => setActive(-1), [term]);
+  useChangeEffect(() => setActive(-1), [term]);
 
-  useEffect(() => {
+  useChangeEffect(() => {
     if (!showList || active < 0) return;
     document.getElementById(`${listId}-${active}`)?.scrollIntoView?.({ block: "nearest" });
   }, [active, showList, listId]);
 
+  /** 지금은 담을 수 없으면 알리고 true. 화면이 바뀌어도(기록이 끝남) 읽을 수 있게 알림으로 남긴다. */
+  function held(what: string) {
+    const why = latest.current.hold;
+    if (why) {
+      alertBlocked();
+      toastError(null, `${why} ${josa(what, "은/는")} 담지 않았어요. \n끝난 뒤에 다시 담아 주세요.`, "held-scan");
+    }
+    return why !== null;
+  }
+  /** 담는다. 못 찾았던 것이면 정말 담은 때에만 글에서 뺀다. */
   function added(p: Product, q: number) {
-    onAddRef.current(p, q);
+    if (held(p.name)) return;
+    if (!onAddRef.current(p, q)) {
+      alertBlocked();
+      toastError(null, `${josa(p.name, "은/는")} 담지 않았어요. 화면을 확인하고 다시 담아 주세요.`, "held-scan");
+      return;
+    }
+    if (p.barcode) forget(p.barcode);
     setMessage({ tone: "done", text: `${p.name} ${q}개를 담았어요.` });
   }
 
@@ -212,18 +248,28 @@ export const ProductEntry = forwardRef<
   }
 
   function scan(code: string, q = 1) {
+    const known = latest.current.catalog?.byBarcode.get(code);
+    if (known) return added(known, q);
+    if (held(`바코드 ${code}`)) return;
     setPending((list) => [...list, code]);
     chain.current = chain.current.then(async () => {
       try {
         added(await lookupBarcode(code), q);
       } catch (err) {
-        if (err instanceof ApiError && err.code === "PRODUCT_NOT_FOUND") {
+        const why = err instanceof ApiError ? err.code : null;
+        if (why === "PRODUCT_NOT_FOUND") {
+          forget(code);
           openCreate({ barcode: code, quantity: q }, true);
         } else {
           // 못 찾은 바코드는 칸에 되돌려 둔다(칸이 비어 있을 때만, 새로 찍은 것을 지우지 않게).
           setText((t) => (t === "" ? code : t));
-          if (err instanceof ApiError && err.code === "BAD_BARCODE") rejectBarcode(code, BAD_BARCODE);
-          else setMessage({ tone: "error", text: err instanceof ApiError && err.code !== "NETWORK" ? err.message : NOT_FOUND_NOW });
+          if (why === "BAD_BARCODE") {
+            forget(code);
+            return rejectBarcode(code, BAD_BARCODE);
+          }
+          selectCode(code);
+          setMissed((list) => (list.includes(code) ? list : [...list, code]));
+          setMessage(why && why !== "NETWORK" ? { tone: "error", text: (err as ApiError).message } : null);
         }
       } finally {
         setPending((list) => {
@@ -356,7 +402,7 @@ export const ProductEntry = forwardRef<
               autoComplete="off"
               spellCheck={false}
               placeholder="상품 검색하기"
-              className={inputClass(message?.tone === "error" && !message.qty, "h-16 scroll-mt-4 rounded-ctl-lg pr-12 pl-14 text-[22px] placeholder:text-[19px] placeholder:font-medium")}
+              className={inputClass((message?.tone === "error" && !message.qty) || missed.includes(term), "h-16 scroll-mt-4 rounded-ctl-lg pr-12 pl-14 text-[22px] placeholder:text-[19px] placeholder:font-medium")}
               value={text}
               onChange={(e) => {
                 setText(e.target.value);
@@ -465,45 +511,65 @@ export const ProductEntry = forwardRef<
         </div>
       </div>
       {/* 찍을 때마다 아래 표가 오르내리지 않게 한 줄 자리를 늘 비워 둔다. */}
-      <div id={msgId} aria-live="polite" className="mt-1.5 min-h-[21px] text-[14px]">
-        {looking ? (
-          <p className="num text-mut">바코드를 찾는 중이에요… {pending.join(", ")}</p>
-        ) : waiting ? (
-          <p className="text-mut">찾는 중이에요. 결과가 오면 이어서 담을게요…</p>
-        ) : failed && !message?.qty ? (
-          // 수량 칸이 빨간 동안에는 그 까닭이 먼저다. 찾기가 늦게 실패해도 덮지 않는다.
-          <p className="font-semibold text-red">{NOT_FOUND_NOW}</p>
-        ) : !message && creating && queued.length > 0 ? (
-          <p className="keep-lines num text-ink2">
-            {`처음 보는 바코드가 ${queued.length === 1 ? "하나" : `${queued.length}개`} 더 있어요(${queued.join(", ")}).\n지금 칸을 등록하거나 닫으면 이어서 열려요.`}
-          </p>
-        ) : (
-          message && (
-            <p
-              className={cn(
-                "keep-lines num",
-                message.tone === "error" ? "font-semibold text-red" : message.tone === "done" ? "font-semibold text-pine" : "text-ink2",
-              )}
-            >
-              {message.text}
-              {message.create && (
-                <>
-                  <span aria-hidden> · </span>
-                  <button
-                    type="button"
-                    className="rounded-key touch:py-3 font-bold text-pine underline underline-offset-2 hover:text-forest"
-                    onClick={() => {
-                      setMessage(null);
-                      openCreate(message.create!);
-                    }}
-                  >
-                    새 상품으로 등록
-                  </button>
-                </>
-              )}
+      <div className="mt-1.5 flex min-h-[21px] items-start justify-between gap-4 text-[14px]">
+        <div id={msgId} aria-live="polite" className="min-w-0">
+          {missed.length > 0 && !looking && (
+            <p className="num font-semibold break-words text-red">
+              {missedText(missed, term)}
+              <span aria-hidden> · </span>
+              <button
+                type="button"
+                aria-label="못 찾은 상품 글 닫기"
+                className="rounded-key touch:py-3 font-bold underline underline-offset-2"
+                onClick={() => {
+                  setMissed([]);
+                  inputRef.current?.focus();
+                }}
+              >
+                닫기
+              </button>
             </p>
-          )
-        )}
+          )}
+          {looking ? (
+            <p className="num text-mut">바코드를 찾는 중이에요… {pending.join(", ")}</p>
+          ) : waiting ? (
+            <p className="text-mut">찾는 중이에요. 결과가 오면 이어서 담을게요…</p>
+          ) : failed && !message?.qty ? (
+            // 수량 칸이 빨간 동안에는 그 까닭이 먼저다. 찾기가 늦게 실패해도 덮지 않는다.
+            <p className="font-semibold text-red">{NOT_FOUND_NOW}</p>
+          ) : !message && creating && queued.length > 0 ? (
+            <p className="keep-lines num text-ink2">
+              {`처음 보는 바코드가 ${queued.length === 1 ? "하나" : `${queued.length}개`} 더 있어요(${queued.join(", ")}).\n지금 칸을 등록하거나 닫으면 이어서 열려요.`}
+            </p>
+          ) : (
+            message && (
+              <p
+                className={cn(
+                  "keep-lines num",
+                  message.tone === "error" ? "font-semibold text-red" : message.tone === "done" ? "font-semibold text-pine" : "text-ink2",
+                )}
+              >
+                {message.text}
+                {message.create && (
+                  <>
+                    <span aria-hidden> · </span>
+                    <button
+                      type="button"
+                      className="rounded-key touch:py-3 font-bold text-pine underline underline-offset-2 hover:text-forest"
+                      onClick={() => {
+                        setMessage(null);
+                        openCreate(message.create!);
+                      }}
+                    >
+                      새 상품으로 등록
+                    </button>
+                  </>
+                )}
+              </p>
+            )
+          )}
+        </div>
+        {aside}
       </div>
       {creating && (
         <NewProductPanel

@@ -1,33 +1,46 @@
 import { describe, expect, it } from "vitest";
 import { hasRrn, stripRrn } from "../../lib/rrn";
-import { draftKey, loadDraft, saveDraft } from "./draft";
+import { forgetDraft, oldDrafts } from "./draft";
 
 const day = "2026-12-22";
-const key = draftKey(1, 1, day);
-const roundTrip = (note: string) => {
-  saveDraft(key, { v: 1, active: 1, visitors: [{ customerId: 1, lifelove: false, note, lines: [] }] });
-  return { raw: window.localStorage.getItem(key)!, note: loadDraft(key, day)!.visitors[0]!.note };
-};
+const key = (user: number, device: number, d = day) => `pos.provision.draft:${user}:${device}:${d}`;
+const put = (k: string, visitors: object[], active: number | null = null) => window.localStorage.setItem(k, JSON.stringify({ v: 1, active, visitors }));
+const rice = { key: "p1", productId: 1, name: "쌀", category: "곡류", price: 7, quantity: 2 };
 
-describe("임시 저장의 이번 제공 비고", () => {
-  it("주민번호가 없으면 빈칸까지 적은 그대로 되살린다", () => {
-    expect(roundTrip("쌀  2포대는 다음에 ").note).toBe("쌀  2포대는 다음에 ");
+describe("예전 임시 저장 읽기", () => {
+  it("오늘 이 직원이 남긴 것만(기기 번호는 보지 않고) 돌려주고, 지난 날의 것은 지운다. 다른 직원 것은 그대로 둔다", () => {
+    put(key(1, 5), [{ customerId: 7, lifelove: true, note: " 메모 ", lines: [rice] }], 7);
+    put(key(2, 5), [{ customerId: 8, lifelove: false, note: "", lines: [] }]);
+    put(key(1, 5, "2026-12-21"), [{ customerId: 9, lifelove: false, note: "", lines: [] }]);
+    const [d, ...rest] = oldDrafts(1, day);
+    expect(rest).toEqual([]);
+    expect(d).toMatchObject({ key: key(1, 5), active: 7, visitors: [{ customerId: 7, lifelove: true, note: "메모", lines: [{ product: { id: 1, name: "쌀", category: "곡류", price: 7 }, quantity: 2 }] }] });
+    expect(window.localStorage.getItem(key(1, 5, "2026-12-21"))).toBeNull();
+    expect(window.localStorage.getItem(key(2, 5))).not.toBeNull();
+    forgetDraft(d!.key);
+    expect(oldDrafts(1, day)).toEqual([]);
   });
 
-  it("제공할 때 한 줄로 합쳐져 주민번호 모양이 되는 비고도 남기지 않는다", () => {
-    for (const gap of ["\n", "\u2028", "\u2029", "\u0085", "\u0007"]) {
-      const { raw, note } = roundTrip(`보호자  연락 900101${gap}1234567 끝`);
-      expect(raw).not.toContain("1234567");
-      expect(note).toBe("보호자  연락 끝");
-    }
+  it("옮기다 닫고 다시 열어도 같은 변경 번호를 준다", () => {
+    put(key(1, 1), [{ customerId: 7, lifelove: false, note: "", lines: [rice] }]);
+    const ids = oldDrafts(1, day)[0]!.visitors[0]!.ids;
+    expect(ids).toHaveLength(3);
+    expect(new Set(ids).size).toBe(3);
+    const again = oldDrafts(1, day)[0]!.visitors[0]!;
+    expect(again.ids).toEqual(ids);
+    expect(again.lines).toEqual([{ product: { id: 1, name: "쌀", category: "곡류", price: 7 }, quantity: 2 }]);
   });
 
-  it("예전에 남은 임시 저장을 읽을 때도 같은 규칙으로 뺀다", () => {
-    window.localStorage.setItem(
-      key,
-      JSON.stringify({ v: 1, active: 1, visitors: [{ customerId: 1, lifelove: false, note: "900101\u20281234567", lines: [] }] }),
-    );
-    expect(loadDraft(key, day)!.visitors[0]!.note).toBe("");
+  it("비어 있거나 깨진 것은 지운다. 지워진 상품 줄과 비고의 주민번호 모양은 뺀다", () => {
+    window.localStorage.setItem(key(1, 1), "{깨짐");
+    put(key(1, 2), []);
+    put(key(1, 3), [{ customerId: 7, note: "보호자 900101\u20281234567 끝", lines: [{ ...rice, productId: null }, rice] }]);
+    const all = oldDrafts(1, day);
+    expect(all.map((d) => d.key)).toEqual([key(1, 3)]);
+    expect(all[0]!.visitors[0]).toMatchObject({ note: "보호자 끝", lifelove: false, lines: [{ quantity: 2 }] });
+    expect(window.localStorage.getItem(key(1, 3))).not.toContain("1234567");
+    expect(window.localStorage.getItem(key(1, 1))).toBeNull();
+    expect(window.localStorage.getItem(key(1, 2))).toBeNull();
   });
 });
 
