@@ -113,7 +113,7 @@ export function createApp(opts: AppOptions) {
     async resolve(req): Promise<AccessState> {
       if (!req.accessState) {
         const base = await resolveAccess(opts.pool, req.identity!, opts.maxDevicesPerUser);
-        // 공용 계정의 기기(메인 PC)는 공용 계정 자신이 아니라 고른 직원으로 쓴다. 그 계정의 어느 기기든 마찬가지.
+        // 공용 계정의 기기(사무실 PC)는 공용 계정 자신이 아니라 고른 직원으로 쓴다. 그 계정의 어느 기기든 마찬가지.
         req.accessState = base.state === "ok" && base.user.shared_account ? await resolvePinSession(opts.pool, req, base, now()) : base;
       }
       return req.accessState;

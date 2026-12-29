@@ -41,21 +41,21 @@ type UserListRow = UserRow & {
 function userView(u: UserListRow) {
   return {
     id: u.id,
-    // 메인 PC 전용 직원은 Tailscale 계정이 없다. 'main-pc:<id>'는 안에서만 쓰는 이름이라 내보내지 않는다.
+    // 사무실 PC 전용 직원은 Tailscale 계정이 없다. 'main-pc:<id>'는 안에서만 쓰는 이름이라 내보내지 않는다.
     login: u.main_pc_only ? null : u.tailscale_login,
     mainPcOnly: u.main_pc_only,
     displayName: u.display_name,
     role: u.role,
     status: u.status,
     approvedAt: u.approved_at ?? null,
-    /** 승인한(메인 PC 전용 직원이면 만든) 책임자. */
+    /** 승인한(사무실 PC 전용 직원이면 만든) 책임자. */
     ...(u.approved_by_name ? { approvedByName: u.approved_by_name } : {}),
     createdAt: u.created_at,
     lastSeenAt: u.last_seen_at ?? null,
     activeDevices: u.active_devices,
-    // 공용 계정(메인 PC의 사무실 계정): 이 계정의 기기에서는 직원을 고르고 PIN을 넣는다.
+    // 공용 계정(사무실 PC들이 로그인한 사무실 계정): 이 계정의 기기에서는 직원을 고르고 PIN을 넣는다.
     sharedAccount: u.shared_account,
-    // 메인 PC(공용 계정의 기기)에서 고를 수 있는지: PIN이 있고, 임시 PIN인지, 틀려서 잠겼는지.
+    // 사무실 PC(공용 계정의 기기)에서 고를 수 있는지: PIN이 있고, 임시 PIN인지, 틀려서 잠겼는지.
     pin: u.has_pin === undefined ? undefined : { set: u.has_pin, mustChange: !!u.pin_must_change, locked: !!u.pin_locked },
     ...(u.pin_locked_at ? { pinLockedAt: u.pin_locked_at } : {}),
   };
@@ -151,7 +151,7 @@ export function adminRouter(pool: Pool, deps: AccessDeps, now: () => Date = () =
       if (u.status === "pending") throw new HttpError(409, "PENDING_USER", "승인 대기 계정은 먼저 승인하세요.");
       const nextRole = body.role ?? u.role;
       if (u.shared_account && nextRole !== "staff") {
-        throw new HttpError(409, "SHARED_ACCOUNT", "공용 계정은 담당자여야 해요. 관리 기능은 메인 PC에서 고른 책임자에게 열려요.");
+        throw new HttpError(409, "SHARED_ACCOUNT", "공용 계정은 담당자여야 해요. 관리 기능은 사무실 PC에서 고른 책임자에게 열려요.");
       }
       const nextStatus = body.status ?? u.status;
       const losesManager = u.role === "manager" && u.status === "active" && (nextRole !== "manager" || nextStatus !== "active");
@@ -162,8 +162,8 @@ export function adminRouter(pool: Pool, deps: AccessDeps, now: () => Date = () =
         `UPDATE users SET role = $2, status = $3 WHERE id = $1 RETURNING ${USER_COLS}`,
         [id, nextRole, nextStatus],
       );
-      // 사용 중지하면 그 직원이 메인 PC에서 연 세션도 같은 트랜잭션에서 끝낸다(다시 사용하게 해도 예전 세션이 살아나지 않게).
-      // 공용 계정을 사용 중지하면 그 계정의 기기(메인 PC)에서 직원들이 연 세션도 모두 끝낸다.
+      // 사용 중지하면 그 직원이 사무실 PC에서 연 세션도 같은 트랜잭션에서 끝낸다(다시 사용하게 해도 예전 세션이 살아나지 않게).
+      // 공용 계정을 사용 중지하면 그 계정의 기기(사무실 PC)에서 직원들이 연 세션도 모두 끝낸다.
       if (nextStatus === "disabled" && u.status !== "disabled") {
         const at = now();
         await endPinSessions(c, { userId: id }, "user_changed", at);
@@ -179,8 +179,8 @@ export function adminRouter(pool: Pool, deps: AccessDeps, now: () => Date = () =
     res.json({ user: userView(result) });
   });
 
-  // 메인 PC 전용 직원 추가: Tailscale 계정이 없는 직원을 이름과 임시 PIN만으로 만든다.
-  // 메인 PC(공용 계정의 기기)에서 고를 때만 쓸 수 있고, 처음 쓸 때 PIN을 바꿔야 한다.
+  // 사무실 PC 전용 직원 추가: Tailscale 계정이 없는 직원을 이름과 임시 PIN만으로 만든다.
+  // 사무실 PC(공용 계정의 기기)에서 고를 때만 쓸 수 있고, 처음 쓸 때 PIN을 바꿔야 한다.
   r.post("/users", async (req, res) => {
     const body = mainPcUserBody.parse(req.body);
     if (!isPinShape(body.pin)) throw new HttpError(400, "BAD_PIN", "PIN은 숫자 6자리예요.");
@@ -224,7 +224,7 @@ export function adminRouter(pool: Pool, deps: AccessDeps, now: () => Date = () =
     await withTx(pool, async (c) => {
       const u = await lockUser(c, id);
       if (u.status !== "active") throw new HttpError(409, "NOT_ACTIVE", "사용 중인 계정에만 PIN을 줄 수 있어요.");
-      if (u.shared_account) throw new HttpError(409, "SHARED_ACCOUNT", "공용 계정에는 PIN을 주지 않아요. 메인 PC에서 고를 직원에게 주세요.");
+      if (u.shared_account) throw new HttpError(409, "SHARED_ACCOUNT", "공용 계정에는 PIN을 주지 않아요. 사무실 PC에서 고를 직원에게 주세요.");
       await c.query(
         `UPDATE users SET pin_hash = $2, pin_set_at = $3, pin_must_change = true, pin_failed = 0, pin_locked_at = NULL WHERE id = $1`,
         [id, hash, at],
@@ -250,8 +250,10 @@ export function adminRouter(pool: Pool, deps: AccessDeps, now: () => Date = () =
     res.json({ ok: true });
   });
 
-  // 공용 계정(메인 PC의 사무실 Tailscale 계정)으로 정하거나 되돌린다.
+  // 공용 계정(사무실 PC들이 로그인한 사무실 Tailscale 계정)으로 정하거나 되돌린다.
   // 공용 계정의 기기는 모두 계정 자신이 아니라 고른 직원으로 쓴다. 사용 중인 담당자 계정만 되고, 내 계정은 안 된다.
+  // 공용 계정은 기기 수 제한이 없다. 정할 때는 한도 때문에 기다리던 기기를 모두 등록하고,
+  // 되돌릴 때는 먼저 등록한 최대 대수만 남긴다(PIN 없이 그 계정으로 쓰이는 기기가 한도를 넘지 않게). 넘는 기기는 대기로 돌아가 막힌다.
   r.post("/users/:id/shared", async (req, res) => {
     const { id } = idParam.parse(req.params);
     const { shared } = sharedBody.parse(req.body);
@@ -262,7 +264,7 @@ export function adminRouter(pool: Pool, deps: AccessDeps, now: () => Date = () =
       const u = await lockUser(c, id);
       if (u.shared_account === shared) throw new HttpError(409, "UNCHANGED", shared ? "이미 공용 계정이에요." : "공용 계정이 아니에요.");
       if (shared) {
-        if (u.main_pc_only) throw new HttpError(409, "MAIN_PC_ONLY", "메인 PC 전용 직원은 공용 계정이 될 수 없어요.");
+        if (u.main_pc_only) throw new HttpError(409, "MAIN_PC_ONLY", "사무실 PC 전용 직원은 공용 계정이 될 수 없어요.");
         if (u.status !== "active") throw new HttpError(409, "NOT_ACTIVE", "사용 중인 계정만 공용 계정으로 정할 수 있어요.");
         if (u.role !== "staff") throw new HttpError(409, "NOT_STAFF", "책임자 계정은 공용 계정으로 정할 수 없어요. 먼저 담당자로 바꾸세요.");
       }
@@ -271,7 +273,6 @@ export function adminRouter(pool: Pool, deps: AccessDeps, now: () => Date = () =
                 pin_must_change = CASE WHEN $2 THEN false ELSE pin_must_change END
           WHERE id = $1
           RETURNING ${USER_COLS}, approved_at, created_at, last_seen_at,
-                    (SELECT count(*) FROM devices d WHERE d.user_id = users.id AND d.status = 'active')::int AS active_devices,
                     pin_hash IS NOT NULL AS has_pin, pin_must_change, pin_locked_at IS NOT NULL AS pin_locked`,
         [id, shared],
       );
@@ -279,8 +280,20 @@ export function adminRouter(pool: Pool, deps: AccessDeps, now: () => Date = () =
       // 되돌리면 그 기기들에서 열린 직원 세션을 끝낸다(다음 요청부터 공용 계정 자신으로 쓰임).
       if (shared) await endPinSessions(c, { userId: id }, "user_changed", at);
       else await endPinSessions(c, { sharedAccountId: id }, "not_shared", at);
-      await audit(c, "account_shared", actor.tailscale_login, { user_id: id, shared });
-      return rows[0]!;
+      const { rows: changed } = await c.query<{ id: number }>(
+        shared
+          ? `UPDATE devices SET status = 'active' WHERE user_id = $1 AND status = 'pending' RETURNING id`
+          : `UPDATE devices SET status = 'pending'
+              WHERE id IN (SELECT id FROM devices WHERE user_id = $1 AND status = 'active' ORDER BY first_seen, id OFFSET $2)
+              RETURNING id`,
+        shared ? [id] : [id, deps.maxDevices],
+      );
+      await audit(c, "account_shared", actor.tailscale_login, {
+        user_id: id,
+        shared,
+        ...(changed.length ? { [shared ? "devices_activated" : "devices_waiting"]: changed.map((d) => d.id) } : {}),
+      });
+      return { ...rows[0]!, active_devices: await countActive(c, id) };
     });
     res.json({ user: userView(user) });
   });

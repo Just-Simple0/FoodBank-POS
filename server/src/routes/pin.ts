@@ -10,18 +10,18 @@ import { readPinCookie, setPinCookie } from "../pin-session.js";
 
 const loginBody = z.object({ userId: z.number().int().positive(), pin: z.string().max(32) });
 
-/** 공용 계정의 기기(메인 PC)로 들어온 요청인지 확인하고 그 기기를 돌려준다. */
+/** 공용 계정의 기기(사무실 PC)로 들어온 요청인지 확인하고 그 기기를 돌려준다. */
 async function sharedDevice(deps: AccessDeps, req: Request): Promise<DeviceRow> {
   const a = await deps.resolve(req);
   if (a.state === "pin_required" || (a.state === "ok" && a.pin)) return a.device;
-  if (a.state === "ok") throw new HttpError(409, "NOT_SHARED", "메인 PC(공용 계정의 기기)가 아니에요.");
+  if (a.state === "ok") throw new HttpError(409, "NOT_SHARED", "사무실 PC(공용 계정의 기기)가 아니에요.");
   // 승인 대기·차단 등은 내 상태 화면이 안내한다.
   throw new HttpError(403, a.state.toUpperCase(), "이 기기는 아직 쓸 수 없어요.");
 }
 
 /**
- * 메인 PC(공용 계정의 기기)에서 직원 고르기·PIN 넣기·잠그기.
- * 직원 목록은 그 기기 앞에 앉은 사람에게만 보이고, 이름과 역할·잠김 여부만 준다.
+ * 사무실 PC(공용 계정의 기기)에서 직원 고르기·PIN 넣기·잠그기.
+ * 직원 목록은 공용 계정으로 로그인한 기기면 어디서나 보인다. 그래서 이름과 역할·잠김 여부만 준다.
  */
 export function pinRouter(pool: Pool, deps: AccessDeps, now: () => Date): Router {
   const r = Router();
@@ -61,7 +61,7 @@ export function pinRouter(pool: Pool, deps: AccessDeps, now: () => Date): Router
         [device.id],
       );
       if (!owner[0]?.ok) {
-        return { ok: false as const, error: new HttpError(409, "NOT_SHARED", "메인 PC(공용 계정의 기기)가 아니에요.") };
+        return { ok: false as const, error: new HttpError(409, "NOT_SHARED", "사무실 PC(공용 계정의 기기)가 아니에요.") };
       }
       if (!u || !u.pin_hash) {
         await verifyPin(body.pin, await dummyPinHash());
@@ -74,7 +74,7 @@ export function pinRouter(pool: Pool, deps: AccessDeps, now: () => Date): Router
         const failed = u.pin_failed + 1;
         const locked = failed >= PIN_MAX_FAILS;
         await c.query("UPDATE users SET pin_failed = $2, pin_locked_at = CASE WHEN $3 THEN $4::timestamptz ELSE pin_locked_at END WHERE id = $1", [u.id, failed, locked, at]);
-        // 누가 넣었는지는 모른다. 행위자는 비우고(화면에는 '메인 PC') 고른 직원은 user_id로 남긴다.
+        // 누가 넣었는지는 모른다. 행위자는 비우고(화면에는 '사무실 PC') 고른 직원은 user_id로 남긴다.
         await audit(c, "pin_failed", null, { user_id: u.id, device_id: device.id, failed });
         if (locked) {
           await audit(c, "pin_locked", null, { user_id: u.id, device_id: device.id });

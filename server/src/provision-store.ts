@@ -38,7 +38,7 @@ export interface Handler {
   login: string;
   name: string;
 }
-/** 처리자로 고를 수 있는 직원: 지금 쓰는 계정 모두(담당자·책임자, 메인 PC 전용 포함). 사용 중지·승인 대기·예전 계정과 사무실 공용 계정은 뺀다. */
+/** 처리자로 고를 수 있는 직원: 지금 쓰는 계정 모두(담당자·책임자, 사무실 PC 전용 포함). 사용 중지·승인 대기·예전 계정과 사무실 공용 계정은 뺀다. */
 export async function listHandlers(db: Pick<Client, "query">): Promise<Handler[]> {
   const { rows } = await db.query<Handler>(
     `SELECT tailscale_login AS login, COALESCE(NULLIF(display_name, ''), tailscale_login) AS name FROM users
