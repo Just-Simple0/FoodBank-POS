@@ -5,6 +5,7 @@ import path from "node:path";
 import { performance } from "node:perf_hooks";
 import type { RequestListener } from "node:http";
 import { createSecureContext } from "node:tls";
+import { portInUse } from "../ops/system.js";
 import { fetchCert, readSelf, type TailnetSelf, type TailscaleExec } from "./self.js";
 
 export interface DirectHttpsOptions {
@@ -26,6 +27,8 @@ export interface DirectHttpsOptions {
   closeGraceMs?: number;
   /** 시험용. 듣는 주소를 tailnet 주소 대신 이것으로. */
   bindHost?: string;
+  /** 시험용. 듣고 있는 주소에 정말 닿는지. */
+  answers?: (host: string, port: number) => Promise<boolean>;
 }
 
 interface DirectHttps {
@@ -67,6 +70,7 @@ export function startDirectHttps(o: DirectHttpsOptions): DirectHttps {
   const watchMs = o.watchMs ?? WATCH_MS;
   const renewMs = o.renewMs ?? RENEW_MS;
   const closeGraceMs = o.closeGraceMs ?? CLOSE_GRACE_MS;
+  const answers = o.answers ?? ((host: string, port: number) => portInUse(port, host));
   const files = { cert: path.join(o.dir, "cert.pem"), key: path.join(o.dir, "key.pem") };
   // 새 이름의 인증서는 따로 받아 두고, 다 옮긴 뒤에 위의 자리로 옮긴다. 도중에 실패해도 지금 이름의 파일과 섞이지 않는다.
   const nextFiles = { cert: path.join(o.dir, "next-cert.pem"), key: path.join(o.dir, "next-key.pem") };
@@ -75,6 +79,8 @@ export function startDirectHttps(o: DirectHttpsOptions): DirectHttps {
   let current: Open | null = null;
   /** 듣던 서버가 오류로 멈췄다. 다음에 볼 때 다시 연다. */
   let broken = false;
+  /** Tailscale이 끊겼다 돌아오는 사이면 true. 돌아왔을 때 듣던 자리가 살아 있는지 한 번 본다. */
+  let lost = false;
   let opening: Promise<unknown> | null = null;
   /** 듣기 시작한 서버 모두. 닫는 중이면 그 약속. */
   const servers = new Map<https.Server, { sockets: Set<Socket>; closing: Promise<void> | null }>();
@@ -234,8 +240,20 @@ export function startDirectHttps(o: DirectHttpsOptions): DirectHttps {
         const s = await readSelf(o.exec);
         if (stopped) return;
         // 로그아웃했거나 Tailscale이 잠깐 답하지 않는 것이면 지금 서버를 그대로 둔다. 돌아오면 이어서 쓴다.
-        if ("problem" in s) note(`Tailscale 상태를 확인하지 못했어요: ${s.problem} 지금 주소는 그대로 열어 둬요.`);
-        else await follow(current!, s.self);
+        if ("problem" in s) {
+          lost = true;
+          note(`Tailscale 상태를 확인하지 못했어요: ${s.problem} 지금 주소는 그대로 열어 둬요.`);
+        } else {
+          if (lost) {
+            // 로그아웃하면 이 PC에서 그 주소가 사라진다. 같은 주소로 돌아와도 옛 자리에서는 더 받지 못할 수 있다.
+            const at = current!.server.address();
+            const port = at && typeof at === "object" ? at.port : o.port;
+            if (!broken && !(await answers(o.bindHost ?? current!.self.ip, port))) broken = true;
+            if (stopped) return;
+            lost = false;
+          }
+          await follow(current!, s.self);
+        }
         if (!stopped && performance.now() >= renewAt) await renew(current!);
       } catch (e) {
         if (!stopped) note(`Tailscale 주소를 확인하다 예상하지 못한 오류가 났어요(${(e as Error).message}). 다시 볼게요.`);

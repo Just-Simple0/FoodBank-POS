@@ -380,6 +380,33 @@ describe("듣기 시작한 뒤 Tailscale 이름·주소가 바뀌면 따라간�
     }
   });
 
+  it("로그아웃했다 같은 주소로 돌아왔는데 듣던 자리에 닿지 않으면 다시 연다", async () => {
+    const ts = fakeTailscale();
+    const asked: string[] = [];
+    const { h, logs, moves, moreChecks } = follower(ts, {
+      answers: async (host, port) => {
+        asked.push(`${host}:${port}`);
+        return false;
+      },
+    });
+    try {
+      await h.ready;
+      const before = h.port()!;
+      await moreChecks();
+      assert.deepEqual(asked, []);
+      ts.status = { BackendState: "NeedsLogin" };
+      await moreChecks();
+      assert.equal(h.port(), before);
+      ts.status = running(OLD);
+      await waitUntil(() => logs.some((l) => l.includes("다시 열었어요")), "다시 열기");
+      assert.equal((await get(h.port()!)).body, "ok");
+      assert.equal(asked.length, 1);
+      assert.deepEqual(moves, []);
+    } finally {
+      await h.stop();
+    }
+  });
+
   it("새 이름의 인증서를 못 받는 동안은 옛 서버와 옛 이름의 갱신을 지키고, 받으면 옮긴다", async () => {
     const ts = fakeTailscale();
     ts.noCert.add(NEW.dnsName);
