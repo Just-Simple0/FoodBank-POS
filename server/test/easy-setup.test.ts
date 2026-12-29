@@ -41,15 +41,16 @@ describe("바탕화면 바로가기", () => {
     }
   });
 
-  it("예전 버전이 만든 것은 새로 쓰고, 이름만 같은 다른 파일은 덮어쓰지 않는다", () => {
+  it("이름만 같은 다른 파일은 덮어쓰지 않는다. 표시가 없으면 주소가 비슷해도 다른 것으로 본다", () => {
     const dir = path.dirname(file());
     fs.mkdirSync(dir);
-    fs.writeFileSync(file(), "[InternetShortcut]\r\nURL=https://main-pc.example.ts.net/\r\n");
-    writeAppLink(dir, "http://127.0.0.1:3000/");
-    assert.match(fs.readFileSync(file(), "utf8"), /127\.0\.0\.1:3000/);
-    fs.writeFileSync(file(), "[InternetShortcut]\r\nURL=https://example.com/\r\n");
-    assert.throws(() => writeAppLink(dir, "http://127.0.0.1:3000/"), /덮어쓰지 않았어요/);
-    assert.match(fs.readFileSync(file(), "utf8"), /example\.com/);
+    for (const url of ["https://example.com/", "https://other-service.example.ts.net/", "https://other-service.example.ts.net:8443/", "http://127.0.0.1:8080/", "https://example.com/?x=[FoodBankPOS]"]) {
+      const text = `[InternetShortcut]\r\nURL=${url}\r\n`;
+      fs.writeFileSync(file(), text);
+      assert.throws(() => writeAppLink(dir, "http://127.0.0.1:3000/"), /덮어쓰지 않았어요/);
+      assert.equal(refreshAppLink(dir, "http://127.0.0.1:3000/", null), false);
+      assert.equal(fs.readFileSync(file(), "utf8"), text);
+    }
   });
 
   it("업데이트 때는 우리 바로가기만 새 주소로 고친다. 지웠으면 다시 만들지 않는다", () => {

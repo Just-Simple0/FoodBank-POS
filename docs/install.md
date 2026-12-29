@@ -101,6 +101,7 @@ pos service install
 이름을 고르고 설치할 때 정한 PIN을 넣습니다. PIN 없이 설정했거나 잊었으면 관리자 권한 PowerShell에서 임시 PIN을 만듭니다.
 
 ```powershell
+pos check-manager                # 들어갈 수 있는 책임자(PIN 있음)가 있는지 봅니다
 pos reset-pin                    # 책임자를 고르면 임시 PIN을 한 번 보여 줍니다
 pos create-manager --name 이름   # 책임자를 더 만들 때(PIN을 물어봅니다)
 ```

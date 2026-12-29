@@ -68,6 +68,8 @@ export interface InstallerDeps {
   now: () => Date;
   portInUse: SetupDeps["portInUse"];
   provision: SetupDeps["provision"];
+  /** 처음 설정과 서비스 등록은 한 번에 하나만(setup-turn.ts). 다른 것이 하는 중이면 null. */
+  takeTurn: () => (() => void) | null;
   openDb: (url: string) => AppDb;
   waitForHealth: ServiceDeps["waitForHealth"];
   /** 다른 PC의 앱 주소(https://…/)에서 우리 앱이 답하는지 한 번 본다. */
@@ -127,12 +129,15 @@ interface Ctx {
 const WATCH_MS = 250;
 /** 마법사가 강제로 꺼져도 console이 끝없이 돌지 않게. */
 const CONSOLE_MAX_MS = 2 * 60 * 60_000;
+/** 앞서 하던 설치가 끝나기를 기다리는 한도. */
+const TURN_MAX_MS = 15 * 60_000;
 const ADDRESS_MAX_MS = 3 * 60_000;
 
 const OPEN_ADMIN = "시작 메뉴에서 PowerShell을 오른쪽 클릭 → 관리자 권한으로 실행한 뒤";
 const PREPARE_LATER = "관리자 권한 PowerShell에서 pos prepare";
 /** 백업이 됐을 때만 구조를 맞추고, 그다음에 서비스를 등록한다. */
 const BACKUP_THEN_REGISTER = "pos backup; if ($?) { pos migrate; if ($?) { pos service install } }";
+const LEFT_CHECK_MANAGER = "책임자와 PIN이 있는지 확인(지금은 DB를 읽지 못했어요. 관리자 권한 PowerShell에서 pos check-manager)";
 const LEFT_PIN = "책임자의 임시 PIN 만들기(관리자 권한 PowerShell에서 pos reset-pin)";
 
 function parse(args: string[]): { step: InstallerStep; status: string; cancel?: string; o: Options } {
@@ -178,8 +183,9 @@ export async function runInstaller(args: string[], d: InstallerDeps): Promise<nu
 
   const status = new StatusFile(p.status, redactor.apply, d.statusIo);
   const ac = new AbortController();
-  // finish와 repair는 도중에 멈추면 반쯤 된 설치가 남으므로 취소를 보지 않는다.
-  const cancellable = p.step !== "finish" && p.step !== "repair";
+  // finish와 repair는 시작한 뒤에 멈추면 반쯤 된 설치가 남으므로, 차례를 기다리는 동안에만 취소를 본다.
+  const oneAtATime = p.step === "finish" || p.step === "repair";
+  let cancellable = true;
   const watch = () => {
     if (cancellable && ((p.cancel && fs.existsSync(p.cancel)) || !fs.existsSync(path.dirname(p.status)))) ac.abort();
   };
@@ -224,9 +230,20 @@ export async function runInstaller(args: string[], d: InstallerDeps): Promise<nu
   };
   d.onCrash?.(crashed);
 
+  let release: (() => void) | null = null;
   await status.start();
   try {
-    await STEPS[p.step](c);
+    let { step } = p;
+    if (oneAtATime) {
+      const turn = await waitTurn(c);
+      release = turn.release;
+      watch();
+      if (ac.signal.aborted) throw new Stopped();
+      cancellable = false;
+      // 기다리는 사이 앞의 것이 처음 설정을 끝냈으면 남은 것은 서비스 등록뿐이다.
+      if (turn.waited && step === "finish" && fs.existsSync(dataLayout(d.env).envFile)) step = "repair";
+    }
+    await STEPS[step](c);
     await status.end("done", { percent: 100 });
     return 0;
   } catch (e) {
@@ -242,6 +259,21 @@ export async function runInstaller(args: string[], d: InstallerDeps): Promise<nu
   } finally {
     clearInterval(timer);
     if (c.logs) log.write(c.logs);
+    release?.();
+  }
+}
+
+/** 앞서 띄운 finish·repair나 창에서 하던 pos setup이 정말 끝날 때까지 기다렸다가 차례를 잡는다. 마법사는 대답 없는 도우미를 끝난 것으로 보고 다시 띄울 수 있다. */
+async function waitTurn(c: Ctx): Promise<{ release: () => void; waited: boolean }> {
+  const start = c.d.now().getTime();
+  for (let waited = false; ; waited = true) {
+    const release = c.d.takeTurn();
+    if (release) return { release, waited };
+    if (!waited) c.say("앞서 하던 설치 작업이 아직 끝나지 않아 기다리고 있어요.");
+    if (c.d.now().getTime() - start >= TURN_MAX_MS) {
+      throw new StepFailed("앞서 하던 설치 작업이 끝나지 않아 새로 시작하지 않았어요.", "PC를 다시 시작한 뒤 설치 파일을 다시 여세요. 지금까지 만든 설정과 데이터는 그대로 있어요.", { service: "no", retry: "yes" });
+    }
+    await c.sleep(1000);
   }
 }
 
@@ -548,13 +580,27 @@ async function repair(c: Ctx): Promise<void> {
   left.push(...reg.errs);
 
   // 처음 설정이 도중에 꺼진 PC면 책임자가 없을 수 있고, 예전 버전에서 온 PC면 PIN이 없을 수 있다. 그러면 아무도 관리 화면에 못 들어간다.
-  const managers = await withDb(d, env, (db) => db.managers()).catch((e: Error) => (c.log.add(`책임자를 보지 못했어요: ${e.message}`), null));
-  if (managers && !managers.length) {
+  const managers = await readManagers(c, env);
+  if (!managers) left.push(LEFT_CHECK_MANAGER);
+  else if (!managers.length) {
     left.push("첫 책임자 만들기(관리자 권한 PowerShell에서 pos create-manager --name 뒤에 이름)");
     // 처음 설정이 끊긴 PC는 자동 백업 암호를 보여 준 적이 없다.
     if (env.BACKUP_PASSWORD) left.push(`자동 백업 암호를 종이에 적기(관리자 권한 메모장으로 ${L.envFile}의 BACKUP_PASSWORD)`);
-  } else if (managers && !managers.some((m) => m.hasPin)) left.push(LEFT_PIN);
+  } else if (!managers.some((m) => m.hasPin)) left.push(LEFT_PIN);
   await wrapUp(c, left);
+}
+
+/** 책임자들. 막 켠 DB라 한 번에 안 될 수 있어 몇 번 다시 본다. 끝내 못 보면 null. */
+async function readManagers(c: Ctx, env: Record<string, string>) {
+  for (let i = 0; i < 3; i++) {
+    if (i > 0) await c.sleep(2000);
+    try {
+      return await withDb(c.d, env, (db) => db.managers());
+    } catch (e) {
+      c.log.add(`책임자를 보지 못했어요: ${(e as Error).message}`);
+    }
+  }
+  return null;
 }
 
 async function withDb<T>(d: InstallerDeps, env: Record<string, string>, fn: (db: AppDb) => Promise<T>): Promise<T> {

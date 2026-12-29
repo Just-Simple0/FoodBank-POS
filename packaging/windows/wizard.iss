@@ -269,7 +269,8 @@ begin
     Fact := V;
 end;
 
-{ 기다리던 도우미를 그만두게 한다. 도우미는 1초 안에 끝난다(finish와 repair는 취소하지 않는다). }
+{ 기다리던 도우미를 그만두게 한다. 도우미는 1초 안에 끝난다. finish와 repair는 시작했으면 끝까지 한다.
+  다시 띄운 finish와 repair는 앞의 것이 정말 끝날 때까지 스스로 기다린다(setup-turn.ts). }
 procedure CancelJob;
 begin
   if CurJob = jobNone then

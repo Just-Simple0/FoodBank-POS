@@ -87,6 +87,8 @@ Filename: "{app}\node\node.exe"; Parameters: """{app}\app\server\dist\cli.js"" s
 [UninstallDelete]
 ; pos update가 받아 둔 설치 파일과 Node 사본
 Type: filesandordirs; Name: "{app}\updates"
+; 처음 설정과 서비스 등록을 한 번에 하나만 하려고 두는 빈 파일
+Type: files; Name: "{app}\setup.lock"
 
 [Code]
 const

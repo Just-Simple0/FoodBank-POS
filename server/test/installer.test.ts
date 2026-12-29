@@ -6,6 +6,7 @@ import path from "node:path";
 import { parseEnv } from "node:util";
 import { afterEach, beforeEach, describe, it } from "node:test";
 import { LINK_FILE } from "../src/ops/desktop-link.js";
+import { takeSetupTurn, TURN_FILE } from "../src/ops/setup-turn.js";
 import { Redactor, StatusFile, type StatusIo } from "../src/ops/installer-status.js";
 import { runInstaller, type AppDb, type InstallerDeps } from "../src/ops/installer-steps.js";
 import { childEnv, dataLayout, exeInstall, PS_UTF8, spawnRunner, type Runner } from "../src/ops/system.js";
@@ -63,6 +64,8 @@ interface World {
   /** 다른 PC의 주소가 답하는지. */
   answers: boolean;
   managers: { hasPin: boolean }[];
+  /** 책임자를 읽다 실패하는 횟수. */
+  managerFails: number;
   newer: string | null;
   backup: { file: string } | { problem: string } | "none";
   /** 데이터 폴더를 관리자가 아닌 계정이 만들어 둠. */
@@ -70,7 +73,7 @@ interface World {
 }
 
 function fakePc(init: Partial<World> = {}) {
-  const w: World = { ac: 0, acStuck: false, installed: true, installCode: 0, state: "Running", login: LOGIN, signs: true, dns: true, https: true, funnel: true, expiry: "", busy: false, serviceFails: 0, healthy: () => true, answers: true, managers: [{ hasPin: true }], newer: null, backup: "none", foreign: false, ...init };
+  const w: World = { ac: 0, acStuck: false, installed: true, installCode: 0, state: "Running", login: LOGIN, signs: true, dns: true, https: true, funnel: true, expiry: "", busy: false, serviceFails: 0, healthy: () => true, answers: true, managers: [{ hasPin: true }], managerFails: 0, newer: null, backup: "none", foreign: false, ...init };
   const calls: string[] = [];
   const db: string[] = [];
   const secrets: string[] = [];
@@ -153,7 +156,10 @@ function fakePc(init: Partial<World> = {}) {
         assert.ok(pin === PIN || pin === null);
         return db.push(`manager ${name} ${pin ? "PIN 있음" : "PIN 없음"}`);
       },
-      managers: async () => w.managers,
+      managers: async () => {
+        if (w.managerFails > 0 && w.managerFails--) throw new Error("연결이 끊김(예시)");
+        return w.managers;
+      },
       close: async () => void db.push("close"),
     };
   };
@@ -198,6 +204,7 @@ function fakePc(init: Partial<World> = {}) {
     now: () => new Date(clock),
     portInUse: async () => false,
     provision: async (url) => void secrets.push(url),
+    takeTurn: () => takeSetupTurn(path.join(root, TURN_FILE)),
     openDb: appDb,
     waitForHealth: async () => w.healthy(),
     answers: async (u) => {
@@ -452,10 +459,14 @@ describe("finish", () => {
     }
   });
 
-  it("취소 파일이 있어도 멈추지 않는다", async () => {
+  it("시작한 뒤에는 취소 파일이 생겨도 끝까지 하고, 시작하기 전이면 아무것도 하지 않는다", async () => {
     const t = fakePc();
-    fs.writeFileSync(t.cancel, "");
+    const { run } = t.deps;
+    t.deps.run = (...a) => (fs.writeFileSync(t.cancel, ""), run(...a));
     assert.equal((await t.step(...FINISH)).state, "done");
+    const b = fakePc();
+    assert.equal((await b.step(...FINISH)).state, "stopped");
+    assert.deepEqual(b.calls, []);
   });
 
   it("Tailscale을 건너뛰거나 다 못 해도 설치는 끝나고 메인 PC에서 연다. 못 한 것은 left로", async () => {
@@ -617,6 +628,17 @@ describe("repair", () => {
     assert.match((await t.step("repair")).left!, /pos create-manager/);
   });
 
+  it("책임자를 읽지 못하면 다 된 것처럼 끝내지 않고 확인할 것을 남긴다. 잠깐 안 된 것이면 다시 본다", async () => {
+    const t = await installed({ managerFails: 2 });
+    const ok = await t.step("repair");
+    assert.deepEqual([ok.state, ok.left], ["done", undefined]);
+    t.w.managerFails = 99;
+    const s = await t.step("repair");
+    assert.deepEqual([s.state, s.open], ["done", "yes"]);
+    assert.match(s.left!, /책임자와 PIN이 있는지 확인.*pos check-manager/);
+    assert.equal(s.message, "설치는 끝났고, 남은 일이 있어요.");
+  });
+
   it("앱이 안 켜지면 먼저 백업하고 구조를 맞춘 뒤 한 번 더. 그래도 안 되면 failed", async () => {
     let n = 0;
     const t = await installed({ healthy: () => ++n > 1, backup: { file: "D:\\b\\foodbank-pos-update-20261229-1500.posbak" } });
@@ -669,6 +691,76 @@ describe("repair", () => {
     const s = await fakePc().step("repair");
     assert.equal(s.state, "failed");
     assert.match(s.error!, /설정 파일을 읽지 못했어요/);
+  });
+});
+
+describe("한 번에 하나만", () => {
+  /** 상태를 남기지 못한 채 DB 준비에서 오래 걸리는 처음 설정. 마법사는 대답이 없다고 보고 [다시 하기]를 보인다. */
+  async function slowFinish(init: Partial<World> = {}) {
+    const t = fakePc(init);
+    let go = () => {};
+    const gate = new Promise<void>((r) => (go = r));
+    let reached = () => {};
+    const at = new Promise<void>((r) => (reached = r));
+    const silent = path.join(tmp, "wizard", "status-1.txt");
+    const cancel = path.join(tmp, "wizard", "cancel-1");
+    const busy = () => {
+      throw Object.assign(new Error("busy"), { code: "EPERM" });
+    };
+    const deps: InstallerDeps = { ...t.deps, run: async (cmd, args, o) => (/initdb/.test(cmd) && (reached(), await gate), t.deps.run(cmd, args, o)), statusIo: { write: () => undefined, rename: busy, remove: () => undefined, sleep: () => new Promise((r) => setImmediate(r)) } };
+    const first = runInstaller([FINISH[0]!, "--status", silent, "--cancel", cancel, ...FINISH.slice(1)], deps);
+    await at;
+    assert.ok(!fs.existsSync(silent));
+    // 마법사가 대답 없는 도우미에 남기는 것. 이미 시작한 처음 설정은 끝까지 한다.
+    fs.writeFileSync(cancel, "cancel");
+    return { t, first, go };
+  }
+
+  for (const [again, args] of [["처음 설정", FINISH], ["서비스 등록", ["repair"]]] as const) {
+    it(`대답이 없던 처음 설정이 끝나기 전에 ${again}을 다시 하면, 끝날 때까지 기다렸다가 서비스 등록만 이어서 한다`, async () => {
+      const { t, first, go } = await slowFinish();
+      const before = t.calls.length;
+      const waits: string[] = [];
+      t.onSleep(() => {
+        waits.push(t.calls.slice(before).join());
+        if (waits.length === 5) go();
+      });
+      const s = await t.step(...args);
+      assert.equal(await first, 0);
+      assert.deepEqual([s.state, s.password, s.open], ["done", "yes", "yes"], s.error);
+      // 기다리는 동안에는 아무것도 하지 않았다.
+      assert.deepEqual(waits.slice(0, 5), ["", "", "", "", ""]);
+      assert.equal(t.calls.filter((c) => c.startsWith("initdb")).length, 1);
+      assert.equal(t.db.filter((c) => c.startsWith("manager ")).length, 1);
+      assert.ok(t.calls.filter((c) => c === "start FoodBankPOS").length >= 2);
+    });
+  }
+
+  it("기다리는 동안에는 그만둘 수 있고, 15분이 지나면 시작하지 않고 할 일을 알린다", async () => {
+    const { t, first, go } = await slowFinish();
+    const before = t.calls.length;
+    fs.writeFileSync(t.cancel, "cancel");
+    assert.equal((await t.step(...FINISH)).state, "stopped");
+    fs.rmSync(t.cancel);
+    const s = await t.step(...FINISH);
+    assert.deepEqual([s.state, s.retry, s.service], ["failed", "yes", "no"]);
+    assert.match(s.error! + s.hint!, /앞서 하던 설치 작업이 끝나지 않아.*PC를 다시 시작/);
+    assert.equal(t.calls.length, before);
+    go();
+    assert.equal(await first, 0);
+    assert.equal((await t.step("repair")).state, "done");
+  });
+
+  it("차례 표시는 하나만 잡을 수 있고, 놓으면 다음 것이 잡는다", () => {
+    const file = path.join(tmp, TURN_FILE);
+    const release = takeSetupTurn(file)!;
+    assert.equal(takeSetupTurn(file), null);
+    release();
+    const next = takeSetupTurn(file)!;
+    release();
+    assert.equal(takeSetupTurn(file), null, "이미 놓은 것을 또 놓아도 남의 차례는 그대로");
+    next();
+    assert.throws(() => takeSetupTurn(path.join(tmp, "없는 폴더", TURN_FILE)));
   });
 });
 

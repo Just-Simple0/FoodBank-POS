@@ -25,6 +25,7 @@ import { prepareMainPc } from "./ops/main-pc.js";
 import { openAppDb } from "./ops/app-db.js";
 import { publicDesktop, refreshAppLink } from "./ops/desktop-link.js";
 import { runInstaller } from "./ops/installer-steps.js";
+import { takeSetupTurn, TURN_FILE } from "./ops/setup-turn.js";
 import { finishPublic, localUrl, publicAnswers, publicSettings } from "./ops/public-setup.js";
 import { downloadInstaller, pruneInstallers } from "./ops/installer-download.js";
 import { appHosts, dataLayout, installPaths, listeningOnAny, portInUse, spawnRunner, isElevated, readEnvFile, setEnvValue, startService, stopService, waitForHealth, type InstallPaths } from "./ops/system.js";
@@ -81,6 +82,7 @@ const HELP = `pos <명령>
   start                         API 서버 시작(마이그레이션이 남아 있으면 시작하지 않음)
   migrate                       DB 구조 변경 적용
   create-manager --name <이름>   책임자 만들기(PIN은 물어봄. 창이 아니면 표준 입력의 첫 줄)
+  check-manager                 들어갈 수 있는 책임자(PIN 있음)가 있는지 보기
   reset-pin [--id <번호>]        책임자에게 임시 PIN을 만들어 한 번 보여 줌(PIN을 잊었거나 잠겼을 때. 번호를 빼면 물어봄)
   after-restore                 백업을 되살린 뒤 앱을 켜기 전에: DB 구조를 맞추고, 메인 PC 말고 모든 PC를 중지하고,
                                 등록 링크와 열린 세션을 끝냄(순서는 docs/install.md의 '백업 되살리기')
@@ -253,6 +255,96 @@ async function runPublic(ask: (q: string) => Promise<string>): Promise<string[]>
   }
 }
 
+/** 처음 설정과 서비스 등록의 차례. .exe로 깐 PC가 아니면 겹칠 마법사가 없으므로 늘 바로 준다. */
+function setupTurn(): (() => void) | null {
+  const root = install()?.root;
+  return root ? takeSetupTurn(path.join(root, TURN_FILE)) : () => undefined;
+}
+/** 창에서 하는 명령도 마법사가 하던 일과 겹치지 않게 한다. */
+async function inTurn(work: () => Promise<number>): Promise<number> {
+  let release: (() => void) | null;
+  try {
+    release = setupTurn();
+  } catch {
+    // 관리자가 아니라 표시를 만들지 못한 것. 까닭은 각 명령이 알린다.
+    return work();
+  }
+  if (!release) {
+    console.error("다른 설치 작업이 아직 끝나지 않았어요. 설치 화면이 열려 있으면 끝날 때까지 기다리고, 10분이 넘으면 PC를 다시 시작한 뒤 다시 하세요.");
+    return 1;
+  }
+  try {
+    return await work();
+  } finally {
+    release();
+  }
+}
+
+/** pos setup. */
+async function setupCommand(rest: string[]): Promise<number> {
+  const { values } = parseArgs({
+    args: rest,
+    options: {
+      name: { type: "string" },
+      "backup-dir": { type: "string" },
+      "pg-port": { type: "string" },
+      port: { type: "string" },
+      service: { type: "boolean" },
+      // 개발자가 직접 확인해 보는 PC: pos.env에 시험 설치 표시를 남긴다(이 설치에만 시험용 합성 데이터를 넣을 수 있다).
+      "test-install": { type: "boolean" },
+    },
+  });
+  const ask = lineAsker();
+  // 답할 사람이 창을 보고 있을 때만 메인 PC 준비를 묻는다(CI·스크립트로 돌리면 묻지도 바꾸지도 않는다).
+  const guide = process.stdout.isTTY ? ask : null;
+  let left: string[] = [];
+  let code = await runSetup(
+    {
+      name: values.name,
+      backupDir: values["backup-dir"],
+      pgPort: values["pg-port"] ? Number(values["pg-port"]) : undefined,
+      appPort: values.port ? Number(values.port) : undefined,
+      testInstall: values["test-install"],
+    },
+    {
+      install: install(),
+      run: spawnRunner,
+      log,
+      err: errLog,
+      platform: process.platform,
+      env: process.env,
+      ask,
+      askHidden: ask ? askHidden : undefined,
+      prepare: guide
+        ? async () => {
+            left = await runPrepare(guide);
+            showLeft(left);
+          }
+        : undefined,
+      portInUse: (port) => portInUse(port),
+      provision: provisionDatabase,
+      prepareApp: async (url, m) => {
+        const pool = createPool(url);
+        try {
+          const applied = await migrate(pool);
+          log(`DB 구조 적용: ${applied.join(", ")}`);
+          await createManager(pool, m.name, m.pin);
+        } finally {
+          await pool.end();
+        }
+      },
+      now: () => new Date(),
+    },
+  );
+  if (code === 0 && values.service) {
+    log("");
+    log("이어서 서비스 등록…");
+    code = await setupThenService(code, () => serviceInstall(serviceDeps()), errLog);
+    if (code === 0 && guide) showLeft([...left, ...(await runPublic(guide))]);
+  }
+  return code;
+}
+
 /** 설치 마법사가 창 없이 띄운 도우미. 이 프로세스에는 보여 줄 창이 없다. */
 function installerCommand(args: string[], pin: string | undefined): Promise<number> {
   return runInstaller(args, {
@@ -266,6 +358,7 @@ function installerCommand(args: string[], pin: string | undefined): Promise<numb
     now: () => new Date(),
     portInUse: (port) => portInUse(port),
     provision: provisionDatabase,
+    takeTurn: setupTurn,
     openDb: openAppDb,
     waitForHealth: (port, ms, host) => waitForHealth(port, ms, fetch, host),
     answers: publicAnswers,
@@ -672,69 +765,7 @@ async function main(argv: string[]): Promise<number> {
   if (cmd === "installer") return installerCommand(rest, setupPin);
 
   // 처음 설치: 설정 파일을 이 명령이 만든다.
-  if (cmd === "setup") {
-    const { values } = parseArgs({
-      args: rest,
-      options: {
-        name: { type: "string" },
-        "backup-dir": { type: "string" },
-        "pg-port": { type: "string" },
-        port: { type: "string" },
-        service: { type: "boolean" },
-        // 개발자가 직접 확인해 보는 PC: pos.env에 시험 설치 표시를 남긴다(이 설치에만 시험용 합성 데이터를 넣을 수 있다).
-        "test-install": { type: "boolean" },
-      },
-    });
-    const ask = lineAsker();
-    // 답할 사람이 창을 보고 있을 때만 메인 PC 준비를 묻는다(CI·스크립트로 돌리면 묻지도 바꾸지도 않는다).
-    const guide = process.stdout.isTTY ? ask : null;
-    let left: string[] = [];
-    let code = await runSetup(
-      {
-        name: values.name,
-        backupDir: values["backup-dir"],
-        pgPort: values["pg-port"] ? Number(values["pg-port"]) : undefined,
-        appPort: values.port ? Number(values.port) : undefined,
-        testInstall: values["test-install"],
-      },
-      {
-        install: install(),
-        run: spawnRunner,
-        log,
-        err: errLog,
-        platform: process.platform,
-        env: process.env,
-        ask,
-        askHidden: ask ? askHidden : undefined,
-        prepare: guide
-          ? async () => {
-              left = await runPrepare(guide);
-              showLeft(left);
-            }
-          : undefined,
-        portInUse: (port) => portInUse(port),
-        provision: provisionDatabase,
-        prepareApp: async (url, m) => {
-          const pool = createPool(url);
-          try {
-            const applied = await migrate(pool);
-            log(`DB 구조 적용: ${applied.join(", ")}`);
-            await createManager(pool, m.name, m.pin);
-          } finally {
-            await pool.end();
-          }
-        },
-        now: () => new Date(),
-      },
-    );
-    if (code === 0 && values.service) {
-      log("");
-      log("이어서 서비스 등록…");
-      code = await setupThenService(code, () => serviceInstall(serviceDeps()), errLog);
-      if (code === 0 && guide) showLeft([...left, ...(await runPublic(guide))]);
-    }
-    return code;
-  }
+  if (cmd === "setup") return inTurn(() => setupCommand(rest));
 
   // 메인 PC 준비만 다시 본다. 사람이 답할 창에서만 하고, 아니면 아무것도 바꾸지 않는다.
   if (cmd === "prepare") {
@@ -791,7 +822,7 @@ async function main(argv: string[]): Promise<number> {
   // 서비스 등록은 설치 폴더의 설정 파일을 직접 본다.
   if (cmd === "service") {
     const sub = rest[0];
-    if (sub === "install") return serviceInstall(serviceDeps());
+    if (sub === "install") return inTurn(() => serviceInstall(serviceDeps()));
     if (sub === "status") return serviceStatus(serviceDeps());
     if (sub === "uninstall") return serviceUninstall(serviceDeps());
     console.error("사용법: pos service install|status|uninstall");
@@ -984,6 +1015,12 @@ async function main(argv: string[]): Promise<number> {
       return await legacyCommand(cmd, rest, pool, dbUrlFromShell, envFile);
     }
 
+    if (cmd === "check-manager") {
+      const problem = await managerHint(pool);
+      if (problem) console.error(problem);
+      else console.log("들어갈 수 있는 책임자가 있어요.");
+      return problem ? 1 : 0;
+    }
     if (cmd === "create-manager" || cmd === "reset-pin") {
       return await managerCommand(cmd, rest, pool);
     }
