@@ -74,7 +74,7 @@ async function listUsers(db: Queryable, onlyId?: number) {
             ab.display_name AS approved_by_name, l.created_at AS last_login_at, l.name AS last_login_device,
             COALESCE((SELECT json_agg(json_build_object('id', d.id, 'name', d.name, 'sole', NOT EXISTS (
                         SELECT 1 FROM device_managers o JOIN users ou ON ou.id = o.user_id
-                         WHERE o.device_id = d.id AND o.user_id <> u.id AND ou.role = 'manager' AND ou.status = 'active')) ORDER BY d.name, d.id)
+                         WHERE o.device_id = d.id AND o.user_id <> u.id AND ou.role = 'manager' AND ou.status = 'active')) ORDER BY d.name COLLATE "C", d.id)
                         FROM device_managers m JOIN devices d ON d.id = m.device_id
                        WHERE m.user_id = u.id AND d.kind = 'managers' AND d.status <> 'deleted' AND u.role = 'manager' AND u.status = 'active'), '[]') AS manager_devices
        FROM users u LEFT JOIN users ab ON ab.id = u.approved_by
