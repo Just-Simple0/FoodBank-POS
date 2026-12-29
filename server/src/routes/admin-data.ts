@@ -119,7 +119,7 @@ export function adminDataRouter(pool: Pool, deps: AccessDeps, now: () => Date, o
         `SELECT v.visit_date, v.customer_id, COALESCE(v.customer_id, v.former_customer_id)::text AS customer_ref_id, v.legacy_customer_id, c.name
            FROM visits v LEFT JOIN customers c ON c.id = v.customer_id
           WHERE v.visit_date BETWEEN $1::date AND $2::date
-          ORDER BY v.visit_date, c.name NULLS LAST, v.id
+          ORDER BY v.visit_date, c.name COLLATE "C" NULLS LAST, v.id
           LIMIT $3`,
         [from, to, exportMax + 1],
       );
