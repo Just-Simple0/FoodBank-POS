@@ -7,12 +7,12 @@ import type { Client, Pool, Queryable } from "../db.js";
 import { readSnapshot, withTx } from "../db.js";
 import { HttpError } from "../errors.js";
 import { requireAccess, requireManager, type AccessDeps } from "../gate.js";
+import { idParam } from "../input.js";
 import { dayKey, kstDate } from "../kst.js";
 import { applyProvisionApproval, handlerNameSql, PROVISION_APPROVAL_TYPES } from "../provision-store.js";
 import { applyProductApproval, lockProductDelete, PRODUCT_APPROVAL_TYPES } from "./products.js";
 import { text } from "../text.js";
 
-const idParam = z.object({ id: z.coerce.number().int().positive() });
 const listQuery = z.object({ status: z.enum(["pending", "approved", "rejected", "cancelled"]).default("pending") });
 const approveBody = z.object({
   allowDuplicate: z.boolean().default(false),

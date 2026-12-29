@@ -193,6 +193,14 @@ describe("감사 로그 내용", () => {
     expect(auditDetail(log({ type: "provision_update", data: { provisionId: 7, swappedProvisionId: 9 } }))).toBe("다른 제공과 고객 맞바꾸기");
     expect(auditDetail(log({ type: "provision_update", data: { provisionId: 7, handledBy: true } }))).toBe("");
     expect(auditDetail(log({ type: "records_purged", data: { cutoff: "2023-12-16", provisions: 3, visits: 2, auditLogs: 0 } }))).toBe("2023. 12. 16. 이전 5건");
+    const period = { from: "2026-12-01", to: "2026-12-16" };
+    expect(auditTypeLabel("provision_export")).toBe("제공 내역 엑셀 내려받기");
+    expect(auditDetail(log({ type: "provision_export", data: { ...period, count: 1234 } }))).toBe("2026. 12. 1. ~ 2026. 12. 16. · 1,234건");
+    expect(auditDetail(log({ type: "visit_export", data: { ...period, count: 12 } }))).toBe("2026. 12. 1. ~ 2026. 12. 16. · 12명");
+    expect(auditDetail(log({ type: "lifelove_export", data: { quarter: "2026-Q4", count: 3 } }))).toBe("2026년 4분기 · 3건");
+    expect(auditDetail(log({ type: "visit_backup", data: { ...period, count: 4 } }))).toBe("2026. 12. 1. ~ 2026. 12. 16. · 4건");
+    expect(auditTarget(log({ type: "provision_export", group: "provisions", target: null, data: { ...period, count: 1 } }))).toBe("-");
+    expect(auditTarget(log({ type: "provision_delete", group: "provisions", target: null, data: { provisionId: 7 } }))).toBe("지워진 제공 내역");
     expect(auditDetail(log({ type: "backup_exported", data: { size: 3 * 1024 * 1024 } }))).toBe("3MB");
     expect(auditTypeLabel("provision_note_changed")).toBe("제공 비고 수정");
     expect(auditDetail(log({ type: "provision_note_changed", data: { provision_id: 3, from: "", to: "쌀은 다음에" } }))).toBe("(비움) → 쌀은 다음에");

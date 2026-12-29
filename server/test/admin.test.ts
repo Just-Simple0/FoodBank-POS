@@ -402,6 +402,10 @@ describe("방문 기록 백업", () => {
       { day: "2026-12-10", customerId: null, customerRef: "legacy-abc", name: null },
       { day: "2026-12-16", customerId: a, customerRef: String(a), name: "가나다" },
     ]);
+    // 내려받은 사람과 건수가 감사 기록에 남는다.
+    const log = await pool.query(`SELECT actor, data FROM audit_logs WHERE type = 'visit_backup'`);
+    assert.deepEqual(log.rows, [{ actor: "manager@example.com", data: { from: "2026-12-01", to: "2026-12-16", count: 4 } }]);
+    assert.equal((await as(manager).get("/api/admin/audit-logs", { group: "data" })).body.logs[0].type, "visit_backup");
     assert.equal((await as(manager).get("/api/admin/backup/visits", { from: "2026-12-16", to: "2026-12-01" })).status, 400);
     // 없는 날짜는 400(DB 오류로 500이 나지 않게)
     assert.equal((await as(manager).get("/api/admin/backup/visits", { from: "2026-02-30", to: "2026-03-01" })).status, 400);

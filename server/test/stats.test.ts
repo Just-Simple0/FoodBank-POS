@@ -583,6 +583,15 @@ describe("생명사랑", () => {
     const visits = await as(staff).get("/api/stats/visits/export", { from: "2026-03-01", to: "2026-12-16" });
     assert.deepEqual(visits.body.visits.map((r: { customerId: number }) => r.customerId), [a]);
     assert.equal((await as(manager).get("/api/stats/lifelove/export", { quarter: "2026-Q4" })).body.lifelove.length, 2);
+    const provisions = await as(staff).get("/api/stats/provisions/export", { from: "2026-12-01", to: "2026-12-16", q: "가나" });
+    // 엑셀로 내려받은 것은 누가 무엇을 몇 건 받았는지 남긴다. 찾은 말은 이름일 수 있어 적지 않는다.
+    const log = await pool.query(`SELECT type, actor, data FROM audit_logs WHERE type LIKE '%_export' ORDER BY id`);
+    assert.deepEqual(log.rows, [
+      { type: "lifelove_export", actor: staff.login, data: { quarter: "2026-Q4", count: life.body.lifelove.length } },
+      { type: "visit_export", actor: staff.login, data: { from: "2026-03-01", to: "2026-12-16", count: visits.body.visits.length } },
+      { type: "lifelove_export", actor: manager.login, data: { quarter: "2026-Q4", count: 2 } },
+      { type: "provision_export", actor: staff.login, data: { from: "2026-12-01", to: "2026-12-16", count: provisions.body.provisions.length } },
+    ]);
   });
 });
 

@@ -455,6 +455,8 @@ describe("공용 계정(메인 PC)", () => {
 describe("메인 PC 전용 직원", () => {
   it("책임자가 이름과 임시 PIN으로 만들면 메인 PC에서 그 이름으로 일한다", async () => {
     const { boss, main } = await setup();
+    // DB에 넣을 수 없는 글자는 500이 아니라 400으로 돌려보낸다.
+    assert.equal((await boss.post("/api/admin/users", { name: "박\u0000전용", role: "staff", pin: "333333" })).status, 400);
     const r = await boss.post("/api/admin/users", { name: "  박  전용 ", role: "staff", pin: "333333" });
     assert.equal(r.status, 201, JSON.stringify(r.body));
     const u = r.body.user;

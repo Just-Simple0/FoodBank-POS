@@ -9,6 +9,7 @@ import type { Pool, Queryable } from "../db.js";
 import { withTx } from "../db.js";
 import { HttpError } from "../errors.js";
 import { requireAccess, type AccessDeps } from "../gate.js";
+import { idParam, list } from "../input.js";
 import { CATEGORY_MAX, COLUMN, diffProduct, productInput, tidyBarcode, type ProductFields } from "../product-data.js";
 import { text } from "../text.js";
 import {
@@ -48,7 +49,6 @@ const PRODUCT_EXPORT_LIMIT = 20000;
 
 const searchQuery = z.object({ q: text().pipe(z.string().trim().min(1).max(50)) });
 const barcodeParam = z.object({ code: z.string() });
-const idParam = z.object({ id: z.coerce.number().int().positive() });
 const version = z.string().min(1).max(64);
 // 고치기는 이름·분류를 그대로 두면 옛 데이터의 글자(겹친 띄어쓰기, 긴 이름)도 받는다. 바꾼 칸만 새 규칙으로 본다.
 const looseText = text().pipe(z.string().max(200));
@@ -549,9 +549,7 @@ const policyInput = z.object({
 });
 const policiesBody = z.object({
   version,
-  policies: z
-    .array(policyInput)
-    .max(500),
+  policies: list(policyInput, 0, 500),
 });
 
 interface PolicyDbRow {

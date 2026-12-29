@@ -3,7 +3,7 @@ import path from "node:path";
 import express, { type ErrorRequestHandler, type Request } from "express";
 import { ZodError } from "zod";
 import { resolveAccess, type AccessState } from "./access.js";
-import type { Pool } from "./db.js";
+import { safeError, type Pool } from "./db.js";
 import { HttpError } from "./errors.js";
 import { identityMiddleware } from "./identity.js";
 import { isAllowedHost } from "./net.js";
@@ -52,7 +52,11 @@ interface AppOptions {
   updates?: UpdateChecker;
 }
 
+/** 값이 틀린 칸을 이만큼까지만 알려 준다. */
+const ISSUES_SHOWN = 20;
+
 export function createApp(opts: AppOptions) {
+  const logError = (err: unknown) => (opts.logError ?? ((e) => console.error(e)))(safeError(err));
   const app = express();
   app.disable("x-powered-by");
   app.set("trust proxy", false);
@@ -127,7 +131,7 @@ export function createApp(opts: AppOptions) {
   app.use("/api/admin/approvals", adminApprovalsRouter(opts.pool, deps, now));
   if (opts.updates) app.use("/api/admin", adminUpdateRouter(opts.pool, deps, opts.updates, now));
   app.use("/api/admin", adminRouter(opts.pool, deps, now));
-  app.use("/api/admin", adminDataRouter(opts.pool, deps, now, { dump: opts.dump, exportMax: opts.exportMax, backupStallMs: opts.backupStallMs, logError: opts.logError ?? ((e) => console.error(e)) }));
+  app.use("/api/admin", adminDataRouter(opts.pool, deps, now, { dump: opts.dump, exportMax: opts.exportMax, backupStallMs: opts.backupStallMs, logError }));
   app.use("/api/customers", customersRouter(opts.pool, deps, now));
   app.use("/api/products", productsRouter(opts.pool, deps));
   app.use("/api/category-policies", categoryPoliciesRouter(opts.pool, deps));
@@ -184,12 +188,17 @@ export function createApp(opts: AppOptions) {
       return;
     }
     if (err instanceof ZodError) {
-      res.status(400).json({ error: "BAD_REQUEST", message: "요청 값이 올바르지 않아요.", issues: err.issues.map((i) => i.path.join(".")) });
+      res.status(400).json({ error: "BAD_REQUEST", message: "요청 값이 올바르지 않아요.", issues: err.issues.slice(0, ISSUES_SHOWN).map((i) => i.path.join(".")) });
       return;
     }
     if (err instanceof WhoIsUnavailableError) {
-      (opts.logError ?? ((e) => console.error(e)))(err);
+      logError(err);
       res.status(503).json({ error: "TAILSCALE_UNAVAILABLE", message: "메인 PC의 Tailscale에 연결하지 못했어요." });
+      return;
+    }
+    // 주소의 %XX가 글자로 풀리지 않음.
+    if (err instanceof URIError) {
+      res.status(400).json({ error: "BAD_REQUEST", message: "주소가 올바르지 않아요." });
       return;
     }
     if (err?.type === "entity.parse.failed") {
@@ -205,7 +214,7 @@ export function createApp(opts: AppOptions) {
       res.status(err.status).json({ error: "BAD_REQUEST", message: "요청을 읽지 못했어요." });
       return;
     }
-    (opts.logError ?? ((e) => console.error(e)))(err);
+    logError(err);
     res.status(500).json({ error: "SERVER_ERROR", message: "서버 오류가 났어요." });
   };
   app.use(onError);

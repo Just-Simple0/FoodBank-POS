@@ -11,7 +11,7 @@ import { createApp } from "./app.js";
 import { runBackup, startBackupSchedule } from "./auto-backup.js";
 import { BackupDecryptError, createDecryptor, pgDumpSource } from "./backup.js";
 import { ConfigError, loadConfig, type Config } from "./config.js";
-import { createPool } from "./db.js";
+import { createPool, safeError } from "./db.js";
 import { normalizeLogin } from "./identity.js";
 import { createManager } from "./manager.js";
 import { migrate, pendingMigrations } from "./migrate.js";
@@ -953,7 +953,7 @@ const fromScreen = cliArgs[0] === "update" && cliArgs.includes("--from-screen");
   (err) => {
     if (err instanceof ConfigError) console.error(`설정 오류: ${err.message}`);
     else if (err instanceof WhoIsUnavailableError) console.error(err.message);
-    else console.error(err);
+    else console.error(safeError(err));
     process.exit(1);
   },
 );

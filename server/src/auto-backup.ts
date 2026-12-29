@@ -124,11 +124,17 @@ async function writeBackupFile(
     }
   };
 
+  // 키를 먼저 만든다. pg_dump를 먼저 띄우면 작은 DB는 키를 만드는 사이에 끝나고, Node는 끝난 프로세스의 읽지 않은 출력을 버린다.
+  let dumpDone: Promise<void> = Promise.resolve();
+  const enc = await createEncryptor(target.password, () => dumpDone).catch(async (err: unknown) => {
+    await cleanup();
+    throw err;
+  });
   const run = dump();
+  dumpDone = run.done;
   // 흐름이 먼저 끊겨 아무도 기다리지 않게 되더라도 처리되지 않은 거절로 남지 않게.
-  run.done.catch(() => undefined);
+  dumpDone.catch(() => undefined);
   try {
-    const enc = await createEncryptor(target.password, () => run.done);
     await pipeline(run.stdout, enc, out, { signal: sig });
   } catch (err) {
     run.kill();
@@ -141,8 +147,11 @@ async function writeBackupFile(
   }
 
   try {
-    const sink = new Writable({ write: (_c, _e, cb) => cb() });
+    let bytes = 0;
+    const sink = new Writable({ write: (c: Buffer, _e, cb) => ((bytes += c.length), cb()) });
     await pipeline(fs.createReadStream(part), createDecryptor(target.password), sink, { signal: sig });
+    // 다시 풀리기는 하지만 내용이 없는 파일을 백업이라고 하지 않는다.
+    if (!bytes) throw new Error("백업에 내용이 없어요.");
   } catch (err) {
     await cleanup();
     if (signal?.aborted) throw new BackupAbortedError("백업을 그만뒀어요.", { cause: err });

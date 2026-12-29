@@ -19,6 +19,20 @@ export function createPool(databaseUrl: string, onIdleError: (err: Error) => voi
   return pool;
 }
 
+/**
+ * 기록(로그)에 남겨도 되는 오류. PostgreSQL의 오류에는 넣으려던 줄이 통째로(detail), 때로는 메시지에도 값이 적혀 있어
+ * 고객 정보가 로그에 남는다. 종류와 자리(표, 제약 조건, 부른 곳)만 남긴다. 다른 오류는 그대로 돌려준다.
+ */
+export function safeError(err: unknown): unknown {
+  if (!(err instanceof pg.DatabaseError)) return err;
+  const at = [err.table, err.column, err.constraint].filter(Boolean).join(" ");
+  // 22…(값이 틀림)의 메시지는 받은 값을 그대로 적는다.
+  const said = err.code?.startsWith("22") ? "" : `: ${err.message}`;
+  const safe = new Error(`DB 오류 ${err.code}${at && ` (${at})`}${said}`);
+  safe.stack = [safe.message, ...(err.stack ?? "").replace(err.message, "").split("\n").filter((l) => /^\s+at /.test(l))].join("\n");
+  return safe;
+}
+
 export async function withTx<T>(pool: Pool, fn: (c: Client) => Promise<T>): Promise<T> {
   const client = await pool.connect();
   try {

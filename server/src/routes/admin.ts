@@ -5,11 +5,12 @@ import type { Client, Pool } from "../db.js";
 import { withTx } from "../db.js";
 import { HttpError } from "../errors.js";
 import { requireAccess, requireManager, type AccessDeps } from "../gate.js";
+import { idParam } from "../input.js";
 import { hashPin, isPinShape } from "../pin.js";
 import { endPinSessions } from "../pin-session.js";
+import { text } from "../text.js";
 import { deviceView } from "../views.js";
 
-const idParam = z.object({ id: z.coerce.number().int().positive() });
 const roleSchema = z.enum(["staff", "manager"]);
 const approveBody = z.object({ role: roleSchema });
 const patchBody = z
@@ -21,7 +22,7 @@ const NOTIFICATION_DAYS = 30;
 const pinBody = z.object({ pin: z.string().max(32) });
 const sharedBody = z.object({ shared: z.boolean() });
 const mainPcUserBody = z.object({
-  name: z.string().trim().min(1, "이름을 적으세요.").max(40, "이름은 40자까지예요."),
+  name: text().pipe(z.string().trim().min(1, "이름을 적으세요.").max(40, "이름은 40자까지예요.")),
   role: roleSchema,
   pin: z.string().max(32),
 });

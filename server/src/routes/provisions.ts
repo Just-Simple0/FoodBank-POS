@@ -5,6 +5,7 @@ import type { Client, Pool } from "../db.js";
 import { withTx } from "../db.js";
 import { HttpError } from "../errors.js";
 import { requireAccess, type AccessDeps } from "../gate.js";
+import { idParam, list, rowId, rowIdText } from "../input.js";
 import { dayKey, kstDate, periodKey, quarterKey } from "../kst.js";
 import { categoryViolations, fromTenths, POINT_LIMIT, toTenths, type Violation } from "../points.js";
 import { hasRrn } from "../customer-data.js";
@@ -34,7 +35,10 @@ import { loadPolicies } from "./products.js";
 const EXCHANGE_DAYS = 50;
 const LIMIT_TENTHS = POINT_LIMIT * 10;
 
+/** 한 상품의 최대 수량. */
 const MAX_QTY = 999;
+/** 한 제공의 최대 줄 수. */
+const MAX_LINES = 200;
 const quantity = z.number().int().min(1).max(MAX_QTY);
 /** 화면이 보여 주고 확인받은 분류 한도 초과 목록. 그사이 정책이 바뀌어 목록이 달라지면 다시 묻는다. */
 const seenViolation = z.union([
@@ -42,7 +46,7 @@ const seenViolation = z.union([
   z.object({ category: z.string().max(200), mode: z.literal("price"), limit: z.number(), price: z.number(), quantity: z.number() }),
 ]);
 const confirmSchema = z
-  .object({ categoryLimits: z.array(seenViolation).max(500).default([]), lifeloveRepeat: z.boolean().default(false) })
+  .object({ categoryLimits: list(seenViolation, 0, 500).default([]), lifeloveRepeat: z.boolean().default(false) })
   .default({});
 
 const violationKey = (v: Violation) => JSON.stringify([v.category, v.mode, v.mode === "price" ? v.price : null, v.limit, v.quantity]);
@@ -67,8 +71,8 @@ const note = text()
 
 const createBody = z.object({
   requestId: z.string().uuid(),
-  customerId: z.number().int().positive(),
-  items: z.array(z.object({ productId: z.number().int().positive(), quantity })).min(1).max(200),
+  customerId: rowId,
+  items: list(z.object({ productId: rowId, quantity }), 1, MAX_LINES),
   lifelove: z.boolean().default(false),
   note: note.default(""),
   confirm: confirmSchema,
@@ -76,28 +80,26 @@ const createBody = z.object({
 
 const exchangeBody = z.object({
   version: z.number().int().min(0),
-  items: z
-    .array(
-      z.union([
-        z.object({ productId: z.number().int().positive(), quantity }).strict(),
-        // 상품이 지워져 상품 id가 없는 원래 품목을 그대로 두고 싶을 때
-        z.object({ originalItemId: z.number().int().positive(), quantity }).strict(),
-      ]),
-    )
-    .min(1)
-    .max(200),
+  items: list(
+    z.union([
+      z.object({ productId: rowId, quantity }).strict(),
+      // 상품이 지워져 상품 id가 없는 원래 품목을 그대로 두고 싶을 때
+      z.object({ originalItemId: rowId, quantity }).strict(),
+    ]),
+    1,
+    MAX_LINES,
+  ),
   /** 보내면 비고를 이 값으로 고친다(빈 글자는 지우기). 보내지 않으면 그대로. */
   note: note.optional(),
   confirm: confirmSchema,
 });
 
-const idParam = z.object({ id: z.coerce.number().int().positive() });
 
 const editBody = z.object({
   version: z.number().int().min(0),
-  customerId: z.number().int().positive().optional(),
+  customerId: rowId.optional(),
   /** 고객을 맞바꿀 제공(같은 달). customerId 대신 보낸다. */
-  swapWith: z.object({ id: z.number().int().positive(), version: z.number().int().min(0) }).optional(),
+  swapWith: z.object({ id: rowId, version: z.number().int().min(0) }).optional(),
   handledBy: text().pipe(z.string().trim().max(100)).optional(),
   /** 바꿀 고객이 이 분기에 이미 생명사랑을 받았다는 경고를 화면에서 확인했는지. */
   confirm: z.object({ lifeloveRepeat: z.boolean().default(false) }).default({}),
@@ -359,7 +361,7 @@ export function provisionsRouter(pool: Pool, deps: AccessDeps, now: () => Date):
 
   // 교환할 수 있는(최근 50일) 이 고객의 제공 목록. 최근 것부터.
   r.get("/exchangeable", async (req, res) => {
-    const { customerId } = z.object({ customerId: z.coerce.number().int().positive() }).parse(req.query);
+    const { customerId } = z.object({ customerId: rowIdText }).parse(req.query);
     const cust = await pool.query<{ status: string }>("SELECT status FROM customers WHERE id = $1", [customerId]);
     if (!visibleTo(req.access!, cust.rows[0]?.status)) throw notFound();
     // 목록(합계·버전)과 품목을 한 시점에서 읽는다. 그사이 다른 자리에서 교환해도 섞이지 않게.
