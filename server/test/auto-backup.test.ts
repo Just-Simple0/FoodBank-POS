@@ -7,7 +7,7 @@ import { PassThrough, Writable } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import { after, afterEach, before, beforeEach, describe, it } from "node:test";
 import pg from "pg";
-import { checkOldBackups, nightlyDue, runBackup, startBackupSchedule } from "../src/auto-backup.js";
+import { autoBackupFileName, checkOldBackups, nightlyDue, nightlyToPrune, pruneNightlyBackups, runBackup, startBackupSchedule } from "../src/auto-backup.js";
 import { createDecryptor, DumpFailedError, DumpUnavailableError, pgDumpSource, type DumpRun, type DumpSource } from "../src/backup.js";
 import type { Pool } from "../src/db.js";
 import { provisionDatabase } from "../src/ops/setup.js";
@@ -236,9 +236,9 @@ describe("예약", () => {
     assert.equal(await nightlyDue(pool, at("2026-12-17T17:30:00Z"), 120), true);
   });
 
-  it("3년 지난 자동 백업 파일 알림: 개수에 맞추고 0이면 닫으며, 파일은 지우지 않는다", async () => {
+  it("앱이 지우지 않는 3년 지난 백업 알림: 개수에 맞추고 0이면 닫으며, 파일은 지우지 않는다", async () => {
     const now = at("2026-12-17T03:00:00Z");
-    fs.writeFileSync(path.join(dir, "foodbank-pos-nightly-20231201-0200.posbak"), "a");
+    fs.writeFileSync(path.join(dir, "foodbank-pos-manual-20231201-0200.posbak"), "a");
     fs.writeFileSync(path.join(dir, "foodbank-pos-update-20231210-1000.posbak"), "b");
     fs.writeFileSync(path.join(dir, "foodbank-pos-nightly-20261216-0200.posbak"), "c");
     assert.equal(await checkOldBackups(pool, dir, now), 2);
@@ -247,7 +247,7 @@ describe("예약", () => {
     assert.equal(n[0]!.detail.count, 2);
     assert.equal(fs.readdirSync(dir).length, 3);
 
-    fs.rmSync(path.join(dir, "foodbank-pos-nightly-20231201-0200.posbak"));
+    fs.rmSync(path.join(dir, "foodbank-pos-manual-20231201-0200.posbak"));
     assert.equal(await checkOldBackups(pool, dir, now), 1);
     n = await notices("old_backups");
     assert.equal(n.length, 1);
@@ -324,5 +324,132 @@ describe("pos setup의 DB 준비", () => {
       await adminClient(`DROP DATABASE IF EXISTS ${database} WITH (FORCE)`);
       await adminClient(`DROP ROLE IF EXISTS ${role}`);
     }
+  });
+});
+
+describe("오래된 매일 밤 백업 정리", () => {
+  const DAY = 86_400_000;
+  /** 마지막 날부터 거꾸로 하루 하나씩. */
+  const nights = (last: string, count: number) => Array.from({ length: count }, (_, i) => autoBackupFileName("nightly", new Date(at(last).getTime() - i * DAY)));
+  const left = (names: string[], latest = names[0]!) => {
+    const gone = new Set(nightlyToPrune(names, latest));
+    return names.filter((n) => !gone.has(n));
+  };
+
+  it("최근 30일 치는 모두, 그 전은 열두 달까지 달마다 마지막 하나", () => {
+    const all = nights("2026-12-28T17:00:00Z", 1100);
+    const kept = left(all);
+    assert.deepEqual(kept.slice(0, 30), all.slice(0, 30));
+    assert.equal(kept[29], "foodbank-pos-nightly-20261130-0200.posbak");
+    assert.deepEqual(
+      kept.slice(30).map((n) => /(\d{8})/.exec(n)![1]),
+      ["20261129", "20261031", "20260930", "20260831", "20260731", "20260630", "20260531", "20260430", "20260331", "20260228", "20260131", "20251231"],
+    );
+  });
+
+  it("날마다 지워 가도 달마다 하나씩 남는다", () => {
+    let files: string[] = [];
+    for (let i = 0; i < 800; i++) {
+      const name = autoBackupFileName("nightly", new Date(at("2025-01-01T17:00:00Z").getTime() + i * DAY));
+      files = left([name, ...files]);
+      assert.ok(files.length <= 42);
+    }
+    assert.equal(files.length, 42);
+    assert.equal(new Set(files.slice(30).map((n) => /(\d{6})\d\d-/.exec(n)![1])).size, 12);
+  });
+
+  it("같은 날과 같은 분에 받은 것도 그날 치로 함께 둔다", () => {
+    const day = ["foodbank-pos-nightly-20261229-0200.posbak", "foodbank-pos-nightly-20261229-0200-2.posbak", "foodbank-pos-nightly-20261229-1130.posbak"];
+    const older = nights("2026-12-27T17:00:00Z", 60);
+    const kept = left([...day, ...older], day[2]);
+    assert.equal(kept.length, 3 + 29 + 2);
+    // 한 달에 하나 남길 때는 같은 분이면 순번이 큰 것.
+    const month = ["foodbank-pos-nightly-20261031-0200.posbak", "foodbank-pos-nightly-20261031-0200-10.posbak", "foodbank-pos-nightly-20261031-0200-9.posbak"];
+    const recent = nights("2026-12-28T17:00:00Z", 30);
+    assert.deepEqual(left([...recent, ...month]).slice(30), ["foodbank-pos-nightly-20261031-0200-10.posbak"]);
+  });
+
+  it("오래 꺼져 있었거나 시계가 앞으로 틀어져도 남는 양은 줄지 않는다", () => {
+    const old = nights("2026-06-30T17:00:00Z", 400);
+    const kept = left([autoBackupFileName("nightly", at("2039-01-01T17:00:00Z")), ...old]);
+    assert.equal(kept.length, 30 + 12);
+    assert.deepEqual(kept.slice(1, 30), old.slice(0, 29));
+  });
+
+  it("시계가 뒤로 틀어졌으면 뒤의 때가 적힌 백업을 세지도 지우지도 않는다", () => {
+    const real = nights("2026-12-28T17:00:00Z", 400);
+    assert.deepEqual(nightlyToPrune(["foodbank-pos-nightly-20200101-0200.posbak", ...real], "foodbank-pos-nightly-20200101-0200.posbak"), []);
+    // 앞으로 틀어졌던 때의 파일이 남아 있어도 바로잡은 뒤의 정리는 그대로 된다.
+    const ahead = "foodbank-pos-nightly-20390101-0200.posbak";
+    const kept = left([ahead, ...real], real[0]);
+    assert.equal(kept[0], ahead);
+    assert.equal(kept.length, 1 + 30 + 12);
+  });
+
+  it("이름이 정확히 맞는 매일 밤 백업만 고르고, 방금 만든 파일이 없으면 아무것도 고르지 않는다", () => {
+    const all = nights("2026-12-28T17:00:00Z", 500);
+    const others = [
+      "foodbank-pos-update-20200101-0200.posbak",
+      "foodbank-pos-manual-20200101-0200.posbak",
+      "foodbank-pos-backup-20200101-0200.posbak",
+      "foodbank-pos-nightly-20200101-0200.posbak.part",
+      "foodbank-pos-nightly-20200101-0200 (1).posbak",
+      "foodbank-pos-nightly-20200101-0200-1.posbak",
+      "foodbank-pos-nightly-20201301-0200.posbak",
+      "foodbank-pos-nightly-20200230-0200.posbak",
+      "복사 foodbank-pos-nightly-20200101-0200.posbak",
+      "방문기록.xlsx",
+    ];
+    const gone = nightlyToPrune([...others, ...all], all[0]!);
+    assert.equal(gone.length, 500 - 42);
+    assert.ok(!gone.some((n) => others.includes(n)));
+    assert.deepEqual(nightlyToPrune(all.slice(1), all[0]!), []);
+    assert.deepEqual(nightlyToPrune(all, "foodbank-pos-manual-20261229-0200.posbak"), []);
+  });
+
+  it("지우지 못하면 개수를 알리고, 다음에 다 지우면 알림을 닫는다", async () => {
+    const names = nights("2026-12-28T17:00:00Z", 45);
+    for (const n of names) fs.writeFileSync(path.join(dir, n), "x");
+    const latest = path.join(dir, names[0]!);
+    // 같은 이름의 폴더는 백업이 아니다.
+    fs.mkdirSync(path.join(dir, "foodbank-pos-nightly-20200101-0200.posbak"));
+    const denied = () => {
+      throw Object.assign(new Error("no"), { code: "EPERM" });
+    };
+    const r = await pruneNightlyBackups(pool, latest, denied);
+    assert.deepEqual(r, { removed: 0, failed: 14 });
+    assert.equal(fs.readdirSync(dir).length, 46);
+    let n = await notices("backup_prune_failed");
+    assert.deepEqual(n.map((x) => x.detail), [{ count: 14 }]);
+
+    // 방금 만든 파일이 보이지 않는 목록으로는 지우지도, 알림을 닫지도 않는다.
+    assert.equal(await pruneNightlyBackups(pool, path.join(dir, "foodbank-pos-nightly-20261230-0200.posbak")), null);
+    assert.equal((await notices("backup_prune_failed"))[0]!.resolved_at, null);
+
+    assert.deepEqual(await pruneNightlyBackups(pool, latest), { removed: 14, failed: 0 });
+    n = await notices("backup_prune_failed");
+    assert.equal(n.length, 1);
+    assert.notEqual(n[0]!.resolved_at, null);
+    assert.equal(fs.readdirSync(dir).length, 32);
+
+    assert.equal(await pruneNightlyBackups(pool, path.join(dir, "missing", names[0]!)), null);
+  });
+
+  it("예약된 밤 백업이 성공한 뒤에만 정리하고, 실패한 밤에는 하나도 지우지 않는다", async () => {
+    const names = nights("2026-12-27T17:00:00Z", 45);
+    for (const n of names) fs.writeFileSync(path.join(dir, n), "x");
+    const once = async (dump: DumpSource, now: string) => {
+      const logs: string[] = [];
+      const s = startBackupSchedule({ pool, dump, target: { dir, password: PASSWORD }, at: 120, log: (m) => logs.push(m), firstMs: 1, everyMs: 60_000, now: () => at(now) });
+      for (let i = 0; i < 200 && !logs.length; i++) await new Promise((r) => setTimeout(r, 25));
+      await new Promise((r) => setTimeout(r, 100));
+      await s.stop();
+      return logs;
+    };
+    assert.match((await once(fakeDump([]), "2026-12-28T17:01:00Z"))[0]!, /실패/);
+    assert.equal(fs.readdirSync(dir).length, 45);
+    const logs = await once(fakeDump([Buffer.from("x")]), "2026-12-29T17:01:00Z");
+    assert.match(logs[1] ?? "", /오래된 자동 백업 15개를 지웠어요/);
+    assert.equal(fs.readdirSync(dir).length, 31);
   });
 });

@@ -618,6 +618,7 @@ const NOTIFICATION_LABEL: Record<string, string> = {
   idle_device: "오래 안 쓴 PC",
   backup_exported: "백업 파일 내보냄",
   backup_failed: "백업 실패",
+  backup_prune_failed: "백업 정리",
   old_backups: "오래된 백업",
   update_available: "새 버전",
   update_failed: "업데이트 실패",
@@ -669,9 +670,14 @@ export function notificationText(n: Pick<Notification, "kind" | "detail" | "who"
       const more = failures > 1 ? ` 확인하지 않은 실패가 ${formatCount(failures)}번이에요.` : "";
       return { text: `${when ? `${when} ` : ""}${what}에 실패했어요. ${backupFailText(str(d.reason))}${more}`, tab: null };
     }
+    case "backup_prune_failed":
+      return {
+        text: `백업은 됐지만, 오래된 자동 백업 파일 ${formatCount(Number(d.count) || 0)}개를 지우지 못했어요. 다음 백업 때 다시 해 봐요. 계속 남으면 메인 PC에서 직접 지우세요.`,
+        tab: null,
+      };
     case "old_backups":
       return {
-        text: `백업 폴더에 3년 지난 자동 백업 파일이 ${formatCount(Number(d.count) || 0)}개 있어요. 필요 없으면 메인 PC에서 직접 지우세요.`,
+        text: `백업 폴더에 3년 지난 백업 파일이 ${formatCount(Number(d.count) || 0)}개 있어요. 앱이 저절로 지우지 않으니, 필요 없으면 메인 PC에서 직접 지우세요.`,
         tab: null,
       };
     case "update_available":

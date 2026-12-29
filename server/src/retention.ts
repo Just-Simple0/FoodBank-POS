@@ -227,11 +227,11 @@ async function syncPurgeNotice(c: Client, day: string, resolvedBy: number | null
 }
 
 /**
- * 건수 알림(3년 지난 기록·오래된 백업 파일)을 지금 건수에 맞춘다. 열린 알림이 있으면 내용을 고치고, 0이면 닫는다.
+ * 건수 알림(3년 지난 기록·오래된 백업 파일·지우지 못한 백업)을 지금 건수에 맞춘다. 열린 알림이 있으면 내용을 고치고, 0이면 닫는다.
  * 없고 1건 이상이면 새로 남긴다. 누가 정리해서 0이 됐으면 그 사람이 확인한 것으로.
  */
 async function syncCountNotice(c: Client, kind: string, count: number, detail: Record<string, unknown>, resolvedBy: number | null = null) {
-  const full = kind === "old_backups" ? { ...detail, count } : detail;
+  const full = kind === "old_backups" || kind === "backup_prune_failed" ? { ...detail, count } : detail;
   if (count === 0) {
     await c.query("UPDATE notifications SET resolved_by = $2, resolved_at = now() WHERE kind = $1 AND resolved_at IS NULL", [kind, resolvedBy]);
     return;
@@ -245,6 +245,14 @@ export async function syncOldBackupsNotice(pool: Pool, count: number, day: strin
   await withTx(pool, async (c) => {
     await c.query(RETENTION_LOCK);
     await syncCountNotice(c, "old_backups", count, { cutoff: day });
+  });
+}
+
+/** 오래된 매일 밤 백업 가운데 지우지 못한 파일 수에 알림을 맞춘다. 다음에 다 지우면 닫는다. */
+export async function syncBackupPruneNotice(pool: Pool, failed: number): Promise<void> {
+  await withTx(pool, async (c) => {
+    await c.query(RETENTION_LOCK);
+    await syncCountNotice(c, "backup_prune_failed", failed, {});
   });
 }
 

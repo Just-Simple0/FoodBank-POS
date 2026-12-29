@@ -8,7 +8,7 @@ import { createDecryptor, createEncryptor, DumpFailedError, DumpUnavailableError
 import { clearPastCounter } from "./counter-store.js";
 import type { Pool } from "./db.js";
 import { KST_OFFSET_MS } from "./kst.js";
-import { cutoffDay, syncOldBackupsNotice } from "./retention.js";
+import { cutoffDay, syncBackupPruneNotice, syncOldBackupsNotice } from "./retention.js";
 
 /**
  * 매일 밤 자동 백업과 업데이트 전 백업(설계 5·6장).
@@ -18,7 +18,8 @@ import { cutoffDay, syncOldBackupsNotice } from "./retention.js";
  * - 다 쓴 파일은 처음부터 끝까지 다시 풀어 보아(버리면서) 정말 되살릴 수 있는지 확인한 뒤에만 이름을 붙인다.
  * - 폴더(디스크)가 없거나 실패하면 책임자 알림(backup_failed). 폴더를 대신 만들지 않는다: 디스크가 빠진 자리에
  *   다른 디스크가 같은 글자로 잡혔을 때 엉뚱한 곳에 쌓이지 않게.
- * - 앱은 백업 파일을 지우지 않는다. 3년 넘은 파일은 알림(old_backups)만 남긴다.
+ * - 매일 밤 백업(nightly)만 앱이 정리한다: 최근 30일 치는 모두, 그 전은 달마다 하나씩 열두 달. 새 백업을 확인까지 마친 밤에만 지운다.
+ *   업데이트 전 백업과 직접 받은 백업은 지우지 않고, 3년 넘으면 알림(old_backups)만 남긴다.
  */
 
 type BackupKind = "nightly" | "update" | "manual";
@@ -59,16 +60,69 @@ function freeBackupFileName(dir: string, kind: BackupKind, now: Date): string {
   throw new BackupRunError("write_failed", "같은 분에 받은 백업이 너무 많아요. 잠시 뒤 다시 하세요.");
 }
 
-const AUTO_NAME = /^foodbank-pos-(nightly|update|manual)-(\d{4})(\d{2})(\d{2})-\d{4}(?:-\d+)?\.posbak$/;
+const KEPT_NAME = /^foodbank-pos-(update|manual)-(\d{4})(\d{2})(\d{2})-\d{4}(?:-\d+)?\.posbak$/;
 
-/** 폴더 안 자동 백업 파일 중 기준일('YYYY-MM-DD')보다 앞선 날짜의 개수. 이름으로만 판단한다(내려받은 백업 등 다른 파일은 세지 않음). */
+/** 앱이 지우지 않는 백업(업데이트 전, pos backup) 중 기준일('YYYY-MM-DD')보다 앞선 날짜의 개수. 이름으로만 판단한다(내려받은 백업 등 다른 파일은 세지 않음). */
 export function countOldBackupFiles(names: string[], day: string): number {
   let n = 0;
   for (const name of names) {
-    const m = AUTO_NAME.exec(name);
+    const m = KEPT_NAME.exec(name);
     if (m && `${m[2]}-${m[3]}-${m[4]}` < day) n++;
   }
   return n;
+}
+
+/** 매일 밤 백업에서 남기는 양: 백업이 있는 최근 날 수, 그 전에 하나씩 남기는 달 수. */
+const KEEP_DAYS = 30;
+const KEEP_MONTHS = 12;
+
+const NIGHTLY_NAME = /^foodbank-pos-nightly-(\d{8})-(\d{4})(?:-([2-9]|[1-9]\d))?\.posbak$/;
+
+/** 이름에 적힌 때('YYYYMMDDHHmm')와 순번. 매일 밤 백업의 이름이 아니거나 없는 날짜면 null. */
+function nightlyStamp(name: string): { at: string; n: number } | null {
+  const m = NIGHTLY_NAME.exec(name);
+  if (!m) return null;
+  const at = m[1]! + m[2]!;
+  const iso = `${at.slice(0, 4)}-${at.slice(4, 6)}-${at.slice(6, 8)}T${at.slice(8, 10)}:${at.slice(10, 12)}`;
+  const d = new Date(`${iso}Z`);
+  // 13월이나 2월 30일처럼 없는 때를 적은 이름은 앱이 붙인 것이 아니다.
+  if (Number.isNaN(d.getTime()) || d.toISOString().slice(0, 16) !== iso) return null;
+  return { at, n: m[3] ? Number(m[3]) : 1 };
+}
+
+/**
+ * 방금 확인까지 마친 매일 밤 백업(latest)을 기준으로 지울 옛 파일 이름을 고른다.
+ * 지금 시각에서 날을 세지 않고 있는 백업을 센다: 백업이 있는 최근 30일 치와, 그 전의 열두 달은 달마다 마지막 하나.
+ * 그래서 PC가 오래 꺼져 있었거나 시계가 앞으로 틀어져도 남는 양이 줄지 않는다.
+ * latest보다 뒤의 때가 적힌 파일(시계가 틀어졌을 때의 것)은 세지도 지우지도 않는다.
+ */
+export function nightlyToPrune(names: string[], latest: string): string[] {
+  const now = nightlyStamp(latest);
+  if (!now) return [];
+  const files = names
+    .flatMap((name) => {
+      const s = nightlyStamp(name);
+      return s && (s.at < now.at || (s.at === now.at && s.n <= now.n)) ? [{ name, ...s }] : [];
+    })
+    .sort((a, b) => b.at.localeCompare(a.at) || b.n - a.n);
+  // 방금 만든 파일이 목록에 없으면 다른 폴더를 읽은 것일 수 있다: 아무것도 지우지 않는다.
+  if (files[0]?.name !== latest) return [];
+  const days = new Set<string>();
+  const months = new Set<string>();
+  return files
+    .filter(({ at }) => {
+      const day = at.slice(0, 8);
+      if (days.has(day)) return false;
+      if (days.size < KEEP_DAYS) {
+        days.add(day);
+        return false;
+      }
+      const month = at.slice(0, 6);
+      if (months.has(month) || months.size >= KEEP_MONTHS) return true;
+      months.add(month);
+      return false;
+    })
+    .map((f) => f.name);
 }
 
 const errMessage = (err: unknown) => (err instanceof Error ? err.message : String(err));
@@ -270,7 +324,7 @@ export async function nightlyDue(pool: Pool, now: Date, at: number): Promise<boo
   return !last || last.getTime() < lastSlot(now, at).getTime();
 }
 
-/** 폴더 안의 3년 넘은 자동 백업 파일을 세어 알림을 맞춘다. 폴더를 못 읽으면(디스크 없음) 알림을 건드리지 않는다. */
+/** 폴더 안의 3년 넘은 백업 파일(앱이 지우지 않는 것)을 세어 알림을 맞춘다. 폴더를 못 읽으면(디스크 없음) 알림을 건드리지 않는다. */
 export async function checkOldBackups(pool: Pool, dir: string, now: Date): Promise<number | null> {
   let names: string[];
   try {
@@ -282,6 +336,38 @@ export async function checkOldBackups(pool: Pool, dir: string, now: Date): Promi
   const count = countOldBackupFiles(names, day);
   await syncOldBackupsNotice(pool, count, day);
   return count;
+}
+
+/**
+ * 새로 받아 확인까지 마친 매일 밤 백업(file)이 있는 폴더에서 오래된 매일 밤 백업을 지운다.
+ * 폴더를 못 읽거나 그 파일이 보이지 않으면 아무것도 하지 않는다. 지우지 못한 파일은 두고 알림(backup_prune_failed)에 개수만 남기며, 다음 밤에 다시 해 본다.
+ */
+export async function pruneNightlyBackups(pool: Pool, file: string, remove: (f: string) => void = fs.unlinkSync): Promise<{ removed: number; failed: number } | null> {
+  const dir = path.dirname(file);
+  let names: string[];
+  try {
+    names = fs
+      .readdirSync(dir, { withFileTypes: true })
+      .filter((e) => e.isFile())
+      .map((e) => e.name);
+  } catch {
+    return null;
+  }
+  // 방금 만든 파일이 보이지 않으면 믿을 수 없는 목록이다: 지우지도, 지난번에 지우지 못했다는 알림을 닫지도 않는다.
+  if (!names.includes(path.basename(file))) return null;
+  let removed = 0;
+  let failed = 0;
+  for (const name of nightlyToPrune(names, path.basename(file))) {
+    try {
+      remove(path.join(dir, name));
+      removed++;
+    } catch (err) {
+      // 그사이 없어진 파일은 지운 셈이다.
+      if ((err as NodeJS.ErrnoException).code !== "ENOENT") failed++;
+    }
+  }
+  await syncBackupPruneNotice(pool, failed);
+  return { removed, failed };
 }
 
 interface ScheduleOptions {
@@ -316,8 +402,12 @@ export function startBackupSchedule(o: ScheduleOptions): { stop: () => Promise<v
       const t = now();
       if (await nightlyDue(o.pool, t, o.at)) {
         const r = await runBackup(o.pool, o.dump, o.target, "nightly", t, { notifyOnFail: true, signal: abort.signal });
-        if (r.ok) log(`자동 백업 완료: ${path.basename(r.file)} (${r.size} bytes)`);
-        else log(`자동 백업 ${r.reason === "aborted" ? "중단" : `실패(${r.reason})`}: ${r.message}`);
+        if (r.ok) {
+          log(`자동 백업 완료: ${path.basename(r.file)} (${r.size} bytes)`);
+          const p = await pruneNightlyBackups(o.pool, r.file);
+          if (p?.removed) log(`오래된 자동 백업 ${p.removed}개를 지웠어요.`);
+          if (p?.failed) log(`오래된 자동 백업 ${p.failed}개를 지우지 못했어요.`);
+        } else log(`자동 백업 ${r.reason === "aborted" ? "중단" : `실패(${r.reason})`}: ${r.message}`);
       }
       if (!abort.signal.aborted) await checkOldBackups(o.pool, o.target.dir, t);
     } catch (err) {

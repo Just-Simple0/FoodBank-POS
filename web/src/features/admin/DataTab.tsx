@@ -191,6 +191,7 @@ function FullBackup() {
             으로 푼 뒤 pg_restore로 해요. 앱 화면에는 없어요.
           </li>
           <li>매일 밤 자동 백업은 메인 PC가 해요(기본 02:00). 실패하면 알림이 와요.</li>
+          <li>자동 백업은 최근 30일 치를 모두 두고, 그 전은 1년까지 매달 하나씩만 남겨요. 직접 받은 백업은 지우지 않아요.</li>
         </ul>
         <div className="flex flex-wrap items-center gap-3">
           <Button type="submit" variant="primary" icon="dl" pending={busy}>

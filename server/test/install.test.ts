@@ -204,7 +204,7 @@ describe("자동 백업 예약", () => {
     assert.equal(lastSlot(new Date("2026-12-17T06:00:00Z"), 120).toISOString(), "2026-12-16T17:00:00.000Z");
   });
 
-  it("파일 이름과 3년 지난 파일 세기(자동 백업 이름만)", () => {
+  it("파일 이름과 3년 지난 파일 세기(앱이 지우지 않는 백업만)", () => {
     assert.equal(autoBackupFileName("nightly", new Date("2026-12-16T17:00:00Z")), "foodbank-pos-nightly-20261217-0200.posbak");
     assert.equal(autoBackupFileName("manual", new Date("2026-12-16T17:00:00Z"), 2), "foodbank-pos-manual-20261217-0200-2.posbak");
     const names = [
@@ -217,7 +217,7 @@ describe("자동 백업 예약", () => {
       "foodbank-pos-nightly-20231214-0200.posbak.part",
       "notes.txt",
     ];
-    assert.equal(countOldBackupFiles(names, "2023-12-16"), 3);
+    assert.equal(countOldBackupFiles(names, "2023-12-16"), 2);
   });
 
   it("설정: 폴더가 있으면 암호와 시각을 확인", () => {
