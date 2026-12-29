@@ -46,7 +46,7 @@ describe("직원 고르기", () => {
         const { pin } = JSON.parse(String(init?.body));
         if (pin !== "482913") return { status: 401, body: { error: "WRONG_PIN", message: "PIN이 맞지 않아요.", details: { remaining: 3 } } };
         state = picked();
-        return { body: { ok: true } };
+        return { body: { ok: true, sessionId: state.pin!.id } };
       },
     });
     renderApp();
@@ -149,7 +149,7 @@ describe("직원 고르기", () => {
         const id = JSON.parse(String(init?.body)).userId as number;
         const s = STAFF.find((x) => x.id === id)!;
         state = picked({ user: { id, displayName: s.name, role: s.role, status: "active" }, pin: { id: ++session, mustChange: false, idleMs: 10 * MIN } });
-        return { body: { ok: true } };
+        return { body: { ok: true, sessionId: state.pin!.id } };
       },
     });
     const { router } = renderApp("/products");
@@ -177,7 +177,7 @@ describe("직원 고르기", () => {
         new Promise((resolve) => {
           answer = () => {
             state = picked();
-            resolve({ body: { ok: true } });
+            resolve({ body: { ok: true, sessionId: state.pin!.id } });
           };
         }),
     });
@@ -213,7 +213,7 @@ describe("잠긴 줄 모르고 바코드를 찍으면", () => {
       "POST /api/pin/login": (init) => {
         if (JSON.parse(String(init?.body)).pin !== "482913") return { status: 401, body: { error: "WRONG_PIN", message: "x", details: { remaining: 4 } } };
         state = picked();
-        return { body: { ok: true } };
+        return { body: { ok: true, sessionId: state.pin!.id } };
       },
     });
     renderApp();
@@ -287,12 +287,13 @@ describe("들어가다 막혔을 때", () => {
     const u = userEvent.setup();
     let state: Me = beforePin(mainPc);
     let down = false;
+    let session = 30;
     mockFetch({
       "GET /api/me": () => (down ? { status: 503, body: { error: "DB_UNAVAILABLE", message: "잠시 뒤 다시 해 주세요." } } : { body: state }),
       "GET /api/pin/staff": () => ({ body: { staff: STAFF } }),
       "POST /api/pin/login": () => {
-        state = picked();
-        return { body: { ok: true } };
+        state = picked({ pin: { id: ++session, mustChange: false, idleMs: 10 * MIN } });
+        return { body: { ok: true, sessionId: state.pin!.id } };
       },
     });
     renderApp();
@@ -336,7 +337,7 @@ describe("책임자만 쓰는 PC", () => {
       "GET /api/pin/staff": () => ({ body: { staff: boss() } }),
       "POST /api/pin/login": () => {
         state = picked({ user: { id: 3, displayName: "박관리", role: "manager", status: "active" }, device: own.device });
-        return { body: { ok: true } };
+        return { body: { ok: true, sessionId: state.pin!.id } };
       },
     });
     renderApp();
@@ -429,10 +430,10 @@ describe("책임자만 쓰는 PC", () => {
     async function overtaken(lock: () => Answer | Promise<Answer>) {
       vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"], shouldAdvanceTime: true });
       const u = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
-      const at = { staff: [lee], me: own as Me };
+      const at = { staff: [lee], me: own as Me, down: false };
       const waiting: ((r: Answer | Promise<Answer>) => void)[] = [];
       const routes = () => ({
-        "GET /api/me": () => ({ body: at.me }),
+        "GET /api/me": () => (at.down ? { status: 503, body: { error: "BUSY", message: "x" } } : { body: at.me }),
         "GET /api/pin/staff": () => ({ body: { staff: at.staff } }),
         "POST /api/pin/lock": lock,
         "POST /api/pin/login": () => new Promise<Answer>((r) => waiting.push(r)),
@@ -489,6 +490,45 @@ describe("책임자만 쓰는 PC", () => {
       await shut(minute);
     });
 
+    it("로그인을 보내 둔 채 새로 고쳐도 그 세션을 닫았다는 답을 받을 때까지 열지 않는다", async () => {
+      let up = false;
+      const { at, minute } = await overtaken(() => {
+        if (up) at.me = own;
+        return up ? { status: 200, body: { ok: true } } : { status: 503, body: { error: "BUSY", message: "x" } };
+      });
+      const unsure = () => window.localStorage.getItem("pos.pin.unsure");
+      expect(unsure()).toBe("1");
+      at.me = inside(41, lee);
+      await reload();
+      await shut(minute);
+      expect(unsure()).toBe("1");
+      up = true;
+      await reload();
+      await waitFor(() => expect(unsure()).toBeNull());
+      await shut(minute);
+    });
+
+    it("닫았다고 해도 내 상태를 새로 받지 못했으면 문을 놓아주지 않는다", async () => {
+      const { at, answer, minute } = await overtaken(() => ({ status: 200, body: { ok: true } }));
+      at.me = inside(41, lee);
+      await shut(minute);
+      at.down = true;
+      await answer(Promise.reject(new TypeError("Failed to fetch")));
+      await shut(minute);
+      expect(window.localStorage.getItem("pos.pin.unsure")).toBe("1");
+    });
+
+    it("서버가 알려 준 세션이 방금 연 것이 아니면 열지 않는다", async () => {
+      const { at, answer, u, waiting, minute } = await overtaken(() => ({ status: 200, body: { ok: true } }));
+      await answer({ status: 401, body: { error: "WRONG_PIN", message: "x", details: { remaining: 3 } } });
+      await u.keyboard("222222{Enter}");
+      await waitFor(() => expect(waiting).toHaveLength(2));
+      at.me = inside(43, lee);
+      await answer({ status: 200, body: { ok: true, sessionId: 42 } });
+      expect(await screen.findByText("들어가지 못했어요. 다시 눌러 주세요.")).toBeInTheDocument();
+      await shut(minute);
+    });
+
     it("로그인의 답을 받지 못했으면 세션을 닫을 때까지, 새로 고쳐도 열지 않는다", async () => {
       let ok = false;
       const { at, answer, minute, calls } = await overtaken(() => {
@@ -503,7 +543,7 @@ describe("책임자만 쓰는 PC", () => {
       expect(locks()).toBe(1);
       ok = true;
       await reload();
-      await waitFor(() => expect(window.sessionStorage.getItem("pos.pin.unsure")).toBeNull());
+      await waitFor(() => expect(window.localStorage.getItem("pos.pin.unsure")).toBeNull());
       expect(locks()).toBeGreaterThan(1);
       await shut(minute);
     });
@@ -616,7 +656,7 @@ describe("잠금", () => {
       "POST /api/pin/lock": () => ({ status: 503, body: { error: "DB_UNAVAILABLE", message: "잠시 뒤 다시 해 주세요." } }),
       "POST /api/pin/login": () => {
         state = picked({ pin: { id: 32, mustChange: false, idleMs: 10 * MIN } });
-        return { body: { ok: true } };
+        return { body: { ok: true, sessionId: state.pin!.id } };
       },
     });
     renderApp();
@@ -722,7 +762,7 @@ describe("잠금", () => {
         }),
       "POST /api/pin/login": () => {
         state = picked({ user: { id: 3, displayName: "박관리", role: "manager", status: "active" }, pin: { id: 32, mustChange: false, idleMs: 5 * MIN } });
-        return { body: { ok: true } };
+        return { body: { ok: true, sessionId: state.pin!.id } };
       },
     });
     renderApp();
@@ -752,7 +792,7 @@ describe("잠금", () => {
       "POST /api/pin/lock": () => new Promise(() => {}),
       "POST /api/pin/login": () => {
         state = picked({ user: { id: 3, displayName: "박관리", role: "manager", status: "active" }, pin: { id: 32, mustChange: false, idleMs: 5 * MIN } });
-        return { body: { ok: true } };
+        return { body: { ok: true, sessionId: state.pin!.id } };
       },
     });
     renderApp();
