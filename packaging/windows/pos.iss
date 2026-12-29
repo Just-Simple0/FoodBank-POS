@@ -1,11 +1,12 @@
 ﻿; FoodBank POS .exe 설치 파일(설계 6장). tools/release/installer.mjs가 /DAppVersion, /DStageDir을 넘겨 만든다.
 ;
-; 처음 설치: 파일을 깔고, 마법사에서 받은 첫 책임자·백업 폴더로 pos setup --service를 보이는 창에서 돌린다
-;            (백업 암호는 그 창에만 보이고 어디에도 저장하지 않는다).
+; 처음 설치: 파일을 깐 뒤 마법사 화면(wizard.iss)이 이어서 PC 준비, Tailscale 로그인, 처음 설정, 서비스 등록까지 한다.
+;            화면은 숨긴 도우미(pos installer <단계>)가 쓰는 상태 파일을 읽어 바뀐다. 백업 암호는 마지막 화면에만 보인다.
+;            설정 전에 그만두면 파일만 깔린 채 끝나고, 설치 파일을 다시 실행하면(pos.env가 없으므로) 처음 설치로 이어진다.
 ; 업데이트:  pos update가 /VERYSILENT /SUPPRESSMSGBOXES /NORESTART /UPDATER=1로 조용히 실행한다. 파일만 바꾼다.
-; 다시 설치: 지운 뒤(데이터는 남음) 다시 깔면 파일을 깔고 서비스만 다시 등록한다.
+; 다시 설치: 지운 뒤(데이터는 남음) 다시 깔면 파일을 깔고 서비스만 다시 등록한다(pos installer repair).
 ; 지우기:    서비스 등록을 지우고 프로그램 파일만 지운다. 데이터·설정·백업(%ProgramData%\FoodBankPOS)은 남긴다.
-; 시험 설치: /TESTINSTALL=1을 붙여 처음 설치하면 pos setup --test-install로 설정한다(개발자 확인용, 시험용 합성 데이터를 넣을 수 있다).
+; 시험 설치: /TESTINSTALL=1을 붙여 처음 설치하면 --test-install로 설정한다(개발자 확인용, 시험용 합성 데이터를 넣을 수 있다).
 ; 조용히 실행(/VERYSILENT)하면 파일만 깐다(처음 설정은 관리자 권한 PowerShell에서 pos setup). 마법사 입력 확인도 건너뛴다.
 ; Visual C++ 런타임: PostgreSQL 실행 파일에 필요하다(14.<VCMinMinor> 이상, installer.mjs가 PostgreSQL 파일의 빌드 도구 버전으로 정함).
 ;   파일을 바꾸기 전(PrepareToInstall) 없거나 오래됐으면 함께 넣은 vc_redist.x64.exe를 조용히 깐다(업데이트 때도).
@@ -95,8 +96,6 @@ type
 
 var
   Mode: TMode;
-  ManagerPage: TInputQueryWizardPage;
-  BackupPage: TInputDirWizardPage;
 
 function IsUpdater: Boolean;
 begin
@@ -137,79 +136,42 @@ begin
     Mode := modeReinstall;
 end;
 
+#include "wizard.iss"
+
+{ 조용히 실행하면 화면을 만들지 않는다. Inno는 조용히 실행해도 페이지마다 아래 함수들을 불러 넘기므로, 거기서도 바로 돌아간다
+  (빈 입력을 확인해 창을 띄우면 아무도 닫지 못해 멈춘다). }
+function HasPages: Boolean;
+begin
+  Result := (Mode <> modeUpdate) and not WizardSilent;
+end;
+
 procedure InitializeWizard;
 begin
-  if Mode <> modeFresh then
-    exit;
-  if IsTestInstall then
-    WizardForm.Caption := WizardForm.Caption + ' (시험 설치)';
-  ManagerPage := CreateInputQueryPage(wpSelectTasks, '첫 책임자', '이 앱을 처음 관리할 사람',
-    '그 사람이 Tailscale에 로그인하는 계정을 적으세요. 이 계정으로 접속하면 관리 화면을 쓸 수 있어요. 다른 직원은 나중에 관리 화면에서 승인해요.');
-  ManagerPage.Add('Tailscale 로그인 계정(예: manager@example.com):', False);
-  ManagerPage.Add('이름(비워도 돼요):', False);
-  BackupPage := CreateInputDirPage(ManagerPage.ID, '매일 밤 백업', '백업 파일을 둘 폴더',
-    '매일 밤 DB를 암호를 건 백업 파일로 남겨요. 메인 PC가 고장 나도 남도록 외장 디스크를 권해요. 나중에 바꿀 수 있어요.',
-    False, '');
-  BackupPage.Add('');
-  BackupPage.Values[0] := DataDir + '\backups';
+  if HasPages then
+    CreateWizardPages;
 end;
 
-function ValidLogin(S: String): Boolean;
-var
-  At, I: Integer;
+function ShouldSkipPage(PageID: Integer): Boolean;
 begin
-  At := Pos('@', S);
-  Result := (At > 1) and (At < Length(S)) and (Pos('@', Copy(S, At + 1, Length(S))) = 0);
-  for I := 1 to Length(S) do
-    if (S[I] = ' ') or (S[I] = '"') or (S[I] = #9) then
-      Result := False;
-end;
-
-function AbsoluteDir(S: String): Boolean;
-begin
-  Result := ((Length(S) >= 3) and (S[2] = ':') and (S[3] = '\')) or (Copy(S, 1, 2) = '\\');
+  Result := HasPages and SkipWizardPage(PageID);
 end;
 
 function NextButtonClick(CurPageID: Integer): Boolean;
-var
-  Dir: String;
 begin
   Result := True;
-  { 조용히 실행하면 Inno가 페이지마다 이 함수를 불러 넘긴다. 빈 입력을 확인해 창을 띄우면 아무도 닫지 못해 멈춘다. }
-  if (Mode <> modeFresh) or WizardSilent then
-    exit;
-  if CurPageID = ManagerPage.ID then
-  begin
-    ManagerPage.Values[0] := Trim(ManagerPage.Values[0]);
-    ManagerPage.Values[1] := Trim(ManagerPage.Values[1]);
-    if not ValidLogin(ManagerPage.Values[0]) then
-    begin
-      SuppressibleMsgBox('Tailscale 로그인 계정을 이름@도메인 모양으로 적으세요(예: manager@example.com).', mbError, MB_OK, IDOK);
-      Result := False;
-    end
-    else if Pos('"', ManagerPage.Values[1]) > 0 then
-    begin
-      SuppressibleMsgBox('이름에 큰따옴표(")는 쓸 수 없어요.', mbError, MB_OK, IDOK);
-      Result := False;
-    end;
-  end
-  else if CurPageID = BackupPage.ID then
-  begin
-    Dir := Trim(BackupPage.Values[0]);
-    if (Pos('"', Dir) > 0) or not AbsoluteDir(Dir) then
-    begin
-      SuppressibleMsgBox('백업 폴더를 D:\FoodBankPOS-backup처럼 드라이브부터 적으세요.', mbError, MB_OK, IDOK);
-      Result := False;
-    end;
-  end;
+  if HasPages then
+    Result := LeaveWizardPage(CurPageID);
 end;
 
-{ 명령줄 인수 하나. 끝의 \는 닫는 따옴표를 먹지 않게 두 번 쓴다. }
-function Quote(S: String): String;
+procedure CurPageChanged(CurPageID: Integer);
 begin
-  if (Length(S) > 0) and (S[Length(S)] = '\') then
-    S := S + '\';
-  Result := '"' + S + '"';
+  if HasPages then
+    EnterWizardPage(CurPageID);
+end;
+
+procedure DeinitializeSetup;
+begin
+  StopTimer;
 end;
 
 function PathHas(Paths, Dir: String): Boolean;
@@ -303,65 +265,12 @@ begin
     'https://aka.ms/vs/17/release/vc_redist.x64.exe 를 받아 깐 뒤 이 설치 파일을 다시 실행하세요. 프로그램 파일은 바꾸지 않았어요.', [VCMinMinor, Code]);
 end;
 
-procedure RunFirstSetup;
-var
-  Node, Cli, Params, Again: String;
-  Code: Integer;
-begin
-  Node := ExpandConstant('{app}\node\node.exe');
-  Cli := ExpandConstant('{app}\app\server\dist\cli.js');
-  Params := Quote(Cli) + ' setup --manager ' + Quote(ManagerPage.Values[0]) + ' --name ' + Quote(ManagerPage.Values[1]) +
-    ' --backup-dir ' + Quote(Trim(BackupPage.Values[0])) + ' --service --pause';
-  Again := 'pos setup --service';
-  { 시험 설치는 다시 할 때도 표시를 붙여야 시험용 합성 데이터를 넣을 수 있다. }
-  if IsTestInstall then
-  begin
-    Params := Params + ' --test-install';
-    Again := Again + ' --test-install';
-  end;
-  WizardForm.StatusLabel.Caption := '처음 설정 중… 새로 열린 창의 안내를 따르세요.';
-  if not Exec(Node, Params, DataDir + '\..', SW_SHOWNORMAL, ewWaitUntilTerminated, Code) then
-    Code := -1;
-  { 3(EXIT_SERVICE_PENDING): 설정은 끝났고 서비스 등록만 남았다(pos setup은 설정 파일이 있으면 거절한다).
-    그 밖의 실패는 설정 파일을 쓴 뒤 DB 준비에서 멈췄을 수도 있으니 창에 나온 안내를 먼저 따르게 한다. }
-  if Code = 3 then
-    MsgBox('프로그램을 깔고 처음 설정도 마쳤지만 서비스 등록을 마치지 못했어요.' + #13#10#13#10 +
-      '창에 나온 문제를 고친 뒤 관리자 권한 PowerShell에서 서비스 등록만 다시 하세요:' + #13#10 +
-      'pos service install', mbError, MB_OK)
-  else if Code <> 0 then
-    MsgBox('프로그램은 깔았지만 처음 설정을 마치지 못했어요.' + #13#10#13#10 +
-      '창에 나온 안내대로 고친 뒤(폴더를 치우라고 했다면 먼저 치운 뒤) 관리자 권한 PowerShell에서 다시 하세요:' + #13#10 +
-      Again, mbError, MB_OK);
-end;
-
-procedure RunServiceReinstall;
-var
-  Cmd, Node, Cli, Line: String;
-  Code: Integer;
-begin
-  Node := Quote(ExpandConstant('{app}\node\node.exe'));
-  Cli := Quote(ExpandConstant('{app}\app\server\dist\cli.js'));
-  Cmd := ExpandConstant('{cmd}');
-  { 서비스를 다시 등록한다. 앱이 안 켜지면(DB 구조가 이전 버전) 구조를 맞추고 한 번 더.
-    창은 결과를 읽을 수 있게 멈춘 뒤, 성공이면 0, 둘 다 실패면 1로 끝난다(pause의 종료 코드가 결과를 덮지 않게). }
-  Line := '/c "(' + Node + ' ' + Cli + ' service install || (' + Node + ' ' + Cli + ' migrate && ' + Node + ' ' + Cli +
-    ' service install)) && (echo. & pause & exit 0) || (echo. & pause & exit 1)"';
-  WizardForm.StatusLabel.Caption := '서비스를 다시 등록하는 중… 새로 열린 창의 안내를 따르세요.';
-  if not Exec(Cmd, Line, DataDir + '\..', SW_SHOWNORMAL, ewWaitUntilTerminated, Code) or (Code <> 0) then
-    MsgBox('서비스를 다시 등록하지 못했어요. 관리자 권한 PowerShell에서 pos service install로 하세요.', mbError, MB_OK);
-end;
-
 procedure CurStepChanged(CurStep: TSetupStep);
 begin
-  if CurStep <> ssPostInstall then
-    exit;
-  AddToPath(ExpandConstant('{app}\app'));
-  if WizardSilent then
-    exit;
-  if Mode = modeFresh then
-    RunFirstSetup
-  else if Mode = modeReinstall then
-    RunServiceReinstall;
+  if CurStep = ssPostInstall then
+    AddToPath(ExpandConstant('{app}\app'))
+  else if (CurStep = ssDone) and HasPages then
+    OpenAppAtEnd;
 end;
 
 procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);

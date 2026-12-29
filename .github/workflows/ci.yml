@@ -63,7 +63,7 @@ jobs:
     name: Windows 설치 파일 만들어 깔아 보기
     runs-on: windows-latest
     # 설치 파일이 창을 띄워 기다리면 아무도 닫지 못한다. 멈추면 여기서 끊는다.
-    timeout-minutes: 45
+    timeout-minutes: 70
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -221,3 +221,41 @@ jobs:
           if ($machinePath -split ';' -contains "$root\app") { throw "PATH에 $root\app이 남았어요" }
           if (-not (Test-Path "$env:ProgramData\FoodBankPOS\pos.env")) { throw "설정 파일까지 지워졌어요" }
           if (-not (Test-Path "$env:ProgramData\FoodBankPOS\pgdata\PG_VERSION")) { throw "데이터 폴더까지 지워졌어요" }
+      - name: 설치 마법사를 눌러 보기(그만두기, 처음 설치, 다시 설치)
+        timeout-minutes: 30
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $v = node -p "require('./server/package.json').version"
+          $exe = "release\FoodBankPOS-Setup-$v.exe"
+          $root = "$env:ProgramFiles\FoodBankPOS"
+          $out = Join-Path $env:RUNNER_TEMP 'wizard-screens'
+          $walk = ".\tools\release\wizard-walk.ps1"
+          # 앞 설치의 데이터는 지우지 않고 옆으로 옮겨, 처음 까는 PC처럼 만든다.
+          Rename-Item "$env:ProgramData\FoodBankPOS" 'FoodBankPOS-ci-silent'
+          # 마법사는 기본 포트를 쓴다. 다른 프로그램이 쓰고 있으면 마법사의 잘못이 아니라는 것을 먼저 알린다.
+          foreach ($port in 5432, 3000) {
+            $busy = @(Get-NetTCPConnection -LocalPort $port -State Listen -ErrorAction SilentlyContinue)
+            if ($busy.Count) { throw "$port 포트를 이미 쓰고 있어요($((Get-Process -Id $busy[0].OwningProcess).ProcessName))" }
+          }
+          # 설정 전에 그만두고, 설치 파일을 다시 실행하면 처음 설치로 이어진다.
+          & $walk -Installer $exe -OutDir $out -Mode quit
+          & $walk -Installer $exe -OutDir $out -Mode fresh
+          & "$root\app\pos.cmd" service status
+          if ($LASTEXITCODE -ne 0) { throw "마법사로 설치한 뒤 서비스 상태 확인 실패" }
+          # 지웠다가(데이터는 남음) 다시 깔면 검은 창 없이 서비스만 다시 등록한다.
+          Start-Process "$root\unins000.exe" -ArgumentList '/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART' -Wait
+          for ($i = 0; $i -lt 60 -and (Test-Path "$root\unins000.exe"); $i++) { Start-Sleep -Seconds 2 }
+          if (Test-Path "$root\app") { throw "프로그램 파일이 남았어요" }
+          & $walk -Installer $exe -OutDir $out -Mode reinstall
+          & "$root\app\pos.cmd" service status
+          if ($LASTEXITCODE -ne 0) { throw "다시 설치한 뒤 서비스 상태 확인 실패" }
+      # 화면을 눈으로 보려고 남긴다. 실패했을 때는 멈춘 화면이 들어 있다. 계정과 암호는 이 러너에서 만든 가짜다.
+      - name: 마법사 화면 남기기
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: wizard-screens
+          path: ${{ runner.temp }}/wizard-screens
+          if-no-files-found: ignore
+          retention-days: 14

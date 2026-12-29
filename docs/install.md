@@ -12,7 +12,7 @@
 
 ## 준비
 
-아래에서 절전 끄기와 Tailscale 준비는 설치 마법사가 물어보면서 대신 합니다(아래 "메인 PC 준비 마법사"). 직접 해 두었으면 건너뜁니다.
+아래에서 절전 끄기와 Tailscale 준비는 설치 마법사 화면에서 함께 합니다(아래 "설치 파일(.exe)로 설치"). 직접 해 두었으면 건너뜁니다.
 
 - 절전·최대 절전을 끄고, Windows 업데이트 재부팅은 업무 시간 밖으로 정하세요.
 - 디스크 암호화(BitLocker)를 켜세요.
@@ -22,9 +22,9 @@
 - **Run unattended를 켜세요.** Windows의 Tailscale은 기본으로 로그인한 Windows 사용자 안에서 돌아, 그 사람이 로그아웃하거나 PC가 다시 시작되면 끊깁니다. Tailscale 아이콘 → Preferences → **Run unattended**, 또는 `tailscale set --unattended=true`. 켠 Windows 계정이 이 PC의 Tailscale 설정을 갖게 되어 다른 계정에서는 바꿀 수 없으니 관리자 계정에서 켜세요([Tailscale 문서](https://tailscale.com/docs/how-to/run-unattended)).
 - **노드 키 만료를 끄세요.** 기기 로그인(노드 키)은 기본 **180일** 뒤 만료되고, 그러면 모든 직원이 접속하지 못합니다. 관리 콘솔 → [Machines](https://login.tailscale.com/admin/machines) → 메인 PC 줄의 ⋯ → **Disable key expiry**. 믿는 기기에만 쓰는 설정이라 메인 PC만 끕니다. 직원 PC는 그대로 두고, 만료되면 본인이 다시 로그인합니다.
 
-### 메인 PC 준비 마법사(pos prepare)
+### 남은 준비만 다시 하기(pos prepare)
 
-설치 파일이 여는 검은 창(`pos setup`)이 맨 앞에서 차례로 확인합니다. 이미 된 것은 건너뜁니다. 절전 끄기와 Tailscale 설치는 `y`를 눌렀을 때만 하고, 로그인 화면은 Enter를 누르면 엽니다. 로그인되면 Run unattended는 더 묻지 않고 켭니다. 나중에 남은 것만 다시 하려면 관리자 권한 PowerShell에서 `pos prepare`.
+설치 마법사에서 건너뛰었거나 마지막 화면에 "남은 일"이 나왔으면, 관리자 권한 PowerShell에서 `pos prepare`를 실행합니다. 마법사와 같은 것을 PowerShell 창에서 차례로 확인하고, 이미 된 것은 건너뜁니다. 절전 끄기와 Tailscale 설치는 `y`를 눌렀을 때만 하고, 로그인 화면은 Enter를 누르면 엽니다. 로그인되면 Run unattended는 더 묻지 않고 켭니다.
 
 1. 절전·최대 절전(전원에 꽂혀 있을 때) 끄기
 2. Tailscale이 없으면 설치: winget의 `Tailscale.Tailscale`, 안 되면 pkgs.tailscale.com의 공식 MSI를 받아 Tailscale Inc. 서명을 확인한 뒤 설치합니다. 서명이 다르면 설치하지 않습니다.
@@ -38,19 +38,25 @@
 
 1. [Releases](https://github.com/Just-Simple0/FoodBank-POS/releases/latest)에서 `FoodBankPOS-Setup-<버전>.exe`를 받습니다. 같은 이름의 `.sha256`과 맞춰 보려면 PowerShell에서 `Get-FileHash .\FoodBankPOS-Setup-<버전>.exe`.
 2. 실행합니다. 코드 서명이 없어 "Windows의 PC 보호" 창이 뜨면 **추가 정보 → 실행**을 누르세요. 관리자 권한을 묻습니다.
-3. 마법사에 첫 책임자의 Tailscale 로그인 계정(예: `manager@example.com`)과 이름, 매일 밤 백업 폴더(외장 디스크 권장)를 적습니다.
-4. 파일을 깐 뒤 검은 창이 열려 `pos setup --service`를 진행합니다(아래 "처음 설정(pos setup)"과 "서비스와 접속 주소"의 일). 끝에 **백업 암호**가 나오니 종이에 적어 안전한 곳에 두고 Enter를 누르세요. 이 암호는 어디에도 저장되지 않습니다.
-5. 아래 "서비스와 접속 주소"의 주소 열기부터 이어서 합니다.
+3. **첫 책임자**: 책임자 본인의 Tailscale 로그인 계정(예: `manager@example.com`), 이름, PIN(숫자 6자리)을 적습니다. 사무실 PC에서 이 사람을 고를 때 그 PIN을 씁니다.
+4. **매일 밤 백업**: 백업 폴더(외장 디스크 권장)를 고르고 설치합니다.
+5. **이 PC 준비**: 절전 끄기와 Tailscale 설치. 켜 둔 칸만 하고, 이미 된 것은 흐리게 보입니다.
+6. **사무실 공용 계정으로 로그인**: 로그인 페이지를 열고 로그인될 때까지 기다린 뒤 Run unattended를 켭니다. 첫 책임자와 같은 계정이면 알리고, 그 자리에서 다른 계정으로 바꿀 수 있습니다. 나중에 해도 됩니다.
+7. **주소와 로그인 만료**: 관리 콘솔에서 MagicDNS, HTTPS 인증서, 노드 키 만료를 바꾸면 화면이 저절로 "됨"으로 바뀝니다. 다 켜지면 인증서를 한 번 받아 봅니다.
+8. **마무리**: 처음 설정과 서비스 등록(아래 "처음 설정(pos setup)"과 "서비스와 접속 주소"의 일), 이 PC의 Tailscale 계정을 공용 계정(담당자)으로 등록, 바탕화면 파일 만들기, 앱 주소가 답하는지 확인까지 합니다. 누를 것은 없습니다.
+9. **자동 백업 암호**: 종이에 적어 메인 PC와 떨어진 곳에 두세요. 이 화면은 다시 나오지 않습니다. 암호는 이 화면과 설정 파일(`pos.env`, 관리자만 읽음)에만 있습니다.
+10. 마지막 화면에서 **마침**을 누르면 앱이 브라우저에 열립니다. "남은 일"이 있으면 `pos prepare`로 이어서 합니다.
 
 - 프로그램은 `C:\Program Files\FoodBankPOS`, 설정·데이터·백업·로그는 `C:\ProgramData\FoodBankPOS`에 있습니다. `pos` 명령도 PATH에 올라가 관리자 권한 PowerShell에서 그대로 쓸 수 있습니다(설치 직후 새로 연 창에서).
 - Node.js·PostgreSQL 16·WinSW가 함께 들어 있어 따로 깔 것이 없습니다. PostgreSQL에 필요한 Visual C++ 런타임은 PC에 없거나 오래됐을 때만 설치 중에 함께 깝니다. 깔지 못하면 프로그램 파일을 바꾸지 않고 멈추고, Windows를 다시 시작해야 하면 다시 시작한 뒤 설치 파일을 다시 실행하라고 알립니다. 함께 넣은 프로그램과 라이선스는 설치 폴더의 `THIRD-PARTY.txt`에 있습니다.
-- 처음 설정이 도중에 멈추면 창에 나온 안내대로 고친 뒤 관리자 권한 PowerShell에서 마법사가 알려 준 명령으로 다시 합니다. 설정은 끝나고 서비스 등록만 안 됐다면 `pos service install`, 그 밖에는 `pos setup --service`입니다(창에서 폴더를 치우라고 했다면 먼저 치운 뒤). `pos setup --service`는 서비스 등록만 남았을 때 종료 코드 3으로 끝나 마법사가 이를 구분합니다.
+- "마무리"가 실패하면 까닭과 다시 할 명령이 화면에 나옵니다. 고친 뒤 **다시 하기**를 누르거나, 관리자 권한 PowerShell에서 그 명령을 실행합니다. 설정은 끝나고 서비스 등록만 안 됐다면 `pos service install`, 그 밖에는 `pos setup --service`입니다. 기록은 `C:\ProgramData\FoodBankPOS\logs`의 `installer-<시각>.log`에 있습니다(암호와 PIN은 가려집니다).
+- "마무리" 전에는 **그만두기**로 멈출 수 있습니다. 프로그램 파일만 깔린 채 끝나고, 설치 파일을 다시 실행하면 처음부터 이어집니다.
 - 조용히 실행(`/VERYSILENT`)하면 파일만 깔고 처음 설정은 하지 않습니다.
 - 이미 설치된 PC에서 설치 파일을 다시 실행하면 거절합니다. 업데이트는 아래 "업데이트"를 보세요.
 
 ## 처음 설정(pos setup)
 
-마법사가 대신 실행합니다. 마법사 없이 조용히 깔았거나(`/VERYSILENT`) 처음 설정이 도중에 멈췄을 때 직접 실행합니다.
+설치 마법사의 "마무리"가 대신 합니다. 마법사 없이 조용히 깔았거나(`/VERYSILENT`) 처음 설정이 도중에 멈췄을 때 직접 실행합니다.
 
 ```powershell
 pos setup --manager 책임자계정@example.com --name 이름 --backup-dir E:\FoodBankPOS-backup
@@ -71,7 +77,7 @@ pos setup --manager 책임자계정@example.com --name 이름 --backup-dir E:\Fo
 
 ## 서비스와 접속 주소
 
-마법사(`pos setup --service`)가 이어서 실행합니다. 직접 할 때는:
+설치 마법사가 이어서 합니다. 직접 할 때는:
 
 ```powershell
 pos service install
