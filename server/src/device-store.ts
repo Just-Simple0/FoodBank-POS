@@ -32,7 +32,7 @@ interface InviteRow {
   device_id: number | null;
 }
 
-const PEOPLE = "COALESCE((SELECT json_agg(json_build_object('id', mu.id, 'name', mu.display_name) ORDER BY mu.display_name, mu.id) FROM users mu WHERE mu.status <> 'deleted' AND";
+const PEOPLE = `COALESCE((SELECT json_agg(json_build_object('id', mu.id, 'name', mu.display_name) ORDER BY mu.display_name COLLATE "C", mu.id) FROM users mu WHERE mu.status <> 'deleted' AND`;
 /** 다시 등록하는 링크(rd가 있음)의 종류·이름·책임자는 늘 그 PC의 지금 것이다. */
 const INVITE_SELECT = `SELECT i.id, COALESCE(rd.kind, i.kind) AS kind, COALESCE(rd.name, i.name) AS name, i.reregister_id,
                               ${PEOPLE} (mu.id = ANY(i.manager_ids) OR EXISTS (SELECT 1 FROM device_managers m WHERE m.device_id = rd.id AND m.user_id = mu.id AND rd.kind = 'managers'))), '[]') AS managers,
@@ -336,7 +336,7 @@ export async function listDevices(db: Queryable, currentId: number, now: Date, o
     `SELECT d.id, d.kind, d.name, d.status, ${SOMEONE_MAY_USE} AS usable, d.browser, d.os,
             d.registered_at, rb.display_name AS registered_by_name, d.last_used_at, d.stopped_at, sb.display_name AS stopped_by_name,
             s.user_id, s.user_name,
-            COALESCE((SELECT json_agg(json_build_object('id', mu.id, 'name', mu.display_name, 'blocked', mu.role <> 'manager' OR mu.status <> 'active') ORDER BY mu.display_name, mu.id)
+            COALESCE((SELECT json_agg(json_build_object('id', mu.id, 'name', mu.display_name, 'blocked', mu.role <> 'manager' OR mu.status <> 'active') ORDER BY mu.display_name COLLATE "C", mu.id)
                         FROM device_managers m JOIN users mu ON mu.id = m.user_id WHERE m.device_id = d.id AND d.kind = 'managers'), '[]') AS managers
        FROM devices d
        LEFT JOIN users rb ON rb.id = d.registered_by
@@ -399,7 +399,7 @@ async function lockDevice(c: Client, by: Pick<Actor, "id">, id: number): Promise
 /** 책임자만 쓰는 PC에 고른 책임자. 다른 종류면 빈 목록. */
 async function managersOf(c: Client, d: { id: number; kind: DeviceKind }): Promise<Person[]> {
   if (d.kind !== "managers") return [];
-  const { rows } = await c.query<Person>("SELECT u.id, u.display_name AS name FROM device_managers m JOIN users u ON u.id = m.user_id WHERE m.device_id = $1 ORDER BY u.display_name, u.id", [d.id]);
+  const { rows } = await c.query<Person>(`SELECT u.id, u.display_name AS name FROM device_managers m JOIN users u ON u.id = m.user_id WHERE m.device_id = $1 ORDER BY u.display_name COLLATE "C", u.id`, [d.id]);
   return rows;
 }
 const someoneMayUse = async (c: Client, id: number) => (await c.query(`SELECT 1 FROM devices d WHERE d.id = $1 AND ${SOMEONE_MAY_USE}`, [id])).rows.length > 0;
