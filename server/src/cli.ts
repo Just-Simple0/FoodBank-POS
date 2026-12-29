@@ -27,9 +27,11 @@ import { publicDesktop, refreshAppLink } from "./ops/desktop-link.js";
 import { runInstaller } from "./ops/installer-steps.js";
 import { runInTurn, takeSetupTurn, TURN_FILE } from "./ops/setup-turn.js";
 import { finishPublic, localUrl, publicAnswers, publicSettings } from "./ops/public-setup.js";
-import { downloadInstaller, pruneInstallers } from "./ops/installer-download.js";
-import { appHosts, dataLayout, installPaths, listeningOnAny, portInUse, spawnRunner, isElevated, readEnvFile, setEnvValue, startService, stopService, waitForHealth, type InstallPaths } from "./ops/system.js";
-import { DEFAULT_RELEASES_URL, fetchLatestVersion, runUpdate, type UpdateStatus } from "./ops/update.js";
+import { downloadInstaller, keptInstaller, pruneInstallers } from "./ops/installer-download.js";
+import { appHosts, dataLayout, exe, installPaths, listeningOnAny, portInUse, spawnRunner, isElevated, readEnvFile, setEnvValue, startService, stopService, waitForHealth, type InstallPaths } from "./ops/system.js";
+import { DEFAULT_RELEASES_URL, fetchLatestVersion, resumeUpdate, runUpdate, type UpdateDeps, type UpdateStatus } from "./ops/update.js";
+import { restoreIfNewer } from "./ops/update-db.js";
+import { journalStore, readJournal, settleInterrupted } from "./ops/update-resume.js";
 import { copyRunnerNode, launchUpdateTask, pruneRunnerDirs, samePath, updateLogName, withQueuedCleanup } from "./ops/update-launch.js";
 import { notify } from "./access.js";
 import { addressFile, closeOurFunnel, fileAddressStore, PublicAccess } from "./public-access.js";
@@ -690,6 +692,17 @@ async function managerCommand(cmd: "create-manager" | "reset-pin", rest: string[
  * pos start가 책임자 화면에 넘기는 업데이트 도구.
  * .exe로 설치한 메인 PC(Windows)에서만 화면에서 업데이트를 띄울 수 있다. 그 밖(개발 PC 등)은 버튼 대신 안내만 보인다.
  */
+/** 그 폴더가 있는 디스크의 빈 곳. 모르면 null. */
+function freeBytes(dir: string | undefined): number | null {
+  if (!dir) return null;
+  try {
+    const s = fs.statfsSync(dir);
+    return s.bavail * s.bsize;
+  } catch {
+    return null;
+  }
+}
+
 function updateControl(): UpdateControl {
   const g = install();
   const L = dataLayout();
@@ -912,7 +925,7 @@ async function main(argv: string[]): Promise<number> {
     if (cmd === "update") {
       const { values } = parseArgs({
         args: rest,
-        options: { check: { type: "boolean" }, yes: { type: "boolean" }, "from-screen": { type: "boolean" } },
+        options: { check: { type: "boolean" }, yes: { type: "boolean" }, "from-screen": { type: "boolean" }, resume: { type: "boolean" } },
       });
       const g = install();
       const L = dataLayout();
@@ -925,9 +938,17 @@ async function main(argv: string[]): Promise<number> {
       if (values["from-screen"]) {
         const q = readStatus(L.updates);
         if (q?.state === "queued") queued = q;
+      }
+      // 부팅 때 도는 작업이 도중에 꺼진 업데이트를 이어서 한다(update-resume.ts).
+      const journal = values.resume && g ? readJournal(g.updates) : null;
+      if (values.resume && !journal) {
+        console.error("이어서 할 업데이트가 없어요.");
+        return 1;
+      }
+      if (values["from-screen"] || values.resume) {
         try {
           fs.mkdirSync(L.logs, { recursive: true });
-          logFd = fs.openSync(path.join(L.logs, updateLogName(new Date())), "a");
+          logFd = fs.openSync((values.resume && process.env.POS_RESUME_LOG) || path.join(L.logs, updateLogName(new Date())), "a");
           const fd = logFd;
           const write = (m: string) => {
             try {
@@ -948,34 +969,50 @@ async function main(argv: string[]): Promise<number> {
       try {
         const target = backupTarget(config);
         const dump = pgDumpSource(config.databaseUrl, config.pgDumpBin);
-        const code = await runUpdate(
-          { check: values.check, yes: values.yes, queuedTo },
-          {
-            run: spawnRunner,
-            log: out,
-            err: outErr,
-            platform: process.platform,
-            currentVersion: appVersion(),
-            latestVersion: () => fetchLatestVersion(fetch, process.env.POS_RELEASES_URL?.trim() || DEFAULT_RELEASES_URL),
-            ask: values["from-screen"] ? null : lineAsker(),
-            backup: target ? () => runBackup(pool, dump, target, "update", new Date()) : null,
-            port: config.port,
-            envFile: path.resolve(envFile),
-            restoreArgs: restoreArgs(config.databaseUrl),
-            host: config.host,
-            waitForHealth: (port, host) => waitForHealth(port, 90_000, fetch, host),
-            appListening: (port) => listeningOnAny(port, appHosts(config.host)),
-            install: g,
-            runningInstallNode: g ? samePath(process.execPath, g.node) : false,
-            acquireLock: () => acquireUpdateLock(L.updates, "cli", { adopt: !!values["from-screen"] }),
-            dbReady: () => waitForDb(pool),
-            fetchInstaller: (v, dir) => downloadInstaller(v, { dir, base: process.env.POS_DOWNLOAD_BASE?.trim() || undefined }),
-            onStatus: (st) => {
-              last = st;
-              if (!writeStatus(L.updates, st)) outErr(`업데이트 상태 파일을 쓰지 못했어요: ${L.updates}`);
-            },
+        const deps: UpdateDeps = {
+          run: spawnRunner,
+          log: out,
+          err: outErr,
+          platform: process.platform,
+          currentVersion: appVersion(),
+          latestVersion: () => fetchLatestVersion(fetch, process.env.POS_RELEASES_URL?.trim() || DEFAULT_RELEASES_URL),
+          ask: values["from-screen"] || values.resume ? null : lineAsker(),
+          backup: target ? () => runBackup(pool, dump, target, "update", new Date()) : null,
+          port: config.port,
+          envFile: path.resolve(envFile),
+          restoreArgs: restoreArgs(config.databaseUrl),
+          host: config.host,
+          waitForHealth: (port, host) => waitForHealth(port, 90_000, fetch, host),
+          appListening: (port) => listeningOnAny(port, appHosts(config.host)),
+          install: g,
+          runningInstallNode: g ? samePath(process.execPath, g.node) : false,
+          acquireLock: () => acquireUpdateLock(L.updates, "cli", { adopt: !!values["from-screen"] }),
+          dbReady: () => waitForDb(pool),
+          restoreDb: target
+            ? (file) => restoreIfNewer(file, { pool, dump, target, databaseUrl: config.databaseUrl, pgRestoreBin: path.join(g?.pgBin ?? "", exe(process.platform, "pg_restore")), now: () => new Date() })
+            : undefined,
+          journal: g && process.platform === "win32" ? journalStore(spawnRunner, g.updates) : undefined,
+          freeBytes: () => freeBytes(g?.root),
+          // 지금 버전은 깔 때 설치 폴더에 남겨 둔 것을 쓴다(그 버전의 릴리스가 없어져도 되돌릴 수 있게).
+          fetchInstaller: async (v, dir) => (v === appVersion() ? keptInstaller(v, dir) : null) ?? downloadInstaller(v, { dir, base: process.env.POS_DOWNLOAD_BASE?.trim() || undefined }),
+          onStatus: (st) => {
+            last = st;
+            if (!writeStatus(L.updates, st)) outErr(`업데이트 상태 파일을 쓰지 못했어요: ${L.updates}`);
           },
-        );
+        };
+        let code: number;
+        if (journal) {
+          const lock = acquireUpdateLock(L.updates, "cli", { adopt: true });
+          if (!lock.ok) {
+            outErr("다른 업데이트가 진행 중이라 이어서 하지 않았어요.");
+            return 1;
+          }
+          try {
+            code = await resumeUpdate(journal, deps);
+          } finally {
+            lock.release();
+          }
+        } else code = await runUpdate({ check: values.check, yes: values.yes, queuedTo }, deps);
         const done = last as UpdateStatus | null;
         if (done?.state === "done" && done.ok && g) pruneInstallers(g.updates, [done.from, done.to]);
         // 실패는 책임자 알림으로도 남긴다(화면에서 띄운 업데이트는 창이 없어서).
@@ -1025,6 +1062,8 @@ async function main(argv: string[]): Promise<number> {
         await refuse();
         throw e;
       }
+      const here = install();
+      if (here) await settleInterrupted(pool, dataLayout().updates, here.updates, appVersion(), new Date()).catch((e: Error) => console.error("끝나지 않은 업데이트 기록을 닫지 못했어요:", e.message));
       const updates = new UpdateChecker(pool, updateControl());
       const hub = new AccessHub(pool, { log: (m) => console.error(m) });
       // 다른 PC가 여는 주소와 바깥 포트. PUBLIC_ACCESS=on일 때만 연다(public-access.ts).

@@ -118,8 +118,18 @@ begin
 end;
 
 function InitializeSetup: Boolean;
+var
+  Probe: String;
 begin
   Result := True;
+  { pos update가 앱을 멈추기 전에, 이 파일이 이 PC에서 켜지는지만 본다(스마트 앱 컨트롤이나 백신이 막는지). 표시만 남기고 끝낸다. }
+  Probe := ExpandConstant('{param:PROBE|}');
+  if Probe <> '' then
+  begin
+    SaveStringToFile(Probe, 'ok', False);
+    Result := False;
+    exit;
+  end;
   if IsUpdater then
     Mode := modeUpdate
   else if not FileExists(DataDir + '\pos.env') then
@@ -279,10 +289,38 @@ begin
     'https://aka.ms/vs/17/release/vc_redist.x64.exe 를 받아 깐 뒤 이 설치 파일을 다시 실행하세요. 프로그램 파일은 바꾸지 않았어요.', [VCMinMinor, Code]);
 end;
 
+{ 이 설치 파일을 설치 폴더에 남긴다. 다음 업데이트가 실패하면 이것으로 이 버전에 되돌린다. 남기지 못하면 업데이트할 때 받는다. }
+procedure KeepSetup;
+var
+  Dir, Name, Kept: String;
+begin
+  Dir := ExpandConstant('{app}\updates');
+  Name := 'FoodBankPOS-Setup-{#AppVersion}.exe';
+  Kept := Dir + '\' + Name;
+  try
+    ForceDirectories(Dir);
+    if CompareText(ExpandConstant('{srcexe}'), Kept) <> 0 then
+    begin
+      DeleteFile(Kept + '.sha256');
+      if not CopyFile(ExpandConstant('{srcexe}'), Kept, False) then
+      begin
+        Log('설치 파일을 남기지 못했어요.');
+        exit;
+      end;
+    end;
+    SaveStringToFile(Kept + '.sha256', GetSHA256OfFile(Kept) + '  ' + Name + #10, False);
+  except
+    Log('설치 파일을 남기지 못했어요: ' + GetExceptionMessage);
+  end;
+end;
+
 procedure CurStepChanged(CurStep: TSetupStep);
 begin
   if CurStep = ssPostInstall then
-    AddToPath(ExpandConstant('{app}\app'))
+  begin
+    AddToPath(ExpandConstant('{app}\app'));
+    KeepSetup;
+  end
   else if (CurStep = ssDone) and HasPages then
     OpenAppAtEnd;
 end;

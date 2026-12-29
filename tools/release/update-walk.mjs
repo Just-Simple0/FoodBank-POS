@@ -1,0 +1,408 @@
+// 업데이트를 진짜 Windows에서 끝까지 돌려 본다(.github/workflows/update.yml, 관리자 권한).
+//
+//   node tools/release/update-walk.mjs build <폴더>   버전만 올린 새 설치 파일들을 만든다(구조 변경 하나씩 넣음)
+//   node tools/release/update-walk.mjs run <폴더>     첫 버전을 깔고 가짜 자료를 넣은 뒤, 되는 업데이트와 안 되는 업데이트를 차례로 한다
+//
+// 새 버전은 이 PC에 띄운 가짜 릴리스 서버(127.0.0.1)에서 받는다. 진짜 릴리스는 만들지 않는다.
+// 업데이트마다 자료(표마다 건수와 내용), 설정 파일, PIN, 등록된 PC가 그대로인지 본다.
+
+import { execFileSync, spawn } from "node:child_process";
+import { createHash } from "node:crypto";
+import fs from "node:fs";
+import http from "node:http";
+import https from "node:https";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+import { parseEnv } from "node:util";
+import pg from "pg";
+
+const repo = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..");
+const [mode, dirArg] = process.argv.slice(2);
+if (!["build", "run"].includes(mode) || !dirArg) {
+  console.error("사용법: node tools/release/update-walk.mjs build|run <폴더>");
+  process.exit(2);
+}
+const work = path.resolve(dirArg);
+const setupName = (v) => `FoodBankPOS-Setup-${v}.exe`;
+
+/** 만들 버전들. 앞의 것이 깔리는 첫 버전이고 그대로 이 저장소의 것이다. */
+const BASE = JSON.parse(fs.readFileSync(path.join(repo, "server", "package.json"), "utf8")).version;
+const next = (n) => BASE.replace(/\d+$/, (p) => String(Number(p) + n));
+const V = { good: next(1), badMigration: next(2), noStart: next(3), blocked: next(4), good2: next(5) };
+
+// ── 만들기 ────────────────────────────────────────────
+
+function build() {
+  const pkgFile = path.join(repo, "server", "package.json");
+  const cliFile = path.join(repo, "server", "dist", "cli.js");
+  const migrations = path.join(repo, "server", "migrations");
+  const pkg = fs.readFileSync(pkgFile, "utf8");
+  const cli = fs.readFileSync(cliFile, "utf8");
+  const added = [];
+  const make = (version, sql, cliText = cli) => {
+    fs.writeFileSync(pkgFile, pkg.replace(/"version": "[^"]+"/, `"version": "${version}"`));
+    fs.writeFileSync(cliFile, cliText);
+    for (const [name, text] of Object.entries(sql)) {
+      const f = path.join(migrations, name);
+      fs.writeFileSync(f, text);
+      added.push(f);
+    }
+    execFileSync(process.execPath, [path.join(repo, "tools", "release", "installer.mjs"), "--out", path.join(work, `v${version}`)], { cwd: repo, stdio: "inherit" });
+    for (const f of added.splice(0)) fs.rmSync(f);
+  };
+  const one = { "900_ci_next.sql": "CREATE TABLE ci_next (id int PRIMARY KEY);\nALTER TABLE products ADD COLUMN ci_next text NOT NULL DEFAULT 'x';\n" };
+  const two = { ...one, "901_ci_more.sql": "ALTER TABLE users ADD COLUMN ci_more int;\n" };
+  // 켜면 바로 죽는 버전: 다른 명령(migrate)은 된다.
+  const dies = cli.replace(/^(#!.*\n)?/, (m) => `${m}if (process.argv[2] === "start") { console.error("ci: 켜지지 않는 버전"); process.exit(1); }\n`);
+  try {
+    make(BASE, {});
+    make(V.good, one);
+    make(V.badMigration, { ...one, "902_ci_bad.sql": "SELECT 1/0;\n" });
+    make(V.noStart, two, dies);
+    make(V.good2, two);
+  } finally {
+    fs.writeFileSync(pkgFile, pkg);
+    fs.writeFileSync(cliFile, cli);
+    for (const f of added) fs.rmSync(f, { force: true });
+  }
+  // Windows가 켜 주지 않는 설치 파일: 실행 파일이 아닌 것을 같은 이름으로 둔다(sha256은 맞다).
+  const dir = path.join(work, `v${V.blocked}`);
+  fs.mkdirSync(dir, { recursive: true });
+  const junk = Buffer.from("이 파일은 실행 파일이 아니에요.\n".repeat(1000));
+  fs.writeFileSync(path.join(dir, setupName(V.blocked)), junk);
+  fs.writeFileSync(path.join(dir, `${setupName(V.blocked)}.sha256`), `${createHash("sha256").update(junk).digest("hex")}  ${setupName(V.blocked)}\n`);
+}
+
+// ── 돌려 보기 ─────────────────────────────────────────
+
+const root = path.join(process.env.ProgramFiles ?? "", "FoodBankPOS");
+const data = path.join(process.env.ProgramData ?? "", "FoodBankPOS");
+const envFile = path.join(data, "pos.env");
+const posCmd = path.join(root, "app", "pos.cmd");
+const updates = path.join(root, "updates");
+const APP = "http://127.0.0.1:3000";
+const RELEASES = 8460;
+const DOWNLOADS = 8461;
+
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const say = (m) => console.log(m);
+function must(ok, m) {
+  if (!ok) throw new Error(m);
+  say(`  확인: ${m}`);
+}
+function eq(got, want, m) {
+  if (JSON.stringify(got) !== JSON.stringify(want)) throw new Error(`${m}: 기대 ${JSON.stringify(want)}, 실제 ${JSON.stringify(got)}`);
+  say(`  확인: ${m}`);
+}
+
+/** 프로그램을 띄워 끝까지 기다린다. 출력은 보여 주고 모은다. */
+function run(cmd, args, { input, env, quiet } = {}) {
+  return new Promise((resolve, reject) => {
+    const p = spawn(cmd, args, { env: { ...process.env, ...env }, windowsHide: true, shell: /\.cmd"$/i.test(cmd), stdio: ["pipe", "pipe", "pipe"] });
+    let out = "";
+    const take = (b) => {
+      out += b.toString("utf8");
+      if (!quiet) process.stdout.write(b);
+    };
+    p.stdout.on("data", take);
+    p.stderr.on("data", take);
+    p.once("error", reject);
+    p.once("close", (code) => resolve({ code, out }));
+    p.stdin.end(input ?? "");
+  });
+}
+const pos = (args, o) => run(`"${posCmd}"`, args, o);
+const ps = async (script) => {
+  const r = await run("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", script], { quiet: true });
+  return r.out.trim();
+};
+
+/** 가짜 릴리스 서버. feed.latest가 최신 버전, feed.fault는 내려받기를 어떻게 망칠지. */
+const feed = { latest: BASE, fault: null, asked: [] };
+function serve() {
+  const releases = http.createServer((_req, res) => {
+    res.setHeader("content-type", "application/json");
+    res.end(JSON.stringify({ tag_name: `v${feed.latest}`, draft: false, prerelease: false }));
+  });
+  const key = path.join(work, "feed.key");
+  const crt = path.join(work, "feed.crt");
+  execFileSync("openssl", ["req", "-x509", "-newkey", "rsa:2048", "-nodes", "-keyout", key, "-out", crt, "-days", "2", "-subj", "/CN=127.0.0.1", "-addext", "subjectAltName=IP:127.0.0.1"], { stdio: "ignore" });
+  const downloads = https.createServer({ key: fs.readFileSync(key), cert: fs.readFileSync(crt) }, (req, res) => {
+    const m = /^\/v(\d+\.\d+\.\d+)\/(FoodBankPOS-Setup-\1\.exe(?:\.sha256)?)$/.exec(req.url ?? "");
+    feed.asked.push(req.url);
+    // 첫 버전은 릴리스에 없다: 되돌릴 때는 깔 때 남겨 둔 것을 써야 한다.
+    const file = m && m[1] !== BASE ? path.join(work, `v${m[1]}`, m[2]) : null;
+    if (!file || !fs.existsSync(file)) {
+      res.statusCode = 404;
+      res.end();
+      return;
+    }
+    if (file.endsWith(".sha256")) {
+      const text = fs.readFileSync(file, "utf8");
+      res.end(feed.fault === "sha" ? text.replace(/^[0-9a-f]{8}/, (h) => (h === "00000000" ? "11111111" : "00000000")) : text);
+      return;
+    }
+    const size = fs.statSync(file).size;
+    res.setHeader("content-length", size);
+    if (feed.fault === "cut") {
+      fs.createReadStream(file, { end: Math.floor(size / 2) }).on("data", (b) => res.write(b)).on("end", () => setTimeout(() => res.destroy(), 200));
+      return;
+    }
+    fs.createReadStream(file).pipe(res);
+  });
+  return Promise.all([
+    new Promise((r) => releases.listen(RELEASES, "127.0.0.1", r)),
+    new Promise((r) => downloads.listen(DOWNLOADS, "127.0.0.1", r)),
+  ]).then(() => ({ crt, close: () => (releases.close(), downloads.close()) }));
+}
+
+/** 켜 둔 서비스의 프로세스 번호. 바뀌지 않았으면 앱을 멈춘 적이 없다. */
+const appPid = () => ps("(Get-CimInstance Win32_Service -Filter \"Name='FoodBankPOS'\").ProcessId");
+const service = (name) => ps(`(Get-Service '${name}' -ErrorAction SilentlyContinue).Status`);
+const resumeTask = () => ps("@(Get-ScheduledTask -TaskName 'FoodBankPOS-UpdateResume' -ErrorAction SilentlyContinue).Count");
+const installed = () => {
+  try {
+    return JSON.parse(fs.readFileSync(path.join(root, "app", "server", "package.json"), "utf8")).version;
+  } catch {
+    return null;
+  }
+};
+const healthy = async () => {
+  try {
+    return (await fetch(`${APP}/api/health`, { signal: AbortSignal.timeout(3000) })).ok;
+  } catch {
+    return false;
+  }
+};
+async function waitFor(what, fn, seconds = 120) {
+  for (const until = Date.now() + seconds * 1000; ; await sleep(1000)) {
+    if (await fn()) return;
+    if (Date.now() > until) throw new Error(`기다려도 되지 않아요: ${what}`);
+  }
+}
+
+/** 업데이트가 건드리지 않아야 하는 것: 표마다 건수와 내용, 설정 파일. 알림과 백업 기록, 접속 시각은 뺀다. */
+const SKIP = new Set(["notifications", "backup_runs", "schema_migrations", "audit_logs", "pin_sessions", "login_events", "ci_next"]);
+async function snapshot() {
+  const c = new pg.Client({ connectionString: parseEnv(fs.readFileSync(envFile, "utf8")).DATABASE_URL });
+  await c.connect();
+  try {
+    const { rows } = await c.query("SELECT tablename AS t FROM pg_tables WHERE schemaname = 'public' ORDER BY 1");
+    const out = { "pos.env": createHash("sha256").update(fs.readFileSync(envFile)).digest("hex") };
+    for (const { t } of rows) {
+      if (SKIP.has(t)) continue;
+      const r = await c.query(
+        `SELECT count(*)::int AS n, md5(coalesce(string_agg(j, '|' ORDER BY j), '')) AS h
+           FROM (SELECT (to_jsonb(x) - 'ci_next' - 'ci_more' - 'last_seen_at' - 'last_used_at')::text AS j FROM "${t}" x) y`,
+      );
+      out[t] = `${r.rows[0].n}건 ${r.rows[0].h}`;
+    }
+    out.schemas = (await c.query("SELECT string_agg(nspname, ',' ORDER BY nspname) AS s FROM pg_namespace WHERE nspname !~ '^(pg_|information_schema)'")).rows[0].s;
+    return out;
+  } finally {
+    await c.end();
+  }
+}
+const same = async (before, m) => {
+  const now = await snapshot();
+  const diff = Object.keys({ ...before, ...now }).filter((k) => before[k] !== now[k]);
+  if (diff.length) throw new Error(`${m}: 달라진 것 ${diff.map((k) => `${k}(${before[k]} → ${now[k]})`).join(", ")}`);
+  say(`  확인: ${m}(표 ${Object.keys(now).length - 2}개)`);
+};
+
+/** 책임자로 들어가 화면이 부르는 길을 그대로 쓴다. */
+let cookie = "";
+async function api(method, url, body) {
+  const r = await fetch(`${APP}${url}`, { method, headers: { ...(body ? { "content-type": "application/json" } : {}), cookie }, body: body ? JSON.stringify(body) : undefined });
+  const set = r.headers.getSetCookie().map((s) => s.split(";")[0]);
+  if (set.length) cookie = set.join("; ");
+  return { status: r.status, body: await r.json().catch(() => null) };
+}
+
+/** 책임자로 들어간다. 손대지 않으면 몇 분 만에 잠기므로 볼 때마다 다시 들어간다. */
+const me = { id: 0, pin: "482915" };
+const enter = () => api("POST", "/api/pin/login", { userId: me.id, pin: me.pin });
+
+async function update(to, o = {}) {
+  feed.latest = to;
+  feed.asked = [];
+  const r = await pos(["update", "--yes"], o);
+  await waitFor("앱이 다시 답하기", healthy, 60);
+  return r;
+}
+const status = () => JSON.parse(fs.readFileSync(path.join(data, "updates", "status.json"), "utf8"));
+async function settled(version, m) {
+  eq(installed(), version, `${m}: 깔린 버전 ${version}`);
+  eq(await service("FoodBankPOS"), "Running", `${m}: 앱 서비스가 돈다`);
+  eq(await service("FoodBankPOS-PostgreSQL"), "Running", `${m}: DB 서비스가 돈다`);
+  eq(await resumeTask(), "0", `${m}: 이어서 하기 작업이 남지 않았다`);
+  eq(fs.existsSync(path.join(updates, "resume.json")), false, `${m}: 이어서 하기 기록이 남지 않았다`);
+  eq((await enter()).status, 200, `${m}: 쓰던 PIN으로 들어간다`);
+  const { body } = await api("GET", "/api/admin/update");
+  eq(body.current, version, `${m}: 화면의 지금 버전`);
+  eq(body.running, false, `${m}: 화면에 진행 중으로 남지 않았다`);
+  return body.run;
+}
+
+/** 새 버전을 깔다가 전원이 나간 것처럼 모두 끊고, 다시 켠 것처럼 서비스와 부팅 작업을 돌린다. */
+async function powerCut(to, phase) {
+  feed.latest = to;
+  const p = spawn(`"${posCmd}"`, ["update", "--yes"], { env: process.env, windowsHide: true, shell: true, stdio: "ignore" });
+  const file = path.join(updates, "resume.json");
+  const at = () => {
+    try {
+      return JSON.parse(fs.readFileSync(file, "utf8")).phase === phase && !fs.existsSync(path.join(root, "node", "node.exe"));
+    } catch {
+      return false;
+    }
+  };
+  for (const until = Date.now() + 300_000; !at(); await sleep(20)) if (Date.now() > until) throw new Error("설치 파일이 이전 파일을 지우는 때를 잡지 못했어요");
+  await ps("Get-Process | Where-Object { $_.Name -like 'node-runner*' -or $_.Name -like 'FoodBankPOS-Setup-*' } | Stop-Process -Force");
+  p.kill();
+  must(!(await healthy()), "끊은 뒤 앱이 답하지 않는다");
+  must(!fs.existsSync(path.join(root, "node", "node.exe")) || installed() === null || !fs.existsSync(posCmd), "프로그램 파일이 지워지다 만 채다");
+  // 부팅: 자동으로 켜지는 서비스들과 이어서 하기 작업이 함께 시작한다.
+  await ps("Start-Service FoodBankPOS-PostgreSQL -ErrorAction SilentlyContinue; Start-Service FoodBankPOS -ErrorAction SilentlyContinue");
+  await ps("Start-ScheduledTask -TaskName 'FoodBankPOS-UpdateResume'");
+  await waitFor("이어서 하기 끝내기", () => !fs.existsSync(file), 300);
+  await waitFor("앱이 다시 답하기", healthy, 120);
+  await waitFor("업데이트 결과 남기기", () => status().state === "done", 60);
+}
+
+async function walk() {
+  const { crt, close } = await serve();
+  // 터미널의 pos update와 SYSTEM으로 도는 화면 업데이트가 모두 가짜 서버의 인증서를 믿게.
+  process.env.NODE_EXTRA_CA_CERTS = crt;
+  await ps(`[Environment]::SetEnvironmentVariable('NODE_EXTRA_CA_CERTS', '${crt}', 'Machine')`);
+  try {
+    say(`\n■ ${BASE} 설치와 가짜 자료`);
+    const setup = path.join(work, `v${BASE}`, setupName(BASE));
+    eq((await run(setup, ["/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART"])).code, 0, "조용히 설치");
+    must(fs.existsSync(path.join(updates, setupName(BASE))) && fs.existsSync(path.join(updates, `${setupName(BASE)}.sha256`)), "깐 설치 파일을 남겨 두었다");
+    const backups = path.join(work, "backups");
+    fs.mkdirSync(backups, { recursive: true });
+    eq((await pos(["setup", "--name", "예시책임자", "--backup-dir", backups, "--service"])).code, 0, "처음 설정과 서비스 등록");
+    // 가짜 자료: 시험 설치 표시를 붙인 설정으로만 들어간다.
+    const testEnv = path.join(work, "test.env");
+    fs.writeFileSync(testEnv, `${fs.readFileSync(envFile, "utf8")}\nPOS_TEST_INSTALL=1\n`);
+    const demo = path.join(work, "demo");
+    eq((await pos(["legacy-fake", demo, "--demo"], { quiet: true })).code, 0, "합성 자료 만들기");
+    eq((await pos(["import-legacy", demo, "--demo", "--report", path.join(work, "demo.json")], { input: "foodbank_pos\n", env: { POS_ENV_FILE: testEnv }, quiet: true })).code, 0, "합성 자료 넣기");
+    fs.rmSync(testEnv);
+    // 앱이 물어볼 곳을 가짜 서버로. 설정 파일은 이제부터 바뀌지 않아야 한다.
+    fs.appendFileSync(envFile, `\nPOS_RELEASES_URL=http://127.0.0.1:${RELEASES}/latest\nPOS_DOWNLOAD_BASE=https://127.0.0.1:${DOWNLOADS}\n`);
+    await ps("Restart-Service FoodBankPOS");
+    await waitFor("앱이 답하기", healthy);
+
+    const c = new pg.Client({ connectionString: parseEnv(fs.readFileSync(envFile, "utf8")).DATABASE_URL });
+    await c.connect();
+    const manager = (await c.query("SELECT id FROM users WHERE role = 'manager' AND status = 'active' ORDER BY id LIMIT 1")).rows[0].id;
+    const temp = /임시 PIN: (\d+)/.exec((await pos(["reset-pin", "--id", String(manager)], { quiet: true })).out)?.[1];
+    must(temp, "책임자의 임시 PIN을 받았다");
+    me.id = (await api("GET", "/api/pin/staff")).body.staff.find((s) => Number(s.id) === Number(manager)).id;
+    eq((await api("POST", "/api/pin/login", { userId: me.id, pin: temp })).status, 200, "임시 PIN으로 들어가기");
+    eq((await api("POST", "/api/me/pin", { current: temp, next: me.pin })).status, 200, "PIN 정하기");
+    // 등록된 다른 PC: 바깥 주소(Tailscale)가 없어 화면으로는 등록하지 못한다. 등록된 줄을 바로 넣는다.
+    await c.query("INSERT INTO devices(kind, name, status, public_key, key_id) VALUES ('shared', '예시 창구 PC', 'active', $1, $2)", ["예시 공개 키", "예시-key-id"]);
+    const devices = (await c.query("SELECT count(*)::int AS n FROM devices")).rows[0].n;
+    const counts = (await c.query("SELECT (SELECT count(*)::int FROM customers) AS customers, (SELECT count(*)::int FROM provisions) AS provisions, (SELECT count(*)::int FROM products) AS products")).rows[0];
+    await c.end();
+    must(devices >= 2 && counts.customers > 0 && counts.provisions > 0 && counts.products > 0, `자료가 있다: ${JSON.stringify({ devices, ...counts })}`);
+    let base = await snapshot();
+
+    say("\n■ 내려받다 끊김, sha256이 다름, Windows가 막는 설치 파일: 앱을 멈추지 않는다");
+    let pid = await appPid();
+    for (const [fault, to, want] of [["cut", V.good, /받지 못해/], ["sha", V.good, /sha256이 맞지 않아요/], [null, V.blocked, /켜지 못하게 막았어요/]]) {
+      feed.fault = fault;
+      const r = await update(to);
+      eq(r.code, 1, `${fault ?? "막힘"}: 실패로 끝난다`);
+      must(want.test(r.out), `${fault ?? "막힘"}: 까닭을 알린다`);
+      eq(await appPid(), pid, `${fault ?? "막힘"}: 앱은 계속 돌고 있었다`);
+    }
+    feed.fault = null;
+    eq(fs.readdirSync(updates).filter((n) => n.endsWith(".part")), [], "받다 만 파일이 남지 않았다");
+    await settled(BASE, "멈추지 않은 업데이트 뒤");
+    await same(base, "자료와 설정이 그대로");
+
+    say("\n■ DB 구조 변경이 실패: 이전 버전으로 되돌린다");
+    eq((await update(V.badMigration)).code, 1, "실패로 끝난다");
+    must(!feed.asked.some((u) => u.includes(BASE)), "되돌릴 설치 파일은 받지 않고 남겨 둔 것을 썼다");
+    let last = await settled(BASE, "구조 변경 실패 뒤");
+    say(`  화면의 결과: ${last.message}`);
+    must(/DB를 바꾸지 못했어요.*이전 버전으로 되돌렸고/.test(last.message), "화면에 결과가 보인다");
+    await same(base, "자료와 설정이 그대로");
+
+    say("\n■ DB 구조까지 바꾼 새 버전이 켜지지 않음: 프로그램과 DB를 모두 되돌린다");
+    eq((await update(V.noStart)).code, 1, "실패로 끝난다");
+    last = await settled(BASE, "켜지지 않은 버전 뒤");
+    say(`  화면의 결과: ${last.message}`);
+    must(/켜지지 않았어요.*이전 버전으로 되돌렸고/.test(last.message), "화면에 결과가 보인다");
+    await same(base, "자료와 설정이 그대로");
+
+    say("\n■ 되돌리는 도중에 PC가 꺼짐: 다시 켜면 이전 버전으로 마저 되돌린다");
+    await powerCut(V.noStart, "revert");
+    last = await settled(BASE, "되돌리다 꺼진 뒤");
+    say(`  화면의 결과: ${last.message}`);
+    await same(base, "자료와 설정이 그대로");
+
+    say("\n■ 새 버전을 까는 도중에 PC가 꺼짐: 다시 켜면 새 버전으로 마저 올린다");
+    await powerCut(V.good, "install");
+    last = await settled(V.good, "깔다가 꺼진 뒤");
+    eq([last.ok, last.from, last.to], [true, BASE, V.good], "화면에 성공으로 보인다");
+    await same(base, "자료와 설정이 그대로");
+
+    say("\n■ 책임자 화면의 단추로 업데이트");
+    feed.latest = V.good2;
+    await enter();
+    const checked = await api("POST", "/api/admin/update/check", {});
+    eq([checked.body.latest, checked.body.newer, checked.body.mode], [V.good2, true, "screen"], "새 버전이 보인다");
+    base = await snapshot();
+    pid = await appPid();
+    const started = await api("POST", "/api/admin/update", {});
+    eq([started.status, started.body.run?.state, started.body.running], [202, "queued", true], "단추를 누르면 시작한다");
+    eq((await api("POST", "/api/admin/update", {})).status, 409, "두 번 눌러도 한 번만 한다");
+    const t0 = Date.now();
+    let down = 0;
+    for (const until = t0 + 420_000; Date.now() < until; await sleep(500)) {
+      const ok = await healthy();
+      if (!ok && !down) down = Date.now();
+      if (ok && down && installed() === V.good2) break;
+    }
+    say(`  누른 뒤 ${Math.round((down - t0) / 1000)}초에 멈췄고, ${Math.round((Date.now() - down) / 1000)}초 동안 앱을 쓸 수 없었다`);
+    await waitFor("업데이트 결과 남기기", () => status().state === "done", 60);
+    await waitFor("앱이 다시 답하기", healthy, 60);
+    last = await settled(V.good2, "화면으로 업데이트한 뒤");
+    eq([last.ok, last.from, last.to], [true, V.good, V.good2], "화면에 성공으로 보인다");
+    must((await appPid()) !== pid, "새 버전의 앱이 돈다");
+    await same(base, "자료와 설정이 그대로");
+
+    say("\n■ 백업과 남은 파일");
+    const kept = fs.readdirSync(backups).sort();
+    say(kept.map((n) => `  ${n}`).join("\n"));
+    must(kept.length >= 6 && kept.every((n) => /^foodbank-pos-update-\d{8}-\d{4}(-\d+)?\.posbak$/.test(n)), "업데이트마다 백업이 하나 이상 있다");
+    eq((await pos(["backup"], { quiet: true })).code, 0, "쓰던 백업 암호로 새 버전이 백업한다");
+    say(fs.readdirSync(updates).map((n) => `  updates\\${n}`).join("\n"));
+    say("\n모두 의도대로예요.");
+  } finally {
+    await ps("[Environment]::SetEnvironmentVariable('NODE_EXTRA_CA_CERTS', $null, 'Machine')");
+    close();
+  }
+}
+
+if (process.platform !== "win32") {
+  console.error("Windows에서만 돌아요.");
+  process.exit(2);
+}
+if (mode === "build") build();
+else {
+  await walk().catch((e) => {
+    console.error(`\n실패: ${e.stack ?? e}`);
+    const logs = path.join(data, "logs");
+    for (const n of fs.existsSync(logs) ? fs.readdirSync(logs) : []) {
+      console.log(`\n── ${n}`);
+      console.log(fs.readFileSync(path.join(logs, n), "utf8").split("\n").slice(-60).join("\n"));
+    }
+    process.exitCode = 1;
+  });
+  process.exit(process.exitCode ?? 0);
+}

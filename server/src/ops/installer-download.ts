@@ -37,6 +37,17 @@ function sha256File(file: string): string {
   return createHash("sha256").update(fs.readFileSync(file)).digest("hex");
 }
 
+/** 깔 때 설치 폴더에 남겨 둔 그 버전의 설치 파일(pos.iss의 KeepSetup). 옆의 .sha256과 맞을 때만. 없거나 다르면 null. */
+export function keptInstaller(version: string, dir: string): string | null {
+  const name = installerName(version);
+  const file = path.join(dir, name);
+  try {
+    return sha256File(file) === parseSha256File(fs.readFileSync(`${file}.sha256`, "utf8"), name) ? file : null;
+  } catch {
+    return null;
+  }
+}
+
 export async function downloadInstaller(version: string, o: DownloadOptions): Promise<string> {
   if (!VERSION.test(version)) throw new Error(`버전이 올바르지 않아요: ${version}`);
   const base = (o.base ?? DEFAULT_DOWNLOAD_BASE).replace(/\/+$/, "");
@@ -84,7 +95,7 @@ export async function downloadInstaller(version: string, o: DownloadOptions): Pr
 
 /** 업데이트가 끝난 뒤, keep에 없는 버전의 설치 파일(과 받다 만 .part)을 지운다. 데이터가 아니라 받아 둔 설치 파일만. */
 export function pruneInstallers(dir: string, keep: string[]): string[] {
-  const keepNames = new Set(keep.map(installerName));
+  const keepNames = new Set(keep.flatMap((v) => [installerName(v), `${installerName(v)}.sha256`]));
   const removed: string[] = [];
   let names: string[];
   try {
@@ -93,7 +104,7 @@ export function pruneInstallers(dir: string, keep: string[]): string[] {
     return removed;
   }
   for (const n of names) {
-    if (!/^FoodBankPOS-Setup-\d+\.\d+\.\d+\.exe(\.part)?$/.test(n) || keepNames.has(n)) continue;
+    if (!/^FoodBankPOS-Setup-\d+\.\d+\.\d+\.exe(\.part|\.sha256)?$/.test(n) || keepNames.has(n)) continue;
     try {
       fs.rmSync(path.join(dir, n), { force: true });
       removed.push(n);

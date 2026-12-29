@@ -9,12 +9,13 @@ import { createInterface } from "node:readline";
 import { pathToFileURL } from "node:url";
 import { afterEach, beforeEach, describe, it } from "node:test";
 import { ConfigError, loadConfig } from "../src/config.js";
-import { downloadInstaller, parseSha256File, pruneInstallers } from "../src/ops/installer-download.js";
+import { downloadInstaller, keptInstaller, parseSha256File, pruneInstallers } from "../src/ops/installer-download.js";
 import { APP_SERVICE, PG_SERVICE } from "../src/ops/service.js";
 import { runSetup, type SetupDeps } from "../src/ops/setup.js";
 import { exeInstall, installPaths, LAYOUT_MARKER, PS_UTF8, type InstallPaths, type RunOptions, type Runner } from "../src/ops/system.js";
 import { copyRunnerNode, finishQueued, withQueuedCleanup, launchUpdateTask, pruneRunnerDirs, RUN_DIR_KEEP_MS, RUNNER_NODE, samePath, UPDATE_TASK, updateLogName } from "../src/ops/update-launch.js";
-import { INSTALLER_ARGS, installerName, runUpdate, type UpdateDeps, type UpdateStatus } from "../src/ops/update.js";
+import { INSTALLER_ARGS, installerName, MIN_FREE_BYTES, resumeUpdate, runUpdate, type DbRestore, type UpdateDeps, type UpdateJournal, type UpdateStatus } from "../src/ops/update.js";
+import { journalStore, readJournal, RESUME_SCRIPT, RESUME_TASK } from "../src/ops/update-resume.js";
 import { acquireUpdateLock, GUARD_FILE, lockPath, parseBootId, takeGuard, tasklistIsPos, updateLocked, type LockEnv } from "../src/update-lock.js";
 import { inProgress, readStatus, STALE_MS, statusPath, writeStatus } from "../src/update-status.js";
 
@@ -24,13 +25,13 @@ import { inProgress, readStatus, STALE_MS, statusPath, writeStatus } from "../sr
 
 type Call = { cmd: string; args: string[]; opts?: RunOptions };
 
-function fakeRunner(handler: (c: Call) => Partial<{ code: number; stdout: string; stderr: string }> | void) {
+function fakeRunner(handler: (c: Call) => Partial<{ code: number; stdout: string; stderr: string; notStarted: boolean }> | void) {
   const calls: Call[] = [];
   const run: Runner = async (cmd, args, opts) => {
     const c = { cmd, args, opts };
     calls.push(c);
     const r = handler(c) ?? {};
-    return { code: r.code ?? 0, stdout: r.stdout ?? "", stderr: r.stderr ?? "" };
+    return { code: r.code ?? 0, stdout: r.stdout ?? "", stderr: r.stderr ?? "", notStarted: r.notStarted };
   };
   return { run, calls };
 }
@@ -145,11 +146,12 @@ describe(".exe 설치에서 pos setup", () => {
 
 describe(".exe 설치에서 pos update", () => {
   function exeUpdate(
-    opts: { migrateCode?: number; installFails?: boolean; installFailsKeepingVersion?: boolean; installerCode?: number; fetchFails?: boolean; pgState?: string; runningInstallNode?: boolean; latest?: string; dbOk?: boolean; pgStartFailsOnce?: boolean; stateFails?: boolean } = {},
+    opts: { migrateCode?: number; installFails?: boolean; installFailsKeepingVersion?: boolean; installerCode?: number; fetchFails?: boolean; pgState?: string; runningInstallNode?: boolean; latest?: string; dbOk?: boolean; pgStartFailsOnce?: boolean; stateFails?: boolean; blocked?: string; blockedLate?: string; healthFails?: number; db?: DbRestore; free?: number } = {},
   ) {
     const g = fakeExeInstall(path.join(tmp, "FoodBankPOS"));
     const setups = path.join(tmp, "dl");
     fs.mkdirSync(setups, { recursive: true });
+    fs.mkdirSync(g.updates, { recursive: true });
     const states: Record<string, string> = { [APP_SERVICE]: "Running", [PG_SERVICE]: opts.pgState ?? "Running" };
     const out: string[] = [];
     const errs: string[] = [];
@@ -171,7 +173,15 @@ describe(".exe 설치에서 pos update", () => {
         }
         states[c.opts!.env!.POS_SERVICE!] = "Running";
       }
+      const probe = c.args.find((a) => a.startsWith("/PROBE="));
+      if (probe) {
+        assert.ok(!c.args.includes("/UPDATER=1"), "켜 보기는 업데이트로 실행하지 않는다");
+        if (opts.blocked && c.cmd.includes(opts.blocked)) return { code: 1, notStarted: true };
+        fs.writeFileSync(probe.slice("/PROBE=".length), "ok");
+        return { code: 1 };
+      }
       if (base(c.cmd).startsWith("FoodBankPOS-Setup-")) {
+        if (opts.blockedLate && c.cmd.includes(opts.blockedLate)) return { code: 1, notStarted: true };
         // 설치 파일은 PostgreSQL이 멈춘 동안에만 돈다(pgsql 폴더를 바꾸므로).
         assert.equal(states[PG_SERVICE] === "Running", false, "설치 파일은 PostgreSQL을 멈춘 뒤에");
         assert.deepEqual(c.args, INSTALLER_ARGS);
@@ -191,6 +201,9 @@ describe(".exe 설치에서 pos update", () => {
     });
     let t = 0;
     let dbChecks = 0;
+    let healthLeft = opts.healthFails ?? 0;
+    const restored: string[] = [];
+    const journal: string[] = [];
     const deps: UpdateDeps = {
       run: fake.run,
       log: (m) => out.push(m),
@@ -204,7 +217,19 @@ describe(".exe 설치에서 pos update", () => {
       envFile: "C:\\ProgramData\\FoodBankPOS\\pos.env",
       restoreArgs: "-h 127.0.0.1 -p 5432 -U pos -d foodbank_pos",
       host: "127.0.0.1",
-      waitForHealth: async () => true,
+      waitForHealth: async () => healthLeft-- <= 0,
+      restoreDb: async (f) => {
+        restored.push(f);
+        return opts.db ?? { state: "same" };
+      },
+      journal: {
+        save: async (j) => {
+          journal.push(j.phase);
+          return null;
+        },
+        clear: async () => void journal.push("clear"),
+      },
+      freeBytes: () => opts.free ?? null,
       appListening: async () => states[APP_SERVICE] === "Running",
       install: g,
       runningInstallNode: opts.runningInstallNode ?? false,
@@ -220,7 +245,7 @@ describe(".exe 설치에서 pos update", () => {
       },
       now: () => new Date(Date.UTC(2026, 11, 17, 1, 0, t++)),
     };
-    return { g, deps, calls: fake.calls, out, errs, states, statuses, fetched, dbChecks: () => dbChecks };
+    return { g, deps, calls: fake.calls, out, errs, states, statuses, fetched, restored, journal, dbChecks: () => dbChecks };
   }
 
   it("설치 파일 받기 → 앱 멈춤 → 백업 → PostgreSQL 멈춤 → 조용히 설치 → PostgreSQL 시작 → 새 버전 migrate → 앱 시작", async () => {
@@ -232,6 +257,7 @@ describe(".exe 설치에서 pos update", () => {
       [
         "ps:elevated",
         "ps:lock",
+        ...["0.2.0", "0.1.0"].map((v) => `FoodBankPOS-Setup-${v} /VERYSILENT /SUPPRESSMSGBOXES /NORESTART /PROBE=${path.join(t.g.updates, "probe.txt")}`),
         `ps:stop ${APP_SERVICE}`,
         `ps:stop ${PG_SERVICE}`,
         `FoodBankPOS-Setup-0.2.0 ${INSTALLER_ARGS.join(" ")}`,
@@ -302,7 +328,7 @@ describe(".exe 설치에서 pos update", () => {
       const t = exeUpdate({ installerCode: code });
       assert.equal(await runUpdate({ yes: true }, t.deps), 1);
       assert.match(t.errs.join("\n"), msg);
-      assert.equal(t.calls.some((c) => base(c.cmd).startsWith("FoodBankPOS-Setup-0.1.0")), reverts, `code ${code}`);
+      assert.equal(t.calls.some((c) => base(c.cmd).startsWith("FoodBankPOS-Setup-0.1.0") && c.args.includes("/UPDATER=1")), reverts, `code ${code}`);
       assert.equal(t.states[APP_SERVICE], "Running", `code ${code}`);
       assert.equal(t.states[PG_SERVICE], "Running", `code ${code}`);
       fs.rmSync(tmp, { recursive: true, force: true });
@@ -321,9 +347,138 @@ describe(".exe 설치에서 pos update", () => {
     const run = t.deps.run;
     t.deps.run = async (cmd, args, o) => (isPs({ cmd, args, opts: o }, "Stop-Service") && o?.env?.POS_SERVICE === PG_SERVICE ? { code: 1, stdout: "", stderr: "" } : run(cmd, args, o));
     assert.equal(await runUpdate({ yes: true }, t.deps), 1);
-    assert.ok(!t.calls.some((c) => base(c.cmd).startsWith("FoodBankPOS-Setup-")));
+    assert.ok(!t.calls.some((c) => base(c.cmd).startsWith("FoodBankPOS-Setup-") && c.args.includes("/UPDATER=1")));
     assert.equal(t.states[APP_SERVICE], "Running");
     assert.equal(t.dbChecks(), 0);
+  });
+
+  const setups = (t: ReturnType<typeof exeUpdate>) => t.calls.filter((c) => c.args.includes("/UPDATER=1")).map((c) => /(\d+\.\d+\.\d+)/.exec(base(c.cmd))![1]);
+
+  it("새 버전이 DB 구조를 바꾼 뒤 켜지지 않으면, 이전 버전으로 되돌리고 DB도 업데이트 전 백업으로 되돌린 뒤 켠다", async () => {
+    const t = exeUpdate({ healthFails: 1, db: { state: "restored", kept: "foodbank-pos-update-20261217-1003.posbak" } });
+    assert.equal(await runUpdate({ yes: true }, t.deps), 1);
+    assert.deepEqual(setups(t), ["0.2.0", "0.1.0"]);
+    assert.deepEqual(t.restored, ["E:\\backup\\foodbank-pos-update-20261217-1000.posbak"]);
+    assert.equal(t.states[APP_SERVICE], "Running");
+    assert.match(t.out.join("\n"), /foodbank-pos-update-20261217-1003\.posbak에 남겨/);
+    // 저절로 되돌렸으면 직접 되살리는 순서를 늘어놓지 않는다.
+    assert.doesNotMatch(t.errs.join("\n"), /decrypt-backup/);
+    assert.equal(t.statuses.at(-1)!.message, "새 버전이 켜지지 않았어요. 이전 버전으로 되돌렸고, 기록은 그대로예요.");
+    assert.deepEqual(t.journal, ["install", "revert", "clear"]);
+  });
+
+  it("DB를 되돌리지 못하면 직접 되살리는 순서를 알리고, 화면에는 앱이 켜지지 않는다고 남긴다", async () => {
+    const t = exeUpdate({ healthFails: 2, db: { state: "failed", message: "예시" } });
+    assert.equal(await runUpdate({ yes: true }, t.deps), 1);
+    assert.match(t.errs.join("\n"), /되돌리지 못했어요: 예시/);
+    assert.match(t.errs.join("\n"), /decrypt-backup/);
+    assert.match(t.statuses.at(-1)!.message!, /앱이 켜지지 않아요/);
+  });
+
+  it("Windows가 설치 파일을 켜지 못하게 막으면(새것이든 되돌릴 것이든) 앱을 멈추기 전에 그만둔다", async () => {
+    for (const v of ["0.2.0", "0.1.0"]) {
+      const t = exeUpdate({ blocked: v });
+      assert.equal(await runUpdate({ yes: true, queuedTo: "0.2.0" }, t.deps), 1);
+      assert.ok(!t.calls.some((c) => isPs(c, "Stop-Service")));
+      assert.deepEqual(setups(t), []);
+      assert.match(t.statuses.at(-1)!.message!, /스마트 앱 컨트롤.*앱은 그대로예요/);
+      fs.rmSync(tmp, { recursive: true, force: true });
+      fs.mkdirSync(tmp, { recursive: true });
+    }
+  });
+
+  it("켜 볼 때는 됐는데 막상 막히면, 파일은 그대로이니 되돌리지 않고 서비스만 다시 켠다", async () => {
+    const t = exeUpdate({ blockedLate: "0.2.0" });
+    assert.equal(await runUpdate({ yes: true }, t.deps), 1);
+    assert.deepEqual(setups(t), ["0.2.0"]);
+    assert.equal(t.states[APP_SERVICE], "Running");
+    assert.equal(t.states[PG_SERVICE], "Running");
+    assert.deepEqual(t.journal, ["install", "clear"]);
+  });
+
+  it("디스크가 모자라면 앱을 멈추기 전에 그만둔다", async () => {
+    const t = exeUpdate({ free: MIN_FREE_BYTES - 1 });
+    assert.equal(await runUpdate({ yes: true }, t.deps), 1);
+    assert.match(t.errs.join("\n"), /빈 곳이 모자라/);
+    assert.ok(!t.calls.some((c) => isPs(c, "Stop-Service")));
+  });
+
+  it("되돌리지도 못하면 이어서 하기 기록을 남겨 다음에 켤 때 한 번 더 한다", async () => {
+    const t = exeUpdate({ installFails: true, blockedLate: "0.1.0" });
+    assert.equal(await runUpdate({ yes: true }, t.deps), 1);
+    assert.deepEqual(t.journal, ["install", "revert"]);
+    assert.match(t.statuses.at(-1)!.message!, /되돌리지도 못했어요/);
+  });
+
+  describe("도중에 꺼진 업데이트를 이어서", () => {
+    const j = (phase: UpdateJournal["phase"], more: Partial<UpdateJournal> = {}): UpdateJournal => ({
+      phase,
+      from: "0.1.0",
+      to: "0.2.0",
+      newSetup: path.join(tmp, "dl", installerName("0.2.0")),
+      oldSetup: path.join(tmp, "dl", installerName("0.1.0")),
+      backupFile: "E:\\backup\\u.posbak",
+      appWasRunning: true,
+      startedAt: "2026-12-17T01:00:00.000Z",
+      ...more,
+    });
+
+    it("새 버전이 다 깔렸으면 구조 변경과 시작만 하고 성공으로 끝낸다", async () => {
+      const t = exeUpdate();
+      writeAppVersion(t.g, "0.2.0");
+      t.states[APP_SERVICE] = "Stopped";
+      assert.equal(await resumeUpdate(j("install"), { ...t.deps, currentVersion: "0.2.0" }), 0, t.errs.join("\n"));
+      assert.deepEqual(setups(t), []);
+      assert.ok(t.calls.some((c) => c.args[1] === "migrate"));
+      assert.equal(t.states[APP_SERVICE], "Running");
+      assert.deepEqual(t.statuses.map((s) => [s.state, s.ok, s.from, s.to]), [["running", undefined, "0.1.0", "0.2.0"], ["done", true, "0.1.0", "0.2.0"]]);
+      assert.deepEqual(t.journal, ["clear"]);
+    });
+
+    it("이어서 한 새 버전이 켜지지 않으면 이전 버전으로 되돌린다", async () => {
+      const t = exeUpdate({ healthFails: 1 });
+      writeAppVersion(t.g, "0.2.0");
+      assert.equal(await resumeUpdate(j("install"), { ...t.deps, currentVersion: "0.2.0" }), 1);
+      assert.deepEqual(setups(t), ["0.1.0"]);
+      assert.equal(t.states[APP_SERVICE], "Running");
+      assert.equal(t.restored.length, 1);
+    });
+
+    it("되돌리던 중이었으면 구조 변경 없이 DB를 보고 이전 버전을 켠다. 멈춰 있던 앱은 켜지 않는다", async () => {
+      for (const appWasRunning of [true, false]) {
+        const t = exeUpdate();
+        t.states[APP_SERVICE] = "Stopped";
+        assert.equal(await resumeUpdate(j("revert", { appWasRunning }), t.deps), 1);
+        assert.deepEqual(setups(t), []);
+        assert.ok(!t.calls.some((c) => c.args[1] === "migrate"));
+        assert.equal(t.restored.length, 1);
+        assert.equal(t.states[APP_SERVICE], appWasRunning ? "Running" : "Stopped");
+        assert.equal(t.statuses.at(-1)!.message, "업데이트 도중에 PC가 꺼졌어요. 이전 버전으로 되돌렸고, 기록은 그대로예요.");
+      }
+    });
+
+    it("기록은 관리자만 고칠 수 있는 곳에 쓰고, 작업은 한 번만 등록하며, 끝나면 둘 다 치운다", async () => {
+      const f = fakeRunner(() => undefined);
+      const dir = path.join(tmp, "up");
+      const store = journalStore(f.run, dir);
+      assert.equal(await store.save(j("install")), null);
+      assert.equal(await store.save(j("revert")), null);
+      assert.equal(f.calls.length, 1);
+      assert.match(script(f.calls[0]!), /AtStartup/);
+      assert.equal(f.calls[0]!.opts?.env?.POS_TASK, RESUME_TASK);
+      assert.deepEqual(readJournal(dir), j("revert"));
+      // PowerShell이 다시 쓴 것도 읽는다.
+      fs.writeFileSync(path.join(dir, "resume.json"), `\uFEFF${JSON.stringify(j("revert"), null, 4)}`);
+      assert.equal(readJournal(dir)?.phase, "revert");
+      await store.clear();
+      assert.equal(readJournal(dir), null);
+      assert.match(script(f.calls[1]!), /Unregister-ScheduledTask/);
+      await store.clear();
+      assert.equal(f.calls.length, 2);
+      fs.writeFileSync(path.join(dir, "resume.json"), "{}");
+      assert.equal(readJournal(dir), null);
+      assert.match(RESUME_SCRIPT, /^[\x00-\x7f]*$/);
+    });
   });
 
   it("다른 업데이트가 잠금을 잡고 있으면 받기·서비스 변경·진행 기록 없이 그만둔다", async () => {
@@ -493,6 +648,18 @@ describe("설치 파일 받기", () => {
     await assert.rejects(downloadInstaller("0.2.0", { dir, base: "http://downloads.example.com", fetchImpl: fakeFetch({}) }), /https/);
     await assert.rejects(downloadInstaller("0.2", { dir, base: BASE, fetchImpl: fakeFetch({}) }), /버전/);
     await assert.rejects(downloadInstaller("0.2.0", { dir, base: BASE, fetchImpl: fakeFetch({}) }), /HTTP 404/);
+  });
+
+  it("깔 때 남겨 둔 설치 파일은 옆의 sha256과 맞을 때만 쓴다", () => {
+    const name = installerName("0.1.0");
+    const file = path.join(tmp, name);
+    assert.equal(keptInstaller("0.1.0", tmp), null);
+    fs.writeFileSync(file, "예시");
+    assert.equal(keptInstaller("0.1.0", tmp), null);
+    fs.writeFileSync(`${file}.sha256`, `${createHash("sha256").update("예시").digest("hex")}  ${name}\n`);
+    assert.equal(keptInstaller("0.1.0", tmp), file);
+    fs.writeFileSync(file, "바뀜");
+    assert.equal(keptInstaller("0.1.0", tmp), null);
   });
 
   it("업데이트가 끝나면 지금·이전 버전 말고 받아 둔 설치 파일만 지운다", () => {

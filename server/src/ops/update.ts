@@ -23,8 +23,9 @@ import {
  * 2. 앱 서비스 멈춤(PostgreSQL은 켜 둠) → 3. 업데이트 전 백업(암호화, 자동 백업 폴더에 update 파일, 실패하면 앱을 다시 켬)
  * 4. 새 버전 깔기: 앱을 멈추기 전에 받아 둔 새 버전 설치 파일을 조용히 실행
  * 5. 새 버전의 pos migrate → 6. 서비스 시작, /api/health 확인
- * 4~6이 실패하면 받아 둔 이전 버전 설치 파일로 되돌리고 3번 백업으로 되살리는 방법을 알려 준다.
- * DB를 스스로 덮어쓰지 않는다.
+ * 4~6이 실패하면 받아 둔 이전 버전 설치 파일로 되돌린다. 새 버전이 DB 구조를 바꾼 뒤라면 이전 버전은 그 DB를 열지 않으므로,
+ * 새 버전이 쓰던 DB를 한 번 더 백업해 두고 3번 백업으로 되살린다(update-db.ts). 그것도 안 되면 직접 되살리는 방법을 알려 준다.
+ * 4부터 끝날 때까지는 진행 기록과 부팅 때 도는 작업을 두어, 도중에 PC가 꺼져도 다시 켜지면 이어서 끝낸다(update-resume.ts).
  */
 
 export const DEFAULT_RELEASES_URL = "https://api.github.com/repos/Just-Simple0/FoodBank-POS/releases/latest";
@@ -60,6 +61,12 @@ export async function fetchLatestVersion(fetchImpl: typeof fetch, url: string): 
 
 /** 설치 파일을 조용히 실행하는 인자. /UPDATER=1이 없으면 설치 파일은 이미 설치된 PC에서 멈춘다(백업 없이 덮어쓰지 않게). */
 export const INSTALLER_ARGS = ["/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/UPDATER=1"];
+
+/** 설치 파일이 이 PC에서 켜지는지만 보는 인자. 표시 파일만 쓰고 아무것도 바꾸지 않고 끝난다(pos.iss의 InitializeSetup). */
+export const PROBE_ARGS = ["/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART"];
+
+/** 업데이트에 있어야 하는 설치 디스크의 빈 곳. 새 설치 파일과 되돌릴 설치 파일이 풀릴 만큼. */
+export const MIN_FREE_BYTES = 1.5 * 1024 ** 3;
 
 /** .exe 설치 파일 이름. 릴리스에 이 이름과 .sha256이 붙는다. */
 export const installerName = (version: string) => `FoodBankPOS-Setup-${version}.exe`;
@@ -107,6 +114,8 @@ export interface UpdateDeps {
   install: InstallPaths | null;
   /** 그 버전의 설치 파일을 dir(설치 폴더의 updates)에 받아 확인(sha256)한 뒤 경로를 돌려준다. 받지 못하면 예외. */
   fetchInstaller: (version: string, dir: string) => Promise<string>;
+  /** 책임자 화면에 보일 실패의 결말 한 줄(없으면 마지막 오류). */
+  outcome?: (m: string) => void;
   /** 진행 상황을 남긴다(시작할 때와 끝날 때). */
   onStatus?: (s: UpdateStatus) => void;
   /** 이 프로세스가 설치 폴더의 node.exe로 돌고 있는지. 그러면 설치 파일이 그 파일을 바꿀 수 없다. */
@@ -115,7 +124,37 @@ export interface UpdateDeps {
   acquireLock?: () => LockResult;
   /** DB에 접속되는지(잠깐 기다리며 확인). 되돌린 뒤 DB와 앱을 따로 확인한다. */
   dbReady?: () => Promise<boolean>;
+  /** 이전 버전으로 되돌린 뒤, 새 버전이 DB 구조를 바꿔 놓았으면 업데이트 전 백업으로 되살린다(update-db.ts). */
+  restoreDb?: (backupFile: string) => Promise<DbRestore>;
+  /** 도중에 PC가 꺼지면 다시 켜질 때 이어서 끝내게 해 둔다(update-resume.ts). */
+  journal?: UpdateJournalStore;
+  /** 설치 폴더가 있는 디스크의 빈 곳(바이트). 모르면 null. */
+  freeBytes?: () => number | null;
   now?: () => Date;
+}
+
+/** DB 되살리기의 결과. same: 구조가 그대로라 할 것이 없음. kept: 새 버전이 쓰던 DB를 남겨 둔 백업 파일. */
+export type DbRestore = { state: "same" } | { state: "restored"; kept: string } | { state: "failed"; message: string };
+
+/** 도중에 꺼졌을 때 이어서 하려고 남기는 기록. 비밀값은 없다. */
+export interface UpdateJournal {
+  /** install: 새 버전을 까는 중. revert: 이전 버전으로 되돌리는 중. */
+  phase: "install" | "revert";
+  from: string;
+  to: string;
+  newSetup: string;
+  oldSetup: string;
+  backupFile: string;
+  /** 업데이트 전에 앱이 돌고 있었는지. 아니면 끝난 뒤에도 켜지 않는다. */
+  appWasRunning: boolean;
+  startedAt: string;
+}
+
+export interface UpdateJournalStore {
+  /** 기록을 쓰고(이미 있으면 바꾸고) 부팅 때 도는 작업을 등록한다. 실패하면 이유. */
+  save: (j: UpdateJournal) => Promise<string | null>;
+  /** 끝났다: 작업과 기록을 치운다. */
+  clear: () => Promise<void>;
 }
 
 /** 새 버전을 깔고 되돌리는 방법(설치 파일 실행). */
@@ -145,12 +184,12 @@ function needsRevert(track: Track, now: string | null, current: string): boolean
  * 설치 파일이 pgsql 폴더도 바꾸므로 PostgreSQL 서비스도 그동안 멈춘다(돌던 경우만, 끝나면 다시 켠다).
  * 되돌리기는 이전 버전 설치 파일을 같은 방법으로 실행한다(업데이트 전에 받아 둔다).
  */
-function exeTrack(d: UpdateDeps, newSetup: string, oldSetup: string): Track {
+function exeTrack(d: UpdateDeps, newSetup: string, oldSetup: string, resumed = false): Track {
   const { run, err } = d;
-  let started = false;
+  let started = resumed;
   // 업데이트 전 PostgreSQL이 돌고 있었는지는 처음 한 번만 본다. 새 버전에서 시작이 실패해 멈춰 있어도,
   // 되돌릴 때 이전 파일로 다시 켜야 하므로.
-  let pgWasRunning: boolean | null = null;
+  let pgWasRunning: boolean | null = resumed ? true : null;
   const runSetup = async (file: string, isNew: boolean) => {
     const pg = await serviceState(run, PG_SERVICE);
     const pgRunningNow = pg !== "Missing" && pg !== "Stopped";
@@ -161,7 +200,11 @@ function exeTrack(d: UpdateDeps, newSetup: string, oldSetup: string): Track {
     }
     if (isNew) started = true;
     const r = await run(file, INSTALLER_ARGS, { inherit: true });
-    if (r.code !== 0) err(installerExitMessage(r.code));
+    if (r.notStarted) {
+      err(blockedMessage(file));
+      // 켜지지도 않았으니 파일은 그대로다.
+      if (isNew) started = false;
+    } else if (r.code !== 0) err(installerExitMessage(r.code));
     // 7·8은 파일을 바꾸기 전 준비 단계에서 멈춘 것: 이전 설치 파일로 되돌리지 않고 지금 파일로 서비스만 다시 켠다.
     if (isNew && PREPARE_FAILED.has(r.code ?? -1)) started = false;
     if (pgWasRunning && !(await startService(run, PG_SERVICE))) {
@@ -180,6 +223,21 @@ function exeTrack(d: UpdateDeps, newSetup: string, oldSetup: string): Track {
     notYet: (installed) => `설치 파일을 실행했는데 버전이 바뀌지 않았어요(지금 ${installed ?? "알 수 없음"}).`,
     manualRevert: `Stop-Service ${PG_SERVICE}; & "${oldSetup}" ${INSTALLER_ARGS.join(" ")}; Start-Service ${PG_SERVICE}`,
   };
+}
+
+/** 설치 파일을 Windows가 켜 주지 않을 때(서명이 없는 파일이라 스마트 앱 컨트롤이나 백신이 막을 수 있다). */
+function blockedMessage(file: string): string {
+  return `Windows가 설치 파일(${path.win32.basename(file)})을 켜지 못하게 막았어요. Windows 보안의 스마트 앱 컨트롤이나 백신을 확인하세요.`;
+}
+
+/** 설치 파일이 이 PC에서 켜지는지 앱을 멈추기 전에 본다. 켜지면 표시 파일이 생긴다. */
+async function canRunSetup(run: Runner, file: string, dir: string): Promise<boolean> {
+  const mark = path.join(dir, "probe.txt");
+  fs.rmSync(mark, { force: true });
+  await run(file, [...PROBE_ARGS, `/PROBE=${mark}`], { timeoutMs: 120_000 });
+  const ok = fs.existsSync(mark);
+  fs.rmSync(mark, { force: true });
+  return ok;
 }
 
 /** Inno Setup 종료 코드 중 파일을 바꾸기 전(준비 단계)에 멈춘 것. */
@@ -229,6 +287,7 @@ async function runUpdateUnlocked(o: UpdateOptions, d: UpdateDeps): Promise<numbe
   if (o.check || !d.onStatus) return updateInner(o, d, () => undefined);
   // 진행 상황: 실제로 바꾸기 시작한 뒤(started)에만 남긴다. 마지막 오류 한 줄을 결과에 붙인다.
   let lastError = "";
+  let outcome = "";
   let started: UpdateStatus | null = null;
   const now = d.now ?? (() => new Date());
   const inner: UpdateDeps = {
@@ -236,6 +295,9 @@ async function runUpdateUnlocked(o: UpdateOptions, d: UpdateDeps): Promise<numbe
     err: (m) => {
       if (m.trim()) lastError = m.trim();
       d.err(m);
+    },
+    outcome: (m) => {
+      outcome = m;
     },
   };
   let code: number;
@@ -250,7 +312,7 @@ async function runUpdateUnlocked(o: UpdateOptions, d: UpdateDeps): Promise<numbe
     code = 1;
   }
   const s = started as UpdateStatus | null;
-  const end = { state: "done" as const, finishedAt: now().toISOString(), ok: code === 0, ...(code === 0 ? {} : { message: lastError.slice(0, 300) }) };
+  const end = { state: "done" as const, finishedAt: now().toISOString(), ok: code === 0, ...(code === 0 ? {} : { message: (outcome || lastError).slice(0, 300) }) };
   if (s) d.onStatus({ ...s, ...end });
   // 화면에서 띄웠는데 바꾸기 전에 끝남: 기다리는 표시(queued)가 남지 않게 결과를 남긴다.
   else if (o.queuedTo) d.onStatus({ from: d.currentVersion, to: o.queuedTo, startedAt: now().toISOString(), ...end });
@@ -331,6 +393,17 @@ async function updateInner(o: UpdateOptions, d: UpdateDeps, markStarted: (from: 
     err(`설치 파일을 받지 못해 업데이트하지 않았어요: ${e instanceof Error ? e.message : String(e)}`);
     return 1;
   }
+  // 여기까지는 앱이 그대로 돈다. 켜지지 않는 설치 파일이나 모자란 디스크로 앱을 멈추지 않는다.
+  const free = d.freeBytes?.() ?? null;
+  if (free !== null && free < MIN_FREE_BYTES) {
+    err(`설치 디스크의 빈 곳이 모자라 업데이트하지 않았어요(${(free / 1024 ** 3).toFixed(1)}GB 남음, 1.5GB 필요).`);
+    return 1;
+  }
+  for (const file of [newSetup, oldSetup]) {
+    if (await canRunSetup(run, file, g.updates)) continue;
+    err(`${blockedMessage(file)} 업데이트하지 않았고, 앱은 그대로예요.`);
+    return 1;
+  }
   const track = exeTrack(d, newSetup, oldSetup);
   markStarted(d.currentVersion, latest);
 
@@ -364,27 +437,102 @@ async function updateInner(o: UpdateOptions, d: UpdateDeps, markStarted: (from: 
     return 1;
   }
   const s: UpdateState = { backupFile: null, installTried: false };
-  const ctx: Ctx = { d, g, track, latest, wasRunning, restart, s };
+  const ctx: Ctx = { d, g, track, latest, wasRunning, restart, s, newSetup, oldSetup };
+  return await guarded(ctx, () => afterStop(ctx));
+}
+
+/** 바꾸는 단계를 돌린다. 예상하지 못한 오류로 끝나도 앱을 되살리고, 끝나면(어떻게 끝나든) 이어서 하기 기록을 치운다. */
+async function guarded(ctx: Ctx, body: () => Promise<number>): Promise<number> {
+  const { d, g, track, restart, s } = ctx;
+  const { err } = d;
   try {
-    return await afterStop(ctx);
+    return await body();
   } catch (e) {
     // 예상하지 못한 오류(DB 연결, PowerShell 실행 등): 버전이 바뀌었으면 되돌리고, 아니면 원래 앱을 다시 켠다.
     err(`업데이트 중 오류가 났어요: ${e instanceof Error ? e.message : String(e)}`);
     try {
       // 새 버전을 깔기 시작한 뒤에는 이전 버전이 확인될 때만 그대로 다시 켠다(앱 폴더가 없거나 깨졌으면 되돌린다).
-      if (s.installTried && needsRevert(track, readVersion(g.appDir), d.currentVersion)) await rollback(ctx, s.backupFile!);
+      if (s.installTried && needsRevert(track, readVersion(g.appDir), d.currentVersion)) await rollback(ctx, s.backupFile!, "업데이트 중 오류가 났어요.");
       else await restart();
     } catch (e2) {
       err(`되돌리는 중에도 오류가 났어요: ${e2 instanceof Error ? e2.message : String(e2)}. Start-Service ${APP_SERVICE}로 앱 상태를 확인하세요.`);
     }
     return 1;
+  } finally {
+    if (!s.stuck) await d.journal?.clear().catch((e: Error) => d.log(`이어서 하기 기록을 치우지 못했어요: ${e.message}`));
   }
+}
+
+/** 새 버전을 깔기 시작했거나 되돌리는 중이라고 남긴다. 남기지 못해도 업데이트는 한다(PC가 꺼지지 않으면 쓰이지 않는다). */
+async function note(c: Ctx, phase: UpdateJournal["phase"], backupFile: string) {
+  const j = c.d.journal;
+  if (!j) return;
+  const why = await j
+    .save({ phase, from: c.d.currentVersion, to: c.latest, newSetup: c.newSetup, oldSetup: c.oldSetup, backupFile, appWasRunning: c.wasRunning, startedAt: (c.d.now ?? (() => new Date()))().toISOString() })
+    .catch((e: Error) => e.message);
+  if (why) c.d.log(`도중에 꺼질 때를 위한 기록을 남기지 못했어요: ${why}`);
+}
+
+/**
+ * 도중에 PC가 꺼졌던 업데이트를 이어서 끝낸다. 부팅 때 도는 작업이 설치 파일을 다시 실행하고 PostgreSQL을 켠 뒤 부른다.
+ * 새 버전이 다 깔렸으면 구조 변경부터 이어서 하고, 아니면 이전 버전으로 되돌린다.
+ */
+export async function resumeUpdate(j: UpdateJournal, deps: UpdateDeps): Promise<number> {
+  const g = deps.install;
+  if (!g) {
+    deps.err(notInstalledMessage("pos update"));
+    return 1;
+  }
+  const status: UpdateStatus = { state: "running", from: j.from, to: j.to, startedAt: j.startedAt };
+  let lastError = "";
+  let outcome = "";
+  const d: UpdateDeps = {
+    ...deps,
+    currentVersion: j.from,
+    err: (m) => {
+      if (m.trim()) lastError = m.trim();
+      deps.err(m);
+    },
+    outcome: (m) => {
+      outcome = m;
+    },
+  };
+  d.onStatus?.(status);
+  d.log(`도중에 멈춘 업데이트를 이어서 해요: ${j.from} → ${j.to}(${j.phase === "install" ? "새 버전" : "되돌리기"}).`);
+  const restart = async () => {
+    if (j.appWasRunning && !(await startService(d.run, APP_SERVICE))) d.err(`${APP_SERVICE} 서비스를 다시 시작하지 못했어요. Start-Service ${APP_SERVICE}로 시작하세요.`);
+  };
+  const ctx: Ctx = {
+    d,
+    g,
+    track: exeTrack(d, j.newSetup, j.oldSetup, true),
+    latest: j.to,
+    wasRunning: j.appWasRunning,
+    restart,
+    s: { backupFile: j.backupFile, installTried: true },
+    newSetup: j.newSetup,
+    oldSetup: j.oldSetup,
+  };
+  const code = await guarded(ctx, async () => {
+    if (d.dbReady) await d.dbReady();
+    if (j.phase === "install") return await finishNew(ctx, j.backupFile);
+    if (readVersion(g.appDir) === j.from) await settleOld(ctx, j.backupFile, "업데이트 도중에 PC가 꺼졌어요.");
+    else await rollback(ctx, j.backupFile, "업데이트 도중에 PC가 꺼졌어요.");
+    return 1;
+  });
+  // 이어서 해도 안 되면 켤 때마다 되풀이하지 않는다.
+  if (ctx.s.stuck) await d.journal?.clear().catch(() => undefined);
+  const finishedAt = (d.now ?? (() => new Date()))().toISOString();
+  d.onStatus?.({ ...status, state: "done", finishedAt, ok: code === 0, ...(code === 0 ? {} : { message: (outcome || lastError).slice(0, 300) }) });
+  return code;
 }
 
 interface UpdateState {
   backupFile: string | null;
   /** 새 버전 받기를 시작했는지. 그 뒤로는 설치 폴더가 이전 버전인지 확인한 뒤에만 다시 켠다. */
   installTried: boolean;
+  /** 되돌리지도 못했다. 이어서 하기 기록을 남겨, PC를 다시 켜면 한 번 더 해 본다. */
+  stuck?: boolean;
 }
 
 interface Ctx {
@@ -395,12 +543,14 @@ interface Ctx {
   wasRunning: boolean;
   restart: () => Promise<void>;
   s: UpdateState;
+  newSetup: string;
+  oldSetup: string;
 }
 
 /** 앱을 멈춘 뒤의 3~6단계. 실패하면 스스로 되돌리고 1을 돌려준다. 예외는 runUpdate가 받아 앱을 되살린다. */
 async function afterStop(c: Ctx): Promise<number> {
-  const { d, g, track, latest, wasRunning, restart, s } = c;
-  const { run, log, err } = d;
+  const { d, g, track, restart, s } = c;
+  const { log, err } = d;
   const backup = d.backup!;
   // 3. 백업(실패 결과든 예외든 같은 길: 받지 않고 원래 앱을 다시 켠다)
   log("업데이트 전 백업 중…");
@@ -419,6 +569,7 @@ async function afterStop(c: Ctx): Promise<number> {
   log(`백업: ${b.file}`);
 
   // 4. 새 버전
+  await note(c, "install", b.file);
   log(track.installing);
   s.installTried = true;
   if (!(await track.install())) {
@@ -426,26 +577,34 @@ async function afterStop(c: Ctx): Promise<number> {
     if (needsRevert(track, now, d.currentVersion)) {
       // 도중에 실패해 버전이 바뀌었거나 설치 폴더가 깨졌다(설치 파일은 시작만 해도 이전 파일을 지운다): 그대로 다시 켜지 않고 이전 버전으로 되돌린다.
       err(track.midway(now));
-      await rollback(c, b.file);
+      await rollback(c, b.file, "새 버전을 깔다가 멈췄어요.");
       return 1;
     }
     err(track.failed);
     await restart();
     return 1;
   }
+  return await finishNew(c, b.file);
+}
+
+/** 새 버전을 깐 뒤의 5~6단계. */
+async function finishNew(c: Ctx, backupFile: string): Promise<number> {
+  const { d, g, track, latest, wasRunning } = c;
+  const { run, log, err } = d;
   const installed = readVersion(g.appDir);
   if (installed !== latest) {
     err(track.notYet(installed));
-    if (needsRevert(track, installed, d.currentVersion)) await rollback(c, b.file);
-    else await restart();
+    await rollback(c, backupFile, "새 버전이 제대로 깔리지 않았어요.");
     return 1;
   }
 
-  // 5. 새 버전의 마이그레이션(새 코드로 돌리려고 따로 띄운다)
-  const mig = await run(g.node, [g.cli, "migrate"], { inherit: true, env: childEnv(process.env, { POS_ENV_FILE: d.envFile }) });
+  // 5. 새 버전의 마이그레이션(새 코드로 돌리려고 따로 띄운다). 화면에서 띄운 업데이트는 창이 없어, 출력을 모아 기록에 남긴다.
+  const mig = await run(g.node, [g.cli, "migrate"], { env: childEnv(process.env, { POS_ENV_FILE: d.envFile }) });
+  if (mig.stdout.trim()) log(mig.stdout.trim());
+  if (mig.stderr.trim()) log(mig.stderr.trim());
   if (mig.code !== 0) {
     err("새 버전의 DB 구조 변경(pos migrate)에 실패했어요.");
-    await rollback(c, b.file);
+    await rollback(c, backupFile, "새 버전에 맞게 DB를 바꾸지 못했어요.");
     return 1;
   }
 
@@ -453,7 +612,7 @@ async function afterStop(c: Ctx): Promise<number> {
   if (wasRunning) {
     if (!(await startService(run, APP_SERVICE)) || !(await d.waitForHealth(d.port, d.host))) {
       err("새 버전이 시작되지 않았어요.");
-      await rollback(c, b.file);
+      await rollback(c, backupFile, "새 버전이 켜지지 않았어요.");
       return 1;
     }
   } else {
@@ -472,39 +631,72 @@ export function readVersion(appDir: string): string | null {
   }
 }
 
-/** 이전 버전으로 되돌리고 서비스를 다시 띄운 뒤, 백업으로 되살리는 방법을 알려 준다. DB는 건드리지 않는다. */
-async function rollback(c: Ctx, backupFile: string) {
-  const { d, g, track, wasRunning } = c;
+/** 이전 버전으로 되돌리고 서비스를 다시 띄운다. why: 책임자 화면에 보일 까닭. */
+async function rollback(c: Ctx, backupFile: string, why: string) {
+  const { d, g, track } = c;
   const { run, log, err } = d;
   log(`이전 버전 ${d.currentVersion}으로 되돌리는 중…`);
+  await note(c, "revert", backupFile);
+  const stuck = `${why} 이전 버전으로 되돌리지도 못했어요. 메인 PC의 FoodBankPOS\\logs 폴더에서 업데이트 기록을 확인하세요.`;
   if ((await serviceState(run, APP_SERVICE)) !== "Missing" && !(await stopService(run, APP_SERVICE))) {
     // 돌고 있을지 모르는 프로세스 밑에서 버전을 바꾸지 않는다.
     err(`${APP_SERVICE} 서비스를 멈추지 못해 되돌리지 않았어요. Stop-Service ${APP_SERVICE} 뒤 ${track.manualRevert}, Start-Service ${APP_SERVICE}를 직접 하세요.`);
-    err("");
-    err("앱이 이상하면 업데이트 전 백업으로 되살리세요:");
-    for (const line of restoreSteps(backupFile, d.restoreArgs, g.pgBin)) err(`  ${line}`);
-    err("자동으로 DB를 덮어쓰지 않았어요.");
+    showRestore(c, backupFile);
+    d.outcome?.(stuck);
+    c.s.stuck = true;
     return;
   }
-  const back = (await track.revert()) && readVersion(g.appDir) === d.currentVersion;
-  if (!back) err(`되돌리지 못했어요. ${track.manualRevert}을(를) 직접 실행하세요.`);
-  else {
-    log(`이전 버전 ${d.currentVersion} 파일로 되돌렸어요.`);
-    // DB와 앱을 따로 확인한다(설치 파일은 PostgreSQL 프로그램도 바꾼다).
-    if (d.dbReady) {
-      if (await d.dbReady()) log("DB: 접속돼요.");
-      else err(`DB에 접속하지 못했어요. Get-Service ${PG_SERVICE}로 PostgreSQL 서비스를 확인하고 Start-Service ${PG_SERVICE}로 시작하세요.`);
-    }
-    if (wasRunning) {
-      const ok = (await startService(run, APP_SERVICE)) && (await d.waitForHealth(d.port, d.host));
-      if (ok) log(`앱: 이전 버전 ${d.currentVersion}으로 다시 돌고 있어요.`);
-      else err(`이전 버전도 시작되지 않았어요. Start-Service ${APP_SERVICE} 뒤 pos service status로 확인하세요.`);
+  if (!(await track.revert()) || readVersion(g.appDir) !== d.currentVersion) {
+    err(`되돌리지 못했어요. ${track.manualRevert}을(를) 직접 실행하세요.`);
+    showRestore(c, backupFile);
+    d.outcome?.(stuck);
+    c.s.stuck = true;
+    return;
+  }
+  log(`이전 버전 ${d.currentVersion} 파일로 되돌렸어요.`);
+  await settleOld(c, backupFile, why);
+}
+
+/** 이전 버전의 파일로 되돌린 뒤: DB가 새 구조면 업데이트 전 백업으로 되살리고, 앱을 켜서 확인한다. */
+async function settleOld(c: Ctx, backupFile: string, why: string) {
+  const { d, wasRunning } = c;
+  const { run, log, err } = d;
+  // DB와 앱을 따로 확인한다(설치 파일은 PostgreSQL 프로그램도 바꾼다).
+  let dbOk = true;
+  if (d.dbReady) {
+    dbOk = await d.dbReady();
+    if (dbOk) log("DB: 접속돼요.");
+    else err(`DB에 접속하지 못했어요. Get-Service ${PG_SERVICE}로 PostgreSQL 서비스를 확인하고 Start-Service ${PG_SERVICE}로 시작하세요.`);
+  }
+  // 이전 버전은 새 버전이 구조를 바꾼 DB를 열지 않는다. 앱을 멈춘 뒤에 받은 백업이라 되살려도 빠지는 기록이 없다.
+  if (dbOk && d.restoreDb) {
+    const r = await d.restoreDb(backupFile);
+    if (r.state === "restored") log(`DB도 업데이트 전 백업으로 되돌렸어요. 새 버전이 바꾼 DB는 ${r.kept}에 남겨 뒀어요.`);
+    if (r.state === "failed") {
+      dbOk = false;
+      err(`DB를 업데이트 전으로 되돌리지 못했어요: ${r.message}`);
     }
   }
-  err("");
-  err("DB에 새 버전의 구조 변경이 일부 들어갔을 수 있어요. 앱이 켜지지 않거나 이상하면 업데이트 전 백업으로 되살리세요:");
-  for (const line of restoreSteps(backupFile, d.restoreArgs, g.pgBin)) err(`  ${line}`);
-  err("자동으로 DB를 덮어쓰지 않았어요.");
+  if (wasRunning) {
+    if ((await startService(run, APP_SERVICE)) && (await d.waitForHealth(d.port, d.host))) {
+      log(`앱: 이전 버전 ${d.currentVersion}으로 다시 돌고 있어요.`);
+      d.outcome?.(`${why} 이전 버전으로 되돌렸고, 기록은 그대로예요.`);
+      return;
+    }
+    err(`이전 버전도 시작되지 않았어요. Start-Service ${APP_SERVICE} 뒤 pos service status로 확인하세요.`);
+  } else if (dbOk) {
+    d.outcome?.(`${why} 이전 버전으로 되돌렸고, 기록은 그대로예요.`);
+    return;
+  }
+  showRestore(c, backupFile);
+  d.outcome?.(`${why} 이전 버전으로 되돌렸지만 앱이 켜지지 않아요. 메인 PC의 FoodBankPOS\\logs 폴더에서 업데이트 기록을 확인하세요.`);
+}
+
+/** 저절로 되돌리지 못했을 때, 업데이트 전 백업으로 직접 되살리는 순서를 보인다. */
+function showRestore({ d, g }: Ctx, backupFile: string) {
+  d.err("");
+  d.err("앱이 켜지지 않거나 이상하면 업데이트 전 백업으로 되살리세요:");
+  for (const line of restoreSteps(backupFile, d.restoreArgs, g.pgBin)) d.err(`  ${line}`);
 }
 
 /**
