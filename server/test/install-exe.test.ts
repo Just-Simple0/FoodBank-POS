@@ -1,9 +1,11 @@
 import assert from "node:assert/strict";
-import { execFile } from "node:child_process";
+import { execFile, spawn } from "node:child_process";
 import { createHash } from "node:crypto";
+import { once } from "node:events";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { createInterface } from "node:readline";
 import { pathToFileURL } from "node:url";
 import { afterEach, beforeEach, describe, it } from "node:test";
 import { ConfigError, loadConfig } from "../src/config.js";
@@ -664,12 +666,13 @@ describe("업데이트 잠금", () => {
       worker,
       [
         `import { acquireUpdateLock, processAlive } from ${JSON.stringify(pathToFileURL(path.resolve("src/update-lock.ts")).href)};`,
-        "const [dir, startAt] = process.argv.slice(2);",
-        "while (Date.now() < Number(startAt)) {}",
-        "const r = acquireUpdateLock(dir, 'cli', {}, { now: () => new Date(), pid: process.pid, alive: (p) => p !== 999 && processAlive(p) });",
-        "console.log(r.ok ? 'ok' : 'no');",
-        // 다른 프로세스가 회수를 끝낼 때까지 살아 있는다(끝난 프로세스의 잠금은 버려진 것으로 보므로).
-        "setTimeout(() => undefined, 1500);",
+        "const dir = process.argv[2];",
+        "process.stdin.once('data', () => {",
+        "  const r = acquireUpdateLock(dir, 'cli', {}, { now: () => new Date(), pid: process.pid, alive: (p) => p !== 999 && processAlive(p) });",
+        "  console.log(r.ok ? 'ok' : 'no');",
+        "});",
+        // 모두 답할 때까지 살아 있는다(끝난 프로세스의 잠금은 버려진 것으로 보므로). 입력이 닫히면 끝난다.
+        "console.log('ready');",
       ].join("\n"),
     );
     for (let round = 0; round < 3; round++) {
@@ -678,14 +681,21 @@ describe("업데이트 잠금", () => {
       fs.writeFileSync(lockPath(dir), JSON.stringify({ owner: "cli", pid: 999, startedAt: new Date().toISOString() }));
       // Windows: 끝난 프로세스가 남긴 보호 표시 파일(OS 잠금은 이미 풀림)도 있는 채로 동시에 회수한다.
       if (process.platform === "win32") fs.writeFileSync(path.join(dir, GUARD_FILE), JSON.stringify({ pid: 999, token: "예시" }));
-      const startAt = Date.now() + 1500;
-      const outs = await Promise.all(
-        Array.from({ length: 6 }, () =>
-          new Promise<string>((resolve, reject) =>
-            execFile(process.execPath, ["--import", "tsx", worker, dir, String(startAt)], { cwd: process.cwd() }, (e, stdout) => (e ? reject(e) : resolve(stdout.trim()))),
-          ),
-        ),
-      );
+      // 느린 PC에서도 겹치게, 모두 켜진 것을 보고 한꺼번에 보낸다.
+      const workers = Array.from({ length: 6 }, () => {
+        const child = spawn(process.execPath, ["--import", "tsx", worker, dir], { stdio: ["pipe", "pipe", "inherit"] });
+        const lines = createInterface({ input: child.stdout })[Symbol.asyncIterator]();
+        return { child, line: async () => (await lines.next()).value as string | undefined, ended: once(child, "exit") };
+      });
+      let outs: (string | undefined)[];
+      try {
+        for (const w of workers) assert.equal(await w.line(), "ready");
+        for (const w of workers) w.child.stdin.write("go\n");
+        outs = await Promise.all(workers.map((w) => w.line()));
+      } finally {
+        for (const w of workers) w.child.stdin.end();
+        await Promise.all(workers.map((w) => w.ended));
+      }
       assert.equal(outs.filter((o) => o === "ok").length, 1, `round ${round}: ${outs.join(",")}`);
       assert.notEqual(JSON.parse(fs.readFileSync(lockPath(dir), "utf8")).pid, 999);
     }
