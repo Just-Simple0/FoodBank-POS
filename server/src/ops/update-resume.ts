@@ -203,10 +203,11 @@ export function readJournal(dir: string): UpdateJournal | null {
  */
 export async function settleInterrupted(db: Queryable, statusDir: string, installUpdates: string, current: string, now: Date): Promise<boolean> {
   const s = readStatus(statusDir);
-  const resuming = !!readJournal(installUpdates);
-  if (!s || s.state === "done" || updateLocked(statusDir) || (resuming && !gaveUp(installUpdates))) return false;
+  const left = readJournal(installUpdates);
+  if (!s || s.state === "done" || updateLocked(statusDir) || (left && !gaveUp(installUpdates))) return false;
   const finishedAt = now.toISOString();
-  if (s.to === current) {
+  // 되돌리다 그만뒀으면 새 버전이 켜졌어도 성공이 아니다.
+  if (s.to === current && left?.phase !== "revert") {
     writeStatus(statusDir, { ...s, state: "done", finishedAt, ok: true });
     return true;
   }
@@ -215,7 +216,7 @@ export async function settleInterrupted(db: Queryable, statusDir: string, instal
     state: "done",
     finishedAt,
     ok: false,
-    message: resuming ? "업데이트 도중에 PC가 꺼졌거나 작업이 끊겼고, 이어서 끝내지 못했어요. 앱은 켜졌으니 다시 업데이트하세요." : INTERRUPTED,
+    message: left ? "업데이트 도중에 PC가 꺼졌거나 작업이 끊겼고, 이어서 끝내지 못했어요. 앱은 켜졌으니 다시 업데이트하세요." : INTERRUPTED,
   });
   await notify(db, "update_failed", { from: s.from, to: s.to, at: finishedAt });
   return true;

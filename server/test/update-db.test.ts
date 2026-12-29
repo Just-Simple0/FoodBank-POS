@@ -129,6 +129,14 @@ describe("되돌리기가 두 번 돌거나 늦게 돌 때", () => {
     assert.deepEqual(await schemas(), ["public"]);
   });
 
+  it("되살린 DB에 직원이 하나도 없어도 다 되살린 것으로 본다", async () => {
+    await pool.query("DELETE FROM users");
+    const file = await updateBackup();
+    await pool.query("CREATE SCHEMA pos_before_restore");
+    assert.deepEqual(await restoreIfNewer(file, STOPPED, d), { state: "same" });
+    assert.deepEqual(await schemas(), ["public"]);
+  });
+
   it("새 버전에서 직원이 이미 적었으면 되살리지 않는다", async () => {
     const file = await updateBackup();
     await migrate(pool, newer);
@@ -178,5 +186,10 @@ describe("시작하다 만 업데이트의 기록", () => {
     fs.writeFileSync(path.join(up, "resume.tries"), "6");
     assert.equal(await settleInterrupted(pool, dir, up, "0.1.0", NOW), true);
     assert.match(readStatus(dir)!.message!, /이어서 끝내지 못했어요/);
+    // 되돌리다 그만뒀는데 새 버전이 켜졌다: 성공으로 닫지 않는다.
+    writeStatus(dir, run);
+    fs.writeFileSync(path.join(up, "resume.json"), JSON.stringify({ ...JSON.parse(fs.readFileSync(path.join(up, "resume.json"), "utf8")), phase: "revert" }));
+    assert.equal(await settleInterrupted(pool, dir, up, "0.2.0", NOW), true);
+    assert.equal(readStatus(dir)!.ok, false);
   });
 });

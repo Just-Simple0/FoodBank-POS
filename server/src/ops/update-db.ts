@@ -42,13 +42,12 @@ async function putBack(pool: Pool): Promise<void> {
 
 /**
  * 지난번에 되살리다 만 것을 정리한다. 되살리기는 한 트랜잭션이라 public은 비었거나 다 되살아났거나 둘 중 하나다.
- * 직원이 들어 있으면 다 된 것이고 그 뒤로 써 왔을 수도 있으니 그대로 두고, 옮겨 둔 것(되살리기 전에 백업해 둔 옛것)을 지운다.
+ * 표가 있으면 다 된 것이고 그 뒤로 써 왔을 수도 있으니 그대로 두고, 옮겨 둔 것(되살리기 전에 백업해 둔 옛것)을 지운다.
  */
 async function settleHeld(pool: Pool): Promise<void> {
   if (!(await held(pool))) return;
   const { rows } = await pool.query<{ t: string | null }>("SELECT to_regclass('public.users') AS t");
-  const live = rows[0]!.t !== null && (await pool.query("SELECT 1 FROM public.users LIMIT 1")).rows.length > 0;
-  if (live) await pool.query(`DROP SCHEMA ${HELD} CASCADE`);
+  if (rows[0]!.t !== null) await pool.query(`DROP SCHEMA ${HELD} CASCADE`);
   else await putBack(pool);
 }
 
