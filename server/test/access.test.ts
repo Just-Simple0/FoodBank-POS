@@ -327,7 +327,9 @@ describe("등록 링크와 번호", () => {
     const made = await invite();
     const stranger = await PublicBrowser.open(outside);
     const wrong = made.code === "12345678" ? "87654321" : "12345678";
-    const rs = await Promise.all([...Array.from({ length: CODE_MAX_FAILS }, () => wrong), made.code].map((code) => stranger.register({ code })));
+    // 함께 보낸 것끼리는 닿는 차례를 알 수 없으므로, 맞는 번호는 틀린 것이 모두 끝난 뒤에 보낸다.
+    const rs = await Promise.all(Array.from({ length: CODE_MAX_FAILS }, () => stranger.register({ code: wrong })));
+    rs.push(await stranger.register({ code: made.code }));
     assert.deepEqual(rs.map(refused), Array(CODE_MAX_FAILS + 1).fill([400, "INVITE_INVALID"]));
   });
 
