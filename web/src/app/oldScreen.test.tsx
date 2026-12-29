@@ -78,6 +78,20 @@ describe("업데이트한 뒤에도 열려 있던 화면", () => {
     await waitFor(() => expect(reloadPage).toHaveBeenCalled());
   });
 
+  it("PIN이 틀렸다는 말이 떠 있는 동안에는 새로 고치지 않는다", async () => {
+    const u = userEvent.setup();
+    const web = withBuild(null);
+    const { meClient } = renderApp("/");
+    await u.click(await screen.findByRole("button", { name: /이사무/ }));
+    await u.type(screen.getByLabelText("PIN"), "000000{Enter}");
+    const wrong = await screen.findByRole("alert");
+    web.build = B;
+    await meClient.invalidateQueries({ queryKey: meKey, exact: true });
+    await new Promise((r) => setTimeout(r, 50));
+    expect(wrong).toBeInTheDocument();
+    expect(reloadPage).not.toHaveBeenCalled();
+  });
+
   it("잠근 직원의 적던 것이 치워져 있으면 버리지 않고, 돌아온 직원에게 단추를 보인다", async () => {
     const u = userEvent.setup();
     const web = withBuild(2);

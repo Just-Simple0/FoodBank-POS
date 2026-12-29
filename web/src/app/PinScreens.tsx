@@ -95,7 +95,7 @@ function StaffTag({ staff: s }: { staff: PinStaff }) {
  * blocked: 열린 세션이 있어도 이 브라우저에서는 열 수 없다(canPinLogin).
  * onStaff: 고를 수 있는 직원을 새로 받을 때마다 그 번호들을 알린다.
  */
-/** renew: 업데이트 뒤의 옛 화면이고 치워 둔 것도 없다. 적던 PIN이 없을 때 스스로 새로 고친다. */
+/** renew: 업데이트 뒤의 옛 화면이고 치워 둔 것도 없다. 적던 PIN도 읽을 안내도 없을 때 스스로 새로 고친다. */
 export function PinPickScreen({ pc, blocked, onStaff, renew = false }: { pc: ThisPc; blocked: boolean; onStaff: (ids: number[]) => void; renew?: boolean }) {
   const qc = useMeClient();
   const staff = usePinStaff();
@@ -107,7 +107,8 @@ export function PinPickScreen({ pc, blocked, onStaff, renew = false }: { pc: Thi
   const [scanned, setScanned] = useState(false);
   const locking = usePinLocking();
   const [allowed, setAllowed] = useState(canPinLogin);
-  const idle = pin === "" && !pending;
+  // 틀렸다는 말이나 바코드 안내를 읽는 중이면 치우지 않는다.
+  const idle = pin === "" && !pending && !error && !scanned;
   useEffect(() => {
     if (renew && idle) reloadPage();
   }, [renew, idle]);

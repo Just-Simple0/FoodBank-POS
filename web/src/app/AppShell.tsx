@@ -314,9 +314,9 @@ export function AppShell() {
               data-part="renew"
               onClick={reloadPage}
               title="프로그램이 새 버전으로 바뀌었어요. 새로 고치면 새 화면이 열려요. 적다 만 것은 사라져요."
-              className={collapsed ? cn(railItem, "mb-1 text-leaf") : "flex h-[42px] shrink-0 items-center gap-[9px] rounded-[11px] bg-forest2 px-3 font-semibold text-leaf transition-colors duration-150 ease-out hover:bg-forest3"}
+              className={collapsed ? cn(railItem, "mb-1") : "flex h-[42px] shrink-0 items-center gap-[9px] rounded-[11px] bg-forest2 px-3 font-semibold text-on transition-colors duration-150 ease-out hover:bg-forest3"}
             >
-              <Icon name="refresh" size={collapsed ? 22 : 18} />
+              <Icon name="refresh" size={collapsed ? 22 : 18} className="text-leaf" />
               {collapsed ? "새 버전" : "새 버전으로 새로 고침"}
             </button>
           )}
