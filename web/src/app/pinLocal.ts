@@ -125,14 +125,28 @@ export function usePinLocking(): boolean {
 const TURN = "pos.pin.turn";
 
 /**
+ * 이 브라우저에서 직원이 들어와도 되는지. 탭끼리 차례를 세우고(Web Locks) 확인하지 못한 세션을 나눠 적을(저장소) 수 있어야 한다.
+ * 앱을 여는 주소(메인 PC의 127.0.0.1, 다른 PC의 HTTPS)에서는 크롬·엣지 69, 사파리 15.4부터 된다.
+ */
+export function canPinLogin(): boolean {
+  if (!(navigator as { locks?: LockManager }).locks) return false;
+  const probe = "pos.pin.probe";
+  try {
+    window.localStorage.setItem(probe, "1");
+    window.localStorage.removeItem(probe);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/**
  * 로그인이나 뒷정리를 앞의 것이 모두 끝난 뒤에 한다. 탭끼리도 차례를 선다(하던 탭이 닫히면 브라우저가 차례를 넘긴다).
- * 탭끼리 차례를 세울 수 없는 브라우저면 이 탭 안에서만 선다.
+ * canPinLogin이 아닌 브라우저에서는 하지 않는다.
  */
 export function inPinTurn(run: () => Promise<void>): Promise<void> {
-  const locks = (navigator as { locks?: LockManager }).locks;
   const mine = lastTurn.then(async () => {
-    if (locks) await locks.request(TURN, run);
-    else await run();
+    await navigator.locks.request(TURN, run);
   });
   lastTurn = mine.catch(() => undefined);
   return mine;
