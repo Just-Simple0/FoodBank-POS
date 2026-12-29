@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { createHook } from "node:async_hooks";
 import http from "node:http";
 import { PassThrough } from "node:stream";
 import { after, before, beforeEach, describe, it } from "node:test";
@@ -92,8 +93,24 @@ const until = async (what: string, ok: () => Promise<boolean>) => {
   }
   assert.fail(`10초가 지나도 되지 않음: ${what}`);
 };
-/** 연결이 끊긴 요청이 서버에서 마저 하던 일이 끝날 때까지. */
-const quiet = () => until("서버가 하던 일이 끝남", async () => !(await count("SELECT count(*) AS n FROM pg_stat_activity WHERE datname = current_database() AND state <> 'idle' AND pid <> pg_backend_pid()")));
+/** 지금 계산 중인 PIN 해시. */
+const hashing = new Set<number>();
+createHook({
+  init: (id, type) => void (type === "SCRYPTREQUEST" && hashing.add(id)),
+  after: (id) => void hashing.delete(id),
+}).enable();
+/**
+ * 연결이 끊긴 요청이 서버에서 마저 하던 일이 끝날 때까지.
+ * PIN 해시를 계산하는 동안과 두 질의 사이에는 DB가 쉬는 것으로 보이므로, 해시도 보고 잇따라 세 번 쉴 때만 끝난 것으로 본다.
+ */
+const quiet = () => {
+  let still = 0;
+  return until("서버가 하던 일이 끝남", async () => {
+    const busy = await count("SELECT count(*) AS n FROM pg_stat_activity WHERE datname = current_database() AND state <> 'idle' AND pid <> pg_backend_pid()");
+    still = busy || hashing.size ? 0 : still + 1;
+    return still === 3;
+  });
+};
 /**
  * 다른 곳에서 sql을 저장하기 직전에 act가 바로 그것 때문에 멈춰 있고, 저장된 뒤에 이어지게 한다. meanwhile은 멈춰 있는 동안 하는 일.
  * 멈춘 것이 다른 잠금이 아니라 이 연결 때문인지까지 본다.
