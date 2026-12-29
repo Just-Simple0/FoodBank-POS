@@ -1,5 +1,5 @@
 import { AlertDialog } from "radix-ui";
-import { useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
+import { useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import { ApiError } from "../api/client";
 import { cn } from "../lib/cn";
 import { DUR } from "../lib/motion";
@@ -8,6 +8,8 @@ import { Button } from "./Button";
 import { dialogBodyClass, dialogClass, dialogFooterClass, dialogTitleClass, overlayClass } from "./Modal";
 import { LeaveImage } from "./Motion";
 import { openedByKey } from "../lib/pressGuard";
+import { useChangeEffect } from "../lib/useChangeEffect";
+import { usePortalHost, usePutAway } from "./PortalHost";
 
 interface ConfirmDialogProps {
   open: boolean;
@@ -62,6 +64,8 @@ export function ConfirmDialog({
   children,
 }: ConfirmDialogProps) {
   const opener = useOpener();
+  const host = usePortalHost();
+  const putAway = usePutAway();
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const confirmRef = useRef<HTMLButtonElement>(null);
@@ -71,12 +75,12 @@ export function ConfirmDialog({
   const scrimRef = useRef<HTMLDivElement>(null);
   const confirmFirst = initialFocus === "confirm" && !destructive;
 
-  useEffect(() => {
+  useChangeEffect(() => {
     if (open) setError(null);
   }, [open]);
 
   // 실행 단추를 누른 뒤 막혔으면 초점이 사라지지 않게 닫는 단추로 옮긴다.
-  useEffect(() => {
+  useChangeEffect(() => {
     if (open && confirmDisabled && !pending) cancelRef.current?.focus();
   }, [open, confirmDisabled, pending]);
 
@@ -110,7 +114,7 @@ export function ConfirmDialog({
 
   return (
     <AlertDialog.Root open={open} onOpenChange={(o) => !pending && onOpenChange(o)}>
-      <AlertDialog.Portal>
+      <AlertDialog.Portal container={host}>
         <AlertDialog.Overlay ref={scrimRef} className={overlayClass}>
           {/* 지우고 나면 창을 띄운 판까지 함께 없어진다. 그때도 닫을 때(styles.css의 dialog-out)처럼 옅어지며 나가게. */}
           <LeaveImage box={dialogRef} scrim={scrimRef} scrimMs={DUR.base} ms={DUR.fast} out={() => ({ opacity: 0, transform: "scale(0.98)" })} />
@@ -137,7 +141,8 @@ export function ConfirmDialog({
             }
           }}
           onCloseAutoFocus={(e) => {
-            if (restoreFocus) {
+            if (putAway()) e.preventDefault();
+            else if (restoreFocus) {
               e.preventDefault();
               restoreFocus();
             } else opener.back(e);

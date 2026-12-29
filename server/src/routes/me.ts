@@ -1,11 +1,12 @@
 import { Router } from "express";
 import { z } from "zod";
-import { audit, notify } from "../access.js";
+import { audit } from "../access.js";
 import type { Pool } from "../db.js";
 import { withTx } from "../db.js";
 import { HttpError } from "../errors.js";
 import { requireAccess, type AccessDeps } from "../gate.js";
-import { hashPin, PIN_MAX_FAILS, verifyPin, weakPinReason } from "../pin.js";
+import { hashPin, verifyPin, weakPinReason } from "../pin.js";
+import { clearPinTries, countWrongPin, lockedHere, pinLocked } from "../pin-lock.js";
 import { endPinSessions } from "../pin-session.js";
 
 const pinChangeBody = z.object({ current: z.string().max(32), next: z.string().max(32) });
@@ -17,12 +18,13 @@ export function meRouter(pool: Pool, deps: AccessDeps, now: () => Date = () => n
   // 등록 안 된 PC, 중지·삭제된 PC에서는 여기까지 오지 못하고 401 DEVICE_SESSION이다(gate.ts).
   r.get("/", async (req, res) => {
     const a = await deps.resolve(req);
-    const { id, kind, name } = a.device;
+    const { id, kind, name, session_epoch: epoch } = a.device;
     const user = a.state === "ok" ? a.user : null;
     res.json({
       state: a.state,
       user: user && { id: user.id, displayName: user.display_name, role: user.role, status: user.status },
-      device: { id, kind, name },
+      // epoch: 중지할 때마다 커진다. 중지했다 재연결한 PC의 화면이 치워 둔 것을 버리는 데 쓴다.
+      device: { id, kind, name, epoch },
       // id: 이 세션의 번호. 화면이 잠금을 탭끼리 나누고, 서버 확인이 실패해도 그 세션을 가린 채로 두는 데 쓴다.
       pin: a.state === "ok" ? { id: a.pin.id, mustChange: a.pin.mustChange, idleMs: a.pin.idleMs } : null,
     });
@@ -38,22 +40,22 @@ export function meRouter(pool: Pool, deps: AccessDeps, now: () => Date = () => n
     const at = now();
     // PIN이 없거나 잠긴 계정이면 해시(느림)를 만들기 전에 돌려보낸다. 확정은 아래 트랜잭션에서 다시 본다.
     const prepare = async () => {
-      const { rows } = await pool.query<{ pin_hash: string | null; locked: boolean }>("SELECT pin_hash, pin_locked_at IS NOT NULL AS locked FROM users WHERE id = $1", [me.user.id]);
+      const { rows } = await pool.query<{ pin_hash: string | null }>("SELECT pin_hash FROM users WHERE id = $1", [me.user.id]);
       const seen = rows[0]?.pin_hash;
       if (!seen) throw new HttpError(409, "NO_PIN", "아직 PIN이 없어요. 책임자에게 임시 PIN을 받으세요.");
-      if (rows[0]!.locked) throw new HttpError(423, "PIN_LOCKED", "PIN을 여러 번 틀려 잠겼어요. 책임자에게 풀어 달라고 하세요.");
+      if (await lockedHere(pool, me.user.id, me.device.id)) throw pinLocked();
       const right = await verifyPin(body.current, seen);
       return { seen, nextHash: right ? await hashPin(body.next) : null };
     };
     /** nextHash는 지금 PIN이 맞을 때만 있다. */
     const change = ({ seen, nextHash }: { seen: string; nextHash: string | null }) => withTx(pool, async (c) => {
-      const { rows } = await c.query<{ pin_hash: string | null; pin_failed: number; pin_locked_at: Date | null }>(
-        "SELECT pin_hash, pin_failed, pin_locked_at FROM users WHERE id = $1 FOR UPDATE",
+      const { rows } = await c.query<{ pin_hash: string | null }>(
+        "SELECT pin_hash FROM users WHERE id = $1 FOR UPDATE",
         [me.user.id],
       );
       const u = rows[0]!;
       if (!u.pin_hash) return new HttpError(409, "NO_PIN", "아직 PIN이 없어요. 책임자에게 임시 PIN을 받으세요.");
-      if (u.pin_locked_at) return new HttpError(423, "PIN_LOCKED", "PIN을 여러 번 틀려 잠겼어요. 책임자에게 풀어 달라고 하세요.");
+      if (await lockedHere(c, me.user.id, me.device.id)) return pinLocked();
       // 확인하는 사이 이 PC를 중지·삭제했거나 이 세션이 끝났으면 바꾸지도, 틀린 것으로 세지도 않는다. 잡는 순서는 직원 고르기와 같다(직원 → 기기).
       const { rows: live } = await c.query(
         `SELECT 1 FROM devices d JOIN pin_sessions s ON s.device_id = d.id
@@ -64,22 +66,20 @@ export function meRouter(pool: Pool, deps: AccessDeps, now: () => Date = () => n
       if (u.pin_hash !== seen) return "again" as const;
       if (!nextHash) {
         // 지금 PIN을 틀린 것도 직원 고르기와 같은 횟수로 센다(여기서 맞혀 보지 못하게).
-        const failed = u.pin_failed + 1;
-        const locked = failed >= PIN_MAX_FAILS;
-        await c.query("UPDATE users SET pin_failed = $2, pin_locked_at = CASE WHEN $3 THEN $4::timestamptz ELSE pin_locked_at END WHERE id = $1", [me.user.id, failed, locked, at]);
-        await audit(c, "pin_failed", me.user.tailscale_login, { user_id: me.user.id, device_id: me.device.id, failed, during: "change" });
-        if (locked) {
-          await audit(c, "pin_locked", me.user.tailscale_login, { user_id: me.user.id, device_id: me.device.id });
-          await notify(c, "pin_locked", { user_id: me.user.id, device_id: me.device.id });
-          await endPinSessions(c, { userId: me.user.id }, "user_changed", at);
-          return new HttpError(423, "PIN_LOCKED", "PIN을 여러 번 틀려 잠겼어요. 책임자에게 풀어 달라고 하세요.");
+        const { left } = await countWrongPin(c, { userId: me.user.id, device: me.device, actor: me.user.tailscale_login, at });
+        if (!left) {
+          // 이 PC에서만 끝낸다. 다른 PC에서 쓰던 것은 이어진다.
+          await endPinSessions(c, { userId: me.user.id, deviceId: me.device.id }, "user_changed", at);
+          return pinLocked();
         }
-        return new HttpError(401, "WRONG_PIN", `지금 PIN이 맞지 않아요. ${PIN_MAX_FAILS - failed}번 더 틀리면 잠겨요.`, { remaining: PIN_MAX_FAILS - failed });
+        return new HttpError(401, "WRONG_PIN", `지금 PIN이 맞지 않아요. ${left}번 더 틀리면 잠겨요.`, { remaining: left });
       }
       await c.query(
-        "UPDATE users SET pin_hash = $2, pin_set_at = $3, pin_must_change = false, pin_failed = 0 WHERE id = $1",
+        "UPDATE users SET pin_hash = $2, pin_set_at = $3, pin_must_change = false WHERE id = $1",
         [me.user.id, nextHash, at],
       );
+      // 다른 PC의 잠금은 책임자가 풀 때까지 그대로 둔다.
+      await clearPinTries(c, me.user.id, me.device.id);
       // 다른 곳(다른 브라우저)에 열려 있던 내 세션은 끝낸다. 지금 쓰는 세션은 그대로.
       await endPinSessions(c, { userId: me.user.id, exceptId: me.pin.id }, "pin_changed", at);
       await audit(c, "pin_changed", me.user.tailscale_login, { user_id: me.user.id });

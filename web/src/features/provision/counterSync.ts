@@ -16,7 +16,7 @@ import type { ServerWarnings } from "./limits";
  * - 되돌리기는 내가 한 것의 반대를 보낸다. 반대로 할 수량은 서버가 정말 바꾼 만큼이라, 그 답이 온 뒤에 보낸다.
  *
  * React나 서버 요청 방식을 모른다(시험은 진짜 서버와 느린 연결로도 한다: server/test/counter-slow.test.ts).
- * 직원마다 하나씩 QueryClient 안에 두며(useCounter.ts), 직원이 바뀌면 dispose로 버린다. 디스크에는 남기지 않는다.
+ * 직원마다 하나씩 QueryClient 안에 둔다(useCounter.ts). 화면이 잠기면 pause로 멈췄다가 같은 직원이 돌아오면 resume으로 잇고, 그 직원의 화면을 버리면 dispose한다. 디스크에는 남기지 않는다.
  */
 
 export interface Person {
@@ -237,6 +237,8 @@ const RESEND_MAX_MS = 30_000;
 /** 다시 이어졌다는 글이 보이는 시간. */
 const BACK_MS = 2_500;
 const PARK_MS = 5_000;
+/** 화면이 잠긴 뒤 이미 한 것을 마저 보내는 시간. 그동안 다음 직원은 기다린다. */
+const DRAIN_MS = 3_000;
 const MAX_OPS = 500;
 const MAX_QTY = 999;
 
@@ -299,11 +301,18 @@ export class CounterSync {
   private watchers = 0;
   private parked = false;
   private doorShut = false;
+  /** 화면이 잠겼다. draining: 이미 한 것을 마저 보내는 중, cut: 그 직원이 돌아올 때까지 아무것도 보내지 않는다. */
+  private away: "draining" | "cut" | null = null;
+  private drained: { promise: Promise<void>; resolve: () => void; timer: ReturnType<typeof setTimeout>; ready: boolean } | null = null;
+  /** 잠긴 동안 생긴 알릴 일. 고객 이름이 들어 있어 돌아온 뒤에 알린다. */
+  private unsaid: CounterNotice[] = [];
   private disposed = false;
   private timer: ReturnType<typeof setTimeout> | undefined;
   private backTimer: ReturnType<typeof setTimeout> | undefined;
   private waiters: { key: number; resolve: (r: "ok" | "off" | "gone") => void }[] = [];
   private readonly listeners = new Set<() => void>();
+  /** 답을 맞추는 중. 끝까지 맞춘 뒤에야 마저 보낼 것이 남았는지 안다(다시 넣은 고객에게 담을 물품). */
+  private settling = false;
   private view: CounterView;
 
   constructor(opts: { me: Person; api: CounterApi; now?: () => number; newId?: () => string; today?: () => string }) {
@@ -341,8 +350,78 @@ export class CounterSync {
     this.parked = false;
     this.schedule(0);
   }
+  /** 화면이 잠겼다. 남의 변화를 보러 가지 않고, 이미 한 것만 마저 보낸다. 못 보낸 것은 돌아올 때까지 들고 있는다. */
+  pause() {
+    if (this.away || this.disposed) return;
+    this.away = "draining";
+    clearTimeout(this.timer);
+    this.timer = undefined;
+    this.getting = 0;
+    let resolve = () => {};
+    const promise = new Promise<void>((r) => (resolve = r));
+    const drained = { promise, resolve, timer: setTimeout(() => this.cut(), DRAIN_MS), ready: false };
+    this.drained = drained;
+    // 화면이 치워지면서 마지막으로 넣는 것(적던 비고)이 있어, 끝났는지는 그 뒤부터 본다.
+    setTimeout(() => {
+      drained.ready = true;
+      this.settleDrain();
+    });
+    this.pump();
+  }
+  /** 마저 보내기가 끝날 때(오래 걸리면 그만둔 때). */
+  done(): Promise<void> {
+    this.pause();
+    return this.drained?.promise ?? Promise.resolve();
+  }
+  /** 같은 직원이 돌아왔다. 못 보낸 것부터 보내고(번호가 같아 두 번 되지 않는다) 지금 모습을 새로 본다. */
+  resume() {
+    if (!this.away) return;
+    this.endDrain();
+    this.away = null;
+    this.parked = false;
+    this.fails = 0;
+    this.resendAt = 0;
+    this.resendWait = RESEND_MS;
+    for (const n of this.unsaid.splice(0)) this.tell(n);
+    this.wake();
+    this.pump();
+    if (!this.posting) this.schedule(0);
+  }
+  unsent(): boolean {
+    return this.pending.length > 0 || this.recordOpen();
+  }
+  /** 보내는 중이거나 됐는지 아직 모르는 기록이 있는지. 요청 번호가 이 화면에만 있어, 버리면 다시 확인할 길이 없다. */
+  private recordOpen(): boolean {
+    return [...this.jobs.values()].some((j) => j.sending || j.unanswered);
+  }
+  /** 더는 내보내지 않는다. 가는 중이던 것의 답은 버리고, 돌아오면 같은 번호로 다시 보내 결과를 안다. */
+  private cut() {
+    if (this.away !== "draining") return;
+    this.away = "cut";
+    this.posting = 0;
+    this.endDrain();
+  }
+  private endDrain() {
+    const { drained } = this;
+    this.drained = null;
+    clearTimeout(drained?.timer);
+    drained?.resolve();
+  }
+  /** 마저 보낼 것이 남았는지 본다. 끊겼거나 막혔으면 남아 있어도 더 기다리지 않는다. */
+  private settleDrain() {
+    if (this.away !== "draining" || !this.drained?.ready || this.posting || this.settling || this.recording()) return;
+    if (this.pending.length && !this.parked && this.fails === 0 && this.batch(false).wire.length) return;
+    this.cut();
+  }
   private say(n: CounterNotice) {
+    if (this.away) this.unsaid.push(n);
+    else this.tell(n);
+  }
+  private tell(n: CounterNotice) {
     if (n.type !== "handled" || !n.open || !this.onScreen) this.notify(n);
+  }
+  private recording(): boolean {
+    return [...this.jobs.values()].some((j) => j.sending);
   }
   /** 그 직원이 다시 들어와야 해서 보내지 못하는지. */
   get atDoor(): boolean {
@@ -350,6 +429,7 @@ export class CounterSync {
   }
   dispose() {
     this.disposed = true;
+    this.endDrain();
     clearTimeout(this.timer);
     clearTimeout(this.backTimer);
     for (const p of this.pending) p.done?.(null);
@@ -385,7 +465,7 @@ export class CounterSync {
   private askAgain(key: number) {
     setTimeout(() => {
       if (this.disposed || !this.ghosts.has(key)) return;
-      if (this.fails > 0 || this.parked) this.askAgain(key);
+      if (this.fails > 0 || this.parked || this.away) this.askAgain(key);
       else this.onUnclear(key);
     }, RETRY_MS);
   }
@@ -549,9 +629,8 @@ export class CounterSync {
 
   /** 지금 창을 닫으면 잃는 것이 있는지(기록을 보내는 중이거나 됐는지 아직 모르거나, 끊겼거나, 앞의 답을 알아야 보낼 수 있는 것이 있음). */
   wouldLose(): boolean {
-    // 답을 못 받은 기록은 요청 번호가 이 화면에만 있다. 닫으면 됐는지 다시 확인할 길이 없다.
-    if ([...this.jobs.values()].some((j) => j.sending || j.unanswered)) return true;
-    return this.pending.length > 0 && (this.fails > 0 || this.parked || this.batch(false).ops.length < this.pending.length);
+    if (this.recordOpen()) return true;
+    return this.pending.length > 0 && (this.fails > 0 || this.parked || this.away !== null || this.batch(false).ops.length < this.pending.length);
   }
   /** 창을 닫는 순간 아직 못 보낸 것. 답은 못 받지만 번호가 있어 두 번 담기지 않는다. */
   lastWords(): { ops: WireOp[]; on: number | null } | null {
@@ -681,7 +760,7 @@ export class CounterSync {
 
   /** 보낼 것이 있으면 보낸다. 하나를 보내는 중이면 그 답이 온 뒤에 다시 불린다. */
   private pump() {
-    if (this.disposed || this.parked || this.posting || !this.pending.length) return;
+    if (this.disposed || this.parked || this.away === "cut" || this.posting || !this.pending.length) return;
     // 끊긴 동안에는 먼저 읽어 보고(look) 닿을 때만 보낸다. 다시 보내는 것도 서버에는 사람이 한 일로 세어져 잠기는 시간을 늘린다.
     if (this.fails > 0) {
       // 끊긴 채 계속 담아도 다시 해 보는 때가 밀리지 않게, 정해 둔 것이 있으면 둔다.
@@ -735,7 +814,7 @@ export class CounterSync {
   private schedule(inMs?: number) {
     clearTimeout(this.timer);
     this.timer = undefined;
-    if (this.disposed || this.parked) return;
+    if (this.disposed || this.parked || this.away) return;
     // 창구를 떠났으면 못 보낸 것이 남아 있을 때만 다시 이어 본다.
     if (!this.watchers && !(this.fails > 0 && this.pending.length)) return;
     this.timer = setTimeout(() => void this.look(), inMs ?? (this.fails === 0 ? LOOK_MS : this.fails === 1 ? RETRY_FIRST_MS : RETRY_MS));
@@ -743,7 +822,7 @@ export class CounterSync {
 
   private async look() {
     this.timer = undefined;
-    if (this.disposed || this.parked || this.posting) return; // 보내는 중이면 그 답과 함께 새 모습이 온다.
+    if (this.disposed || this.parked || this.away || this.posting) return; // 보내는 중이면 그 답과 함께 새 모습이 온다.
     if (this.getting) {
       this.again = true;
       return;
@@ -809,6 +888,7 @@ export class CounterSync {
     // 창구가 그대로 떠 있으면(잠깐의 일이었음) 읽기로 다시 본다. 잠겼으면 화면이 watch를 거두니 묻지 않는다.
     this.timer = this.watchers ? setTimeout(() => this.poke(), PARK_MS) : undefined;
     this.wake("off");
+    this.settleDrain();
   }
   /** 지금 들고 있는 모습이 낡았다. 다음에는 통째로 받는다. */
   private stale() {
@@ -817,6 +897,8 @@ export class CounterSync {
     if (this.watchers) this.schedule(0);
   }
   private wake(off?: "off") {
+    // 잠긴 뒤에는 기록도 이어 가지 않는다. 돌아오면 그때 본 것과 견줘 보낸다.
+    if (this.away === "cut" && !this.disposed) return;
     const left: typeof this.waiters = [];
     for (const w of this.waiters) {
       const v = this.visitor(w.key);
@@ -834,6 +916,7 @@ export class CounterSync {
     const lost: Pending[] = [];
     const gone = new Map<number, Gone>();
     const after: (() => void)[] = [];
+    this.settling = true;
     for (const p of batch) {
       const x = results.get(p.opId);
       if (!x || !this.pending.includes(p)) continue; // 답이 없는 것은 남겨 다시 보낸다.
@@ -860,6 +943,8 @@ export class CounterSync {
     }
     this.accept(r, lost, gone);
     for (const run of after) run();
+    this.settling = false;
+    this.settleDrain();
   }
 
   private explain(p: Pending, x: Exclude<OpResult, { status: "applied" | "duplicate" | "gone" }>) {
@@ -1004,6 +1089,7 @@ export class CounterSync {
     if (this.disposed) return;
     this.view = this.build();
     for (const cb of [...this.listeners]) cb();
+    if (this.away) this.settleDrain();
   }
 
   private build(): CounterView {

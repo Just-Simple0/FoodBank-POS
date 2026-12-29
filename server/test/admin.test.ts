@@ -916,7 +916,8 @@ describe("백업 내보내기", () => {
     let killed = 0;
     // 잠금을 기다리느라 첫 출력이 없는 pg_dump
     dump = () => ({ stdout: new PassThrough(), done: new Promise<void>(() => undefined), kill: () => void killed++ });
-    makeApp({ backupStallMs: 150 });
+    // 아래의 다음 백업도 이 시간으로 본다. 느린 컴퓨터에서 멀쩡한 것까지 끊지 않을 만큼은 둔다.
+    makeApp({ backupStallMs: 600 });
     const server = app.listen(0, "127.0.0.1");
     await new Promise((res) => server.once("listening", res));
     try {

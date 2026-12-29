@@ -78,17 +78,17 @@ describe("등록 안 된 PC", () => {
 describe("등록 링크를 열면", () => {
   const openLink = (token = "TOKEN") => {
     window.history.replaceState(null, "", `/register#${token}`);
-    return renderApp(`/register#${token}`);
+    return renderApp();
   };
 
   it("주소에서 토큰을 지우고 바로 등록해 직원 고르기로 간다", async () => {
     const s = stubPublicServer();
-    const { router } = openLink();
+    openLink();
     expect(window.location.href).not.toContain("TOKEN");
     expect(await screen.findByRole("heading", { name: "창구 2번 PC로 등록했어요" })).toBeInTheDocument();
     pass(2_300);
     expect(await screen.findByRole("heading", { name: "누가 쓰나요?" })).toBeInTheDocument();
-    expect(router.state.location.pathname + router.state.location.hash).toBe("/");
+    expect(window.location.pathname + window.location.hash).toBe("/");
     expect(s.calls.filter((c) => c === "POST /api/register")).toHaveLength(1);
   });
 
@@ -104,9 +104,9 @@ describe("등록 링크를 열면", () => {
 
   it("같은 탭 주소창에 새 링크를 붙여 넣어도 등록한다", async () => {
     stubPublicServer();
-    const { router } = openLink("낡은것");
+    openLink("낡은것");
     await screen.findByRole("heading", { name: "쓸 수 없는 등록 링크예요" });
-    await act(() => router.navigate("/register#TOKEN"));
+    act(() => void (window.location.hash = "#TOKEN"));
     expect(await screen.findByRole("heading", { name: "창구 2번 PC로 등록했어요" })).toBeInTheDocument();
   });
 
@@ -173,7 +173,7 @@ describe("등록 링크를 열면", () => {
     openLink();
     expect(await screen.findByRole("navigation", { name: "메뉴" })).toBeInTheDocument();
     cleanup();
-    renderApp("/register");
+    openLink("");
     expect(await screen.findByRole("navigation", { name: "메뉴" })).toBeInTheDocument();
   });
 });
@@ -181,25 +181,35 @@ describe("등록 링크를 열면", () => {
 describe("쓰던 PC가 멈추거나 삭제되면", () => {
   const DRAFT = "pos.provision.draft:2:4:2026-12-23";
   async function working() {
-    let state: unknown = me({ user: { id: 2, displayName: "이사무", role: "staff", status: "active" }, device: { id: 4, kind: "shared", name: "창구 2번 PC" } });
-    const s = stubPublicServer({ "GET /api/me": () => ({ body: state }) });
+    const ok = me({ user: { id: 2, displayName: "이사무", role: "staff", status: "active" }, device: { id: 4, kind: "shared", name: "창구 2번 PC" } });
+    let state: unknown = ok;
+    const s = stubPublicServer({
+      "GET /api/me": () => ({ body: state }),
+      "POST /api/pin/lock": () => (back(), { body: { ok: true } }),
+      "POST /api/pin/login": () => ({ body: { ok: true, sessionId: 99 } }),
+      "GET /api/pin/staff": () => ({ body: { staff: [{ id: 2, name: "이사무", role: "staff", locked: false }] } }),
+    });
     await registerPc({ token: "TOKEN" });
     localStorage.setItem(DRAFT, "{}");
     localStorage.setItem("pos.device.other", "그대로");
-    const { qc } = renderApp("/me");
+    const { qc, meClient, desks } = renderApp("/me");
     await screen.findByRole("navigation", { name: "메뉴" });
-    return { s, qc, back: () => (state = { state: "pin_required", user: null, device: { id: 4, kind: "shared", name: "창구 2번 PC" }, pin: null }) };
+    const login = () => (state = { ...ok, pin: { ...ok.pin, id: 99 } });
+    return { s, qc, meClient, desks, login, back };
+    function back() {
+      state = { state: "pin_required", user: null, device: { id: 4, kind: "shared", name: "창구 2번 PC" }, pin: null };
+    }
   }
 
   it("중지하면 이름 없이 멈춘 화면이 되고 받아 둔 것과 임시 저장을 지운다. 재연결하면 저절로 직원 고르기로", async () => {
-    const { s, qc, back } = await working();
+    const { s, qc, meClient, back } = await working();
     s.device = "suspended";
     s.session = false;
     act(() => void window.dispatchEvent(new Event("focus")));
     pass(61_000);
     expect(await screen.findByRole("heading", { name: "책임자가 사용을 멈춘 PC예요" })).toBeInTheDocument();
     expect(document.body).not.toHaveTextContent(/이사무|창구 2번/);
-    expect(qc.getQueryCache().getAll()).toEqual([]);
+    for (const c of [qc, meClient]) expect(c.getQueryCache().getAll()).toEqual([]);
     expect(localStorage.getItem(DRAFT)).toBeNull();
     expect(localStorage.getItem("pos.device.other")).toBe("그대로");
     pass(31_000);
@@ -210,6 +220,38 @@ describe("쓰던 PC가 멈추거나 삭제되면", () => {
     s.device = "active";
     pass(31_000);
     expect(await screen.findByRole("heading", { name: "누가 쓰나요?" })).toBeInTheDocument();
+  });
+
+  it("잠가 둔 채 중지되면 치워 둔 화면도 모두 버린다. 재연결하고 같은 직원이 들어와도 오늘에서 시작한다", async () => {
+    const u = user();
+    const { s, desks, login } = await working();
+    await u.click(screen.getByRole("button", { name: "잠금" }));
+    await screen.findByRole("heading", { name: "누가 쓰나요?" });
+    s.device = "suspended";
+    s.session = false;
+    pass(61_000);
+    expect(await screen.findByRole("heading", { name: "책임자가 사용을 멈춘 PC예요" })).toBeInTheDocument();
+    expect(desks[0]!.qc.getQueryCache().getAll()).toEqual([]);
+    s.device = "active";
+    pass(31_000);
+    await u.click(await screen.findByRole("button", { name: /이사무/ }));
+    login();
+    await u.type(screen.getByLabelText("PIN"), "482913{Enter}");
+    expect(await screen.findByRole("heading", { level: 1, name: "오늘" })).toBeInTheDocument();
+    expect(desks).toHaveLength(2);
+  });
+
+  it("쓰던 채 중지되면 주소에서도 보던 곳을 지우고, 뒤로 가기로도 되살아나지 않는다", async () => {
+    const { s } = await working();
+    window.history.replaceState({ slot: 0, owner: "2:4.0" }, "", "/customers/12?q=x");
+    s.device = "suspended";
+    s.session = false;
+    pass(61_000);
+    await screen.findByRole("heading", { name: "책임자가 사용을 멈춘 PC예요" });
+    expect(window.location.pathname + window.location.search).toBe("/");
+    window.history.replaceState({ slot: 0 }, "", "/customers/12");
+    act(() => void window.dispatchEvent(new PopStateEvent("popstate")));
+    expect(window.location.pathname).toBe("/");
   });
 
   it("삭제하면 등록 안 된 화면이 된다", async () => {

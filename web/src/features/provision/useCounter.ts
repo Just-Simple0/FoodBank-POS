@@ -1,6 +1,7 @@
 import { useQueryClient, type QueryClient } from "@tanstack/react-query";
 import { useEffect, useState, useSyncExternalStore } from "react";
 import { api, ApiError } from "../../api/client";
+import { turnOf } from "../../api/turn";
 import { postProvision, type Confirm } from "../../api/provision";
 import { useActiveMe } from "../../app/Gate";
 import { dismissToast, toastError, toastInfo, toastSuccess } from "../../components/toast";
@@ -13,8 +14,8 @@ import { forgetDraft, oldDrafts } from "./draft";
 import { recordVisitor, type RecordOutcome } from "./recordVisitor";
 
 /**
- * 창구 상태(counterSync.ts)를 이 직원의 QueryClient 안에 하나 둔다. 다른 화면에 갔다 와도 이어지고, 직원이 바뀌어 받은 자료를 비우면(Gate)
- * 함께 버려진다: 못 보낸 것과 들고 있던 모습이 다음 직원에게 가지 않는다. 컴포넌트 밖 전역에는 두지 않는다.
+ * 창구 상태(counterSync.ts)를 이 직원의 QueryClient 안에 하나 둔다. 다른 화면에 갔다 와도 이어지고, 직원마다 자료가 따로라(app/desk.ts)
+ * 못 보낸 것과 들고 있던 모습이 다음 직원에게 가지 않는다. 컴포넌트 밖 전역에는 두지 않는다.
  */
 const HELD_KEY = ["counter", "held"] as const;
 interface Held {
@@ -64,9 +65,12 @@ function heldSync(qc: QueryClient, me: ReturnType<typeof useActiveMe>): CounterS
   const stop = () => {
     on.abort();
     offCache();
+    offTurn?.();
     sync.dispose();
   };
-  // 직원이 바뀌어 캐시를 비우면(Gate) 이것도 지워진다. 그때 못 보낸 것까지 버린다.
+  // 화면이 잠기면 하던 것만 마저 보내고 멈췄다가, 같은 직원이 돌아오면 이어 간다.
+  const offTurn = turnOf(qc)?.add(sync);
+  // 이 직원의 화면을 버리면(app/desk.ts) 이것도 지워진다. 그때 못 보낸 것까지 버린다.
   const offCache = qc.getQueryCache().subscribe((e) => {
     if (e.type === "removed" && (e.query.state.data as Held | undefined)?.sync === sync) stop();
   });
@@ -210,6 +214,8 @@ export async function recordNow(qc: QueryClient, sync: CounterSync, key: number,
   const unsure = `record-${key}`;
   const wasUnsure = sync.job(key).unanswered;
   const r = await recordVisitor(sync, key, { confirm, post: (body) => postProvision(qc, body) });
+  // 그사이 화면이 잠겼으면 기록은 되었어도 결과는 그 직원이 돌아온 뒤에 알린다.
+  await turnOf(qc)?.mine();
   if (wasUnsure && !["unanswered", "door", "offline", "busy"].includes(r.type)) dismissToast(unsure);
   // 그사이 대기에서 사라졌으면 누가 끝냈는지 이미 알렸다(tell).
   if ((r.type === "asked" || r.type === "offline" || r.type === "note") && !sync.visitor(key)) return r;

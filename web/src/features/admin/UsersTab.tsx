@@ -14,6 +14,7 @@ import {
 } from "../../api/admin";
 import { ApiError } from "../../api/client";
 import { meKey, ROLE_LABEL, type Role } from "../../api/me";
+import { useMeClient } from "../../app/activeMe";
 import { useActiveMe } from "../../app/Gate";
 import { Button, IconButton } from "../../components/Button";
 import { Checkbox } from "../../components/Check";
@@ -77,6 +78,7 @@ function lostPcs(leaving: readonly AdminUser[], all: readonly AdminUser[]): stri
 export function UsersTab({ target, lead }: { target: UserTarget | null; lead?: ReactNode }) {
   const me = useActiveMe();
   const qc = useQueryClient();
+  const meClient = useMeClient();
   const users = useUsers();
   useKeepSaved("users", !users.isSuccess);
   const [q, setQ] = useState("");
@@ -214,7 +216,7 @@ export function UsersTab({ target, lead }: { target: UserTarget | null; lead?: R
       const mine = targets.some((u) => u.id === me.user.id);
       await Promise.all([
         refreshAdmin(qc),
-        mine ? qc.invalidateQueries({ queryKey: meKey, exact: true }) : null,
+        mine ? meClient.invalidateQueries({ queryKey: meKey, exact: true }) : null,
       ]);
       after?.();
       setBusy(false);
@@ -275,7 +277,7 @@ export function UsersTab({ target, lead }: { target: UserTarget | null; lead?: R
           : SELF_WARNING
         : next === "disabled"
           ? "이제 들어오지 못해요. \n기록은 지우지 않고, 언제든 다시 재개할 수 있어요."
-          : `다시 들어올 수 있게 해요. \n${one && !one.pin.set ? "PIN이 없어 임시 PIN도 줘야 해요." : one?.pin.locked ? "PIN은 아직 잠겨 있어 잠금도 풀어야 해요." : "PIN은 그대로 써요."}`,
+          : `다시 들어올 수 있게 해요. \n${one && !one.pin.set ? "PIN이 없어 임시 PIN도 줘야 해요." : one?.pin.locked ? "PIN이 잠긴 PC가 있어 잠금도 풀어야 해요." : "PIN은 그대로 써요."}`,
       warn: next === "disabled" ? lostPcs(targets, all ?? []) : undefined,
       confirmLabel: self ? "그래도 사용 중지" : verb,
       destructive: next === "disabled",
@@ -321,7 +323,7 @@ export function UsersTab({ target, lead }: { target: UserTarget | null; lead?: R
     // 이름은 창 없이 바로. 겹치면 던져서 칸 아래에 보이고, 됐으면 처리자·요청자 이름이 보이는 다른 화면도 다시 받는다.
     rename: async (u, name) => {
       await updateUser(u.id, { name });
-      await refreshAfterStaffChange(qc);
+      await refreshAfterStaffChange(qc, meClient);
       markSaved("users", [u.id], ["name"]);
     },
     remove: (u) => {
@@ -348,7 +350,7 @@ export function UsersTab({ target, lead }: { target: UserTarget | null; lead?: R
               await Promise.resolve();
               close();
             }
-            void refreshAfterStaffChange(qc);
+            void refreshAfterStaffChange(qc, meClient);
           }),
       });
     },

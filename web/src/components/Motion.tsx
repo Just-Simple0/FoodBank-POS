@@ -139,6 +139,8 @@ export function LeaveImage({
     () => () => {
       if (!shown.current || !canMove()) return;
       const [el, back] = shown.current;
+      // 닫힌 것이 아니라 화면이 잠겨 이미 문서에서 떨어진 것이다. 돌아오면 이 창을 그대로 쓰므로 건드리지 않는다.
+      if (!back.isConnected) return;
       const closing = el.dataset.state === "closed";
       if (closing && !leftOf(el)) return;
       const at = unscaled(el);

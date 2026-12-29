@@ -258,6 +258,7 @@ describe("내가 보낸 승인 요청", () => {
       "POST /api/me/approvals/12/seen": () => ({}),
     });
     const { qc, router } = renderApp("/me/requests/11");
+    await screen.findByRole("navigation", { name: "메뉴" });
     qc.setQueryData(["me", "notifications", "open"], []);
     const seen = () => calls.filter((c) => c.url.endsWith("/seen")).map((c) => c.url);
     await screen.findByRole("complementary", { name: "고객 등록 요청" });

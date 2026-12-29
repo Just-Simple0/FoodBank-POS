@@ -1,6 +1,6 @@
 import { useQueryClient } from "@tanstack/react-query";
 import { useEffect, useId, useRef, useState, type ReactNode, type RefObject } from "react";
-import { useBlocker, type Location } from "react-router";
+import type { Location } from "react-router";
 import { ApiError } from "../../api/client";
 import {
   createProduct,
@@ -31,6 +31,9 @@ import { markSaved } from "../../lib/savedRows";
 import { askKey, askOf, checkProducts, ownedBy } from "./check";
 import { FIELDS, LABEL, productFieldId, ProductFields } from "./ProductFields";
 import { BARCODE_REQUIRED, tidyBarcode, validateProduct, type ProductErrors, type ProductForm } from "./validate";
+import { useChangeEffect } from "../../lib/useChangeEffect";
+import { useLeaveBlocker } from "../../lib/useLeaveBlocker";
+import { useUnloadAsk } from "../../lib/useUnloadAsk";
 
 export type ProductTarget = { kind: "new" } | { kind: "edit"; id: number };
 
@@ -152,12 +155,7 @@ function PanelFor({ target, manager, onClose, onOpen, onCreated, onDeleted, take
   /** 나가면 잃을 것이 있는지(적던 것, 적어 둔 것). 점검하는 동안에는 적던 것도 적어 둔 것에 들어 있다. */
   const unsaved = (dirty && !many.checking) || many.jots.length > 0;
   // 새로 고치거나 창을 닫으면 적던 것이 사라진다. 브라우저가 묻게 한다.
-  useEffect(() => {
-    if (!unsaved) return;
-    const warn = (e: BeforeUnloadEvent) => e.preventDefault();
-    window.addEventListener("beforeunload", warn);
-    return () => window.removeEventListener("beforeunload", warn);
-  }, [unsaved]);
+  useUnloadAsk(unsaved);
   const latest = useRef({ unsaved, ask });
   useEffect(() => {
     latest.current = { unsaved, ask };
@@ -707,7 +705,7 @@ function RowEditor({ form: from, barcodeProblem, taken, finish, onSave }: { form
   const [errors, setErrors] = useState<ProductErrors>(() => check(from, barcodeProblem));
   const [madeCode, setMadeCode] = useState<string | null>(null);
   const focusFirst = (e: ProductErrors) => document.getElementById(productFieldId(uid, FIELDS.find((k) => e[k]) ?? "name"))?.focus();
-  useEffect(() => {
+  useChangeEffect(() => {
     focusFirst(errors);
     // 펼칠 때만.
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -747,8 +745,8 @@ function RowEditor({ form: from, barcodeProblem, taken, finish, onSave }: { form
 
 /** 고친 채로 다른 주소로 가려 하면(뒤로 가기 포함) 멈추고 판에서 묻게 한다. */
 function LeaveGuard({ active, onBlock }: { active: () => boolean; onBlock: (next: Location, proceed: () => void, reset: () => void) => void }) {
-  const blocker = useBlocker(({ currentLocation: a, nextLocation: b }) => active() && a.pathname !== b.pathname);
-  useEffect(() => {
+  const blocker = useLeaveBlocker(({ currentLocation: a, nextLocation: b }) => active() && a.pathname !== b.pathname);
+  useChangeEffect(() => {
     if (blocker.state === "blocked") onBlock(blocker.location, blocker.proceed, blocker.reset);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [blocker]);

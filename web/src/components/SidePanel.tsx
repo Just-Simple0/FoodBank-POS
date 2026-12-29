@@ -7,6 +7,8 @@ import { BeforeChange } from "./BeforeChange";
 import { IconButton } from "./Button";
 import { Icon } from "./Icon";
 import { LeaveImage } from "./Motion";
+import { useChangeEffect } from "../lib/useChangeEffect";
+import { usePortalHost, usePutAway } from "./PortalHost";
 
 /**
  * 창 높이를 채우는 화면(4판): 제목 줄은 그대로 두고 표와 판이 화면 아래까지 차서 안에서만 넘긴다.
@@ -361,6 +363,8 @@ export function SidePanel(props: SidePanelProps) {
   const { floating = false, onClose, restoreFocus, initialFocus } = props;
   const ref = useRef<HTMLElement>(null);
   const titleId = useId();
+  const host = usePortalHost();
+  const putAway = usePutAway();
 
   const latest = useRef(props);
   useEffect(() => {
@@ -370,7 +374,7 @@ export function SidePanel(props: SidePanelProps) {
   const scrim = useRef<HTMLDivElement>(null);
 
   // 목록 옆 판은 열릴 때 스스로 초점을 받는다(떠 있는 판은 아래 Dialog가 한다). 다른 고객으로 바꿀 때는 부르는 쪽이 key로 새로 연다.
-  useEffect(() => {
+  useChangeEffect(() => {
     // 확인 띠를 띄운 채 열리면 띠의 안전한 단추가 이미 초점을 가졌다(autoFocus). 뒤에 깔린 칸으로 빼앗지 않는다.
     if (floating || (latest.current.bar && ref.current?.contains(document.activeElement))) return;
     const el = latest.current.initialFocus?.() ?? ref.current?.querySelector<HTMLElement>(FOCUSABLE) ?? ref.current;
@@ -417,7 +421,7 @@ export function SidePanel(props: SidePanelProps) {
 
   return (
     <Dialog.Root open onOpenChange={(o) => !o && onClose()}>
-      <Dialog.Portal>
+      <Dialog.Portal container={host}>
         {/* 찾기 창의 가림막이 있던 자리를 이어받는다. 다시 옅은 데서 시작하면 화면이 한 번 번쩍인다. */}
         <Dialog.Overlay ref={scrim} className="fixed inset-0 z-40 bg-scrim">
           <LeaveImage box={ref} scrim={scrim} scrimMs={DUR.panelOut} ms={DUR.panelOut} ease={EASE_DRAWER} out={(at) => ({ transform: `translateX(${window.innerWidth - at.left + 8}px)` })} />
@@ -441,7 +445,8 @@ export function SidePanel(props: SidePanelProps) {
             props.onEscape();
           }}
           onCloseAutoFocus={(e) => {
-            if (restoreFocus) {
+            if (putAway()) e.preventDefault();
+            else if (restoreFocus) {
               e.preventDefault();
               restoreFocus();
             }

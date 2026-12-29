@@ -66,7 +66,12 @@ describe("마이그레이션", () => {
       await q("INSERT INTO pin_sessions(token_hash, user_id, device_id, ended_at, end_reason) VALUES ('t1', 4, 2, NULL, NULL), ('t2', 4, 2, now(), 'not_shared')");
       await q(`INSERT INTO audit_logs(type, actor, data) VALUES ('pin_reset', 'boss@example.com', '{"user_id": 4}'), ('approveUser', 'old-admin', '{"user_id": "abc"}')`);
       await q("INSERT INTO notifications(kind) VALUES ('pending_user'), ('idle_device'), ('pin_locked')");
+      await q("UPDATE users SET pin_failed = 5, pin_locked_at = '2026-12-20T00:00:00Z' WHERE id = 4");
       assert.deepEqual(await migrate(old.pool), listMigrations().map((m) => m.version).filter((v) => v > "010"));
+      // 잠겨 있던 직원은 남은 PC(메인 PC)에서 잠긴 채다.
+      assert.deepEqual((await q("SELECT t.user_id::int, d.kind, t.failed, t.locked_at FROM pin_tries t JOIN devices d ON d.id = t.device_id")).rows, [
+        { user_id: 4, kind: "main", failed: 5, locked_at: new Date("2026-12-20T00:00:00Z") },
+      ]);
       assert.deepEqual((await q("SELECT display_name, status FROM users ORDER BY id")).rows.map((r) => [r.display_name, r.status]), [
         ["책임자", "active"],
         ["사무실", "disabled"],

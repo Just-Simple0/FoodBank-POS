@@ -109,13 +109,13 @@ describe("직원 고르기", () => {
       "GET /api/pin/staff": () => ({ body: { staff: STAFF.map((s) => (s.id === 2 ? { ...s, locked } : s)) } }),
       "POST /api/pin/login": () => {
         locked = true;
-        return { status: 423, body: { error: "PIN_LOCKED", message: "PIN을 여러 번 틀려 잠겼어요. 책임자에게 풀어 달라고 하세요." } };
+        return { status: 423, body: { error: "PIN_LOCKED", message: "PIN을 여러 번 틀려 이 PC에서 잠겼어요. 책임자에게 풀어 달라고 하세요." } };
       },
     });
     renderApp();
     await u.click(await screen.findByRole("button", { name: /이사무/ }));
     await u.keyboard("111112{Enter}");
-    expect(await screen.findByText("PIN을 여러 번 틀려 잠겼어요. 책임자에게 풀어 달라고 하세요.")).toBeInTheDocument();
+    expect(await screen.findByText("PIN을 여러 번 틀려 이 PC에서 잠겼어요. 책임자에게 풀어 달라고 하세요.")).toBeInTheDocument();
     await u.keyboard("{Escape}");
     await waitFor(() => expect(screen.getByRole("button", { name: /이사무/ })).toBeDisabled());
   });
@@ -153,7 +153,7 @@ describe("직원 고르기", () => {
         return { body: { ok: true, sessionId: state.pin!.id } };
       },
     });
-    const { router } = renderApp("/products");
+    const { router, desks } = renderApp("/products");
     const lockAndEnter = async (name: RegExp) => {
       await screen.findByRole("navigation", { name: "메뉴" });
       await u.click(screen.getByRole("button", { name: "잠금" }));
@@ -164,7 +164,8 @@ describe("직원 고르기", () => {
     await lockAndEnter(/이사무/);
     expect(router.state.location.pathname).toBe("/products");
     await lockAndEnter(/박관리/);
-    expect(router.state.location.pathname).toBe("/");
+    // 새 직원의 화면은 따로 생긴다(app/desk.test.tsx).
+    expect(desks.at(-1)!.router.state.location.pathname).toBe("/");
   });
 
   it("들어가는 중에는 다른 직원을 고를 수 없다", async () => {
@@ -355,7 +356,7 @@ describe("책임자만 쓰는 PC", () => {
     let staff = boss(true);
     mockFetch({ "GET /api/me": () => ({ body: own }), "GET /api/pin/staff": () => ({ body: { staff } }) });
     renderApp();
-    expect(await screen.findByText("PIN을 여러 번 틀려 잠겼어요. 다른 책임자에게 풀어 달라고 하세요.")).toBeInTheDocument();
+    expect(await screen.findByText("PIN을 여러 번 틀려 이 PC에서 잠겼어요. 다른 책임자에게 풀어 달라고 하세요.")).toBeInTheDocument();
     cleanup();
     staff = [];
     renderApp();
@@ -410,6 +411,8 @@ describe("책임자만 쓰는 PC", () => {
       expect(screen.getByRole("heading", { name: "정관리님, PIN을 넣으세요" })).toBeInTheDocument();
       const order = calls.map((c) => c.url).filter((x) => x === "/api/pin/login" || x === "/api/pin/lock");
       expect(order).toEqual(["/api/pin/login", "/api/pin/login", "/api/pin/lock", "/api/pin/login"]);
+      // 닫는 것은 방금 늦게 열린 그 세션이다.
+      expect(bodies(calls, "POST /api/pin/lock")).toEqual([{ sessionId: 41 }]);
       expect(bodies(calls, "POST /api/pin/login")).toEqual([
         { userId: 5, pin: "111111" },
         { userId: 6, pin: "222222" },
@@ -1003,7 +1006,8 @@ describe("잠금", () => {
     await screen.findByRole("navigation", { name: "메뉴" });
     await u.click(screen.getAllByRole("button", { name: "잠금" })[0]!);
     expect(await screen.findByRole("heading", { name: "누가 쓰나요?" })).toBeInTheDocument();
-    expect(calls.filter((c) => c.url === "/api/pin/lock")).toHaveLength(1);
+    // 누른 때의 세션만 잠근다. 늦게 닿아도 다음 직원의 세션은 끝나지 않는다.
+    expect(bodies(calls, "POST /api/pin/lock")).toEqual([{ sessionId: 31 }]);
   });
 
   it("잠금 요청이 실패해도 화면을 바로 가리고, 서버가 세션을 아직 열어 두었다고 해도 가린 채로 둔다", async () => {

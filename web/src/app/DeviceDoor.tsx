@@ -1,6 +1,5 @@
 import { useQueryClient } from "@tanstack/react-query";
 import { useEffect, useId, useLayoutEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
-import { Navigate, useLocation, useNavigate } from "react-router";
 import { ApiError, NETWORK_ERROR } from "../api/client";
 import { prepareRegister, registerPc, renewSession, setBlock, useBlock, type RegisterResult } from "../api/deviceSession";
 import { meQuery, pinStaffQuery, type ThisPc } from "../api/me";
@@ -14,6 +13,7 @@ import { clearDrafts } from "../features/provision/draft";
 import { josa } from "../lib/josa";
 import { shake } from "../lib/motion";
 import { useDocumentTitle } from "../lib/useDocumentTitle";
+import { hideAddress } from "./deskHistory";
 import { DigitBoxes } from "./DigitBoxes";
 import { inApp, inIpadTab, inKakao } from "./openedIn";
 import { DoorActions, DoorFrame, DoorWait, StateLayout, whoOf } from "./StateScreen";
@@ -29,12 +29,13 @@ export function DeviceDoor({ children }: { children: ReactNode }) {
   return children;
 }
 
-/** 앞사람이 보던 것을 이 브라우저에서 지운다: 받아 둔 목록, 창구의 임시 저장, 떠 있는 알림. */
+/** 앞사람이 보던 것을 이 브라우저에서 지운다: 받아 둔 목록, 창구의 임시 저장, 떠 있는 알림, 주소. 치워 둔 화면(app/desk.ts)은 Gate가 사라지며 모두 버린다. */
 function useForgetScreens() {
   const qc = useQueryClient();
   useLayoutEffect(() => {
     qc.clear();
     dismissAllToasts();
+    return hideAddress();
   }, [qc]);
   // 사라지는 화면이 마지막으로 적은 임시 저장까지 지워지게, 그 정리가 끝난 뒤에.
   useEffect(() => {
@@ -229,47 +230,50 @@ type LinkState = { k: "busy" } | { k: "result"; result: RegisterResult } | { k: 
  * 등록 링크(/register#토큰)를 열었을 때. 누를 것 없이 바로 등록한다.
  * 토큰은 읽자마자 주소에서 지운다. 앱 안 브라우저에서만 남겨 둔다: 「다른 브라우저로 열기」가 이 주소를 그대로 넘기고, 거기서는 링크를 쓰지 않는다.
  */
-export function RegisterPage() {
-  const navigate = useNavigate();
-  const location = useLocation();
+export function RegisterPage({ onLeave }: { onLeave: () => void }) {
+  const [link, setLink] = useState(() => ({ token: window.location.hash.slice(1) }));
   const [state, setState] = useState<LinkState>({ k: "busy" });
-  const token = useRef("");
   const handled = useRef<unknown>(null);
   const elsewhere = inApp() ? "app" : inIpadTab() ? "ipad" : null;
-  const given = location.hash.slice(1);
+  const leave = useRef(onLeave);
 
   async function register() {
     setState({ k: "busy" });
     try {
-      setState({ k: "result", result: await registerPc({ token: token.current }) });
+      setState({ k: "result", result: await registerPc({ token: link.token }) });
     } catch (err) {
       const api = err instanceof ApiError ? err : null;
       if (api?.code === "INVITE_INVALID") setState({ k: "bad" });
       // 메인 PC 안의 주소에는 등록이 없다. 그냥 쓰면 된다.
-      else if (api?.status === 404) void navigate("/", { replace: true });
+      else if (api?.status === 404) leave.current();
       else setState({ k: "failed", message: api?.message ?? "이 PC를 등록하지 못했어요.", network: api?.code === NETWORK_ERROR });
     }
   }
 
+  // 같은 탭의 주소창에 다른 링크를 붙여 넣으면 화면이 새로 열리지 않고 # 뒤만 바뀐다.
   useEffect(() => {
-    // 같은 탭의 주소창에 다른 링크를 붙여 넣으면 화면이 새로 열리지 않고 주소만 바뀐다.
-    if (!given || elsewhere === "app" || handled.current === location) return;
-    handled.current = location;
-    token.current = given;
+    const onHash = () => window.location.hash.length > 1 && setLink({ token: window.location.hash.slice(1) });
+    window.addEventListener("hashchange", onHash);
+    return () => window.removeEventListener("hashchange", onHash);
+  }, []);
+  useEffect(() => {
+    if (!link.token) return leave.current();
+    if (elsewhere === "app" || handled.current === link) return;
+    handled.current = link;
     // 홈 화면에 추가하면 지금 주소가 앱의 첫 주소가 되므로 아이패드에서는 앱 주소로 바꾼다.
-    window.history.replaceState(window.history.state, "", elsewhere === "ipad" ? "/" : window.location.pathname);
+    window.history.replaceState(null, "", elsewhere === "ipad" ? import.meta.env.BASE_URL : window.location.pathname);
     if (!elsewhere) void register();
-    // register는 지금 토큰을 ref로 읽는다.
+    // 새 링크가 왔을 때만.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [given, location, elsewhere]);
+  }, [link, elsewhere]);
 
   const enter = () => {
     setBlock(null);
-    void navigate("/", { replace: true });
+    leave.current();
   };
 
-  if (!given && !token.current) return <Navigate to="/" replace />;
-  if (elsewhere === "app") return <InApp token={given} />;
+  if (!link.token) return null;
+  if (elsewhere === "app") return <InApp token={link.token} />;
   if (elsewhere === "ipad") return <IpadTab />;
   if (state.k === "result") return state.result.already ? <Already pc={state.result.pc} onEnter={enter} /> : <Done pc={state.result.pc} onEnter={enter} />;
   if (state.k === "bad")
@@ -283,7 +287,7 @@ export function RegisterPage() {
             keys={["Enter"]}
             onClick={() => {
               setBlock("unregistered");
-              void navigate("/", { replace: true });
+              leave.current();
             }}
           >
             번호 넣기

@@ -3,6 +3,7 @@ import { audit } from "./access.js";
 import type { Pool } from "./db.js";
 import { withTx } from "./db.js";
 import { hashPin, weakPinReason } from "./pin.js";
+import { clearPinTries } from "./pin-lock.js";
 import { endPinSessions } from "./pin-session.js";
 
 /** 메인 PC의 관리자 명령(`pos create-manager`, `pos reset-pin`, `pos setup`)이 하는 책임자 계정 일. */
@@ -41,6 +42,7 @@ export interface ManagerInfo {
   id: number;
   name: string;
   hasPin: boolean;
+  /** 메인 PC에서 잠겼는지. 다른 PC에서만 잠긴 것은 메인 PC에 들어와 풀 수 있다. */
   locked: boolean;
 }
 
@@ -58,7 +60,7 @@ export async function managerHint(pool: Pool): Promise<string | null> {
 /** 사용 중인 책임자. */
 export async function listManagers(pool: Pool): Promise<ManagerInfo[]> {
   const { rows } = await pool.query<ManagerInfo>(
-    `SELECT id, COALESCE(NULLIF(display_name, ''), '이름 없음') AS name, pin_hash IS NOT NULL AS "hasPin", pin_locked_at IS NOT NULL AS locked
+    `SELECT id, COALESCE(NULLIF(display_name, ''), '이름 없음') AS name, pin_hash IS NOT NULL AS "hasPin", EXISTS (SELECT 1 FROM pin_tries t JOIN devices d ON d.id = t.device_id WHERE t.user_id = users.id AND d.kind = 'main' AND t.locked_at IS NOT NULL) AS locked
        FROM users WHERE role = 'manager' AND status = 'active' AND tailscale_login IS NOT NULL ORDER BY id`,
   );
   return rows;
@@ -80,11 +82,12 @@ export async function resetManagerPin(pool: Pool, id: number, now: Date = new Da
   const hash = await hashPin(pin);
   await withTx(pool, async (c) => {
     const { rowCount } = await c.query(
-      `UPDATE users SET pin_hash = $2, pin_set_at = $3, pin_must_change = true, pin_failed = 0, pin_locked_at = NULL
+      `UPDATE users SET pin_hash = $2, pin_set_at = $3, pin_must_change = true
         WHERE id = $1 AND role = 'manager' AND status = 'active' AND tailscale_login IS NOT NULL`,
       [id, hash, now],
     );
     if (!rowCount) throw new ManagerError("사용 중인 책임자가 아니에요.");
+    await clearPinTries(c, id);
     await endPinSessions(c, { userId: id }, "pin_reset", now);
     await c.query("UPDATE notifications SET resolved_at = $2 WHERE kind = 'pin_locked' AND resolved_at IS NULL AND detail->>'user_id' = $1::text", [id, now]);
     await audit(c, "pin_reset", null, { user_id: id, by: "cli" });

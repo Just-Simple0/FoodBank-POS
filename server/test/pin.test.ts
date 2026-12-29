@@ -100,7 +100,7 @@ describe("직원 고르기와 PIN", () => {
   it("직원을 고르기 전에는 아무것도 열리지 않는다", async () => {
     const { main } = await setup();
     const me = await main.get("/api/me");
-    assert.deepEqual(me.body, { state: "pin_required", user: null, device: { id: me.body.device.id, kind: "main", name: "메인 PC" }, pin: null });
+    assert.deepEqual(me.body, { state: "pin_required", user: null, device: { id: me.body.device.id, kind: "main", name: "메인 PC", epoch: 0 }, pin: null });
     const c = await main.get("/api/customers");
     assert.equal(c.status, 403);
     assert.equal(c.body.error, "PIN_REQUIRED");
@@ -197,7 +197,7 @@ describe("직원 고르기와 PIN", () => {
     assert.equal((await boss.get("/api/admin/users")).status, 200);
     await login(pc, staffId, "111111", "482913");
     // 막힌 시도는 틀린 것으로 세지 않는다.
-    assert.equal((await pool.query("SELECT pin_failed FROM users WHERE id = $1", [staffId])).rows[0].pin_failed, 0);
+    assert.equal((await pool.query("SELECT 1 FROM pin_tries WHERE user_id = $1", [staffId])).rowCount, 0);
     clock += MIN;
     await login(main, staffId, "482913");
   });
@@ -235,14 +235,57 @@ describe("직원 고르기와 PIN", () => {
     }
   });
 
-  it("여러 PC에서 한꺼번에 틀려도 5번이면 잠긴다", async () => {
+  it("여러 PC에서 한꺼번에 틀려도 PC마다 5번이면 그 PC에서 잠긴다", async () => {
     const { boss, main, staffId } = await setup();
     const pc = await sharedPc(boss);
     const rs = await Promise.all(Array.from({ length: 12 }, (_, i) => (i % 2 ? main : pc).post("/api/pin/login", { userId: staffId, pin: "999999" })));
-    assert.deepEqual(rs.map((r) => r.status).sort(), [...Array(4).fill(401), ...Array(8).fill(423)]);
-    // 잠긴 뒤에는 맞는 PIN도 받지 않는다(함께 보내면 틀린 것보다 먼저 닿을 수 있어 따로 본다).
-    assert.equal((await main.post("/api/pin/login", { userId: staffId, pin: "111111" })).status, 423);
-    assert.equal((await pool.query("SELECT pin_failed FROM users WHERE id = $1", [staffId])).rows[0].pin_failed, 5);
+    assert.deepEqual(rs.map((r) => r.status).sort(), [...Array(8).fill(401), ...Array(4).fill(423)]);
+    assert.deepEqual((await pool.query("SELECT failed, locked_at IS NOT NULL AS locked FROM pin_tries WHERE user_id = $1", [staffId])).rows, Array(2).fill({ failed: 5, locked: true }));
+  });
+
+  it("한 PC에서 5번 틀리면 그 PC에서만 잠긴다. 다른 PC에서 쓰던 것은 이어지고, 다른 PC에서는 새로 들어올 수도 있다", async () => {
+    const { boss, main, mainDeviceId, staffId } = await setup();
+    const pc = await sharedPc(boss);
+    await login(main, staffId, "111111", "482913");
+    for (let i = 1; i <= 5; i++) assert.equal((await pc.post("/api/pin/login", { userId: staffId, pin: "999999" })).status, i < 5 ? 401 : 423);
+    assert.equal((await pc.post("/api/pin/login", { userId: staffId, pin: "482913" })).status, 423);
+    const shown = async (b: Browser) => (await b.get("/api/pin/staff")).body.staff.find((s: { id: number }) => s.id === staffId).locked;
+    assert.deepEqual([await shown(pc), await shown(main)], [true, false]);
+    // 메인 PC에서 쓰던 화면은 그대로고, 잠갔다가 다시 들어와도 된다.
+    assert.equal((await main.get("/api/customers")).status, 200);
+    await main.post("/api/pin/lock");
+    await login(main, staffId, "482913");
+    // 다른 PC에서 맞혔다고 그 PC의 잠금이 풀리지는 않는다.
+    assert.equal(await shown(pc), true);
+
+    const one = async () => (await boss.get("/api/admin/users")).body.users.find((u: { id: number }) => u.id === staffId);
+    const u = await one();
+    assert.deepEqual([u.state, u.pinLocks.length], ["locked", 1]);
+    const where = u.pinLocks[0].device;
+    const open = async () => (await boss.get("/api/admin/notifications?open=1")).body.notifications.map((n: { detail: { pc: string; pcs: number } }) => [n.detail.pc, n.detail.pcs]);
+    assert.deepEqual(await open(), [[where, 1]]);
+
+    // 지금 PIN을 바꾸다 다 틀리면 이 PC의 세션만 끝난다. 두 번째 PC라 알림에 두 곳이라고 적힌다.
+    for (let i = 1; i <= 5; i++) assert.equal((await main.post("/api/me/pin", { current: "999999", next: "573820" })).status, i < 5 ? 401 : 423);
+    assert.equal((await main.get("/api/customers")).body.error, "PIN_REQUIRED");
+    assert.equal((await one()).pinLocks.length, 2);
+    assert.deepEqual((await open())[0][1], 2);
+    assert.ok((await pool.query("SELECT 1 FROM pin_tries WHERE device_id = $1 AND locked_at IS NOT NULL", [mainDeviceId])).rowCount);
+
+    // 풀면 모든 PC에서 풀리고 알림도 닫힌다.
+    assert.equal((await boss.post(`/api/admin/users/${staffId}/pin/unlock`)).status, 200);
+    assert.deepEqual([await shown(pc), await shown(main), (await one()).pinLocks, await open()], [false, false, [], []]);
+    await login(pc, staffId, "482913");
+  });
+
+  it("PC를 삭제하면 그 PC의 잠금과 알림도 없어진다", async () => {
+    const { boss, staffId } = await setup();
+    const pc = await sharedPc(boss);
+    for (let i = 0; i < 5; i++) await pc.post("/api/pin/login", { userId: staffId, pin: "999999" });
+    const id = (await pool.query("SELECT device_id FROM pin_tries WHERE user_id = $1", [staffId])).rows[0].device_id;
+    assert.equal((await boss.post(`/api/admin/devices/${id}/delete`)).status, 200);
+    assert.equal((await boss.get("/api/admin/users")).body.users.find((u: { id: number }) => u.id === staffId).pin.locked, false);
+    assert.equal((await boss.get("/api/admin/notifications?open=1")).body.notifications.length, 0);
   });
 
   it("PIN을 바꾸는 사이 그 PC를 중지하거나 삭제하면 바뀌지도, 틀린 것으로 세지도 않는다", async () => {
@@ -272,7 +315,7 @@ describe("직원 고르기와 PIN", () => {
       // 연결은 끊겼어도 하던 일은 이어진다. 그 PC의 차례가 끝나기를 기다린다.
       await hub.pinCheck(deviceId, async () => undefined);
       assert.equal(await hashNow(), before, stop);
-      assert.equal((await pool.query<{ pin_failed: number }>("SELECT pin_failed FROM users WHERE id = $1", [staffId])).rows[0]!.pin_failed, 0, stop);
+      assert.equal((await pool.query("SELECT 1 FROM pin_tries WHERE user_id = $1", [staffId])).rowCount, 0, stop);
       if (stop === "suspend") assert.equal((await boss.post(`/api/admin/devices/${deviceId}/delete`)).status, 200);
     }
   });
@@ -327,6 +370,22 @@ describe("직원 고르기와 PIN", () => {
     assert.equal((await main.get("/api/me")).body.state, "pin_required");
   });
 
+  it("알림이 밀려 있어도, 화면이 잠기기 바로 전에 손대면 이어진다", async () => {
+    const { main, managerId } = await setup();
+    await login(main, managerId, "222222", "482913");
+    clock += 60_000;
+    assert.equal((await main.post("/api/pin/activity")).status, 200);
+    // 앞 활동에서 10초가 안 돼 시각을 고치지 않는 알림. 다음 알림은 30초 뒤라 그 바로 전의 입력까지 40초를 서버가 모른다.
+    clock += 9_900;
+    assert.equal((await main.post("/api/pin/activity")).status, 200);
+    clock += 29_900;
+    // 화면은 그 입력부터 5분을 세고, 예고의 마지막 순간에 손댔다. 알림이 오는 데 2초 걸렸다.
+    clock += 5 * MIN - 100 + 2_000;
+    assert.equal((await main.post("/api/pin/activity")).status, 200);
+    clock += 4 * MIN;
+    assert.equal((await main.get("/api/me")).body.state, "ok");
+  });
+
   it("담당자로 고르면 관리 기능은 열리지 않는다", async () => {
     const { main, staffId } = await setup();
     await login(main, staffId, "111111", "482913");
@@ -362,6 +421,19 @@ describe("직원 고르기와 PIN", () => {
     const me = await main.get("/api/me");
     assert.equal(me.body.state, "ok");
     assert.equal(me.body.user.id, managerId);
+  });
+
+  it("잠그려던 세션이 아니면 끝내지 않는다. 앞 직원의 요청이 다음 직원의 쿠키로 나가도 새 세션은 그대로다", async () => {
+    const { main, staffId, managerId } = await setup();
+    await login(main, staffId, "111111", "482913");
+    const first = (await main.get("/api/me")).body.pin.id;
+    await login(main, managerId, "222222");
+    const second = (await main.get("/api/me")).body.pin.id;
+    assert.equal((await main.post("/api/pin/lock", { sessionId: first })).status, 200);
+    assert.equal((await main.get("/api/me")).body.pin?.id, second);
+    assert.equal((await main.post("/api/pin/lock", { sessionId: "x" })).status, 400);
+    assert.equal((await main.post("/api/pin/lock", { sessionId: second })).status, 200);
+    assert.equal((await main.get("/api/me")).body.state, "pin_required");
   });
 
   it("PIN 세션은 연 PC에서만 통한다: 메인 PC와 다른 PC 사이로 쿠키를 옮겨도 못 쓴다", async () => {

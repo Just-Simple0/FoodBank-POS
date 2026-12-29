@@ -1,7 +1,6 @@
 import { useQueryClient } from "@tanstack/react-query";
 import { useEffect, useId, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import { flushSync } from "react-dom";
-import { useBlocker } from "react-router";
 import { ApiError } from "../../api/client";
 import { alreadyRequested, editProvision, goneMessage, handlerOf, handlersKey, provisionKey, refreshAfterProvisionChange, useHandlers, type Candidate, type ProvisionRow, type SwapTarget } from "../../api/stats";
 import { Button } from "../../components/Button";
@@ -18,6 +17,8 @@ import { CandidateSearch, swapWhen } from "./CandidateSearch";
 import { points, REQUESTED, withFallback } from "./messages";
 import { quarterText } from "./periods";
 import { ReceivedItems } from "./ReceivedItems";
+import { useLeaveBlocker } from "../../lib/useLeaveBlocker";
+import { useUnloadAsk } from "../../lib/useUnloadAsk";
 
 /** 지우기(담당자는 삭제 요청)를 묻는 데 필요한 것. 묻는 창은 판이 닫힌 뒤에도 옅어지며 사라지게 목록이 띄운다. */
 export interface DeleteAsk {
@@ -92,19 +93,14 @@ export function ProvisionPanel({ provision: latest, customer, manager, waiting: 
 
   // 고친 채로 다른 곳(닫기, 다른 줄, 다른 탭·화면, 뒤로)으로 가려 하면 먼저 묻는다. 저장하는 동안은 옮기지 않는다.
   const leaving = useRef(false);
-  const blocker = useBlocker(({ currentLocation: a, nextLocation: b }) => !leaving.current && (changed || saving) && (a.pathname !== b.pathname || a.search !== b.search));
+  const blocker = useLeaveBlocker(({ currentLocation: a, nextLocation: b }) => !leaving.current && (changed || saving) && (a.pathname !== b.pathname || a.search !== b.search));
   const discarding = blocker.state === "blocked" && !saving && changed;
   const before = useRef<HTMLElement | null>(null);
   // 고친 것을 손으로 되돌렸으면 버릴 것이 없으니 묻던 것도 거둔다.
   useEffect(() => {
     if (blocker.state === "blocked" && (saving || !changed)) blocker.reset();
   }, [blocker, saving, changed]);
-  useEffect(() => {
-    if (!changed) return;
-    const warn = (e: BeforeUnloadEvent) => e.preventDefault();
-    window.addEventListener("beforeunload", warn);
-    return () => window.removeEventListener("beforeunload", warn);
-  }, [changed]);
+  useUnloadAsk(changed);
 
   const keepEditing = () => {
     blocker.reset?.();

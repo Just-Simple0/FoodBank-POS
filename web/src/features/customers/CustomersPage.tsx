@@ -1,6 +1,6 @@
 import type { ColumnDef, SortingState } from "@tanstack/react-table";
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from "react";
-import { Navigate, useBlocker, useLocation, useMatch, useSearchParams, type BlockerFunction } from "react-router";
+import { Navigate, useLocation, useMatch, useSearchParams, type BlockerFunction } from "react-router";
 import { exportCustomers, STATUSES, useCustomerList, type CustomerStatus, type CustomerView, type ListParams, type SortKey } from "../../api/customers";
 import { useActiveMe } from "../../app/Gate";
 import { Button, IconButton } from "../../components/Button";
@@ -25,6 +25,8 @@ import { CustomerEditor, type EditorTarget } from "./CustomerEditor";
 import { ImportPage } from "./ImportPage";
 import { StatusTag } from "./StatusTag";
 import { useCustomerNav } from "./useCustomerNav";
+import { useChangeEffect } from "../../lib/useChangeEffect";
+import { useLeaveBlocker } from "../../lib/useLeaveBlocker";
 
 const SORTS: SortKey[] = ["name", "birth", "region1", "lastVisit"];
 /** 처음 순서: 이름 ㄱㄴㄷ순. 주소에는 적지 않는다. */
@@ -149,7 +151,7 @@ function CustomerList({ target, fromImport }: { target: EditorTarget | null; /**
   useEffect(() => () => clearTimeout(follow.current), []);
 
   // 고친 채로 다른 고객·다른 탭·뒤로 가기를 하면 멈추고 판 아래에서 묻는다. 찾는 조건만 바뀌는 것은 막지 않는다.
-  const blocker = useBlocker(
+  const blocker = useLeaveBlocker(
     useCallback<BlockerFunction>(({ currentLocation, nextLocation }) => dirtyRef.current && currentLocation.pathname !== nextLocation.pathname, []),
   );
   const leave = blocker.state === "blocked" ? { go: () => blocker.proceed(), stay: () => blocker.reset(), label: leaveLabel(blocker.location.pathname), at: blocker.location } : null;
@@ -182,7 +184,7 @@ function CustomerList({ target, fromImport }: { target: EditorTarget | null; /**
   };
   const panelKey = target === null ? null : target.kind === "new" ? "new" : String(target.id);
   const wasOpen = useRef(false);
-  useEffect(() => {
+  useChangeEffect(() => {
     if (panelKey) returnTo.current = panelKey;
     else if (wasOpen.current) returnFocus();
     // 들어오면 커서는 찾기 칸에.

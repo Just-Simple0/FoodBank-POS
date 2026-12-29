@@ -703,10 +703,10 @@ describe("창구 함께 보기: 날과 세션", () => {
     const id = await put(pc, await customer("박구름"));
     assert.equal(visitorOf(await look(lee), id).addedBy.name, "김담당");
 
-    // 9분마다 보기만 하면 10분(+30초) 뒤에 잠긴다
+    // 9분마다 보기만 하면 10분(+1분) 뒤에 잠긴다
     clock = new Date(clock.getTime() + 9 * 60_000);
     assert.equal((await pc.get(`/api/counter?on=${id}`)).status, 200);
-    clock = new Date(clock.getTime() + 2 * 60_000);
+    clock = new Date(clock.getTime() + 2 * 60_000 + 1);
     const op = { opId: randomUUID(), type: "add_line", visitorId: id, productId: rice, delta: 1 };
     const late = await pc.post("/api/counter/ops", { ops: [op] });
     assert.deepEqual([late.status, late.body.error], [403, "PIN_REQUIRED"]);

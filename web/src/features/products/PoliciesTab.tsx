@@ -1,6 +1,5 @@
 import { useQueryClient } from "@tanstack/react-query";
 import { useEffect, useRef, useState } from "react";
-import { useBlocker } from "react-router";
 import { ApiError } from "../../api/client";
 import { policiesKey, policyBoardKey, savePolicies, usePolicyBoard, type PolicyBoard } from "../../api/products";
 import { Button } from "../../components/Button";
@@ -20,6 +19,8 @@ import { inputClass } from "../../components/Field";
 import { ErrorBox } from "../../components/ErrorBox";
 import { StateCard } from "./StateCard";
 import { usePageKeys } from "./usePageKeys";
+import { useLeaveBlocker } from "../../lib/useLeaveBlocker";
+import { useUnloadAsk } from "../../lib/useUnloadAsk";
 
 type Mode = CategoryPolicy["mode"];
 interface Row {
@@ -84,13 +85,8 @@ export function PoliciesTab({ onProducts }: { onProducts: () => void }) {
     return d && d !== "removed" && d.active && limitError(d) !== null;
   });
 
-  const blocker = useBlocker(({ currentLocation: a, nextLocation: b }) => dirty && (a.pathname !== b.pathname || a.search !== b.search));
-  useEffect(() => {
-    if (!dirty) return;
-    const warn = (e: BeforeUnloadEvent) => e.preventDefault();
-    window.addEventListener("beforeunload", warn);
-    return () => window.removeEventListener("beforeunload", warn);
-  }, [dirty]);
+  const blocker = useLeaveBlocker(({ currentLocation: a, nextLocation: b }) => dirty && (a.pathname !== b.pathname || a.search !== b.search));
+  useUnloadAsk(dirty);
 
   function edit(category: string, patch: Partial<Row>) {
     if (pending) return;

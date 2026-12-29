@@ -15,11 +15,21 @@ import { useUnsaved } from "./useUnsaved";
 
 export const nameOf = (u: AdminUser) => u.displayName.trim() || "이름 없음";
 
+/** 잠긴 PC를 짧게: "창구 2번 PC", 여럿이면 "창구 2번 PC 외 1대". */
+const lockedPcs = ({ pinLocks: [first, ...rest] }: AdminUser) => (first ? `${first.device}${rest.length ? ` 외 ${rest.length}대` : ""}` : "");
+
 /** 표와 판에 늘 적는 상태. 사용 중이 아니면 꼬리표로 눈에 띄게. */
 export function UserStateTag({ u }: { u: AdminUser }) {
   const label = USER_STATE_LABEL[u.state];
   if (u.state === "active") return <span className="whitespace-nowrap">{label}</span>;
-  return <Tag tone={u.state === "locked" || u.state === "disabled" ? "red" : "yellow"}>{label}</Tag>;
+  const tag = <Tag tone={u.state === "locked" || u.state === "disabled" ? "red" : "yellow"}>{label}</Tag>;
+  if (u.state !== "locked") return tag;
+  return (
+    <span className="flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-1">
+      {tag}
+      <span className="min-w-0 break-words text-[13px] text-mut">{lockedPcs(u)}</span>
+    </span>
+  );
 }
 
 export interface UserActions {
@@ -139,7 +149,7 @@ const PIN_HINT: Partial<Record<AdminUser["state"], string>> = {
 function PinBlock({ u, busy, actions }: { u: AdminUser; busy: boolean; actions: UserActions }) {
   const locked = u.state === "locked";
   const hint = locked
-    ? `${u.pinLockedAt ? `${shortWhen(u.pinLockedAt)}에 ` : ""}5번 틀려 잠겼어요. \n본인이 맞으면 잠금을 풀고, 다른 사람이 알게 됐을 수 있으면 임시 PIN을 주세요.`
+    ? `${u.pinLocks.map((l) => `${shortWhen(l.at)}에 ${l.device}에서`).join(", ")} 5번 틀려 잠겼어요. 다른 PC에서는 그대로 쓸 수 있어요. \n본인이 맞으면 잠금을 풀고, 다른 사람이 알게 됐을 수 있으면 임시 PIN을 주세요.`
     : (PIN_HINT[u.state] ?? "PIN을 잊었으면 임시 PIN을 주세요.");
   return (
     <Block label="PIN">

@@ -13,6 +13,8 @@ export interface ThisPc {
   id: number;
   kind: PcKind;
   name: string;
+  /** 책임자가 이 PC를 중지할 때마다 커진다. 등록할 때의 답에는 없다. */
+  epoch?: number;
 }
 export interface PinSession {
   id: number;
@@ -124,7 +126,8 @@ export const usePinStaff = () => useQuery({ ...pinStaffQuery, refetchInterval: 6
 const door = <T = { ok: true }>(path: string, body?: unknown) => limited((signal) => api.post<T>(path, body, signal));
 /** sessionId: 방금 연 세션. */
 export const pinLogin = (userId: number, pin: string) => door<{ ok: true; sessionId: number }>("/api/pin/login", { userId, pin });
-export const pinLock = () => door("/api/pin/lock");
+/** sessionId: 잠그는 그 세션. 늦게 닿아도 그사이 다른 탭에서 들어온 직원의 세션은 끝내지 않는다. */
+export const pinLock = (sessionId: number | undefined) => door("/api/pin/lock", { sessionId });
 export const pinActivity = () => door("/api/pin/activity");
 export const changeMyPin = (current: string, next: string) => api.post<{ ok: true }>("/api/me/pin", { current, next });
 

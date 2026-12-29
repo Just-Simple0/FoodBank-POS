@@ -8,34 +8,14 @@ import { OldStatisticsPath, StatisticsPage } from "../features/stats/StatisticsP
 import { MePage } from "../features/me/MePage";
 import { AdminPage } from "../features/admin/AdminPage";
 import { AppShell } from "./AppShell";
-import { DeviceDoor, RegisterPage } from "./DeviceDoor";
-import { Gate } from "./Gate";
-import { PhoneNotice } from "./PhoneNotice";
 import { RequireManager } from "./RequireManager";
 import { RouteError } from "./RouteError";
 
 export const routes = [
   {
-    // 등록 링크. 휴대폰에서는 안내만 띄우고 링크를 쓰지 않는다(주소도 그대로 두어 PC에서 다시 열 수 있다).
-    path: "/register",
-    element: (
-      <PhoneNotice>
-        <RegisterPage />
-      </PhoneNotice>
-    ),
-    errorElement: <RouteError />,
-  },
-  {
     path: "/",
-    element: (
-      <PhoneNotice>
-        <DeviceDoor>
-          <Gate>
-            <AppShell />
-          </Gate>
-        </DeviceDoor>
-      </PhoneNotice>
-    ),
+    // 문(DeviceDoor, Gate)과 등록 링크, 휴대폰 안내는 라우터 바깥에 있다(app/App.tsx). 라우터는 직원마다 따로라서 들어온 뒤에야 생긴다.
+    element: <AppShell />,
     errorElement: <RouteError />,
     children: [
       { index: true, element: <DashboardPage /> },
@@ -82,7 +62,8 @@ export const routes = [
   },
 ];
 
-export function createRouter() {
+/** win: 그 직원의 주소 기록과 잇는 window(app/deskHistory.ts). */
+export function createRouter(win: Window) {
   // 보통은 "/"(앱 서버가 바로 내보냄). 시안 비교용 정적 사본처럼 하위 경로에 둘 때는 vite --base가 정한 값을 따른다.
-  return createBrowserRouter(routes, { basename: import.meta.env.BASE_URL });
+  return createBrowserRouter(routes, { basename: import.meta.env.BASE_URL, window: win });
 }

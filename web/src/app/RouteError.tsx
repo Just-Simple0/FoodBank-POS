@@ -7,6 +7,10 @@ import { DoorActions, StateLayout } from "./StateScreen";
 export function RouteError() {
   const err = useRouteError();
   if (!isRouteErrorResponse(err)) console.error(err);
+  return <CrashScreen />;
+}
+
+export function CrashScreen() {
   return (
     <StateLayout
       tag={<Tag tone="red">화면 오류</Tag>}

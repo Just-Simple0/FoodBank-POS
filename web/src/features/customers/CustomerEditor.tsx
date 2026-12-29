@@ -25,6 +25,7 @@ import { cn } from "../../lib/cn";
 import { formatCount, formatDay, formatPhone, todayKst } from "../../lib/format";
 import { josa } from "../../lib/josa";
 import { markSaved } from "../../lib/savedRows";
+import { useUnloadAsk } from "../../lib/useUnloadAsk";
 import { askKey, askOf, checkCustomers } from "./check";
 import { customerFieldId, customerFields, focusCustomerField, Row } from "./CustomerFields";
 import { changedKeys, columnsOf, emptyForm, FIELDS, formOf, nameFields, parseBirth, validate, type CustomerForm, type FormErrors } from "./form";
@@ -157,12 +158,7 @@ export function CustomerEditor({
     };
   }, [unsaved, dirtyRef]);
   // 새로 고치거나 창을 닫으면 적던 것이 사라진다. 브라우저가 묻게 한다.
-  useEffect(() => {
-    if (!unsaved) return;
-    const warn = (e: BeforeUnloadEvent) => e.preventDefault();
-    window.addEventListener("beforeunload", warn);
-    return () => window.removeEventListener("beforeunload", warn);
-  }, [unsaved]);
+  useUnloadAsk(unsaved);
 
   function seed(k: string, c: CustomerDetail | null, focus: boolean) {
     const f = c ? formOf(c) : { ...emptyForm(), name: (target.kind === "new" && target.name) || "" };

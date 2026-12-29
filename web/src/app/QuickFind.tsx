@@ -17,6 +17,8 @@ import { josa } from "../lib/josa";
 import { formatPoints, isEan13 } from "../lib/points";
 import { rem } from "../lib/textSize";
 import { hiddenScreen, matchScreens, type Screen } from "./screens";
+import { useChangeEffect } from "../lib/useChangeEffect";
+import { usePortalHost, usePutAway } from "../components/PortalHost";
 
 /** 묶음마다 보여 줄 수. 더 있으면 '더 보기'로 그 탭의 검색으로 넘긴다. */
 const PER_GROUP = 5;
@@ -88,6 +90,8 @@ export function QuickFind({
   /** 고른 뒤 창이 닫힐 때 원래 칸으로 돌아가지 않게(고치기 창이나 새 화면이 초점을 가져간다). */
   const chosen = useRef(false);
   const productDeleted = useRef(false);
+  const host = usePortalHost();
+  const putAway = usePutAway();
 
   const backToOrigin = () => {
     const el = returnTo();
@@ -125,7 +129,7 @@ export function QuickFind({
   return (
     <>
       <Dialog.Root open={open} onOpenChange={onOpenChange}>
-        <Dialog.Portal>
+        <Dialog.Portal container={host}>
           {/* 하루에도 수십 번 여닫는 창이라 움직임 없이 바로 뜨고 닫힌다. */}
           <Dialog.Overlay className="fixed inset-0 z-40 bg-scrim" />
           <Dialog.Content
@@ -139,6 +143,7 @@ export function QuickFind({
             className="finder fixed top-[92px] touch:top-[calc(min(92px,var(--room,100dvh)*0.12)+var(--pan,0px))] z-50 flex max-h-[min(640px,calc(100dvh-120px))] touch:max-h-[min(640px,calc(var(--room,100dvh)*0.88-28px))] flex-col rounded-dialog bg-surface p-2 shadow-dialog focus-visible:outline-none"
             onCloseAutoFocus={(e) => {
               e.preventDefault();
+              if (putAway()) return;
               if (chosen.current) {
                 chosen.current = false;
                 // 고치기 창을 열었거나 새 화면이 이미 초점을 가져갔으면(찾기 칸, 고친 것을 버릴지 묻는 단추) 그대로 두고, 아니면 본문으로.
@@ -280,7 +285,7 @@ function Finder({ manager, onChoose }: { manager: boolean; onChoose: (item: Item
 
   const [active, setActive] = useState(0);
   // 결과가 바뀌면 맨 위로.
-  useEffect(() => setActive(0), [items.length, typed]);
+  useChangeEffect(() => setActive(0), [items.length, typed]);
   const activeIndex = items.length ? Math.min(active, items.length - 1) : -1;
   const current: Item | undefined = items[activeIndex];
   const optionId = (i: number) => `${id}-o${i}`;

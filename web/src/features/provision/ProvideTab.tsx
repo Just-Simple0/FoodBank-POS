@@ -2,6 +2,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import { forwardRef, useCallback, useEffect, useImperativeHandle, useMemo, useRef, useState, type FocusEvent, type KeyboardEvent, type ReactNode } from "react";
 import { useSearchParams } from "react-router";
 import { normalizeNote, provisionStatusKey, useCategoryPolicies, type Confirm, type CustomerHit, type Product, type ProvisionStatus } from "../../api/provision";
+import { myTurn } from "../../api/turn";
 import { useActiveMe } from "../../app/Gate";
 import { Button, IconButton } from "../../components/Button";
 import { Checkbox } from "../../components/Check";
@@ -296,7 +297,8 @@ export function ProvideTab() {
               next={visitors.length > 0 && hint}
               onPutBack={() => {
                 focusAfterQueue(focusEntry);
-                putBack(sync, (_key, existed) => existed && toastInfo("다른 자리에서 먼저 다시 넣었어요. 지금 담긴 것을 확인해 주세요."));
+                const back = myTurn();
+                putBack(sync, (_key, existed) => existed && void back().then(() => toastInfo("다른 자리에서 먼저 다시 넣었어요. 지금 담긴 것을 확인해 주세요.")));
               }}
               onExchange={() => {
                 sync.handoff = over.visitor.info?.customer ?? null;

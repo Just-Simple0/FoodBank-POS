@@ -3,6 +3,7 @@ import { MAY_USE, USER_COLS, type AccessState, type DeviceRow, type UserRow } fr
 import { cookieNames, readCookie, setCookie } from "./cookies.js";
 import type { Pool, Queryable } from "./db.js";
 import type { Origin } from "./gate.js";
+import { LOCKED_HERE } from "./pin-lock.js";
 import { tokenHash } from "./pin.js";
 
 /** 손대지 않으면 잠기는 시간. 책임자는 관리 기능이 열리므로 더 짧게. */
@@ -10,10 +11,12 @@ const IDLE_MS = { staff: 10 * 60_000, manager: 5 * 60_000 } as const;
 
 /**
  * 서버가 세션을 끝내기 전에 더 기다리는 시간. 화면은 마지막 입력부터 IDLE_MS를 세고,
- * 서버는 마지막 활동 알림(화면이 입력을 보면 많아야 30초에 한 번 보냄)부터 센다.
- * 그 차이만큼 더 기다려, 화면이 아직 잠그지 않았는데 서버가 먼저 끊어 쓰던 내용을 잃는 일이 없게 한다.
+ * 서버는 마지막 활동 알림(화면이 입력을 보면 많아야 30초에 한 번 보냄)부터 센다. 알림을 받아도 앞 활동에서 10초가 안 됐으면
+ * 시각을 고치지 않으므로(ACTIVITY_MIN_MS) 서버가 아는 시각은 진짜 마지막 입력보다 40초까지 이를 수 있다.
+ * 화면은 잠기기 직전(예고가 떠 있는 마지막 순간)에 손대도 이어지므로, 그 40초에 알림이 오가고 한두 번 다시 보내는 시간을 더해 기다린다.
+ * 그래서 화면이 아직 잠그지 않았는데 서버가 먼저 끊어 쓰던 내용을 잃는 일이 없다. 화면이 잠기는 시간은 이 값과 상관없다.
  */
-export const IDLE_GRACE_MS = 30_000;
+export const IDLE_GRACE_MS = 60_000;
 
 type EndReason = "lock" | "idle" | "replaced" | "pin_reset" | "pin_changed" | "user_changed" | "device_suspended" | "device_deleted" | "device_reregistered" | "access_changed";
 
@@ -70,7 +73,7 @@ export async function readPinSession(db: Queryable, by: { tokenHash: string } | 
   const [where, value] = "tokenHash" in by ? ["s.token_hash", by.tokenHash] : ["s.id", by.sessionId];
   const { rows } = await db.query<SessionRow>(
     `SELECT s.id AS session_id, s.last_active_at, ${USER_COLS.split(", ").map((c) => `u.${c}`).join(", ")},
-            u.pin_must_change, u.pin_locked_at IS NOT NULL AS pin_locked, u.pin_hash IS NOT NULL AS has_pin, ${MAY_USE} AS may_use
+            u.pin_must_change, ${LOCKED_HERE} AS pin_locked, u.pin_hash IS NOT NULL AS has_pin, ${MAY_USE} AS may_use
        FROM pin_sessions s JOIN users u ON u.id = s.user_id JOIN devices d ON d.id = s.device_id
       WHERE ${where} = $1 AND s.device_id = $2 AND s.ended_at IS NULL ${opts.lock ? "FOR NO KEY UPDATE OF s" : ""}`,
     [value, deviceId],
