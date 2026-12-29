@@ -28,7 +28,7 @@ const inviteBody = z.discriminatedUnion("kind", [z.object({ kind: z.literal("sha
 /** 이미 있는 PC를 다시 등록. 이름과 쓰는 사람은 그 PC의 것 그대로라 따로 받지 않는다. */
 const reregisterBody = z.strictObject({ deviceId: rowId });
 const patchBody = z
-  .object({ name: name.optional(), kind: z.enum(["shared", "managers"]).optional(), managerIds: managerIds.optional() })
+  .object({ name: name.optional(), kind: z.enum(["shared", "managers"]).optional(), managerIds: managerIds.optional(), was: z.object({ kind: z.enum(["shared", "managers"]), managerIds: z.array(rowId).max(100) }).optional() })
   .refine((b) => b.name !== undefined || b.kind !== undefined || b.managerIds !== undefined, "바꿀 것이 필요해요.")
   .refine((b) => !(b.kind === "shared" && b.managerIds) && !(b.kind === "managers" && !b.managerIds), "책임자만 쓰는 PC면 책임자를 한 명 이상 고르세요.");
 
@@ -47,25 +47,25 @@ export function adminDevicesRouter(pool: Pool, deps: AccessDeps, now: () => Date
 
   r.patch("/devices/:id", async (req, res) => {
     const { id } = idParam.parse(req.params);
-    const ended = await updateDevice(pool, hub, req.access!.user, id, patchBody.parse(req.body), req.access!.device.id, now());
+    const ended = await updateDevice(pool, hub, req.access!, id, patchBody.parse(req.body), now());
     res.json({ device: await one(id, req.access!.device.id), ended });
   });
 
   r.post("/devices/:id/suspend", async (req, res) => {
     const { id } = idParam.parse(req.params);
-    await suspendDevice(pool, hub, req.access!.user, id, req.access!.device.id, now());
+    await suspendDevice(pool, hub, req.access!, id, now());
     res.json({ device: await one(id, req.access!.device.id) });
   });
 
   r.post("/devices/:id/resume", async (req, res) => {
     const { id } = idParam.parse(req.params);
-    await resumeDevice(pool, req.access!.user, id);
+    await resumeDevice(pool, req.access!, id);
     res.json({ device: await one(id, req.access!.device.id) });
   });
 
   r.post("/devices/:id/delete", async (req, res) => {
     const { id } = idParam.parse(req.params);
-    await deleteDevice(pool, hub, req.access!.user, id, req.access!.device.id, now());
+    await deleteDevice(pool, hub, req.access!, id, now());
     res.json({ ok: true });
   });
 
@@ -79,7 +79,7 @@ export function adminDevicesRouter(pool: Pool, deps: AccessDeps, now: () => Date
   r.post("/device-invites", async (req, res) => {
     const again = !!req.body && typeof req.body === "object" && "deviceId" in req.body;
     const b = again ? reregisterBody.parse(req.body) : { managerIds: [], ...inviteBody.parse(req.body) };
-    res.status(201).json(await createInvite(pool, hub, req.access!.user, b, now()));
+    res.status(201).json(await createInvite(pool, hub, req.access!, b, now()));
   });
 
   r.get("/device-invites", async (_req, res) => {
@@ -91,7 +91,7 @@ export function adminDevicesRouter(pool: Pool, deps: AccessDeps, now: () => Date
   });
 
   r.post("/device-invites/:id/cancel", async (req, res) => {
-    await cancelInvite(pool, hub, req.access!.user, idParam.parse(req.params).id, now());
+    await cancelInvite(pool, hub, req.access!, idParam.parse(req.params).id, now());
     res.json({ ok: true });
   });
 

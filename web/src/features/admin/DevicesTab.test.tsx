@@ -63,9 +63,11 @@ function server(devices: Pc[] = [laptop, main, counter, mine], invites: Invite[]
     },
     "POST /api/admin/device-invites/5/cancel": () => ((db.invites = []), { body: { ok: true } }),
     "PATCH /api/admin/devices/2": (init) => {
-      const b = JSON.parse(String(init?.body)) as { name?: string; kind?: Pc["kind"]; managerIds?: number[] };
+      const b = JSON.parse(String(init?.body)) as { name?: string; kind?: Pc["kind"]; managerIds?: number[]; was?: { kind: Pc["kind"]; managerIds: number[] } };
       if (b.name === "상담실 PC") return { status: 409, body: { error: "NAME_TAKEN", message: "이미 있는 이름이에요. 다르게 적어 주세요." } };
       if (b.name) return change(2, { name: b.name });
+      const now = db.devices.find((d) => d.id === 2)!;
+      if (b.was?.kind !== now.kind || String(b.was.managerIds) !== String(now.managers.map((m) => m.id))) return { status: 409, body: { error: "DEVICE_CHANGED", message: "그사이 다른 책임자가 쓰는 사람을 바꿨어요. 확인하고 다시 골라 주세요." } };
       return change(2, { kind: b.kind, managers: (b.managerIds ?? []).map((id) => ({ id, name: id === 5 ? "정관리" : "김관리", blocked: false })), currentUser: null });
     },
   };
@@ -319,55 +321,62 @@ describe("쓰는 사람 바꾸기", () => {
     expect(await screen.findByText("쓰는 사람을 바꿨어요.")).toBeInTheDocument();
     await waitFor(() => expect(within(panel).queryByRole("button", { name: "쓰는 사람 저장" })).toBeNull());
     expect(panel).toHaveTextContent("책임자만 쓰는 PC · Windows · 크롬");
-    expect(s.posts()).toEqual([["PATCH /api/admin/devices/2", { kind: "managers", managerIds: [5] }]]);
+    expect(s.posts()).toEqual([["PATCH /api/admin/devices/2", { kind: "managers", managerIds: [5], was: { kind: "shared", managerIds: [] } }]]);
     await u.keyboard("{Escape}");
     await waitFor(() => expect(router.state.location.pathname).toBe("/admin/devices"));
   });
 
-  it("고르는 사이 다른 책임자가 명단을 바꿨으면, 내가 더하고 뺀 것만 지금 명단에 더해 저장한다", async () => {
-    const u = userEvent.setup();
-    const who = (id: number, name: string) => ({ id, name, blocked: false });
-    const s = server([main, mine, pc({ kind: "managers", managers: [jung, who(8, "최전임")] })]);
-    renderApp("/admin/devices/2");
-    const panel = await screen.findByRole("complementary", { name: "창구 1번 PC" });
-    await u.click(await within(boxes(panel)).findByRole("checkbox", { name: /김관리/ }));
-    await u.click(within(boxes(panel)).getByRole("checkbox", { name: "최전임" }));
-    // 이 화면이 아직 모르는 사이.
-    s.db.devices = s.db.devices.map((d) => (d.id === 2 ? { ...d, managers: [jung, who(8, "최전임"), who(9, "한새로")] } : d));
-    await u.click(within(panel).getByRole("button", { name: "쓰는 사람 저장" }));
-    expect(await screen.findByText("쓰는 사람을 바꿨어요.")).toBeInTheDocument();
-    expect(s.posts()).toEqual([["PATCH /api/admin/devices/2", { kind: "managers", managerIds: [5, 9, 1] }]]);
+  it.each<[string, boolean, Partial<Pc>]>([
+    ["명단을 바꾸고 화면도 새로워진 뒤", true, { managers: [jung, { id: 9, name: "한새로", blocked: false }] }],
+    ["화면이 아직 모르는 사이 명단을", false, { managers: [jung, { id: 9, name: "한새로", blocked: false }] }],
+    ["여러 직원용으로 바꾸고 화면도 새로워진 뒤", true, { kind: "shared", managers: [] }],
+  ])("고르기 시작한 뒤 다른 책임자가 바꿨으면 덮어쓰지 않고, 바뀐 것을 보여 다시 고르게 한다: %s", async (_, polled, change) => {
+    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"], shouldAdvanceTime: true });
+    try {
+      const u = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+      const s = server([main, mine, pc({ kind: "managers", managers: [jung] })]);
+      renderApp("/admin/devices/2");
+      const panel = await screen.findByRole("complementary", { name: "창구 1번 PC" });
+      const save = { name: "쓰는 사람 저장" };
+      await u.click(await within(boxes(panel)).findByRole("checkbox", { name: /김관리/ }));
+      s.db.devices = s.db.devices.map((d) => (d.id === 2 ? { ...d, ...change } : d));
+      if (polled) {
+        act(() => void vi.advanceTimersByTime(60_100));
+        await waitFor(async () => expect(within(await table()).getByText("창구 1번 PC").closest("tr")).toHaveTextContent(change.kind ? "여러 직원" : "정관리 외 1명"));
+      }
+      await u.click(within(panel).getByRole("button", save));
+      // 앞 경우의 알림이 아직 남아 있을 수 있다.
+      expect((await screen.findAllByText(/그사이 다른 책임자가 쓰는 사람을 바꿨어요/)).length).toBeGreaterThan(0);
+      expect(s.posts()).toEqual([["PATCH /api/admin/devices/2", { kind: "managers", managerIds: [5, 1], was: { kind: "managers", managerIds: [5] } }]]);
+      // 화면은 지금 것으로 돌아오고, 이어서 고르면 그것을 바탕으로 저장한다.
+      await waitFor(() => expect(within(panel).queryByRole("button", save)).toBeNull());
+      if (change.kind) return expect(within(panel).getByRole("radio", { name: "여러 직원" })).toBeChecked();
+      await u.click(within(boxes(panel)).getByRole("checkbox", { name: /김관리/ }));
+      await u.click(within(panel).getByRole("button", save));
+      await waitFor(() => expect(within(panel).queryByRole("button", save)).toBeNull());
+      expect(s.posts()[1]).toEqual(["PATCH /api/admin/devices/2", { kind: "managers", managerIds: [5, 9, 1], was: { kind: "managers", managerIds: [5, 9] } }]);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
-  it("그사이 다른 책임자가 바꿔 내가 뺀 뒤 아무도 남지 않으면, 보내지 않고 고르게 한다", async () => {
-    const u = userEvent.setup();
-    const s = server([main, mine, pc({ kind: "managers", managers: [jung, { id: 8, name: "최전임", blocked: false }] })]);
-    renderApp("/admin/devices/2");
-    const panel = await screen.findByRole("complementary", { name: "창구 1번 PC" });
-    await u.click(await within(boxes(panel)).findByRole("checkbox", { name: "최전임" }));
-    s.db.devices = s.db.devices.map((d) => (d.id === 2 ? { ...d, managers: [{ id: 8, name: "최전임", blocked: false }] } : d));
-    await u.click(within(panel).getByRole("button", { name: "쓰는 사람 저장" }));
-    expect(await within(panel).findByText("책임자를 한 명 이상 고르세요.")).toBeInTheDocument();
-    expect(s.posts()).toEqual([]);
-    // 이어서 고르면 저장된다.
-    await u.click(await within(boxes(panel)).findByRole("checkbox", { name: /김관리/ }));
-    await u.click(within(panel).getByRole("button", { name: "쓰는 사람 저장" }));
-    expect(await screen.findByText("쓰는 사람을 바꿨어요.")).toBeInTheDocument();
-    expect(s.posts()).toEqual([["PATCH /api/admin/devices/2", { kind: "managers", managerIds: [1] }]]);
-  });
-
-  it("그사이 다른 책임자가 여러 직원용으로 바꿨으면 덮어쓰지 않고 알린다", async () => {
-    const u = userEvent.setup();
-    const s = server([main, mine, pc({ kind: "managers", managers: [jung] })]);
-    renderApp("/admin/devices/2");
-    const panel = await screen.findByRole("complementary", { name: "창구 1번 PC" });
-    await u.click(await within(boxes(panel)).findByRole("checkbox", { name: /김관리/ }));
-    s.db.devices = s.db.devices.map((d) => (d.id === 2 ? { ...d, kind: "shared" as const, managers: [] } : d));
-    await u.click(within(panel).getByRole("button", { name: "쓰는 사람 저장" }));
-    expect(await screen.findByText(/그사이 다른 책임자가 쓰는 사람을 바꿨어요/)).toBeInTheDocument();
-    expect(s.posts()).toEqual([]);
-    await waitFor(() => expect(within(panel).getByRole("radio", { name: "여러 직원" })).toBeChecked());
-    expect(within(panel).queryByRole("button", { name: "쓰는 사람 저장" })).toBeNull();
+  it("고르다 처음대로 되돌렸으면, 그 뒤에 바뀐 것을 고친 것으로 여기지 않는다", async () => {
+    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"], shouldAdvanceTime: true });
+    try {
+      const u = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+      const s = server([main, mine, pc({ kind: "managers", managers: [jung] })]);
+      renderApp("/admin/devices/2");
+      const panel = await screen.findByRole("complementary", { name: "창구 1번 PC" });
+      const kim = await within(boxes(panel)).findByRole("checkbox", { name: /김관리/ });
+      await u.click(kim);
+      await u.click(kim);
+      s.db.devices = s.db.devices.map((d) => (d.id === 2 ? { ...d, kind: "shared" as const, managers: [] } : d));
+      act(() => void vi.advanceTimersByTime(60_100));
+      await waitFor(() => expect(within(panel).getByRole("radio", { name: "여러 직원" })).toBeChecked());
+      expect(within(panel).queryByRole("button", { name: "쓰는 사람 저장" })).toBeNull();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("지금 쓰는 PC에서는 본인이 골라진 채이고 뺄 수 없다. 메인 PC에는 고르기가 없다", async () => {
