@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import express, { type ErrorRequestHandler, type RequestHandler } from "express";
@@ -79,6 +80,16 @@ const bodyWithin = (ms: number): RequestHandler => (req, _res, next) => {
   next();
 };
 
+/** 지금 내보내는 화면이 어느 빌드인지. index.html에는 빌드마다 달라지는 파일 이름이 들어 있다. 화면이 없으면(개발) null. */
+function webBuild(webDir: string | undefined): string | null {
+  if (!webDir) return null;
+  try {
+    return createHash("sha256").update(fs.readFileSync(path.join(webDir, "index.html"))).digest("hex").slice(0, 12);
+  } catch {
+    return null;
+  }
+}
+
 export function createApp(opts: AppOptions) {
   const now = opts.now ?? (() => new Date());
   const hub = opts.hub ?? new AccessHub(opts.pool, { now });
@@ -148,7 +159,7 @@ export function createApp(opts: AppOptions) {
   app.use("/api/pin", pinRouter(opts.pool, deps, now));
   app.use("/api/me/approvals", myApprovalsRouter(opts.pool, deps));
   app.use("/api/me", myTodayRouter(opts.pool, deps));
-  app.use("/api/me", meRouter(opts.pool, deps, now));
+  app.use("/api/me", meRouter(opts.pool, deps, now, webBuild(opts.webDir)));
   app.use("/api/admin/approvals", adminApprovalsRouter(opts.pool, deps, now));
   if (opts.updates) app.use("/api/admin", adminUpdateRouter(opts.pool, deps, opts.updates, now));
   app.use("/api/admin", adminDevicesRouter(opts.pool, deps, now, opts.publicAddress));

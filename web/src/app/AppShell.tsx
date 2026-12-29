@@ -9,7 +9,9 @@ import { Icon, GiftBox } from "../components/Icon";
 import { Kbd } from "../components/Kbd";
 import { cn } from "../lib/cn";
 import { bump, DUR, EASE_MOVE, play } from "../lib/motion";
+import { reloadPage } from "../lib/reloadPage";
 import { rem, useTextScale } from "../lib/textSize";
+import { useOldScreen } from "./oldScreen";
 import { useActiveMe } from "./Gate";
 import { useLockNow } from "./PinScreens";
 import { NAV } from "./nav";
@@ -169,6 +171,7 @@ export function AppShell() {
     }
   };
 
+  const old = useOldScreen();
   const tool = collapsed ? "h-9 w-10 touch:size-11" : "size-8.5 touch:size-11";
   const foldLabel = collapsed ? "옆 줄 펴기" : "옆 줄 접기";
   const foldButton = !narrow && (
@@ -305,6 +308,18 @@ export function AppShell() {
             </ul>
           </nav>
           <span className="flex-1" />
+          {old && (
+            <button
+              type="button"
+              data-part="renew"
+              onClick={reloadPage}
+              title="프로그램이 새 버전으로 바뀌었어요. 새로 고치면 새 화면이 열려요. 적다 만 것은 사라져요."
+              className={collapsed ? cn(railItem, "mb-1 text-leaf") : "flex h-[42px] shrink-0 items-center gap-[9px] rounded-[11px] bg-forest2 px-3 font-semibold text-leaf transition-colors duration-150 ease-out hover:bg-forest3"}
+            >
+              <Icon name="refresh" size={collapsed ? 22 : 18} />
+              {collapsed ? "새 버전" : "새 버전으로 새로 고침"}
+            </button>
+          )}
           {collapsed ? (
             <>
               <div className="mb-1 flex flex-col items-center gap-1.5">

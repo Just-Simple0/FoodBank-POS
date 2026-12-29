@@ -8,6 +8,7 @@ import { Desks, type OpenDesk } from "./desk";
 import { DeskView } from "./DeskView";
 import { ErrorScreen } from "./ErrorScreen";
 import { useNoHeldPress } from "./heldKeys";
+import { isOldScreen, OldScreenContext } from "./oldScreen";
 import { PinIdleLock } from "./PinIdleLock";
 import { canPinLogin, usePinLocked, usePinUnsure } from "./pinLocal";
 import { PinChangeScreen, PinPickScreen } from "./PinScreens";
@@ -31,6 +32,7 @@ export function Gate({ openDesk }: { openDesk: OpenDesk }) {
   const me = useMe();
   const qc = useQueryClient();
   const data = me.data;
+  const old = isOldScreen(data?.web);
   // 이 브라우저에서 잠근 세션이면, 서버가 아직 세션을 끝냈다고 알려 주지 않았어도 직원 고르기로 가린다.
   const pinLocked = usePinLocked(data?.pin?.id);
   // 로그인을 보낸 뒤 누구의 세션인지 확인하기 전에는 새로 열지 않는다. 이미 열어 둔 세션이면 그대로 쓴다.
@@ -104,7 +106,7 @@ export function Gate({ openDesk }: { openDesk: OpenDesk }) {
   if (me.isPending) door = <Checking />;
   else if (!data || refused) door = <ErrorScreen error={me.error} onRetry={() => me.refetch()} retrying={me.isFetching} />;
   // 사용이 중지됐거나 PIN이 없어진 직원의 책상은 버린다.
-  else if (!usable) door = <PinPickScreen pc={data.device} blocked={blocked} onStaff={(ids) => desks.keep((d) => ids.includes(d.userId))} />;
+  else if (!usable) door = <PinPickScreen pc={data.device} blocked={blocked} onStaff={(ids) => desks.keep((d) => ids.includes(d.userId))} renew={old && !list.length} />;
   else if (!inside) door = <PinChangeScreen me={usable} />;
   // 책상을 놓기 바로 전 한 번. 그리기 전에 놓인다.
   else if (!ready) door = <Checking pc={data.device} />;
@@ -112,9 +114,11 @@ export function Gate({ openDesk }: { openDesk: OpenDesk }) {
   return (
     <MeClientContext value={qc}>
       {door}
-      {list.map((d) => (
-        <DeskView key={d.key} desk={d} open={d.key === key} me={d.key === key ? inside : null} />
-      ))}
+      <OldScreenContext value={old}>
+        {list.map((d) => (
+          <DeskView key={d.key} desk={d} open={d.key === key} me={d.key === key ? inside : null} />
+        ))}
+      </OldScreenContext>
       {/* 손대지 않으면 잠근다. 임시 PIN을 바꾸는 화면에서도 같다. */}
       {usable && <PinIdleLock key={usable.pin.id} sessionId={usable.pin.id} idleMs={usable.pin.idleMs} />}
     </MeClientContext>

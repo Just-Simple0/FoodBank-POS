@@ -24,6 +24,7 @@ import { Tag } from "../components/Tag";
 import { toastError, toastSuccess } from "../components/toast";
 import { cn } from "../lib/cn";
 import { shake } from "../lib/motion";
+import { reloadPage } from "../lib/reloadPage";
 import { useMeClient } from "./activeMe";
 import { canPinLogin, clearPinUnsure, inPinTurn, markPinLocked, markPinUnsure, pinLockingSettled, pinUnsure, trackPinLocking, usePinLocking } from "./pinLocal";
 import { DigitBoxes } from "./DigitBoxes";
@@ -94,7 +95,8 @@ function StaffTag({ staff: s }: { staff: PinStaff }) {
  * blocked: 열린 세션이 있어도 이 브라우저에서는 열 수 없다(canPinLogin).
  * onStaff: 고를 수 있는 직원을 새로 받을 때마다 그 번호들을 알린다.
  */
-export function PinPickScreen({ pc, blocked, onStaff }: { pc: ThisPc; blocked: boolean; onStaff: (ids: number[]) => void }) {
+/** renew: 업데이트 뒤의 옛 화면이고 치워 둔 것도 없다. 적던 PIN이 없을 때 스스로 새로 고친다. */
+export function PinPickScreen({ pc, blocked, onStaff, renew = false }: { pc: ThisPc; blocked: boolean; onStaff: (ids: number[]) => void; renew?: boolean }) {
   const qc = useMeClient();
   const staff = usePinStaff();
   const [chosen, setChosen] = useState<PinStaff | null>(null);
@@ -105,6 +107,10 @@ export function PinPickScreen({ pc, blocked, onStaff }: { pc: ThisPc; blocked: b
   const [scanned, setScanned] = useState(false);
   const locking = usePinLocking();
   const [allowed, setAllowed] = useState(canPinLogin);
+  const idle = pin === "" && !pending;
+  useEffect(() => {
+    if (renew && idle) reloadPage();
+  }, [renew, idle]);
   const pinRef = useRef<HTMLInputElement>(null);
   const listRef = useRef<HTMLUListElement>(null);
   /** 고르기로 돌아오면 초점을 둘 직원. */
