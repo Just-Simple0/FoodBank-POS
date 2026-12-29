@@ -51,6 +51,12 @@ const back = () =>
     await new Promise((r) => setTimeout(r, 30));
   });
 
+const forward = () =>
+  act(async () => {
+    window.history.forward();
+    await new Promise((r) => setTimeout(r, 30));
+  });
+
 describe("직원마다 따로 갖는 주소", () => {
   it("잠그면 주소창에서 찾던 이름이 사라지고, 뒤로 가기를 눌러도 나오지 않는다. 돌아오면 보던 주소다", async () => {
     const u = userEvent.setup();
@@ -167,27 +173,75 @@ describe("직원마다 따로 갖는 주소", () => {
     await back();
     expect(at()).toBe("/customers");
     expect(looking()).toBe("김하늘");
-    const forward = () =>
-      act(async () => {
-        window.history.forward();
-        await new Promise((r) => setTimeout(r, 30));
-      });
     await forward();
     expect(at()).toBe("/customers");
     expect(looking()).toBe("김하늘");
     await forward();
     await title("상품");
     expect(at()).toBe("/products");
-    // 본문으로 건너뛰는 링크가 만든 칸은 앞으로 간 것이다.
+    // 본문으로 건너뛰는 링크는 칸을 만들지 않는다.
+    const length = window.history.length;
+    await u.click(screen.getByRole("link", { name: "본문으로 건너뛰기" }));
+    expect(document.getElementById("main")).toHaveFocus();
+    expect(window.history.length).toBe(length);
+    expect(window.location.hash).toBe("");
+    await back();
+    await title("고객");
+  });
+
+  it.each(["아는", "모르는"])("이 화면을 열기 전의 칸이 같은 주소에 #이 붙은 것이어도 뒤로 간 것으로 본다(몇 번째인지 %s 브라우저)", async (how) => {
+    const u = userEvent.setup();
+    office(LISTS);
+    window.history.replaceState(null, "", "/customers#main");
+    start("/customers?q=김하늘");
+    const nav = { currentEntry: { index: 1 } };
+    if (how === "아는") vi.stubGlobal("navigation", nav);
+    await title("고객");
+    nav.currentEntry.index = 2;
+    await u.click(screen.getByRole("link", { name: "상품" }));
+    await title("상품");
+    // 두 칸을 한 번에 건너뛴다.
+    nav.currentEntry.index = 0;
+    await act(async () => {
+      window.history.go(-2);
+      await new Promise((r) => setTimeout(r, 30));
+    });
+    await title("상품");
+    expect(window.location.hash).toBe("");
+    // 앞으로 가던 기록이 그대로 남아 있다.
+    nav.currentEntry.index = 1;
+    await forward();
+    await title("고객");
+    expect(looking()).toBe("김하늘");
+    nav.currentEntry.index = 2;
+    await forward();
+    await title("상품");
+    expect(at()).toBe("/products");
+  });
+
+  it("주소창에 #을 쳐서 브라우저가 만든 칸은 앞으로 간 것이다", async () => {
+    const u = userEvent.setup();
+    office(LISTS);
+    const nav = { currentEntry: { index: 1 } };
+    vi.stubGlobal("navigation", nav);
+    start("/customers?q=김하늘");
+    await title("고객");
+    nav.currentEntry.index = 2;
+    await u.click(screen.getByRole("link", { name: "상품" }));
+    await title("상품");
+    nav.currentEntry.index = 3;
     await act(async () => {
       window.location.hash = "main";
       await new Promise((r) => setTimeout(r, 30));
     });
     expect(at()).toBe("/products");
+    nav.currentEntry.index = 2;
     await back();
     await title("상품");
+    nav.currentEntry.index = 1;
     await back();
     await title("고객");
+    expect(looking()).toBe("김하늘");
   });
 
   it("새로 고친 탭의 주소가 다른 직원이 보던 것이면 열지 않고 첫 화면에서 시작한다", async () => {

@@ -213,6 +213,11 @@ export function AppShell() {
       </BeforeChange>
       <a
         href="#main"
+        onClick={(e) => {
+          // 주소에 #main을 남기면 뒤로 가기에 같은 화면이 한 칸 더 생긴다.
+          e.preventDefault();
+          document.getElementById("main")!.focus();
+        }}
         className="fixed top-2 left-2 z-50 -translate-y-20 rounded-ctl bg-surface px-3 py-2 font-semibold focus:translate-y-0"
       >
         본문으로 건너뛰기

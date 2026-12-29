@@ -20,6 +20,12 @@ const home = () => import.meta.env.BASE_URL;
 const slotState = () => (window.history.state ?? null) as (SlotState & Record<string, unknown>) | null;
 const slotNow = () => slotState()?.slot ?? 0;
 const here = () => window.location.pathname + window.location.search + window.location.hash;
+/** 이 탭의 방문 목록에서 지금 몇 번째인지. 자리를 적지 않은 칸에 닿았을 때 앞뒤를 가리는 데 쓴다. 모르는 브라우저면 null. */
+const place = (): number | null => {
+  const nav = (window as { navigation?: { currentEntry: { index: number } | null } }).navigation;
+  const index = nav?.currentEntry?.index ?? -1;
+  return index < 0 ? null : index;
+};
 const parse = (url: string) => new URL(url, window.location.origin);
 
 /** 주소창에 적어도 되는 모양: 사람이 친 글자를 뺀다. */
@@ -47,6 +53,8 @@ export class DeskHistory {
   /** 라우터가 있다고 아는 칸. 보던 화면을 그대로 둔 채 자리만 옮긴 동안에는 at과 다르다. */
   private told = 0;
   private slot = 0;
+  /** 마지막으로 본 place(). */
+  private spot: number | null = null;
   private open = false;
   private readonly heard = new Set<(e: PopStateEvent) => void>();
   readonly window: Window;
@@ -127,6 +135,17 @@ export class DeskHistory {
 
   private write() {
     window.history.replaceState(this.mark(), "", plain(this.entries.get(this.at)!.url));
+    this.spot = place();
+  }
+
+  /**
+   * 자리가 적히지 않은 칸까지의 거리. 이 화면을 열기 전의 것(등록 화면 등)이거나, 주소창에 #을 쳐서 브라우저가 스스로 만든 새 칸이다.
+   * 브라우저가 몇 번째인지 알려 주면 그대로 믿고, 모르면 내가 아는 칸보다 앞의 것으로 본다(본문으로 건너뛰기는 칸을 만들지 않는다).
+   */
+  private unmarked() {
+    const spot = place();
+    if (spot !== null && this.spot !== null) return spot - this.spot;
+    return Math.min(...this.entries.keys()) - 1 - this.at;
   }
 
   private push(state: unknown, url: string) {
@@ -137,6 +156,7 @@ export class DeskHistory {
     if (!this.open) return;
     this.slot += 1;
     window.history.pushState(this.mark(), "", plain(url));
+    this.spot = place();
   }
 
   private replace(state: unknown, url: string) {
@@ -148,8 +168,9 @@ export class DeskHistory {
   private readonly onPop = (e: PopStateEvent) => {
     const real = slotState();
     const now = this.entries.get(this.at)!;
-    if (real?.slot === undefined && window.location.hash && parse(plain(now.url)).pathname === window.location.pathname) {
-      // 본문으로 건너뛰기(#main) 같은 링크로 브라우저가 스스로 만든 새 칸. 찾던 글자는 내 기록의 것을 잇는다.
+    const by = real?.slot === undefined ? this.unmarked() : real.slot - this.slot;
+    if (real?.slot === undefined && by > 0) {
+      // 브라우저가 스스로 만든 새 칸. 찾던 글자는 내 기록의 것을 잇는다.
       const next = parse(now.url);
       next.hash = window.location.hash;
       const state = this.stateAt(1);
@@ -159,11 +180,8 @@ export class DeskHistory {
       this.slot += 1;
       this.write();
     } else {
-      // 자리가 적히지 않은 칸은 이 화면을 열기 전의 것이다(등록 화면 등). 바로 앞 칸으로 본다.
-      const slot = real?.slot ?? this.slot - 1;
-      const by = slot - this.slot;
       const want = this.at + by;
-      this.slot = slot;
+      this.slot += by;
       const known = this.entries.has(want);
       const mine = real?.slot !== undefined && real.owner === this.owner;
       // 내 기록이 더 없다. 새로 고치기 전에 내가 지나온 칸이면 적힌 주소를 열고, 아니면 보던 화면 그대로 둔다.
