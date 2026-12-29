@@ -53,7 +53,7 @@ export async function endPinSessions(
 /** 이 역할의 세션이 서버에서 끝나기까지 손대지 않아도 되는 시간. */
 export const serverIdleMs = (role: UserRow["role"]) => IDLE_MS[role] + IDLE_GRACE_MS;
 
-interface SessionRow extends UserRow {
+export interface SessionRow extends UserRow {
   session_id: number;
   last_active_at: Date;
   pin_must_change: boolean;
@@ -65,6 +65,26 @@ interface SessionRow extends UserRow {
 /** 사람이 한 요청으로 보는 것: 읽기 외의 요청. 화면의 자동 새로 고침(GET)은 세션을 늘리지 않는다. */
 const ACTIVITY_MIN_MS = 10_000;
 
+/** 이 기기에서 열려 있는 세션과 그 직원의 지금 모습. lock이면 그 세션을 끝내려는 쪽이 이 트랜잭션을 기다리게 한다. */
+export async function readPinSession(db: Queryable, by: { tokenHash: string } | { sessionId: number }, deviceId: number, opts: { lock?: boolean } = {}): Promise<SessionRow | undefined> {
+  const [where, value] = "tokenHash" in by ? ["s.token_hash", by.tokenHash] : ["s.id", by.sessionId];
+  const { rows } = await db.query<SessionRow>(
+    `SELECT s.id AS session_id, s.last_active_at, ${USER_COLS.split(", ").map((c) => `u.${c}`).join(", ")},
+            u.pin_must_change, u.pin_locked_at IS NOT NULL AS pin_locked, u.pin_hash IS NOT NULL AS has_pin, ${MAY_USE} AS may_use
+       FROM pin_sessions s JOIN users u ON u.id = s.user_id JOIN devices d ON d.id = s.device_id
+      WHERE ${where} = $1 AND s.device_id = $2 AND s.ended_at IS NULL ${opts.lock ? "FOR NO KEY UPDATE OF s" : ""}`,
+    [value, deviceId],
+  );
+  return rows[0];
+}
+const idleFor = (row: SessionRow, now: Date) => now.getTime() - new Date(row.last_active_at).getTime();
+
+/** 열려 있어도 더는 쓸 수 없는 세션이면 그 까닭. */
+export function sessionProblem(row: SessionRow, now: Date): Extract<EndReason, "user_changed" | "idle"> | null {
+  if (row.status !== "active" || row.pin_locked || !row.has_pin || !row.may_use) return "user_changed";
+  return idleFor(row, now) > serverIdleMs(row.role) ? "idle" : null;
+}
+
 /**
  * 이 기기에서 고른 직원의 요청인지 본다.
  * 쿠키가 없거나, 다른 기기의 세션이거나, 끝났거나, 손대지 않은 시간이 넘었거나, 그 직원이 쓸 수 없게 됐으면 pin_required.
@@ -73,26 +93,15 @@ export async function resolvePinSession(pool: Pool, req: Request, origin: Origin
   const required: AccessState = { state: "pin_required", device };
   const token = readPinCookie(req, origin);
   if (!token) return required;
-  const { rows } = await pool.query<SessionRow>(
-    `SELECT s.id AS session_id, s.last_active_at, ${USER_COLS.split(", ").map((c) => `u.${c}`).join(", ")},
-            u.pin_must_change, u.pin_locked_at IS NOT NULL AS pin_locked, u.pin_hash IS NOT NULL AS has_pin, ${MAY_USE} AS may_use
-       FROM pin_sessions s JOIN users u ON u.id = s.user_id JOIN devices d ON d.id = s.device_id
-      WHERE s.token_hash = $1 AND s.device_id = $2 AND s.ended_at IS NULL`,
-    [tokenHash(token), device.id],
-  );
-  const row = rows[0];
+  const row = await readPinSession(pool, { tokenHash: tokenHash(token) }, device.id);
   if (!row) return required;
-  if (row.status !== "active" || row.pin_locked || !row.has_pin || !row.may_use) {
-    await endPinSessions(pool, { sessionId: row.session_id }, "user_changed", now);
+  const problem = sessionProblem(row, now);
+  if (problem) {
+    await endPinSessions(pool, { sessionId: row.session_id }, problem, now);
     return required;
   }
   const idleMs = IDLE_MS[row.role];
-  const idle = now.getTime() - new Date(row.last_active_at).getTime();
-  if (idle > serverIdleMs(row.role)) {
-    await endPinSessions(pool, { sessionId: row.session_id }, "idle", now);
-    return required;
-  }
-  if (req.method !== "GET" && req.method !== "HEAD" && idle > ACTIVITY_MIN_MS) {
+  if (req.method !== "GET" && req.method !== "HEAD" && idleFor(row, now) > ACTIVITY_MIN_MS) {
     await pool.query("UPDATE pin_sessions SET last_active_at = $2 WHERE id = $1 AND ended_at IS NULL", [row.session_id, now]);
   }
   const user: UserRow = {
