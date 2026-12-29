@@ -1,5 +1,5 @@
 import { useQueryClient } from "@tanstack/react-query";
-import { useEffect, useId, useRef, useState, type FormEvent, type ReactNode, type Ref } from "react";
+import { useEffect, useId, useLayoutEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { useNavigate } from "react-router";
 import { ApiError } from "../api/client";
 import {
@@ -13,19 +13,23 @@ import {
   ROLE_LABEL,
   usePinStaff,
   weakPinReason,
+  PC_KIND_LABEL,
+  type ActiveMe,
   type Me,
   type PinStaff,
+  type ThisPc,
 } from "../api/me";
 import { Button, Spinner } from "../components/Button";
 import { Field, inputClass } from "../components/Field";
 import { GiftBox, Icon } from "../components/Icon";
-import { Kbd } from "../components/Kbd";
 import { Tag } from "../components/Tag";
 import { toastError, toastSuccess } from "../components/toast";
 import { cn } from "../lib/cn";
 import { shake } from "../lib/motion";
-import { markPinLocked, pinLockingSettled, sharedPinActivity, sharePinActivity, trackPinLocking, usePinLocking } from "./pinLocal";
-import { DEVICE_LABEL, deviceNameOf, DoorActions, DoorWait, StateLayout, whoOf, type WhoRow } from "./StateScreen";
+import { canPinLogin, clearPinUnsure, inPinTurn, markPinLocked, markPinUnsure, pinLockingSettled, pinUnsure, sharedPinActivity, sharePinActivity, trackPinLocking, usePinLocking } from "./pinLocal";
+import { DigitBoxes } from "./DigitBoxes";
+import { useScanGuard } from "./scanGuard";
+import { DoorActions, DoorWait, StateLayout, whoOf } from "./StateScreen";
 
 const PIN_LENGTH = 6;
 const digits = (v: string) => v.replace(/\D/g, "").slice(0, PIN_LENGTH);
@@ -59,13 +63,9 @@ export function useLockNow() {
   };
 }
 
-const SHARED_NOTE = "여러 직원이 함께 쓰는 메인 PC예요.\n다 쓰면 ‘잠금’을 누르세요. 한동안 자리 비우면 다시 잠겨요.";
+const SHARED_NOTE = "여러 직원이 함께 쓰는 PC예요.\n다 쓰면 ‘잠금’을 누르세요. 한동안 자리 비우면 다시 잠겨요.";
 
-/** 왼쪽 띠에 적을 것. 방금 잠가 서버가 아직 앞 직원으로 답하는 동안에는 그 이름을 적지 않는다. */
-function sharedWho(me: Me): WhoRow[] {
-  const device = deviceNameOf(me);
-  return me.state === "pin_required" ? whoOf(me) : device ? [{ label: DEVICE_LABEL, value: device }] : [];
-}
+const MANAGERS_NOTE = "고른 책임자만 쓰는 PC예요.\n다 쓰면 ‘잠금’을 누르세요. 한동안 자리 비우면 다시 잠겨요.";
 
 function Avatar({ name, off = false }: { name: string; off?: boolean }) {
   return (
@@ -80,71 +80,54 @@ function StaffTag({ staff: s }: { staff: PinStaff }) {
 }
 
 /**
- * PIN 한 칸을 여섯 자리로 나눠 보여 준다. 진짜 입력은 위에 덮인 투명한 칸 하나라 붙여 넣기·지우기가 보통 칸처럼 되고,
- * 화면 읽기 프로그램에도 한 칸으로 읽힌다. 커서는 늘 끝에 둔다(보이는 자리와 어긋나지 않게).
- */
-function PinBoxes({ id, value, onChange, invalid, describedBy, inputRef }: { id: string; value: string; onChange: (v: string) => void; invalid: boolean; describedBy?: string; inputRef: Ref<HTMLInputElement> }) {
-  const at = Math.min(value.length, PIN_LENGTH - 1);
-  return (
-    <div className="group relative w-fit max-w-full">
-      <div aria-hidden className="flex gap-3 max-[1099px]:gap-2">
-        {Array.from({ length: PIN_LENGTH }, (_, i) => (
-          <span
-            key={i}
-            className={cn(
-              "flex h-19 w-16 items-center justify-center rounded-ctl-lg text-[22px] text-forest max-[1099px]:h-16 max-[1099px]:w-12",
-              invalid ? "bg-redbg2 shadow-[inset_0_0_0_1.5px_var(--red)]" : "bg-fillh",
-              i === at && "group-focus-within:bg-surface group-focus-within:shadow-[0_0_0_2.5px_var(--forest),0_0_0_6px_var(--glow)]",
-            )}
-          >
-            {i < value.length && "●"}
-          </span>
-        ))}
-      </div>
-      <input
-        {...PIN_INPUT}
-        ref={inputRef}
-        id={id}
-        name={id}
-        value={value}
-        onChange={(e) => onChange(digits(e.target.value))}
-        onSelect={(e) => {
-          const el = e.currentTarget;
-          if (el.selectionStart === el.selectionEnd && el.selectionEnd !== el.value.length) el.setSelectionRange(el.value.length, el.value.length);
-        }}
-        aria-invalid={invalid || undefined}
-        aria-describedby={describedBy}
-        // 글자와 커서는 감추고 아래 여섯 자리로만 보인다. 투명한 테두리는 Windows 고대비에서 시스템 색으로 보인다.
-        className="absolute inset-0 size-full cursor-text bg-transparent text-transparent caret-transparent outline-2 outline-offset-4 outline-transparent selection:bg-transparent"
-      />
-    </div>
-  );
-}
-
-/**
- * 메인 PC(공용 계정의 기기): 누가 쓰는지 고르고(AC-08) PIN을 넣는다(AC-09).
- * 고를 수 있는 사람은 책임자에게 PIN을 받은 사용 중 계정이다. 5번 틀리면 그 직원은 책임자가 풀 때까지 잠긴다.
+ * 누가 쓰는지 고르고(AC-08) PIN을 넣는다(AC-09). 책임자만 쓰는 PC에는 고른 책임자만 나오고, 한 사람뿐이면 바로 PIN부터다.
+ * 고를 수 있는 사람은 책임자에게 PIN을 받은 사용 중 직원이다. 5번 틀리면 그 직원은 책임자가 풀 때까지 잠긴다.
+ * blocked: 열린 세션이 있어도 이 브라우저에서는 열 수 없다(canPinLogin).
  * lastUserId: 이 창에서 앞서 쓰던 직원. 다른 직원이 들어오면 앞 직원이 보던 화면 대신 오늘 화면부터 연다.
  */
-export function PinPickScreen({ me, lastUserId = null }: { me: Me; lastUserId?: number | null }) {
+export function PinPickScreen({ pc, blocked, lastUserId = null }: { pc: ThisPc; blocked: boolean; lastUserId?: number | null }) {
   const qc = useQueryClient();
   const navigate = useNavigate();
-  const staff = usePinStaff(true);
-  const [picked, setPicked] = useState<PinStaff | null>(null);
+  const staff = usePinStaff();
+  const [chosen, setChosen] = useState<PinStaff | null>(null);
   const [pin, setPin] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [pending, setPending] = useState(false);
+  /** 막 바코드가 찍혀 들어왔다. */
+  const [scanned, setScanned] = useState(false);
   const locking = usePinLocking();
+  const [allowed, setAllowed] = useState(canPinLogin);
   const pinRef = useRef<HTMLInputElement>(null);
   const listRef = useRef<HTMLUListElement>(null);
   /** 고르기로 돌아오면 초점을 둘 직원. */
   const backTo = useRef<number | null>(null);
 
   const list = staff.data ?? [];
+  const managers = pc.kind === "managers";
+  /** 들어올 사람이 한 사람뿐인 PC. 받는 동안에도 고르기 화면이 스치지 않게 그렇게 본다. */
+  const own = managers && list.length <= 1;
+  const owner = own ? list[0] : undefined;
+  // 고르고 있는 사이 이름이 바뀌면 따라가고, 삭제됐으면 고르기로 돌아간다(못 들어간 까닭을 보이는 중이면 그대로).
+  const still = chosen && (list.find((s) => s.id === chosen.id) ?? (error ? chosen : null));
+  const picked = own ? (owner && !owner.locked ? owner : null) : still;
+  const pickedId = picked?.id ?? null;
   const showList = !picked && list.length > 0;
+  // 목록을 새로 받아 넣을 사람이 바뀌었으면(한 사람만 쓰는 PC의 책임자가 바뀐 때) 앞사람의 칸에 적던 것을 이어 쓰지 않는다.
+  const [formOf, setFormOf] = useState(pickedId);
+  if (formOf !== pickedId) {
+    setFormOf(pickedId);
+    setPin("");
+    setError(null);
+    setScanned(false);
+    setPending(false);
+  }
+  /** 지금 칸에서 보낸 것만 결과를 보이려고 센다. */
+  const turn = useRef(0);
+  // 사람이 바뀐 화면이 그려지는 바로 그때 센다. 그 틈에 앞사람의 것을 지금 것으로 보지 않게.
+  useLayoutEffect(() => void turn.current++, [pickedId]);
   useEffect(() => {
-    if (picked) pinRef.current?.focus();
-  }, [picked]);
+    if (pickedId !== null) pinRef.current?.focus();
+  }, [pickedId]);
   useEffect(() => {
     if (!showList) return;
     const cards = [...(listRef.current?.querySelectorAll<HTMLButtonElement>("button:enabled") ?? [])];
@@ -153,12 +136,38 @@ export function PinPickScreen({ me, lastUserId = null }: { me: Me; lastUserId?: 
 
   function choose(s: PinStaff | null) {
     if (!s) backTo.current = picked?.id ?? null;
-    setPicked(s);
+    setChosen(s);
     setPin("");
     setError(null);
+    setScanned(false);
   }
+  useScanGuard(() => {
+    if (!picked) return;
+    setPin("");
+    setError(null);
+    setScanned(true);
+  });
 
-  const canGoBack = picked !== null && !pending;
+  /** 내 상태를 새로 받는다. 받지 못했으면 null. */
+  const askMe = async (): Promise<Me | null> => {
+    await qc.invalidateQueries({ queryKey: meKey, exact: true });
+    const now = qc.getQueryState<Me>(meKey);
+    return now?.status === "success" && !now.isInvalidated ? (now.data ?? null) : null;
+  };
+  /** 화면에 보이는 사람의 것인지 모르는 세션을 닫는다. 닫혔고 열린 세션이 없다는 답까지 받아야 문을 놓아준다. 못 받았으면 다음에 들어갈 때 바뀐다. */
+  const close = async () => {
+    let closed = false;
+    await trackPinLocking(pinLock().then(() => (closed = true)));
+    const now = await askMe();
+    if (closed && now && now.state !== "ok") clearPinUnsure();
+  };
+  // 확인하지 못한 채 새로 고쳤거나 다른 탭에서 닫힌 때.
+  const closeFirst = useRef(close);
+  useEffect(() => {
+    if (allowed && pinUnsure()) void inPinTurn(async () => void (pinUnsure() && (await closeFirst.current())));
+  }, [allowed]);
+
+  const canGoBack = !own && picked !== null && !pending;
   const back = useRef(() => {});
   useEffect(() => {
     back.current = () => choose(null);
@@ -177,6 +186,7 @@ export function PinPickScreen({ me, lastUserId = null }: { me: Me; lastUserId?: 
   async function submit(e: FormEvent) {
     e.preventDefault();
     if (!picked || pending) return;
+    setScanned(false);
     if (!/^\d{6}$/.test(pin)) {
       setError("PIN은 숫자 6자리예요.");
       shake(pinRef.current?.parentElement);
@@ -184,45 +194,89 @@ export function PinPickScreen({ me, lastUserId = null }: { me: Me; lastUserId?: 
       return;
     }
     setPending(true);
-    try {
-      // 앞 직원의 잠금 요청이 아직 가는 중이면 끝난 뒤에 들어간다.
-      await pinLockingSettled();
-      await pinLogin(picked.id, pin);
-      if (lastUserId !== null && lastUserId !== picked.id) await navigate("/", { replace: true });
-      await qc.invalidateQueries({ queryKey: meKey, exact: true });
-    } catch (err) {
-      setPin("");
-      if (err instanceof ApiError) {
-        if (err.code === "WRONG_PIN") setError(remainingText(err, "PIN이"));
-        else setError(err.message);
-        if (err.code === "PIN_LOCKED" || err.code === "STAFF_NOT_FOUND") void qc.invalidateQueries({ queryKey: pinStaffKey });
-        if (err.code === "NOT_SHARED") void qc.invalidateQueries({ queryKey: meKey, exact: true });
-      } else setError("들어가지 못했어요. 잠시 뒤 다시 해 보세요.");
-      if (err instanceof ApiError && (err.code === "WRONG_PIN" || err.code === "PIN_LOCKED")) shake(pinRef.current?.parentElement);
-      pinRef.current?.focus();
-    } finally {
-      setPending(false);
-    }
+    const mine = turn.current;
+    const here = () => mine === turn.current;
+    // 앞서 보낸 것이 끝난 뒤에 보낸다. 늦게 된 앞사람의 로그인이 다음 사람의 것을 덮지 않는다.
+    await inPinTurn(async () => {
+      /** 방금 연 세션. */
+      let opened: number | null = null;
+      /** 다음 차례로 넘기기 전에 끝나야 하는 뒷정리. */
+      let tidy: Promise<void> | undefined;
+      // 이 화면에서 열면 안 되는 세션이다. 서버에 닿지 못해도 다시 열리지 않게 먼저 가리고 닫는다.
+      const drop = (id: number) => {
+        markPinLocked(id);
+        tidy = close();
+      };
+      /** 앞서 확인하지 못한 것이 아직 남아 있었는지. */
+      let left = false;
+      try {
+        // 앞 직원의 잠금 요청이 아직 가는 중이면 끝난 뒤에 들어간다.
+        await pinLockingSettled();
+        if (!here()) return;
+        left = pinUnsure();
+        // 다른 탭에도 알릴 수 없으면 보내지 않는다.
+        if (!markPinUnsure()) return setAllowed(false);
+        opened = (await pinLogin(picked.id, pin)).sessionId;
+        // 그사이 넣을 사람이 바뀌었다. 화면에 보이는 사람이 아니므로 방금 연 세션을 닫는다.
+        if (!here()) return drop(opened);
+        if (lastUserId !== null && lastUserId !== picked.id) await navigate("/", { replace: true });
+        const now = await askMe();
+        if (!here()) return drop(opened);
+        if (now?.state === "ok" && now.pin.id === opened && now.user.id === picked.id) return clearPinUnsure();
+        // PIN은 맞았지만 내 상태를 새로 받지 못했거나 그사이 다른 탭에서 바뀌었다. PIN은 그대로 두어 다시 누르기만 하면 된다.
+        setError("들어가지 못했어요. 다시 눌러 주세요.");
+        if (!now) drop(opened);
+        else {
+          // 다른 직원을 고른 뒤에 늦게 열리지 않게 이 세션은 더 쓰지 않는다.
+          markPinLocked(opened);
+          if (now.state !== "ok") clearPinUnsure();
+        }
+      } catch (err) {
+        // 서버가 거절한 것이 아니면 세션이 열렸는지 모른다.
+        if (opened !== null) drop(opened);
+        else if (!(err instanceof ApiError && err.status >= 400 && err.status < 500)) tidy = close();
+        else if (!left) clearPinUnsure();
+        if (!here()) return;
+        setPin("");
+        if (err instanceof ApiError) {
+          if (err.code === "WRONG_PIN") setError(remainingText(err, "PIN이"));
+          else setError(err.message);
+          if (err.code === "PIN_LOCKED" || err.code === "STAFF_NOT_FOUND") void qc.invalidateQueries({ queryKey: pinStaffKey });
+        } else setError("들어가지 못했어요. 잠시 뒤 다시 해 보세요.");
+        if (err instanceof ApiError && (err.code === "WRONG_PIN" || err.code === "PIN_LOCKED")) shake(pinRef.current?.parentElement);
+        pinRef.current?.focus();
+      } finally {
+        if (here()) setPending(false);
+        await tidy;
+      }
+    });
   }
 
-  const layout = { tag: <Tag tone="green">메인 PC</Tag>, who: sharedWho(me), sideNote: SHARED_NOTE };
+  const layout = {
+    tag: <Tag tone="green">{PC_KIND_LABEL[pc.kind]}</Tag>,
+    who: whoOf(pc),
+    sideNote: managers ? (own ? (owner ? `${owner.name}님만 쓰는 PC예요.` : undefined) : MANAGERS_NOTE) : SHARED_NOTE,
+  };
 
-  if (picked) {
-    // 그사이 잠겼으면 새로 받은 목록의 상태로 보인다.
-    const now = list.find((s) => s.id === picked.id) ?? picked;
+  // 탭끼리 순서를 지킬 수 없으면 앞 직원의 화면이 보일 수 있어, 아예 들어가지 않는다.
+  if (blocked || !allowed)
+    return (
+      <StateLayout
+        {...layout}
+        title="이 브라우저로는 들어갈 수 없어요"
+        text={["크롬이나 엣지를 최신으로 업데이트한 뒤 다시 열어 주세요.\n업데이트했는데도 그러면 브라우저 설정에서 이 사이트의 데이터 저장을 허용해 주세요."]}
+      />
+    );
+
+  if (picked)
     return (
       <StateLayout {...layout} title={`${picked.name}님, PIN을 넣으세요`}>
-        <div className="mt-[22px] flex max-w-full items-center gap-3.5 self-start rounded-full bg-surface py-2.5 pr-5 pl-2.5 text-[18px] shadow-card">
-          <Avatar name={now.name} />
-          <b className="min-w-0 truncate font-bold">{now.name}</b>
-          <StaffTag staff={now} />
-        </div>
         <form onSubmit={submit} noValidate>
-          <div className="mt-7 flex flex-col gap-2.5">
+          <div className="mt-[30px] flex flex-col gap-2.5">
             <label htmlFor="pin-login" className="text-[14px] font-bold text-ink2">
               PIN
             </label>
-            <PinBoxes id="pin-login" value={pin} onChange={setPin} invalid={!!error} describedBy={error ? "pin-login-error" : undefined} inputRef={pinRef} />
+            <DigitBoxes {...PIN_INPUT} masked ref={pinRef} id="pin-login" length={PIN_LENGTH} value={pin} onChange={setPin} invalid={!!error} aria-describedby={error ? "pin-login-error" : undefined} />
             {/* 오류가 떠도 아래 단추가 밀리지 않게 한 줄 자리를 늘 둔다. */}
             <div className="mt-0.5 flex min-h-6 flex-col gap-1.5 text-[15.5px]">
               <p id="pin-login-error" role="alert" className="flex items-center gap-[7px] font-semibold text-red empty:hidden">
@@ -233,6 +287,7 @@ export function PinPickScreen({ me, lastUserId = null }: { me: Me; lastUserId?: 
                   </>
                 )}
               </p>
+              {scanned && <p role="status">바코드는 들어온 뒤에 찍어 주세요.</p>}
               {locking && (
                 <p role="status" className="flex items-center gap-[9px] text-mut">
                   <Spinner className="text-pine" />
@@ -246,15 +301,21 @@ export function PinPickScreen({ me, lastUserId = null }: { me: Me; lastUserId?: 
               들어가기
             </Button>
             {/* 들어가는 중에는 직원을 바꾸지 못하게 한다(늦게 온 결과가 다른 직원 이름 아래 열리지 않게). */}
-            <Button size="lg" keys={["Esc"]} disabled={pending} onClick={() => choose(null)}>
-              다른 직원 고르기
-            </Button>
+            {!own && (
+              <Button size="lg" keys={["Esc"]} disabled={pending} onClick={() => choose(null)}>
+                다른 직원 고르기
+              </Button>
+            )}
           </DoorActions>
           <p className="mt-4 text-[14.5px] text-mut">PIN을 잊었거나 잠겼으면 책임자에게 임시 PIN을 달라고 하세요.</p>
+          {pc.kind === "main" && picked.role === "manager" && (
+            <p className="mt-1 text-[14.5px] text-mut">
+              책임자가 혼자면 이 PC의 관리자 권한 PowerShell에서 <code translate="no">pos reset-pin</code>으로 임시 PIN을 만드세요.
+            </p>
+          )}
         </form>
       </StateLayout>
     );
-  }
 
   let body: ReactNode;
   if (staff.isPending) body = <DoorWait className="mt-[34px] text-[17px]!">직원 목록을 불러오는 중…</DoorWait>;
@@ -276,8 +337,8 @@ export function PinPickScreen({ me, lastUserId = null }: { me: Me; lastUserId?: 
       <div className="mt-[30px] flex max-w-[720px] items-start gap-[18px] rounded-panel bg-surface px-[26px] py-6 shadow-card">
         <GiftBox size={40} outline />
         <div>
-          <p className="text-[18px] font-bold text-forest">아직 PIN을 받은 직원이 없어요</p>
-          <p className="mt-1.5 text-[16px] leading-[1.6] text-mut">책임자가 자기 기기에서 관리 → 사용자 관리로 가서 직원에게 임시 PIN을 주세요.</p>
+          <p className="text-[18px] font-bold text-forest">{own ? "아직 PIN이 없어요" : "아직 PIN을 받은 직원이 없어요"}</p>
+          <p className="mt-1.5 text-[16px] leading-[1.6] text-mut">책임자가 관리 → 직원에서 임시 PIN을 주세요.</p>
         </div>
       </div>
     );
@@ -306,21 +367,12 @@ export function PinPickScreen({ me, lastUserId = null }: { me: Me; lastUserId?: 
             </li>
           ))}
         </ul>
-        <p className="mt-5 flex flex-wrap items-center gap-x-1.5 gap-y-1 text-[14.5px] text-mut">
-          <span className="inline-flex items-center gap-1 touch:hidden">
-            <Kbd keys={["Tab"]} />
-            으로 옮기고
-          </span>
-          <span className="inline-flex items-center gap-1 touch:hidden">
-            <Kbd keys={["Enter"]} />로 골라요.
-          </span>
-          잠긴 직원은 고를 수 없어요.
-        </p>
+        <p className="mt-5 text-[14.5px] text-mut">{own ? "PIN을 여러 번 틀려 잠겼어요. 다른 책임자에게 풀어 달라고 하세요." : "잠긴 직원은 고를 수 없어요."}</p>
       </>
     );
 
   return (
-    <StateLayout {...layout} wide title="누가 쓰나요?">
+    <StateLayout {...layout} wide title={!own ? "누가 쓰나요?" : staff.data ? "지금은 들어갈 수 없어요" : "PIN을 넣으세요"}>
       {body}
     </StateLayout>
   );
@@ -453,20 +505,15 @@ export function PinChangeForm({ forced = false, extra }: { forced?: boolean; ext
 }
 
 /** 임시 PIN으로 들어왔을 때(AC-10): 자기 PIN으로 바꾸기 전에는 다른 화면을 열지 않는다. */
-export function PinChangeScreen({ me }: { me: Me }) {
+export function PinChangeScreen({ me }: { me: ActiveMe }) {
   const lockNow = useLockNow();
   const [locking, setLocking] = useState(false);
-  const name = me.user.displayName?.trim() || "직원";
-  const device = deviceNameOf(me);
   return (
     <StateLayout
       tag={<Tag tone="yellow">임시 PIN</Tag>}
-      title={`${name}님, 내 PIN을 정하세요`}
-      who={[
-        { label: "고른 직원", value: displayNameOf(me), sub: me.user.mainPcOnly ? "메인 PC 전용" : me.user.login },
-        ...(device ? [{ label: DEVICE_LABEL, value: device }] : []),
-      ]}
-      sideNote={SHARED_NOTE}
+      title={`${displayNameOf(me)}님, 내 PIN을 정하세요`}
+      who={[{ label: "고른 직원", value: displayNameOf(me) }, ...whoOf(me.device)]}
+      sideNote={me.device.kind === "managers" ? undefined : SHARED_NOTE}
       text={["책임자가 준 임시 PIN으로 들어왔어요. 나만 아는 숫자 6자리로 바꿔야 쓸 수 있어요."]}
     >
       <PinChangeForm
@@ -484,7 +531,7 @@ export function PinChangeScreen({ me }: { me: Me }) {
               }
             }}
           >
-            잠금(다른 직원 고르기)
+            {me.device.kind === "managers" ? "잠금" : "잠금(다른 직원 고르기)"}
           </Button>
         }
       />
@@ -502,7 +549,7 @@ const CHECK_MS = 5_000;
 const SHARE_MS = 1_000;
 
 /**
- * 공용 기기에서 고른 직원으로 쓰는 동안: 손대지 않은 시간이 idleMs를 넘으면 잠근다.
+ * 고른 직원으로 쓰는 동안: 손대지 않은 시간이 idleMs를 넘으면 잠근다.
  * 손댄 시각은 같은 세션을 쓰는 탭끼리 나누므로, 한 탭에서 쓰는 동안 다른 탭이 혼자 잠그지 않는다.
  * 서버도 같은 시간으로 세션을 끝내므로, 이 화면이 멈춰 있어도 다음 요청은 막힌다.
  */

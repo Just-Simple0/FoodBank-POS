@@ -11,7 +11,7 @@ interface Options {
   pathOf: (id: number) => string;
   /** 지금 열린 줄. */
   openId: number | null;
-  /** 줄이 아닌 판(직원 추가)까지 넣어 지금 판이 열려 있는지. 열린 채 다른 줄로 바꾸는 것은 방문 기록에 쌓지 않는다. 없으면 openId로 본다. */
+  /** 줄이 아닌 판(직원 추가, 등록 링크 만들기)까지 넣어 지금 판이 열려 있는지. 열린 채 다른 줄로 바꾸는 것은 방문 기록에 쌓지 않는다. 없으면 openId로 본다. */
   panelOpen?: boolean;
   /** 판에서 처음 초점을 둘 곳. */
   panelFocus: () => HTMLElement | null;
@@ -20,7 +20,7 @@ interface Options {
 }
 
 /**
- * 목록과 오른쪽 판을 오가는 길(승인 요청·사용자·내 요청). 줄을 열고 닫기, 목록에서 ↑↓를 누르면 판이 따라오기,
+ * 목록과 오른쪽 판을 오가는 길(승인 요청·직원·PC·내 요청). 줄을 열고 닫기, 목록에서 ↑↓를 누르면 판이 따라오기,
  * 판의 단추에 초점이 있어도 ↑↓로 이웃 줄로 가기, 닫으면 그 줄로 초점 돌리기.
  */
 export function usePanelList({ base, pathOf, openId, panelOpen = openId !== null, panelFocus, focusTop }: Options) {
@@ -68,9 +68,9 @@ export function usePanelList({ base, pathOf, openId, panelOpen = openId !== null
     was.current = openId;
   }, [openId]);
 
-  /** 목록에서 그 줄의 이웃. step이 없으면 아래 줄, 없으면 위 줄(처리해서 빠질 줄 다음에 볼 것). 정렬해 둔 순서를 따르도록 화면에 놓인 줄에서 찾는다. */
+  /** 목록에서 그 줄의 이웃(열 수 없는 줄은 건너뛴다). step이 없으면 아래 줄, 없으면 위 줄(처리해서 빠질 줄 다음에 볼 것). 정렬해 둔 순서를 따르도록 화면에 놓인 줄에서 찾는다. */
   const neighbor = (id: number, step?: 1 | -1): number | undefined => {
-    const ids = [...document.querySelectorAll<HTMLElement>("tr[data-row]")].map((tr) => Number(tr.dataset.row));
+    const ids = [...document.querySelectorAll<HTMLElement>("tr[data-row]")].map((tr) => Number(tr.dataset.row)).filter(Number.isFinite);
     const i = ids.indexOf(id);
     if (i < 0) return undefined;
     return step ? ids[i + step] : (ids[i + 1] ?? ids[i - 1]);

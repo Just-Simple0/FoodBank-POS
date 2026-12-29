@@ -87,7 +87,7 @@ export function pinRouter(pool: Pool, deps: AccessDeps, now: () => Date): Router
         [tokenHash(token), u.id, device.id, at],
       );
       await audit(c, "pin_login", u.tailscale_login, { user_id: u.id, device_id: device.id, pin_session_id: s[0]!.id });
-      return { ok: true as const, token };
+      return { ok: true as const, token, sessionId: s[0]!.id };
     });
     // 해시 계산은 느리므로 DB 연결을 잡기 전에 한다. 고를 수 없는 직원이어도 같은 시간이 걸리게 가짜 해시와 견준다.
     const result = await deps.hub.pinCheck(device.id, async () => {
@@ -103,7 +103,7 @@ export function pinRouter(pool: Pool, deps: AccessDeps, now: () => Date): Router
     });
     if (!result.ok) throw result.error;
     setPinCookie(res, deps.origin, result.token);
-    res.json({ ok: true });
+    res.json({ ok: true, sessionId: result.sessionId });
   });
 
   // 잠금 버튼, 또는 화면이 손대지 않은 시간을 알아채고 부른다. 쿠키가 없어도 성공으로 본다.

@@ -1,14 +1,15 @@
-import { act, cleanup, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import type { Me, PinStaff } from "../api/me";
-import { device, me } from "../test/fixtures";
+import type { ActiveMe, Me, PinStaff } from "../api/me";
+import { beforePin, me, thisPc } from "../test/fixtures";
 import { mockFetch } from "../test/fetchMock";
 import { stubAnimate } from "../test/motion";
 import { renderApp } from "../test/render";
 import { resetPinLocal } from "./pinLocal";
+import { releaseLocks } from "../test/locks";
 
-// 메인 PC(공용 계정의 기기)에서 직원 고르기와 PIN. 모두 지어낸 가짜 데이터.
+// 직원 고르기와 PIN. 모두 지어낸 가짜 데이터.
 afterEach(() => {
   resetPinLocal();
   vi.useRealTimers();
@@ -16,18 +17,16 @@ afterEach(() => {
 });
 
 const MIN = 60_000;
-const mainPc = device({ id: 7, name: "office-main" });
-const owner = { id: 9, login: "office@example.com", mainPcOnly: false, displayName: "사무실 공용", role: "staff", status: "active", pinSet: false } as const;
+const mainPc = thisPc({ id: 7, kind: "main", name: "메인 PC" });
 const STAFF: PinStaff[] = [
   { id: 2, name: "이사무", role: "staff", locked: false },
   { id: 3, name: "박관리", role: "manager", locked: false },
   { id: 4, name: "최잠김", role: "staff", locked: true },
 ];
-const picked = (over: Partial<Me> = {}): Me =>
+const picked = (over: Partial<ActiveMe> = {}): ActiveMe =>
   me({
-    user: { id: 2, login: null, mainPcOnly: true, displayName: "이사무", role: "staff", status: "active", pinSet: true },
+    user: { id: 2, displayName: "이사무", role: "staff", status: "active" },
     device: mainPc,
-    shared: true,
     pin: { id: 31, mustChange: false, idleMs: 10 * MIN },
     ...over,
   });
@@ -40,7 +39,7 @@ describe("직원 고르기", () => {
     const u = userEvent.setup();
     const { played, restore } = stubAnimate();
     const shakes = () => played.filter((p) => Array.isArray(p.frames) && p.frames.some((f) => f.transform === "translateX(-9px)"));
-    let state: Me = me({ state: "pin_required", user: owner, device: mainPc, shared: true });
+    let state: Me = beforePin(mainPc);
     const { calls } = mockFetch({
       "GET /api/me": () => ({ body: state }),
       "GET /api/pin/staff": () => ({ body: { staff: STAFF } }),
@@ -48,7 +47,7 @@ describe("직원 고르기", () => {
         const { pin } = JSON.parse(String(init?.body));
         if (pin !== "482913") return { status: 401, body: { error: "WRONG_PIN", message: "PIN이 맞지 않아요.", details: { remaining: 3 } } };
         state = picked();
-        return { body: { ok: true } };
+        return { body: { ok: true, sessionId: state.pin!.id } };
       },
     });
     renderApp();
@@ -85,13 +84,13 @@ describe("직원 고르기", () => {
   it("키보드만으로: 첫 카드에 커서가 있고, Enter로 고르고 Esc로 그 카드에 돌아온다", async () => {
     const u = userEvent.setup();
     mockFetch({
-      "GET /api/me": () => ({ body: me({ state: "pin_required", user: owner, device: mainPc, shared: true }) }),
+      "GET /api/me": () => ({ body: beforePin(mainPc) }),
       "GET /api/pin/staff": () => ({ body: { staff: STAFF } }),
     });
     renderApp();
     const list = await screen.findByRole("list", { name: "직원 목록" });
     expect(within(list).getByRole("button", { name: /이사무/ })).toHaveFocus();
-    expect(screen.getByRole("complementary", { name: "접속 정보" })).toHaveTextContent("사무실 공용 office@example.com");
+    expect(screen.getByRole("complementary", { name: "접속 정보" })).toHaveTextContent("이 PC메인 PC여러 직원이 함께 쓰는 PC예요.");
     await u.keyboard("{Tab}{Enter}");
     expect(screen.getByRole("heading", { name: "박관리님, PIN을 넣으세요" })).toBeInTheDocument();
     await u.keyboard("1234{Enter}");
@@ -102,11 +101,11 @@ describe("직원 고르기", () => {
     expect(screen.getByRole("button", { name: /박관리/ })).toHaveFocus();
   });
 
-  it("여러 번 틀려 잠기면 알리고, 고른 직원 표시도 잠김으로 바뀐다", async () => {
+  it("여러 번 틀려 잠기면 알리고, 돌아가면 그 직원은 고를 수 없다", async () => {
     const u = userEvent.setup();
     let locked = false;
     mockFetch({
-      "GET /api/me": () => ({ body: me({ state: "pin_required", user: owner, device: mainPc, shared: true }) }),
+      "GET /api/me": () => ({ body: beforePin(mainPc) }),
       "GET /api/pin/staff": () => ({ body: { staff: STAFF.map((s) => (s.id === 2 ? { ...s, locked } : s)) } }),
       "POST /api/pin/login": () => {
         locked = true;
@@ -117,14 +116,15 @@ describe("직원 고르기", () => {
     await u.click(await screen.findByRole("button", { name: /이사무/ }));
     await u.keyboard("111112{Enter}");
     expect(await screen.findByText("PIN을 여러 번 틀려 잠겼어요. 책임자에게 풀어 달라고 하세요.")).toBeInTheDocument();
-    expect(await screen.findByText("잠김")).toBeInTheDocument();
+    await u.keyboard("{Escape}");
+    await waitFor(() => expect(screen.getByRole("button", { name: /이사무/ })).toBeDisabled());
   });
 
   it("직원 목록을 못 불러오면 다시 불러올 수 있다", async () => {
     const u = userEvent.setup();
     let down = true;
     mockFetch({
-      "GET /api/me": () => ({ body: me({ state: "pin_required", user: owner, device: mainPc, shared: true }) }),
+      "GET /api/me": () => ({ body: beforePin(mainPc) }),
       "GET /api/pin/staff": () => (down ? { status: 503, body: { error: "DB_UNAVAILABLE", message: "잠시 뒤 다시 해 주세요." } } : { body: { staff: STAFF } }),
     });
     renderApp();
@@ -137,20 +137,20 @@ describe("직원 고르기", () => {
 
   it("잠근 뒤 같은 직원이 들어오면 보던 화면으로, 다른 직원이면 오늘 화면으로 간다", async () => {
     const u = userEvent.setup();
-    let state = picked();
+    let state: Me = picked();
     let session = 31;
     mockFetch({
       "GET /api/me": () => ({ body: state }),
       "GET /api/pin/staff": () => ({ body: { staff: STAFF } }),
       "POST /api/pin/lock": () => {
-        state = me({ state: "pin_required", user: owner, device: mainPc, shared: true });
+        state = beforePin(mainPc);
         return { body: { ok: true } };
       },
       "POST /api/pin/login": (init) => {
         const id = JSON.parse(String(init?.body)).userId as number;
         const s = STAFF.find((x) => x.id === id)!;
-        state = picked({ user: { id, login: null, mainPcOnly: true, displayName: s.name, role: s.role, status: "active", pinSet: true }, pin: { id: ++session, mustChange: false, idleMs: 10 * MIN } });
-        return { body: { ok: true } };
+        state = picked({ user: { id, displayName: s.name, role: s.role, status: "active" }, pin: { id: ++session, mustChange: false, idleMs: 10 * MIN } });
+        return { body: { ok: true, sessionId: state.pin!.id } };
       },
     });
     const { router } = renderApp("/products");
@@ -169,7 +169,7 @@ describe("직원 고르기", () => {
 
   it("들어가는 중에는 다른 직원을 고를 수 없다", async () => {
     const u = userEvent.setup();
-    let state: Me = me({ state: "pin_required", user: owner, device: mainPc, shared: true });
+    let state: Me = beforePin(mainPc);
     let answer: (() => void) | null = null;
     mockFetch({
       "GET /api/me": () => ({ body: state }),
@@ -178,7 +178,7 @@ describe("직원 고르기", () => {
         new Promise((resolve) => {
           answer = () => {
             state = picked();
-            resolve({ body: { ok: true } });
+            resolve({ body: { ok: true, sessionId: state.pin!.id } });
           };
         }),
     });
@@ -195,7 +195,7 @@ describe("직원 고르기", () => {
 
   it("PIN을 받은 직원이 없으면 책임자가 할 일을 알려 준다", async () => {
     mockFetch({
-      "GET /api/me": () => ({ body: me({ state: "pin_required", user: owner, device: mainPc, shared: true }) }),
+      "GET /api/me": () => ({ body: beforePin(mainPc) }),
       "GET /api/pin/staff": () => ({ body: { staff: [] } }),
     });
     renderApp();
@@ -203,10 +203,741 @@ describe("직원 고르기", () => {
   });
 });
 
+describe("잠긴 줄 모르고 바코드를 찍으면", () => {
+  const SCAN_NOTE = "바코드는 들어온 뒤에 찍어 주세요.";
+  const wait = (ms: number) => act(() => new Promise<void>((r) => setTimeout(r, ms)));
+  function open() {
+    let state: Me = beforePin(mainPc);
+    const { calls } = mockFetch({
+      "GET /api/me": () => ({ body: state }),
+      "GET /api/pin/staff": () => ({ body: { staff: STAFF } }),
+      "POST /api/pin/login": (init) => {
+        if (JSON.parse(String(init?.body)).pin !== "482913") return { status: 401, body: { error: "WRONG_PIN", message: "x", details: { remaining: 4 } } };
+        state = picked();
+        return { body: { ok: true, sessionId: state.pin!.id } };
+      },
+    });
+    renderApp();
+    return () => bodies(calls, "POST /api/pin/login");
+  }
+
+  it("직원 고르기에서는 뒤따라온 Enter로 첫 직원이 골라지지 않는다. 사람이 누른 Enter는 그대로 된다", async () => {
+    const u = userEvent.setup({ delay: null });
+    open();
+    await waitFor(() => expect(screen.getByRole("button", { name: /이사무/ })).toHaveFocus());
+    await u.keyboard("2000000000015{Enter}");
+    await u.keyboard("2000000000022{Enter}");
+    expect(screen.getByRole("heading", { name: "누가 쓰나요?" })).toBeInTheDocument();
+    await wait(150);
+    await u.keyboard("{Enter}");
+    expect(screen.getByRole("heading", { name: "이사무님, PIN을 넣으세요" })).toBeInTheDocument();
+    expect(screen.queryByText(SCAN_NOTE)).not.toBeInTheDocument();
+  });
+
+  it("PIN 칸에서는 몰아 들어온 숫자를 받지 않고 보내지도 않으며, 그때만 한 줄로 알린다", async () => {
+    const u = userEvent.setup({ delay: null });
+    const logins = open();
+    await u.click(await screen.findByRole("button", { name: /이사무/ }));
+    const input = screen.getByLabelText("PIN");
+    expect(screen.queryByText(SCAN_NOTE)).not.toBeInTheDocument();
+    for (let i = 0; i < 6; i++) {
+      await u.keyboard("2000000000015{Enter}");
+      expect(input).toHaveValue("");
+      await wait(110);
+    }
+    expect(logins()).toEqual([]);
+    expect(screen.getByRole("status")).toHaveTextContent(SCAN_NOTE);
+    expect(screen.queryByText("PIN은 숫자 6자리예요.")).not.toBeInTheDocument();
+    // 이어서 제 PIN을 치면 들어간다.
+    await u.keyboard("482913{Enter}");
+    expect(await screen.findByRole("navigation", { name: "메뉴" })).toBeInTheDocument();
+    expect(logins()).toHaveLength(1);
+  });
+
+  it("다른 단추에 초점이 있어도 바코드의 Enter로 눌리지 않는다", async () => {
+    const u = userEvent.setup({ delay: null });
+    open();
+    await u.click(await screen.findByRole("button", { name: /이사무/ }));
+    act(() => screen.getByRole("button", { name: /다른 직원 고르기/ }).focus());
+    await u.keyboard("2000000000015{Enter}");
+    expect(screen.getByRole("heading", { name: "이사무님, PIN을 넣으세요" })).toBeInTheDocument();
+  });
+
+  it("사람이 빨리 친 PIN, 숫자만 이어 치다 고친 것, 붙여넣은 PIN은 그대로 된다", async () => {
+    const u = userEvent.setup({ delay: null });
+    const logins = open();
+    await u.click(await screen.findByRole("button", { name: /이사무/ }));
+    const input = screen.getByLabelText("PIN");
+    for (const n of "11111") {
+      await u.keyboard(n);
+      await wait(50);
+    }
+    expect(input).toHaveValue("11111");
+    await u.clear(input);
+    await u.click(input);
+    await u.paste("482913");
+    await u.keyboard("{Enter}");
+    expect(await screen.findByRole("navigation", { name: "메뉴" })).toBeInTheDocument();
+    expect(logins()).toEqual([{ userId: 2, pin: "482913" }]);
+    expect(screen.queryByText(SCAN_NOTE)).not.toBeInTheDocument();
+  });
+});
+
+describe("들어가다 막혔을 때", () => {
+  it("PIN은 맞았는데 이어서 내 상태를 못 받으면 알리고, 다시 누르면 들어간다", async () => {
+    const u = userEvent.setup();
+    let state: Me = beforePin(mainPc);
+    let down = false;
+    let session = 30;
+    mockFetch({
+      "GET /api/me": () => (down ? { status: 503, body: { error: "DB_UNAVAILABLE", message: "잠시 뒤 다시 해 주세요." } } : { body: state }),
+      "GET /api/pin/staff": () => ({ body: { staff: STAFF } }),
+      "POST /api/pin/login": () => {
+        state = picked({ pin: { id: ++session, mustChange: false, idleMs: 10 * MIN } });
+        return { body: { ok: true, sessionId: state.pin!.id } };
+      },
+    });
+    renderApp();
+    await u.click(await screen.findByRole("button", { name: /이사무/ }));
+    down = true;
+    await u.keyboard("482913{Enter}");
+    expect(await screen.findByText("들어가지 못했어요. 다시 눌러 주세요.")).toBeInTheDocument();
+    expect(screen.getByLabelText("PIN")).toHaveValue("482913");
+    down = false;
+    await u.click(screen.getByRole("button", { name: "들어가기" }));
+    expect(await screen.findByRole("navigation", { name: "메뉴" })).toBeInTheDocument();
+  });
+
+  it("책임자가 혼자일 때 PIN을 잊었으면 할 일은 메인 PC의 책임자 PIN 화면에만 적는다", async () => {
+    const u = userEvent.setup();
+    const alone = /책임자가 혼자면/;
+    mockFetch({ "GET /api/me": () => ({ body: beforePin(mainPc) }), "GET /api/pin/staff": () => ({ body: { staff: STAFF } }) });
+    renderApp();
+    await u.click(await screen.findByRole("button", { name: /이사무/ }));
+    expect(screen.queryByText(alone)).not.toBeInTheDocument();
+    await u.keyboard("{Escape}");
+    await u.click(await screen.findByRole("button", { name: /박관리/ }));
+    expect(screen.getByText(alone)).toHaveTextContent("책임자가 혼자면 이 PC의 관리자 권한 PowerShell에서 pos reset-pin으로 임시 PIN을 만드세요.");
+    cleanup();
+    mockFetch({ "GET /api/me": () => ({ body: beforePin(thisPc({ id: 9, kind: "shared", name: "창구 1번 PC" })) }), "GET /api/pin/staff": () => ({ body: { staff: STAFF } }) });
+    renderApp();
+    await u.click(await screen.findByRole("button", { name: /박관리/ }));
+    expect(screen.queryByText(alone)).not.toBeInTheDocument();
+  });
+});
+
+describe("책임자만 쓰는 PC", () => {
+  const own = beforePin({ id: 8, kind: "managers", name: "박관리 노트북" });
+  const boss = (locked = false): PinStaff[] => [{ id: 3, name: "박관리", role: "manager", locked }];
+
+  it("고른 책임자가 한 사람뿐이면 고르기 없이 바로 PIN 칸이고, 다른 직원 고르기도 없다", async () => {
+    const u = userEvent.setup();
+    let state: Me = own;
+    const { calls } = mockFetch({
+      "GET /api/me": () => ({ body: state }),
+      "GET /api/pin/staff": () => ({ body: { staff: boss() } }),
+      "POST /api/pin/login": () => {
+        state = picked({ user: { id: 3, displayName: "박관리", role: "manager", status: "active" }, device: own.device });
+        return { body: { ok: true, sessionId: state.pin!.id } };
+      },
+    });
+    renderApp();
+    expect(await screen.findByRole("heading", { name: "박관리님, PIN을 넣으세요" })).toBeInTheDocument();
+    expect(screen.getByLabelText("PIN")).toHaveFocus();
+    expect(screen.getByRole("complementary", { name: "접속 정보" })).toHaveTextContent("박관리 노트북박관리님만 쓰는 PC예요.");
+    expect(screen.queryByRole("button", { name: /다른 직원/ })).not.toBeInTheDocument();
+    await u.keyboard("{Escape}482913{Enter}");
+    expect(await screen.findByRole("navigation", { name: "메뉴" })).toBeInTheDocument();
+    expect(bodies(calls, "POST /api/pin/login")).toEqual([{ userId: 3, pin: "482913" }]);
+  });
+
+  it("한 사람뿐인 책임자의 PIN이 잠겼거나 아직 없으면 그렇게 알린다", async () => {
+    let staff = boss(true);
+    mockFetch({ "GET /api/me": () => ({ body: own }), "GET /api/pin/staff": () => ({ body: { staff } }) });
+    renderApp();
+    expect(await screen.findByText("PIN을 여러 번 틀려 잠겼어요. 다른 책임자에게 풀어 달라고 하세요.")).toBeInTheDocument();
+    cleanup();
+    staff = [];
+    renderApp();
+    expect(await screen.findByText("아직 PIN이 없어요")).toBeInTheDocument();
+  });
+
+  it("PIN을 넣는 사이 쓸 책임자가 바뀌면 칸을 비우고, 앞사람 것으로 보낸 결과를 새 칸에 보이지 않는다", async () => {
+    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"], shouldAdvanceTime: true });
+    try {
+      const u = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+      const lee: PinStaff = { id: 5, name: "정관리", role: "manager", locked: false };
+      const choi: PinStaff = { id: 6, name: "최관리", role: "manager", locked: false };
+      let staff = [lee];
+      let state: Me = own;
+      const waiting: ((r: { status: number; body: unknown }) => void)[] = [];
+      const { calls } = mockFetch({
+        "GET /api/me": () => ({ body: state }),
+        "POST /api/pin/lock": () => ((state = own), { body: { ok: true } }),
+        "GET /api/pin/staff": () => ({ body: { staff } }),
+        "POST /api/pin/login": () => new Promise<{ status: number; body: unknown }>((r) => waiting.push(r)),
+      });
+      const turnTo = async (s: PinStaff) => {
+        staff = [s];
+        act(() => void vi.advanceTimersByTime(60_100));
+        expect(await screen.findByRole("heading", { name: `${s.name}님, PIN을 넣으세요` })).toBeInTheDocument();
+        expect(screen.getByLabelText("PIN")).toHaveValue("");
+        expect(screen.getByLabelText("PIN")).toHaveFocus();
+      };
+      renderApp();
+      await screen.findByRole("heading", { name: "정관리님, PIN을 넣으세요" });
+      await u.keyboard("1");
+      expect(screen.getByLabelText("PIN")).toHaveValue("1");
+      await turnTo(choi);
+      await turnTo(lee);
+      await u.keyboard("111111{Enter}");
+      await waitFor(() => expect(waiting).toHaveLength(1));
+      await turnTo(choi);
+      await u.keyboard("2222");
+      await act(async () => waiting[0]!({ status: 401, body: { error: "WRONG_PIN", message: "x", details: { remaining: 3 } } }));
+      expect(screen.getByLabelText("PIN")).toHaveValue("2222");
+      expect(screen.queryByText(/맞지 않아요/)).toBeNull();
+      await u.keyboard("22{Enter}");
+      await waitFor(() => expect(waiting).toHaveLength(2));
+      // 앞사람의 로그인이 늦게 되면: 그 화면을 열지 않고 닫은 뒤에, 지금 사람의 것을 보낸다.
+      await turnTo(lee);
+      await u.keyboard("333333{Enter}");
+      await act(() => new Promise((r) => setTimeout(r, 30)));
+      expect(waiting).toHaveLength(2);
+      state = { ...me({ user: { id: 6, displayName: "최관리", role: "manager", status: "active" } }), device: own.device } as Me;
+      await act(async () => waiting[1]!({ status: 200, body: { ok: true, sessionId: 41 } }));
+      await waitFor(() => expect(waiting).toHaveLength(3));
+      expect(screen.getByRole("heading", { name: "정관리님, PIN을 넣으세요" })).toBeInTheDocument();
+      const order = calls.map((c) => c.url).filter((x) => x === "/api/pin/login" || x === "/api/pin/lock");
+      expect(order).toEqual(["/api/pin/login", "/api/pin/login", "/api/pin/lock", "/api/pin/login"]);
+      expect(bodies(calls, "POST /api/pin/login")).toEqual([
+        { userId: 5, pin: "111111" },
+        { userId: 6, pin: "222222" },
+        { userId: 5, pin: "333333" },
+      ]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  describe("늦게 열린 앞사람의 세션", () => {
+    const lee: PinStaff = { id: 5, name: "정관리", role: "manager", locked: false };
+    const choi: PinStaff = { id: 6, name: "최관리", role: "manager", locked: false };
+    const inside = (id: number, s: PinStaff): Me => ({ ...me({ user: { id: s.id, displayName: s.name, role: "manager", status: "active" } }), device: own.device, pin: { id, mustChange: false, idleMs: 5 * MIN } }) as Me;
+    const nav = () => screen.queryByRole("navigation", { name: "메뉴" });
+    type Answer = { status: number; body: unknown };
+
+    /** 정관리의 PIN을 보내 둔 채 쓸 사람이 최관리로 바뀐 화면. */
+    async function overtaken(lock: () => Answer | Promise<Answer>) {
+      vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"], shouldAdvanceTime: true });
+      const u = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+      const at = { staff: [lee], me: own as Me, down: false };
+      const waiting: ((r: Answer | Promise<Answer>) => void)[] = [];
+      const routes = () => ({
+        "GET /api/me": () => (at.down ? { status: 503, body: { error: "BUSY", message: "x" } } : { body: at.me }),
+        "GET /api/pin/staff": () => ({ body: { staff: at.staff } }),
+        "POST /api/pin/lock": lock,
+        "POST /api/pin/login": () => new Promise<Answer>((r) => waiting.push(r)),
+      });
+      const { calls } = mockFetch(routes());
+      renderApp();
+      await screen.findByRole("heading", { name: "정관리님, PIN을 넣으세요" });
+      await u.keyboard("111111{Enter}");
+      await waitFor(() => expect(waiting).toHaveLength(1));
+      const minute = () => act(async () => void (await vi.advanceTimersByTimeAsync(60_100)));
+      at.staff = [choi];
+      await minute();
+      await screen.findByRole("heading", { name: "최관리님, PIN을 넣으세요" });
+      return { u, at, calls, minute, answer: (r: Answer | Promise<Answer>) => act(async () => waiting.at(-1)!(r)), waiting };
+    }
+    /** 새로 고침: 화면과 메모리는 사라지고 브라우저 저장소만 남는다. */
+    const reload = async () => {
+      cleanup();
+      const kept = [window.localStorage, window.sessionStorage].map((from) => ({ from, items: Object.entries(from) as [string, string][] }));
+      resetPinLocal();
+      releaseLocks();
+      for (const { from, items } of kept) for (const [k, v] of items) from.setItem(k, v);
+      renderApp();
+      await screen.findByRole("heading", { name: "최관리님, PIN을 넣으세요" });
+    };
+    const shut = async (minute: () => Promise<void>) => {
+      await minute();
+      expect(nav()).toBeNull();
+      expect(screen.getByRole("heading", { name: "최관리님, PIN을 넣으세요" })).toBeInTheDocument();
+    };
+
+    it("답이 오기 전에 서버가 세션이 있다고 해도 열지 않는다", async () => {
+      const { at, answer, minute, u, waiting } = await overtaken(() => ({ status: 200, body: { ok: true } }));
+      at.me = inside(41, lee);
+      await shut(minute);
+      await answer({ status: 200, body: { ok: true, sessionId: 41 } });
+      await shut(minute);
+      // 지금 사람의 것은 들어간다.
+      await u.keyboard("222222{Enter}");
+      await waitFor(() => expect(waiting).toHaveLength(2));
+      at.me = inside(42, choi);
+      await answer({ status: 200, body: { ok: true, sessionId: 42 } });
+      await waitFor(() => expect(nav()).not.toBeNull());
+    });
+
+    it("닫는 중이거나 닫지 못했어도 열지 않는다. 새로 고쳐도 같다", async () => {
+      let fail = (_: Error) => {};
+      const { at, answer, minute } = await overtaken(() => new Promise<Answer>((_, no) => (fail = no)));
+      at.me = inside(41, lee);
+      await answer({ status: 200, body: { ok: true, sessionId: 41 } });
+      await shut(minute);
+      await act(async () => fail(new TypeError("Failed to fetch")));
+      await shut(minute);
+      await reload();
+      await shut(minute);
+    });
+
+    it("로그인을 보내 둔 채 새로 고쳐도 그 세션을 닫았다는 답을 받을 때까지 열지 않는다", async () => {
+      let up = false;
+      const { at, minute } = await overtaken(() => {
+        if (up) at.me = own;
+        return up ? { status: 200, body: { ok: true } } : { status: 503, body: { error: "BUSY", message: "x" } };
+      });
+      const unsure = () => window.localStorage.getItem("pos.pin.unsure");
+      expect(unsure()).toBe("1");
+      at.me = inside(41, lee);
+      await reload();
+      await shut(minute);
+      expect(unsure()).toBe("1");
+      up = true;
+      await reload();
+      await waitFor(() => expect(unsure()).toBeNull());
+      await shut(minute);
+    });
+
+    it("닫았다고 해도 내 상태를 새로 받지 못했으면 문을 놓아주지 않는다", async () => {
+      const { at, answer, minute } = await overtaken(() => ({ status: 200, body: { ok: true } }));
+      at.me = inside(41, lee);
+      await shut(minute);
+      at.down = true;
+      await answer(Promise.reject(new TypeError("Failed to fetch")));
+      await shut(minute);
+      expect(window.localStorage.getItem("pos.pin.unsure")).toBe("1");
+    });
+
+    it("서버가 알려 준 세션이 방금 연 것이 아니면 열지 않는다", async () => {
+      const { at, answer, u, waiting, minute } = await overtaken(() => ({ status: 200, body: { ok: true } }));
+      await answer({ status: 401, body: { error: "WRONG_PIN", message: "x", details: { remaining: 3 } } });
+      await u.keyboard("222222{Enter}");
+      await waitFor(() => expect(waiting).toHaveLength(2));
+      at.me = inside(43, lee);
+      await answer({ status: 200, body: { ok: true, sessionId: 42 } });
+      expect(await screen.findByText("들어가지 못했어요. 다시 눌러 주세요.")).toBeInTheDocument();
+      await shut(minute);
+    });
+
+    it("로그인의 답을 받지 못했으면 세션을 닫을 때까지, 새로 고쳐도 열지 않는다", async () => {
+      let ok = false;
+      const { at, answer, minute, calls } = await overtaken(() => {
+        if (!ok) throw new TypeError("Failed to fetch");
+        at.me = own;
+        return { status: 200, body: { ok: true } };
+      });
+      at.me = inside(41, lee);
+      await answer(Promise.reject(new TypeError("Failed to fetch")));
+      await shut(minute);
+      const locks = () => calls.filter((c) => c.url === "/api/pin/lock").length;
+      expect(locks()).toBe(1);
+      ok = true;
+      await reload();
+      await waitFor(() => expect(window.localStorage.getItem("pos.pin.unsure")).toBeNull());
+      expect(locks()).toBeGreaterThan(1);
+      await shut(minute);
+    });
+  });
+
+  /** 이 브라우저에서 쓸 수 없게 만든다. 되돌리는 함수를 준다. */
+  const BROKEN = {
+    "탭끼리 차례를 세울 수 없는": () => {
+      vi.stubGlobal("navigator", Object.create(navigator, { locks: { value: undefined } }));
+      return () => {};
+    },
+    "저장소에 적을 수 없는": () => {
+      const spy = vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => {
+        throw new DOMException("막힘", "QuotaExceededError");
+      });
+      return () => spy.mockRestore();
+    },
+    "저장소에 닿을 수 없는": () => {
+      const spy = vi.spyOn(window, "localStorage", "get").mockImplementation(() => {
+        throw new DOMException("막힘", "SecurityError");
+      });
+      return () => spy.mockRestore();
+    },
+  };
+  describe.each(Object.entries(BROKEN))("%s 브라우저", (_what, breakIt) => {
+    const opened = { ...me({ user: { id: 5, displayName: "정관리", role: "manager", status: "active" } }), device: own.device, pin: { id: 52, mustChange: false, idleMs: 5 * MIN } } as Me;
+
+    it.each([
+      ["열린 세션이 없으면", own],
+      ["세션이 이미 열려 있어도", opened],
+    ])("%s 안쪽을 열거나 로그인을 보내지 않고 알린다", async (_when, state) => {
+      localStorage.setItem("pos.pin.unsure", "1");
+      const mend = breakIt();
+      try {
+        const { calls } = mockFetch({
+          "GET /api/me": () => ({ body: state }),
+          "GET /api/pin/staff": () => ({ body: { staff: [{ id: 5, name: "정관리", role: "manager", locked: false }] } }),
+        });
+        renderApp();
+        expect(await screen.findByRole("heading", { name: "이 브라우저로는 들어갈 수 없어요" })).toBeInTheDocument();
+        expect(screen.queryByRole("navigation", { name: "메뉴" })).toBeNull();
+        expect(screen.queryByLabelText("PIN")).toBeNull();
+        expect(screen.queryByRole("button", { name: /정관리/ })).toBeNull();
+        expect(calls.map((c) => c.url).filter((x) => !["/api/me", "/api/pin/staff"].includes(x))).toEqual([]);
+      } finally {
+        mend();
+      }
+      // 확인하지 못한 세션이 있다는 표시는 그대로 둔다.
+      expect(localStorage.getItem("pos.pin.unsure")).toBe("1");
+    });
+
+    it("쓰던 화면은 그대로 두고, 표시가 없어도 새로 열 때는 막는다", async () => {
+      mockFetch({
+        "GET /api/me": () => ({ body: opened }),
+        "GET /api/pin/staff": () => ({ body: { staff: [] } }),
+      });
+      renderApp();
+      expect(await screen.findByRole("navigation", { name: "메뉴" })).toBeInTheDocument();
+      const mend = breakIt();
+      try {
+        act(() => void window.dispatchEvent(new StorageEvent("storage", { key: null })));
+        expect(screen.getByRole("navigation", { name: "메뉴" })).toBeInTheDocument();
+        cleanup();
+        renderApp();
+        expect(await screen.findByRole("heading", { name: "이 브라우저로는 들어갈 수 없어요" })).toBeInTheDocument();
+      } finally {
+        mend();
+      }
+    });
+  });
+
+  it("PIN을 넣는 사이 쓸 책임자가 바뀌면 칸을 비우고, 앞사람 것으로 보낸 결과를 새 칸에 보이지 않는다", async () => {
+    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"], shouldAdvanceTime: true });
+    try {
+      const u = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+      const lee: PinStaff = { id: 5, name: "정관리", role: "manager", locked: false };
+      const choi: PinStaff = { id: 6, name: "최관리", role: "manager", locked: false };
+      let staff = [lee];
+      let state: Me = own;
+      const waiting: ((r: { status: number; body: unknown }) => void)[] = [];
+      const { calls } = mockFetch({
+        "GET /api/me": () => ({ body: state }),
+        "POST /api/pin/lock": () => ((state = own), { body: { ok: true } }),
+        "GET /api/pin/staff": () => ({ body: { staff } }),
+        "POST /api/pin/login": () => new Promise<{ status: number; body: unknown }>((r) => waiting.push(r)),
+      });
+      const turnTo = async (s: PinStaff) => {
+        staff = [s];
+        act(() => void vi.advanceTimersByTime(60_100));
+        expect(await screen.findByRole("heading", { name: `${s.name}님, PIN을 넣으세요` })).toBeInTheDocument();
+        expect(screen.getByLabelText("PIN")).toHaveValue("");
+        expect(screen.getByLabelText("PIN")).toHaveFocus();
+      };
+      renderApp();
+      await screen.findByRole("heading", { name: "정관리님, PIN을 넣으세요" });
+      await u.keyboard("1");
+      expect(screen.getByLabelText("PIN")).toHaveValue("1");
+      await turnTo(choi);
+      await turnTo(lee);
+      await u.keyboard("111111{Enter}");
+      await waitFor(() => expect(waiting).toHaveLength(1));
+      await turnTo(choi);
+      await u.keyboard("2222");
+      await act(async () => waiting[0]!({ status: 401, body: { error: "WRONG_PIN", message: "x", details: { remaining: 3 } } }));
+      expect(screen.getByLabelText("PIN")).toHaveValue("2222");
+      expect(screen.queryByText(/맞지 않아요/)).toBeNull();
+      await u.keyboard("22{Enter}");
+      await waitFor(() => expect(waiting).toHaveLength(2));
+      // 앞사람의 로그인이 늦게 되면: 그 화면을 열지 않고 닫은 뒤에, 지금 사람의 것을 보낸다.
+      await turnTo(lee);
+      await u.keyboard("333333{Enter}");
+      await act(() => new Promise((r) => setTimeout(r, 30)));
+      expect(waiting).toHaveLength(2);
+      state = { ...me({ user: { id: 6, displayName: "최관리", role: "manager", status: "active" } }), device: own.device } as Me;
+      await act(async () => waiting[1]!({ status: 200, body: { ok: true, sessionId: 41 } }));
+      await waitFor(() => expect(waiting).toHaveLength(3));
+      expect(screen.getByRole("heading", { name: "정관리님, PIN을 넣으세요" })).toBeInTheDocument();
+      const order = calls.map((c) => c.url).filter((x) => x === "/api/pin/login" || x === "/api/pin/lock");
+      expect(order).toEqual(["/api/pin/login", "/api/pin/login", "/api/pin/lock", "/api/pin/login"]);
+      expect(bodies(calls, "POST /api/pin/login")).toEqual([
+        { userId: 5, pin: "111111" },
+        { userId: 6, pin: "222222" },
+        { userId: 5, pin: "333333" },
+      ]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  describe("늦게 열린 앞사람의 세션", () => {
+    const lee: PinStaff = { id: 5, name: "정관리", role: "manager", locked: false };
+    const choi: PinStaff = { id: 6, name: "최관리", role: "manager", locked: false };
+    const inside = (id: number, s: PinStaff): Me => ({ ...me({ user: { id: s.id, displayName: s.name, role: "manager", status: "active" } }), device: own.device, pin: { id, mustChange: false, idleMs: 5 * MIN } }) as Me;
+    const nav = () => screen.queryByRole("navigation", { name: "메뉴" });
+    type Answer = { status: number; body: unknown };
+
+    /** 정관리의 PIN을 보내 둔 채 쓸 사람이 최관리로 바뀐 화면. */
+    async function overtaken(lock: () => Answer | Promise<Answer>) {
+      vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"], shouldAdvanceTime: true });
+      const u = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+      const at = { staff: [lee], me: own as Me, down: false };
+      const waiting: ((r: Answer | Promise<Answer>) => void)[] = [];
+      const routes = () => ({
+        "GET /api/me": () => (at.down ? { status: 503, body: { error: "BUSY", message: "x" } } : { body: at.me }),
+        "GET /api/pin/staff": () => ({ body: { staff: at.staff } }),
+        "POST /api/pin/lock": lock,
+        "POST /api/pin/login": () => new Promise<Answer>((r) => waiting.push(r)),
+      });
+      const { calls } = mockFetch(routes());
+      renderApp();
+      await screen.findByRole("heading", { name: "정관리님, PIN을 넣으세요" });
+      await u.keyboard("111111{Enter}");
+      await waitFor(() => expect(waiting).toHaveLength(1));
+      const minute = () => act(async () => void (await vi.advanceTimersByTimeAsync(60_100)));
+      at.staff = [choi];
+      await minute();
+      await screen.findByRole("heading", { name: "최관리님, PIN을 넣으세요" });
+      return { u, at, calls, minute, answer: (r: Answer | Promise<Answer>) => act(async () => waiting.at(-1)!(r)), waiting };
+    }
+    /** 새로 고침: 화면과 메모리는 사라지고 브라우저 저장소만 남는다. */
+    const reload = async () => {
+      cleanup();
+      const kept = [window.localStorage, window.sessionStorage].map((from) => ({ from, items: Object.entries(from) as [string, string][] }));
+      resetPinLocal();
+      releaseLocks();
+      for (const { from, items } of kept) for (const [k, v] of items) from.setItem(k, v);
+      renderApp();
+      await screen.findByRole("heading", { name: "최관리님, PIN을 넣으세요" });
+    };
+    const shut = async (minute: () => Promise<void>) => {
+      await minute();
+      expect(nav()).toBeNull();
+      expect(screen.getByRole("heading", { name: "최관리님, PIN을 넣으세요" })).toBeInTheDocument();
+    };
+
+    it("답이 오기 전에 서버가 세션이 있다고 해도 열지 않는다", async () => {
+      const { at, answer, minute, u, waiting } = await overtaken(() => ({ status: 200, body: { ok: true } }));
+      at.me = inside(41, lee);
+      await shut(minute);
+      await answer({ status: 200, body: { ok: true, sessionId: 41 } });
+      await shut(minute);
+      // 지금 사람의 것은 들어간다.
+      await u.keyboard("222222{Enter}");
+      await waitFor(() => expect(waiting).toHaveLength(2));
+      at.me = inside(42, choi);
+      await answer({ status: 200, body: { ok: true, sessionId: 42 } });
+      await waitFor(() => expect(nav()).not.toBeNull());
+    });
+
+    it("닫는 중이거나 닫지 못했어도 열지 않는다. 새로 고쳐도 같다", async () => {
+      let fail = (_: Error) => {};
+      const { at, answer, minute } = await overtaken(() => new Promise<Answer>((_, no) => (fail = no)));
+      at.me = inside(41, lee);
+      await answer({ status: 200, body: { ok: true, sessionId: 41 } });
+      await shut(minute);
+      await act(async () => fail(new TypeError("Failed to fetch")));
+      await shut(minute);
+      await reload();
+      await shut(minute);
+    });
+
+    it("로그인을 보내 둔 채 새로 고쳐도 그 세션을 닫았다는 답을 받을 때까지 열지 않는다", async () => {
+      let up = false;
+      const { at, minute } = await overtaken(() => {
+        if (up) at.me = own;
+        return up ? { status: 200, body: { ok: true } } : { status: 503, body: { error: "BUSY", message: "x" } };
+      });
+      const unsure = () => window.localStorage.getItem("pos.pin.unsure");
+      expect(unsure()).toBe("1");
+      at.me = inside(41, lee);
+      await reload();
+      await shut(minute);
+      expect(unsure()).toBe("1");
+      up = true;
+      await reload();
+      await waitFor(() => expect(unsure()).toBeNull());
+      await shut(minute);
+    });
+
+    it("닫았다고 해도 내 상태를 새로 받지 못했으면 문을 놓아주지 않는다", async () => {
+      const { at, answer, minute } = await overtaken(() => ({ status: 200, body: { ok: true } }));
+      at.me = inside(41, lee);
+      await shut(minute);
+      at.down = true;
+      await answer(Promise.reject(new TypeError("Failed to fetch")));
+      await shut(minute);
+      expect(window.localStorage.getItem("pos.pin.unsure")).toBe("1");
+    });
+
+    it("서버가 알려 준 세션이 방금 연 것이 아니면 열지 않는다", async () => {
+      const { at, answer, u, waiting, minute } = await overtaken(() => ({ status: 200, body: { ok: true } }));
+      await answer({ status: 401, body: { error: "WRONG_PIN", message: "x", details: { remaining: 3 } } });
+      await u.keyboard("222222{Enter}");
+      await waitFor(() => expect(waiting).toHaveLength(2));
+      at.me = inside(43, lee);
+      await answer({ status: 200, body: { ok: true, sessionId: 42 } });
+      expect(await screen.findByText("들어가지 못했어요. 다시 눌러 주세요.")).toBeInTheDocument();
+      await shut(minute);
+    });
+
+    it("로그인의 답을 받지 못했으면 세션을 닫을 때까지, 새로 고쳐도 열지 않는다", async () => {
+      let ok = false;
+      const { at, answer, minute, calls } = await overtaken(() => {
+        if (!ok) throw new TypeError("Failed to fetch");
+        at.me = own;
+        return { status: 200, body: { ok: true } };
+      });
+      at.me = inside(41, lee);
+      await answer(Promise.reject(new TypeError("Failed to fetch")));
+      await shut(minute);
+      const locks = () => calls.filter((c) => c.url === "/api/pin/lock").length;
+      expect(locks()).toBe(1);
+      ok = true;
+      await reload();
+      await waitFor(() => expect(window.localStorage.getItem("pos.pin.unsure")).toBeNull());
+      expect(locks()).toBeGreaterThan(1);
+      await shut(minute);
+    });
+  });
+
+  it.each(["탭끼리 차례를 세울 수 없는", "저장소를 쓸 수 없는"])("%s 브라우저면 들어가지 않고 알린다", async (what) => {
+    localStorage.setItem("pos.pin.unsure", "1");
+    if (what.startsWith("탭끼리")) vi.stubGlobal("navigator", Object.create(navigator, { locks: { value: undefined } }));
+    const full = what.startsWith("저장소")
+      ? vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => {
+          throw new DOMException("막힘", "QuotaExceededError");
+        })
+      : null;
+    try {
+      const { calls } = mockFetch({
+        "GET /api/me": () => ({ body: own }),
+        "GET /api/pin/staff": () => ({ body: { staff: [{ id: 5, name: "정관리", role: "manager", locked: false }] } }),
+      });
+      renderApp();
+      expect(await screen.findByRole("heading", { name: "이 브라우저로는 들어갈 수 없어요" })).toBeInTheDocument();
+      expect(screen.queryByLabelText("PIN")).toBeNull();
+      expect(screen.queryByRole("button", { name: /정관리/ })).toBeNull();
+      expect(calls.filter((c) => c.url.startsWith("/api/pin/") && c.url !== "/api/pin/staff")).toEqual([]);
+      // 확인하지 못한 세션이 있다는 표시는 그대로 둔다.
+      expect(localStorage.getItem("pos.pin.unsure")).toBe("1");
+    } finally {
+      full?.mockRestore();
+    }
+  });
+
+  it("PIN을 넣는 사이 저장소에 적지 못하게 됐으면 로그인을 보내지 않는다", async () => {
+    const u = userEvent.setup();
+    const { calls } = mockFetch({
+      "GET /api/me": () => ({ body: own }),
+      "GET /api/pin/staff": () => ({ body: { staff: [{ id: 5, name: "정관리", role: "manager", locked: false }] } }),
+    });
+    renderApp();
+    await u.type(await screen.findByLabelText("PIN"), "482913");
+    const full = vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => {
+      throw new DOMException("막힘", "QuotaExceededError");
+    });
+    try {
+      await u.keyboard("{Enter}");
+      expect(await screen.findByRole("heading", { name: "이 브라우저로는 들어갈 수 없어요" })).toBeInTheDocument();
+      expect(calls.map((c) => c.url).filter((x) => x.startsWith("/api/pin/") && x !== "/api/pin/staff")).toEqual([]);
+    } finally {
+      full.mockRestore();
+    }
+  });
+
+  it("다른 탭이 들어가는 중이면 그 표시를 지우거나 끼어들지 않고, 끝난 뒤 차례로 한다", async () => {
+    const u = userEvent.setup();
+    const lee: PinStaff = { id: 5, name: "정관리", role: "manager", locked: false };
+    const UNSURE = "pos.pin.unsure";
+    const otherTab = () => {
+      let end = () => {};
+      void navigator.locks.request("pos.pin.turn", () => new Promise<void>((r) => (end = r)));
+      localStorage.setItem(UNSURE, "1");
+      return (sure: boolean) => {
+        if (sure) localStorage.removeItem(UNSURE);
+        end();
+      };
+    };
+    let state: Me = own;
+    const { calls } = mockFetch({
+      "GET /api/me": () => ({ body: state }),
+      "GET /api/pin/staff": () => ({ body: { staff: [lee] } }),
+      "POST /api/pin/lock": () => ((state = own), { body: { ok: true } }),
+      "POST /api/pin/login": () => {
+        state = { ...me({ user: { id: 5, displayName: "정관리", role: "manager", status: "active" } }), device: own.device, pin: { id: 52, mustChange: false, idleMs: 5 * MIN } } as Me;
+        return { body: { ok: true, sessionId: 52 } };
+      },
+    });
+    const sent = () => calls.map((c) => c.url).filter((x) => x === "/api/pin/login" || x === "/api/pin/lock");
+    const pause = () => act(() => new Promise((r) => setTimeout(r, 50)));
+
+    // 다른 탭이 보내 둔 동안 연 탭: 닫지도 지우지도 않는다. 확인이 끝났으면 할 일이 없다.
+    const first = otherTab();
+    renderApp();
+    await screen.findByRole("heading", { name: "정관리님, PIN을 넣으세요" });
+    await pause();
+    expect(sent()).toEqual([]);
+    expect(localStorage.getItem(UNSURE)).toBe("1");
+    await act(async () => first(true));
+    await pause();
+    expect(sent()).toEqual([]);
+    cleanup();
+
+    // 확인하지 못한 채 닫힌 탭의 것은 치운다.
+    const second = otherTab();
+    renderApp();
+    await screen.findByRole("heading", { name: "정관리님, PIN을 넣으세요" });
+    await act(async () => second(false));
+    await waitFor(() => expect(localStorage.getItem(UNSURE)).toBeNull());
+    expect(sent()).toEqual(["/api/pin/lock"]);
+
+    // 이 탭에서 넣어도 다른 탭의 것이 끝난 뒤에 보낸다.
+    const third = otherTab();
+    await u.type(screen.getByLabelText("PIN"), "482913{Enter}");
+    await pause();
+    expect(sent()).toEqual(["/api/pin/lock"]);
+    await act(async () => third(true));
+    expect(await screen.findByRole("navigation", { name: "메뉴" })).toBeInTheDocument();
+    expect(sent()).toEqual(["/api/pin/lock", "/api/pin/login"]);
+    expect(localStorage.getItem(UNSURE)).toBeNull();
+  });
+
+  it("여럿이면 그 사람들만 고르고, 고르는 사이 이름이 바뀌면 따라가며 삭제되면 고르기로 돌아간다", async () => {
+    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"], shouldAdvanceTime: true });
+    try {
+      const u = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+      const lee: PinStaff = { id: 5, name: "정관리", role: "manager", locked: false };
+      const choi: PinStaff = { id: 6, name: "최관리", role: "manager", locked: false };
+      let staff = [...boss(), lee, choi];
+      mockFetch({ "GET /api/me": () => ({ body: own }), "GET /api/pin/staff": () => ({ body: { staff } }) });
+      renderApp();
+      expect(await screen.findByRole("heading", { name: "누가 쓰나요?" })).toBeInTheDocument();
+      expect(screen.getByRole("complementary", { name: "접속 정보" })).toHaveTextContent("고른 책임자만 쓰는 PC예요.");
+      await u.click(screen.getByRole("button", { name: /정관리/ }));
+      expect(screen.getByRole("button", { name: /다른 직원 고르기/ })).toBeInTheDocument();
+      staff = [...boss(), { ...lee, name: "정관리 (팀장)" }, choi];
+      act(() => void vi.advanceTimersByTime(60_100));
+      expect(await screen.findByRole("heading", { name: "정관리 (팀장)님, PIN을 넣으세요" })).toBeInTheDocument();
+      staff = [...boss(), choi];
+      act(() => void vi.advanceTimersByTime(60_100));
+      expect(await screen.findByRole("heading", { name: "누가 쓰나요?" })).toBeInTheDocument();
+      expect(screen.queryByText(/정관리/)).toBeNull();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+});
+
 describe("임시 PIN 바꾸기", () => {
   it("임시 PIN으로 들어오면 자기 PIN을 정하기 전에는 다른 화면이 열리지 않는다", async () => {
     const u = userEvent.setup();
-    let state = picked({ pin: { id: 31, mustChange: true, idleMs: 10 * MIN } });
+    let state: Me = picked({ pin: { id: 31, mustChange: true, idleMs: 10 * MIN } });
     const { calls } = mockFetch({
       "GET /api/me": () => ({ body: state }),
       "POST /api/me/pin": () => {
@@ -259,12 +990,12 @@ describe("임시 PIN이 틀렸을 때", () => {
 describe("잠금", () => {
   it("잠금을 누르면 세션을 끝내고 직원 고르기로 돌아간다", async () => {
     const u = userEvent.setup();
-    let state = picked();
+    let state: Me = picked();
     const { calls } = mockFetch({
       "GET /api/me": () => ({ body: state }),
       "GET /api/pin/staff": () => ({ body: { staff: STAFF } }),
       "POST /api/pin/lock": () => {
-        state = me({ state: "pin_required", user: owner, device: mainPc, shared: true });
+        state = beforePin(mainPc);
         return { body: { ok: true } };
       },
     });
@@ -277,14 +1008,14 @@ describe("잠금", () => {
 
   it("잠금 요청이 실패해도 화면을 바로 가리고, 서버가 세션을 아직 열어 두었다고 해도 가린 채로 둔다", async () => {
     const u = userEvent.setup();
-    let state = picked();
+    let state: Me = picked();
     const { calls } = mockFetch({
       "GET /api/me": () => ({ body: state }),
       "GET /api/pin/staff": () => ({ body: { staff: STAFF } }),
       "POST /api/pin/lock": () => ({ status: 503, body: { error: "DB_UNAVAILABLE", message: "잠시 뒤 다시 해 주세요." } }),
       "POST /api/pin/login": () => {
         state = picked({ pin: { id: 32, mustChange: false, idleMs: 10 * MIN } });
-        return { body: { ok: true } };
+        return { body: { ok: true, sessionId: state.pin!.id } };
       },
     });
     renderApp();
@@ -376,7 +1107,7 @@ describe("잠금", () => {
 
   it("앞 직원의 잠금 요청이 끝나기 전에는 다음 직원이 들어가지 않는다", async () => {
     const u = userEvent.setup();
-    let state = picked();
+    let state: Me = picked();
     let finishLock: (() => void) | null = null;
     const { calls } = mockFetch({
       "GET /api/me": () => ({ body: state }),
@@ -384,13 +1115,13 @@ describe("잠금", () => {
       "POST /api/pin/lock": () =>
         new Promise((resolve) => {
           finishLock = () => {
-            state = me({ state: "pin_required", user: owner, device: mainPc, shared: true });
+            state = beforePin(mainPc);
             resolve({ body: { ok: true } });
           };
         }),
       "POST /api/pin/login": () => {
-        state = picked({ user: { id: 3, login: null, mainPcOnly: true, displayName: "박관리", role: "manager", status: "active", pinSet: true }, pin: { id: 32, mustChange: false, idleMs: 5 * MIN } });
-        return { body: { ok: true } };
+        state = picked({ user: { id: 3, displayName: "박관리", role: "manager", status: "active" }, pin: { id: 32, mustChange: false, idleMs: 5 * MIN } });
+        return { body: { ok: true, sessionId: state.pin!.id } };
       },
     });
     renderApp();
@@ -410,22 +1141,39 @@ describe("잠금", () => {
     expect(order).toEqual(["/api/pin/lock", "/api/pin/login"]);
   });
 
-  it("개인 기기에는 잠금 버튼이 없다", async () => {
-    mockFetch({ "GET /api/me": () => ({ body: me() }) });
+  it("잠금 요청의 답이 끝내 오지 않아도 10초쯤 뒤에는 다음 직원이 들어온다", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"], shouldAdvanceTime: true });
+    const u = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+    let state: Me = picked();
+    const { calls } = mockFetch({
+      "GET /api/me": () => ({ body: state }),
+      "GET /api/pin/staff": () => ({ body: { staff: STAFF } }),
+      "POST /api/pin/lock": () => new Promise(() => {}),
+      "POST /api/pin/login": () => {
+        state = picked({ user: { id: 3, displayName: "박관리", role: "manager", status: "active" }, pin: { id: 32, mustChange: false, idleMs: 5 * MIN } });
+        return { body: { ok: true, sessionId: state.pin!.id } };
+      },
+    });
     renderApp();
     await screen.findByRole("navigation", { name: "메뉴" });
-    expect(screen.queryByRole("button", { name: "잠금" })).not.toBeInTheDocument();
+    await u.click(screen.getAllByRole("button", { name: "잠금" })[0]!);
+    await u.click(await screen.findByRole("button", { name: /박관리/ }));
+    await u.keyboard("482913{Enter}");
+    await act(() => vi.advanceTimersByTimeAsync(1_000));
+    expect(calls.filter((c) => c.url === "/api/pin/login")).toHaveLength(0);
+    await act(() => vi.advanceTimersByTimeAsync(9_500));
+    expect(await screen.findByRole("link", { name: /^내 정보: 박관리/ })).toBeInTheDocument();
   });
 
   it("정해진 시간 동안 손대지 않으면 저절로 잠기고, 만지면 서버에 알린다", async () => {
     vi.useFakeTimers({ toFake: ["setInterval", "clearInterval", "Date"] });
-    let state = picked({ pin: { id: 31, mustChange: false, idleMs: 5 * MIN } });
+    let state: Me = picked({ pin: { id: 31, mustChange: false, idleMs: 5 * MIN } });
     const { calls } = mockFetch({
       "GET /api/me": () => ({ body: state }),
       "GET /api/pin/staff": () => ({ body: { staff: STAFF } }),
       "POST /api/pin/activity": () => ({ body: { ok: true } }),
       "POST /api/pin/lock": () => {
-        state = me({ state: "pin_required", user: owner, device: mainPc, shared: true });
+        state = beforePin(mainPc);
         return { body: { ok: true } };
       },
     });

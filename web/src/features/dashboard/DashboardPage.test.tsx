@@ -18,7 +18,7 @@ afterEach(() => {
 type Reply = { status?: number; body?: unknown };
 type Handler = (body: unknown) => Reply | Promise<Reply>;
 
-const staffMe = me({ user: { id: 2, login: "lee.staff@example.com", displayName: "이담당", role: "staff", status: "active", pinSet: false, mainPcOnly: false } });
+const staffMe = me({ user: { id: 2, displayName: "이담당", role: "staff", status: "active" } });
 
 function stub(dashboard: Handler, over: Record<string, Handler> = {}) {
   const calls: { key: string; body: unknown }[] = [];
@@ -32,7 +32,7 @@ function stub(dashboard: Handler, over: Record<string, Handler> = {}) {
       const routes: Record<string, Handler> = {
         "GET /api/me": () => ({ body: me() }),
         "GET /api/dashboard": dashboard,
-        "GET /api/admin/summary": () => ({ body: { pendingUsers: 0, pendingApprovals: 0, openNotifications: 0 } }),
+        "GET /api/admin/summary": () => ({ body: { pendingApprovals: 0, openNotifications: 0 } }),
         "GET /api/me/notifications": () => ({ body: { count: 0, recent: [] } }),
         "GET /api/stats/overview": () => ({ status: 500, body: { error: "X", message: "x" } }),
         "GET /api/products": () => ({ status: 500, body: { error: "X", message: "x" } }),
@@ -218,7 +218,7 @@ describe("요청 카드와 알림 카드(#48)", () => {
         notices: {
           count: 15,
           recent: [
-            { id: 9, kind: "pending_user", detail: { user_id: 7 }, createdAt: "2026-12-18T00:00:00Z", who: "윤서진" },
+            { id: 9, kind: "idle_device", detail: { deviceId: 5, userId: null, nodeName: "창고 PC" }, createdAt: "2026-12-18T00:00:00Z", who: null },
             { id: 8, kind: "pin_locked", detail: { user_id: 8 }, createdAt: "2026-12-17T00:00:00Z", who: "최도윤" },
           ],
         },
@@ -236,7 +236,7 @@ describe("요청 카드와 알림 카드(#48)", () => {
     ]);
     const n = await card("알림");
     expect(within(n).getByText("15")).toBeInTheDocument();
-    expect(within(n).getByText("윤서진이 처음 접속해 승인을 기다려요.")).toBeInTheDocument();
+    expect(within(n).getByText("창고 PC를 90일 넘게 쓰지 않았어요. 필요 없으면 삭제하세요.")).toBeInTheDocument();
     expect(within(n).getByText(/^최도윤/)).toBeInTheDocument();
     expect(within(n).getByText("지난밤 자동 백업 됐어요 · 12. 18. 02:00 · 48 MB")).toBeInTheDocument();
     await user.click(within(r).getByRole("link", { name: "승인 요청" }));

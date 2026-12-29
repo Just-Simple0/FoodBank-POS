@@ -14,10 +14,11 @@ import { useSlashFocus } from "../../lib/useSlashFocus";
 import { StateCard } from "../products/StateCard";
 import { countOf, useClampPage } from "../stats/ListControls";
 import { AUDIT_GROUP_LABEL, auditContent, auditGroupLabel, auditTarget, shortWhen } from "./labels";
+import { useChangeEffect } from "../../lib/useChangeEffect";
 
 /** 열 폭을 정해 둔다. 글 길이로 나누면 찾을 때마다 열이 옆으로 움직이고, 글자를 크게 하면 옆으로 넘친다. */
 export const AUDIT_TABLE = "table-fixed";
-/** 메인 PC 전용 직원의 안에서만 쓰는 이름은 보이지 않는다. */
+/** 직원마다 붙는, 안에서만 쓰는 이름은 보이지 않는다. */
 const isInner = (login: string | null) => !!login?.startsWith("main-pc:");
 
 /** 감사 기록 표의 칸. 지울 기록 자세히 보기도 같은 칸을 쓴다. */
@@ -35,7 +36,8 @@ export const auditColumns: ColumnDef<AuditLog>[] = [
           {name}
         </span>
       ) : (
-        <span className="whitespace-nowrap text-mut">메인 PC</span>
+        // PIN을 틀린 것은 누가 넣었는지 모른다. 그 밖에 행위자가 없는 것은 메인 PC의 관리자 명령이 한 일이다.
+        <span className="whitespace-nowrap text-mut">{l.type === "pin_failed" || l.type === "pin_locked" ? "모름" : "메인 PC"}</span>
       );
     },
   },
@@ -84,7 +86,7 @@ export function AuditTab() {
   const focusRows = useRef<((id?: string) => boolean | void) | null>(null);
   useSlashFocus(inputRef);
   // 들어오면 커서는 찾기 칸에(↓로 표의 첫 줄). 기록 탭과 같다.
-  useEffect(() => inputRef.current?.focus({ preventScroll: true }), []);
+  useChangeEffect(() => inputRef.current?.focus({ preventScroll: true }), []);
 
   const change = (patch: Partial<AuditQuery>) => {
     setQuery((q) => ({ ...q, ...patch }));

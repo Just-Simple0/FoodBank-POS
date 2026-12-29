@@ -49,12 +49,12 @@ async function toastShown(text: string) {
 }
 
 const staffMe = () =>
-  me({ user: { id: 2, login: "lee.staff@example.com", displayName: "이사무", role: "staff", status: "active", pinSet: false, mainPcOnly: false } });
+  me({ user: { id: 2, displayName: "이사무", role: "staff", status: "active" } });
 
 function routes(extra: Parameters<typeof mockFetch>[0] = {}, who = me()) {
   return mockFetch({
     "GET /api/me": () => ({ body: who }),
-    "GET /api/admin/summary": () => ({ body: { pendingUsers: 0, pendingApprovals: 0, openNotifications: 0 } }),
+    "GET /api/admin/summary": () => ({ body: { pendingApprovals: 0, openNotifications: 0 } }),
     [`GET ${LIST}`]: twoRows,
     [`GET ${STAFF_LIST}`]: () => ({ body: page([staffRow(), staffRow({ id: 8, name: "이바다" })], 2) }),
     ...extra,

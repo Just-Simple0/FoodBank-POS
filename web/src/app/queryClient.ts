@@ -3,22 +3,10 @@ import { ApiError, shouldRetry } from "../api/client";
 import { meKey } from "../api/me";
 
 /**
- * 쓰는 중에 계정·기기 상태나 역할이 바뀌거나(책임자가 해제 등), 기기가 Tailscale에서 막히면(태그가 붙음, tailnet에서 빠짐 등) API가 이 코드로 막는다.
- * 그러면 내 상태를 다시 받아 안내 화면으로 바꾼다.
+ * 쓰는 중에 PIN 세션이 끝나거나, 다른 탭에서 다른 직원이 들어왔거나, 역할이 바뀌면 API가 이 코드로 막는다. 그러면 내 상태를 다시 받아 맞는 화면으로 바꾼다.
+ * 등록이 풀리거나 멈춘 PC는 기기 세션을 새로 받다가 안다(api/deviceSession.ts).
  */
-const ACCESS_CODES = new Set([
-  "PENDING_USER",
-  "DISABLED",
-  "DEVICE_LIMIT",
-  "DEVICE_CONFLICT",
-  "DEVICE_BLOCKED",
-  "MANAGER_ONLY",
-  "TAGGED_DEVICE",
-  "UNKNOWN_DEVICE",
-  "NOT_TAILNET",
-  "PIN_REQUIRED",
-  "PIN_CHANGE_REQUIRED",
-]);
+const ACCESS_CODES = new Set(["DEVICE_SESSION", "MANAGER_ONLY", "PIN_REQUIRED", "PIN_CHANGE_REQUIRED", "OTHER_STAFF"]);
 
 export function createQueryClient() {
   let qc: QueryClient;

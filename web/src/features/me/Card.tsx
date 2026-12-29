@@ -1,7 +1,7 @@
 import { useId, type ReactNode } from "react";
 import { cn } from "../../lib/cn";
 
-/** 계정·기기 화면의 카드 하나(제목 · 설명 · 내용). */
+/** 계정 화면의 카드 하나(제목 · 설명 · 내용). */
 export function Card({ title, description, children, className }: { title: string; description?: ReactNode; children: ReactNode; className?: string }) {
   const id = useId();
   return (

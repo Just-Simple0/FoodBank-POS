@@ -1,6 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { useBlocker } from "react-router";
-import { addMainPcUser } from "../../api/admin";
+import { addUser } from "../../api/admin";
 import { ApiError } from "../../api/client";
 import { ROLE_LABEL, type Role } from "../../api/me";
 import { Button } from "../../components/Button";
@@ -10,11 +9,12 @@ import { PanelBar, SidePanel } from "../../components/SidePanel";
 import { toastError, toastSuccess } from "../../components/toast";
 import { josa } from "../../lib/josa";
 import { isPin, PIN_ERROR, TempPinField } from "./PinDialogs";
-import { Hint } from "./ui";
+import { useLeaveBlocker } from "../../lib/useLeaveBlocker";
+import { useUnloadAsk } from "../../lib/useUnloadAsk";
 
 export const ROLE_OPTIONS = (["staff", "manager"] as const).map((r) => ({ value: r, label: ROLE_LABEL[r] }));
 
-/** Tailscale 계정이 없는 직원을 이름·역할·임시 PIN으로 추가(AD-10). 메인 PC에서 고를 때만 쓸 수 있다. */
+/** 직원을 이름·역할·임시 PIN으로 추가(AD-10). 모든 직원을 이렇게 만든다. */
 export function AddStaffPanel({ onClose, onAdded, refresh }: { onClose: () => void; onAdded: (id: number, name: string, pin: string) => void; refresh: () => Promise<unknown> }) {
   const [name, setName] = useState("");
   const [role, setRole] = useState<Role>("staff");
@@ -27,18 +27,13 @@ export function AddStaffPanel({ onClose, onAdded, refresh }: { onClose: () => vo
   // 적다가 다른 곳으로 가려 하면 먼저 묻는다. 추가하는 동안은 옮기지 않는다.
   const dirty = name.trim() !== "" || pin !== "" || role !== "staff";
   const leaving = useRef(false);
-  const blocker = useBlocker(({ currentLocation: a, nextLocation: b }) => !leaving.current && (dirty || saving) && a.pathname !== b.pathname);
+  const blocker = useLeaveBlocker(({ currentLocation: a, nextLocation: b }) => !leaving.current && (dirty || saving) && a.pathname !== b.pathname);
   const discarding = blocker.state === "blocked" && !saving;
   const before = useRef<HTMLElement | null>(null);
   useEffect(() => {
     if (blocker.state === "blocked" && saving) blocker.reset();
   }, [blocker, saving]);
-  useEffect(() => {
-    if (!dirty) return;
-    const warn = (e: BeforeUnloadEvent) => e.preventDefault();
-    window.addEventListener("beforeunload", warn);
-    return () => window.removeEventListener("beforeunload", warn);
-  }, [dirty]);
+  useUnloadAsk(dirty);
 
   const keep = () => {
     blocker.reset?.();
@@ -65,7 +60,7 @@ export function AddStaffPanel({ onClose, onAdded, refresh }: { onClose: () => vo
     if (found.name || found.pin) return fail(found);
     setSaving(true);
     try {
-      const { user } = await addMainPcUser({ name: trimmed, role, pin });
+      const { user } = await addUser({ name: trimmed, role, pin });
       toastSuccess(`${josa(trimmed, "을/를")} ${josa(ROLE_LABEL[role], "(으)로")} 추가했어요.`);
       await refresh();
       leaving.current = true;
@@ -81,8 +76,7 @@ export function AddStaffPanel({ onClose, onAdded, refresh }: { onClose: () => vo
 
   return (
     <SidePanel
-      title="메인 PC 전용 직원 추가"
-      description={"Tailscale 계정이 없는 직원도 메인 PC에서 이름을 고르고 PIN을 넣어 일할 수 있어요. \n기록에는 이 이름이 남아요."}
+      title="직원 추가"
       onClose={close}
       onSubmit={() => void submit()}
       initialFocus={() => nameRef.current}
@@ -110,28 +104,21 @@ export function AddStaffPanel({ onClose, onAdded, refresh }: { onClose: () => vo
       }
     >
       <div className="flex flex-col gap-5">
-        <div className="flex flex-col gap-1.5">
-          <Field id="staff-name" label="이름" error={errors.name}>
-            <input
-              ref={nameRef}
-              id="staff-name"
-              name="staff-name"
-              autoComplete="off"
-              spellCheck={false}
-              maxLength={40}
-              value={name}
-              onChange={(e) => (setName(e.target.value), setErrors((x) => ({ ...x, name: undefined })))}
-              aria-invalid={!!errors.name || undefined}
-              aria-describedby={errors.name ? "staff-name-error" : "staff-name-hint"}
-              className={inputClass(!!errors.name)}
-            />
-          </Field>
-          {!errors.name && (
-            <div id="staff-name-hint">
-              <Hint>40자까지. 같은 이름이 있으면 구별되게 적어 주세요.</Hint>
-            </div>
-          )}
-        </div>
+        <Field id="staff-name" label="이름" error={errors.name}>
+          <input
+            ref={nameRef}
+            id="staff-name"
+            name="staff-name"
+            autoComplete="off"
+            spellCheck={false}
+            maxLength={40}
+            value={name}
+            onChange={(e) => (setName(e.target.value), setErrors((x) => ({ ...x, name: undefined })))}
+            aria-invalid={!!errors.name || undefined}
+            aria-describedby={errors.name ? "staff-name-error" : undefined}
+            className={inputClass(!!errors.name)}
+          />
+        </Field>
         <Segmented label="역할" value={role} options={ROLE_OPTIONS} onChange={setRole} />
         <TempPinField value={pin} onChange={(v) => (setPin(v), setErrors((x) => ({ ...x, pin: undefined })))} error={errors.pin} inputRef={pinRef} />
       </div>

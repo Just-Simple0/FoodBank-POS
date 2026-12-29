@@ -80,6 +80,8 @@ async function sharedPc(boss: Browser) {
 async function login(main: Browser, userId: number, pin: string, next?: string) {
   const r = await main.post("/api/pin/login", { userId, pin });
   assert.equal(r.status, 200, JSON.stringify(r.body));
+  // 화면은 이 번호가 내 상태의 것과 같을 때만 안쪽을 연다.
+  assert.equal(r.body.sessionId, (await main.get("/api/me")).body.pin.id);
   if (next) assert.equal((await main.post("/api/me/pin", { current: pin, next })).status, 200);
 }
 
@@ -236,8 +238,10 @@ describe("직원 고르기와 PIN", () => {
   it("여러 PC에서 한꺼번에 틀려도 5번이면 잠긴다", async () => {
     const { boss, main, staffId } = await setup();
     const pc = await sharedPc(boss);
-    const rs = await Promise.all(Array.from({ length: 12 }, (_, i) => (i % 2 ? main : pc).post("/api/pin/login", { userId: staffId, pin: i === 11 ? "111111" : "999999" })));
+    const rs = await Promise.all(Array.from({ length: 12 }, (_, i) => (i % 2 ? main : pc).post("/api/pin/login", { userId: staffId, pin: "999999" })));
     assert.deepEqual(rs.map((r) => r.status).sort(), [...Array(4).fill(401), ...Array(8).fill(423)]);
+    // 잠긴 뒤에는 맞는 PIN도 받지 않는다(함께 보내면 틀린 것보다 먼저 닿을 수 있어 따로 본다).
+    assert.equal((await main.post("/api/pin/login", { userId: staffId, pin: "111111" })).status, 423);
     assert.equal((await pool.query("SELECT pin_failed FROM users WHERE id = $1", [staffId])).rows[0].pin_failed, 5);
   });
 

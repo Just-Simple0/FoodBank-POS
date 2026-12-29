@@ -1,22 +1,15 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import type { Me } from "../api/me";
-import { displayNameOf } from "../api/me";
+import type { ThisPc } from "../api/me";
 import { Button } from "../components/Button";
 import { GiftBox } from "../components/Icon";
-import { Tag } from "../components/Tag";
 import { cn } from "../lib/cn";
-import { formatCount } from "../lib/format";
 import { useDocumentTitle } from "../lib/useDocumentTitle";
 
-/** 왼쪽 띠 아래에 적는 것(접속한 계정, 이 기기 등). sub는 이름 옆 작은 글(로그인 주소). */
+/** 왼쪽 띠 아래에 적는 것(이 PC, 고른 직원). */
 export interface WhoRow {
   label: string;
   value: string;
-  sub?: string | null;
 }
-
-/** 왼쪽 띠의 기기 줄. 기기 이름은 번역기가 바꾸지 않게 한다. */
-export const DEVICE_LABEL = "이 기기";
 
 /** 띠의 옅은 무늬: 선물 상자 로고를 크게 선으로. */
 function Motif() {
@@ -36,7 +29,7 @@ function Motif() {
 
 /**
  * 문 앞 화면의 틀(4판): 왼쪽 숲색 띠(앱의 옆 줄을 넓힌 것)와 오른쪽 안내. 접속·PIN 화면이 모두 이 틀을 쓴다.
- * 왼쪽 띠에는 누구로 어느 기기에서 들어왔는지만 적는다. 누구인지 모르면 비워 둔다.
+ * 왼쪽 띠에는 이 PC의 이름만 적는다. 등록 안 됐거나 멈춘 PC면 비워 둔다.
  */
 export function DoorFrame({ who, sideNote, wide = false, children }: { who?: WhoRow[]; sideNote?: string; wide?: boolean; children: ReactNode }) {
   return (
@@ -57,16 +50,8 @@ export function DoorFrame({ who, sideNote, wide = false, children }: { who?: Who
                 {who.map((w) => (
                   <div key={w.label}>
                     <dt className="text-[13px] text-on-soft">{w.label}</dt>
-                    <dd className="mt-[3px] text-[18px] font-bold">
-                      {w.label === DEVICE_LABEL ? <span translate="no">{w.value}</span> : w.value}
-                      {w.sub && (
-                        <>
-                          {" "}
-                          <small translate="no" className="ml-1 text-[14px] font-medium text-on-soft">
-                            {w.sub}
-                          </small>
-                        </>
-                      )}
+                    <dd translate="no" className="mt-[3px] text-[18px] font-bold break-words">
+                      {w.value}
                     </dd>
                   </div>
                 ))}
@@ -156,24 +141,14 @@ export function RetryButton({ children, onClick, pending, still }: { children: s
   );
 }
 
-/** 지금 이 기기의 이름. */
-export const deviceNameOf = (me: Me): string | null => me.device?.name ?? me.deviceName ?? null;
-
-/** 접속한 계정과 이 기기. */
-export function whoOf(me: Me): WhoRow[] {
-  const name = displayNameOf(me);
-  const device = deviceNameOf(me);
-  return [
-    { label: "접속한 계정", value: name, sub: name === me.user.login ? null : me.user.login },
-    ...(device ? [{ label: DEVICE_LABEL, value: device }] : []),
-  ];
-}
+/** 왼쪽 띠에 적는 이 PC의 이름. */
+export const whoOf = (pc: ThisPc): WhoRow[] => [{ label: "이 PC", value: pc.name }];
 
 /** 처음 열 때, 또는 사람이 바뀐 직후: 결과가 오면 맞는 화면으로 한 번에 바뀐다. 쓸 수 없는 메뉴를 잠깐이라도 보이지 않게 틀만 그린다. */
-export function Checking({ me }: { me?: Me }) {
+export function Checking({ pc }: { pc?: ThisPc }) {
   return (
-    <DoorFrame who={me && whoOf(me)}>
-      <DoorWait>접속한 기기를 확인하고 있어요…</DoorWait>
+    <DoorFrame who={pc && whoOf(pc)}>
+      <DoorWait>이 PC를 확인하고 있어요…</DoorWait>
     </DoorFrame>
   );
 }
@@ -185,89 +160,4 @@ export function DoorWait({ children, className }: { children: string; className?
       <span>{children}</span>
     </div>
   );
-}
-
-/** failed: 다시 확인했지만 답을 받지 못했다(앞서 받은 상태를 그대로 보이는 중). */
-export function AccessStateScreen({ me, onRetry, retrying, failed = false }: { me: Me; onRetry: () => Promise<unknown>; retrying: boolean; failed?: boolean }) {
-  const who = whoOf(me);
-  const retry = (
-    // 다른 까닭으로 바뀌었으면 '그대로'가 아니다.
-    <RetryButton key={me.state} onClick={onRetry} pending={retrying} still={failed ? "확인하지 못했어요. 연결을 보고 다시 눌러 주세요." : "방금 확인했어요. 아직 그대로예요."}>
-      다시 확인
-    </RetryButton>
-  );
-
-  switch (me.state) {
-    case "pending_user":
-      return (
-        <StateLayout
-          tag={<Tag tone="yellow">승인 대기</Tag>}
-          title="책임자 승인을 기다리고 있어요"
-          who={who}
-          text={[
-            "처음 접속한 계정이라 책임자가 승인해야 쓸 수 있어요. 책임자에게 알림이 갔어요.",
-            "승인되면 이 화면이 저절로 바뀌어요. 이 창은 닫아도 돼요.",
-          ]}
-        >
-          <p className="mt-[26px] flex items-center gap-2.5 text-[15px] text-mut">
-            <span aria-hidden className="mx-[5px] size-[9px] shrink-0 rounded-full bg-leaf ring-5 ring-mint" />
-            30초마다 다시 확인하고 있어요.
-          </p>
-        </StateLayout>
-      );
-    case "disabled":
-      return (
-        <StateLayout tag={<Tag tone="red">사용 중지</Tag>} title="사용이 중지된 계정이에요" who={who} text={["다시 쓰려면 책임자에게 사용 재개를 요청하세요."]}>
-          {retry}
-        </StateLayout>
-      );
-    case "device_limit":
-      return (
-        <StateLayout
-          tag={<Tag tone="yellow">기기 수 초과</Tag>}
-          title="이 기기는 아직 등록되지 않았어요"
-          who={who}
-          text={[
-            me.activeDevices === undefined ? (
-              "이 계정에 등록할 수 있는 기기가 다 찼어요."
-            ) : (
-              <>
-                이 계정에 이미 <b className="num font-extrabold text-ink">{formatCount(me.activeDevices)}</b>대가 등록돼 있어요.
-              </>
-            ),
-            // 책임자의 내 정보에는 탭이 없고 기기 목록이 바로 보인다.
-            me.user.role === "manager"
-              ? "등록된 다른 기기에서 내 정보의 ‘내 기기’로 가서 쓰지 않는 기기를 해제하거나,\n다른 책임자에게 해제를 요청하세요. 해제한 뒤 다시 확인을 누르세요."
-              : "등록된 다른 기기에서 내 정보 → 계정·기기로 가서 쓰지 않는 기기를 해제하거나,\n책임자에게 해제를 요청하세요. 해제한 뒤 다시 확인을 누르세요.",
-          ]}
-        >
-          {retry}
-        </StateLayout>
-      );
-    case "device_conflict":
-      return (
-        <StateLayout
-          tag={<Tag tone="red">다른 계정의 기기</Tag>}
-          title="이 기기는 다른 계정에 등록돼 있어요"
-          who={who}
-          text={["같은 기기를 두 계정이 함께 쓸 수 없어요.\n책임자에게 이전 계정에서 이 기기를 해제해 달라고 요청하세요."]}
-        >
-          {retry}
-        </StateLayout>
-      );
-    case "device_blocked":
-      return (
-        <StateLayout
-          tag={<Tag tone="red">막힌 기기</Tag>}
-          title="책임자가 해제한 기기예요"
-          who={who}
-          text={["잃어버린 기기 등을 막으려고 해제된 기기예요.\n다시 쓰려면 책임자에게 이 기기를 다시 허용해 달라고 요청하세요."]}
-        >
-          {retry}
-        </StateLayout>
-      );
-    case "ok":
-    case "pin_required":
-      return null;
-  }
 }

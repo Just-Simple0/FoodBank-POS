@@ -1,6 +1,6 @@
 import type { ColumnDef } from "@tanstack/react-table";
-import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode, type RefObject } from "react";
-import { useCleanupRows, useUsers, type CleanupKind, type CleanupRowOf, type OldData } from "../../api/admin";
+import { useEffect, useRef, useState, type KeyboardEvent, type ReactNode, type RefObject } from "react";
+import { useCleanupRows, type CleanupKind, type CleanupRowOf, type OldData } from "../../api/admin";
 import { Button } from "../../components/Button";
 import { DataTable } from "../../components/DataTable";
 import { ErrorBox } from "../../components/ErrorBox";
@@ -46,7 +46,7 @@ const clip = (v: string) => (
 );
 const FILL = "w-full max-w-0";
 
-const columnsWith = (userName: (id: number) => string | null): Columns => ({
+const COLUMNS: Columns = {
   customers: [
     col("name", "이름", (c) => <b>{line(c.name)}</b>),
     col("birth", "생년월일", (c) => num(formatDay(c.birth))),
@@ -92,9 +92,9 @@ const columnsWith = (userName: (id: number) => string | null): Columns => ({
   notifications: [
     col("at", "시각", (n) => num(shortWhen(n.createdAt))),
     col("kind", "종류", (n) => <span className="whitespace-nowrap">{notificationLabel(n.kind)}</span>),
-    col("text", "내용", (n) => <span className="break-words">{notificationText(n, userName).text || "-"}</span>, "w-full"),
+    col("text", "내용", (n) => <span className="break-words">{notificationText(n).text || "-"}</span>, "w-full"),
   ],
-});
+};
 
 /** 지울 기록과 고객을 종류마다 실제 줄로 보는 넓은 창(AD-16). 보기만 한다. */
 export function CleanupDetail({ open, onOpenChange, data }: { open: boolean; onOpenChange: (o: boolean) => void; data: OldData }) {
@@ -196,15 +196,7 @@ function Rows<K extends CleanupKind>({
 }) {
   const [page, setPage] = useState(1);
   const q = useCleanupRows(kind, page);
-  const users = useUsers().data;
-  const columns = useMemo(
-    () =>
-      columnsWith((id) => {
-        const u = users?.find((x) => x.id === id);
-        return u ? u.displayName?.trim() || u.login : null;
-      })[kind],
-    [users, kind],
-  );
+  const columns = COLUMNS[kind];
   useClampPage(q.isPlaceholderData ? undefined : q.data, page, setPage);
   // 종류를 옮긴 직후 앞 종류의 줄(칸이 다르다)을 보여 주지 않는다.
   const data = q.isPlaceholderData && page === 1 ? undefined : q.data;

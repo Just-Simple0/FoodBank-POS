@@ -406,9 +406,11 @@ function Cards() {
           </Box>
         ))}
       </div>
-      <Box className="flex-1 gap-4 p-[22px]">
+      <Box className="min-h-[280px] gap-4 self-start p-[22px] max-[1199px]:self-stretch min-[1200px]:w-[560px]">
         <Bone light className="h-5 w-24" />
-        <Bone light className="min-h-0 flex-1" />
+        {times(4, (k) => (
+          <Bone light key={k} className="h-4 w-3/4" />
+        ))}
       </Box>
     </div>
   );

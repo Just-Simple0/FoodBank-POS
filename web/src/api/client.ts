@@ -1,65 +1,52 @@
-/** API가 돌려준 오류. code는 서버의 error 값(예: PENDING_USER, MANAGER_ONLY). */
-export class ApiError extends Error {
-  constructor(
-    readonly status: number,
-    readonly code: string,
-    message: string,
-    /** 서버가 덧붙인 자세한 내용(예: 확인이 필요한 분류 한도 목록). */
-    readonly details?: Record<string, unknown>,
-  ) {
-    super(message);
-    this.name = "ApiError";
-  }
+import { renewSession, sessionExpired } from "./deviceSession";
+import { ApiError, errorOf, jsonInit, NETWORK_ERROR, readBody, sendOnce } from "./http";
+
+export { ApiError, limited, NETWORK_ERROR, NETWORK_TEXT } from "./http";
+
+const lost = new Set<() => void>();
+/** 요청이 서버에 닿지 못했거나 도중에 끊겼을 때 알린다. 중지·삭제한 PC의 처리 중이던 요청도 이렇게 끊긴다. */
+export function onConnectionLost(fn: () => void): () => void {
+  lost.add(fn);
+  return () => void lost.delete(fn);
+}
+export function connectionLost(): void {
+  for (const fn of lost) fn();
 }
 
-export const NETWORK_ERROR = "NETWORK";
+const needsSession = async (res: Response) => res.status === 401 && (await errorOf(res.clone())).code === "DEVICE_SESSION";
 
-async function request<T>(method: string, path: string, body?: unknown): Promise<T> {
-  const init: RequestInit = {
-    method,
-    credentials: "same-origin",
-    headers: { Accept: "application/json" },
-  };
-  if (method !== "GET") {
-    // 서버는 읽기 외의 요청에 JSON 본문만 받는다(다른 사이트에서 보낸 폼 막기). 본문이 없어도 {}를 보낸다.
-    init.headers = { ...init.headers, "Content-Type": "application/json" };
-    init.body = JSON.stringify(body ?? {});
-  }
-
-  let res: Response;
+/** 닿지 못한 요청이면 알린다. 내 상태를 묻는 것은 그 알림으로 다시 부르는 요청이라 뺀다. */
+async function noticing<T>(path: string, run: () => Promise<T>): Promise<T> {
   try {
-    res = await fetch(path, init);
-  } catch {
-    throw new ApiError(0, NETWORK_ERROR, "서버에 연결하지 못했어요. 메인 PC와 Tailscale이 켜져 있는지 확인하세요.");
+    return await run();
+  } catch (err) {
+    if (err instanceof ApiError && err.code === NETWORK_ERROR && path !== "/api/me") connectionLost();
+    throw err;
   }
-
-  const text = await res.text();
-  let data: unknown = undefined;
-  if (text) {
-    try {
-      data = JSON.parse(text);
-    } catch {
-      data = undefined;
-    }
-  }
-
-  if (!res.ok) {
-    const e = (data ?? {}) as { error?: unknown; message?: unknown; details?: unknown };
-    throw new ApiError(
-      res.status,
-      typeof e.error === "string" ? e.error : `HTTP_${res.status}`,
-      typeof e.message === "string" ? e.message : "요청을 처리하지 못했어요. 잠시 뒤 다시 시도하세요.",
-      e.details && typeof e.details === "object" ? (e.details as Record<string, unknown>) : undefined,
-    );
-  }
-  return data as T;
 }
+
+/**
+ * 모든 요청의 길(파일 내려받기도). 기기 세션이 끝났으면 새로 받고 원래 요청을 한 번 다시 보낸다.
+ * 이 답은 서버가 요청을 처리하기 전에 막은 것이라, 읽기 외의 요청도 다시 보내도 된다.
+ */
+export const send = (path: string, init: RequestInit): Promise<Response> =>
+  noticing(path, async () => {
+    // 끝난 줄 알면 헛걸음하지 않고 먼저 받는다(아침에 처음 열 때).
+    if (sessionExpired()) await renewSession();
+    const at = Date.now();
+    const res = await sendOnce(path, init);
+    if (!(await needsSession(res))) return res;
+    await renewSession(at);
+    return sendOnce(path, init);
+  });
+
+const call = <T>(path: string, init: RequestInit): Promise<T> => send(path, init).then((res) => noticing(path, () => readBody<T>(res)));
 
 export const api = {
-  get: <T>(path: string) => request<T>("GET", path),
-  post: <T>(path: string, body?: unknown) => request<T>("POST", path, body),
-  patch: <T>(path: string, body?: unknown) => request<T>("PATCH", path, body),
-  put: <T>(path: string, body?: unknown) => request<T>("PUT", path, body),
+  get: <T>(path: string, signal?: AbortSignal) => call<T>(path, { method: "GET", headers: { Accept: "application/json" }, ...(signal && { signal }) }),
+  post: <T>(path: string, body?: unknown, signal?: AbortSignal) => call<T>(path, { ...jsonInit("POST", body), ...(signal && { signal }) }),
+  patch: <T>(path: string, body?: unknown) => call<T>(path, jsonInit("PATCH", body)),
+  put: <T>(path: string, body?: unknown) => call<T>(path, jsonInit("PUT", body)),
 };
 
 /** 다시 해도 같은 결과일 오류(권한·입력)는 재시도하지 않는다. */

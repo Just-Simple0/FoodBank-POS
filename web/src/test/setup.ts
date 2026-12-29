@@ -1,6 +1,7 @@
 import "@testing-library/jest-dom/vitest";
 import { cleanup, configure } from "@testing-library/react";
 import { afterEach } from "vitest";
+import { releaseLocks } from "./locks";
 
 // 시험의 오늘은 늘 2026년 12월 23일(수) 낮이다. 가짜 자료의 날짜가 고정이라, 해가 바뀌면 '올해면 연도를 뺀다', '이번 달' 같은 화면이 달라져
 // 코드가 그대로여도 시험이 깨진다. 시각은 그때부터 그대로 흐르고, 다른 날을 보는 시험은 vi.useFakeTimers로 바꿔 쓴다.
@@ -41,6 +42,7 @@ Object.defineProperty(window, "matchMedia", {
 // 시험 파일이 sonner를 흉내 낼 수 있게, 알림 모듈은 그 시험이 불러온 것을 늦게 불러 쓴다.
 afterEach(async () => {
   cleanup();
+  releaseLocks();
   // 옆 줄 접힘·글자 크기처럼 브라우저에 기억해 두는 값도 시험마다 비운다.
   localStorage.clear();
   (await import("../app/sidebarPref")).resetSidebarMemo();

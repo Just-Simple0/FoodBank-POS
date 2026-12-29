@@ -22,7 +22,8 @@ export function Segmented<T extends string>({
   hideLabel?: boolean;
   /** 이름표 옆 꼬리표(예: "승인 요청"). */
   labelExtra?: ReactNode;
-  value: T;
+  /** null이면 아직 아무것도 고르지 않았다. */
+  value: T | null;
   options: readonly { value: T; label: ReactNode }[];
   onChange: (v: T) => void;
   /** 줄 너비를 채우고 칸을 똑같이 나눈다(판 안의 칸). */

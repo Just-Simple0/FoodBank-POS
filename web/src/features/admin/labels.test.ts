@@ -153,11 +153,11 @@ describe("승인 표(4판)", () => {
       changes: { phonePrimary: { from: "01000000001", to: "01000000002" }, note: { from: "", to: "문 앞" } },
       target: { name: "한여름", birth: "1947-03-02" },
       savedNote: "문 앞",
-      fromMainPc: true,
+      fromDevice: "창구 2번 PC",
     });
     expect(approvalName(upd)).toBe("고객 수정(한여름)");
     expect(approvalDiff(upd).map((d) => [d.label, d.from, d.to])).toEqual([["전화번호", "010-0000-0001", "010-0000-0002"], ["비고", "비움", "문 앞"]]);
-    expect(approvalBrief(upd).sub).toBe("같이 고친 비고는 바로 저장됨 · 메인 PC에서");
+    expect(approvalBrief(upd).sub).toBe("같이 고친 비고는 바로 저장됨 · 창구 2번 PC에서");
     const batch = [{ id: 1, name: "문가을", status: "pending" as const }, { id: 2, name: "정하린", status: "pending" as const }];
     expect(approvalBrief(approval({ id: 2, payload: { customer: { name: "정하린", region1: "가나동", status: "지원" } }, batch }))).toEqual({
       text: "새 고객 · 가나동 · 지원",
@@ -174,12 +174,14 @@ describe("승인 표(4판)", () => {
 });
 
 describe("감사 로그 내용", () => {
-  it("대상은 지금 이름, 지워졌으면 그렇게. 메인 PC에서 한 일은 덧붙인다", () => {
+  it("대상은 지금 이름, 지워졌으면 그렇게. 어느 PC에서 했는지 덧붙인다", () => {
     expect(auditTarget(log({ group: "customers", type: "customer_updated", subject: "한여름", data: { customerId: 3 } }))).toBe("한여름");
     expect(auditTarget(log({ group: "customers", type: "customer_updated", data: { customerId: 3 } }))).toBe("지워진 고객");
     expect(auditTarget(log({ group: "approvals", type: "approval_approved", subject: "박구름", data: { approvalId: 4, type: "provision_update" } }))).toBe("제공 내역 수정 · 박구름");
     expect(auditTarget(log({ target: { id: 2, login: "lee.staff@example.com", name: null } }))).toBe("lee.staff@example.com");
-    expect(auditContent(log({ type: "user_approved", data: { user_id: 2, role: "staff", shared_device_id: 7 } }))).toMatch(/ · 메인 PC에서$/);
+    expect(auditContent(log({ type: "user_updated", via: "창구 1번 PC", data: { user_id: 2, role: ["staff", "manager"], status: ["active", "active"] } }))).toBe("직원 변경 · 역할 담당자 → 책임자 · 창구 1번 PC에서");
+    expect(auditContent(log({ type: "pin_login", device: "창구 1번 PC", via: "창구 1번 PC", data: { user_id: 2 } }))).toBe("들어감 · 창구 1번 PC");
+    expect(auditContent(log({ type: "device_suspended", device: "입구 PC", via: "메인 PC", data: { device_id: 5 } }))).toBe("PC 중지 · 입구 PC · 메인 PC에서");
     expect(auditGroupLabel("legacy")).toBe("예전 앱");
     expect(auditGroupLabel(null)).toBe("그 밖");
   });
@@ -264,41 +266,57 @@ describe("감사 로그 내용", () => {
   });
 });
 
+describe("직원과 PC의 감사 기록", () => {
+  const l = (type: string, data: Record<string, unknown>, over: Partial<AuditLog> = {}) => log({ type, data, ...over });
+  it("이름 바꾸기와 쓰는 사람 바꾸기는 전후를, 등록은 누가 쓰는 PC인지 적는다", () => {
+    expect(auditDetail(l("user_renamed", { from: "이사무", to: "이사무 (오전)" }))).toBe("이사무 → 이사무 (오전)");
+    expect(auditDetail(l("device_access_changed", { kind: "managers", from: { kind: "shared" }, to: { kind: "managers", managers: ["김관리", "정관리"] } }))).toBe("여러 직원 → 책임자만 · 김관리 외 1명");
+    expect(auditDetail(l("device_registered", { kind: "managers", managers: ["정관리"] }))).toBe("책임자만 · 정관리");
+    expect(auditDetail(l("device_invite_created", { kind: "shared", reregister: true }))).toBe("다시 등록 · 여러 직원");
+    // 예전 종류의 기록은 적지 않는다
+    expect(auditDetail(l("device_registered", {}))).toBe("");
+    for (const t of ["user_renamed", "user_deleted", "device_access_changed", "device_reregistered"]) expect(auditTypeLabel(t)).not.toBe(t);
+  });
+});
+
 describe("알림 내용", () => {
-  const n = (kind: string, detail: Record<string, unknown>): Notification => ({ id: 1, kind, detail, createdAt: "2026-12-16T01:00:00.000Z", resolvedBy: null, resolvedAt: null });
-  const name = (id: number) => (id === 2 ? "이사무" : null);
+  const n = (kind: string, detail: Record<string, unknown>, who: string | null = null): Notification => ({ id: 1, kind, detail, who, createdAt: "2026-12-16T01:00:00.000Z", resolvedBy: null, resolvedAt: null });
   it("어느 탭에서 처리할지 함께", () => {
-    expect(notificationText(n("pending_user", { user_id: 2 }), name)).toEqual({ text: "이사무가 처음 접속해 승인을 기다려요.", tab: "users" });
-    expect(notificationText(n("pending_approval", { approvalId: 1, type: "customer_add" }), name).tab).toBe("approvals");
-    expect(notificationText(n("old_records", { cutoff: "2023-12-16", provisions: 4, visits: 6 }), name)).toEqual({
+    expect(notificationText(n("pending_approval", { approvalId: 1, type: "customer_add" })).tab).toBe("approvals");
+    expect(notificationText(n("old_records", { cutoff: "2023-12-16", provisions: 4, visits: 6 }))).toEqual({
       text: "2023. 12. 16. 이전 기록 10건을 정리할 수 있어요.",
       tab: "data",
     });
     // 오래된 비활성 고객은 기록 알림에 함께(#45)
-    expect(notificationText(n("old_records", { cutoff: "2023-12-16", provisions: 4, visits: 6, customers: 3 }), name).text).toBe("2023. 12. 16. 이전 기록 10건과 오래된 비활성 고객 3명을 정리할 수 있어요.");
-    expect(notificationText(n("old_records", { cutoff: "2023-12-16", customers: 3 }), name).text).toBe("2023. 12. 16. 기준 오래된 비활성 고객 3명을 정리할 수 있어요.");
-    expect(notificationText(n("idle_device", { deviceId: 5, userId: 9, nodeName: "old-laptop" }), name).text).toContain("어떤 계정의 old-laptop 기기를");
+    expect(notificationText(n("old_records", { cutoff: "2023-12-16", provisions: 4, visits: 6, customers: 3 })).text).toBe("2023. 12. 16. 이전 기록 10건과 오래된 비활성 고객 3명을 정리할 수 있어요.");
+    expect(notificationText(n("old_records", { cutoff: "2023-12-16", customers: 3 })).text).toBe("2023. 12. 16. 기준 오래된 비활성 고객 3명을 정리할 수 있어요.");
+    expect(notificationText(n("idle_device", { deviceId: 5, userId: 9, nodeName: "창고 PC" }))).toEqual({ text: "창고 PC를 90일 넘게 쓰지 않았어요. 필요 없으면 삭제하세요.", tab: "devices" });
+  });
+
+  it("직원 이름은 서버가 준 지금 이름이고, 모르면 어떤 직원", () => {
+    expect(notificationText(n("pin_locked", { user_id: 2 }, "이사무")).text).toContain("이사무의 PIN이 5번 틀려 잠겼어요.");
+    expect(notificationText(n("backup_exported", { userId: 9 })).text).toBe("어떤 직원이 전체 백업 파일을 내려받았어요.");
   });
 
   it("자동 백업 실패는 이유와 할 일을 함께", () => {
-    expect(notificationText(n("backup_failed", { kind: "nightly", reason: "folder_missing", at: "2026-12-16T17:00:00.000Z", failures: 1 }), name)).toEqual({
+    expect(notificationText(n("backup_failed", { kind: "nightly", reason: "folder_missing", at: "2026-12-16T17:00:00.000Z", failures: 1 }))).toEqual({
       text: "2026. 12. 17. 02:00 자동 백업에 실패했어요. 백업 폴더를 찾지 못했어요. 외장 디스크가 꽂혀 있는지 확인하세요.",
       tab: null,
     });
-    const again = notificationText(n("backup_failed", { kind: "nightly", reason: "write_failed", at: "2026-12-18T17:00:00.000Z", failures: 3 }), name).text;
+    const again = notificationText(n("backup_failed", { kind: "nightly", reason: "write_failed", at: "2026-12-18T17:00:00.000Z", failures: 3 })).text;
     expect(again).toContain("남은 공간");
     expect(again).toContain("확인하지 않은 실패가 3번이에요.");
     // 모르는 이유나 프로토타입 이름이어도 안내가 비지 않는다.
-    expect(notificationText(n("backup_failed", { reason: "toString" }), name).text).toBe("자동 백업에 실패했어요. 메인 PC에서 pos backup으로 다시 해 보세요.");
+    expect(notificationText(n("backup_failed", { reason: "toString" })).text).toBe("자동 백업에 실패했어요. 메인 PC에서 pos backup으로 다시 해 보세요.");
   });
 
   it("새 버전과 업데이트 실패는 할 일을 함께", () => {
     expect(notificationLabel("update_available")).toBe("새 버전");
-    expect(notificationText(n("update_available", { version: "0.2.0", current: "0.1.0" }), name)).toEqual({
+    expect(notificationText(n("update_available", { version: "0.2.0", current: "0.1.0" }))).toEqual({
       text: "새 버전 0.2.0이 나왔어요(지금 0.1.0). 이 화면의 ‘프로그램 버전’에서 업데이트할 수 있어요.",
       tab: null,
     });
-    expect(notificationText(n("update_failed", { from: "0.1.0", to: "0.2.0", at: "2026-12-16T17:00:00.000Z" }), name).text).toBe(
+    expect(notificationText(n("update_failed", { from: "0.1.0", to: "0.2.0", at: "2026-12-16T17:00:00.000Z" })).text).toBe(
       "2026. 12. 17. 02:00 0.1.0 → 0.2.0 업데이트가 끝나지 않았어요. 메인 PC의 FoodBankPOS\\logs 폴더에서 업데이트 기록을 확인하세요.",
     );
   });
@@ -314,7 +332,7 @@ describe("알림 내용", () => {
   });
 
   it("3년 지난 백업 파일은 개수만", () => {
-    expect(notificationText(n("old_backups", { cutoff: "2023-12-16", count: 12 }), name).text).toBe(
+    expect(notificationText(n("old_backups", { cutoff: "2023-12-16", count: 12 })).text).toBe(
       "백업 폴더에 3년 지난 자동 백업 파일이 12개 있어요. 필요 없으면 메인 PC에서 직접 지우세요.",
     );
   });

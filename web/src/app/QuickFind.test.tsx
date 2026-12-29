@@ -11,7 +11,7 @@ import { renderApp } from "../test/render";
 afterEach(() => vi.unstubAllGlobals());
 
 /** 가짜 데이터만. */
-const staff = () => me({ user: { id: 2, login: "lee.staff@example.com", displayName: "이사무", role: "staff", status: "active", pinSet: false, mainPcOnly: false } });
+const staff = () => me({ user: { id: 2, displayName: "이사무", role: "staff", status: "active" } });
 const cust = (over: Partial<CustomerView> = {}): CustomerView => ({
   id: 1,
   name: "박구름",
@@ -526,10 +526,10 @@ describe("옆 줄 접기", () => {
     expect(within(nav).getAllByRole("link").map((a) => a.textContent)).toEqual(["오늘", "창구", "고객", "상품", "기록"]);
   });
 
-  it("메인 PC에서 고른 직원으로 쓰는 중이면 사용자 줄에 잠금과 ‘메인 PC’가 보인다", async () => {
-    mockFetch({ "GET /api/me": () => ({ body: { ...staff(), pin: { id: 9, mustChange: false, idleMs: 600000 } } }) });
+  it("사용자 줄에 역할과 잠금이 보인다", async () => {
+    mockFetch({ "GET /api/me": () => ({ body: staff() }) });
     renderApp();
     expect(await screen.findByRole("button", { name: "잠금" })).toBeInTheDocument();
-    expect(screen.getByText(/· 메인 PC/)).toBeInTheDocument();
+    expect(screen.getByText("담당자", { selector: "small" })).toBeInTheDocument();
   });
 });

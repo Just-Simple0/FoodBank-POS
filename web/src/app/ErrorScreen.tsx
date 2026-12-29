@@ -1,4 +1,4 @@
-import { ApiError, NETWORK_ERROR } from "../api/client";
+import { ApiError, NETWORK_ERROR, NETWORK_TEXT } from "../api/client";
 import { Tag } from "../components/Tag";
 import { RetryButton, StateLayout } from "./StateScreen";
 
@@ -6,8 +6,7 @@ import { RetryButton, StateLayout } from "./StateScreen";
 const withoutRetryHint = (message: string) => message.replace(/\s*잠시 뒤 다시 [^.]*\.$/, "") || "요청을 처리하지 못했어요.";
 
 /**
- * 신원을 확인하지 못했거나 서버에 닿지 못했을 때. 서버가 준 안내를 그대로 보여 준다.
- * 누구인지 모르므로 왼쪽 띠에 계정·기기를 적지 않는다.
+ * 이 PC의 상태를 받지 못했을 때. 서버가 준 안내를 그대로 보여 준다. 어느 PC인지 모르므로 왼쪽 띠는 비워 둔다.
  */
 export function ErrorScreen({ error, onRetry, retrying }: { error: unknown; onRetry: () => Promise<unknown>; retrying: boolean }) {
   const api = error instanceof ApiError ? error : null;
@@ -18,9 +17,9 @@ export function ErrorScreen({ error, onRetry, retrying }: { error: unknown; onRe
     ? "서버에 연결하지 못했어요"
     : server
       ? "서버에서 문제가 생겼어요"
-      : "이 기기로는 접속할 수 없어요";
+      : "이 PC로는 접속할 수 없어요";
   const text = network
-    ? ["서버에 연결하지 못했어요.\n메인 PC와 Tailscale이 켜져 있는지 확인하세요."]
+    ? [NETWORK_TEXT.join("\n")]
     : server
       ? [api ? withoutRetryHint(api.message) : "화면을 불러오지 못했어요.", "잠시 뒤 다시 시도하세요. 계속되면 책임자에게 알려 주세요."]
       : [api.message];

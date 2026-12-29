@@ -10,12 +10,12 @@ import { RequestsTab } from "./RequestsTab";
 
 const TABS = [
   { id: "requests", label: "내 요청", to: "/me/requests" },
-  { id: "account", label: "계정·기기", to: "/me" },
+  { id: "account", label: "계정", to: "/me" },
 ] as const;
 
 /**
- * 내 정보(ME-01~06). 담당자는 내 요청(/me/requests, 열린 요청은 /me/requests/:id)과 계정·기기(/me) 두 탭,
- * 책임자는 승인 요청을 보내지 않으니 탭 없이 계정·기기 하나다.
+ * 내 정보(ME-01~06). 담당자는 내 요청(/me/requests, 열린 요청은 /me/requests/:id)과 계정(/me) 두 탭,
+ * 책임자는 승인 요청을 보내지 않으니 탭 없이 계정 하나다.
  */
 export function MePage() {
   const manager = useActiveMe().user.role === "manager";
