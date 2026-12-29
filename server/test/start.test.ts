@@ -38,11 +38,15 @@ probe.once("connect", () => go(true));
 probe.once("error", () => go(false));
 `;
 
+/** 이 파일에서 이미 고른 포트. 닫은 포트를 운영체제가 바로 다시 주기도 한다. */
+const taken = new Set<number>();
 async function freePort(): Promise<number> {
   const s = net.createServer();
   await new Promise<void>((r) => s.listen(0, "127.0.0.1", r));
   const { port } = s.address() as AddressInfo;
   await new Promise((r) => s.close(r));
+  if (taken.has(port)) return freePort();
+  taken.add(port);
   return port;
 }
 
