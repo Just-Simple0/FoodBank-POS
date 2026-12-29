@@ -53,6 +53,43 @@ describe("화면 파일", () => {
     assert.equal(r.status, 200);
   });
 
+  it("앱 아이콘과 manifest는 누가 보냈는지 확인하지 않고 내준다", async () => {
+    const pub = path.resolve(import.meta.dirname, "..", "..", "web", "public");
+    const web = fs.mkdtempSync(path.join(os.tmpdir(), "pos-web-"));
+    fs.cpSync(pub, web, { recursive: true });
+    fs.writeFileSync(path.join(web, "index.html"), "<!doctype html><title>POS</title>");
+    // DB를 건드리면 바로 드러나게 빈 것을 준다(누가 보냈는지 모르는 요청이다).
+    const a = createApp({ pool: {} as Pool, whois: noWhois, maxDevicesPerUser: 3, webDir: web });
+    const files = {
+      "/manifest.webmanifest": /^application\/manifest\+json/,
+      "/favicon.svg": /^image\/svg\+xml/,
+      "/favicon.ico": /^image\/(x-icon|vnd\.microsoft\.icon)/,
+      "/apple-touch-icon.png": /^image\/png/,
+      "/icons/icon-192.png": /^image\/png/,
+      "/icons/icon-512.png": /^image\/png/,
+      "/icons/maskable-192.png": /^image\/png/,
+      "/icons/maskable-512.png": /^image\/png/,
+    };
+    try {
+      for (const [file, type] of Object.entries(files)) {
+        const r = await request(a).get(file);
+        assert.equal(r.status, 200, file);
+        assert.match(r.headers["content-type"] ?? "", type, file);
+        // 업데이트로 아이콘이 바뀌면 바로 새것을 받고, 그대로면 다시 받지 않는다.
+        assert.equal(r.headers["cache-control"], "no-cache", file);
+        const again = await request(a).get(file).set("If-None-Match", r.headers["etag"]!);
+        assert.equal(again.status, 304, file);
+        // CSP에 manifest-src가 따로 없으니 default-src 'self'를 따른다.
+        assert.match(r.headers["content-security-policy"] ?? "", /default-src 'self'/);
+        assert.doesNotMatch(r.headers["content-security-policy"] ?? "", /manifest-src/);
+      }
+      const html = await request(a).get("/index.html");
+      assert.equal(html.headers["cache-control"], "no-store");
+    } finally {
+      fs.rmSync(web, { recursive: true, force: true });
+    }
+  });
+
   it("/api 아래는 화면 대신 JSON 오류(신원 확인이 먼저)", async () => {
     for (const p of ["/api/nope", "/api"]) {
       const r = await request(app).get(p).set("Accept", "text/html");

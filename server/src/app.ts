@@ -153,7 +153,15 @@ export function createApp(opts: AppOptions) {
         res.status(404).type("text/plain").send("Not found");
       },
     );
-    app.use(express.static(webDir, { index: false }));
+    // 이름이 늘 같은 파일(아이콘, manifest 등)은 받아 두고 쓰되, 쓸 때마다 바뀌었는지 묻게 한다(그대로면 304).
+    app.use(
+      express.static(webDir, {
+        index: false,
+        setHeaders: (res, file) => {
+          if (!file.endsWith(".html")) res.set("Cache-Control", "no-cache");
+        },
+      }),
+    );
     // 주소창에 화면 경로를 직접 넣어도 앱이 열리게(React Router가 경로를 처리).
     app.get(/^\/(?!api(?:\/|$)).*/, (req, res, next) => {
       if (!req.accepts("html")) {

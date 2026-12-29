@@ -190,3 +190,27 @@ test("라이선스 전문의 위치를 모두 적고, 저장소에 둔 글은 �
   assert.deepEqual(kept.sort(), LICENSE_PLACES.map(([, w]) => w).filter((w) => w.startsWith("licenses\\")).sort());
   for (const w of kept) assert.ok(fs.statSync(path.join(root, "packaging", "windows", ...w.split("\\"))).size > 1000, w);
 });
+
+test("설치 파일의 아이콘: pos.iss가 쓰는 파일이 있고 16~256px이 모두 들어 있다", () => {
+  const dir = path.join(root, "packaging", "windows");
+  const iss = fs.readFileSync(path.join(dir, "pos.iss"), "utf8");
+  assert.match(iss, /^SetupIconFile=foodbank-pos\.ico\r?$/m);
+  assert.match(iss, /^UninstallDisplayIcon=\{app\}\\foodbank-pos\.ico\r?$/m);
+  assert.match(iss, /^Source: "foodbank-pos\.ico"; DestDir: "\{app\}"; Flags: ignoreversion\r?$/m);
+  const sizes = (file) => {
+    const b = fs.readFileSync(file);
+    assert.deepEqual([b.readUInt16LE(0), b.readUInt16LE(2)], [0, 1], file);
+    return Array.from({ length: b.readUInt16LE(4) }, (_, i) => {
+      const at = 6 + i * 16;
+      const size = b[at] || 256;
+      const image = b.subarray(b.readUInt32LE(at + 12), b.readUInt32LE(at + 12) + b.readUInt32LE(at + 8));
+      assert.equal(image.length, b.readUInt32LE(at + 8), `${file} ${size}px`);
+      // 안에 든 그림의 실제 크기(256은 PNG, 나머지는 BMP이고 BMP 높이는 마스크까지 두 배로 적는다).
+      const real = image.readUInt32BE(0) === 0x89504e47 ? [image.readUInt32BE(16), image.readUInt32BE(20)] : [image.readUInt32LE(4), image.readUInt32LE(8) / 2];
+      assert.deepEqual(real, [size, size], file);
+      return size;
+    });
+  };
+  assert.deepEqual(sizes(path.join(dir, "foodbank-pos.ico")), [16, 20, 24, 32, 40, 48, 64, 128, 256]);
+  assert.deepEqual(sizes(path.join(root, "web", "public", "favicon.ico")), [16, 32, 48]);
+});

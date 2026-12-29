@@ -48,7 +48,9 @@ RestartApplications=no
 ChangesEnvironment=yes
 SetupLogging=yes
 UninstallDisplayName=FoodBank POS
-UninstallDisplayIcon={app}\node\node.exe
+; 앱 아이콘(16~256px). 바탕화면 바로가기도 {app}에 깐 이 파일을 쓴다.
+SetupIconFile=foodbank-pos.ico
+UninstallDisplayIcon={app}\foodbank-pos.ico
 
 [Languages]
 #if FileExists(KoreanIsl)
@@ -72,6 +74,7 @@ Source: "{#StageDir}\pgsql\*"; DestDir: "{app}\pgsql"; Flags: ignoreversion recu
 Source: "{#StageDir}\winsw\*"; DestDir: "{app}\winsw"; Flags: ignoreversion recursesubdirs createallsubdirs
 Source: "{#StageDir}\licenses\*"; DestDir: "{app}\licenses"; Flags: ignoreversion
 Source: "{#StageDir}\THIRD-PARTY.txt"; DestDir: "{app}"; Flags: ignoreversion
+Source: "foodbank-pos.ico"; DestDir: "{app}"; Flags: ignoreversion
 ; 설치 폴더에 깔지 않고, 필요할 때만 임시 폴더에 풀어 실행한다.
 Source: "{#StageDir}\vcredist\vc_redist.x64.exe"; Flags: dontcopy
 ; pos가 이 파일로 .exe 설치인지 안다. 맨 마지막에 깐다.
