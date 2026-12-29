@@ -85,24 +85,36 @@ async function pinIn(b: Browser, userId: number) {
 }
 const refused = (r: request.Response) => [r.status, r.body.error];
 const count = async (sql: string) => (await pool.query<{ n: number }>(sql)).rows[0]!.n;
-const until = async (ok: () => Promise<boolean>) => {
-  for (let n = 0; n < 500 && !(await ok()); n++) await new Promise((r) => setTimeout(r, 10));
+const until = async (what: string, ok: () => Promise<boolean>) => {
+  for (let n = 0; n < 1000; n++) {
+    if (await ok()) return;
+    await new Promise((r) => setTimeout(r, 10));
+  }
+  assert.fail(`10초가 지나도 되지 않음: ${what}`);
 };
 /** 연결이 끊긴 요청이 서버에서 마저 하던 일이 끝날 때까지. */
-const quiet = () => until(async () => !(await count("SELECT count(*) AS n FROM pg_stat_activity WHERE datname = current_database() AND state <> 'idle' AND pid <> pg_backend_pid()")));
-/** 다른 곳에서 sql을 저장하기 직전에 act가 와서 기다리고, 저장된 뒤에 이어지게 한다. meanwhile은 기다리는 동안 하는 일. */
+const quiet = () => until("서버가 하던 일이 끝남", async () => !(await count("SELECT count(*) AS n FROM pg_stat_activity WHERE datname = current_database() AND state <> 'idle' AND pid <> pg_backend_pid()")));
+/**
+ * 다른 곳에서 sql을 저장하기 직전에 act가 바로 그것 때문에 멈춰 있고, 저장된 뒤에 이어지게 한다. meanwhile은 멈춰 있는 동안 하는 일.
+ * 멈춘 것이 다른 잠금이 아니라 이 연결 때문인지까지 본다.
+ */
 async function overtaken<T>(sql: string, act: () => PromiseLike<T>, meanwhile = () => {}): Promise<T> {
   const c = await pool.connect();
+  let done: Promise<T> | undefined;
   try {
+    const { pid } = (await c.query<{ pid: number }>("SELECT pg_backend_pid() AS pid")).rows[0]!;
     await c.query("BEGIN");
     await c.query(sql);
-    const done = Promise.resolve(act());
+    done = Promise.resolve(act());
     done.catch(() => undefined);
-    await until(async () => (await count("SELECT count(*) AS n FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock'")) > 0);
+    await until("요청이 이 트랜잭션을 기다림", async () => (await count(`SELECT count(*) AS n FROM pg_stat_activity WHERE datname = current_database() AND ${pid} = ANY(pg_blocking_pids(pid))`)) > 0);
     meanwhile();
     await c.query("COMMIT");
     return await done;
   } finally {
+    // 도중에 실패해도 잠금을 남기지 않고, 보낸 요청이 끝난 뒤에 나간다.
+    await c.query("ROLLBACK");
+    await done?.then(() => undefined, () => undefined);
     c.release();
   }
 }
@@ -315,7 +327,9 @@ describe("등록 링크와 번호", () => {
     const made = await invite();
     const stranger = await PublicBrowser.open(outside);
     const wrong = made.code === "12345678" ? "87654321" : "12345678";
-    const rs = await Promise.all([...Array.from({ length: CODE_MAX_FAILS }, () => wrong), made.code].map((code) => stranger.register({ code })));
+    // 함께 보낸 것끼리는 닿는 차례를 알 수 없으므로, 맞는 번호는 틀린 것이 모두 끝난 뒤에 보낸다.
+    const rs = await Promise.all(Array.from({ length: CODE_MAX_FAILS }, () => stranger.register({ code: wrong })));
+    rs.push(await stranger.register({ code: made.code }));
     assert.deepEqual(rs.map(refused), Array(CODE_MAX_FAILS + 1).fill([400, "INVITE_INVALID"]));
   });
 
@@ -754,6 +768,26 @@ describe("일하는 사이 책임자가 아니게 됐거나 쓰던 PC가 멈췄�
       await pinIn(pc, ids.lee);
     }
     assert.deepEqual(await state(), before);
+  });
+
+  it("보통 요청이 막힐 세션이면 저장하는 순간에도 막는다: 잠금, 다른 직원이 들어옴, 임시 PIN, PIN 잠김, 자리 비움", async () => {
+    const pc = await registered();
+    const session = () => `SELECT id FROM pin_sessions WHERE device_id = ${pc.deviceId} AND ended_at IS NULL`;
+    const lee = (set: string) => `UPDATE users SET ${set} WHERE id = ${ids.lee}`;
+    const cases: [string, string, string][] = [
+      ["잠금", `UPDATE pin_sessions SET ended_at = now(), end_reason = 'lock' WHERE id IN (${session()})`, "PIN_REQUIRED"],
+      ["다른 직원이 들어옴", `UPDATE pin_sessions SET ended_at = now(), end_reason = 'replaced' WHERE id IN (${session()})`, "PIN_REQUIRED"],
+      ["자리 비움", `UPDATE pin_sessions SET last_active_at = '2026-12-28T00:00:00Z' WHERE id IN (${session()})`, "PIN_REQUIRED"],
+      ["임시 PIN", lee("pin_must_change = true"), "PIN_CHANGE_REQUIRED"],
+      ["PIN 잠김", lee("pin_locked_at = now()"), "PIN_REQUIRED"],
+      ["PIN 없음", lee("pin_hash = NULL"), "PIN_REQUIRED"],
+    ];
+    for (const [what, sql, code] of cases) {
+      await pinIn(pc, ids.lee);
+      assert.deepEqual(refused(await overtaken(sql, () => pc.post("/api/admin/device-invites", { kind: "shared", name: "새 PC" }))), [403, code], what);
+      await pool.query("UPDATE users SET pin_must_change = false, pin_locked_at = NULL, pin_hash = $2 WHERE id = $1", [ids.lee, hash]);
+    }
+    assert.equal(await count("SELECT count(*) AS n FROM device_invites WHERE name = '새 PC'"), 0);
   });
 
   it("두 책임자가 서로의 PC를 동시에 중지해도 한쪽만 되고, 서로 기다리다 실패하지 않는다", async () => {
