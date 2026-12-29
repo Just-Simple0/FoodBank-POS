@@ -78,6 +78,8 @@ export function PcPanel({ pc: p, waiting, busy, actions, refresh, onClose, takeF
   const [error, setError] = useState<string>();
   const [saving, setSaving] = useState(false);
   const [renaming, setRenaming] = useState(false);
+  // 다른 책임자가 내가 고르던 것과 똑같이 저장했으면 고칠 것이 남지 않는다. 다음에 고치는 것은 지금 것에서 시작한다.
+  if (draft && !saving && sameUse(draft.use, saved)) setDraft(null);
   const use = draft?.use ?? saved;
   const changed = !main && !sameUse(use, saved);
   const guard = useUnsaved({ dirty: changed || renaming, busy: saving, onClose, start: pcPanelStart });
