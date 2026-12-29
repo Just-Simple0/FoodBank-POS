@@ -1,6 +1,10 @@
 import assert from "node:assert/strict";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
 import { after, before, beforeEach, describe, it } from "node:test";
 import type { PoolClient } from "pg";
+import request from "supertest";
 import { AccessHub } from "../src/access-hub.js";
 import { createApp } from "../src/app.js";
 import { cookieNames } from "../src/cookies.js";
@@ -100,10 +104,20 @@ describe("직원 고르기와 PIN", () => {
   it("직원을 고르기 전에는 아무것도 열리지 않는다", async () => {
     const { main } = await setup();
     const me = await main.get("/api/me");
-    assert.deepEqual(me.body, { state: "pin_required", user: null, device: { id: me.body.device.id, kind: "main", name: "메인 PC", epoch: 0 }, pin: null });
+    assert.deepEqual(me.body, { state: "pin_required", user: null, device: { id: me.body.device.id, kind: "main", name: "메인 PC", epoch: 0 }, pin: null, web: [] });
     const c = await main.get("/api/customers");
     assert.equal(c.status, 403);
     assert.equal(c.body.error, "PIN_REQUIRED");
+  });
+
+  it("내보내는 화면의 빌드 파일들을 함께 알린다", async () => {
+    await setup();
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "pos-build-"));
+    const get = async () => (await request(createApp({ pool, origin: "local", webDir: dir })).get("/api/me")).body.web as string[];
+    assert.deepEqual(await get(), []);
+    fs.writeFileSync(path.join(dir, "index.html"), '<link rel="icon" href="/favicon.svg"><script type="module" crossorigin src="/assets/index-a1.js"></script><link rel="stylesheet" crossorigin href="/assets/index-b2.css">');
+    assert.deepEqual(await get(), ["/assets/index-a1.js", "/assets/index-b2.css"]);
+    fs.rmSync(dir, { recursive: true, force: true });
   });
 
   it("직원 목록에는 PIN을 받은 사용 중 직원만 나온다", async () => {

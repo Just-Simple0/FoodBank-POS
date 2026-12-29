@@ -29,9 +29,10 @@ export interface ActiveMe {
   user: { id: number; displayName: string; role: Role; status: "active" | "disabled" };
   device: ThisPc;
   pin: PinSession;
+  web?: string[];
 }
 /** 쓸 수 있는 PC의 상태. 등록 안 됐거나 멈춘 PC는 여기까지 오지 못한다(deviceSession.ts). */
-export type Me = ActiveMe | { state: "pin_required"; user: null; device: ThisPc; pin: null };
+export type Me = ActiveMe | { state: "pin_required"; user: null; device: ThisPc; pin: null; web?: string[] };
 
 export const meKey = ["me"] as const;
 
