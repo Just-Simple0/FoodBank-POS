@@ -9,7 +9,7 @@ import { DeskView } from "./DeskView";
 import { ErrorScreen } from "./ErrorScreen";
 import { useNoHeldPress } from "./heldKeys";
 import { PinIdleLock } from "./PinIdleLock";
-import { usePinLocked, usePinUnsure } from "./pinLocal";
+import { canPinLogin, usePinLocked, usePinUnsure } from "./pinLocal";
 import { PinChangeScreen, PinPickScreen } from "./PinScreens";
 import { Checking } from "./StateScreen";
 
@@ -37,7 +37,10 @@ export function Gate({ openDesk }: { openDesk: OpenDesk }) {
   const unsure = usePinUnsure();
   const [openedId, setOpenedId] = useState<number | null>(null);
   const sessionId = data?.state === "ok" && !pinLocked ? data.pin.id : null;
-  const held = unsure && sessionId !== openedId;
+  const opening = sessionId !== null && sessionId !== openedId;
+  // 탭끼리 확인을 나눌 수 없는 브라우저면 이미 있던 세션으로도 새로 열지 않는다.
+  const blocked = opening && !canPinLogin();
+  const held = blocked || (opening && unsure);
   const openId = held ? null : sessionId;
   if (openId !== openedId) setOpenedId(openId);
   // 직원을 고르기 전이면 곧 필요한 직원 목록을 내 상태와 나란히 받는다. 차례로 받으면 밖에서 열 때 한 번 더 기다린다.
@@ -101,7 +104,7 @@ export function Gate({ openDesk }: { openDesk: OpenDesk }) {
   if (me.isPending) door = <Checking />;
   else if (!data || refused) door = <ErrorScreen error={me.error} onRetry={() => me.refetch()} retrying={me.isFetching} />;
   // 사용이 중지됐거나 PIN이 없어진 직원의 책상은 버린다.
-  else if (!usable) door = <PinPickScreen pc={data.device} onStaff={(ids) => desks.keep((d) => ids.includes(d.userId))} />;
+  else if (!usable) door = <PinPickScreen pc={data.device} blocked={blocked} onStaff={(ids) => desks.keep((d) => ids.includes(d.userId))} />;
   else if (!inside) door = <PinChangeScreen me={usable} />;
   // 책상을 놓기 바로 전 한 번. 그리기 전에 놓인다.
   else if (!ready) door = <Checking pc={data.device} />;

@@ -10,7 +10,7 @@ import { useSyncExternalStore } from "react";
  *   적혀 있는 동안에는 새로 고쳐도, 다른 탭에서도 안쪽 화면을 새로 열지 않는다(이미 쓰고 있던 화면은 그대로다).
  * - 차례: 로그인부터 그 확인이나 뒷정리까지는 이 브라우저에서 한 번에 하나만 한다. 다른 탭이 하는 중인 것을 확인된 것으로 지우지 않게.
  * - 마지막 입력: 한 탭에서 쓰는 동안 다른 탭이 혼자 잠그지 않게 한다.
- * 브라우저 저장소를 쓸 수 없으면 이 탭 안에서만 기억한다.
+ * 저장소에 적지 못하면 잠금과 마지막 입력은 이 탭 안에서만 기억하고, 모르는 세션은 적지 못하면 로그인을 보내지 않는다.
  */
 const LOCK_KEY = "pos.pin.locked";
 const ACTIVITY_KEY = "pos.pin.activity";
@@ -28,8 +28,6 @@ let memoryActivity: string | null = null;
 let lockingCount = 0;
 let lockingDone: Promise<void> = Promise.resolve();
 let lastTurn: Promise<unknown> = Promise.resolve();
-/** 저장소에 적지 못했을 때만 쓴다. */
-let memoryUnsure = false;
 const listeners = new Set<() => void>();
 const notify = () => {
   for (const fn of listeners) fn();
@@ -125,7 +123,7 @@ export function usePinLocking(): boolean {
 const TURN = "pos.pin.turn";
 
 /**
- * 이 브라우저에서 직원이 들어와도 되는지. 탭끼리 차례를 세우고(Web Locks) 확인하지 못한 세션을 나눠 적을(저장소) 수 있어야 한다.
+ * 이 브라우저에서 직원이 들어오거나, 이미 열린 세션으로 안쪽 화면을 열어도 되는지. 탭끼리 차례를 세우고(Web Locks) 확인하지 못한 세션을 나눠 적을(저장소) 수 있어야 한다.
  * 앱을 여는 주소(메인 PC의 127.0.0.1, 다른 PC의 HTTPS)에서는 크롬·엣지 69, 사파리 15.4부터 된다.
  */
 export function canPinLogin(): boolean {
@@ -152,16 +150,33 @@ export function inPinTurn(run: () => Promise<void>): Promise<void> {
   return mine;
 }
 
-/** 누구의 것인지 확인하지 못한 세션이 있을 수 있으면 true. */
-export const pinUnsure = (): boolean => memoryUnsure || read(UNSURE_KEY) !== null;
-
-export function setPinUnsure(value: boolean): void {
-  memoryUnsure = false;
+/** 누구의 것인지 확인하지 못한 세션이 있을 수 있으면 true. 저장소를 읽지 못하면 알 수 없으므로 있을 수 있는 것으로 본다. */
+export function pinUnsure(): boolean {
   try {
-    if (value) window.localStorage.setItem(UNSURE_KEY, "1");
-    else window.localStorage.removeItem(UNSURE_KEY);
+    return window.localStorage.getItem(UNSURE_KEY) !== null;
   } catch {
-    memoryUnsure = value;
+    return true;
+  }
+}
+
+/** 모르는 세션이 생길 수 있다고 적는다. 다른 탭도 볼 수 있게 적혔을 때만 true이고, 아니면 로그인을 보내지 않아야 한다. */
+export function markPinUnsure(): boolean {
+  try {
+    window.localStorage.setItem(UNSURE_KEY, "1");
+    return true;
+  } catch {
+    return false;
+  } finally {
+    notify();
+  }
+}
+
+/** 확인이 끝나 지운다. 지우지 못하면 적힌 채로 남아 안쪽 화면을 열지 않는다. */
+export function clearPinUnsure(): void {
+  try {
+    window.localStorage.removeItem(UNSURE_KEY);
+  } catch {
+    // 그대로 둔다.
   }
   notify();
 }
@@ -198,7 +213,6 @@ export function resetPinLocal(): void {
   lockingCount = 0;
   lockingDone = Promise.resolve();
   lastTurn = Promise.resolve();
-  memoryUnsure = false;
   try {
     window.localStorage.removeItem(UNSURE_KEY);
     window.localStorage.removeItem(LOCK_KEY);

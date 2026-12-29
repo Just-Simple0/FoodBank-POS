@@ -25,7 +25,7 @@ import { toastError, toastSuccess } from "../components/toast";
 import { cn } from "../lib/cn";
 import { shake } from "../lib/motion";
 import { useMeClient } from "./activeMe";
-import { canPinLogin, inPinTurn, markPinLocked, pinLockingSettled, pinUnsure, setPinUnsure, trackPinLocking, usePinLocking } from "./pinLocal";
+import { canPinLogin, clearPinUnsure, inPinTurn, markPinLocked, markPinUnsure, pinLockingSettled, pinUnsure, trackPinLocking, usePinLocking } from "./pinLocal";
 import { DigitBoxes } from "./DigitBoxes";
 import { useScanGuard } from "./scanGuard";
 import { DoorActions, DoorWait, StateLayout, whoOf } from "./StateScreen";
@@ -91,9 +91,10 @@ function StaffTag({ staff: s }: { staff: PinStaff }) {
  * 누가 쓰는지 고르고(AC-08) PIN을 넣는다(AC-09). 책임자만 쓰는 PC에는 고른 책임자만 나오고, 한 사람뿐이면 바로 PIN부터다.
  * 고를 수 있는 사람은 책임자에게 PIN을 받은 사용 중 직원이다. 5번 틀리면 그 직원은 책임자가 풀 때까지 이 PC에서 잠긴다.
  * 들어간 뒤 어느 화면을 열지는 Gate가 정한다(이 탭에서 쓰던 직원이면 보던 그대로, 아니면 오늘).
+ * blocked: 열린 세션이 있어도 이 브라우저에서는 열 수 없다(canPinLogin).
  * onStaff: 고를 수 있는 직원을 새로 받을 때마다 그 번호들을 알린다.
  */
-export function PinPickScreen({ pc, onStaff }: { pc: ThisPc; onStaff: (ids: number[]) => void }) {
+export function PinPickScreen({ pc, blocked, onStaff }: { pc: ThisPc; blocked: boolean; onStaff: (ids: number[]) => void }) {
   const qc = useMeClient();
   const staff = usePinStaff();
   const [chosen, setChosen] = useState<PinStaff | null>(null);
@@ -103,7 +104,7 @@ export function PinPickScreen({ pc, onStaff }: { pc: ThisPc; onStaff: (ids: numb
   /** 막 바코드가 찍혀 들어왔다. */
   const [scanned, setScanned] = useState(false);
   const locking = usePinLocking();
-  const [allowed] = useState(canPinLogin);
+  const [allowed, setAllowed] = useState(canPinLogin);
   const pinRef = useRef<HTMLInputElement>(null);
   const listRef = useRef<HTMLUListElement>(null);
   /** 고르기로 돌아오면 초점을 둘 직원. */
@@ -175,7 +176,7 @@ export function PinPickScreen({ pc, onStaff }: { pc: ThisPc; onStaff: (ids: numb
     let closed = false;
     await trackPinLocking(pinLock(sessionId).then(() => (closed = true)));
     const now = await askMe();
-    if (closed && now && now.state !== "ok") setPinUnsure(false);
+    if (closed && now && now.state !== "ok") clearPinUnsure();
   };
   // 확인하지 못한 채 새로 고쳤거나 다른 탭에서 닫힌 때.
   const closeFirst = useRef(close);
@@ -230,26 +231,27 @@ export function PinPickScreen({ pc, onStaff }: { pc: ThisPc; onStaff: (ids: numb
         await pinLockingSettled();
         if (!here()) return;
         left = pinUnsure();
-        setPinUnsure(true);
+        // 다른 탭에도 알릴 수 없으면 보내지 않는다.
+        if (!markPinUnsure()) return setAllowed(false);
         opened = (await pinLogin(picked.id, pin)).sessionId;
         // 그사이 넣을 사람이 바뀌었다. 화면에 보이는 사람이 아니므로 방금 연 세션을 닫는다.
         if (!here()) return drop(opened);
         const now = await askMe();
         if (!here()) return drop(opened);
-        if (now?.state === "ok" && now.pin.id === opened && now.user.id === picked.id) return setPinUnsure(false);
+        if (now?.state === "ok" && now.pin.id === opened && now.user.id === picked.id) return clearPinUnsure();
         // PIN은 맞았지만 내 상태를 새로 받지 못했거나 그사이 다른 탭에서 바뀌었다. PIN은 그대로 두어 다시 누르기만 하면 된다.
         setError("들어가지 못했어요. 다시 눌러 주세요.");
         if (!now) drop(opened);
         else {
           // 다른 직원을 고른 뒤에 늦게 열리지 않게 이 세션은 더 쓰지 않는다.
           markPinLocked(opened);
-          if (now.state !== "ok") setPinUnsure(false);
+          if (now.state !== "ok") clearPinUnsure();
         }
       } catch (err) {
         // 서버가 거절한 것이 아니면 세션이 열렸는지 모른다.
         if (opened !== null) drop(opened);
         else if (!(err instanceof ApiError && err.status >= 400 && err.status < 500)) tidy = close();
-        else if (!left) setPinUnsure(false);
+        else if (!left) clearPinUnsure();
         if (!here()) return;
         setPin("");
         if (err instanceof ApiError) {
@@ -273,7 +275,7 @@ export function PinPickScreen({ pc, onStaff }: { pc: ThisPc; onStaff: (ids: numb
   };
 
   // 탭끼리 순서를 지킬 수 없으면 앞 직원의 화면이 보일 수 있어, 아예 들어가지 않는다.
-  if (!allowed)
+  if (blocked || !allowed)
     return (
       <StateLayout
         {...layout}
