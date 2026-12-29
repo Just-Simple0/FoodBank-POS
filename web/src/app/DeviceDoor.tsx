@@ -187,7 +187,7 @@ function Already({ pc, onEnter }: { pc: ThisPc | null; onEnter: () => void }) {
       tag={<Tag tone="green">등록된 PC</Tag>}
       title="이미 등록된 PC예요"
       who={pc ? whoOf(pc) : undefined}
-      text={["이 링크는 아직 쓰지 않았어요. 등록할 PC에서 열어 주세요."]}
+      text={["이미 등록돼 있어서 이번에는 링크를 쓰지 않았어요."]}
     >
       <DoorActions>
         <Button autoFocus variant="primary" size="lg" keys={["Enter"]} onClick={onEnter}>

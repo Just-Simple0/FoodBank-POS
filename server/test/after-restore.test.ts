@@ -206,6 +206,7 @@ describe("DB 구조와 버전", () => {
         now: () => NOW,
         portInUse: async () => false,
         provision: async () => assert.fail("다시 설치는 DB를 새로 만들지 않는다"),
+        takeTurn: () => () => undefined,
         openDb: openAppDb,
         // 앱은 적용할 구조 변경이 없을 때만 켜진다(pos start).
         waitForHealth: async () => (await pendingMigrations(pool)).length === 0,

@@ -49,17 +49,17 @@ const remainingText = (err: ApiError, what: string) => {
  * 화면을 잠그고(세션 끝) 직원 고르기로 돌아간다.
  * 서버에 묻기 전에 먼저 이 세션을 가린다. 서버에 닿지 못하거나 오류가 나도 가린 채로 두어,
  * 공용 PC에서 앞 직원의 화면이 다시 보이지 않게 한다(새로 들어가면 세션이 바뀌어 풀린다).
+ * 잠그는 것은 누른 때의 세션뿐이다. 하던 일을 마저 보내는 사이 다른 탭에서 다음 직원이 들어왔으면 그 세션은 그대로 둔다.
  */
 export function useLockNow() {
   const qc = useMeClient();
-  return async () => {
-    const sessionId = qc.getQueryData<Me>(meKey)?.pin?.id;
+  return async (sessionId = qc.getQueryData<Me>(meKey)?.pin?.id) => {
     if (sessionId !== undefined) markPinLocked(sessionId);
     // 실패해도(이미 끝난 세션이거나 연결이 끊김) 화면은 위에서 이미 가렸다. 다음 확인에서 서버가 막는다.
     // 요청이 끝날 때까지 이 탭에서는 다음 로그인을 보내지 않는다(잠금과 로그인의 순서를 지키려고).
     // 창구에서 막 담은 것은 세션이 끝나기 전에 마저 보낸다(turn.ts). 화면은 이미 가려져 있다.
     const rest = currentTurn()?.finish();
-    await trackPinLocking(rest ? rest.then(pinLock) : pinLock());
+    await trackPinLocking(rest ? rest.then(() => pinLock(sessionId)) : pinLock(sessionId));
     await qc.invalidateQueries({ queryKey: meKey, exact: true });
   };
 }
@@ -127,7 +127,19 @@ export function PinPickScreen({ pc, onStaff }: { pc: ThisPc; onStaff: (ids: numb
   const picked = own ? (owner && !owner.locked ? owner : null) : still;
   const pickedId = picked?.id ?? null;
   const showList = !picked && list.length > 0;
+  // 목록을 새로 받아 넣을 사람이 바뀌었으면(한 사람만 쓰는 PC의 책임자가 바뀐 때) 앞사람의 칸에 적던 것을 이어 쓰지 않는다.
+  const [formOf, setFormOf] = useState(pickedId);
+  if (formOf !== pickedId) {
+    setFormOf(pickedId);
+    setPin("");
+    setError(null);
+    setScanned(false);
+    setPending(false);
+  }
+  /** 지금 칸에서 보낸 것만 결과를 보이려고 센다. */
+  const turn = useRef(0);
   useEffect(() => {
+    turn.current++;
     if (pickedId !== null) pinRef.current?.focus();
   }, [pickedId]);
   useEffect(() => {
@@ -177,15 +189,20 @@ export function PinPickScreen({ pc, onStaff }: { pc: ThisPc; onStaff: (ids: numb
       return;
     }
     setPending(true);
+    const mine = turn.current;
+    const here = () => mine === turn.current;
     try {
       // 앞 직원의 잠금 요청이 아직 가는 중이면 끝난 뒤에 들어간다.
       await pinLockingSettled();
+      if (!here()) return;
       await pinLogin(picked.id, pin);
       await qc.invalidateQueries({ queryKey: meKey, exact: true });
       // PIN은 맞았지만 내 상태를 새로 받지 못했다. PIN은 그대로 두어 다시 누르기만 하면 된다.
       const now = qc.getQueryState<Me>(meKey);
+      if (!here()) return;
       if (now?.status === "error" || now?.data?.state !== "ok") setError("들어가지 못했어요. 다시 눌러 주세요.");
     } catch (err) {
+      if (!here()) return;
       setPin("");
       if (err instanceof ApiError) {
         if (err.code === "WRONG_PIN") setError(remainingText(err, "PIN이"));
@@ -195,7 +212,7 @@ export function PinPickScreen({ pc, onStaff }: { pc: ThisPc; onStaff: (ids: numb
       if (err instanceof ApiError && (err.code === "WRONG_PIN" || err.code === "PIN_LOCKED")) shake(pinRef.current?.parentElement);
       pinRef.current?.focus();
     } finally {
-      setPending(false);
+      if (here()) setPending(false);
     }
   }
 

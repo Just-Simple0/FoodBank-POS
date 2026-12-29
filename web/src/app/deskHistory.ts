@@ -3,7 +3,7 @@
  * 그래서 브라우저의 칸(slot)은 자리로만 쓰고, 그 자리에 무엇을 적을지는 지금 쓰는 책상이 정한다.
  * - 잠그면 주소를 첫 화면으로 바꾼다(찾던 고객 이름이 주소에 있을 수 있다). 돌아오면 보던 주소를 되돌린다.
  * - 뒤로 가기로 다른 직원의 칸에 닿으면 그 주소를 열지 않고 내 기록으로 바꿔 적는다.
- * - 새로 고침 뒤에는 기억이 없으니, 내가 적은 칸(owner)이면 브라우저에 적힌 주소를 그대로 쓴다.
+ * - 새로 고침 뒤에는 기억이 없으니, 내가 적은 칸(owner)이면 브라우저에 적힌 주소를 그대로 쓴다. 다른 직원이 적은 칸이면 첫 화면에서 연다.
  * React Router에는 진짜 window 대신 필요한 것만 든 window를 준다.
  */
 interface Entry {
@@ -44,7 +44,10 @@ export class DeskHistory {
     start: string | null,
   ) {
     const was = slotState();
-    this.entries.set(0, start === null ? { url: here(), state: was && "idx" in was ? was : null } : { url: start, state: null });
+    // 다른 탭에서 직원이 바뀐 뒤 새로 고쳤거나 브라우저가 이 탭을 되살린 것이면, 앞 직원이 보던 주소다.
+    const others = was?.owner != null && was.owner !== owner;
+    if (start === null && !others) this.entries.set(0, { url: here(), state: was && "idx" in was ? was : null });
+    else this.entries.set(0, { url: start ?? home(), state: null });
     // 화살표 함수로 두어 아래 get state()가 이 객체의 것을 읽게 한다.
     const now = () => this.entries.get(this.at)!.state;
     const history = {

@@ -47,6 +47,7 @@ function start() {
 }
 
 beforeEach(async () => {
+  await quiet();
   await pool.query("TRUNCATE notifications, audit_logs, pin_sessions, device_invites, devices, users RESTART IDENTITY CASCADE");
   clock = Date.UTC(2026, 11, 29, 1, 0, 0);
   dump = undefined;
@@ -84,6 +85,27 @@ async function pinIn(b: Browser, userId: number) {
 }
 const refused = (r: request.Response) => [r.status, r.body.error];
 const count = async (sql: string) => (await pool.query<{ n: number }>(sql)).rows[0]!.n;
+const until = async (ok: () => Promise<boolean>) => {
+  for (let n = 0; n < 500 && !(await ok()); n++) await new Promise((r) => setTimeout(r, 10));
+};
+/** 연결이 끊긴 요청이 서버에서 마저 하던 일이 끝날 때까지. */
+const quiet = () => until(async () => !(await count("SELECT count(*) AS n FROM pg_stat_activity WHERE datname = current_database() AND state <> 'idle' AND pid <> pg_backend_pid()")));
+/** 다른 곳에서 sql을 저장하기 직전에 act가 와서 기다리고, 저장된 뒤에 이어지게 한다. meanwhile은 기다리는 동안 하는 일. */
+async function overtaken<T>(sql: string, act: () => PromiseLike<T>, meanwhile = () => {}): Promise<T> {
+  const c = await pool.connect();
+  try {
+    await c.query("BEGIN");
+    await c.query(sql);
+    const done = Promise.resolve(act());
+    done.catch(() => undefined);
+    await until(async () => (await count("SELECT count(*) AS n FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock'")) > 0);
+    meanwhile();
+    await c.query("COMMIT");
+    return await done;
+  } finally {
+    c.release();
+  }
+}
 
 describe("등록 안 된 요청(바깥 포트)", () => {
   it("화면 파일과 등록에 필요한 길 말고는, 있는 주소든 없는 주소든 어떤 요청이든 같은 답", async () => {
@@ -364,9 +386,40 @@ describe("등록 링크와 번호", () => {
     const forLee = await invite({ kind: "managers", name: "이책임 노트북", managerIds: [ids.lee] });
     await boss.patch(`/api/admin/users/${ids.lee}`, { role: "staff" });
     assert.deepEqual((await boss.get("/api/admin/device-invites")).body.invites, []);
+    // 만든 화면도 더 기다리지 않고, 그 이름으로 다시 만들 수 있다. 다시 책임자가 돼도 되살아나지 않는다.
+    for (const m of [byLee, forLee]) assert.equal((await boss.get(`/api/admin/device-invites/${m.invite.id}`)).body.invite.state, "cancelled");
+    assert.equal(await count("SELECT count(*) AS n FROM audit_logs WHERE type = 'device_invite_cancelled'"), 2);
+    await boss.patch(`/api/admin/users/${ids.lee}`, { role: "manager" });
     for (const m of [byLee, forLee]) assert.deepEqual(refused(await (await PublicBrowser.open(outside)).register({ token: m.token })), [400, "INVITE_INVALID"]);
     assert.equal(await count("SELECT count(*) AS n FROM devices WHERE kind <> 'main'"), 0);
+    await boss.patch(`/api/admin/users/${ids.lee}`, { role: "staff" });
     assert.deepEqual(refused(await boss.post("/api/admin/device-invites", { kind: "managers", name: "x", managerIds: [ids.lee] })), [409, "NOT_MANAGER"]);
+    await invite({ kind: "shared", name: "이책임 노트북" });
+  });
+
+  it("책임자를 삭제하거나 사용 중지해도 그 사람이 만든 링크와 그 사람만 쓸 링크가 함께 닫힌다. 남은 책임자가 있는 링크는 그대로", async () => {
+    for (const gone of [() => boss.patch(`/api/admin/users/${ids.lee}`, { status: "disabled" }), () => boss.post(`/api/admin/users/${ids.lee}/delete`)]) {
+      await pool.query("UPDATE users SET status = 'active' WHERE id = $1", [ids.lee]);
+      const only = await invite({ kind: "managers", name: "이책임 노트북", managerIds: [ids.lee] });
+      const both = await invite({ kind: "managers", name: "사무실 PC", managerIds: [ids.boss, ids.lee] });
+      assert.equal((await gone()).status, 200);
+      const { invites } = (await boss.get("/api/admin/device-invites")).body;
+      assert.deepEqual(invites.map((i: { id: number }) => i.id), [both.invite.id]);
+      assert.equal((await boss.get(`/api/admin/device-invites/${only.invite.id}`)).body.invite.state, "cancelled");
+      assert.equal((await boss.post(`/api/admin/device-invites/${both.invite.id}/cancel`)).status, 200);
+    }
+  });
+
+  it("만드는 사이 앱 주소가 닫히면 열 수 없는 링크를 주지 않고, 주소가 열리면 같은 이름으로 바로 다시 만든다", async () => {
+    const lock = "SELECT pg_advisory_xact_lock(hashtextextended('device-name', 0))";
+    const make = () => boss.post("/api/admin/device-invites", { kind: "shared", name: "창구 2번 PC" });
+    assert.deepEqual(refused(await overtaken(lock, make, () => (hub.publicOrigin = null))), [409, "NO_PUBLIC_URL"]);
+    assert.equal(await count("SELECT count(*) AS n FROM device_invites"), 0);
+    hub.publicOrigin = PUBLIC_ORIGIN;
+    // 만드는 사이 이름이 바뀌었으면 새 주소로 준다.
+    const moved = await overtaken(lock, make, () => (hub.publicOrigin = "https://new-name.example.ts.net"));
+    assert.equal(moved.status, 201);
+    assert.ok(moved.body.url.startsWith("https://new-name.example.ts.net/register#"), moved.body.url);
   });
 
   it("앱을 다시 시작하면 링크는 그대로 되고 번호는 못 쓴다", async () => {
@@ -613,6 +666,19 @@ describe("중지, 재연결, 삭제", () => {
           assert.equal(await done, false, `${what} ${where}`);
         }
       }
+      // 저장한 뒤 답을 만들다 실패해도 끊긴다.
+      await pool.query("UPDATE users SET status = 'active', role = 'manager', pin_hash = $2, pin_must_change = false WHERE id = $1", [ids.lee, hash]);
+      const b = await registered();
+      await pinIn(b, ids.lee);
+      const { done } = await download(b, servers[1]!, "main-pc.example.ts.net");
+      const real = pool.query.bind(pool);
+      pool.query = ((...a: Parameters<typeof real>) => (String(a[0]).includes("last_login_at") ? Promise.reject(new Error("DB 끊김")) : real(...a))) as typeof pool.query;
+      try {
+        assert.equal((await boss.patch(user, { status: "disabled" })).status, 500);
+      } finally {
+        pool.query = real;
+      }
+      assert.equal(await done, false);
     } finally {
       for (const s of servers) (s.closeAllConnections(), s.close());
     }
@@ -640,8 +706,68 @@ describe("중지, 재연결, 삭제", () => {
       // 처리 중이던 요청은 연결째 끊기기도 한다(null).
       for (const t of tries) assert.ok(!t || t.status === 200 || refused(t).join() === "401,DEVICE_SESSION", JSON.stringify(t?.body));
       // 연결이 끊겨도 서버가 하던 로그인은 이어진다. 끝난 뒤에 본다.
-      for (let n = 0; n < 200 && (await count("SELECT count(*) AS n FROM pg_stat_activity WHERE datname = current_database() AND state <> 'idle' AND pid <> pg_backend_pid()")); n++) await new Promise((r) => setTimeout(r, 10));
+      await quiet();
       assert.equal(await count(`SELECT count(*) AS n FROM pin_sessions WHERE ended_at IS NULL AND device_id = ${pc.deviceId}`), 0);
+    }
+  });
+});
+
+describe("일하는 사이 책임자가 아니게 됐거나 쓰던 PC가 멈췄으면", () => {
+  it("이미 보낸 관리 요청도 저장하지 않는다", async () => {
+    const pc = await registered();
+    const other = await registered({ kind: "shared", name: "창구 3번 PC" });
+    assert.equal((await boss.post(`/api/admin/devices/${other.deviceId}/suspend`)).status, 200);
+    const made = await invite({ kind: "shared", name: "창구 4번 PC" });
+    const { rows } = await pool.query<{ id: number }>("INSERT INTO approvals(type, target_id, payload, requested_by) VALUES ('customer_update', '1', '{}', 'main-pc:3') RETURNING id");
+    const { cutoff, phrase } = (await boss.get("/api/admin/cleanup/records")).body;
+    await pinIn(pc, ids.lee);
+    const main = boss;
+    const kim = `/api/admin/users/${ids.kim}`;
+    const asks: [string, object?, "patch"?][] = [
+      ["/api/admin/device-invites", { kind: "shared", name: "새 PC" }],
+      ["/api/admin/device-invites", { deviceId: other.deviceId }],
+      [`/api/admin/device-invites/${made.invite.id}/cancel`],
+      [`/api/admin/devices/${other.deviceId}`, { name: "다른 이름" }, "patch"],
+      [`/api/admin/devices/${other.deviceId}`, { kind: "managers", managerIds: [ids.lee] }, "patch"],
+      [`/api/admin/devices/${other.deviceId}/resume`],
+      [`/api/admin/devices/${other.deviceId}/delete`],
+      ["/api/admin/users", { name: "새 직원", role: "manager", pin: "135790" }],
+      [kim, { role: "manager" }, "patch"],
+      [`${kim}/delete`],
+      [`${kim}/pin`, { pin: "135790" }],
+      [`${kim}/pin/unlock`],
+      [`/api/admin/approvals/${rows[0]!.id}/approve`, {}],
+      [`/api/admin/approvals/${rows[0]!.id}/reject`, {}],
+      ["/api/admin/cleanup/records", { confirm: phrase, cutoff, customers: [] }],
+    ];
+    const state = async () =>
+      (await pool.query("SELECT (SELECT json_agg(u ORDER BY id) FROM (SELECT id, display_name, role, status, pin_hash FROM users) u) AS u, (SELECT json_agg(d ORDER BY id) FROM (SELECT id, name, kind, status FROM devices) d) AS d, (SELECT json_agg(i ORDER BY id) FROM (SELECT id, cancelled_at FROM device_invites) i) AS i, (SELECT status FROM approvals) AS a, (SELECT count(*) FROM audit_logs WHERE type NOT LIKE 'pin%') AS l")).rows[0];
+    const before = await state();
+    for (const [path, body, how] of asks) {
+      const role = (r: string) => `UPDATE users SET role = '${r}' WHERE id = ${ids.boss}`;
+      assert.deepEqual(refused(await overtaken(role("staff"), () => main[how ?? "post"](path, body))), [403, "MANAGER_ONLY"], path);
+      await pool.query(role("manager"));
+      // 쓰던 PC를 중지한 것도 같다. 답을 받기 전에 확인하는 곳이 막는다.
+      const stop = `WITH p AS (UPDATE pin_sessions SET ended_at = now(), end_reason = 'device_suspended' WHERE device_id = ${pc.deviceId} AND ended_at IS NULL RETURNING id), d AS (UPDATE devices SET status = 'suspended', session_epoch = session_epoch + 1 WHERE id = ${pc.deviceId}) SELECT id FROM p`;
+      const r = await overtaken(stop, () => pc[how ?? "post"](path, body));
+      assert.ok(r.status === 403 && r.body.error === "PIN_REQUIRED", `${path} ${r.status} ${JSON.stringify(r.body)}`);
+      await pool.query("UPDATE devices SET status = 'active' WHERE id = $1", [pc.deviceId]);
+      assert.equal((await pc.renew()).status, 200);
+      await pinIn(pc, ids.lee);
+    }
+    assert.deepEqual(await state(), before);
+  });
+
+  it("두 책임자가 서로의 PC를 동시에 중지해도 한쪽만 되고, 서로 기다리다 실패하지 않는다", async () => {
+    for (let i = 0; i < 10; i++) {
+      const [a, b] = [await registered(), await registered()];
+      await pinIn(a, ids.boss);
+      await pinIn(b, ids.lee);
+      const stop = (by: PublicBrowser, id: number) => by.post(`/api/admin/devices/${id}/suspend`).catch(() => null);
+      const both = await Promise.all([stop(a, b.deviceId), stop(b, a.deviceId)]);
+      await quiet();
+      for (const r of both) assert.ok(!r || [200, 401, 403].includes(r.status), JSON.stringify(r?.body));
+      assert.equal(await count(`SELECT count(*) AS n FROM devices WHERE status = 'suspended' AND id IN (${a.deviceId}, ${b.deviceId})`), 1);
     }
   });
 });
@@ -839,6 +965,21 @@ describe("쓰는 사람 바꾸기", () => {
     }
     assert.deepEqual(refused(await patch((await listed(pc.deviceId)).id - 1, { kind: "managers", managerIds: [ids.boss] })), [409, "MAIN_PC"]);
     assert.deepEqual([(await listed(pc.deviceId)).kind, (await listed(pc.deviceId)).name], ["shared", "창구 2번 PC"]);
+  });
+
+  it("화면이 보고 고친 뒤 다른 책임자가 바꿨으면 저장하지 않는다. 바꾸려던 것과 이미 같으면 된 것이다(답을 못 받고 다시 보낸 때)", async () => {
+    const next = { kind: "managers", managerIds: [ids.lee, ids.boss] };
+    for (const pc of [await registered(), await managersPc()]) {
+      const now = async () => ((d) => ({ kind: d.kind, managerIds: d.managers.map((m: { id: number }) => m.id) }))(await listed(pc.deviceId));
+      const seen = await now();
+      for (const was of [{ kind: "managers", managerIds: [ids.kim] }, { kind: "managers", managerIds: [] }, { kind: seen.kind === "shared" ? "managers" : "shared", managerIds: [] }]) {
+        assert.deepEqual(refused(await patch(pc.deviceId, { ...next, was })), [409, "DEVICE_CHANGED"]);
+      }
+      assert.deepEqual(await now(), seen);
+      assert.equal((await patch(pc.deviceId, { ...next, was: seen })).status, 200);
+      assert.equal((await patch(pc.deviceId, { ...next, was: seen })).status, 200);
+      assert.deepEqual(refused(await patch(pc.deviceId, { kind: "shared", was: seen })), [409, "DEVICE_CHANGED"]);
+    }
   });
 
   it("지금 쓰는 PC에서 본인은 뺄 수 없다. 메인 PC에서는 된다", async () => {

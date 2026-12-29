@@ -910,6 +910,7 @@ describe("승인 요청", () => {
     const u = userEvent.setup();
     server([approval({})]);
     const { qc } = renderApp("/admin");
+    await screen.findByRole("navigation", { name: "메뉴" });
     const keys = [["customers", "list"], ["products", "all"], ["provisions", "x"], ["stats", "x"], ["dashboard", "x"], ["category-policies"]];
     for (const k of keys) qc.setQueryData(k, {});
     await u.click(await screen.findByRole("button", { name: "고객 등록(박구름) 승인" }));

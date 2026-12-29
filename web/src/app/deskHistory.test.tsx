@@ -115,6 +115,24 @@ describe("직원마다 따로 갖는 주소", () => {
     expect(at()).toBe("/customers?q=김하늘");
   });
 
+  it("새로 고친 탭의 주소가 다른 직원이 보던 것이면 열지 않고 첫 화면에서 시작한다", async () => {
+    const { pc } = office(LISTS);
+    const first = start("/customers?q=김하늘");
+    await title("고객");
+    first.unmount();
+    // 브라우저가 이 탭을 재워 둔 사이 다른 탭에서 직원이 바뀌었다.
+    window.history.replaceState({ slot: 0, owner: "2:7.0" }, "", "/customers?q=김하늘");
+    pc.me = pc.as(4);
+    render(
+      <QueryClientProvider client={createQueryClient()}>
+        <App />
+      </QueryClientProvider>,
+    );
+    await title("오늘");
+    expect(at()).toBe("/");
+    expect(JSON.stringify(window.history.state)).not.toContain('"2:7.0"');
+  });
+
   it("PIN으로 막 들어오면 주소창의 깊은 주소가 아니라 오늘이다", async () => {
     const u = userEvent.setup();
     office(LISTS, null);

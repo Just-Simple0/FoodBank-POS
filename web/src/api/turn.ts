@@ -6,7 +6,7 @@ export interface TurnWork {
   resume(): void;
   /** 마저 보내기가 끝났거나 더 보낼 수 없을 때. 그 뒤로는 돌아올 때까지 아무것도 내보내지 않는다. */
   done(): Promise<void>;
-  /** 아직 보내지 못한 것이 있는지. */
+  /** 아직 보내지 못했거나, 보냈는데 됐는지 모르는 것이 있는지. */
   unsent(): boolean;
 }
 

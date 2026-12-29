@@ -82,6 +82,7 @@ describe("상품 목록과 판", () => {
     const user = userEvent.setup();
     routes();
     const { router } = renderApp("/");
+    await screen.findByRole("navigation", { name: "메뉴" });
     await act(() => router.navigate("/products"));
     await user.click(await screen.findByText("쌀 10kg"));
     await panel();

@@ -19,12 +19,8 @@ function renderAppLink(url: string, icon: string | null): string {
   return ["[InternetShortcut]", `URL=${url}`, ...(icon ? [`IconFile=${icon}`, "IconIndex=0"] : []), LINK_MARK, "Shortcut=1", ""].join("\r\n");
 }
 
-/** 우리가 만든 바로가기인지: 표시가 있거나, 예전 버전이 만든 모양(*.ts.net 주소 한 줄뿐). */
-function isOurs(text: string): boolean {
-  if (text.includes(LINK_MARK)) return true;
-  const lines = text.split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
-  return lines.length === 2 && lines[0] === "[InternetShortcut]" && /^URL=https:\/\/[a-z0-9.-]+\.ts\.net(:\d+)?\/$/i.test(lines[1]!);
-}
+/** 우리가 만든 바로가기인지는 표시로만 안다. 주소의 모양은 다른 서비스의 바로가기와 가릴 수 없다. */
+const isOurs = (text: string) => text.split(/\r?\n/).some((l) => l.trim() === LINK_MARK);
 
 /** 업데이트할 때: 우리가 만든 바로가기가 있으면 지금 주소로 고친다. 없거나(지웠거나) 남의 것이면 그대로 둔다. */
 export function refreshAppLink(dir: string, url: string, installRoot: string | null): boolean {

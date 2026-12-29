@@ -82,7 +82,7 @@ export function PinIdleLock({ sessionId, idleMs }: { sessionId: number; idleMs: 
       if (locked) return;
       locked = true;
       setLeft(null);
-      void latest.current.lockNow();
+      void latest.current.lockNow(sessionId);
     };
 
     /** 잠길 때까지 남은 시간. 다른 탭에서 손댄 것도 본다. */

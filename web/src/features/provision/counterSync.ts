@@ -388,7 +388,11 @@ export class CounterSync {
     if (!this.posting) this.schedule(0);
   }
   unsent(): boolean {
-    return this.pending.length > 0;
+    return this.pending.length > 0 || this.recordOpen();
+  }
+  /** 보내는 중이거나 됐는지 아직 모르는 기록이 있는지. 요청 번호가 이 화면에만 있어, 버리면 다시 확인할 길이 없다. */
+  private recordOpen(): boolean {
+    return [...this.jobs.values()].some((j) => j.sending || j.unanswered);
   }
   /** 더는 내보내지 않는다. 가는 중이던 것의 답은 버리고, 돌아오면 같은 번호로 다시 보내 결과를 안다. */
   private cut() {
@@ -625,8 +629,7 @@ export class CounterSync {
 
   /** 지금 창을 닫으면 잃는 것이 있는지(기록을 보내는 중이거나 됐는지 아직 모르거나, 끊겼거나, 앞의 답을 알아야 보낼 수 있는 것이 있음). */
   wouldLose(): boolean {
-    // 답을 못 받은 기록은 요청 번호가 이 화면에만 있다. 닫으면 됐는지 다시 확인할 길이 없다.
-    if ([...this.jobs.values()].some((j) => j.sending || j.unanswered)) return true;
+    if (this.recordOpen()) return true;
     return this.pending.length > 0 && (this.fails > 0 || this.parked || this.away !== null || this.batch(false).ops.length < this.pending.length);
   }
   /** 창을 닫는 순간 아직 못 보낸 것. 답은 못 받지만 번호가 있어 두 번 담기지 않는다. */

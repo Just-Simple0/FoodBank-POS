@@ -21,7 +21,7 @@ import { STALE_MS } from "./update-status.js";
 const LOCK_FILE = "update.lock";
 export const GUARD_FILE = "update.lock.guard";
 /** libuv(Windows)의 UV_FS_O_EXLOCK: 나눠 쓰기 없이 연다. 열려 있는 동안 다른 열기는 EBUSY. */
-const UV_FS_O_EXLOCK = 0x10000000;
+export const UV_FS_O_EXLOCK = 0x10000000;
 const GUARD_TRIES = 25;
 const GUARD_WAIT_MS = 20;
 /** 반쯤 쓴 잠금 파일을 버려진 것으로 보기까지(쓰는 중인 다른 프로세스를 기다린다). */

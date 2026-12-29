@@ -353,6 +353,37 @@ describe("못 보낸 것", () => {
     await waitFor(() => expect(counter.cart(SKY)).toEqual([["쌀 4kg", 1], ["두유", 1]]));
   }, 20_000);
 
+  it("담은 것은 다 보냈어도 기록이 됐는지 모르는 직원의 화면은 네 사람이 넘게 쓰고 가도 버리지 않고, 돌아오면 같은 번호로 확인한다", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"], shouldAdvanceTime: true });
+    const u = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+    counter.apply([{ type: "add_line", visitorId: counter.visitors[0]!.id, productId: 1, delta: 1 }] as never, LEE);
+    const { desks } = open();
+    await choose("김하늘");
+    await waitFor(() => expect(shown()).toEqual([["쌀 4kg", 1]]));
+    const real = globalThis.fetch;
+    let first = true;
+    vi.stubGlobal("fetch", async (url: string, init?: RequestInit) => {
+      if (url !== "/api/provisions" || !first) return real(url, init);
+      first = false;
+      await real(url, init);
+      return new Promise<Response>(() => {});
+    });
+    fireEvent.click(screen.getByRole("button", { name: /^제공 기록/ }));
+    await u.click(document.querySelector<HTMLElement>('[data-part="lock"]')!);
+    await act(() => vi.advanceTimersByTimeAsync(11_000));
+    await waitFor(() => expect(log.at(-1)).toBe("잠금 2"));
+    for (const name of ["박관리", "정도움", "한보탬", "오나눔"]) {
+      await enterAs(u, name);
+      await lockNow(u);
+    }
+    expect(toasts()).toBe(0);
+    await enterAs(u, "이사무");
+    expect(desks).toHaveLength(5);
+    await act(() => vi.advanceTimersByTimeAsync(3_000));
+    expect(await screen.findByText("김하늘님 제공을 기록했어요(7점).")).toBeInTheDocument();
+    expect(counter.recorded.size).toBe(1);
+  }, 20_000);
+
   it("창을 닫으려 하면 잠긴 화면에서도 브라우저가 묻게 한다", async () => {
     const u = userEvent.setup();
     await offlineThenLock(u);

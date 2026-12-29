@@ -10,6 +10,8 @@ import { dummyPinHash, newSessionToken, tokenHash, verifyPin } from "../pin.js";
 import { clearPinTries, countWrongPin, LOCKED_HERE, lockedHere, pinLocked } from "../pin-lock.js";
 import { readPinCookie, setPinCookie } from "../pin-session.js";
 
+/** sessionId: 잠그려고 한 그 세션. 요청이 늦게 닿아 이미 다음 직원이 들어와 있으면 그 직원의 세션은 끝내지 않는다. */
+const lockBody = z.object({ sessionId: rowId.optional() });
 const loginBody = z.object({ userId: rowId, pin: z.string().max(32) });
 
 /**
@@ -104,15 +106,16 @@ export function pinRouter(pool: Pool, deps: AccessDeps, now: () => Date): Router
   // 그사이 같은 브라우저(다른 탭 포함)에서 들어간 다음 직원의 새 쿠키를 지워 버리기 때문이다.
   r.post("/lock", async (req, res) => {
     const token = readPinCookie(req, deps.origin);
+    const { sessionId } = lockBody.parse(req.body ?? {});
     if (token) {
       const at = now();
       await withTx(pool, async (c) => {
         const { rows } = await c.query<{ id: number; user_id: number; device_id: number; login: string | null }>(
           `UPDATE pin_sessions s SET ended_at = $2, end_reason = 'lock'
              FROM users u
-            WHERE s.token_hash = $1 AND s.ended_at IS NULL AND u.id = s.user_id
+            WHERE s.token_hash = $1 AND ($3::bigint IS NULL OR s.id = $3) AND s.ended_at IS NULL AND u.id = s.user_id
             RETURNING s.id, s.user_id, s.device_id, u.tailscale_login AS login`,
-          [tokenHash(token), at],
+          [tokenHash(token), at, sessionId ?? null],
         );
         const s = rows[0];
         if (s) await audit(c, "pin_lock", s.login, { user_id: s.user_id, device_id: s.device_id, pin_session_id: s.id });

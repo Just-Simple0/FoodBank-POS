@@ -421,6 +421,19 @@ describe("직원 고르기와 PIN", () => {
     assert.equal(me.body.user.id, managerId);
   });
 
+  it("잠그려던 세션이 아니면 끝내지 않는다. 앞 직원의 요청이 다음 직원의 쿠키로 나가도 새 세션은 그대로다", async () => {
+    const { main, staffId, managerId } = await setup();
+    await login(main, staffId, "111111", "482913");
+    const first = (await main.get("/api/me")).body.pin.id;
+    await login(main, managerId, "222222");
+    const second = (await main.get("/api/me")).body.pin.id;
+    assert.equal((await main.post("/api/pin/lock", { sessionId: first })).status, 200);
+    assert.equal((await main.get("/api/me")).body.pin?.id, second);
+    assert.equal((await main.post("/api/pin/lock", { sessionId: "x" })).status, 400);
+    assert.equal((await main.post("/api/pin/lock", { sessionId: second })).status, 200);
+    assert.equal((await main.get("/api/me")).body.state, "pin_required");
+  });
+
   it("PIN 세션은 연 PC에서만 통한다: 메인 PC와 다른 PC 사이로 쿠키를 옮겨도 못 쓴다", async () => {
     const { boss, main, staffId } = await setup();
     await login(main, staffId, "111111", "482913");
