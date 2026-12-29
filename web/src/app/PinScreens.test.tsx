@@ -403,7 +403,7 @@ describe("책임자만 쓰는 PC", () => {
       await act(() => new Promise((r) => setTimeout(r, 30)));
       expect(waiting).toHaveLength(2);
       state = { ...me({ user: { id: 6, displayName: "최관리", role: "manager", status: "active" } }), device: own.device } as Me;
-      await act(async () => waiting[1]!({ status: 200, body: { ok: true } }));
+      await act(async () => waiting[1]!({ status: 200, body: { ok: true, sessionId: 41 } }));
       await waitFor(() => expect(waiting).toHaveLength(3));
       expect(screen.getByRole("heading", { name: "정관리님, PIN을 넣으세요" })).toBeInTheDocument();
       const order = calls.map((c) => c.url).filter((x) => x === "/api/pin/login" || x === "/api/pin/lock");
@@ -416,6 +416,97 @@ describe("책임자만 쓰는 PC", () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+
+  describe("늦게 열린 앞사람의 세션", () => {
+    const lee: PinStaff = { id: 5, name: "정관리", role: "manager", locked: false };
+    const choi: PinStaff = { id: 6, name: "최관리", role: "manager", locked: false };
+    const inside = (id: number, s: PinStaff): Me => ({ ...me({ user: { id: s.id, displayName: s.name, role: "manager", status: "active" } }), device: own.device, pin: { id, mustChange: false, idleMs: 5 * MIN } }) as Me;
+    const nav = () => screen.queryByRole("navigation", { name: "메뉴" });
+    type Answer = { status: number; body: unknown };
+
+    /** 정관리의 PIN을 보내 둔 채 쓸 사람이 최관리로 바뀐 화면. */
+    async function overtaken(lock: () => Answer | Promise<Answer>) {
+      vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"], shouldAdvanceTime: true });
+      const u = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+      const at = { staff: [lee], me: own as Me };
+      const waiting: ((r: Answer | Promise<Answer>) => void)[] = [];
+      const routes = () => ({
+        "GET /api/me": () => ({ body: at.me }),
+        "GET /api/pin/staff": () => ({ body: { staff: at.staff } }),
+        "POST /api/pin/lock": lock,
+        "POST /api/pin/login": () => new Promise<Answer>((r) => waiting.push(r)),
+      });
+      const { calls } = mockFetch(routes());
+      renderApp();
+      await screen.findByRole("heading", { name: "정관리님, PIN을 넣으세요" });
+      await u.keyboard("111111{Enter}");
+      await waitFor(() => expect(waiting).toHaveLength(1));
+      const minute = () => act(async () => void (await vi.advanceTimersByTimeAsync(60_100)));
+      at.staff = [choi];
+      await minute();
+      await screen.findByRole("heading", { name: "최관리님, PIN을 넣으세요" });
+      return { u, at, calls, minute, answer: (r: Answer | Promise<Answer>) => act(async () => waiting.at(-1)!(r)), waiting };
+    }
+    /** 새로 고침: 화면과 메모리는 사라지고 브라우저 저장소만 남는다. */
+    const reload = async () => {
+      cleanup();
+      const kept = [window.localStorage, window.sessionStorage].map((from) => ({ from, items: Object.entries(from) as [string, string][] }));
+      resetPinLocal();
+      for (const { from, items } of kept) for (const [k, v] of items) from.setItem(k, v);
+      renderApp();
+      await screen.findByRole("heading", { name: "최관리님, PIN을 넣으세요" });
+    };
+    const shut = async (minute: () => Promise<void>) => {
+      await minute();
+      expect(nav()).toBeNull();
+      expect(screen.getByRole("heading", { name: "최관리님, PIN을 넣으세요" })).toBeInTheDocument();
+    };
+
+    it("답이 오기 전에 서버가 세션이 있다고 해도 열지 않는다", async () => {
+      const { at, answer, minute, u, waiting } = await overtaken(() => ({ status: 200, body: { ok: true } }));
+      at.me = inside(41, lee);
+      await shut(minute);
+      await answer({ status: 200, body: { ok: true, sessionId: 41 } });
+      await shut(minute);
+      // 지금 사람의 것은 들어간다.
+      await u.keyboard("222222{Enter}");
+      await waitFor(() => expect(waiting).toHaveLength(2));
+      at.me = inside(42, choi);
+      await answer({ status: 200, body: { ok: true, sessionId: 42 } });
+      await waitFor(() => expect(nav()).not.toBeNull());
+    });
+
+    it("닫는 중이거나 닫지 못했어도 열지 않는다. 새로 고쳐도 같다", async () => {
+      let fail = (_: Error) => {};
+      const { at, answer, minute } = await overtaken(() => new Promise<Answer>((_, no) => (fail = no)));
+      at.me = inside(41, lee);
+      await answer({ status: 200, body: { ok: true, sessionId: 41 } });
+      await shut(minute);
+      await act(async () => fail(new TypeError("Failed to fetch")));
+      await shut(minute);
+      await reload();
+      await shut(minute);
+    });
+
+    it("로그인의 답을 받지 못했으면 세션을 닫을 때까지, 새로 고쳐도 열지 않는다", async () => {
+      let ok = false;
+      const { at, answer, minute, calls } = await overtaken(() => {
+        if (!ok) throw new TypeError("Failed to fetch");
+        at.me = own;
+        return { status: 200, body: { ok: true } };
+      });
+      at.me = inside(41, lee);
+      await answer(Promise.reject(new TypeError("Failed to fetch")));
+      await shut(minute);
+      const locks = () => calls.filter((c) => c.url === "/api/pin/lock").length;
+      expect(locks()).toBe(1);
+      ok = true;
+      await reload();
+      await waitFor(() => expect(window.sessionStorage.getItem("pos.pin.unsure")).toBeNull());
+      expect(locks()).toBeGreaterThan(1);
+      await shut(minute);
+    });
   });
 
   it("여럿이면 그 사람들만 고르고, 고르는 사이 이름이 바뀌면 따라가며 삭제되면 고르기로 돌아간다", async () => {
