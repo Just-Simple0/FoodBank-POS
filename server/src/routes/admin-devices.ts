@@ -59,7 +59,7 @@ export function adminDevicesRouter(pool: Pool, deps: AccessDeps, now: () => Date
 
   r.post("/devices/:id/resume", async (req, res) => {
     const { id } = idParam.parse(req.params);
-    await resumeDevice(pool, req.access!, id);
+    await resumeDevice(pool, req.access!, id, now());
     res.json({ device: await one(id, req.access!.device.id) });
   });
 

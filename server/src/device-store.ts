@@ -117,7 +117,7 @@ export async function createInvite(
     let name: string;
     let managers: Person[];
     if ("deviceId" in body) {
-      const d = await lockDevice(c, body.deviceId, by);
+      const d = await lockDevice(c, body.deviceId, { by, now });
       if (d.kind === "main") throw new HttpError(409, "MAIN_PC", "메인 PC는 등록하지 않아도 돼요.");
       managers = await managersOf(c, d);
       if (d.kind === "managers" && !(await someoneMayUse(c, d.id))) throw new HttpError(409, "NOT_MANAGER", "이 PC를 쓸 책임자가 없어요. 쓰는 사람을 먼저 바꾸세요.");
@@ -127,7 +127,7 @@ export async function createInvite(
       ({ kind, name } = body);
       await checkName(c, name, now);
       managers = await lockManagers(c, by.user.id, body.managerIds);
-      await stillManager(c, by);
+      await stillManager(c, by, now);
     }
     const target = "deviceId" in body ? body.deviceId : null;
     const { rows } = await c.query<{ id: number }>(
@@ -201,7 +201,7 @@ export async function cancelInvite(pool: Pool, hub: AccessHub, by: By, id: numbe
         WHERE id = $1 AND used_at IS NULL AND cancelled_at IS NULL AND expires_at > $2 RETURNING id, token_hash`,
       [id, now, by.user.id],
     );
-    await stillManager(c, by);
+    await stillManager(c, by, now);
     if (!rows[0]) throw new HttpError(409, "INVITE_CLOSED", "이미 쓰였거나 끝난 등록 링크예요.");
     await auditCancelled(c, by.user, id);
     return rows;
@@ -412,12 +412,12 @@ interface LockedDevice {
 }
 
 /**
- * 기기 줄을 잡는다. by를 주면 그 책임자가 지금도 이 일을 할 수 있는지 함께 본다(직원 줄을 먼저 잡는다).
+ * 기기 줄을 잡는다. as를 주면 그 책임자가 지금도 이 일을 할 수 있는지 함께 본다(직원 줄을 먼저 잡는다).
  * 직원 로그인이 직원 → 기기 순서로 잡으므로, 거꾸로 잡으면 그 책임자가 이 PC에 PIN을 넣는 순간 중지가 서로 기다리다 실패한다.
- * by가 없으면 부르는 쪽이 직원 줄을 먼저 잡아 두어야 한다.
+ * as가 없으면 부르는 쪽이 직원 줄을 먼저 잡아 두어야 한다.
  */
-async function lockDevice(c: Client, id: number, by: By | null = null): Promise<LockedDevice> {
-  if (by) await stillManager(c, by, { deviceId: id });
+async function lockDevice(c: Client, id: number, as: { by: By; now: Date } | null = null): Promise<LockedDevice> {
+  if (as) await stillManager(c, as.by, as.now, { deviceId: id });
   const { rows } = await c.query<LockedDevice>(
     "SELECT id, kind, name, status, key_id FROM devices WHERE id = $1 AND status <> 'deleted' FOR UPDATE",
     [id],
@@ -455,7 +455,7 @@ export async function updateDevice(pool: Pool, hub: AccessHub, by: By, id: numbe
     // 직원 줄을 기기 줄보다 먼저 잡는다. 아직 잡지 않은 채 읽은 옛 명단은 고를 수 있는 사람을 가리는 데만 쓴다.
     const { rows: was } = await c.query<{ user_id: number }>("SELECT user_id FROM device_managers WHERE device_id = $1", [id]);
     const managers = patch.managerIds && (await lockManagers(c, by.user.id, patch.managerIds, was.map((m) => m.user_id)));
-    const d = await lockDevice(c, id, by);
+    const d = await lockDevice(c, id, { by, now });
     let next = d;
     if (name !== undefined && name !== d.name) {
       await c.query("UPDATE devices SET name = $2 WHERE id = $1", [id, name]);
@@ -501,7 +501,7 @@ function checkStoppable(d: { id: number; kind: DeviceKind }, currentId: number):
 export async function suspendDevice(pool: Pool, hub: AccessHub, by: By, id: number, now: Date): Promise<void> {
   const closed = await withTx(pool, async (c) => {
     const waiting = await closeReregister(c, by, id, now);
-    const d = await lockDevice(c, id, by);
+    const d = await lockDevice(c, id, { by, now });
     checkStoppable(d, by.device.id);
     if (d.status === "suspended") throw new HttpError(409, "UNCHANGED", "이미 중지한 PC예요.");
     await c.query("UPDATE devices SET status = 'suspended', session_epoch = session_epoch + 1, stopped_by = $2, stopped_at = $3 WHERE id = $1", [id, by.user.id, now]);
@@ -513,9 +513,9 @@ export async function suspendDevice(pool: Pool, hub: AccessHub, by: By, id: numb
   hub.cut(id);
 }
 
-export async function resumeDevice(pool: Pool, by: By, id: number): Promise<void> {
+export async function resumeDevice(pool: Pool, by: By, id: number, now: Date): Promise<void> {
   await withTx(pool, async (c) => {
-    const d = await lockDevice(c, id, by);
+    const d = await lockDevice(c, id, { by, now });
     if (d.status !== "suspended") throw new HttpError(409, "UNCHANGED", "중지한 PC가 아니에요.");
     await c.query("UPDATE devices SET status = 'active', stopped_by = NULL, stopped_at = NULL WHERE id = $1", [id]);
     await audit(c, "device_resumed", by.user.tailscale_login, await about(c, d));
@@ -526,7 +526,7 @@ export async function resumeDevice(pool: Pool, by: By, id: number): Promise<void
 export async function deleteDevice(pool: Pool, hub: AccessHub, by: By, id: number, now: Date): Promise<void> {
   const { keyId, closed } = await withTx(pool, async (c) => {
     const waiting = await closeReregister(c, by, id, now);
-    const d = await lockDevice(c, id, by);
+    const d = await lockDevice(c, id, { by, now });
     checkStoppable(d, by.device.id);
     await c.query(
       `UPDATE devices SET status = 'deleted', session_epoch = session_epoch + 1, public_key = NULL, key_id = NULL, stopped_by = $2, stopped_at = $3
