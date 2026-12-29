@@ -133,14 +133,14 @@ begin
       exit;
     end;
     SuppressibleMsgBox('FoodBank POS가 이미 설치돼 있어요.' + #13#10#13#10 +
-      '업데이트는 책임자 화면(관리 → 알림)의 프로그램 버전에서 하거나, 관리자 권한 PowerShell에서 pos update로 하세요.',
+      '업데이트는 책임자 화면(관리 → 알림)의 프로그램 버전에서 하거나,' + #13#10 + '관리자 권한 PowerShell에서 pos update로 하세요.',
       mbInformation, MB_OK, IDOK);
     Result := False;
   end
   else if DirExists(ExpandConstant('{commonappdata}\scoop\apps\pos')) then
   begin
-    SuppressibleMsgBox('이 PC에는 예전 방식(Scoop)으로 설치한 FoodBank POS가 있어요. Scoop 설치는 더 이상 쓰지 않아요.' + #13#10#13#10 +
-      'docs/install.md의 "예전 설정에서 옮기기"를 따라 Scoop 설치를 정리한 뒤 이 설치 파일을 다시 실행하세요.', mbInformation, MB_OK, IDOK);
+    SuppressibleMsgBox('이 PC에는 예전 방식(Scoop)으로 설치한 FoodBank POS가 있어요.' + #13#10 + 'Scoop 설치는 더 이상 쓰지 않아요.' + #13#10#13#10 +
+      'docs/install.md의 "예전 설정에서 옮기기"를 따라 Scoop 설치를 정리한 뒤' + #13#10 + '이 설치 파일을 다시 실행하세요.', mbInformation, MB_OK, IDOK);
     Result := False;
   end
   else
@@ -312,6 +312,6 @@ begin
     RemoveFromPath(ExpandConstant('{app}\app'));
     DeleteAppLink;
     if not UninstallSilent then
-      MsgBox('프로그램을 지웠어요. 데이터·설정·백업은 ' + ExpandConstant('{commonappdata}\FoodBankPOS') + '에 그대로 있어요.', mbInformation, MB_OK);
+      MsgBox('프로그램을 지웠어요.' + #13#10 + '데이터·설정·백업은 ' + ExpandConstant('{commonappdata}\FoodBankPOS') + '에 그대로 있어요.', mbInformation, MB_OK);
   end;
 end;

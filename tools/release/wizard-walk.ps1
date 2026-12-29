@@ -122,7 +122,13 @@ $script:shots = 0
 # 더 긴 숫자나 시각의 소수점 아래(12:00:00.482915)가 우연히 같은 것은 PIN이 아니다.
 $pinAlone = "(?<![\d.])$Pin(?!\d)"
 
+# 화면의 글을 나눈 줄 그대로 기록에 남긴다(단어 중간에서 줄이 바뀌는지 보려고). 칸에 적힌 이름, PIN, 암호는 빼고 설명 글만.
+function Write-Lines([IntPtr]$window) {
+  [Walk]::Children($window) | Where-Object { $_.Class -in 'TNewStaticText', 'Static' -and $_.Text } | ForEach-Object { Write-Host ("  | " + ($_.Text -replace '\r?\n', "`n  | ")) }
+}
+
 function Save-Picture([string]$name, [IntPtr]$window) {
+  if ($window -ne [IntPtr]::Zero) { Write-Lines $window }
   # 화면에서 그 창의 자리만 찍는다(창을 안 주면 화면 전체). 화면을 못 읽으면 창에게 그려 달라고 한다. 못 찍어도 누르기는 계속한다.
   $script:shots++
   $file = Join-Path $OutDir ('{0}-{1:00}-{2}.png' -f $Mode, $script:shots, $name)

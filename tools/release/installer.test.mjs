@@ -309,3 +309,15 @@ test("백업 폴더 이름에 설정 파일에 쓸 수 없는 글자가 있으�
   const [, set] = /if \(\/\[\\r\\n([^\]]+)\]\/\.test\(e\.value\)/.exec(system);
   assert.deepEqual(refused.sort(), [...set].sort());
 });
+
+test("마법사: 화면과 알림 창의 글은 모두 줄을 나눠서 보인다(Windows가 한글을 단어 중간에서 끊지 않게)", () => {
+  const code = wizard.replace(/\r/g, "");
+  // 알림 창은 Say와 Ask로만 띄우고, 둘 다 글을 나눈다.
+  const boxes = [...code.matchAll(/\bMsgBox\((\w+)/g)].map((m) => m[1]);
+  assert.deepEqual(boxes, ["FitBox", "FitBox"]);
+  // 글 칸은 AddTextAt에서만 만들고(폭을 재는 칸은 빼고), 글을 바꿀 때는 SetText를 쓴다.
+  assert.equal([...code.matchAll(/TNewStaticText\.Create\(/g)].length, 2);
+  assert.match(code, /Result\.Caption := Fit\(S, Result\.Font, Width\);/);
+  assert.match(code, /procedure SetText\([\s\S]*?S := Fit\(S, L\.Font, L\.Width\);/);
+  for (const [, name] of code.matchAll(/\b(\w+(?:Status|How|Mark))\.Caption :=/g)) assert.fail(`${name}은 SetText로 바꾸세요`);
+});
