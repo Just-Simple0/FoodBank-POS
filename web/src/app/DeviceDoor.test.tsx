@@ -186,7 +186,7 @@ describe("쓰던 PC가 멈추거나 삭제되면", () => {
     const s = stubPublicServer({
       "GET /api/me": () => ({ body: state }),
       "POST /api/pin/lock": () => (back(), { body: { ok: true } }),
-      "POST /api/pin/login": () => ({ body: { ok: true } }),
+      "POST /api/pin/login": () => ({ body: { ok: true, sessionId: 99 } }),
       "GET /api/pin/staff": () => ({ body: { staff: [{ id: 2, name: "이사무", role: "staff", locked: false }] } }),
     });
     await registerPc({ token: "TOKEN" });

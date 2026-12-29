@@ -9,7 +9,7 @@ import { DeskView } from "./DeskView";
 import { ErrorScreen } from "./ErrorScreen";
 import { useNoHeldPress } from "./heldKeys";
 import { PinIdleLock } from "./PinIdleLock";
-import { usePinDoorHeld, usePinLocked } from "./pinLocal";
+import { usePinLocked, usePinUnsure } from "./pinLocal";
 import { PinChangeScreen, PinPickScreen } from "./PinScreens";
 import { Checking } from "./StateScreen";
 
@@ -33,8 +33,13 @@ export function Gate({ openDesk }: { openDesk: OpenDesk }) {
   const data = me.data;
   // 이 브라우저에서 잠근 세션이면, 서버가 아직 세션을 끝냈다고 알려 주지 않았어도 직원 고르기로 가린다.
   const pinLocked = usePinLocked(data?.pin?.id);
-  // 로그인을 보낸 뒤에는 화면에 보이는 사람의 세션인 것이 확실해질 때까지 열지 않는다.
-  const held = usePinDoorHeld();
+  // 로그인을 보낸 뒤 누구의 세션인지 확인하기 전에는 새로 열지 않는다. 이미 열어 둔 세션이면 그대로 쓴다.
+  const unsure = usePinUnsure();
+  const [openedId, setOpenedId] = useState<number | null>(null);
+  const sessionId = data?.state === "ok" && !pinLocked ? data.pin.id : null;
+  const held = unsure && sessionId !== openedId;
+  const openId = held ? null : sessionId;
+  if (openId !== openedId) setOpenedId(openId);
   // 직원을 고르기 전이면 곧 필요한 직원 목록을 내 상태와 나란히 받는다. 차례로 받으면 밖에서 열 때 한 번 더 기다린다.
   useEffect(() => {
     void qc.prefetchQuery(pinStaffQuery);

@@ -45,7 +45,7 @@ export function office(routes: Parameters<typeof mockFetch>[0] = {}, start: numb
     },
     "POST /api/pin/login": (init) => {
       pc.me = pc.as(JSON.parse(String(init?.body)).userId as number);
-      return { body: { ok: true } };
+      return { body: { ok: true, sessionId: pc.me.pin!.id } };
     },
     ...routes,
   });
