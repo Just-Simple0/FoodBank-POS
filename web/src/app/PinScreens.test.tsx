@@ -409,6 +409,8 @@ describe("책임자만 쓰는 PC", () => {
       expect(screen.getByRole("heading", { name: "정관리님, PIN을 넣으세요" })).toBeInTheDocument();
       const order = calls.map((c) => c.url).filter((x) => x === "/api/pin/login" || x === "/api/pin/lock");
       expect(order).toEqual(["/api/pin/login", "/api/pin/login", "/api/pin/lock", "/api/pin/login"]);
+      // 닫는 것은 방금 늦게 열린 그 세션이다.
+      expect(bodies(calls, "POST /api/pin/lock")).toEqual([{ sessionId: 41 }]);
       expect(bodies(calls, "POST /api/pin/login")).toEqual([
         { userId: 5, pin: "111111" },
         { userId: 6, pin: "222222" },
