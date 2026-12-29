@@ -1,4 +1,4 @@
-import { forwardRef, useEffect, useId, useImperativeHandle, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
+import { forwardRef, useEffect, useId, useImperativeHandle, useLayoutEffect, useMemo, useReducer, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import { ApiError } from "../../api/client";
 import { lookupBarcode, useProductSearch, type Product } from "../../api/provision";
 import { Spinner } from "../../components/Button";
@@ -132,16 +132,12 @@ export const ProductEntry = forwardRef<
     setMessage({ tone: "error", text });
     selectCode(code);
   }
-  /** 칸에 남은 바코드를 골라 두어, 다음에 찍으면 뒤에 붙지 않고 덮어쓰이게 한다. */
-  function selectCode(code: string) {
-    const select = () => {
-      const el = inputRef.current;
-      if (el && document.activeElement === el && el.value === code) el.select();
-    };
-    select();
-    // 서버에 물은 뒤라 칸에 되돌려 놓은 숫자는 다음 그림에서야 보인다.
-    requestAnimationFrame(select);
-  }
+  /** 칸에 남은 바코드를 골라 두어, 다음에 찍으면 뒤에 붙지 않고 덮어쓰이게 한다. 되돌려 놓은 숫자가 칸에 그려지는 바로 그때 고른다. */
+  const [toSelect, selectCode] = useReducer((_: { code: string } | null, code: string) => ({ code }), null);
+  useLayoutEffect(() => {
+    const el = inputRef.current;
+    if (toSelect && el && document.activeElement === el && el.value === toSelect.code) el.select();
+  }, [toSelect]);
   /** 등록 칸을 연다. 막힌 순간(#40) 2(처음 보는 바코드를 찍음, 줄 서 있던 다음 바코드)는 부르는 쪽이 울린다: 직원이 단추로 직접 연 것은 막힌 일이 아니다. */
   function showCreate(c: NewProduct) {
     creatingRef.current = c;

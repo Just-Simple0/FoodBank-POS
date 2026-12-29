@@ -818,6 +818,11 @@ describe("상품 목록을 새로 받지 못하면", () => {
 describe("끊긴 동안 모르는 바코드를 이어 찍으면", () => {
   it("되돌린 숫자는 다음에 찍을 때 덮이고, 못 찾은 것은 모두 글에 남는다. 찾으면 그 글에서 빠진다", async () => {
     const u = userEvent.setup();
+    // 바쁜 PC에서는 숫자가 칸에 그려지기 전에 다음 그림이 먼저 올 수 있다.
+    vi.spyOn(window, "requestAnimationFrame").mockImplementation((f) => {
+      f(0);
+      return 0;
+    });
     const found: Product[] = [60, 61].map((n) => ({ id: n, name: `새 물품 ${n}`, category: "음료", price: 1, barcode: ean(n) }));
     const [a, b] = found as [Product, Product];
     let down = true;
@@ -832,7 +837,7 @@ describe("끊긴 동안 모르는 바코드를 이어 찍으면", () => {
     await u.keyboard(`${a.barcode}{Enter}`);
     await waitFor(() => expect(entry()).toHaveValue(a.barcode));
     expect(await screen.findByText(`상품을 찾지 못했어요. 연결을 확인하고 Enter를 다시 눌러 주세요. (${a.barcode})`, { exact: false })).toBeInTheDocument();
-    await waitFor(() => expect((entry() as HTMLInputElement).selectionEnd! - (entry() as HTMLInputElement).selectionStart!).toBe(13));
+    expect((entry() as HTMLInputElement).selectionEnd! - (entry() as HTMLInputElement).selectionStart!).toBe(13);
     // 이어서 찍으면 뒤에 붙지 않는다.
     await u.keyboard(`${b.barcode}{Enter}`);
     const both = await screen.findByText(`상품 2개를 찾지 못했어요. 연결을 확인하고 다시 찍어 주세요. (${a.barcode}, ${b.barcode})`, { exact: false });

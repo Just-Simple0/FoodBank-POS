@@ -7,7 +7,7 @@ import { AccessHub, CODE_MAX_FAILS } from "../src/access-hub.js";
 import { createApp } from "../src/app.js";
 import { cookieNames } from "../src/cookies.js";
 import type { Pool } from "../src/db.js";
-import { hashPin } from "../src/pin.js";
+import { hashPin, tokenHash } from "../src/pin.js";
 import { Browser, CHROME, PUBLIC_ORIGIN, PublicBrowser } from "./helpers/browser.js";
 import { createTestDb } from "./helpers/db.js";
 import { signIn } from "./helpers/fake.js";
@@ -235,6 +235,8 @@ describe("등록 링크와 번호", () => {
     clock += 10 * MIN - 1;
     assert.equal((await (await PublicBrowser.open(outside)).register({ token: just.token })).status, 201);
     clock += 1;
+    // 때가 지난 링크는 등록하는 DB 일까지 가지 않고 앞에서 돌려보낸다.
+    assert.equal(await hub.links.has(tokenHash(late.token)), false);
     const pc = await PublicBrowser.open(outside);
     assert.deepEqual(refused(await pc.register({ token: late.token })), [400, "INVITE_INVALID"]);
     assert.deepEqual(refused(await pc.register({ code: late.code })), [400, "INVITE_INVALID"]);
