@@ -965,6 +965,21 @@ describe("쓰는 사람 바꾸기", () => {
     assert.deepEqual([(await listed(pc.deviceId)).kind, (await listed(pc.deviceId)).name], ["shared", "창구 2번 PC"]);
   });
 
+  it("화면이 보고 고친 뒤 다른 책임자가 바꿨으면 저장하지 않는다. 바꾸려던 것과 이미 같으면 된 것이다(답을 못 받고 다시 보낸 때)", async () => {
+    const next = { kind: "managers", managerIds: [ids.lee, ids.boss] };
+    for (const pc of [await registered(), await managersPc()]) {
+      const now = async () => ((d) => ({ kind: d.kind, managerIds: d.managers.map((m: { id: number }) => m.id) }))(await listed(pc.deviceId));
+      const seen = await now();
+      for (const was of [{ kind: "managers", managerIds: [ids.kim] }, { kind: "managers", managerIds: [] }, { kind: seen.kind === "shared" ? "managers" : "shared", managerIds: [] }]) {
+        assert.deepEqual(refused(await patch(pc.deviceId, { ...next, was })), [409, "DEVICE_CHANGED"]);
+      }
+      assert.deepEqual(await now(), seen);
+      assert.equal((await patch(pc.deviceId, { ...next, was: seen })).status, 200);
+      assert.equal((await patch(pc.deviceId, { ...next, was: seen })).status, 200);
+      assert.deepEqual(refused(await patch(pc.deviceId, { kind: "shared", was: seen })), [409, "DEVICE_CHANGED"]);
+    }
+  });
+
   it("지금 쓰는 PC에서 본인은 뺄 수 없다. 메인 PC에서는 된다", async () => {
     const pc = await registered();
     await pinIn(pc, ids.lee);

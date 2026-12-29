@@ -110,7 +110,19 @@ export function PinPickScreen({ pc, lastUserId = null }: { pc: ThisPc; lastUserI
   const picked = own ? (owner && !owner.locked ? owner : null) : still;
   const pickedId = picked?.id ?? null;
   const showList = !picked && list.length > 0;
+  // 목록을 새로 받아 넣을 사람이 바뀌었으면(한 사람만 쓰는 PC의 책임자가 바뀐 때) 앞사람의 칸에 적던 것을 이어 쓰지 않는다.
+  const [formOf, setFormOf] = useState(pickedId);
+  if (formOf !== pickedId) {
+    setFormOf(pickedId);
+    setPin("");
+    setError(null);
+    setScanned(false);
+    setPending(false);
+  }
+  /** 지금 칸에서 보낸 것만 결과를 보이려고 센다. */
+  const turn = useRef(0);
   useEffect(() => {
+    turn.current++;
     if (pickedId !== null) pinRef.current?.focus();
   }, [pickedId]);
   useEffect(() => {
@@ -160,16 +172,21 @@ export function PinPickScreen({ pc, lastUserId = null }: { pc: ThisPc; lastUserI
       return;
     }
     setPending(true);
+    const mine = turn.current;
+    const here = () => mine === turn.current;
     try {
       // 앞 직원의 잠금 요청이 아직 가는 중이면 끝난 뒤에 들어간다.
       await pinLockingSettled();
+      if (!here()) return;
       await pinLogin(picked.id, pin);
       if (lastUserId !== null && lastUserId !== picked.id) await navigate("/", { replace: true });
       await qc.invalidateQueries({ queryKey: meKey, exact: true });
       // PIN은 맞았지만 내 상태를 새로 받지 못했다. PIN은 그대로 두어 다시 누르기만 하면 된다.
       const now = qc.getQueryState<Me>(meKey);
+      if (!here()) return;
       if (now?.status === "error" || now?.data?.state !== "ok") setError("들어가지 못했어요. 다시 눌러 주세요.");
     } catch (err) {
+      if (!here()) return;
       setPin("");
       if (err instanceof ApiError) {
         if (err.code === "WRONG_PIN") setError(remainingText(err, "PIN이"));
@@ -179,7 +196,7 @@ export function PinPickScreen({ pc, lastUserId = null }: { pc: ThisPc; lastUserI
       if (err instanceof ApiError && (err.code === "WRONG_PIN" || err.code === "PIN_LOCKED")) shake(pinRef.current?.parentElement);
       pinRef.current?.focus();
     } finally {
-      setPending(false);
+      if (here()) setPending(false);
     }
   }
 

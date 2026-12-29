@@ -441,6 +441,8 @@ export interface DevicePatch {
   name?: string;
   kind?: InviteKind;
   managerIds?: number[];
+  /** 고치기 시작할 때 화면이 본 쓰는 사람. 주면, 그사이 달라졌을 때 저장하지 않는다. */
+  was?: { kind: DeviceKind; managerIds: number[] };
 }
 
 /**
@@ -472,6 +474,10 @@ export async function updateDevice(pool: Pool, hub: AccessHub, by: By, id: numbe
     const before = usedBy(d.kind, await managersOf(c, d));
     const after = usedBy(kind, managers ?? []);
     if (d.kind === kind && same(before.manager_ids, after.manager_ids)) return { ended: false, live: false };
+    const { was: seen } = patch;
+    if (seen && (seen.kind !== d.kind || !same(before.manager_ids, d.kind === "managers" ? seen.managerIds : []))) {
+      throw new HttpError(409, "DEVICE_CHANGED", "그사이 다른 책임자가 쓰는 사람을 바꿨어요. 확인하고 다시 골라 주세요.");
+    }
     await c.query("DELETE FROM device_managers WHERE device_id = $1 AND user_id <> ALL($2::bigint[])", [id, after.manager_ids ?? []]);
     await c.query("INSERT INTO device_managers(device_id, user_id) SELECT $1, unnest($2::bigint[]) ON CONFLICT DO NOTHING", [id, after.manager_ids ?? []]);
     await c.query("UPDATE devices SET kind = $2 WHERE id = $1", [id, kind]);

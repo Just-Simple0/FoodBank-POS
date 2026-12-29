@@ -119,6 +119,7 @@ describe("등록 링크를 열면", () => {
     expect(await screen.findByRole("heading", { name: "이미 등록된 PC예요" })).toBeInTheDocument();
     expect(who()).toHaveTextContent("창구 2번 PC");
     expect(s.token).toBe("NEXT");
+    expect(screen.getByText("이미 등록돼 있어서 이번에는 링크를 쓰지 않았어요.")).toBeInTheDocument();
     await u.keyboard("{Enter}");
     expect(await screen.findByRole("heading", { name: "누가 쓰나요?" })).toBeInTheDocument();
   });

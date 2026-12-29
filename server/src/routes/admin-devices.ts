@@ -28,7 +28,7 @@ const inviteBody = z.discriminatedUnion("kind", [z.object({ kind: z.literal("sha
 /** 이미 있는 PC를 다시 등록. 이름과 쓰는 사람은 그 PC의 것 그대로라 따로 받지 않는다. */
 const reregisterBody = z.strictObject({ deviceId: rowId });
 const patchBody = z
-  .object({ name: name.optional(), kind: z.enum(["shared", "managers"]).optional(), managerIds: managerIds.optional() })
+  .object({ name: name.optional(), kind: z.enum(["shared", "managers"]).optional(), managerIds: managerIds.optional(), was: z.object({ kind: z.enum(["shared", "managers"]), managerIds: z.array(rowId).max(100) }).optional() })
   .refine((b) => b.name !== undefined || b.kind !== undefined || b.managerIds !== undefined, "바꿀 것이 필요해요.")
   .refine((b) => !(b.kind === "shared" && b.managerIds) && !(b.kind === "managers" && !b.managerIds), "책임자만 쓰는 PC면 책임자를 한 명 이상 고르세요.");
 

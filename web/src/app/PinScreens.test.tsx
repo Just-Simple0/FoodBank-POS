@@ -360,6 +360,50 @@ describe("책임자만 쓰는 PC", () => {
     expect(await screen.findByText("아직 PIN이 없어요")).toBeInTheDocument();
   });
 
+  it("PIN을 넣는 사이 쓸 책임자가 바뀌면 칸을 비우고, 앞사람 것으로 보낸 결과를 새 칸에 보이지 않는다", async () => {
+    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"], shouldAdvanceTime: true });
+    try {
+      const u = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+      const lee: PinStaff = { id: 5, name: "정관리", role: "manager", locked: false };
+      const choi: PinStaff = { id: 6, name: "최관리", role: "manager", locked: false };
+      let staff = [lee];
+      const waiting: ((r: { status: number; body: unknown }) => void)[] = [];
+      const { calls } = mockFetch({
+        "GET /api/me": () => ({ body: own }),
+        "GET /api/pin/staff": () => ({ body: { staff } }),
+        "POST /api/pin/login": () => new Promise<{ status: number; body: unknown }>((r) => waiting.push(r)),
+      });
+      const turnTo = async (s: PinStaff) => {
+        staff = [s];
+        act(() => void vi.advanceTimersByTime(60_100));
+        expect(await screen.findByRole("heading", { name: `${s.name}님, PIN을 넣으세요` })).toBeInTheDocument();
+        expect(screen.getByLabelText("PIN")).toHaveValue("");
+        expect(screen.getByLabelText("PIN")).toHaveFocus();
+      };
+      renderApp();
+      await screen.findByRole("heading", { name: "정관리님, PIN을 넣으세요" });
+      await u.keyboard("1");
+      expect(screen.getByLabelText("PIN")).toHaveValue("1");
+      await turnTo(choi);
+      await turnTo(lee);
+      await u.keyboard("111111{Enter}");
+      await waitFor(() => expect(waiting).toHaveLength(1));
+      await turnTo(choi);
+      await u.keyboard("2222");
+      await act(async () => waiting[0]!({ status: 401, body: { error: "WRONG_PIN", message: "x", details: { remaining: 3 } } }));
+      expect(screen.getByLabelText("PIN")).toHaveValue("2222");
+      expect(screen.queryByText(/맞지 않아요/)).toBeNull();
+      await u.keyboard("22{Enter}");
+      await waitFor(() => expect(waiting).toHaveLength(2));
+      expect(bodies(calls, "POST /api/pin/login")).toEqual([
+        { userId: 5, pin: "111111" },
+        { userId: 6, pin: "222222" },
+      ]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("여럿이면 그 사람들만 고르고, 고르는 사이 이름이 바뀌면 따라가며 삭제되면 고르기로 돌아간다", async () => {
     vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"], shouldAdvanceTime: true });
     try {
