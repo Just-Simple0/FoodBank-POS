@@ -45,7 +45,8 @@ export function checkSameStaff(sent: number | undefined, me: number): void {
 const onVisitor = { ...base, visitorId: rowId };
 const key = z.string().regex(/^p\d{1,16}$/);
 const opSchema = z.discriminatedUnion("type", [
-  z.object({ ...base, type: z.literal("add_visitor"), customerId: rowId, lifelove: z.boolean().default(false) }),
+  /** day는 넣을 때 화면이 보던 창구의 날. 답을 못 받아 자정을 넘겨 다시 온 것을 새 날의 대기로 만들지 않는다. 싣지 않으면(옛 화면) 받은 날에 넣는다. */
+  z.object({ ...base, type: z.literal("add_visitor"), customerId: rowId, lifelove: z.boolean().default(false), day: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional() }),
   /** version을 보내면 그 뒤 바뀐 것이 있을 때 빼지 않고 돌려준다(남이 담은 것을 모르고 빼지 않게). */
   z.object({ ...onVisitor, type: z.literal("remove_visitor"), version: z.number().int().min(0).optional() }),
   z.object({ ...onVisitor, type: z.literal("set_lifelove"), value: z.boolean() }),
@@ -287,6 +288,7 @@ const refused = (code: string, message: string, details: { visitDate?: string; m
 const hiddenCustomer = () => refused("CUSTOMER_NOT_FOUND", "고객을 찾지 못했어요.");
 const productGone = () => refused("PRODUCT_GONE", "지워진 상품이라 담을 수 없어요.");
 const lineGone = () => refused("LINE_GONE", "그사이 다른 자리에서 뺀 물품이에요.");
+const dayChanged = () => refused("DAY_CHANGED", "날이 바뀌어 대기에 넣지 않았어요. 드릴 고객은 다시 넣어 주세요.");
 const qtyOver = () => refused("QTY_OVER", `한 상품은 ${MAX_QTY}개까지만 담을 수 있어요.`, { max: MAX_QTY });
 const linesOver = () => refused("LINES_OVER", `한 고객에게 ${MAX_LINES}가지까지만 담을 수 있어요.`, { max: MAX_LINES });
 
@@ -335,6 +337,7 @@ export async function applyCounterOps(pool: Pool, me: CounterActor, ops: readonl
     }
 
     async function addVisitor(op: Extract<Op, { type: "add_visitor" }>): Promise<Outcome> {
+      if (op.day !== undefined && op.day !== day) return dayChanged();
       const status = statusOf.get(op.customerId);
       // 담당자에게는 지원 중이 아닌 고객이 있는지도 알리지 않는다(설계 3장).
       if (status === undefined || (status !== "지원" && !me.manager)) return hiddenCustomer();

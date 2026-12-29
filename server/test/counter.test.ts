@@ -648,6 +648,26 @@ describe("창구 함께 보기: 날과 세션", () => {
     assert.equal(await count("counter_days"), 1);
   });
 
+  it("화면이 보던 창구의 날(day)이 지났으면 대기에 넣지 않는다. 날을 싣지 않는 옛 화면은 전과 같다", async () => {
+    clock = new Date("2026-12-16T14:59:30Z"); // 23:59:30 KST
+    const c = await customer("박구름");
+    const { day } = await look(kim);
+    const add = { opId: randomUUID(), type: "add_visitor", customerId: c, day };
+    assert.equal((await ops(kim, add)).results[0].status, "applied");
+
+    clock = new Date("2026-12-16T15:00:10Z"); // 다음 날 00:00:10
+    const b = await put(lee, await customer("한바다")); // 새 날의 첫 변경이 어제 변경 번호까지 지운다
+    const late = await ops(kim, add, { type: "add_line", visitorId: b, productId: rice, delta: 1 });
+    assert.deepEqual([late.results[0].status, late.results[0].code, late.results[1].status], ["refused", "DAY_CHANGED", "applied"]);
+    assert.deepEqual(late.visitors.map((v: any) => v.id), [b]);
+    // 오늘 이미 기다리는 고객이어도 어제 하던 것을 잇지 않는다
+    const again = await put(lee, c);
+    assert.equal((await ops(kim, { ...add, opId: randomUUID() })).results[0].code, "DAY_CHANGED");
+    assert.deepEqual((await ops(kim, { ...add, opId: randomUUID(), day: "2026-12-17" })).results[0].existed, true);
+    assert.equal((await ops(kim, { type: "add_visitor", customerId: c })).results[0].visitorId, again);
+    assert.equal((await kim.post("/api/counter/ops", { ops: [{ ...add, opId: randomUUID(), day: "어제" }] })).status, 400);
+  });
+
   it("아무도 창구를 쓰지 않아도 정리 때 지난 날의 것을 지운다. 오늘 것은 그대로다", async () => {
     clock = new Date("2026-12-16T14:59:30Z"); // 23:59:30 KST
     await put(kim, await customer("박구름"), [rice, 1]);

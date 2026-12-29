@@ -71,7 +71,7 @@ function heldSync(qc: QueryClient, me: ReturnType<typeof useActiveMe>): CounterS
     if (e.type === "removed" && (e.query.state.data as Held | undefined)?.sync === sync) stop();
   });
   window.addEventListener("online", () => sync.poke(), { signal: on.signal });
-  // 못 보낸 것을 두고 창을 닫으려 하면 브라우저가 묻게 한다. 보낼 수 있는 것은 닫히는 순간에 마저 보낸다(번호가 있어 두 번 담기지 않는다).
+  // 못 보낸 것이나 됐는지 모르는 기록을 두고 창을 닫으려 하면 브라우저가 묻게 한다. 보낼 수 있는 것은 닫히는 순간에 마저 보낸다(번호가 있어 두 번 담기지 않는다).
   window.addEventListener("beforeunload", (e) => sync.wouldLose() && e.preventDefault(), { signal: on.signal });
   window.addEventListener(
     "pagehide",
@@ -193,6 +193,8 @@ function tell(n: CounterNotice, meId: number) {
       if (!n.left.length) return toastInfo(`${who}${n.name ? `${n.name}님 제공을 ` : ""}먼저 기록했어요.`);
       return toastError(null, `${who}${n.name}님 제공을 먼저 기록해서, 내가 담은 ${josa(linesText(n.left), "은/는")} 들어가지 않았어요. \n이미 드렸으면 물품 교환에서 더해 주세요.`);
     }
+    case "day":
+      return toastInfo("날이 바뀌어 대기가 비워졌어요. \n어제 담던 것은 기록되지 않았어요. 드릴 고객은 다시 넣어 주세요.");
     case "price":
       return toastInfo(`담은 상품의 점수가 바뀌었어요: ${n.changes.map((c) => `${c.name} ${formatPoints(c.from)}점 → ${formatPoints(c.to)}점`).join(", ")}`);
   }

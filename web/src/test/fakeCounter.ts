@@ -65,6 +65,7 @@ export class FakeCounter {
   }
   private run(op: Op, by: Person): object {
     if (op.type === "add_visitor") {
+      if (op.day !== undefined && op.day !== this.day) return { status: "refused", code: "DAY_CHANGED", message: "날이 바뀌어 대기에 넣지 않았어요. 드릴 고객은 다시 넣어 주세요." };
       const there = this.visitors.find((v) => v.customerId === op.customerId);
       if (there) return { status: "applied", visitorId: there.id, existed: true };
       const id = ++this.seq;
@@ -140,6 +141,13 @@ export class FakeCounter {
       count: recorded ? v.lines.reduce((n, l) => n + l.quantity, 0) : null,
     });
     this.rev++;
+  }
+  /** 자정을 넘긴다: 빈 대기로 시작하고 어제 변경 번호도 없다. */
+  nextDay(day: string) {
+    this.day = day;
+    this.visitors = [];
+    this.ended = [];
+    this.done.clear();
   }
   /** 이미 대기에 있던 고객. */
   wait(customerId: number, lines: [Product, number][] = [], over: Partial<ServerVisitor> = {}): number {
