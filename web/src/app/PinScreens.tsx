@@ -26,7 +26,7 @@ import { Tag } from "../components/Tag";
 import { toastError, toastSuccess } from "../components/toast";
 import { cn } from "../lib/cn";
 import { shake } from "../lib/motion";
-import { inPinTurn, markPinLocked, pinLockingSettled, pinUnsure, setPinUnsure, sharedPinActivity, sharePinActivity, trackPinLocking, usePinLocking } from "./pinLocal";
+import { canPinLogin, inPinTurn, markPinLocked, pinLockingSettled, pinUnsure, setPinUnsure, sharedPinActivity, sharePinActivity, trackPinLocking, usePinLocking } from "./pinLocal";
 import { DigitBoxes } from "./DigitBoxes";
 import { useScanGuard } from "./scanGuard";
 import { DoorActions, DoorWait, StateLayout, whoOf } from "./StateScreen";
@@ -95,6 +95,7 @@ export function PinPickScreen({ pc, lastUserId = null }: { pc: ThisPc; lastUserI
   /** 막 바코드가 찍혀 들어왔다. */
   const [scanned, setScanned] = useState(false);
   const locking = usePinLocking();
+  const [allowed] = useState(canPinLogin);
   const pinRef = useRef<HTMLInputElement>(null);
   const listRef = useRef<HTMLUListElement>(null);
   /** 고르기로 돌아오면 초점을 둘 직원. */
@@ -162,8 +163,8 @@ export function PinPickScreen({ pc, lastUserId = null }: { pc: ThisPc; lastUserI
   // 확인하지 못한 채 새로 고쳤거나 다른 탭에서 닫힌 때.
   const closeFirst = useRef(close);
   useEffect(() => {
-    if (pinUnsure()) void inPinTurn(async () => void (pinUnsure() && (await closeFirst.current())));
-  }, []);
+    if (allowed && pinUnsure()) void inPinTurn(async () => void (pinUnsure() && (await closeFirst.current())));
+  }, [allowed]);
 
   const canGoBack = !own && picked !== null && !pending;
   const back = useRef(() => {});
@@ -254,6 +255,16 @@ export function PinPickScreen({ pc, lastUserId = null }: { pc: ThisPc; lastUserI
     who: whoOf(pc),
     sideNote: managers ? (own ? (owner ? `${owner.name}님만 쓰는 PC예요.` : undefined) : MANAGERS_NOTE) : SHARED_NOTE,
   };
+
+  // 탭끼리 순서를 지킬 수 없으면 앞 직원의 화면이 보일 수 있어, 아예 들어가지 않는다.
+  if (!allowed)
+    return (
+      <StateLayout
+        {...layout}
+        title="이 브라우저로는 들어갈 수 없어요"
+        text={["크롬이나 엣지를 최신으로 업데이트한 뒤 다시 열어 주세요.\n업데이트했는데도 그러면 브라우저 설정에서 이 사이트의 데이터 저장을 허용해 주세요."]}
+      />
+    );
 
   if (picked)
     return (
