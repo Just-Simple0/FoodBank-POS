@@ -18,6 +18,7 @@ import { formatCount } from "../../lib/format";
 import { APPROVAL_STATUS_LABEL, approvalTypeLabel } from "../admin/labels";
 import { usePanelList } from "../admin/usePanelList";
 import { StateCard } from "../products/StateCard";
+import { useChangeEffect } from "../../lib/useChangeEffect";
 import { withFallback } from "../stats/messages";
 import { PanelSkeleton } from "../stats/ProvisionsTab";
 import { RequestPanel, requestPanelStart, STATUS_TONE } from "./RequestPanel";
@@ -169,7 +170,7 @@ export function RequestsTab({ openId }: { openId: number | null }) {
 
   // 처리된 요청을 열어 보면 그 알림을 확인한 것으로 한다. 판이 열린 채 처리돼도 마찬가지.
   const decidedId = opened && (opened.status === "approved" || opened.status === "rejected") ? opened.id : null;
-  useEffect(() => {
+  useChangeEffect(() => {
     if (decidedId !== null) void markApprovalSeen(qc, decidedId);
   }, [decidedId, qc]);
 

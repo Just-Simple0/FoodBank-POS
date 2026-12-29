@@ -126,9 +126,9 @@ export function useWaitingCount(enabled: boolean) {
 
 // ── 직원 ──
 
-/** 직원의 이름을 바꾸거나 삭제한 뒤. 처리자·요청자 이름이 보이는 이 창의 다른 화면와 내 상태, 직원 고르기 목록도 다시 받는다. */
-export function refreshAfterStaffChange(qc: QueryClient) {
-  return Promise.all([refreshAfterApproval(qc), qc.invalidateQueries({ queryKey: pinStaffKey }), qc.invalidateQueries({ queryKey: meKey, exact: true })]);
+/** 직원의 이름을 바꾸거나 삭제한 뒤. 처리자·요청자 이름이 보이는 이 창의 다른 화면도 다시 받는다. 내 상태와 직원 고르기 목록은 문의 것(shared)에 있다. */
+export function refreshAfterStaffChange(qc: QueryClient, shared: QueryClient) {
+  return Promise.all([refreshAfterApproval(qc), shared.invalidateQueries({ queryKey: pinStaffKey }), shared.invalidateQueries({ queryKey: meKey, exact: true })]);
 }
 
 export type UserStatus = "active" | "disabled";
@@ -147,10 +147,10 @@ export interface AdminUser {
   /** PIN으로 들어온 마지막 때와 그 PC. */
   lastLoginAt: string | null;
   lastLoginDevice: string | null;
-  /** 직원 고르기에 쓰는 PIN: 받았는지, 임시 PIN인지, 틀려서 잠겼는지. */
+  /** 직원 고르기에 쓰는 PIN: 받았는지, 임시 PIN인지, 틀려서 잠긴 PC가 있는지. */
   pin: { set: boolean; mustChange: boolean; locked: boolean };
-  /** PIN이 잠긴 때. */
-  pinLockedAt?: string;
+  /** PIN을 다 틀려 잠긴 PC와 그때(먼저 잠긴 것부터). 다른 PC에서는 그대로 쓴다. */
+  pinLocks: { device: string; at: string }[];
   /** 이 책임자를 고른 '책임자만 쓰는 PC'. sole: 이 사람이 빠지면 아무도 못 쓰는 PC. */
   managerDevices: { id: number; name: string; sole: boolean }[];
 }

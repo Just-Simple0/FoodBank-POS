@@ -1,9 +1,10 @@
-import { useEffect, useId, useState } from "react";
+import { useId, useState } from "react";
 import { Button } from "../../components/Button";
 import { Modal } from "../../components/Modal";
 import { formatDay, todayKst } from "../../lib/format";
 import { inputClass } from "../../components/Field";
 import { addDays } from "../stats/periods";
+import { useChangeEffect } from "../../lib/useChangeEffect";
 
 /** 임박 기준일(예전 앱과 같음): 제과류·음료수는 20일, 식료품·생필품은 30일 뒤. */
 export const SNACK_DRINK_DAYS = 20;
@@ -29,7 +30,7 @@ export function ExpiryDialog({
   const [custom, setCustom] = useState<{ ok: true; day: string } | { ok: false; error: string } | null>(null);
 
   // 열 때마다 오늘로(예전 앱과 같음). 사용자 지정 결과는 비운다.
-  useEffect(() => {
+  useChangeEffect(() => {
     if (open) {
       setBase(todayKst());
       setCustom(null);

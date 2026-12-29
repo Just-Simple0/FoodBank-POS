@@ -10,6 +10,8 @@ import { inputClass } from "./Field";
 import { Icon } from "./Icon";
 import { Kbd } from "./Kbd";
 import { toastInfo } from "./toast";
+import { useChangeEffect } from "../lib/useChangeEffect";
+import { usePortalHost } from "./PortalHost";
 
 /** 시작일·끝일 'YYYY-MM-DD'. */
 export interface DateRange {
@@ -82,6 +84,7 @@ export function DateRangePicker({
   const enterGrid = useRef<string | null>(null);
   /** 칸에 막 들어온 누르기인지(글자를 모두 고른다). 이미 있던 칸을 누르면 고칠 자리만 옮긴다. */
   const entered = useRef(false);
+  const host = usePortalHost();
   /** 닫으며 돌려주는 초점이 달력을 다시 열지 않게. */
   const returning = useRef(false);
 
@@ -157,7 +160,7 @@ export function DateRangePicker({
   }
 
   // 다른 곳(바로 고르기 단추 등)에서 기간이 바뀌면 치던 글자는 버린다.
-  useEffect(() => setDrafts({}), [value.from, value.to]);
+  useChangeEffect(() => setDrafts({}), [value.from, value.to]);
 
   const onKey = (e: KeyboardEvent<HTMLInputElement>, which: Edge) => {
     if (e.nativeEvent.isComposing) return;
@@ -250,7 +253,7 @@ export function DateRangePicker({
           {field("to", "끝일")}
         </div>
       </Popover.Anchor>
-      <Popover.Portal>
+      <Popover.Portal container={host}>
         <Popover.Content
           ref={popRef}
           aria-label="기간 고르기"

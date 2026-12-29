@@ -414,6 +414,17 @@ number-flow-react {
 .bar-in {
   animation: bar-in var(--dur-base) var(--ease-out-quick);
 }
+/* 잠김 예고(app/PinIdleLock.tsx): 위에서 내려온다. 움직이는 동안에도 가운데에 있게 왼쪽으로 제 폭의 절반을 옮겨 둔다. */
+@keyframes lock-note-in {
+  from {
+    opacity: 0;
+    transform: translate(-50%, -8px);
+  }
+}
+.lock-note {
+  transform: translateX(-50%);
+  animation: lock-note-in var(--dur-base) var(--ease-out-quick);
+}
 /* 다른 화면 위에 뜬 오른쪽 판: 목록 옆 판(lib/motion.ts)처럼 화면 끝에서 밀려 들어오고 나간다. */
 @keyframes panel-in {
   from {
@@ -463,7 +474,8 @@ number-flow-react {
   .panel-in[data-state="closed"] {
     animation: none;
   }
-  .pop[data-state="open"] {
+  .pop[data-state="open"],
+  .lock-note {
     animation: overlay-in var(--dur-base) var(--ease-out-quick);
   }
 }
@@ -563,11 +575,12 @@ number-flow-react {
   margin: 0;
 }
 @media print {
-  body:has(> .print-sheets) {
+  body:has(> .desk > .print-sheets) {
     background: none;
   }
-  /* 화면 틀은 빼고 종이만. */
-  body:has(> .print-sheets) > :not(.print-sheets) {
+  /* 화면 틀은 빼고 종이만. 종이는 그 직원의 책상(app/desk.ts) 바로 아래에 있다. */
+  body:has(> .desk > .print-sheets) > :not(.desk),
+  .desk:has(> .print-sheets) > :not(.print-sheets) {
     display: none !important;
   }
   .print-sheets {

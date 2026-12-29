@@ -26,6 +26,7 @@ import { useNoFileDrop } from "../../lib/useNoFileDrop";
 import type { ParsedProducts } from "./importFile";
 import { SubPageHead } from "./SubPageHead";
 import { usePageKeys } from "./usePageKeys";
+import { myTurn } from "../../api/turn";
 
 // 엑셀 읽기·쓰기(fflate)는 이 화면에서만 쓰니 필요할 때 불러온다.
 const loadImportFile = () => import("./importFile");
@@ -53,14 +54,14 @@ export function ProductImportPage({ onClose }: { onClose: () => void }) {
   const fileRef = useRef<HTMLInputElement>(null);
   // 읽는 중에 화면을 떠나거나 다른 파일을 고르면, 늦게 끝난 앞의 결과는 버린다.
   const readSeq = useRef(0);
-  useEffect(
-    () => () => {
-      // 떠난 뒤 온 답이 알림을 띄우거나 화면을 옮기지 않게.
-      // eslint-disable-next-line react-hooks/exhaustive-deps
-      readSeq.current++;
-    },
-    [],
-  );
+  // 떠난 뒤 온 답이 알림을 띄우거나 화면을 옮기지 않게.
+  const here = useRef(true);
+  useEffect(() => {
+    here.current = true;
+    return () => {
+      here.current = false;
+    };
+  }, []);
 
   function reset() {
     readSeq.current++;
@@ -71,12 +72,14 @@ export function ProductImportPage({ onClose }: { onClose: () => void }) {
 
   async function onFile(file: File) {
     const seq = ++readSeq.current;
-    const current = () => seq === readSeq.current;
+    const current = () => here.current && seq === readSeq.current;
+    const back = myTurn();
     setError(null);
     setBusy("read");
     try {
       const { parseProductFile } = await loadImportFile();
-      const parsed = await parseProductFile(file);
+      // 읽는 사이 화면이 잠겼으면 돌아온 뒤에 이어 간다.
+      const parsed = await parseProductFile(file).finally(back);
       if (!current()) return;
       if (parsed.rows.length === 0) {
         setError("상품 이름이 적힌 줄이 없어요.");
@@ -103,7 +106,7 @@ export function ProductImportPage({ onClose }: { onClose: () => void }) {
   async function commit() {
     if (step.kind !== "preview" || busy || changes === 0) return;
     const seq = readSeq.current;
-    const current = () => seq === readSeq.current;
+    const current = () => here.current && seq === readSeq.current;
     setBusy("commit");
     setError(null);
     try {

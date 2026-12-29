@@ -1,7 +1,7 @@
 import { Toaster as Sonner } from "sonner";
 import { rem, useTextScale } from "../lib/textSize";
 import { Icon } from "./Icon";
-import { MAX_TOASTS } from "./toast";
+import { MAX_TOASTS, useToastRound } from "./toast";
 
 /**
  * 짧은 알림 자리: 화면 위쪽 가운데(창구는 서서 쓰는 자리라 아래쪽은 잘 안 보인다는 현장 의견).
@@ -10,8 +10,10 @@ import { MAX_TOASTS } from "./toast";
  */
 export function Toaster() {
   const scale = useTextScale();
+  const round = useToastRound();
   return (
     <Sonner
+      key={round}
       position="top-center"
       visibleToasts={MAX_TOASTS}
       expand
@@ -19,7 +21,8 @@ export function Toaster() {
       offset={{ top: `calc(${rem(14)} + var(--pan, 0px))` }}
       containerAriaLabel="알림"
       // 자리는 폭 없는 가운데 선 하나로 두고, 알림마다 제 폭의 절반만큼 왼쪽으로 옮긴다(길이가 달라도 저마다 가운데).
-      style={{ left: "calc(50% + var(--toast-shift, 0px))", right: "auto", width: 0 }}
+      // 잠김 예고(app/PinIdleLock.tsx)가 떠 있는 동안에는 그 아래로 비켜 준다.
+      style={{ left: "calc(50% + var(--toast-shift, 0px))", right: "auto", width: 0, translate: "0 var(--lock-note, 0px)", transition: "translate var(--dur-move) var(--ease-move)" }}
       icons={{
         success: <Icon name="check" />,
         info: <Icon name="info" />,

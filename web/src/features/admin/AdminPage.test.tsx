@@ -43,6 +43,7 @@ const user = (over: Partial<AdminUser>): AdminUser => {
     createdAt: "2026-11-01T00:00:00.000Z",
     lastLoginAt: "2026-12-16T01:00:00.000Z",
     lastLoginDevice: "창구 2번 PC",
+    pinLocks: [],
     managerDevices: [],
     ...over,
     pin,
@@ -665,7 +666,7 @@ describe("직원 추가와 PIN", () => {
         body: {
           users: [
             user({}),
-            user({ id: 2, displayName: "이사무", role: "staff", pin: { set: true, mustChange: false, locked: true }, pinLockedAt: "2026-12-16T05:02:00.000Z" }),
+            user({ id: 2, displayName: "이사무", role: "staff", pin: { set: true, mustChange: false, locked: true }, state: "locked", pinLocks: [{ device: "창구 2번 PC", at: "2026-12-16T05:02:00.000Z" }, { device: "상담실 PC", at: "2026-12-16T05:10:00.000Z" }] }),
             user({ id: 9, displayName: "박전용", role: "staff", pin: { set: true, mustChange: true, locked: false } }),
           ],
         },
@@ -677,6 +678,8 @@ describe("직원 추가와 PIN", () => {
     const table = await screen.findByRole("table", { name: "직원 목록" });
     const lee = (await within(table).findByText("이사무")).closest("tr")!;
     expect(within(lee).getByText("잠김")).toBeInTheDocument();
+    // 어느 PC에서 잠겼는지 함께.
+    expect(within(lee).getByText("창구 2번 PC 외 1대")).toBeInTheDocument();
     const park = within(table).getByText("박전용").closest("tr")!;
     expect(within(park).getByText("임시 PIN", { selector: "span" })).toBeInTheDocument();
 
@@ -707,7 +710,7 @@ describe("직원 추가와 PIN", () => {
     await waitFor(() => expect(within(table).getByRole("row", { name: /박전용/ })).toHaveFocus());
 
     await u.click(within(table).getByText("이사무"));
-    expect(await screen.findByText(/12\. 16\. 14:02에 5번 틀려 잠겼어요/)).toBeInTheDocument();
+    expect(await screen.findByText(/12\. 16\. 14:02에 창구 2번 PC에서, 12\. 16\. 14:10에 상담실 PC에서 5번 틀려 잠겼어요\. 다른 PC에서는 그대로 쓸 수 있어요/)).toBeInTheDocument();
   });
 
 });

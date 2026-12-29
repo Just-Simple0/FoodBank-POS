@@ -176,18 +176,19 @@ describe("쓰는 중에 달라지면", () => {
       "GET /api/me/approvals": () => ({ body: { approvals: [request(mine)] } }),
       "GET /api/pin/staff": () => ({ body: { staff: [] } }),
     });
-    const { qc } = renderApp("/me/requests");
+    const { meClient } = renderApp("/me/requests");
     expect(await screen.findByText(/김하늘/)).toBeInTheDocument();
 
     state = beforePin();
-    await act(() => qc.refetchQueries({ queryKey: ["me"], exact: true }));
+    await act(() => meClient.refetchQueries({ queryKey: ["me"], exact: true }));
     expect(await screen.findByRole("heading", { name: "누가 쓰나요?" })).toBeInTheDocument();
     expect(document.body).not.toHaveTextContent("이사무");
 
     mine = "이바다";
     state = me({ user: { id: 3, displayName: "박담당", role: "staff", status: "active" }, pin: { id: 18, mustChange: false, idleMs: 600_000 } });
     const before = calls.filter((c) => c.url === "/api/me/approvals").length;
-    await act(() => qc.refetchQueries({ queryKey: ["me"], exact: true }));
+    await act(() => meClient.refetchQueries({ queryKey: ["me"], exact: true }));
+    await userEvent.click(await screen.findByRole("link", { name: /^내 정보: 박담당/ }));
     expect(await screen.findByText(/이바다/)).toBeInTheDocument();
     expect(screen.queryByText(/김하늘/)).not.toBeInTheDocument();
     expect(calls.filter((c) => c.url === "/api/me/approvals").length).toBe(before + 1);
@@ -209,10 +210,10 @@ describe("쓰는 중에 달라지면", () => {
   it("다시 확인하다 서버에 잠깐 닿지 못하면 이전 화면을 그대로 둔다", async () => {
     let down = false;
     mockFetch({ "GET /api/me": () => (down ? { status: 503, body: { error: "DB_UNAVAILABLE", message: "x" } } : { body: staff() }) });
-    const { qc } = renderApp("/me");
+    const { meClient } = renderApp("/me");
     expect(await screen.findByRole("heading", { level: 1, name: "계정" })).toBeInTheDocument();
     down = true;
-    await act(() => qc.refetchQueries({ queryKey: ["me"], exact: true }).catch(() => undefined));
+    await act(() => meClient.refetchQueries({ queryKey: ["me"], exact: true }).catch(() => undefined));
     expect(screen.getByRole("heading", { level: 1, name: "계정" })).toBeInTheDocument();
   });
 
@@ -235,6 +236,31 @@ describe("쓰는 중에 달라지면", () => {
     state = staff();
     renderApp("/me/requests");
     expect(await screen.findByRole("heading", { name: "누가 쓰나요?" })).toBeInTheDocument();
+  });
+
+  it("앱을 열 때 차례로 기다리는 요청은 둘뿐이다(내 상태와 직원 목록 → 화면의 자료). 들어온 뒤 첫 입력에도 요청을 더하지 않는다", async () => {
+    // 답을 한 바퀴씩만 풀어 준다. 몇 바퀴 만에 화면이 다 되는지가 중계를 거칠 때 기다리는 횟수다.
+    let waiting: (() => void)[] = [];
+    const relay = (body: unknown) => () => new Promise<{ body: unknown }>((r) => waiting.push(() => r({ body })));
+    const { calls } = mockFetch({
+      "GET /api/me": relay(staff()),
+      "GET /api/pin/staff": relay({ staff: [] }),
+      "GET /api/customers": relay({ customers: [], total: 0, page: 1, pageSize: 50 }),
+    });
+    renderApp("/customers");
+    let rounds = 0;
+    while (!screen.queryByText(/고객이 없어요/) && rounds < 6) {
+      await waitFor(() => expect(waiting.length).toBeGreaterThan(0));
+      const now = waiting;
+      waiting = [];
+      rounds++;
+      await act(async () => now.forEach((go) => go()));
+      await act(() => new Promise((r) => setTimeout(r, 20)));
+    }
+    expect(rounds).toBe(2);
+    const before = calls.length;
+    await userEvent.keyboard("a");
+    expect(calls.length).toBe(before);
   });
 
   it("앱을 열 때 내 상태와 직원 목록을 나란히 받는다", async () => {

@@ -141,8 +141,9 @@ describe("계정 관리", () => {
     const mgr = await makeManager();
     const other = await makeManager("manager2@example.com");
     const leave = (body: object) => as(mgr.cookie).patch(`/api/admin/users/${mgr.id}`, body);
-    for (const stuck of ["pin_hash = NULL", "pin_hash = 'fake', pin_locked_at = now()"]) {
-      await pool.query(`UPDATE users SET ${stuck} WHERE id = $1`, [other.id]);
+    for (const stuck of ["PIN 없음", "쓸 수 있는 PC마다 잠김"]) {
+      await pool.query("UPDATE users SET pin_hash = $2 WHERE id = $1", [other.id, stuck === "PIN 없음" ? null : "fake"]);
+      if (stuck !== "PIN 없음") await pool.query("INSERT INTO pin_tries(user_id, device_id, failed, locked_at) SELECT $1, id, 5, now() FROM devices", [other.id]);
       for (const body of [{ role: "staff" }, { status: "disabled" }]) {
         const r = await leave(body);
         assert.deepEqual([r.status, r.body.error, r.body.message], [409, "LAST_MANAGER", "다른 책임자는 PIN이 없거나 잠겨서 들어올 수 없어요. PIN을 먼저 주거나 풀어 주세요."], stuck);
@@ -151,7 +152,8 @@ describe("계정 관리", () => {
       assert.equal((await as(mgr.cookie).patch(`/api/admin/users/${other.id}`, { role: "staff" })).status, 200);
       assert.equal((await as(mgr.cookie).patch(`/api/admin/users/${other.id}`, { role: "manager" })).status, 200);
     }
-    await pool.query("UPDATE users SET pin_hash = 'fake', pin_locked_at = NULL WHERE id = $1", [other.id]);
+    // 한 PC에서 잠겼어도 다른 PC에서 들어올 수 있으면 남은 책임자로 센다.
+    await pool.query("INSERT INTO devices(kind, name, public_key, key_id) VALUES ('shared', '창구 2번 PC', 'k', 'k2')");
     assert.equal((await leave({ role: "staff" })).status, 200);
   });
 

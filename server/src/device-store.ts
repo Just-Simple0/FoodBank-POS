@@ -326,7 +326,7 @@ interface DeviceListRow {
 }
 
 /** 끝나지 않았고 손대지 않은 시간도 넘지 않은 세션. p = pin_sessions, u = users. $1, $2는 책임자와 담당자가 마지막으로 만졌어야 하는 때(liveSince). */
-const LIVE = `p.ended_at IS NULL AND u.status = 'active' AND u.pin_locked_at IS NULL
+const LIVE = `p.ended_at IS NULL AND u.status = 'active' AND NOT EXISTS (SELECT 1 FROM pin_tries t WHERE t.user_id = u.id AND t.device_id = p.device_id AND t.locked_at IS NOT NULL)
             AND p.last_active_at >= CASE u.role WHEN 'manager' THEN $1::timestamptz ELSE $2::timestamptz END`;
 const liveSince = (now: Date) => [new Date(now.getTime() - serverIdleMs("manager")), new Date(now.getTime() - serverIdleMs("staff"))];
 
@@ -506,6 +506,9 @@ export async function deleteDevice(pool: Pool, hub: AccessHub, by: Actor, id: nu
     await audit(c, "device_deleted", by.tailscale_login, await about(c, d));
     // 쓰던 책임자를 나중에 삭제할 때 걸리지 않게 고른 사람도 비운다. 누가 쓰던 PC인지는 감사 기록에 있다.
     await c.query("DELETE FROM device_managers WHERE device_id = $1", [id]);
+    // 없어진 PC의 잠금은 뜻이 없다. 그 알림도 함께 닫는다.
+    await c.query("DELETE FROM pin_tries WHERE device_id = $1", [id]);
+    await c.query("UPDATE notifications SET resolved_by = $2, resolved_at = $3 WHERE kind = 'pin_locked' AND resolved_at IS NULL AND detail->>'device_id' = $1::text", [id, by.id, now]);
     return { keyId: d.key_id, closed: waiting };
   });
   forget(hub, closed);

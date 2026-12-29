@@ -784,9 +784,9 @@ describe("끊긴 동안 모르는 바코드를 이어 찍으면", () => {
 });
 
 describe("직원이 바뀌면", () => {
-  it("앞 직원이 못 보낸 것과 들고 있던 모습을 버리고, 다음 직원의 이름으로 보내지 않는다", async () => {
+  it("앞 직원이 못 보낸 것과 고른 고객이 다음 직원에게 보이지 않고, 다음 직원의 이름으로 가지 않는다", async () => {
     counter.wait(SKY, [[rice, 1]]);
-    const { qc } = open();
+    const { meClient } = open();
     await choose("김하늘");
     counter.before = () => {
       throw new TypeError("끊김");
@@ -794,7 +794,7 @@ describe("직원이 바뀌면", () => {
     scan(milk.barcode!);
     await screen.findByText(/아직 다른 PC에 안 보여요/);
     who = me({ user: { ...me().user, id: 2, displayName: "최담당" } });
-    await act(() => qc.refetchQueries({ queryKey: ["me"], exact: true }));
+    await act(() => meClient.refetchQueries({ queryKey: ["me"], exact: true }));
     counter.before = () => {};
     const at = calls.length;
     await waitFor(() => expect(within(screen.getByRole("list", { name: "대기 고객" })).getByText("김하늘")).toBeInTheDocument());
@@ -806,7 +806,7 @@ describe("직원이 바뀌면", () => {
 
   it("같은 직원의 PIN이 끝났다 돌아오면, 못 보낸 것은 남아 있다가 그 직원 이름으로 간다", async () => {
     counter.wait(SKY);
-    const { qc } = open();
+    const { meClient } = open();
     await choose("김하늘");
     let locked = true;
     extra = {};
@@ -821,7 +821,7 @@ describe("직원이 바뀌면", () => {
     expect(shown()).toEqual([["물품01", 1]]);
     locked = false;
     counter.before = () => {};
-    await act(() => qc.refetchQueries({ queryKey: ["me"], exact: true }));
+    await act(() => meClient.refetchQueries({ queryKey: ["me"], exact: true }));
     await waitFor(() => expect(counter.cart(SKY)).toEqual([["물품01", 1]]), { timeout: 8_000 });
     const body = JSON.parse(String(calls.filter((c) => c.url === "/api/counter/ops").at(-1)!.init!.body)) as { by: number };
     expect(body.by).toBe(1);

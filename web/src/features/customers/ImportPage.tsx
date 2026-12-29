@@ -31,6 +31,8 @@ import { REQUESTED } from "./CustomerEditor";
 import { FIELD_LABEL } from "./form";
 import type { ParsedFile } from "./importFile";
 import { useCustomerNav } from "./useCustomerNav";
+import { useChangeEffect } from "../../lib/useChangeEffect";
+import { myTurn } from "../../api/turn";
 
 // 엑셀 읽기·쓰기(fflate)는 이 화면에서만 쓰니 필요할 때 불러온다.
 const loadImportFile = () => import("./importFile");
@@ -147,12 +149,15 @@ function PickFile({
 
   // 다른 파일을 고르거나 화면을 떠나면, 늦게 끝난 앞의 읽기 결과는 버린다.
   const readSeq = useRef(0);
+  const here = useRef(true);
   useEffect(() => {
-    const seq = readSeq;
-    return () => void seq.current++;
+    here.current = true;
+    return () => {
+      here.current = false;
+    };
   }, []);
 
-  useEffect(() => {
+  useChangeEffect(() => {
     (focusFile ? pickRef.current : modesRef.current?.querySelector<HTMLInputElement>("input:checked"))?.focus();
   }, [focusFile]);
 
@@ -160,12 +165,14 @@ function PickFile({
 
   async function read(file: File) {
     const seq = ++readSeq.current;
-    const current = () => seq === readSeq.current;
+    const current = () => here.current && seq === readSeq.current;
+    const back = myTurn();
     setError(null);
     setReading(true);
     try {
       const { parseCustomerFile } = await loadImportFile();
-      const parsed = await parseCustomerFile(file);
+      // 읽는 사이 화면이 잠겼으면 돌아온 뒤에 이어 간다.
+      const parsed = await parseCustomerFile(file).finally(back);
       if (!current()) return;
       if (parsed.rows.length === 0) return fail("이름이 적힌 줄이 없어요.");
       if (parsed.rows.length > MAX_ROWS) return fail("한 번에 5,000줄까지 올릴 수 있어요. 파일을 나눠 주세요.");
@@ -337,6 +344,8 @@ function Preview({
   const alive = useRef(true);
   useEffect(() => {
     alive.current = true;
+    // 올리는 중에 잠갔다 돌아온 때.
+    if (busy.current) onCommitting(true);
     return () => {
       alive.current = false;
       onCommitting(false);
@@ -346,7 +355,7 @@ function Preview({
 
   const commitRef = useRef<HTMLButtonElement>(null);
   const backRef = useRef<HTMLButtonElement>(null);
-  useEffect(() => {
+  useChangeEffect(() => {
     const b = commitRef.current;
     (b && !b.disabled ? b : backRef.current)?.focus();
   }, []);

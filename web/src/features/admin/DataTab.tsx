@@ -1,6 +1,7 @@
 import { useQueryClient } from "@tanstack/react-query";
-import { useEffect, useState, type FormEvent } from "react";
+import { useState, type FormEvent } from "react";
 import { backupVisits, exportBackup, purgeOldData, refreshAdmin, useOldData, type OldCustomer, type OldData, type RecordCounts } from "../../api/admin";
+import { myTurn } from "../../api/turn";
 import { exportProvisions, refreshAfterProvisionChange } from "../../api/stats";
 import { Button } from "../../components/Button";
 import { ConfirmDialog } from "../../components/ConfirmDialog";
@@ -16,6 +17,7 @@ import { defaultBackupRange, lastYearRange, provisionBackupSheet, visitBackupShe
 import { CleanupDetail } from "./CleanupDetail";
 import { formatBytes, RECORD_LABEL, sumCounts } from "./labels";
 import { Card, Hint, Quiet, Skeleton, toastFailed, WarnBox } from "./ui";
+import { useChangeEffect } from "../../lib/useChangeEffect";
 
 /** 데이터 관리(AD-14~16): 위는 받는 일(기간 엑셀, 전체 백업 파일), 아래는 지우는 일(3년 지난 기록과 오래된 비활성 고객). */
 export function DataTab() {
@@ -44,19 +46,24 @@ function ExcelBackup() {
   async function run(kind: "provisions" | "visits") {
     if (invalid || busy) return;
     setBusy(kind);
+    // 받는 사이 화면이 잠겼으면 결과는 이 직원이 돌아온 뒤에 알린다.
+    const back = myTurn();
     try {
       if (kind === "provisions") {
         const rows = await exportProvisions({ ...range, q: "", field: "", exact: false, sort: "date", dir: "asc" });
         if (rows.length === 0) return toastInfo("이 기간에는 제공 내역이 없어요.");
         await download(provisionBackupSheet(rows, range.from, range.to));
+        await back();
         toastSuccess(`제공 내역 ${formatCount(rows.length)}건을 엑셀로 내려받았어요.`);
       } else {
         const rows = await backupVisits(range.from, range.to);
         if (rows.length === 0) return toastInfo("이 기간에는 방문 기록이 없어요.");
         await download(visitBackupSheet(rows, range.from, range.to));
+        await back();
         toastSuccess(`방문 기록 ${formatCount(rows.length)}건을 엑셀로 내려받았어요.`);
       }
     } catch (err) {
+      await back();
       toastError(err, "엑셀을 만들지 못했어요. 잠시 뒤 다시 시도하세요.");
     } finally {
       setBusy(null);
@@ -123,6 +130,8 @@ function FullBackup() {
     if (short) return document.getElementById("backup-password")?.focus();
     if (mismatch) return document.getElementById("backup-password-again")?.focus();
     setBusy(true);
+    // 받는 데 몇 분이 걸려 그사이 잠기기도 한다. 파일은 바로 내려받고, 결과는 이 직원이 돌아온 뒤에 알린다.
+    const back = myTurn();
     try {
       const { blob, filename } = await exportBackup(password);
       const url = URL.createObjectURL(blob);
@@ -136,8 +145,10 @@ function FullBackup() {
       setPassword("");
       setAgain("");
       setTried(false);
+      await back();
       toastSuccess(`전체 백업 파일(${formatBytes(blob.size)})을 내려받았어요. 암호는 따로 잘 적어 두세요.`);
     } catch (err) {
+      await back();
       toastError(err, "백업 파일을 만들지 못했어요. 잠시 뒤 다시 시도하세요.");
     } finally {
       setBusy(false);
@@ -225,7 +236,7 @@ function OldDataCard() {
   const [asked, setAsked] = useState<OldData | null>(null);
   // 기준일이 바뀌면 적어 둔 확인 문구를 지워 새 건수를 보고 다시 적게 한다.
   const cutoff = data?.cutoff;
-  useEffect(() => setPhrase(""), [cutoff]);
+  useChangeEffect(() => setPhrase(""), [cutoff]);
 
   const records = data ? sumCounts(data.counts) : 0;
   const customers = data?.customers.total ?? 0;

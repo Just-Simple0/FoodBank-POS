@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent } from "react";
+import { useMemo, useRef, useState, type CSSProperties, type KeyboardEvent } from "react";
 import { createPortal } from "react-dom";
 import { Link } from "react-router";
 import { useStoreBarcodes, type Product } from "../../api/products";
@@ -16,6 +16,8 @@ import { eanPath } from "./ean";
 import { StateCard } from "./StateCard";
 import { SubPageHead } from "./SubPageHead";
 import { usePageKeys } from "./usePageKeys";
+import { usePortalHost } from "../../components/PortalHost";
+import { useChangeEffect } from "../../lib/useChangeEffect";
 
 /** A4 한 장에 3×8칸. */
 export const PER_SHEET = 24;
@@ -35,7 +37,7 @@ export function BarcodePrintPage({ onClose, onAdd }: { onClose: () => void; onAd
   useSlashFocus(searchRef);
   // 모두 골라져 있으니 목록이 오면 커서는 「인쇄」에.
   const printRef = useRef<HTMLButtonElement>(null);
-  useEffect(() => {
+  useChangeEffect(() => {
     if (list.isSuccess) printRef.current?.focus();
   }, [list.isSuccess]);
 
@@ -64,6 +66,7 @@ export function BarcodePrintPage({ onClose, onAdd }: { onClose: () => void; onAd
     if (chosen.length > 0) window.print();
   };
   usePageKeys({ onEscape: onClose, onPrint: print });
+  const host = usePortalHost();
 
   // 목록은 Tab으로 한 번만 들어오고, 안에서는 ↑↓로 옮긴다. Space는 네모가 스스로 듣는다.
   const boxes = () => [...(listRef.current?.querySelectorAll<HTMLInputElement>("input[type=checkbox]") ?? [])];
@@ -234,7 +237,7 @@ export function BarcodePrintPage({ onClose, onAdd }: { onClose: () => void; onAd
               <Sheet key={i} items={items} />
             ))}
           </div>,
-          document.body,
+          host ?? document.body,
         )}
     </>
   );

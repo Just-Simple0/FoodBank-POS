@@ -1,12 +1,13 @@
 import { Router } from "express";
 import { z } from "zod";
-import { audit, MAY_USE, notify, SOMEONE_MAY_USE } from "../access.js";
+import { audit, MAY_USE, SOMEONE_MAY_USE } from "../access.js";
 import type { Pool } from "../db.js";
 import { withTx } from "../db.js";
 import { HttpError } from "../errors.js";
 import { requireAccess, type AccessDeps } from "../gate.js";
 import { rowId } from "../input.js";
-import { dummyPinHash, newSessionToken, PIN_MAX_FAILS, tokenHash, verifyPin } from "../pin.js";
+import { dummyPinHash, newSessionToken, tokenHash, verifyPin } from "../pin.js";
+import { clearPinTries, countWrongPin, LOCKED_HERE, lockedHere, pinLocked } from "../pin-lock.js";
 import { readPinCookie, setPinCookie } from "../pin-session.js";
 
 const loginBody = z.object({ userId: rowId, pin: z.string().max(32) });
@@ -20,7 +21,7 @@ export function pinRouter(pool: Pool, deps: AccessDeps, now: () => Date): Router
 
   r.get("/staff", async (req, res) => {
     const { rows } = await pool.query<{ id: number; display_name: string; role: string; locked: boolean }>(
-      `SELECT u.id, u.display_name, u.role, u.pin_locked_at IS NOT NULL AS locked
+      `SELECT u.id, u.display_name, u.role, ${LOCKED_HERE} AS locked
          FROM users u JOIN devices d ON d.id = $1
         WHERE u.status = 'active' AND u.pin_hash IS NOT NULL AND ${MAY_USE}
         ORDER BY u.display_name, u.id`,
@@ -36,9 +37,9 @@ export function pinRouter(pool: Pool, deps: AccessDeps, now: () => Date): Router
     const oldToken = readPinCookie(req, deps.origin);
     /** seen은 미리 견줘 본 해시, right는 그 결과. 그사이 PIN이 바뀌었으면 null(다시 견줘야 한다). */
     const enter = (seen: string | null, right: boolean) => withTx(pool, async (c) => {
-      // 같은 직원에 대한 동시 시도는 한 줄로 세운다(잠금 횟수를 넘겨 맞혀 보지 못하게).
-      const { rows } = await c.query<{ id: number; tailscale_login: string | null; role: string; pin_hash: string | null; pin_failed: number; pin_locked_at: Date | null }>(
-        `SELECT id, tailscale_login, role, pin_hash, pin_failed, pin_locked_at FROM users
+      // 같은 직원에 대한 동시 시도는 한 줄로 세운다(잠금 횟수를 넘겨 맞혀 보지 못하게). 틀린 횟수는 이 PC의 것만 센다.
+      const { rows } = await c.query<{ id: number; tailscale_login: string | null; role: string; pin_hash: string | null }>(
+        `SELECT id, tailscale_login, role, pin_hash FROM users
           WHERE id = $1 AND status = 'active' FOR UPDATE`,
         [body.userId],
       );
@@ -56,27 +57,19 @@ export function pinRouter(pool: Pool, deps: AccessDeps, now: () => Date): Router
       if (!u || !u.pin_hash) {
         return { ok: false as const, error: new HttpError(404, "STAFF_NOT_FOUND", "고를 수 없는 직원이에요. 목록을 새로 고치세요.") };
       }
-      if (u.pin_locked_at) {
-        return { ok: false as const, error: new HttpError(423, "PIN_LOCKED", "PIN을 여러 번 틀려 잠겼어요. 책임자에게 풀어 달라고 하세요.") };
-      }
+      if (await lockedHere(c, u.id, device.id)) return { ok: false as const, error: pinLocked() };
       if (u.pin_hash !== seen) return null;
       if (!right) {
-        const failed = u.pin_failed + 1;
-        const locked = failed >= PIN_MAX_FAILS;
-        await c.query("UPDATE users SET pin_failed = $2, pin_locked_at = CASE WHEN $3 THEN $4::timestamptz ELSE pin_locked_at END WHERE id = $1", [u.id, failed, locked, at]);
         // 누가 넣었는지는 모른다. 행위자는 비우고 고른 직원은 user_id로 남긴다.
-        await audit(c, "pin_failed", null, { user_id: u.id, device_id: device.id, failed });
-        if (locked) {
-          await audit(c, "pin_locked", null, { user_id: u.id, device_id: device.id });
-          await notify(c, "pin_locked", { user_id: u.id, device_id: device.id });
-          return { ok: false as const, error: new HttpError(423, "PIN_LOCKED", "PIN을 여러 번 틀려 잠겼어요. 책임자에게 풀어 달라고 하세요.") };
-        }
+        const { left } = await countWrongPin(c, { userId: u.id, device, actor: null, at });
+        if (!left) return { ok: false as const, error: pinLocked() };
         return {
           ok: false as const,
-          error: new HttpError(401, "WRONG_PIN", `PIN이 맞지 않아요. ${PIN_MAX_FAILS - failed}번 더 틀리면 잠겨요.`, { remaining: PIN_MAX_FAILS - failed }),
+          error: new HttpError(401, "WRONG_PIN", `PIN이 맞지 않아요. ${left}번 더 틀리면 잠겨요.`, { remaining: left }),
         };
       }
-      await c.query("UPDATE users SET pin_failed = 0, last_seen_at = $2 WHERE id = $1", [u.id, at]);
+      await clearPinTries(c, u.id, device.id);
+      await c.query("UPDATE users SET last_seen_at = $2 WHERE id = $1", [u.id, at]);
       // 이 브라우저가 쓰던 세션은 끝낸다(다른 직원으로 바꿔 고를 때).
       if (oldToken) {
         await c.query("UPDATE pin_sessions SET ended_at = $2, end_reason = 'replaced' WHERE token_hash = $1 AND ended_at IS NULL", [tokenHash(oldToken), at]);

@@ -1,0 +1,138 @@
+import { QueryClientProvider } from "@tanstack/react-query";
+import { act, render, screen, waitFor } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { enterAs, lockNow, office } from "../test/office";
+import { App } from "./App";
+import { resetDeskHistoryForTest } from "./deskHistory";
+import { resetPinLocal } from "./pinLocal";
+import { createQueryClient } from "./queryClient";
+
+// 진짜 주소창(jsdom)과 잇는 라우터로 본다. 모두 가짜 데이터.
+const LISTS = {
+  "GET /api/customers": () => ({ body: { customers: [], total: 0, page: 1, pageSize: 50 } }),
+  [`GET /api/customers?q=${encodeURIComponent("김하늘")}`]: () => ({ body: { customers: [], total: 0, page: 1, pageSize: 50 } }),
+};
+const at = () => decodeURIComponent(window.location.pathname + window.location.search);
+const title = (name: string) => screen.findByRole("heading", { level: 1, name });
+
+beforeEach(() => window.history.replaceState(null, "", "/"));
+afterEach(() => {
+  resetDeskHistoryForTest();
+  resetPinLocal();
+  vi.unstubAllGlobals();
+});
+
+function start(url: string) {
+  window.history.pushState(null, "", url);
+  return render(
+    <QueryClientProvider client={createQueryClient()}>
+      <App />
+    </QueryClientProvider>,
+  );
+}
+const back = () =>
+  act(async () => {
+    window.history.back();
+    await new Promise((r) => setTimeout(r, 30));
+  });
+
+describe("직원마다 따로 갖는 주소", () => {
+  it("잠그면 주소창에서 찾던 이름이 사라지고, 뒤로 가기를 눌러도 나오지 않는다. 돌아오면 보던 주소다", async () => {
+    const u = userEvent.setup();
+    office(LISTS);
+    start("/customers?q=김하늘");
+    await title("고객");
+    await u.click(screen.getByRole("link", { name: "오늘" }));
+    await title("오늘");
+    await back();
+    await title("고객");
+    expect(at()).toBe("/customers?q=김하늘");
+
+    await lockNow(u);
+    expect(at()).toBe("/");
+    await enterAs(u, "이사무");
+    expect(at()).toBe("/customers?q=김하늘");
+    await u.click(screen.getByRole("link", { name: "오늘" }));
+    await title("오늘");
+    await lockNow(u);
+    // 앞 칸은 찾던 이름이 든 주소다.
+    await back();
+    expect(at()).toBe("/");
+    expect(screen.getByRole("heading", { name: "누가 쓰나요?" })).toBeInTheDocument();
+    await enterAs(u, "이사무");
+    await title("오늘");
+  });
+
+  it("사이에 다른 직원이 쓰고 가도, 뒤로 가기는 저마다 자기 화면으로 간다", async () => {
+    const u = userEvent.setup();
+    office(LISTS);
+    start("/customers?q=김하늘");
+    await title("고객");
+    await u.click(screen.getByRole("link", { name: "상품" }));
+    await title("상품");
+    await lockNow(u);
+
+    await enterAs(u, "정도움");
+    await title("오늘");
+    expect(at()).toBe("/");
+    // 첫 화면에서 뒤로 가도 앞 직원의 주소가 열리지 않는다.
+    await back();
+    expect(at()).toBe("/");
+    await title("오늘");
+    await u.click(screen.getByRole("link", { name: "상품" }));
+    await title("상품");
+    await u.click(screen.getByRole("link", { name: "창구" }));
+    await title("창구");
+    await back();
+    await title("상품");
+    await lockNow(u);
+
+    await enterAs(u, "이사무");
+    await title("상품");
+    expect(at()).toBe("/products");
+    await back();
+    await title("고객");
+    expect(at()).toBe("/customers?q=김하늘");
+  });
+
+  it("새로 고친 뒤에도 내가 지나온 칸으로 돌아간다", async () => {
+    const u = userEvent.setup();
+    office(LISTS);
+    const first = start("/customers?q=김하늘");
+    await title("고객");
+    await u.click(screen.getByRole("link", { name: "상품" }));
+    await title("상품");
+    first.unmount();
+    render(
+      <QueryClientProvider client={createQueryClient()}>
+        <App />
+      </QueryClientProvider>,
+    );
+    await title("상품");
+    await back();
+    await title("고객");
+    expect(at()).toBe("/customers?q=김하늘");
+  });
+
+  it("PIN으로 막 들어오면 주소창의 깊은 주소가 아니라 오늘이다", async () => {
+    const u = userEvent.setup();
+    office(LISTS, null);
+    start("/customers?q=김하늘");
+    await enterAs(u, "이사무");
+    await title("오늘");
+    expect(at()).toBe("/");
+  });
+
+  it("적던 것과 받은 자료를 브라우저 저장소에 쓰지 않는다", async () => {
+    const u = userEvent.setup();
+    office(LISTS);
+    start("/customers");
+    await u.type(await screen.findByRole("searchbox", { name: "고객 찾기" }), "김하늘");
+    await waitFor(() => expect(at()).toContain("김하늘"));
+    await lockNow(u);
+    const stored = [window.localStorage, window.sessionStorage].flatMap((s) => Array.from({ length: s.length }, (_, i) => decodeURIComponent(`${s.key(i)}=${s.getItem(s.key(i)!)}`))).join();
+    expect(stored).not.toContain("김하늘");
+    expect(JSON.stringify(window.history.state)).not.toContain("김하늘");
+  });
+});

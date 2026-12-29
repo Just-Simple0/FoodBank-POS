@@ -129,6 +129,15 @@ export function sharedPinActivity(sessionId: number): number {
   return sid === String(sessionId) ? Number(at) || 0 : 0;
 }
 
+/** 다른 탭에서 손댔을 때 부른다. */
+export function onPinActivity(fn: () => void): () => void {
+  const onStorage = (e: StorageEvent) => {
+    if (e.key === ACTIVITY_KEY) fn();
+  };
+  window.addEventListener("storage", onStorage);
+  return () => window.removeEventListener("storage", onStorage);
+}
+
 /** 테스트용: 기억한 값을 비운다. */
 export function resetPinLocal(): void {
   memoryLocked.clear();

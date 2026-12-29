@@ -9,6 +9,7 @@ import { Icon } from "./Icon";
 import { Kbd } from "./Kbd";
 import { MotionItem, MotionList } from "./Motion";
 import { PanelBar, SidePanel } from "./SidePanel";
+import { useChangeEffect } from "../lib/useChangeEffect";
 
 /** 이어 쓰는 칸의 이름표 옆 꼬리표. */
 export function KeptTag({ id }: { id?: string }) {
@@ -222,11 +223,11 @@ export function CheckPanel(p: CheckPanelProps) {
     if (firstError) rowEl(firstError.key)?.focus();
     else submit.current?.focus();
   });
-  useEffect(() => {
+  useChangeEffect(() => {
     if (rows.length === 0 && !p.bar) back.current?.focus();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [rows.length === 0, !p.bar]);
-  useEffect(() => {
+  useChangeEffect(() => {
     if (p.attention) rowEl(p.attention.key)?.focus();
   }, [p.attention]);
 

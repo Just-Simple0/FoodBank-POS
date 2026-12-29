@@ -1,4 +1,4 @@
-import { useEffect, useRef, type ReactNode, type RefObject } from "react";
+import { useRef, type ReactNode, type RefObject } from "react";
 import type { Approval } from "../../api/admin";
 import { useCustomer } from "../../api/customers";
 import { Button } from "../../components/Button";
@@ -19,6 +19,7 @@ import {
   shortWhen,
   uploadRows,
 } from "./requestText";
+import { useChangeEffect } from "../../lib/useChangeEffect";
 
 export const STATUS_TONE = { pending: "yellow", approved: "green", rejected: "red", cancelled: "neutral" } as const;
 
@@ -164,7 +165,7 @@ export function RequestPanel({ approval: a, onClose, onCancel, takeFocus }: { ap
   const closeRef = useRef<HTMLButtonElement>(null);
   const pending = a.status === "pending";
   // 책임자가 처리해 '요청 취소'가 사라지면, 거기 있던 초점을 닫기로 옮긴다.
-  useEffect(() => {
+  useChangeEffect(() => {
     if (!pending && document.activeElement === document.body) closeRef.current?.focus();
   }, [pending]);
   return (

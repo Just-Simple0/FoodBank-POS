@@ -7,6 +7,7 @@ import { inputClass, selectClass, smallSelectClass } from "../../components/Fiel
 import { Icon } from "../../components/Icon";
 import { cn } from "../../lib/cn";
 import { formatCount } from "../../lib/format";
+import { useChangeEffect } from "../../lib/useChangeEffect";
 
 const EMPTY_SEARCH: SearchParams = { q: "", field: "", exact: false };
 
@@ -100,7 +101,7 @@ export function SearchField({
   autoFocus: boolean;
 }) {
   const first = useRef(autoFocus);
-  useEffect(() => {
+  useChangeEffect(() => {
     if (first.current) inputRef.current?.focus({ preventScroll: true });
   }, [inputRef]);
   const onKeyDown = (e: KeyboardEvent<HTMLInputElement>) => {

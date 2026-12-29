@@ -1,12 +1,13 @@
 import { Router } from "express";
 import { z } from "zod";
-import { audit, USER_COLS, type UserRow } from "../access.js";
+import { audit, MAY_USE, USER_COLS, type UserRow } from "../access.js";
 import type { Client, Pool, Queryable } from "../db.js";
 import { withTx } from "../db.js";
 import { HttpError } from "../errors.js";
 import { requireAccess, requireManager, type AccessDeps } from "../gate.js";
 import { idParam } from "../input.js";
 import { hashPin, isPinShape } from "../pin.js";
+import { clearPinTries, LOCKED_HERE } from "../pin-lock.js";
 import { endPinSessions } from "../pin-session.js";
 import { text } from "../text.js";
 
@@ -32,7 +33,7 @@ interface UserListRow extends UserRow {
   approved_by_name: string | null;
   has_pin: boolean;
   pin_must_change: boolean;
-  pin_locked_at: Date | null;
+  pin_locks: { device: string; at: string }[];
   last_login_at: Date | null;
   last_login_device: string | null;
   manager_devices: { id: number; name: string; sole: boolean }[];
@@ -41,7 +42,7 @@ interface UserListRow extends UserRow {
 /** 화면에 적는 한 가지 상태. 여럿이면 앞의 것: 사용 중지 > 잠김 > PIN 없음 > 임시 PIN > 사용 중. */
 function stateOf(u: UserListRow) {
   if (u.status !== "active") return "disabled";
-  if (u.pin_locked_at) return "locked";
+  if (u.pin_locks.length) return "locked";
   if (!u.has_pin) return "no_pin";
   return u.pin_must_change ? "temp" : "active";
 }
@@ -59,8 +60,9 @@ function userView(u: UserListRow) {
     /** PIN으로 들어온 마지막 때와 그 PC(지금 이름). */
     lastLoginAt: u.last_login_at,
     lastLoginDevice: u.last_login_device,
-    pin: { set: u.has_pin, mustChange: u.pin_must_change, locked: u.pin_locked_at !== null },
-    ...(u.pin_locked_at ? { pinLockedAt: u.pin_locked_at } : {}),
+    pin: { set: u.has_pin, mustChange: u.pin_must_change, locked: u.pin_locks.length > 0 },
+    /** PIN을 다 틀려 잠긴 PC와 그때(잠긴 순서). 다른 PC에서는 그대로 쓴다. */
+    pinLocks: u.pin_locks,
     /** 이 책임자를 고른 '책임자만 쓰는 PC'. sole: 이 사람이 빠지면 아무도 못 쓰는 PC. 지금 들어올 수 있는 책임자가 아니면 비어 있다. */
     managerDevices: u.manager_devices,
   };
@@ -70,7 +72,9 @@ function userView(u: UserListRow) {
 async function listUsers(db: Queryable, onlyId?: number) {
   const { rows } = await db.query<UserListRow>(
     `SELECT u.id, u.tailscale_login, u.display_name, u.role, u.status, u.created_at,
-            u.pin_hash IS NOT NULL AS has_pin, u.pin_must_change, u.pin_locked_at,
+            u.pin_hash IS NOT NULL AS has_pin, u.pin_must_change,
+            COALESCE((SELECT json_agg(json_build_object('device', d.name, 'at', t.locked_at) ORDER BY t.locked_at, d.id)
+                        FROM pin_tries t JOIN devices d ON d.id = t.device_id WHERE t.user_id = u.id AND t.locked_at IS NOT NULL), '[]') AS pin_locks,
             ab.display_name AS approved_by_name, l.created_at AS last_login_at, l.name AS last_login_device,
             COALESCE((SELECT json_agg(json_build_object('id', d.id, 'name', d.name, 'sole', NOT EXISTS (
                         SELECT 1 FROM device_managers o JOIN users ou ON ou.id = o.user_id
@@ -135,13 +139,14 @@ async function lockUser(c: Client, id: number): Promise<UserRow> {
  */
 async function lockActiveManagers(c: Client): Promise<ActiveManager[]> {
   const { rows } = await c.query<ActiveManager>(
-    'SELECT id, pin_hash IS NOT NULL AND pin_locked_at IS NULL AS "canEnter" FROM users WHERE role = \'manager\' AND status = \'active\' ORDER BY id FOR UPDATE',
+    `SELECT u.id, u.pin_hash IS NOT NULL AND EXISTS (SELECT 1 FROM devices d WHERE d.status = 'active' AND ${MAY_USE} AND NOT ${LOCKED_HERE}) AS "canEnter"
+       FROM users u WHERE u.role = 'manager' AND u.status = 'active' ORDER BY u.id FOR UPDATE OF u`,
   );
   return rows;
 }
 interface ActiveManager {
   id: number;
-  /** PIN이 있고 잠기지 않아 지금 들어올 수 있는지. */
+  /** PIN이 있고, 잠기지 않은 채 쓸 수 있는 PC가 한 대라도 있는지. */
   canEnter: boolean;
 }
 
@@ -169,9 +174,10 @@ async function removeUnused(c: Client, id: number): Promise<boolean> {
 /** 지난 기록에 이름을 대려고 줄은 남기고, 들어올 길(PIN)은 모두 지운다. */
 async function markDeleted(c: Client, id: number): Promise<void> {
   await c.query(
-    `UPDATE users SET status = 'deleted', pin_hash = NULL, pin_set_at = NULL, pin_must_change = false, pin_failed = 0, pin_locked_at = NULL WHERE id = $1`,
+    `UPDATE users SET status = 'deleted', pin_hash = NULL, pin_set_at = NULL, pin_must_change = false WHERE id = $1`,
     [id],
   );
+  await clearPinTries(c, id);
 }
 
 async function resolvePinLocked(c: Client, userId: number, by: number): Promise<void> {
@@ -291,9 +297,10 @@ export function adminRouter(pool: Pool, deps: AccessDeps, now: () => Date = () =
       const u = await lockUser(c, id);
       if (u.status !== "active") throw new HttpError(409, "NOT_ACTIVE", "사용 중인 직원에게만 PIN을 줄 수 있어요.");
       await c.query(
-        `UPDATE users SET pin_hash = $2, pin_set_at = $3, pin_must_change = true, pin_failed = 0, pin_locked_at = NULL WHERE id = $1`,
+        `UPDATE users SET pin_hash = $2, pin_set_at = $3, pin_must_change = true WHERE id = $1`,
         [id, hash, at],
       );
+      await clearPinTries(c, id);
       await endPinSessions(c, { userId: id }, "pin_reset", at);
       await resolvePinLocked(c, id, actor.id);
       await audit(c, "pin_reset", actor.tailscale_login, { user_id: id });
@@ -302,14 +309,13 @@ export function adminRouter(pool: Pool, deps: AccessDeps, now: () => Date = () =
     deps.hub.cutUser(id, req.socket);
   });
 
-  // 잠긴 PIN 풀기. PIN은 그대로 두고 틀린 횟수만 0으로.
+  // 잠긴 PIN 풀기. PIN은 그대로 두고 틀린 횟수만 0으로. 여러 PC에서 잠겼으면 한 번에 모두.
   r.post("/users/:id/pin/unlock", async (req, res) => {
     const { id } = idParam.parse(req.params);
     const actor = req.access!.user;
     await withTx(pool, async (c) => {
       await lockUser(c, id);
-      const { rowCount } = await c.query("UPDATE users SET pin_failed = 0, pin_locked_at = NULL WHERE id = $1 AND pin_locked_at IS NOT NULL", [id]);
-      if (!rowCount) throw new HttpError(409, "NOT_LOCKED", "잠긴 PIN이 아니에요.");
+      if (!(await clearPinTries(c, id))) throw new HttpError(409, "NOT_LOCKED", "잠긴 PIN이 아니에요.");
       await resolvePinLocked(c, id, actor.id);
       await audit(c, "pin_unlocked", actor.tailscale_login, { user_id: id });
     });

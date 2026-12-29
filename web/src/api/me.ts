@@ -13,6 +13,8 @@ export interface ThisPc {
   id: number;
   kind: PcKind;
   name: string;
+  /** 책임자가 이 PC를 중지할 때마다 커진다. 등록할 때의 답에는 없다. */
+  epoch?: number;
 }
 export interface PinSession {
   id: number;

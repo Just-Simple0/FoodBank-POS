@@ -524,7 +524,7 @@ describe("바코드 인쇄", () => {
     expect(within(preview).getAllByRole("group")).toHaveLength(2);
     expect(within(preview).getAllByRole("img")).toHaveLength(26);
     // 종이에 찍히는 사본도 같은 수
-    expect(document.querySelectorAll("body > .print-sheets svg")).toHaveLength(26);
+    expect(document.querySelectorAll("body > .desk > .print-sheets svg")).toHaveLength(26);
 
     // 찾기 칸에서 ↓로 들어가 ↑↓·Space로 뺀다
     await user.click(screen.getByLabelText("상품 찾기"));

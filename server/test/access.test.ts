@@ -486,6 +486,7 @@ describe("중지, 재연결, 삭제", () => {
   it("중지하면 바로 끊기고 이름도 직원 목록도 보이지 않는다. 재연결하면 다시 등록하지 않고 PIN부터 이어진다", async () => {
     const pc = await registered();
     await pinIn(pc, ids.kim);
+    assert.equal((await pc.get("/api/me")).body.device.epoch, 0);
     const r = await act(pc.deviceId, "suspend");
     assert.equal(r.status, 200, JSON.stringify(r.body));
     assert.deepEqual([r.body.device.status, r.body.device.suspendedByName, r.body.device.currentUser], ["suspended", "박책임", null]);
@@ -502,7 +503,8 @@ describe("중지, 재연결, 삭제", () => {
     // 중지하기 전에 받은 기기 쿠키는 되살아나지 않는다
     assert.equal((await pc.get("/api/me")).status, 401);
     assert.equal((await pc.renew()).status, 200);
-    assert.equal((await pc.get("/api/me")).body.state, "pin_required");
+    // 중지했던 것을 그사이 잠들어 있던 화면도 알 수 있다
+    assert.deepEqual([(await pc.get("/api/me")).body].map((b) => [b.state, b.device.epoch]), [["pin_required", 1]]);
     assert.equal(await count("SELECT count(*) AS n FROM pin_sessions WHERE end_reason = 'device_suspended'"), 1);
     assert.deepEqual(refused(await act(pc.deviceId, "resume")), [409, "UNCHANGED"]);
   });
@@ -648,7 +650,7 @@ describe("책임자만 쓰는 PC", () => {
     assert.deepEqual((await pc.get("/api/pin/staff")).body.staff.map((s: { id: number }) => s.id), [ids.lee]);
     for (let i = 0; i < 6; i++) assert.deepEqual(refused(await pc.post("/api/pin/login", { userId: ids.boss, pin: "000000" })), [404, "STAFF_NOT_FOUND"]);
     assert.deepEqual(refused(await pc.post("/api/pin/login", { userId: ids.boss, pin: PIN })), [404, "STAFF_NOT_FOUND"]);
-    assert.equal(await count(`SELECT pin_failed AS n FROM users WHERE id = ${ids.boss}`), 0);
+    assert.equal(await count(`SELECT count(*) AS n FROM pin_tries WHERE user_id = ${ids.boss}`), 0);
     await pinIn(pc, ids.lee);
     assert.equal((await pc.get("/api/admin/devices")).status, 200);
   });
@@ -712,7 +714,7 @@ describe("PC 목록과 감사 기록", () => {
     });
     assert.deepEqual([mine.id, mine.managers, mine.nobody, mine.currentUser], [own.deviceId, [{ id: ids.lee, name: "이책임", blocked: false }], false, null]);
     // 손대지 않아 잠길 때가 지났으면 쓰는 중이 아니다(요청이 와서 세션을 끝내기 전이라도)
-    clock += 11 * MIN;
+    clock += 12 * MIN;
     assert.equal((await boss.get("/api/admin/devices")).body.devices[1].currentUser, null);
   });
 
@@ -964,7 +966,8 @@ describe("직원의 일생", () => {
     clock += MIN;
     await pc.get("/api/me");
     assert.deepEqual([(await one(ids.kim)).state, (await one(ids.kim)).lastLoginAt, (await one(ids.kim)).lastLoginDevice], ["active", at, "창구 2번 PC"]);
-    await pool.query("UPDATE users SET pin_locked_at = now(), pin_must_change = true WHERE id = $1", [ids.kim]);
+    await pool.query("UPDATE users SET pin_must_change = true WHERE id = $1", [ids.kim]);
+    await pool.query("INSERT INTO pin_tries(user_id, device_id, failed, locked_at) VALUES ($1, $2, 5, now())", [ids.kim, pc.deviceId]);
     assert.equal((await one(ids.kim)).state, "locked");
     await boss.patch(`/api/admin/users/${ids.kim}`, { status: "disabled" });
     assert.equal((await one(ids.kim)).state, "disabled");

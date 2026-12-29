@@ -25,6 +25,7 @@ import { useKeepSaved } from "../../lib/savedRows";
 import { isStoreBarcode } from "./ean";
 import { ProductPanel, type ProductTarget } from "./ProductPanel";
 import { StateCard } from "./StateCard";
+import { useChangeEffect } from "../../lib/useChangeEffect";
 
 const SORTS: ProductSort[] = ["name", "category", "price", "barcode", "created"];
 /** 분류 고르기에서 '분류 없음'을 뜻하는 값(분류 이름은 비어 있을 수 없어 겹치지 않는다). */
@@ -147,7 +148,7 @@ export function ProductListTab({
   const prevTarget = useRef<ProductTarget | null>(null);
   const listRef = useRef<HTMLDivElement>(null);
   const inPlaceOf = useRowPlace(listRef, data?.products.map((p) => String(p.id)) ?? NO_ROWS, JSON.stringify(data?.asked), () => searchRef.current?.focus());
-  useEffect(() => {
+  useChangeEffect(() => {
     const prev = prevTarget.current;
     prevTarget.current = target;
     if (target) return;

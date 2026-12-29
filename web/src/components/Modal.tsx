@@ -3,6 +3,7 @@ import type { ReactNode } from "react";
 import { cn } from "../lib/cn";
 import { useOpener } from "../lib/useOpener";
 import { IconButton } from "./Button";
+import { usePortalHost, usePutAway } from "./PortalHost";
 
 interface ModalProps {
   open: boolean;
@@ -33,9 +34,11 @@ export const dialogFooterClass = "flex shrink-0 justify-end gap-2 px-5 pt-3.5 pb
 /** 일반 창. Esc·바깥 누르기로 닫히고, 닫히면 연 버튼으로 초점이 돌아간다. */
 export function Modal({ open, onOpenChange, title, description, children, footer, className, closeButton = false, restoreFocus, initialFocus }: ModalProps) {
   const opener = useOpener();
+  const host = usePortalHost();
+  const putAway = usePutAway();
   return (
     <Dialog.Root open={open} onOpenChange={onOpenChange}>
-      <Dialog.Portal>
+      <Dialog.Portal container={host}>
         <Dialog.Overlay className={overlayClass} />
         <Dialog.Content
           className={cn(dialogClass, "w-[min(92vw,30rem)]", className)}
@@ -49,7 +52,8 @@ export function Modal({ open, onOpenChange, title, description, children, footer
             }
           }}
           onCloseAutoFocus={(e) => {
-            if (restoreFocus) {
+            if (putAway()) e.preventDefault();
+            else if (restoreFocus) {
               e.preventDefault();
               restoreFocus();
             } else opener.back(e);

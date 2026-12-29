@@ -9,6 +9,7 @@ import { formatDay, formatPhone } from "../../lib/format";
 import { josa } from "../../lib/josa";
 import { itemsBrief, shortWhen } from "../admin/labels";
 import { points } from "./messages";
+import { useChangeEffect } from "../../lib/useChangeEffect";
 
 /** 서버가 한 번에 주는 최대 수. */
 const MAX = 20;
@@ -59,7 +60,7 @@ export function CandidateSearch({
   const active = at !== null && pickable.includes(at) ? at : first;
   const shown = open && term !== "" && !disabled;
 
-  useEffect(() => {
+  useChangeEffect(() => {
     if (shown && active !== null) document.getElementById(`${id}-${active}`)?.scrollIntoView?.({ block: "nearest" });
   }, [shown, active, id]);
 

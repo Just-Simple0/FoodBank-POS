@@ -646,7 +646,13 @@ export function notificationText(n: Pick<Notification, "kind" | "detail" | "who"
     case "old_customers":
       return { text: `3년 넘게 오지 않은 비활성 고객 ${formatCount(Number(d.count) || 0)}명을 정리할 수 있어요.`, tab: "data" };
     case "pin_locked":
-      return { text: `${who}의 PIN이 5번 틀려 잠겼어요. 본인이 맞으면 잠금을 풀거나 임시 PIN을 주세요.`, tab: "users" };
+      // pc가 없는 것은 PC마다 잠그기 전의 알림.
+      return {
+        text: `${d.pc ? `${str(d.pc)}에서 ` : ""}${who}의 PIN이 5번 틀려 ${d.pc ? "그 PC에서만 " : ""}잠겼어요. ${
+          Number(d.pcs) > 1 ? `지금 PC ${formatCount(Number(d.pcs))}대에서 잠겨 있어요. 본인이 아니면 임시 PIN을 새로 주세요.` : "본인이 맞으면 잠금을 풀거나 임시 PIN을 주세요."
+        }`,
+        tab: "users",
+      };
     // 직원에게 간 소식(#47). 관리 탭에서는 「지울 기록」에만 보인다.
     case "request_approved":
       return { text: "직원이 보낸 요청이 승인됐다고 알렸어요.", tab: null };

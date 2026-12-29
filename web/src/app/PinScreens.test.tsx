@@ -108,13 +108,13 @@ describe("직원 고르기", () => {
       "GET /api/pin/staff": () => ({ body: { staff: STAFF.map((s) => (s.id === 2 ? { ...s, locked } : s)) } }),
       "POST /api/pin/login": () => {
         locked = true;
-        return { status: 423, body: { error: "PIN_LOCKED", message: "PIN을 여러 번 틀려 잠겼어요. 책임자에게 풀어 달라고 하세요." } };
+        return { status: 423, body: { error: "PIN_LOCKED", message: "PIN을 여러 번 틀려 이 PC에서 잠겼어요. 책임자에게 풀어 달라고 하세요." } };
       },
     });
     renderApp();
     await u.click(await screen.findByRole("button", { name: /이사무/ }));
     await u.keyboard("111112{Enter}");
-    expect(await screen.findByText("PIN을 여러 번 틀려 잠겼어요. 책임자에게 풀어 달라고 하세요.")).toBeInTheDocument();
+    expect(await screen.findByText("PIN을 여러 번 틀려 이 PC에서 잠겼어요. 책임자에게 풀어 달라고 하세요.")).toBeInTheDocument();
     await u.keyboard("{Escape}");
     await waitFor(() => expect(screen.getByRole("button", { name: /이사무/ })).toBeDisabled());
   });
@@ -152,7 +152,7 @@ describe("직원 고르기", () => {
         return { body: { ok: true } };
       },
     });
-    const { router } = renderApp("/products");
+    const { router, desks } = renderApp("/products");
     const lockAndEnter = async (name: RegExp) => {
       await screen.findByRole("navigation", { name: "메뉴" });
       await u.click(screen.getByRole("button", { name: "잠금" }));
@@ -163,7 +163,8 @@ describe("직원 고르기", () => {
     await lockAndEnter(/이사무/);
     expect(router.state.location.pathname).toBe("/products");
     await lockAndEnter(/박관리/);
-    expect(router.state.location.pathname).toBe("/");
+    // 새 직원의 화면은 따로 생긴다(app/desk.test.tsx).
+    expect(desks.at(-1)!.router.state.location.pathname).toBe("/");
   });
 
   it("들어가는 중에는 다른 직원을 고를 수 없다", async () => {
@@ -353,7 +354,7 @@ describe("책임자만 쓰는 PC", () => {
     let staff = boss(true);
     mockFetch({ "GET /api/me": () => ({ body: own }), "GET /api/pin/staff": () => ({ body: { staff } }) });
     renderApp();
-    expect(await screen.findByText("PIN을 여러 번 틀려 잠겼어요. 다른 책임자에게 풀어 달라고 하세요.")).toBeInTheDocument();
+    expect(await screen.findByText("PIN을 여러 번 틀려 이 PC에서 잠겼어요. 다른 책임자에게 풀어 달라고 하세요.")).toBeInTheDocument();
     cleanup();
     staff = [];
     renderApp();

@@ -44,6 +44,7 @@ afterEach(async () => {
   // 옆 줄 접힘·글자 크기처럼 브라우저에 기억해 두는 값도 시험마다 비운다.
   localStorage.clear();
   (await import("../app/sidebarPref")).resetSidebarMemo();
+  (await import("../app/pinLocal")).resetPinLocal();
   (await import("../lib/textSize")).applyTextSize();
   (await import("../components/toast")).resetToastsForTest();
   (await import("../lib/savedRows")).resetSavedRowsForTest();

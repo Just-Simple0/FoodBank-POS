@@ -1,12 +1,9 @@
-import { useQueryClient } from "@tanstack/react-query";
 import { useEffect, useId, useRef, useState, type FormEvent, type ReactNode } from "react";
-import { useNavigate } from "react-router";
 import { ApiError } from "../api/client";
 import {
   changeMyPin,
   displayNameOf,
   meKey,
-  pinActivity,
   pinLock,
   pinLogin,
   pinStaffKey,
@@ -19,6 +16,7 @@ import {
   type PinStaff,
   type ThisPc,
 } from "../api/me";
+import { currentTurn } from "../api/turn";
 import { Button, Spinner } from "../components/Button";
 import { Field, inputClass } from "../components/Field";
 import { GiftBox, Icon } from "../components/Icon";
@@ -26,7 +24,8 @@ import { Tag } from "../components/Tag";
 import { toastError, toastSuccess } from "../components/toast";
 import { cn } from "../lib/cn";
 import { shake } from "../lib/motion";
-import { markPinLocked, pinLockingSettled, sharedPinActivity, sharePinActivity, trackPinLocking, usePinLocking } from "./pinLocal";
+import { useMeClient } from "./activeMe";
+import { markPinLocked, pinLockingSettled, trackPinLocking, usePinLocking } from "./pinLocal";
 import { DigitBoxes } from "./DigitBoxes";
 import { useScanGuard } from "./scanGuard";
 import { DoorActions, DoorWait, StateLayout, whoOf } from "./StateScreen";
@@ -52,13 +51,15 @@ const remainingText = (err: ApiError, what: string) => {
  * 공용 PC에서 앞 직원의 화면이 다시 보이지 않게 한다(새로 들어가면 세션이 바뀌어 풀린다).
  */
 export function useLockNow() {
-  const qc = useQueryClient();
+  const qc = useMeClient();
   return async () => {
     const sessionId = qc.getQueryData<Me>(meKey)?.pin?.id;
     if (sessionId !== undefined) markPinLocked(sessionId);
     // 실패해도(이미 끝난 세션이거나 연결이 끊김) 화면은 위에서 이미 가렸다. 다음 확인에서 서버가 막는다.
     // 요청이 끝날 때까지 이 탭에서는 다음 로그인을 보내지 않는다(잠금과 로그인의 순서를 지키려고).
-    await trackPinLocking(pinLock());
+    // 창구에서 막 담은 것은 세션이 끝나기 전에 마저 보낸다(turn.ts). 화면은 이미 가려져 있다.
+    const rest = currentTurn()?.finish();
+    await trackPinLocking(rest ? rest.then(pinLock) : pinLock());
     await qc.invalidateQueries({ queryKey: meKey, exact: true });
   };
 }
@@ -75,18 +76,25 @@ function Avatar({ name, off = false }: { name: string; off?: boolean }) {
   );
 }
 
+/** 혼자뿐인 책임자가 PIN을 잊었거나 잠겼을 때. 메인 PC에서만 보인다. */
+const ResetPinHint = () => (
+  <p className="mt-1 text-[14.5px] text-mut">
+    책임자가 혼자면 이 PC의 관리자 권한 PowerShell에서 <code translate="no">pos reset-pin</code>으로 임시 PIN을 만드세요.
+  </p>
+);
+
 function StaffTag({ staff: s }: { staff: PinStaff }) {
   return s.locked ? <Tag tone="red">잠김</Tag> : <Tag tone={s.role === "manager" ? "yellow" : "neutral"}>{ROLE_LABEL[s.role]}</Tag>;
 }
 
 /**
  * 누가 쓰는지 고르고(AC-08) PIN을 넣는다(AC-09). 책임자만 쓰는 PC에는 고른 책임자만 나오고, 한 사람뿐이면 바로 PIN부터다.
- * 고를 수 있는 사람은 책임자에게 PIN을 받은 사용 중 직원이다. 5번 틀리면 그 직원은 책임자가 풀 때까지 잠긴다.
- * lastUserId: 이 창에서 앞서 쓰던 직원. 다른 직원이 들어오면 앞 직원이 보던 화면 대신 오늘 화면부터 연다.
+ * 고를 수 있는 사람은 책임자에게 PIN을 받은 사용 중 직원이다. 5번 틀리면 그 직원은 책임자가 풀 때까지 이 PC에서 잠긴다.
+ * 들어간 뒤 어느 화면을 열지는 Gate가 정한다(이 탭에서 쓰던 직원이면 보던 그대로, 아니면 오늘).
+ * onStaff: 고를 수 있는 직원을 새로 받을 때마다 그 번호들을 알린다.
  */
-export function PinPickScreen({ pc, lastUserId = null }: { pc: ThisPc; lastUserId?: number | null }) {
-  const qc = useQueryClient();
-  const navigate = useNavigate();
+export function PinPickScreen({ pc, onStaff }: { pc: ThisPc; onStaff: (ids: number[]) => void }) {
+  const qc = useMeClient();
   const staff = usePinStaff();
   const [chosen, setChosen] = useState<PinStaff | null>(null);
   const [pin, setPin] = useState("");
@@ -99,6 +107,15 @@ export function PinPickScreen({ pc, lastUserId = null }: { pc: ThisPc; lastUserI
   const listRef = useRef<HTMLUListElement>(null);
   /** 고르기로 돌아오면 초점을 둘 직원. */
   const backTo = useRef<number | null>(null);
+
+  const told = useRef(onStaff);
+  useEffect(() => {
+    told.current = onStaff;
+  });
+  useEffect(() => {
+    // 화면을 잠그기 전에 받아 둔 목록에는 그 뒤에 만든 직원이 없을 수 있다.
+    if (staff.data && staff.isFetchedAfterMount) told.current(staff.data.map((s) => s.id));
+  }, [staff.data, staff.isFetchedAfterMount]);
 
   const list = staff.data ?? [];
   const managers = pc.kind === "managers";
@@ -164,7 +181,6 @@ export function PinPickScreen({ pc, lastUserId = null }: { pc: ThisPc; lastUserI
       // 앞 직원의 잠금 요청이 아직 가는 중이면 끝난 뒤에 들어간다.
       await pinLockingSettled();
       await pinLogin(picked.id, pin);
-      if (lastUserId !== null && lastUserId !== picked.id) await navigate("/", { replace: true });
       await qc.invalidateQueries({ queryKey: meKey, exact: true });
       // PIN은 맞았지만 내 상태를 새로 받지 못했다. PIN은 그대로 두어 다시 누르기만 하면 된다.
       const now = qc.getQueryState<Me>(meKey);
@@ -229,11 +245,7 @@ export function PinPickScreen({ pc, lastUserId = null }: { pc: ThisPc; lastUserI
             )}
           </DoorActions>
           <p className="mt-4 text-[14.5px] text-mut">PIN을 잊었거나 잠겼으면 책임자에게 임시 PIN을 달라고 하세요.</p>
-          {pc.kind === "main" && picked.role === "manager" && (
-            <p className="mt-1 text-[14.5px] text-mut">
-              책임자가 혼자면 이 PC의 관리자 권한 PowerShell에서 <code translate="no">pos reset-pin</code>으로 임시 PIN을 만드세요.
-            </p>
-          )}
+          {pc.kind === "main" && picked.role === "manager" && <ResetPinHint />}
         </form>
       </StateLayout>
     );
@@ -288,7 +300,8 @@ export function PinPickScreen({ pc, lastUserId = null }: { pc: ThisPc; lastUserI
             </li>
           ))}
         </ul>
-        <p className="mt-5 text-[14.5px] text-mut">{own ? "PIN을 여러 번 틀려 잠겼어요. 다른 책임자에게 풀어 달라고 하세요." : "잠긴 직원은 고를 수 없어요."}</p>
+        <p className="mt-5 text-[14.5px] text-mut">{own ? "PIN을 여러 번 틀려 이 PC에서 잠겼어요. 다른 책임자에게 풀어 달라고 하세요." : "이 PC에서 잠긴 직원은 고를 수 없어요."}</p>
+        {pc.kind === "main" && list.some((s) => s.locked && s.role === "manager") && <ResetPinHint />}
       </>
     );
 
@@ -307,7 +320,7 @@ type PinFields = "current" | "next" | "again";
  * extra: 단추 옆에 더 둘 단추(AC-10의 잠금).
  */
 export function PinChangeForm({ forced = false, extra }: { forced?: boolean; extra?: ReactNode }) {
-  const qc = useQueryClient();
+  const qc = useMeClient();
   const [values, setValues] = useState({ current: "", next: "", again: "" });
   const [errors, setErrors] = useState<Partial<Record<PinFields, string>>>({});
   const [pending, setPending] = useState(false);
@@ -458,65 +471,4 @@ export function PinChangeScreen({ me }: { me: ActiveMe }) {
       />
     </StateLayout>
   );
-}
-
-/** 손을 댄 것으로 보는 입력. 마우스를 움직여도 쓰는 중으로 본다. */
-const INPUT_EVENTS = ["pointerdown", "pointermove", "keydown", "wheel", "touchstart"] as const;
-/** 서버에 '쓰는 중'을 알리는 최소 간격. 서버는 읽기 요청으로는 잠금 시간을 늘리지 않는다. */
-const PING_MS = 30_000;
-const CHECK_MS = 5_000;
-
-/** 다른 탭에 '손댔음'을 적는 최소 간격. 잠금 확인 간격보다 짧게. */
-const SHARE_MS = 1_000;
-
-/**
- * 고른 직원으로 쓰는 동안: 손대지 않은 시간이 idleMs를 넘으면 잠근다.
- * 손댄 시각은 같은 세션을 쓰는 탭끼리 나누므로, 한 탭에서 쓰는 동안 다른 탭이 혼자 잠그지 않는다.
- * 서버도 같은 시간으로 세션을 끝내므로, 이 화면이 멈춰 있어도 다음 요청은 막힌다.
- */
-export function PinIdleLock({ sessionId, idleMs }: { sessionId: number; idleMs: number }) {
-  const lockNow = useLockNow();
-  const lockRef = useRef(lockNow);
-  lockRef.current = lockNow;
-
-  useEffect(() => {
-    // 새로 고쳤거나 다시 그려져도 마지막 입력부터 센다. 이 세션의 기록이 아직 없으면 지금부터 세고 적어 둔다.
-    const shared = sharedPinActivity(sessionId);
-    let lastInput = shared || Date.now();
-    if (!shared) sharePinActivity(sessionId, lastInput);
-    let lastPing = Date.now();
-    let lastShare = 0;
-    let locked = false;
-    const onInput = () => {
-      const now = Date.now();
-      lastInput = now;
-      if (now - lastShare >= SHARE_MS) {
-        lastShare = now;
-        sharePinActivity(sessionId, now);
-      }
-      if (now - lastPing >= PING_MS) {
-        lastPing = now;
-        pinActivity().catch(() => undefined);
-      }
-    };
-    const check = () => {
-      lastInput = Math.max(lastInput, sharedPinActivity(sessionId));
-      if (locked || Date.now() - lastInput < idleMs) return;
-      locked = true;
-      void lockRef.current();
-    };
-    const onVisible = () => {
-      if (document.visibilityState === "visible") check();
-    };
-    for (const ev of INPUT_EVENTS) window.addEventListener(ev, onInput, { capture: true, passive: true });
-    document.addEventListener("visibilitychange", onVisible);
-    const timer = window.setInterval(check, CHECK_MS);
-    return () => {
-      for (const ev of INPUT_EVENTS) window.removeEventListener(ev, onInput, { capture: true });
-      document.removeEventListener("visibilitychange", onVisible);
-      window.clearInterval(timer);
-    };
-  }, [sessionId, idleMs]);
-
-  return null;
 }

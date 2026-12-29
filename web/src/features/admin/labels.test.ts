@@ -295,6 +295,8 @@ describe("알림 내용", () => {
 
   it("직원 이름은 서버가 준 지금 이름이고, 모르면 어떤 직원", () => {
     expect(notificationText(n("pin_locked", { user_id: 2 }, "이사무")).text).toContain("이사무의 PIN이 5번 틀려 잠겼어요.");
+    expect(notificationText(n("pin_locked", { user_id: 2, pc: "창구 2번 PC", pcs: 1 }, "이사무")).text).toBe("창구 2번 PC에서 이사무의 PIN이 5번 틀려 그 PC에서만 잠겼어요. 본인이 맞으면 잠금을 풀거나 임시 PIN을 주세요.");
+    expect(notificationText(n("pin_locked", { user_id: 2, pc: "메인 PC", pcs: 2 }, "이사무")).text).toContain("지금 PC 2대에서 잠겨 있어요. 본인이 아니면 임시 PIN을 새로 주세요.");
     expect(notificationText(n("backup_exported", { userId: 9 })).text).toBe("어떤 직원이 전체 백업 파일을 내려받았어요.");
   });
 
