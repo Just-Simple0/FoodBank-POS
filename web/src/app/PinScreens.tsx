@@ -25,7 +25,7 @@ import { toastError, toastSuccess } from "../components/toast";
 import { cn } from "../lib/cn";
 import { shake } from "../lib/motion";
 import { useMeClient } from "./activeMe";
-import { markPinLocked, pinLockingSettled, pinUnsure, setPinUnsure, trackPinLocking, usePinLocking } from "./pinLocal";
+import { inPinTurn, markPinLocked, pinLockingSettled, pinUnsure, setPinUnsure, trackPinLocking, usePinLocking } from "./pinLocal";
 import { DigitBoxes } from "./DigitBoxes";
 import { useScanGuard } from "./scanGuard";
 import { DoorActions, DoorWait, StateLayout, whoOf } from "./StateScreen";
@@ -138,8 +138,6 @@ export function PinPickScreen({ pc, onStaff }: { pc: ThisPc; onStaff: (ids: numb
   }
   /** 지금 칸에서 보낸 것만 결과를 보이려고 센다. */
   const turn = useRef(0);
-  /** 앞서 보낸 것이 끝날 때. 다음 것은 그 뒤에 보내, 늦게 된 앞사람의 로그인이 다음 사람의 것을 덮지 않는다. */
-  const before = useRef<Promise<void>>(Promise.resolve());
   // 사람이 바뀐 화면이 그려지는 바로 그때 센다. 그 틈에 앞사람의 것을 지금 것으로 보지 않게.
   useLayoutEffect(() => void turn.current++, [pickedId]);
   useEffect(() => {
@@ -181,7 +179,7 @@ export function PinPickScreen({ pc, onStaff }: { pc: ThisPc; onStaff: (ids: numb
   // 확인하지 못한 채 새로 고쳤거나 다른 탭에서 닫힌 때.
   const closeFirst = useRef(close);
   useEffect(() => {
-    if (pinUnsure()) before.current = closeFirst.current();
+    if (pinUnsure()) void inPinTurn(async () => void (pinUnsure() && (await closeFirst.current())));
   }, []);
 
   const canGoBack = !own && picked !== null && !pending;
@@ -213,59 +211,58 @@ export function PinPickScreen({ pc, onStaff }: { pc: ThisPc; onStaff: (ids: numb
     setPending(true);
     const mine = turn.current;
     const here = () => mine === turn.current;
-    const last = before.current;
-    let done = () => {};
-    /** 방금 연 세션. */
-    let opened: number | null = null;
-    /** 다음 것을 보내기 전에 끝나야 하는 뒷정리. */
-    let tidy: Promise<void> | undefined;
-    // 이 화면에서 열면 안 되는 세션이다. 서버에 닿지 못해도 다시 열리지 않게 먼저 가리고 닫는다.
-    const drop = (id: number) => {
-      markPinLocked(id);
-      tidy = close(id);
-    };
-    /** 앞서 확인하지 못한 것이 아직 남아 있었는지. */
-    let left = false;
-    before.current = new Promise((r) => (done = r));
-    try {
-      await last;
-      // 앞 직원의 잠금 요청이 아직 가는 중이면 끝난 뒤에 들어간다.
-      await pinLockingSettled();
-      if (!here()) return;
-      left = pinUnsure();
-      setPinUnsure(true);
-      opened = (await pinLogin(picked.id, pin)).sessionId;
-      // 그사이 넣을 사람이 바뀌었다. 화면에 보이는 사람이 아니므로 방금 연 세션을 닫는다.
-      if (!here()) return drop(opened);
-      const now = await askMe();
-      if (!here()) return drop(opened);
-      if (now?.state === "ok" && now.pin.id === opened && now.user.id === picked.id) return setPinUnsure(false);
-      // PIN은 맞았지만 내 상태를 새로 받지 못했거나 그사이 다른 탭에서 바뀌었다. PIN은 그대로 두어 다시 누르기만 하면 된다.
-      setError("들어가지 못했어요. 다시 눌러 주세요.");
-      if (!now) drop(opened);
-      else {
-        // 다른 직원을 고른 뒤에 늦게 열리지 않게 이 세션은 더 쓰지 않는다.
-        markPinLocked(opened);
-        if (now.state !== "ok") setPinUnsure(false);
+    // 앞서 보낸 것이 끝난 뒤에 보낸다. 늦게 된 앞사람의 로그인이 다음 사람의 것을 덮지 않는다.
+    await inPinTurn(async () => {
+      /** 방금 연 세션. */
+      let opened: number | null = null;
+      /** 다음 차례로 넘기기 전에 끝나야 하는 뒷정리. */
+      let tidy: Promise<void> | undefined;
+      // 이 화면에서 열면 안 되는 세션이다. 서버에 닿지 못해도 다시 열리지 않게 먼저 가리고 닫는다.
+      const drop = (id: number) => {
+        markPinLocked(id);
+        tidy = close(id);
+      };
+      /** 앞서 확인하지 못한 것이 아직 남아 있었는지. */
+      let left = false;
+      try {
+        // 앞 직원의 잠금 요청이 아직 가는 중이면 끝난 뒤에 들어간다.
+        await pinLockingSettled();
+        if (!here()) return;
+        left = pinUnsure();
+        setPinUnsure(true);
+        opened = (await pinLogin(picked.id, pin)).sessionId;
+        // 그사이 넣을 사람이 바뀌었다. 화면에 보이는 사람이 아니므로 방금 연 세션을 닫는다.
+        if (!here()) return drop(opened);
+        const now = await askMe();
+        if (!here()) return drop(opened);
+        if (now?.state === "ok" && now.pin.id === opened && now.user.id === picked.id) return setPinUnsure(false);
+        // PIN은 맞았지만 내 상태를 새로 받지 못했거나 그사이 다른 탭에서 바뀌었다. PIN은 그대로 두어 다시 누르기만 하면 된다.
+        setError("들어가지 못했어요. 다시 눌러 주세요.");
+        if (!now) drop(opened);
+        else {
+          // 다른 직원을 고른 뒤에 늦게 열리지 않게 이 세션은 더 쓰지 않는다.
+          markPinLocked(opened);
+          if (now.state !== "ok") setPinUnsure(false);
+        }
+      } catch (err) {
+        // 서버가 거절한 것이 아니면 세션이 열렸는지 모른다.
+        if (opened !== null) drop(opened);
+        else if (!(err instanceof ApiError && err.status >= 400 && err.status < 500)) tidy = close();
+        else if (!left) setPinUnsure(false);
+        if (!here()) return;
+        setPin("");
+        if (err instanceof ApiError) {
+          if (err.code === "WRONG_PIN") setError(remainingText(err, "PIN이"));
+          else setError(err.message);
+          if (err.code === "PIN_LOCKED" || err.code === "STAFF_NOT_FOUND") void qc.invalidateQueries({ queryKey: pinStaffKey });
+        } else setError("들어가지 못했어요. 잠시 뒤 다시 해 보세요.");
+        if (err instanceof ApiError && (err.code === "WRONG_PIN" || err.code === "PIN_LOCKED")) shake(pinRef.current?.parentElement);
+        pinRef.current?.focus();
+      } finally {
+        if (here()) setPending(false);
+        await tidy;
       }
-    } catch (err) {
-      // 서버가 거절한 것이 아니면 세션이 열렸는지 모른다.
-      if (opened !== null) drop(opened);
-      else if (!(err instanceof ApiError && err.status >= 400 && err.status < 500)) tidy = close();
-      else if (!left) setPinUnsure(false);
-      if (!here()) return;
-      setPin("");
-      if (err instanceof ApiError) {
-        if (err.code === "WRONG_PIN") setError(remainingText(err, "PIN이"));
-        else setError(err.message);
-        if (err.code === "PIN_LOCKED" || err.code === "STAFF_NOT_FOUND") void qc.invalidateQueries({ queryKey: pinStaffKey });
-      } else setError("들어가지 못했어요. 잠시 뒤 다시 해 보세요.");
-      if (err instanceof ApiError && (err.code === "WRONG_PIN" || err.code === "PIN_LOCKED")) shake(pinRef.current?.parentElement);
-      pinRef.current?.focus();
-    } finally {
-      void Promise.resolve(tidy).finally(done);
-      if (here()) setPending(false);
-    }
+    });
   }
 
   const layout = {
