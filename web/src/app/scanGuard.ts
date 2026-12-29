@@ -29,11 +29,22 @@ export function useScanGuard(onScan: () => void) {
         last = e.timeStamp;
         if (run < SCAN_DIGITS) return;
         if (run === SCAN_DIGITS) latest.current();
-      } else if (e.key !== "Enter" || gap > TAIL_MS || (run < SCAN_DIGITS && e.target instanceof HTMLInputElement)) return;
+      } else if (e.key !== "Enter" || gap > TAIL_MS || (run < SCAN_DIGITS && e.target instanceof HTMLInputElement)) {
+        if (e.key === "Enter") run = 0;
+        return;
+      }
       e.preventDefault();
       e.stopImmediatePropagation();
     };
+    // 단추를 누르거나 Enter로 보낸 뒤에 치는 것은 새로 센다. 스캐너는 숫자 중간에 끊지 않는다.
+    const onPointer = () => {
+      run = 0;
+    };
     window.addEventListener("keydown", onKey, true);
-    return () => window.removeEventListener("keydown", onKey, true);
+    window.addEventListener("pointerdown", onPointer, true);
+    return () => {
+      window.removeEventListener("keydown", onKey, true);
+      window.removeEventListener("pointerdown", onPointer, true);
+    };
   }, []);
 }
