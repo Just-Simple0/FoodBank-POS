@@ -1,4 +1,5 @@
 import type { Confirm, ProvisionStatus } from "../../api/provision";
+import { todayKst } from "../../lib/format";
 import type { CartLine } from "./cart";
 import type { OldVisitor } from "./draft";
 import type { ServerWarnings } from "./limits";
@@ -11,6 +12,7 @@ import type { ServerWarnings } from "./limits";
  * - 묶음은 하나씩만 보내고 순서를 바꾸지 않는다. 답을 못 받으면 같은 번호(opId)로 다시 보내므로 두 번 담기지 않는다.
  * - 보내는 중이거나 답을 못 받은 변경이 있을 때 읽어 온 모습은 그 변경이 들어 있는지 알 수 없어 쓰지 않는다. 바꾸기의 답에 새 모습이 함께 온다.
  *   그래서 늦거나 뒤바뀐 답이 화면을 되돌리거나 수량이 잠깐 두 배로 보이는 일이 없다.
+ * - 창구는 하루짜리다. 대기에 넣을 때 보던 날을 함께 보내, 자정을 넘겨 늦게 간 것이 새 날의 대기가 되지 않는다. 지난 날의 것은 못 보낸 것까지 비우고 알린다.
  * - 되돌리기는 내가 한 것의 반대를 보낸다. 반대로 할 수량은 서버가 정말 바꾼 만큼이라, 그 답이 온 뒤에 보낸다.
  *
  * React나 서버 요청 방식을 모른다(시험은 진짜 서버와 느린 연결로도 한다: server/test/counter-slow.test.ts).
@@ -102,7 +104,8 @@ const HISTORY = 50;
 const NO_HISTORY: History = { past: [], future: [] };
 
 type LocalOp =
-  | { type: "add_visitor"; customerId: number; lifelove: boolean; info: ProvisionStatus | null; partial: boolean }
+  /** day: 넣을 때 보던 창구의 날. 창구를 아직 못 봤으면 이 PC의 오늘을 적어 두고, 처음 본 날로 바꾼 뒤에 보낸다(이 PC의 시계는 틀릴 수 있다). */
+  | { type: "add_visitor"; day: string; customerId: number; lifelove: boolean; info: ProvisionStatus | null; partial: boolean }
   /** seen: 뺀다고 할 때 보던 모습(내가 못 보낸 것까지). */
   | { type: "remove_visitor"; seen: Seen }
   | { type: "set_lifelove"; value: boolean }
@@ -189,6 +192,8 @@ export type CounterNotice =
   | { type: "not-removed"; name: string }
   /** 화면에 보이지 않는 고객을 남이 먼저 끝냈다. left가 있으면 내가 담은 것이 못 들어갔고, tried면 내가 누른 기록이 되지 않았다. open: 고른 고객이라 창구가 떠 있으면 가운데(over)에 보인다. */
   | { type: "handled"; name: string; reason: Over["reason"]; by: Person | null; left: CartLine[]; tried: boolean; open: boolean }
+  /** 날이 바뀌어 대기를 비웠다. 고른 고객이 있었으면 가운데(over)에 보이므로 창구가 떠 있을 때는 오지 않는다. */
+  | { type: "day" }
   /** 담은 상품의 점수가 바뀌었다(지금 고른 고객). */
   | { type: "price"; changes: { name: string; from: number; to: number }[] };
 
@@ -250,6 +255,8 @@ export class CounterSync {
   private readonly api: CounterApi;
   private readonly now: () => number;
   private readonly newId: () => string;
+  /** 이 PC의 오늘. */
+  private readonly today: () => string;
   /** 화면 밖에서 말해 줄 일을 받는 곳. 창구를 떠나 있어도 알린다. */
   notify: (n: CounterNotice) => void = () => {};
   /** 답을 못 받은 기록이 정말 됐는지 확인할 때(그 고객이 대기에서 사라짐). */
@@ -299,11 +306,12 @@ export class CounterSync {
   private readonly listeners = new Set<() => void>();
   private view: CounterView;
 
-  constructor(opts: { me: Person; api: CounterApi; now?: () => number; newId?: () => string }) {
+  constructor(opts: { me: Person; api: CounterApi; now?: () => number; newId?: () => string; today?: () => string }) {
     this.me = opts.me;
     this.api = opts.api;
     this.now = opts.now ?? (() => performance.now());
     this.newId = opts.newId ?? (() => crypto.randomUUID());
+    this.today = opts.today ?? todayKst;
     this.view = this.build();
   }
 
@@ -404,7 +412,7 @@ export class CounterSync {
       return there.key;
     }
     const key = -++this.tempSeq;
-    const op: LocalOp = { type: "add_visitor", customerId, lifelove: opts.lifelove ?? false, info: opts.info ?? null, partial: opts.partial ?? false };
+    const op: LocalOp = { type: "add_visitor", day: this.base.day ?? this.today(), customerId, lifelove: opts.lifelove ?? false, info: opts.info ?? null, partial: opts.partial ?? false };
     this.push([{ ...this.make(key, op, null, opts.opId), done: opts.done }]);
     return key;
   }
@@ -526,7 +534,8 @@ export class CounterSync {
     const v = this.visitor(key);
     if (!v) return;
     const g = this.ghosts.get(key);
-    this.reportGone(v, gone, g?.lost ?? [], g?.ended ?? null, true);
+    // 서버는 지난 날의 대기를 '없음'으로만 안다. 사라진 까닭은 여기서 본 것이 더 자세하다.
+    this.reportGone(v, gone.reason === "missing" && g ? g.why : gone, g?.lost ?? [], g?.ended ?? null, true);
     this.changed();
     this.stale();
   }
@@ -611,7 +620,7 @@ export class CounterSync {
 
   /**
    * 이번에 보낼 묶음. 앞에서부터, 앞의 답을 알아야 보낼 수 있는 것이 나오면 거기서 끊는다:
-   * 막 넣은 고객에게 담기(대기 번호), 되돌리기(정말 바뀐 수량), 빼기(그 앞의 것까지 반영된 판).
+   * 창구를 보기 전에 넣은 고객(창구의 날), 막 넣은 고객에게 담기(대기 번호), 되돌리기(정말 바뀐 수량), 빼기(그 앞의 것까지 반영된 판).
    */
   private batch(tidy: boolean): { wire: WireOp[]; ops: Pending[] } {
     const ops: Pending[] = [];
@@ -638,7 +647,9 @@ export class CounterSync {
   }
   private toWire(p: Pending, touched: ReadonlySet<number>): WireOp | "wait" | "nothing" {
     const { opId, op } = p;
-    if (op.type === "add_visitor") return { opId, type: op.type, customerId: op.customerId, lifelove: op.lifelove };
+    // 창구의 날을 알아야 넣는다. 처음 읽은 답이 오면 이어서 간다.
+    if (op.type === "add_visitor" && this.base.day === null) return "wait";
+    if (op.type === "add_visitor") return { opId, type: op.type, customerId: op.customerId, lifelove: op.lifelove, day: op.day };
     const visitorId = this.realId(p.visitor);
     if (visitorId === null) return "wait";
     const on = { opId, visitorId };
@@ -842,6 +853,8 @@ export class CounterSync {
           if (x.reason === "recorded") after.push(() => this.say({ type: "handled", name, reason: x.reason, by: x.by, left: [], tried: false, open: false }));
           this.close(p.visitor);
         }
+      } else if (x.status === "refused" && x.code === "DAY_CHANGED") {
+        lost.push(p); // 넣을 때의 날이 지났다. accept가 담은 것까지 비우고 알린다.
       } else after.push(() => this.explain(p, x));
       if (p.done) after.push(() => p.done!(x));
     }
@@ -894,31 +907,42 @@ export class CounterSync {
       this.changed();
       return;
     }
+    // 창구를 처음 보기 전에 넣은 것. 그사이 이 PC의 날이 바뀌지 않았으면 처음 본 날의 것이다.
+    if (this.base.day === null) for (const { op } of this.pending) if (op.type === "add_visitor" && op.day === this.today()) op.day = day;
     const newDay = this.base.day !== null && day !== this.base.day;
     this.base = { day, seen, products, presence, visitors: r.visitors };
     const waiting = new Set(r.visitors.map((v) => v.id));
+    // 지난 날에 넣었지만 서버에 닿지 못한 고객.
+    const past = new Set([...lost.filter((p) => p.op.type === "add_visitor"), ...this.pending.filter((p) => p.op.type === "add_visitor" && p.op.day !== day)].map((p) => p.visitor));
     // 내가 넣는 사이 다른 PC에서 먼저 넣은 고객: 보이던 줄이 그대로 그 고객이 된다.
     for (const p of this.pending) {
-      if (p.op.type !== "add_visitor") continue;
+      if (p.op.type !== "add_visitor" || past.has(p.visitor)) continue;
       const { customerId } = p.op;
       const v = r.visitors.find((x) => x.customerId === customerId);
       if (v && !this.keyOf.has(v.id)) this.keyOf.set(v.id, p.visitor);
     }
 
     // 대기에서 사라진 고객. 못 보낸 것도 함께 걷는다.
+    let emptied = false;
     for (const v of before.visitors) {
       const id = this.realId(v.key);
-      if (id === null || waiting.has(id) || this.closed.has(id) || this.ghosts.has(v.key)) continue;
+      if (id === null ? !past.has(v.key) : waiting.has(id) || this.closed.has(id) || this.ghosts.has(v.key)) continue;
       const all = [...lost.filter((p) => p.visitor === v.key), ...this.takePending(v.key)];
       const ended = r.ended?.find((x) => x.visitorId === id) ?? null;
-      const why: Gone | "day" = ended ? { reason: ended.state, by: ended.by, at: ended.at } : newDay ? "day" : (gone.get(v.key) ?? { reason: "missing" });
+      const why: Gone | "day" = ended ? { reason: ended.state, by: ended.by, at: ended.at } : newDay || id === null ? "day" : (gone.get(v.key) ?? { reason: "missing" });
       const job = this.jobs.get(v.key);
-      if (job?.sending || job?.unanswered) {
+      if (id !== null && (job?.sending || job?.unanswered)) {
         // 내가 보낸 기록이 된 것일 수 있다. 그 답이 정한다.
         this.ghosts.set(v.key, { v: { ...v, id }, why, lost: all, ended });
         if (!job.sending) queueMicrotask(() => this.onUnclear(v.key));
-      } else this.reportGone(v, why, all, ended);
+      } else {
+        // 서버 번호가 없으면 기록은 아직 보내지 않았다.
+        const tried = job?.sending === true;
+        this.reportGone(v, why, all, ended, tried);
+        if (why === "day" && !tried) emptied = true;
+      }
     }
+    for (const key of past) this.close(key);
     // 뺀다고 한 뒤 내가 먼저 보낸 것까지 반영된 모습이 그때 본 것과 다르면, 남이 바꾼 것이다. 빼지 않고 다시 보게 한다.
     const kept = this.pending.filter((p) => {
       if (p.op.type !== "remove_visitor" || this.pending.find((q) => q.visitor === p.visitor) !== p) return false;
@@ -937,6 +961,7 @@ export class CounterSync {
     const was = before.visitors.find((v) => v.key === this.active);
     this.changed();
     for (const p of kept) this.say({ type: "not-removed", name: nameOf(this.visitor(p.visitor)) });
+    if (emptied && !(this.onScreen && this.over?.reason === "day")) this.say({ type: "day" });
     const now = this.visitor(this.active);
     if (!was || !now || !before.ready) return;
     const had = new Map(was.lines.map((l) => [l.key, l]));

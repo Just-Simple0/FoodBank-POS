@@ -21,6 +21,9 @@ let db: Awaited<ReturnType<typeof createTestDb>>;
 let pool: Pool;
 let app: ReturnType<typeof createApp>;
 let errors: unknown[];
+/** 서버의 시계를 지금에서 얼마나 옮겼는지(자정 시험). */
+let shift = 0;
+const serverTime = (iso: string) => void (shift = Date.parse(iso) - Date.now());
 const pcs: Pc[] = [];
 
 before(async () => {
@@ -41,8 +44,9 @@ beforeEach(async () => {
               provision_exchanges, provision_items, provisions, visits, customers, products, category_policies, deleted_provision_requests RESTART IDENTITY CASCADE`,
   );
   errors = [];
+  shift = 0;
   const hub = new AccessHub(pool, { publicOrigin: PUBLIC_ORIGIN });
-  app = createApp({ pool, hub, origin: "local", logError: (e) => errors.push(e) });
+  app = createApp({ pool, hub, origin: "local", now: () => new Date(Date.now() + shift), logError: (e) => errors.push(e) });
 });
 
 const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
@@ -81,9 +85,11 @@ class Pc {
     readonly me: { id: number; name: string },
     /** 왕복 시간(ms). 둘로 주면 가는 데와 오는 데. */
     public lag: (n: number) => number | [up: number, down: number],
+    today?: () => string,
   ) {
     this.sync = new CounterSync({
       me,
+      today,
       api: {
         look: (seen: string | null, on: number | null) => this.call(() => this.browser.get(`/api/counter?${new URLSearchParams({ ...(seen ? { seen } : {}), ...(on ? { on: String(on) } : {}) })}`)),
         send: (ops: object[], on: number | null) => this.call(() => this.browser.post("/api/counter/ops", { ops, on, by: me.id })),
@@ -115,12 +121,12 @@ class Pc {
 /** 요청 하나에 0.25초, 열에 하나는 0.6초(2026-12-29에 잰 중계의 왕복). */
 const RELAY = (n: number): number => (n % 10 === 0 ? 600 : 250);
 
-async function pc(name: string, lag: Pc["lag"] = RELAY): Promise<Pc> {
+async function pc(name: string, lag: Pc["lag"] = RELAY, today?: () => string): Promise<Pc> {
   const login = `${randomUUID()}@example.com`;
   const { rows } = await pool.query<{ id: number }>("INSERT INTO users(tailscale_login, display_name, role, status) VALUES ($1, $2, 'staff', 'active') RETURNING id", [login, name]);
   const b = new Browser(app);
   b.cookies.set(...((await signIn(pool, login)).split("=") as [string, string]));
-  const out = new Pc(b, { id: rows[0]!.id, name }, lag);
+  const out = new Pc(b, { id: rows[0]!.id, name }, lag, today);
   out.sync.watch();
   return out;
 }
@@ -513,6 +519,116 @@ describe("창구 함께 보기: 느린 연결에서 기록", () => {
     assert.equal(a.visitors()[0]!.lines.length, 1);
     assert.equal((await a.record(ka)).type, "recorded");
     assert.deepEqual((await pool.query("SELECT total FROM provisions")).rows.map((p) => Number(p.total)), [8]);
+  });
+});
+
+describe("창구 함께 보기: 못 보낸 채 자정을 넘기면", () => {
+  /** 23:59에 보던 PC와 다음 날 00:00을 넘긴 서버. */
+  async function late() {
+    serverTime("2026-12-16T14:59:00Z"); // 23:59 KST
+    const a = await pc("김담당", () => 20);
+    const all = await products(2);
+    const c = await customer("박구름");
+    await until(a.settled, "처음 봄");
+    return { a, all, c, midnight: () => serverTime("2026-12-16T15:01:00Z") };
+  }
+  const emptied = (a: Pc) => until(() => a.settled() && a.visitors().length === 0, "어제 것이 비워짐");
+
+  for (const [how, down] of [["닿지 않은", "request"], ["반영됐는데 답만 잃은", "reply"]] as const) {
+    it(`${how} 넣기는 다음 날 대기에 생기지 않고, 담은 것까지 비워졌다고 알린다`, async () => {
+      const { a, all, c, midnight } = await late();
+      a.down = down;
+      const key = a.sync.addVisitor(c);
+      a.sync.addLine(key, all[0], 2);
+      await until(() => a.sync.snapshot().link === "off", "끊김");
+      if (down === "reply") assert.equal(await count("counter_visitors"), 1);
+      midnight();
+      // 다른 자리에서 새 날을 시작해 어제 변경 번호까지 지워진 뒤에.
+      const b = await pc("이담당", () => 20);
+      const other = await customer("한바다");
+      b.sync.addVisitor(other);
+      await until(b.settled, "새 날의 첫 변경");
+      a.down = "none";
+      await until(() => a.settled() && a.of(other), "다시 이어짐");
+      assert.deepEqual(a.visitors().map((v) => v.customerId), [other]);
+      assert.equal(await count("counter_visitors"), 1);
+      assert.equal(await count("counter_lines"), 0);
+      assert.deepEqual(a.notices, [{ type: "day" }]);
+      // 다시 넣으면 오늘 대기에 들어간다.
+      a.sync.addLine(a.sync.addVisitor(c), all[1], 1);
+      await until(a.settled, "다시 넣음");
+      assert.deepEqual(await stored(c), [[all[1]!.name, 1]]);
+      assert.deepEqual(errors, []);
+    });
+  }
+
+  it("끊긴 뒤에 넣어 한 번도 보내지 않은 고객도 비우고, 고른 고객이었으면 가운데에 알릴 것을 남긴다", async () => {
+    const { a, all, c, midnight } = await late();
+    a.down = "request";
+    await until(() => a.sync.snapshot().link === "off", "끊김");
+    const key = a.sync.addVisitor(c);
+    a.sync.select(key);
+    a.sync.onScreen = true;
+    a.sync.addLine(key, all[0], 2);
+    const hidden = a.sync.addVisitor(await customer("한바다"));
+    a.sync.removeVisitor(hidden);
+    midnight();
+    a.down = "none";
+    await emptied(a);
+    const { over, active } = a.sync.snapshot();
+    assert.equal(active, null);
+    assert.deepEqual([over.reason, over.visitor.customerId, over.visitor.lines.map((l: Line) => l.quantity)], ["day", c, [2]]);
+    assert.deepEqual(a.notices, []);
+    assert.equal(await count("counter_visitors"), 0);
+  });
+
+  it("창구를 처음 보기 전에 넣은 고객: PC의 날짜가 틀려도 들어가고, 그사이 날이 바뀌었으면 비운다", async () => {
+    serverTime("2026-12-16T14:59:00Z");
+    const [c, d] = [await customer("박구름"), await customer("한바다")];
+    let today = "2020-01-01";
+    const a = await pc("김담당", () => 20, () => today);
+    a.sync.addVisitor(c);
+    await until(() => a.settled() && a.of(c), "넣음");
+    assert.deepEqual(a.notices, []);
+
+    const b = await pc("이담당", () => 20, () => today);
+    b.down = "request";
+    b.sync.addVisitor(d);
+    today = "2020-01-02";
+    b.down = "none";
+    serverTime("2026-12-16T15:01:00Z");
+    await until(() => b.settled() && b.visitors().length === 0, "비움");
+    assert.deepEqual(b.notices, [{ type: "day" }]);
+    assert.equal(await count("counter_visitors WHERE day = '2026-12-17'"), 0);
+  });
+
+  it("기록을 눌러 둔 채였으면 기록되지 않았다고 알린다", async () => {
+    const { a, all, c, midnight } = await late();
+    const key = a.sync.addVisitor(c, { info: { customer: { name: "박구름" } } });
+    a.down = "request";
+    a.sync.addLine(key, all[0], 1);
+    const r = a.record(key);
+    midnight();
+    a.down = "none";
+    assert.equal((await r).type, "handled");
+    assert.deepEqual(a.notices.map((n) => [n.type, n.name, n.reason, n.tried]), [["handled", "박구름", "day", true]]);
+    assert.equal(await count("provisions"), 0);
+    assert.equal(a.visitors().length, 0);
+  });
+
+  it("서버에 있던 어제 고객을 기록하려다 날이 바뀐 것도, 대기에 없는 고객이 아니라 날이 바뀌었다고 알린다", async () => {
+    const { a, all, c, midnight } = await late();
+    const key = a.sync.addVisitor(c);
+    a.sync.addLine(key, all[0], 1);
+    await until(a.settled, "보냄");
+    a.lag = () => 60;
+    a.down = "request";
+    assert.equal((await a.record(key)).type, "unanswered");
+    midnight();
+    a.down = "none";
+    await until(() => a.visitors().length === 0, "확인함");
+    assert.deepEqual(a.notices.map((n) => [n.type, n.reason]), [["handled", "day"]]);
+    assert.equal(await count("provisions"), 0);
   });
 });
 

@@ -720,6 +720,31 @@ describe("답을 못 받은 기록이 있는 채 창을 닫거나 새로 고치�
   });
 });
 
+describe("창구를 열어 둔 채 자정을 넘기면", () => {
+  it("못 보낸 고객까지 비우고 짧게 알린다. 서버에는 새 날의 것으로 넣지 않는다", async () => {
+    counter.wait(SEA, [[rice, 1]]);
+    extra["GET /api/customers/search?q=%EA%B9%80%ED%95%98%EB%8A%98"] = () => ({ body: { customers: [person(SKY, "김하늘").customer] } });
+    extra["GET /api/customers/7/provision-status"] = () => ({ body: person(SKY, "김하늘") });
+    open();
+    await card("박바다");
+    counter.before = () => {
+      throw new TypeError("끊김");
+    };
+    await screen.findByText(/연결이 끊겼어요\./);
+    const box = screen.getByRole("combobox", { name: "고객 찾기" });
+    fireEvent.change(box, { target: { value: "김하늘" } });
+    await screen.findByRole("option", { name: /김하늘/ });
+    fireEvent.keyDown(box, { key: "Enter" });
+    await card("김하늘");
+    counter.nextDay("2026-12-24");
+    counter.before = () => {};
+    expect(await toast(/날이 바뀌어 대기가 비워졌어요/)).toHaveTextContent("어제 담던 것은 기록되지 않았어요.");
+    await waitFor(() => expect(screen.queryByRole("list", { name: "대기 고객" })).not.toBeInTheDocument());
+    await sleep(300);
+    expect(counter.visitors).toEqual([]);
+  });
+});
+
 describe("초점이 있던 대기 고객을 남이 끝내면", () => {
   it("옆 고객으로, 없으면 찾기 칸으로 옮긴다. 다른 곳에 있던 초점은 건드리지 않는다", async () => {
     const sky = counter.wait(SKY, [[rice, 1]]);
