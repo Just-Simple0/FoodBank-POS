@@ -168,6 +168,8 @@ export async function purgeOldData(
   seen: PurgeTarget[] | undefined,
   now: Date,
   actor: { id: number; login: string },
+  /** 지우기 전에, 시킨 책임자가 지금도 할 수 있는지 본다. */
+  check: (c: Client) => Promise<void> = async () => undefined,
 ): Promise<{ records: RecordCounts; customers: { deleted: number; skipped: number } }> {
   if (day !== cutoffDay(now)) throw new HttpError(409, "CUTOFF_CHANGED", "그사이 날짜가 바뀌어 지울 기록이 달라졌어요. 건수를 다시 확인하세요.");
   const versionOf = new Map((seen ?? []).map((s) => [s.id, s.version]));
@@ -175,6 +177,7 @@ export async function purgeOldData(
   return withTx(pool, async (c) => {
     // 알림 확인과 겹치면 지운 뒤 낡은 건수로 알림이 다시 생길 수 있어 같은 잠금을 먼저 잡는다.
     await c.query(RETENTION_LOCK);
+    await check(c);
     // 고객을 고치거나 지우는 일은 고객 표를 먼저 잡고 방문 → 제공 순으로 줄을 잡는다. 여기서는 제공 → 방문 순으로
     // 지우므로, 고객 바꾸기를 정리가 끝날 때까지 막아 서로 기다리다 멈추는 일이 없게 한다(새 제공 기록은 막지 않음).
     await c.query("LOCK TABLE customers IN SHARE ROW EXCLUSIVE MODE");

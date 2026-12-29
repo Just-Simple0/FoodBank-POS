@@ -1,6 +1,6 @@
-import { useQueryClient } from "@tanstack/react-query";
 import { useState, type ReactNode, type RefObject } from "react";
-import { fetchPc, updatePc, type Invite, type Pc } from "../../api/admin";
+import { updatePc, type Invite, type Pc } from "../../api/admin";
+import { ApiError } from "../../api/client";
 import { Button } from "../../components/Button";
 import { PanelBar, SidePanel } from "../../components/SidePanel";
 import { Tag } from "../../components/Tag";
@@ -60,14 +60,12 @@ function Line({ label, children }: { label: string; children: ReactNode }) {
   );
 }
 
-/** 고친 것. 책임자는 고른 명단이 아니라 더하고 뺀 것만 들고 있어, 그사이 다른 책임자가 바꾼 명단을 되돌리지 않는다. */
+/** 고친 것과 고치기 시작할 때의 것. 목록은 저절로 새로 받아지므로, 그사이 다른 책임자가 바꿨는지는 시작할 때의 것으로 안다. */
 interface Draft {
-  kind: PcUse["kind"];
-  added: readonly number[];
-  removed: readonly number[];
+  was: PcUse;
+  use: PcUse;
 }
 const useOf = (p: Pc): PcUse => ({ kind: p.kind === "main" ? null : p.kind, managerIds: p.managers.map((m) => m.id) });
-const apply = (d: Draft, now: readonly number[]) => [...now.filter((id) => !d.removed.includes(id)), ...d.added.filter((id) => !now.includes(id))];
 
 const NONE = "책임자를 한 명 이상 고르세요.";
 
@@ -75,39 +73,32 @@ const NONE = "책임자를 한 명 이상 고르세요.";
 export function PcPanel({ pc: p, waiting, busy, actions, refresh, onClose, takeFocus }: { pc: Pc; waiting?: Invite; busy: boolean; actions: PcActions; refresh: () => Promise<unknown>; onClose: () => void; takeFocus: RefObject<boolean> }) {
   const fixed = whyFixed(p);
   const main = p.kind === "main";
-  const qc = useQueryClient();
   const saved = useOf(p);
   const [draft, setDraft] = useState<Draft | null>(null);
   const [error, setError] = useState<string>();
   const [saving, setSaving] = useState(false);
   const [renaming, setRenaming] = useState(false);
-  const use: PcUse = draft ? { kind: draft.kind, managerIds: apply(draft, saved.managerIds) } : saved;
+  const use = draft?.use ?? saved;
   const changed = !main && !sameUse(use, saved);
   const guard = useUnsaved({ dirty: changed || renaming, busy: saving, onClose, start: pcPanelStart });
   /** 저장하면 화면이 닫힐, 지금 쓰는 직원. */
   const out = changed && use.kind === "managers" && p.currentUser && !use.managerIds.includes(p.currentUser.id) ? p.currentUser.name : null;
 
   async function saveUse() {
-    if (saving || !use.kind || !draft) return;
+    if (saving || !use.kind || !draft?.was.kind) return;
     if (use.kind === "managers" && use.managerIds.length === 0) return setError(NONE);
     setSaving(true);
     try {
-      const now = (await fetchPc(qc, p.id)) ?? p;
-      const managerIds = apply(draft, useOf(now).managerIds);
-      // 내가 남긴 사람을 그사이 다른 책임자가 뺐으면 아무도 남지 않는다. 화면의 명단도 방금 받은 것으로 바뀌었으니 이어서 고르게 한다.
-      if (now.kind === p.kind && use.kind === "managers" && managerIds.length === 0) setError(NONE);
-      else {
-        if (now.kind !== p.kind) toastError(null, "그사이 다른 책임자가 쓰는 사람을 바꿨어요. 확인하고 다시 골라 주세요.");
-        else {
-          await updatePc(p.id, use.kind === "managers" ? { kind: use.kind, managerIds } : { kind: use.kind });
-          toastSuccess("쓰는 사람을 바꿨어요.");
-        }
-        await refresh();
-        setDraft(null);
-      }
+      const was = { kind: draft.was.kind, managerIds: draft.was.managerIds };
+      await updatePc(p.id, use.kind === "managers" ? { kind: use.kind, managerIds: use.managerIds, was } : { kind: use.kind, was });
+      toastSuccess("쓰는 사람을 바꿨어요.");
+      await refresh();
+      setDraft(null);
     } catch (err) {
       toastError(err);
       await refresh();
+      // 그사이 바뀐 것을 보고 처음부터 다시 고르게 한다.
+      if (err instanceof ApiError && err.code === "DEVICE_CHANGED") setDraft(null);
     }
     setSaving(false);
     requestAnimationFrame(() => (!document.activeElement || document.activeElement === document.body) && pcPanelStart()?.focus());
@@ -157,8 +148,8 @@ export function PcPanel({ pc: p, waiting, busy, actions, refresh, onClose, takeF
               disabled={busy || saving}
               error={error}
               onChange={(v) => {
-                const now = saved.managerIds;
-                setDraft({ kind: v.kind, added: v.managerIds.filter((id) => !now.includes(id)), removed: now.filter((id) => !v.managerIds.includes(id)) });
+                const was = draft?.was ?? saved;
+                setDraft(sameUse(v, was) ? null : { was, use: v });
                 setError(undefined);
               }}
             />

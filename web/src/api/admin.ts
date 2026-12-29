@@ -234,24 +234,23 @@ export function usePublicAddress() {
   return useQuery({ queryKey: [...adminKey, "public-address"], queryFn: () => api.get<PublicAddress>("/api/admin/public-address"), refetchInterval: 60_000 });
 }
 
-const pcsQuery = { queryKey: pcsKey, queryFn: () => api.get<{ devices: Pc[]; invites: Invite[] }>("/api/admin/devices") };
 /** PC와 기다리는 등록 링크. 기다리는 것이 있으면 몇 초마다 다시 받아, 등록되면 저절로 바뀐다. */
 export function usePcs() {
   return useQuery({
-    ...pcsQuery,
+    queryKey: pcsKey,
+    queryFn: () => api.get<{ devices: Pc[]; invites: Invite[] }>("/api/admin/devices"),
     refetchInterval: (q) => (q.state.data?.invites.length ? 4_000 : 60_000),
     staleTime: 0,
   });
 }
 
-/** 지금 서버에 있는 그 PC. 지워졌으면 undefined. */
-export const fetchPc = (qc: QueryClient, id: number) => qc.fetchQuery({ ...pcsQuery, staleTime: 0 }).then((r) => r.devices.find((d) => d.id === id));
-
 export type InviteBody = { kind: "shared"; name: string } | { kind: "managers"; name: string; managerIds: number[] } | { deviceId: number };
 export const createInvite = (body: InviteBody) => api.post<NewInvite>("/api/admin/device-invites", body);
 export const cancelInvite = (id: number) => api.post<{ ok: true }>(`/api/admin/device-invites/${id}/cancel`);
-/** ended: 이 일로 쓰던 사람의 화면이 닫혔는지. */
-export const updatePc = (id: number, patch: { name: string } | { kind: "shared" } | { kind: "managers"; managerIds: number[] }) => api.patch<{ device: Pc; ended: boolean }>(`/api/admin/devices/${id}`, patch);
+/** 쓰는 사람. */
+type PcAccess = { kind: "shared" } | { kind: "managers"; managerIds: readonly number[] };
+/** was: 고치기 시작할 때 화면이 본 쓰는 사람. 그사이 달라졌으면 서버가 저장하지 않는다(DEVICE_CHANGED). ended: 이 일로 쓰던 사람의 화면이 닫혔는지. */
+export const updatePc = (id: number, patch: { name: string } | (PcAccess & { was: { kind: Exclude<PcKind, "main">; managerIds: readonly number[] } })) => api.patch<{ device: Pc; ended: boolean }>(`/api/admin/devices/${id}`, patch);
 export const suspendPc = (id: number) => api.post<{ device: Pc }>(`/api/admin/devices/${id}/suspend`);
 export const resumePc = (id: number) => api.post<{ device: Pc }>(`/api/admin/devices/${id}/resume`);
 export const deletePc = (id: number) => api.post<{ ok: true }>(`/api/admin/devices/${id}/delete`);
