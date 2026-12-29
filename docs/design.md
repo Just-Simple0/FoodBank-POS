@@ -168,10 +168,10 @@
 | `POST /api/me/pin` `{current, next}` | 고른 직원 | 내 PIN 바꾸기 |
 | `GET /api/pin/staff` | 쓸 수 있는 PC | 고를 수 있는 직원(이름, 역할, 잠김) |
 | `POST /api/pin/login` `{userId, pin}` | 쓸 수 있는 PC | 직원 고르기. 틀리면 401 `WRONG_PIN`(`details.remaining`), 잠기면 423 `PIN_LOCKED` |
-| `POST /api/pin/lock` | 쓸 수 있는 PC | 잠금(세션 끝) |
+| `POST /api/pin/lock` `{sessionId?}` | 쓸 수 있는 PC | 잠금(세션 끝). `sessionId`: 잠그려던 세션. 지금 세션과 다르면 아무것도 끝내지 않는다 |
 | `POST /api/pin/activity` | 고른 직원 | 화면을 쓰는 중임을 알림 |
 | `GET /api/admin/devices` | 책임자 | PC 목록(종류, 고른 책임자, 등록, 마지막 사용, 지금 쓰는 직원, 이 PC인지)과 기다리는 등록 링크 |
-| `PATCH /api/admin/devices/:id` `{name?, kind?, managerIds?}` | 책임자 | PC 이름, 쓰는 사람 바꾸기. `ended`: 쓰던 사람의 화면이 닫혔는지 |
+| `PATCH /api/admin/devices/:id` `{name?, kind?, managerIds?, was?}` | 책임자 | PC 이름, 쓰는 사람 바꾸기. `was`: 고치기 시작할 때 본 쓰는 사람. 지금과 다르면 409 `DEVICE_CHANGED`. `ended`: 쓰던 사람의 화면이 닫혔는지 |
 | `POST /api/admin/devices/:id/suspend`, `/resume`, `/delete` | 책임자 | 중지, 재연결, 삭제 |
 | `POST /api/admin/device-invites` `{kind, name, managerIds?}` 또는 `{deviceId}` | 책임자 | 등록 링크와 번호 만들기(한 번만 보임). `deviceId`면 그 PC를 다시 등록 |
 | `GET /api/admin/device-invites`, `GET …/:id` | 책임자 | 기다리는 링크 목록, 링크 하나의 상태 |
@@ -537,7 +537,7 @@
 - 설치 폴더 `%ProgramFiles%\FoodBankPOS`(바꿀 수 없음, 관리자만 고침): `app\`(앱 묶음 zip의 내용), `node\`(Node), `pgsql\`(PostgreSQL 16 실행 파일, pgAdmin·StackBuilder·문서·헤더·디버그 기호는 뺌), `winsw\WinSW.exe`, `install-layout.json`(`{"kind":"exe"}`), `foodbank-pos.ico`(설치 파일, 앱 및 기능 목록, 바탕화면 바로가기의 아이콘), `THIRD-PARTY.txt`(함께 넣은 프로그램과 라이선스 전문의 위치), `licenses\`(받은 묶음에 전문이 없는 것, 저장소의 `packaging/windows/licenses`). 화면과 서버의 npm 패키지 전문은 묶을 때 `app\licenses\npm.txt`로 모으고, 전문을 찾지 못하거나 고지에 없는 DLL이 있으면 만들기를 멈춘다. `app`을 시스템 PATH에 올려 `pos`를 그대로 쓴다. 설정·데이터는 `%ProgramData%\FoodBankPOS`.
 - 함께 넣는 프로그램의 버전·주소·sha256은 `packaging/windows/deps.json`에 고정한다. 받은 파일이 sha256과 다르면 멈추고, 비어 있으면 값을 찍어 주며 태그 릴리스(`--require-pinned`)는 멈춘다. PostgreSQL은 16만 넣는다(데이터 폴더가 주 버전에 묶인다). PostgreSQL 실행 파일 묶음에는 Visual C++ 런타임이 없어, Microsoft의 `vc_redist.x64.exe`를 설치 파일에 넣어 둔다. 같은 주소의 파일이 새 버전으로 바뀌므로 sha256 대신 빌드할 때마다 받아 Microsoft 서명(Authenticode)을 확인한다: 상태 Valid, 서명 인증서 주체의 원래 바이트(DER)에서 읽은 조직(O, OID 2.5.4.10)이 하나뿐이고 정확히 `Microsoft Corporation`, 인증서 사슬의 맨 위가 `deps.json`에 적은 Microsoft 루트 인증서 지문 중 하나. 표시용 주체 문자열을 자르지 않아 다른 값 안의 쉼표·따옴표·`O=`에 속지 않고, Valid만으로는 누구의 서명인지 모르므로 루트까지 본다. 필요한 버전은 빌드가 PostgreSQL 파일(MSVC로 만든 .exe·.dll)의 링커 버전 중 가장 높은 것(14.xx)으로 정해 설치 파일에 넘기고, 함께 넣는 런타임이 그보다 오래되면 빌드를 멈춘다. 설치 파일은 파일을 바꾸기 전(PrepareToInstall, 조용히 실행·업데이트 포함) Microsoft가 안내하는 레지스트리 값(Installed·Major·Minor)으로 런타임이 없거나 그 버전보다 오래됐으면 조용히 깐다. 깐 뒤 다시 확인해 모자라면 파일을 바꾸지 않고 멈춘다(종료 코드 7). 다시 시작해야 마무리되면(3010·1641) 역시 멈추고 다시 시작한 뒤 다시 하라고 한다(종료 코드 8). `pos update`는 이 두 코드를 알아보고 이유를 알린 뒤, 파일이 그대로이므로 이전 설치 파일을 다시 실행하지 않고 서비스만 다시 켠다(그 밖의 오류는 되돌린다). CI는 시험용 인수(`/VCTEST=fail|restart|old`)로 실패·다시 시작·오래된 런타임 경로를 각각 확인한다.
 - 마법사(`packaging/windows/wizard.iss`): 처음 설치(`pos.env` 없음)면 첫 책임자의 이름과 PIN(6자리, 두 번), 백업 폴더를 받고 파일을 깐 뒤, 화면이 이어서 PC 준비 → Tailscale 로그인 → 관리 콘솔에서 켤 것 → 마무리 → 자동 백업 암호 → 끝으로 간다. 로그인은 "나중에 할게요"로 건너뛸 수 있다. 검은 창은 띄우지 않는다.
-  - 마법사는 숨긴 도우미 `pos installer <단계> --status <파일> --cancel <파일>`(`installer-steps.ts`)를 기다리지 않고 띄우고, 상태 파일(`키=값`, `installer-status.ts`)을 0.5초마다 읽는다. 그만두면 취소 파일을 만든다. 처음 설정과 서비스 등록은 도중에 취소하지 않는다. 20초 동안 소식이 없으면 멈춘 것으로 본다.
+  - 마법사는 숨긴 도우미 `pos installer <단계> --status <파일> --cancel <파일>`(`installer-steps.ts`)를 기다리지 않고 띄우고, 상태 파일(`키=값`, `installer-status.ts`)을 0.5초마다 읽는다. 그만두면 취소 파일을 만든다. 처음 설정과 서비스 등록은 도중에 취소하지 않는다. 20초 동안 소식이 없으면 멈춘 것으로 본다. 그래도 도우미가 살아 있을 수 있어, 처음 설정과 서비스 등록은 설치 폴더의 `setup.lock`을 잡은 하나만 한다(`setup-turn.ts`). 다시 띄운 것은 앞의 것이 끝날 때까지 기다린다.
   - PIN은 도우미의 환경 변수로만 건네고 바로 지운다. 백업 암호는 마법사가 `pos.env`에서 읽어 그 화면에만 보인다. 둘 다 명령줄, 상태 파일, 설치 기록에 남기지 않는다.
   - 실패하면 까닭과 다시 할 명령을 화면에 보인다. 설정이 끝나고 서비스 등록만 남았으면 `pos service install`, 그 전이면 만들다 만 설정과 데이터 폴더의 이름을 바꿔 두고(지우지 않음) 다시 할 수 있게 한다.
   - 인터넷 창은 설치 파일을 실행한 사람의 권한으로 연다. 여는 주소는 `https://login.tailscale.com/`과 메인 PC의 `http://127.0.0.1:<포트>/`뿐이다.
