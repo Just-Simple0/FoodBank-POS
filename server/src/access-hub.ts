@@ -35,32 +35,41 @@ export interface LiveRequest {
 /**
  * 아는 값(등록된 키, 쓸 수 있는 링크)의 모음. 모르는 값은 DB에 묻지 않고 돌려보내,
  * 아무나 마구 보내도 등록된 PC가 쓸 DB 연결을 빼앗지 못한다. 전체 횟수 제한을 두지 않아도 되므로 남의 사용을 막는 데 쓸 수도 없다.
- * 여기 있다고 통과는 아니다. 정말 쓸 수 있는지는 늘 DB에서 다시 본다.
+ * 때가 지난 값도 모르는 값이다. 여기 있다고 통과는 아니다. 정말 쓸 수 있는지는 늘 DB에서 다시 본다.
  */
 class KnownValues {
-  private readonly known = new Set<string>();
+  /** 값 → 못 쓰게 되는 때(밀리초). 때가 없으면 Infinity. */
+  private readonly known = new Map<string, number>();
   private loadedAt = Number.NEGATIVE_INFINITY;
   private loading: Promise<void> | null = null;
 
-  constructor(private readonly load: () => Promise<string[]>) {}
+  constructor(
+    private readonly now: () => Date,
+    private readonly load: () => Promise<{ v: string; until?: Date }[]>,
+  ) {}
+
+  private knows(value: string): boolean {
+    return (this.known.get(value) ?? 0) > this.now().getTime();
+  }
 
   async has(value: string): Promise<boolean> {
-    if (this.known.has(value)) return true;
+    if (this.knows(value)) return true;
     if (!this.loading) {
       if (performance.now() - this.loadedAt < RELOAD_MS) return false;
       this.loading = this.load()
         .then((all) => {
-          for (const v of all) this.known.add(v);
+          for (const [v, until] of this.known) if (until <= this.now().getTime()) this.known.delete(v);
+          for (const { v, until } of all) this.add(v, until);
           this.loadedAt = performance.now();
         })
         .finally(() => (this.loading = null));
     }
     await this.loading;
-    return this.known.has(value);
+    return this.knows(value);
   }
 
-  add(value: string): void {
-    this.known.add(value);
+  add(value: string, until?: Date): void {
+    this.known.set(value, until ? until.getTime() : Infinity);
   }
 
   delete(value: string): void {
@@ -103,16 +112,16 @@ export class AccessHub {
     this.now = opts.now ?? (() => new Date());
     this.log = opts.log ?? (() => undefined);
     this.tokens = new DeviceTokens(this.now);
-    this.keys = new KnownValues(async () => {
+    this.keys = new KnownValues(this.now, async () => {
       const { rows } = await pool.query<{ v: string }>("SELECT key_id AS v FROM devices WHERE key_id IS NOT NULL");
-      return rows.map((r) => r.v);
+      return rows;
     });
-    this.links = new KnownValues(async () => {
-      const { rows } = await pool.query<{ v: string }>(
-        "SELECT token_hash AS v FROM device_invites WHERE used_at IS NULL AND cancelled_at IS NULL AND expires_at > $1",
+    this.links = new KnownValues(this.now, async () => {
+      const { rows } = await pool.query<{ v: string; until: Date }>(
+        "SELECT token_hash AS v, expires_at AS until FROM device_invites WHERE used_at IS NULL AND cancelled_at IS NULL AND expires_at > $1",
         [this.now()],
       );
-      return rows.map((r) => r.v);
+      return rows;
     });
   }
 
