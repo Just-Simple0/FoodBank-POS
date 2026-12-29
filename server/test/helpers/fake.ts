@@ -1,35 +1,17 @@
-import type { Request } from "express";
-import type { WhoIs, WhoIsResult } from "../../src/tailscale/whois.js";
+import { mainDevice } from "../../src/access.js";
+import { cookieNames } from "../../src/cookies.js";
+import type { Pool } from "../../src/db.js";
+import { newSessionToken, tokenHash } from "../../src/pin.js";
 
 /**
- * 시험에서 접속한 기기의 tailnet 주소를 넘기는 헤더. 실제 앱은 소켓 상대 주소를 쓰므로(direct 방식),
- * 시험 앱은 createApp({ remoteAddressOf: peerFromHeader })로 이 헤더 값을 소켓 주소 대신 쓴다. 실제 앱은 이 헤더를 보지 않는다.
+ * 이 직원이 메인 PC에서 PIN을 넣고 들어온 것처럼 세션을 만들고, 요청에 붙일 Cookie 값을 돌려준다.
+ * 접속 자체를 보는 시험(access.test.ts, pin.test.ts)이 아니면 이것으로 들어온다. 앱은 createApp({ origin: "local" })이어야 한다.
  */
-export const PEER_HEADER = "x-test-peer";
-export const peerFromHeader = (req: Request) => req.get(PEER_HEADER);
-
-/** 가짜 tailnet. IP → 기기·계정. 모든 값은 예시용이다. */
-export class FakeTailnet implements WhoIs {
-  private nodes = new Map<string, WhoIsResult>();
-  private n = 0;
-
-  /** 새 기기를 붙이고 그 tailnet IP를 돌려준다. */
-  addDevice(login: string, opts: Partial<WhoIsResult> = {}): string {
-    this.n++;
-    const ip = `100.64.0.${this.n}`;
-    this.nodes.set(ip, {
-      nodeId: `nFAKE${this.n}CNTRL`,
-      nodeName: `pc-${this.n}`,
-      os: "windows",
-      tags: [],
-      login,
-      displayName: login.split("@")[0] ?? login,
-      ...opts,
-    });
-    return ip;
-  }
-
-  async lookup(ip: string): Promise<WhoIsResult | null> {
-    return this.nodes.get(ip) ?? null;
-  }
+export async function signIn(pool: Pool, login: string): Promise<string> {
+  const device = await mainDevice(pool);
+  const { rows } = await pool.query<{ id: number }>("UPDATE users SET pin_hash = COALESCE(pin_hash, 'fake') WHERE tailscale_login = $1 RETURNING id", [login]);
+  const token = newSessionToken();
+  // 시험의 시각은 실제 시각과 다르다. 손대지 않아 잠기는 일이 없게 먼 훗날로 둔다.
+  await pool.query("INSERT INTO pin_sessions(token_hash, user_id, device_id, last_active_at) VALUES ($1, $2, $3, '2100-01-01')", [tokenHash(token), rows[0]!.id, device.id]);
+  return `${cookieNames.pin.local}=${token}`;
 }

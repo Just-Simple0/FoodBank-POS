@@ -38,11 +38,11 @@ export interface Handler {
   login: string;
   name: string;
 }
-/** 처리자로 고를 수 있는 직원: 지금 쓰는 계정 모두(담당자·책임자, 메인 PC 전용 포함). 사용 중지·승인 대기·예전 계정과 사무실 공용 계정은 뺀다. */
+/** 처리자로 고를 수 있는 직원: 지금 쓰는 직원 모두(담당자·책임자). 사용 중지한 직원과 옮겨 온 예전 계정은 뺀다. */
 export async function listHandlers(db: Pick<Client, "query">): Promise<Handler[]> {
   const { rows } = await db.query<Handler>(
     `SELECT tailscale_login AS login, COALESCE(NULLIF(display_name, ''), tailscale_login) AS name FROM users
-      WHERE status = 'active' AND NOT shared_account AND tailscale_login IS NOT NULL
+      WHERE status = 'active' AND tailscale_login IS NOT NULL
       ORDER BY COALESCE(NULLIF(display_name, ''), tailscale_login) COLLATE "C", id`,
   );
   return rows;
@@ -369,6 +369,7 @@ export async function applyProvisionApproval(
   if (target.version !== p.version) throw provisionStale();
   switch (a.type) {
     case "provision_update":
+      if (changes.handledBy) await checkHandlerStays(c, changes.handledBy.to);
       try {
         // 요청 뒤에 새 고객의 기록이 생겼을 수 있어 승인할 때 다시 본다. 요청할 때 확인받은 생명사랑 중복은 그대로 넘긴다.
         return await applyEdit(c, target, customers, changes, actor, at, {
@@ -400,6 +401,12 @@ export async function applyProvisionApproval(
     default:
       throw new HttpError(400, "UNSUPPORTED_APPROVAL", "이 화면에서 처리할 수 없는 요청이에요.");
   }
+}
+
+/** 바꿀 처리자가 지금도 사용 중인 직원인지. 직원 줄은 잡지 않는다(직원 삭제와 잠그는 순서가 달라 서로 기다리다 멈출 수 있다). */
+async function checkHandlerStays(c: Client, login: string): Promise<void> {
+  const { rows } = await c.query("SELECT 1 FROM users WHERE tailscale_login = $1 AND status = 'active'", [login]);
+  if (!rows.length) throw new HttpError(409, "HANDLER_GONE", "바꿀 처리자가 그사이 삭제하거나 중지한 직원이에요. 거부하고 다시 요청받아 주세요.");
 }
 
 const targetGone = () => new HttpError(409, "TARGET_GONE", "요청한 제공 기록이 이미 지워졌어요. 거부해 주세요.");

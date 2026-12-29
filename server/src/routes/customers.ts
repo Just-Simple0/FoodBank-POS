@@ -214,14 +214,14 @@ export function customersRouter(pool: Pool, deps: AccessDeps, now: () => Date): 
   // 엑셀 올리기 미리 보기: 새로 넣을 고객, 고칠 고객, 그대로인 고객, 오류 줄, 중단될 고객.
   r.post("/import/preview", importJson, async (req, res) => {
     const body = importBody.parse(req.body);
-    const plan = await planImport(pool, body.rows, body.mode, today(), { staff: !manager(req) });
+    const plan = await deps.hub.imports.run(() => planImport(pool, body.rows, body.mode, today(), { staff: !manager(req) }));
     res.json(planView(plan));
   });
 
   // 엑셀 올리기 반영. 미리 본 결과(expected)와 지금 결과가 다르면 다시 보게 한다. 담당자는 승인 요청으로.
   r.post("/import", importJson, async (req, res) => {
     const body = commitBody.parse(req.body);
-    const out = await withTx(pool, async (c) => {
+    const out = await deps.hub.imports.run(() => withTx(pool, async (c) => {
       // 미리 보기와 반영 사이에 다른 자리에서 고객을 바꾸지 못하게 표를 잠근다(읽기는 된다).
       await c.query("LOCK TABLE customers IN SHARE ROW EXCLUSIVE MODE");
       const plan = await planImport(c, body.rows, body.mode, today(), { staff: !manager(req) });
@@ -243,7 +243,7 @@ export function customersRouter(pool: Pool, deps: AccessDeps, now: () => Date): 
       const result = await applyImport(c, plan, body.mode, actor(req));
       await audit(c, "customer_import", actor(req), { ...result, skipped: plan.summary.error, mode: body.mode });
       return { status: 200, body: { result } };
-    });
+    }));
     res.status(out.status).json(out.body);
   });
 

@@ -5,14 +5,13 @@ import { createApp } from "../src/app.js";
 import type { Pool } from "../src/db.js";
 import { countOldRecords, cutoffDay, purgeOldData } from "../src/retention.js";
 import { createTestDb } from "./helpers/db.js";
-import { FakeTailnet, PEER_HEADER, peerFromHeader } from "./helpers/fake.js";
+import { signIn } from "./helpers/fake.js";
 
 // 고객·계정·상품은 모두 가짜다(지어낸 이름, example.com, 100.64.0.0/10).
 let db: Awaited<ReturnType<typeof createTestDb>>;
 let pool: Pool;
-let net: FakeTailnet;
 let app: ReturnType<typeof createApp>;
-type User = { id: number; ip: string; login: string };
+type User = { id: number; cookie: string; login: string };
 let staff: User;
 let other: User;
 let manager: User;
@@ -32,12 +31,9 @@ beforeEach(async () => {
     `TRUNCATE today_settings, backup_runs, notifications, audit_logs, approvals, devices, login_events, users, provision_exchanges, provision_items, provisions, visits,
               customers, products, category_policies RESTART IDENTITY CASCADE`,
   );
-  net = new FakeTailnet();
   app = createApp({
     pool,
-    whois: net,
-    remoteAddressOf: peerFromHeader,
-    maxDevicesPerUser: 3,
+    origin: "local",
     logError: () => undefined,
     now: () => NOW,
     holidays: async (y) => [`${y}-01-01`],
@@ -52,16 +48,16 @@ async function makeUser(login: string, name: string, role: "staff" | "manager"):
     "INSERT INTO users(tailscale_login, display_name, role, status, approved_at) VALUES ($1, $2, $3, 'active', now()) RETURNING id",
     [login, name, role],
   );
-  const ip = net.addDevice(login);
-  const me = await request(app).get("/api/me").set(PEER_HEADER, ip);
+  const cookie = await signIn(pool, login);
+  const me = await request(app).get("/api/me").set("Cookie", cookie);
   assert.equal(me.body.state, "ok");
-  return { id: rows[0]!.id, ip, login };
+  return { id: rows[0]!.id, cookie, login };
 }
 
 const as = (u: User) => ({
-  get: (p: string) => request(app).get(p).set(PEER_HEADER, u.ip),
-  post: (p: string, body: object = {}) => request(app).post(p).set(PEER_HEADER, u.ip).send(body),
-  put: (p: string, body: object = {}) => request(app).put(p).set(PEER_HEADER, u.ip).send(body),
+  get: (p: string) => request(app).get(p).set("Cookie", u.cookie),
+  post: (p: string, body: object = {}) => request(app).post(p).set("Cookie", u.cookie).send(body),
+  put: (p: string, body: object = {}) => request(app).put(p).set("Cookie", u.cookie).send(body),
 });
 const today = async (u: User) => {
   const r = await as(u).get("/api/dashboard");

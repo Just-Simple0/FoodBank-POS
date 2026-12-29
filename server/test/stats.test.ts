@@ -7,18 +7,17 @@ import { readSnapshot } from "../src/db.js";
 import type { Pool } from "../src/db.js";
 import { businessDays, HolidayCalendar, nagerHolidays } from "../src/holidays.js";
 import { dayKey, kstDate, periodKey, quarterKey } from "../src/kst.js";
-import { createTestDb } from "./helpers/db.js";
-import { FakeTailnet, PEER_HEADER, peerFromHeader } from "./helpers/fake.js";
+import { AUDIT_DATA, createTestDb } from "./helpers/db.js";
+import { signIn } from "./helpers/fake.js";
 
 // 고객·계정은 모두 가짜다(지어낸 이름, example.com, 100.64.0.0/10).
 let db: Awaited<ReturnType<typeof createTestDb>>;
 let pool: Pool;
-let net: FakeTailnet;
 let app: ReturnType<typeof createApp>;
 let clock: Date;
 let holidays: Record<number, string[] | null>;
-let staff: { ip: string; login: string };
-let manager: { ip: string; login: string };
+let staff: { cookie: string; login: string };
+let manager: { cookie: string; login: string };
 
 before(async () => {
   db = await createTestDb();
@@ -33,15 +32,12 @@ beforeEach(async () => {
     `TRUNCATE notifications, audit_logs, approvals, devices, login_events, users, provision_exchanges, provision_items, provisions, visits,
               customers, products, category_policies RESTART IDENTITY CASCADE`,
   );
-  net = new FakeTailnet();
   // 2026-12-16(수) 10:00 KST
   clock = new Date("2026-12-16T01:00:00Z");
   holidays = { 2026: ["2026-12-15"] };
   app = createApp({
     pool,
-    whois: net,
-    remoteAddressOf: peerFromHeader,
-    maxDevicesPerUser: 3,
+    origin: "local",
     logError: () => undefined,
     now: () => clock,
     holidays: async (y) => (y in holidays ? holidays[y]! : [`${y}-01-01`]),
@@ -50,9 +46,9 @@ beforeEach(async () => {
   manager = await makeUser("manager@example.com", "manager");
 });
 
-function as(u: { ip: string }) {
+function as(u: { cookie: string }) {
   const agent = request(app);
-  const wrap = (r: request.Test) => r.set(PEER_HEADER, u.ip);
+  const wrap = (r: request.Test) => r.set("Cookie", u.cookie);
   return {
     get: (p: string, q: object = {}) => wrap(agent.get(p)).query(q),
     post: (p: string, body?: object) => wrap(agent.post(p)).send(body ?? {}),
@@ -60,22 +56,16 @@ function as(u: { ip: string }) {
   };
 }
 
-async function addUser(login: string, name: string, opts: { status?: string; shared?: boolean; mainPcOnly?: boolean } = {}) {
-  await pool.query("INSERT INTO users(tailscale_login, display_name, role, status, shared_account, main_pc_only) VALUES ($1, $2, 'staff', $3, $4, $5)", [
-    login,
-    name,
-    opts.status ?? "active",
-    opts.shared ?? false,
-    opts.mainPcOnly ?? false,
-  ]);
+async function addUser(login: string, name: string, opts: { status?: string } = {}) {
+  await pool.query("INSERT INTO users(tailscale_login, display_name, role, status) VALUES ($1, $2, 'staff', $3)", [login, name, opts.status ?? "active"]);
 }
 
 async function makeUser(login: string, role: "staff" | "manager") {
   await pool.query("INSERT INTO users(tailscale_login, display_name, role, status, approved_at) VALUES ($1, 'Test', $2, 'active', now())", [login, role]);
-  const ip = net.addDevice(login);
-  const me = await as({ ip }).get("/api/me");
+  const cookie = await signIn(pool, login);
+  const me = await as({ cookie }).get("/api/me");
   assert.equal(me.body.state, "ok");
-  return { ip, login };
+  return { cookie, login };
 }
 
 async function customer(name: string, opts: { status?: string; birth?: string | null; gender?: string; userType?: string; category?: string } = {}) {
@@ -333,9 +323,7 @@ describe("제공 내역", () => {
   it("내려받기 한도는 엑셀 줄 수(품목 줄 + 소계 줄)로 센다", async () => {
     app = createApp({
       pool,
-      whois: net,
-      remoteAddressOf: peerFromHeader,
-      maxDevicesPerUser: 3,
+      origin: "local",
       logError: () => undefined,
       now: () => clock,
       holidays: async (y) => [`${y}-01-01`],
@@ -487,7 +475,7 @@ describe("방문 일자", () => {
 });
 
 describe("방문한 날 받은 것", () => {
-  const dayOf = (u: { ip: string }, customerId: number, day: string) => as(u).get("/api/stats/visits/day", { customerId, day });
+  const dayOf = (u: { cookie: string }, customerId: number, day: string) => as(u).get("/api/stats/visits/day", { customerId, day });
 
   it("그날 제공을 시각 순으로 모두, 없으면 빈 목록", async () => {
     const a = await customer("가나다");
@@ -585,7 +573,7 @@ describe("생명사랑", () => {
     assert.equal((await as(manager).get("/api/stats/lifelove/export", { quarter: "2026-Q4" })).body.lifelove.length, 2);
     const provisions = await as(staff).get("/api/stats/provisions/export", { from: "2026-12-01", to: "2026-12-16", q: "가나" });
     // 엑셀로 내려받은 것은 누가 무엇을 몇 건 받았는지 남긴다. 찾은 말은 이름일 수 있어 적지 않는다.
-    const log = await pool.query(`SELECT type, actor, data FROM audit_logs WHERE type LIKE '%_export' ORDER BY id`);
+    const log = await pool.query(`SELECT type, actor, ${AUDIT_DATA} FROM audit_logs WHERE type LIKE '%_export' ORDER BY id`);
     assert.deepEqual(log.rows, [
       { type: "lifelove_export", actor: staff.login, data: { quarter: "2026-Q4", count: life.body.lifelove.length } },
       { type: "visit_export", actor: staff.login, data: { from: "2026-03-01", to: "2026-12-16", count: visits.body.visits.length } },
@@ -607,7 +595,7 @@ describe("제공 고치기", () => {
     assert.deepEqual(p, { customer_id: b, customer_name: "라마바", birth: "1970-07-07", handled_by: "staff@example.com", updated_by: "manager@example.com" });
     assert.deepEqual(await visitDays(a), []);
     assert.deepEqual(await visitDays(b), ["2026-12-10"]);
-    const log = (await pool.query("SELECT data FROM audit_logs WHERE type = 'provision_update'")).rows[0].data;
+    const log = (await pool.query(`SELECT ${AUDIT_DATA} FROM audit_logs WHERE type = 'provision_update'`)).rows[0].data;
     assert.deepEqual(log, { provisionId: id, version: 1, fromCustomerId: a, toCustomerId: b });
     // 같은 버전으로 다시 하면 막는다
     assert.equal((await as(manager).patch(`/api/provisions/${id}`, { version: 0, handledBy: "x" })).body.error, "STALE");
@@ -617,10 +605,8 @@ describe("제공 고치기", () => {
 
   it("처리자는 지금 쓰는 직원 명단에서만 고른다. 명단에 없는 옛 처리자는 그대로 남는다", async () => {
     await addUser("kim@example.com", "김하나");
-    await addUser("main-pc:77", "가온", { mainPcOnly: true });
+    await addUser("main-pc:77", "가온");
     await addUser("left@example.com", "나간이", { status: "disabled" });
-    await addUser("wait@example.com", "대기자", { status: "pending" });
-    await addUser("office@example.com", "사무실", { shared: true });
     const list = [
       { login: "main-pc:77", name: "가온" },
       { login: "kim@example.com", name: "김하나" },
@@ -667,6 +653,24 @@ describe("제공 고치기", () => {
     assert.equal((await as(staff).post(`/api/provisions/${sid}/delete`, { version: 0 })).body.error, "PROVISION_NOT_FOUND");
   });
 
+  it("요청 뒤 바꿀 처리자를 중지하거나 삭제했으면 승인하지 않고, 거부해 달라고 알린다", async () => {
+    const id = await prov(await customer("가나다"), "2026-12-10T01:00:00Z");
+    await addUser("new@example.com", "새직원");
+    const ask = await as(staff).patch(`/api/provisions/${id}`, { version: 0, handledBy: "new@example.com" });
+    assert.equal(ask.status, 202);
+    const approve = () => as(manager).post(`/api/admin/approvals/${ask.body.approval.id}/approve`);
+    for (const status of ["disabled", "deleted"]) {
+      await pool.query("UPDATE users SET status = $1 WHERE tailscale_login = 'new@example.com'", [status]);
+      const r = await approve();
+      assert.deepEqual([r.status, r.body.error, r.body.message], [409, "HANDLER_GONE", "바꿀 처리자가 그사이 삭제하거나 중지한 직원이에요. 거부하고 다시 요청받아 주세요."], status);
+      assert.deepEqual((await pool.query("SELECT handled_by, version FROM provisions WHERE id = $1", [id])).rows[0], { handled_by: "staff@example.com", version: 0 });
+    }
+    // 다시 쓰게 한 직원이면 승인된다.
+    await pool.query("UPDATE users SET status = 'active' WHERE tailscale_login = 'new@example.com'");
+    assert.equal((await approve()).status, 200);
+    assert.equal((await pool.query("SELECT handled_by FROM provisions WHERE id = $1", [id])).rows[0].handled_by, "new@example.com");
+  });
+
   it("담당자는 승인 요청을 남기고, 책임자가 승인하면 반영된다", async () => {
     const a = await customer("가나다");
     const b = await customer("라마바");
@@ -682,7 +686,7 @@ describe("제공 고치기", () => {
     assert.deepEqual([mine.payload.summary.handlerName, mine.payload.summary.newHandlerName], ["Test", "새처리자"]);
     assert.equal(mine.payload.summary.customerName, "가나다");
     assert.equal(mine.payload.summary.newCustomerName, "라마바");
-    const req = (await pool.query("SELECT data FROM audit_logs WHERE type = 'approval_requested'")).rows[0].data;
+    const req = (await pool.query(`SELECT ${AUDIT_DATA} FROM audit_logs WHERE type = 'approval_requested'`)).rows[0].data;
     assert.equal(req.provisionId, id);
     const ok = await as(manager).post(`/api/admin/approvals/${r.body.approval.id}/approve`);
     assert.equal(ok.status, 200);
@@ -782,7 +786,7 @@ describe("제공 고객을 바꿀 때 새 고객의 한도(기능 추가 13)", (
     assert.equal(await version(id), 0);
     const ok = await as(manager).patch(`/api/provisions/${id}`, { version: 0, customerId: b, confirm: { lifeloveRepeat: true } });
     assert.equal(ok.status, 200);
-    const log = (await pool.query("SELECT data FROM audit_logs WHERE type = 'provision_update'")).rows[0].data;
+    const log = (await pool.query(`SELECT ${AUDIT_DATA} FROM audit_logs WHERE type = 'provision_update'`)).rows[0].data;
     assert.deepEqual(log, { provisionId: id, version: 1, fromCustomerId: a, toCustomerId: b, lifeloveRepeat: true });
   });
 
@@ -868,7 +872,7 @@ describe("같은 달 두 제공의 고객 맞바꾸기(#21)", () => {
     assert.deepEqual(await row(q), { ...before[1], customer_id: a, customer_name: "가나다", birth: "1950-01-02", version: 1 });
     assert.deepEqual([await items(p), await items(q)], [[{ name: "쌀", quantity: 2 }], [{ name: "라면", quantity: 3 }]]);
     assert.deepEqual([await visitDays(a), await visitDays(b)], [["2026-12-10"], ["2026-12-03"]]);
-    const log = (await pool.query("SELECT data FROM audit_logs WHERE type = 'provision_update'")).rows[0].data;
+    const log = (await pool.query(`SELECT ${AUDIT_DATA} FROM audit_logs WHERE type = 'provision_update'`)).rows[0].data;
     assert.deepEqual(log, { provisionId: p, version: 1, fromCustomerId: a, toCustomerId: b, swappedProvisionId: q });
     // 감사 기록은 어느 고객으로 찾아도 나온다.
     for (const name of ["가나다", "라마바"]) {
@@ -939,7 +943,7 @@ describe("같은 달 두 제공의 고객 맞바꾸기(#21)", () => {
     }
     const ok = await as(manager).patch(`/api/provisions/${q}`, { version: 0, swapWith: { id: p, version: 0 }, confirm: { lifeloveRepeat: true } });
     assert.equal(ok.status, 200);
-    assert.equal((await pool.query("SELECT data FROM audit_logs WHERE type = 'provision_update'")).rows[0].data.lifeloveRepeat, true);
+    assert.equal((await pool.query(`SELECT ${AUDIT_DATA} FROM audit_logs WHERE type = 'provision_update'`)).rows[0].data.lifeloveRepeat, true);
     // 생명사랑 표시는 제공에 붙어 있다.
     assert.deepEqual([(await row(p)).lifelove, (await row(p)).customer_id], [true, b]);
   });
@@ -1077,7 +1081,7 @@ describe("제공 지우기·생명사랑 취소", () => {
     assert.equal((await as(manager).post(`/api/provisions/${p2}/delete`, { version: 0 })).status, 200);
     assert.deepEqual(await visitDays(a), []);
     assert.equal((await as(manager).post(`/api/provisions/${p2}/delete`, { version: 0 })).status, 404);
-    const log = (await pool.query("SELECT data FROM audit_logs WHERE type = 'provision_delete' ORDER BY id LIMIT 1")).rows[0].data;
+    const log = (await pool.query(`SELECT ${AUDIT_DATA} FROM audit_logs WHERE type = 'provision_delete' ORDER BY id LIMIT 1`)).rows[0].data;
     assert.deepEqual(log, { provisionId: p1, customerId: a, total: 2 });
   });
 

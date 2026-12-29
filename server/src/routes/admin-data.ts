@@ -28,6 +28,7 @@ import {
   PURGE_PHRASE,
   purgeOldData,
 } from "../retention.js";
+import { stillManager } from "../still-manager.js";
 import { text } from "../text.js";
 import { EXPORT_MAX } from "./stats.js";
 
@@ -77,13 +78,12 @@ export function adminDataRouter(pool: Pool, deps: AccessDeps, now: () => Date, o
 
   // 탭 배지(예전 앱의 pending-summary).
   r.get("/summary", async (_req, res) => {
-    const { rows } = await pool.query<{ users: number; approvals: number; notifications: number }>(
-      `SELECT (SELECT count(*) FROM users WHERE status = 'pending')::int AS users,
-              (SELECT count(*) FROM approvals WHERE status = 'pending')::int AS approvals,
+    const { rows } = await pool.query<{ approvals: number; notifications: number }>(
+      `SELECT (SELECT count(*) FROM approvals WHERE status = 'pending')::int AS approvals,
               (SELECT count(*) FROM notifications WHERE user_id IS NULL AND resolved_at IS NULL)::int AS notifications`,
     );
     const s = rows[0]!;
-    res.json({ pendingUsers: s.users, pendingApprovals: s.approvals, openNotifications: s.notifications });
+    res.json({ pendingApprovals: s.approvals, openNotifications: s.notifications });
   });
 
   // 감사 기록. 최근 것부터 20개씩 쪽으로.
@@ -119,7 +119,7 @@ export function adminDataRouter(pool: Pool, deps: AccessDeps, now: () => Date, o
         `SELECT v.visit_date, v.customer_id, COALESCE(v.customer_id, v.former_customer_id)::text AS customer_ref_id, v.legacy_customer_id, c.name
            FROM visits v LEFT JOIN customers c ON c.id = v.customer_id
           WHERE v.visit_date BETWEEN $1::date AND $2::date
-          ORDER BY v.visit_date, c.name NULLS LAST, v.id
+          ORDER BY v.visit_date, c.name COLLATE "C" NULLS LAST, v.id
           LIMIT $3`,
         [from, to, exportMax + 1],
       );
@@ -156,7 +156,7 @@ export function adminDataRouter(pool: Pool, deps: AccessDeps, now: () => Date, o
     const body = purgeBody.parse(req.body);
     if (body.confirm !== PURGE_PHRASE) throw new HttpError(400, "CONFIRM_MISMATCH", "삭제 확인 문구가 일치하지 않아요.");
     const me = req.access!.user;
-    const out = await purgeOldData(pool, body.cutoff, body.customers, now(), { id: me.id, login: me.tailscale_login });
+    const out = await purgeOldData(pool, body.cutoff, body.customers, now(), { id: me.id, login: me.tailscale_login }, (c) => stillManager(c, req.access!, now()));
     res.json({ cutoff: body.cutoff, deleted: out.records, customers: out.customers });
   });
 

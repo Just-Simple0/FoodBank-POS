@@ -47,8 +47,9 @@ const LOAD: Record<Exclude<CleanupKind, "customers">, (db: Queryable, ids: numbe
   notifications: async (db, ids) =>
     (
       await db.query(
-        `SELECT id, kind, detail, created_at AS "createdAt", resolved_by AS "resolvedBy", resolved_at AS "resolvedAt"
-           FROM notifications WHERE id = ANY($1::bigint[]) ORDER BY array_position($1::bigint[], id)`,
+        `SELECT n.id, n.kind, n.detail, n.created_at AS "createdAt", n.resolved_by AS "resolvedBy", n.resolved_at AS "resolvedAt", NULLIF(u.display_name, '') AS who
+           FROM notifications n LEFT JOIN users u ON u.id::text = COALESCE(n.detail->>'user_id', n.detail->>'userId')
+          WHERE n.id = ANY($1::bigint[]) ORDER BY array_position($1::bigint[], n.id)`,
         [ids],
       )
     ).rows,

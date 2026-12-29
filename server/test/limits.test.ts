@@ -2,26 +2,20 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { after, before, beforeEach, describe, it } from "node:test";
 import { inspect } from "node:util";
-import request from "supertest";
+import type request from "supertest";
+import { AccessHub, IMPORTS_MAX } from "../src/access-hub.js";
 import { createApp } from "../src/app.js";
 import { safeError, type Pool } from "../src/db.js";
+import { Browser, PUBLIC_ORIGIN } from "./helpers/browser.js";
 import { createTestDb } from "./helpers/db.js";
-import { FakeTailnet, PEER_HEADER, peerFromHeader } from "./helpers/fake.js";
+import { signIn } from "./helpers/fake.js";
 
 // 지나치게 큰 요청과 한꺼번에 몰린 요청. 이름과 자료는 모두 가짜다.
 let db: Awaited<ReturnType<typeof createTestDb>>;
 let pool: Pool;
-let net: FakeTailnet;
-let app: ReturnType<typeof createApp>;
-let ip: string;
-const make = (logError: (e: unknown) => void) => createApp({ pool, whois: net, remoteAddressOf: peerFromHeader, maxDevicesPerUser: 3, logError });
-/** 책임자의 기기. */
-const boss = {
-  get: (p: string) => request(app).get(p).set(PEER_HEADER, ip),
-  post: (p: string, body: object = {}) => request(app).post(p).set(PEER_HEADER, ip).send(body),
-  patch: (p: string, body: object = {}) => request(app).patch(p).set(PEER_HEADER, ip).send(body),
-  put: (p: string, body: object = {}) => request(app).put(p).set(PEER_HEADER, ip).send(body),
-};
+let hub: AccessHub;
+let local: ReturnType<typeof createApp>;
+let boss: Browser;
 
 before(async () => {
   db = await createTestDb();
@@ -31,19 +25,21 @@ after(async () => {
   await db.drop();
 });
 beforeEach(async () => {
-  await pool.query("TRUNCATE notifications, audit_logs, approvals, pin_sessions, devices, users, customers, products RESTART IDENTITY CASCADE");
-  net = new FakeTailnet();
-  app = make(() => undefined);
-  await pool.query("INSERT INTO users(tailscale_login, display_name, role, status, approved_at) VALUES ('boss@example.com', '박책임', 'manager', 'active', now())");
-  ip = net.addDevice("boss@example.com");
-  assert.equal((await boss.get("/api/me")).body.state, "ok");
+  await pool.query("TRUNCATE notifications, audit_logs, approvals, pin_sessions, device_invites, devices, users, customers, products RESTART IDENTITY CASCADE");
+  hub = new AccessHub(pool, { publicOrigin: PUBLIC_ORIGIN });
+  local = createApp({ pool, hub, origin: "local", logError: () => undefined });
+  await pool.query("INSERT INTO users(tailscale_login, display_name, role, status) VALUES ('main-pc:1', '박책임', 'manager', 'active')");
+  boss = new Browser(local);
+  boss.cookies.set(...((await signIn(pool, "main-pc:1")).split("=") as [string, string]));
 });
 const refused = (r: request.Response) => [r.status, r.body.error];
 
 it("DB에 넣을 수 없는 글자와 풀리지 않는 주소는 400이다", async () => {
-  const add = (name: string) => boss.post("/api/customers", { customer: { name, birth: "1948-03-12", status: "지원" } });
-  for (const bad of ["가\0나", "가\ud800"]) assert.deepEqual(refused(await add(bad)), [400, "BAD_REQUEST"]);
-  assert.equal((await add("가😀")).status, 201);
+  for (const bad of ["가\0나", "가\ud800"]) {
+    assert.deepEqual(refused(await boss.post("/api/admin/users", { name: bad, role: "staff", pin: "482913" })), [400, "BAD_REQUEST"]);
+    assert.deepEqual(refused(await boss.post("/api/admin/device-invites", { kind: "shared", name: bad })), [400, "BAD_REQUEST"]);
+  }
+  assert.equal((await boss.post("/api/admin/users", { name: "가😀", role: "staff", pin: "482913" })).status, 201);
   for (const p of ["/api/customers/%E0%A4%A", "/api/products/barcode/%ED%A0%80"]) assert.deepEqual(refused(await boss.get(p)), [400, "BAD_REQUEST"]);
 });
 
@@ -58,6 +54,7 @@ describe("큰 배열", () => {
     ["제공의 확인", "post", "/api/provisions", { requestId: randomUUID(), customerId: 1, items: [{ productId: 1, quantity: 1 }], confirm: { categoryLimits: many(400_000) } }],
     ["분류 정책", "put", "/api/category-policies", { version: "x", policies: many(400_000) }],
     ["기록 정리", "post", "/api/admin/cleanup/records", { cutoff: "2023-12-16", confirm: "DELETE-DATA", customers: many(400_000) }],
+    ["PC를 쓸 책임자", "post", "/api/admin/device-invites", { kind: "managers", name: "x", managerIds: many(400_000) }],
     ["오늘 설정", "put", "/api/me/today", { extras: many(400_000) }],
     ["고친 칸", "post", "/api/customers/batch/check", { customers: many(400_000) }],
   ];
@@ -74,6 +71,27 @@ describe("큰 배열", () => {
     assert.deepEqual(refused(r), [400, "BAD_REQUEST"]);
     assert.deepEqual(r.body.issues, Array.from({ length: 20 }, (_, i) => `rows.${i}`));
   });
+
+  it("엑셀 올리기는 한 번에 하나만 한다. 몇 개는 차례를 기다리고, 더 몰리면 잠시 뒤에 하라고 한다", async () => {
+    let done = () => undefined as void;
+    const busy = hub.imports.run(() => new Promise<void>((r) => (done = r)));
+    const row = { row: 2, name: "김하늘", birth: "1948-03-12" };
+    const customers = () => boss.post("/api/customers/import/preview", { mode: "file", rows: [row] });
+    const products = () => boss.post("/api/products/import/preview", { rows: [{ row: 2, name: "쌀", category: null, price: "5" }] });
+    const settled: number[] = [];
+    const sent = Array.from({ length: IMPORTS_MAX }, (_, i) => (i % 2 ? products() : customers()).then((r) => (settled.push(r.status), r)));
+    for (let i = 0; i < 300 && !settled.length; i++) await new Promise((r) => setTimeout(r, 10));
+    await new Promise((r) => setTimeout(r, 50));
+    assert.deepEqual(settled, [429]);
+    done();
+    await busy;
+    const rs = await Promise.all(sent);
+    assert.equal(rs.filter((r) => r.status === 200).length, IMPORTS_MAX - 1);
+    assert.deepEqual(refused(rs.find((r) => r.status !== 200)!), [429, "IMPORT_BUSY"]);
+    // 앞의 것이 실패해도 다음 것은 된다.
+    await assert.rejects(hub.imports.run(() => Promise.reject(new Error("x"))));
+    assert.equal((await customers()).status, 200);
+  });
 });
 
 describe("너무 큰 번호", () => {
@@ -88,6 +106,8 @@ describe("너무 큰 번호", () => {
       ["get", "/api/me/approvals/#"],
       ["post", "/api/admin/notifications/#/resolve"],
       ["post", "/api/admin/users/#/pin/unlock"],
+      ["post", "/api/admin/devices/#/suspend"],
+      ["get", "/api/admin/device-invites/#"],
       ["get", "/api/stats/provisions/#"],
       ["get", "/api/stats/visits/day?customerId=#&day=2026-12-16"],
       ["get", "/api/provisions/exchangeable?customerId=#"],
@@ -100,6 +120,9 @@ describe("너무 큰 번호", () => {
   it("본문의 번호도 마찬가지", async () => {
     const id = 1e21;
     const sent: [string, object][] = [
+      ["/api/pin/login", { userId: id, pin: "482913" }],
+      ["/api/admin/device-invites", { deviceId: id }],
+      ["/api/admin/device-invites", { kind: "managers", name: "x", managerIds: [id] }],
       ["/api/provisions", { requestId: randomUUID(), customerId: id, items: [{ productId: 1, quantity: 1 }] }],
       ["/api/provisions", { requestId: randomUUID(), customerId: 1, items: [{ productId: id, quantity: 1 }] }],
     ];
@@ -110,7 +133,7 @@ describe("너무 큰 번호", () => {
 describe("기록(로그)에 남기는 오류", () => {
   it("DB 오류에 고객의 값이 들어가지 않는다. 무엇이 잘못됐는지는 남는다", async () => {
     const logged: unknown[] = [];
-    app = make((e) => logged.push(e));
+    boss.app = createApp({ pool, hub, origin: "local", logError: (e) => logged.push(e) });
     await pool.query("ALTER TABLE customers ADD CONSTRAINT for_test CHECK (note <> '넣지 못할 비고')");
     try {
       const r = await boss.post("/api/customers", { customer: { name: "김하늘", birth: "1948-03-12", status: "지원", address: "별빛로 1", note: "넣지 못할 비고" } });

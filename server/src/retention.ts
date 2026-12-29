@@ -168,6 +168,8 @@ export async function purgeOldData(
   seen: PurgeTarget[] | undefined,
   now: Date,
   actor: { id: number; login: string },
+  /** 지우기 전에, 시킨 책임자가 지금도 할 수 있는지 본다. */
+  check: (c: Client) => Promise<void> = async () => undefined,
 ): Promise<{ records: RecordCounts; customers: { deleted: number; skipped: number } }> {
   if (day !== cutoffDay(now)) throw new HttpError(409, "CUTOFF_CHANGED", "그사이 날짜가 바뀌어 지울 기록이 달라졌어요. 건수를 다시 확인하세요.");
   const versionOf = new Map((seen ?? []).map((s) => [s.id, s.version]));
@@ -175,6 +177,7 @@ export async function purgeOldData(
   return withTx(pool, async (c) => {
     // 알림 확인과 겹치면 지운 뒤 낡은 건수로 알림이 다시 생길 수 있어 같은 잠금을 먼저 잡는다.
     await c.query(RETENTION_LOCK);
+    await check(c);
     // 고객을 고치거나 지우는 일은 고객 표를 먼저 잡고 방문 → 제공 순으로 줄을 잡는다. 여기서는 제공 → 방문 순으로
     // 지우므로, 고객 바꾸기를 정리가 끝날 때까지 막아 서로 기다리다 멈추는 일이 없게 한다(새 제공 기록은 막지 않음).
     await c.query("LOCK TABLE customers IN SHARE ROW EXCLUSIVE MODE");
@@ -258,21 +261,21 @@ export async function runRetentionChecks(pool: Pool, now: Date): Promise<{ oldRe
     const { oldRecords, oldCustomers } = await syncPurgeNotice(c, day);
 
     const idleBefore = new Date(now.getTime() - IDLE_DEVICE_DAYS * 86_400_000);
-    // 다시 쓰기 시작했거나 해제된 기기의 알림은 저절로 닫는다(누가 확인한 것은 아니므로 resolved_by 없음).
+    // 다시 쓰기 시작했거나 중지·삭제한 기기의 알림은 저절로 닫는다(누가 확인한 것은 아니므로 resolved_by 없음).
     await c.query(
       `UPDATE notifications n SET resolved_at = now()
         WHERE n.kind = 'idle_device' AND n.resolved_at IS NULL
-          AND NOT EXISTS (SELECT 1 FROM devices d WHERE d.id = (n.detail->>'deviceId')::bigint AND d.status = 'active' AND d.last_seen < $1)`,
+          AND NOT EXISTS (SELECT 1 FROM devices d WHERE d.id = (n.detail->>'deviceId')::bigint AND d.status = 'active' AND d.last_used_at < $1)`,
       [idleBefore],
     );
-    const { rows: idle } = await c.query<{ id: number; user_id: number; node_name: string }>(
-      `SELECT d.id, d.user_id, d.node_name FROM devices d
-        WHERE d.status = 'active' AND d.last_seen < $1
+    const { rows: idle } = await c.query<{ id: number; name: string }>(
+      `SELECT d.id, d.name FROM devices d
+        WHERE d.status = 'active' AND d.kind <> 'main' AND d.last_used_at < $1
           AND NOT EXISTS (SELECT 1 FROM notifications n WHERE n.kind = 'idle_device' AND n.resolved_at IS NULL AND n.detail->>'deviceId' = d.id::text)
         ORDER BY d.id`,
       [idleBefore],
     );
-    for (const d of idle) await notify(c, "idle_device", { deviceId: d.id, userId: d.user_id, nodeName: d.node_name });
+    for (const d of idle) await notify(c, "idle_device", { deviceId: d.id, nodeName: d.name });
     return { oldRecords, oldCustomers, idleDevices: idle.length };
   });
 }

@@ -2,20 +2,25 @@ import path from "node:path";
 import { parse as parseConnectionString } from "pg-connection-string";
 import { MIN_PASSWORD } from "./backup.js";
 import { isLoopback } from "./net.js";
-import { defaultTailscaleBin } from "./tailscale/self.js";
+
+/**
+ * 다른 PC에서도 쓸 수 있게 앱 주소를 여는지(PUBLIC_ACCESS)의 기본값. 설정 파일에 그 줄이 없을 때와 설치 마법사의 칸에 함께 쓴다.
+ * 보안 점검을 마치기 전이라 꺼 둔다. 책임자가 off로 적은 것은 이 값을 바꿔도 켜지지 않는다.
+ */
+export const PUBLIC_ACCESS_DEFAULT = false;
+const DEFAULT_PUBLIC_PORT = 3001;
+/** PUBLIC_PORT를 정하지 않았을 때의 바깥 포트. 메인 PC 전용 포트(PORT)와 겹치지 않는 번호로 한다(예전에 PORT=3001로 깐 PC). */
+export const defaultPublicPort = (...taken: number[]): number => [0, 1, 2].map((i) => DEFAULT_PUBLIC_PORT + i).find((p) => !taken.includes(p))!;
 
 export interface Config {
   databaseUrl: string;
-  /** 상태 확인용 HTTP 주소(127.0.0.1). 상태 확인과 운영 도구(pos service·update)만 이 주소로 부른다. */
+  /** 메인 PC가 여는 주소(127.0.0.1). 이 주소로 온 요청은 메인 PC로 본다. 상태 확인과 운영 도구(pos service·update)도 이 주소로 부른다. */
   host: string;
   port: number;
-  /** 메인 PC의 tailnet 주소에 여는 HTTPS 포트. 직원 기기와 메인 PC의 브라우저는 모두 이쪽으로 들어온다. */
-  httpsPort: number;
-  /** tailscale CLI 경로. Windows 기본 설치는 PATH에 tailscale.exe가 들어간다. */
-  tailscaleBin: string;
-  maxDevicesPerUser: number;
-  /** Host 검사에서 추가로 허용할 이름. 예: 메인 PC의 MagicDNS 전체 이름. */
-  publicHosts: string[];
+  /** 다른 PC에서도 쓸 수 있게 앱 주소를 열지(PUBLIC_ACCESS). 꺼져 있으면 바깥 포트도 열지 않는다. 주소는 Tailscale에서 읽는다. */
+  publicAccess: boolean;
+  /** 바깥 포트. 127.0.0.1에만 연다. Tailscale Funnel이 여기로 넘기고, 등록된 PC만 쓸 수 있다. */
+  publicPort: number;
   /** 화면 빌드 폴더. 비우면 설치 폴더의 web/dist. */
   webDir?: string;
   /** 백업 내보내기에 쓸 pg_dump 경로. */
@@ -60,28 +65,28 @@ const MOVE_GUIDE = 'docs/install.md의 "예전 설정에서 옮기기"';
 
 /**
  * 듣는 방식 설정이 지금 앱과 맞지 않으면 무엇을 고칠지 알려 주는 안내, 맞으면 null.
- * 앱은 메인 PC의 tailnet 주소에 HTTPS를 직접 열고(HTTPS_PORT), HOST(127.0.0.1)에는 상태 확인만 연다.
- * 예전 설치의 설정 파일에 남은 serve 방식(tailscale serve가 신원 헤더를 넘김)과 예전 direct 설정(HOST에 tailnet IP, HTTP)은 받지 않는다.
+ * 앱은 127.0.0.1에만 연다. 예전 설치의 설정 파일에 남은 serve 방식(tailscale serve가 PORT로 넘김)과 HOST에 tailnet IP를 적은 설정은 받지 않는다.
+ * 예전 HTTPS_PORT, MAX_DEVICES_PER_USER, PUBLIC_HOST, PUBLIC_URL 줄은 남아 있어도 보지 않는다.
  * pos service install도 등록하기 전에 이것으로 설정 파일을 본다.
  */
 export function listenProblem(env: NodeJS.ProcessEnv): string | null {
   const mode = env.IDENTITY_MODE?.trim();
   if (mode === "serve") {
     return [
-      "예전 serve 방식 설정(IDENTITY_MODE=serve)이 남아 있어요. 이제는 tailscale serve를 쓰지 않고, 앱이 메인 PC의 Tailscale 주소에 HTTPS를 직접 열어요.",
+      "예전 serve 방식 설정(IDENTITY_MODE=serve)이 남아 있어요. 이제는 tailscale serve를 쓰지 않아요.",
       "관리자 권한 PowerShell에서 차례로 하세요:",
       "  1. 설정 파일(C:\\ProgramData\\FoodBankPOS\\pos.env)을 관리자 권한 메모장으로 열어 IDENTITY_MODE 줄을 지우고 저장",
-      "  2. tailscale serve status로 확인한 뒤 tailscale serve --https=443 --set-path=/ off   (POS가 쓰던 경로만 끔. serve reset이나 --set-path 없는 off는 다른 서비스까지 끊어요. 443에 다른 경로가 남으면 pos.env에 HTTPS_PORT=8443처럼 다른 포트를 적으세요)",
-      "  3. pos service install     (방화벽 규칙을 만들고 서비스 설정을 새로 씀)",
+      "  2. tailscale serve status로 확인한 뒤 tailscale serve --https=443 --set-path=/ off   (POS가 쓰던 경로만 끔. serve reset이나 --set-path 없는 off는 다른 서비스까지 끊어요)",
+      "  3. pos service install     (서비스 설정을 새로 씀)",
       "  4. Restart-Service FoodBankPOS",
       `자세한 순서는 ${MOVE_GUIDE}에 있어요.`,
     ].join("\n");
   }
   // 새 설치는 이 줄을 쓰지 않는다. #14부터 pos setup이 쓰던 direct 값만 그대로 받는다.
-  if (mode && mode !== "direct") return "IDENTITY_MODE 값이 올바르지 않아요. 이 줄은 지우세요(앱은 Tailscale 주소에 HTTPS로만 열어요).";
+  if (mode && mode !== "direct") return "IDENTITY_MODE 값이 올바르지 않아요. 이 줄은 지우세요.";
   const host = (env.HOST ?? "127.0.0.1").trim();
   if (!isLoopback(host)) {
-    return `HOST는 127.0.0.1로 두세요. 앱은 메인 PC의 Tailscale 주소에 HTTPS(HTTPS_PORT)를 따로 열어요. 예전 direct 설정(HOST에 Tailscale 주소)이면 ${MOVE_GUIDE}를 따라 하세요.`;
+    return `HOST는 127.0.0.1로 두세요. 이 주소로 온 요청은 메인 PC로 보기 때문에 다른 곳에 열면 안 돼요. 예전 direct 설정(HOST에 Tailscale 주소)이면 ${MOVE_GUIDE}를 따라 하세요.`;
   }
   return null;
 }
@@ -99,13 +104,12 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
 
   const port = Number(env.PORT ?? "3000");
   if (!Number.isInteger(port) || port < 1 || port > 65535) throw new ConfigError("PORT가 올바르지 않아요.");
-  const httpsPort = Number(env.HTTPS_PORT ?? "443");
-  if (!Number.isInteger(httpsPort) || httpsPort < 1 || httpsPort > 65535) throw new ConfigError("HTTPS_PORT가 올바르지 않아요.");
-
-  const maxDevicesPerUser = Number(env.MAX_DEVICES_PER_USER ?? "3");
-  if (!Number.isInteger(maxDevicesPerUser) || maxDevicesPerUser < 1) {
-    throw new ConfigError("MAX_DEVICES_PER_USER가 올바르지 않아요.");
-  }
+  const accessRaw = (env.PUBLIC_ACCESS?.trim() || (PUBLIC_ACCESS_DEFAULT ? "on" : "off")).toLowerCase();
+  if (accessRaw !== "on" && accessRaw !== "off") throw new ConfigError("PUBLIC_ACCESS는 on 또는 off만 쓸 수 있어요.");
+  const publicPort = Number(env.PUBLIC_PORT?.trim() || defaultPublicPort(port));
+  if (!Number.isInteger(publicPort) || publicPort < 1 || publicPort > 65535) throw new ConfigError("PUBLIC_PORT가 올바르지 않아요.");
+  // 메인 PC 전용 포트를 밖으로 잇는 일이 없게, 꺼져 있을 때도 본다.
+  if (publicPort === port) throw new ConfigError("PUBLIC_PORT는 PORT와 달라야 해요.");
 
   const updateRaw = (env.UPDATE_CHECK ?? "on").trim().toLowerCase();
   if (updateRaw !== "on" && updateRaw !== "off") throw new ConfigError("UPDATE_CHECK는 on 또는 off만 쓸 수 있어요.");
@@ -116,15 +120,10 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     databaseUrl,
     host,
     port,
-    httpsPort,
-    tailscaleBin: defaultTailscaleBin(env),
+    publicAccess: accessRaw === "on",
+    publicPort,
     pgDumpBin: (env.PG_DUMP_BIN ?? "pg_dump").trim() || "pg_dump",
-    maxDevicesPerUser,
     webDir: env.WEB_DIR?.trim() ? path.resolve(env.WEB_DIR.trim()) : undefined,
-    publicHosts: (env.PUBLIC_HOST ?? "")
-      .split(",")
-      .map((h) => h.trim())
-      .filter(Boolean),
   };
 }
 

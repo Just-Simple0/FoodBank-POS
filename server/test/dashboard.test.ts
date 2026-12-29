@@ -6,16 +6,15 @@ import type { Pool } from "../src/db.js";
 import { HolidayCalendar, recentBusinessDays } from "../src/holidays.js";
 import { dayKey, kstDate, periodKey, quarterKey } from "../src/kst.js";
 import { createTestDb } from "./helpers/db.js";
-import { FakeTailnet, PEER_HEADER, peerFromHeader } from "./helpers/fake.js";
+import { signIn } from "./helpers/fake.js";
 
 // 고객·계정·상품은 모두 가짜다(지어낸 이름, example.com, 100.64.0.0/10).
 let db: Awaited<ReturnType<typeof createTestDb>>;
 let pool: Pool;
-let net: FakeTailnet;
 let app: ReturnType<typeof createApp>;
 let clock: Date;
 let holidays: Record<number, string[] | null>;
-let staff: { ip: string; login: string };
+let staff: { cookie: string; login: string };
 
 before(async () => {
   db = await createTestDb();
@@ -30,15 +29,12 @@ beforeEach(async () => {
     `TRUNCATE notifications, audit_logs, approvals, devices, login_events, users, provision_exchanges, provision_items, provisions, visits,
               customers, products, category_policies RESTART IDENTITY CASCADE`,
   );
-  net = new FakeTailnet();
   // 2026-12-16(수) 10:00 KST. 12-15(화)는 공휴일로 둔다.
   clock = new Date("2026-12-16T01:00:00Z");
   holidays = { 2026: ["2026-12-15"] };
   app = createApp({
     pool,
-    whois: net,
-    remoteAddressOf: peerFromHeader,
-    maxDevicesPerUser: 3,
+    origin: "local",
     logError: () => undefined,
     now: () => clock,
     holidays: async (y) => (y in holidays ? holidays[y]! : [`${y}-01-01`]),
@@ -46,16 +42,16 @@ beforeEach(async () => {
   staff = await makeUser("staff@example.com", "staff");
 });
 
-function get(u: { ip: string; login: string }, p: string) {
-  return request(app).get(p).set(PEER_HEADER, u.ip);
+function get(u: { cookie: string; login: string }, p: string) {
+  return request(app).get(p).set("Cookie", u.cookie);
 }
 
 async function makeUser(login: string, role: "staff" | "manager") {
   await pool.query("INSERT INTO users(tailscale_login, display_name, role, status, approved_at) VALUES ($1, 'Test', $2, 'active', now())", [login, role]);
-  const ip = net.addDevice(login);
-  const me = await get({ ip, login }, "/api/me");
+  const cookie = await signIn(pool, login);
+  const me = await get({ cookie, login }, "/api/me");
   assert.equal(me.body.state, "ok");
-  return { ip, login };
+  return { cookie, login };
 }
 
 async function customer(name: string, status = "지원") {
@@ -172,7 +168,7 @@ describe("대시보드", () => {
   });
 
   it("승인·등록된 기기만", async () => {
-    const r = await request(app).get("/api/dashboard").set(PEER_HEADER, "100.64.9.9");
+    const r = await request(app).get("/api/dashboard");
     assert.notEqual(r.status, 200);
     assert.equal(r.body.visits, undefined);
   });

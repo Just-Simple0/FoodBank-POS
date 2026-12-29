@@ -2,7 +2,7 @@ import crypto from "node:crypto";
 import { promisify } from "node:util";
 
 /**
- * 메인 PC(공용 계정의 기기)에서 직원을 고른 뒤 넣는 6자리 PIN.
+ * 직원을 고른 뒤 넣는 6자리 PIN.
  * 숫자 6자리는 경우의 수가 적어 해시만으로는 지킬 수 없다. 5번 틀리면 잠그는 것이 주된 방어이고,
  * 해시는 DB가 새어도 바로 읽히지 않게 느린 scrypt로 둔다(새 의존성 없이 Node 기본).
  */

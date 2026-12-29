@@ -38,26 +38,32 @@ function expandIpv6(ip: string): string {
   return [...h, ...fill, ...t].map((g) => g.padStart(4, "0")).join(":");
 }
 
+/** Host 헤더에서 이름만(포트와 IPv6 대괄호를 뺌). 모양이 이상하면 빈 글자. */
+function hostName(rawHost: string): string {
+  const m = /^(\[[0-9a-f:.]+\]|[^:\[\]\s/@?#]+)(?::\d{1,5})?$/i.exec(rawHost.trim());
+  return m ? m[1]!.toLowerCase().replace(/^\[|\]$/g, "") : "";
+}
+
 /**
- * 요청의 Host가 이 앱을 부르는 이름인지. DNS 리바인딩(남의 도메인을 127.0.0.1로 돌려 브라우저로 부르는 공격)을 막는다.
- * 허용: IP 주소, localhost, 점 없는 MagicDNS 이름, *.ts.net, 따로 정한 이름(PUBLIC_HOST).
+ * 메인 PC 안에서 연 주소인지(localhost, 127.0.0.1, [::1]과 포트).
+ * DNS 리바인딩(남의 도메인을 127.0.0.1로 돌려 브라우저로 부르는 공격)을 막는다.
  */
-export function isAllowedHost(rawHost: string | undefined, extra: readonly string[] = []): boolean {
-  if (!rawHost) return false;
-  let host = rawHost.trim().toLowerCase();
-  if (host.startsWith("[")) {
-    const end = host.indexOf("]");
-    if (end < 0) return false;
-    host = host.slice(1, end);
-  } else {
-    const colon = host.lastIndexOf(":");
-    if (colon >= 0 && host.indexOf(":") === colon) host = host.slice(0, colon);
-  }
-  if (host.endsWith(".")) host = host.slice(0, -1);
-  if (!host) return false;
-  if (net.isIP(host)) return true;
-  if (host === "localhost") return true;
-  if (/^[a-z0-9-]+$/.test(host)) return true;
-  if (host.endsWith(".ts.net")) return true;
-  return extra.some((h) => h.trim().toLowerCase().replace(/\.$/, "") === host);
+export function isLocalHost(rawHost: string | undefined): boolean {
+  const host = hostName(rawHost ?? "");
+  return host === "localhost" || host === "127.0.0.1" || host === "::1";
+}
+
+/** 127.0.0.1 말고 이 PC의 다른 이름(localhost, [::1])으로 열었으면 그 포트(":3000", 없으면 빈 글자), 아니면 null. */
+export function elsewhereOnThisPc(rawHost: string | undefined): string | null {
+  if (!isLocalHost(rawHost) || hostName(rawHost!) === "127.0.0.1") return null;
+  return /:\d{1,5}$/.exec(rawHost!.trim().replace(/^\[.*\]/, ""))?.[0] ?? "";
+}
+
+/** 정한 앱 주소의 이름과 포트가 그대로인지. 기본 포트는 적어도 되고 빼도 된다. */
+export function isPublicHost(rawHost: string | undefined, origin: string): boolean {
+  if (!rawHost || !hostName(rawHost)) return false;
+  const u = new URL(origin);
+  const port = u.port || (u.protocol === "https:" ? "443" : "80");
+  const got = rawHost.trim().toLowerCase();
+  return got === `${u.hostname}:${port}` || (!u.port && got === u.hostname);
 }

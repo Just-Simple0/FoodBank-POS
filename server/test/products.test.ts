@@ -7,16 +7,15 @@ import type { Pool } from "../src/db.js";
 import { MAX_PRODUCT_IMPORT_ROWS, normalizeProductRow, type ProductImportRow } from "../src/product-import.js";
 import { isEan13 } from "../src/points.js";
 import { randomStoreBarcode, storeBarcodeMaker, withCheckDigit } from "../src/store-barcode.js";
-import { createTestDb } from "./helpers/db.js";
-import { FakeTailnet, PEER_HEADER, peerFromHeader } from "./helpers/fake.js";
+import { AUDIT_DATA, createTestDb } from "./helpers/db.js";
+import { signIn } from "./helpers/fake.js";
 
 // 상품·계정은 모두 가짜다(지어낸 상품, 200으로 시작하는 바코드, example.com, 100.64.0.0/10).
 let db: Awaited<ReturnType<typeof createTestDb>>;
 let pool: Pool;
-let net: FakeTailnet;
 let app: ReturnType<typeof createApp>;
-let staff: { ip: string; login: string };
-let manager: { ip: string; login: string };
+let staff: { cookie: string; login: string };
+let manager: { cookie: string; login: string };
 
 before(async () => {
   db = await createTestDb();
@@ -31,16 +30,15 @@ beforeEach(async () => {
     `TRUNCATE approvals, notifications, audit_logs, devices, login_events, users, provision_exchanges, provision_items, provisions, visits,
               customers, products, category_policies RESTART IDENTITY CASCADE`,
   );
-  net = new FakeTailnet();
   const clock = new Date("2026-12-16T01:00:00Z");
-  app = createApp({ pool, whois: net, remoteAddressOf: peerFromHeader, maxDevicesPerUser: 3, logError: () => undefined, now: () => clock });
+  app = createApp({ pool, origin: "local", logError: () => undefined, now: () => clock });
   staff = await makeUser("staff@example.com", "staff");
   manager = await makeUser("boss@example.com", "manager");
 });
 
-function as(who: { ip: string }) {
+function as(who: { cookie: string }) {
   const agent = request(app);
-  const wrap = (r: request.Test) => r.set(PEER_HEADER, who.ip);
+  const wrap = (r: request.Test) => r.set("Cookie", who.cookie);
   return {
     get: (p: string) => wrap(agent.get(p)),
     post: (p: string, body?: object) => wrap(agent.post(p)).send(body ?? {}),
@@ -51,10 +49,10 @@ function as(who: { ip: string }) {
 
 async function makeUser(login: string, role: "staff" | "manager") {
   await pool.query("INSERT INTO users(tailscale_login, display_name, role, status, approved_at) VALUES ($1, 'Test', $2, 'active', now())", [login, role]);
-  const ip = net.addDevice(login);
-  const me = await as({ ip }).get("/api/me");
+  const cookie = await signIn(pool, login);
+  const me = await as({ cookie }).get("/api/me");
   assert.equal(me.body.state, "ok");
-  return { ip, login };
+  return { cookie, login };
 }
 
 /** 앞 12자리에 EAN-13 확인 숫자를 붙인다. */
@@ -175,7 +173,7 @@ describe("상품 고치기·지우기", () => {
     });
     assert.equal(r.status, 200);
     assert.deepEqual(r.body.product, { id, name: "검은콩 두유", category: "음료", price: 2, barcode: B1 });
-    const { rows } = await pool.query("SELECT data FROM audit_logs WHERE type = 'product_updated'");
+    const { rows } = await pool.query(`SELECT ${AUDIT_DATA} FROM audit_logs WHERE type = 'product_updated'`);
     assert.deepEqual(rows[0].data, {
       product_id: id,
       fields: ["name", "price"],
@@ -273,7 +271,7 @@ describe("상품 고치기·지우기", () => {
     assert.equal(await count("SELECT count(*) AS n FROM products"), 0);
     const { rows } = await pool.query("SELECT product_id, name, price FROM provision_items");
     assert.deepEqual(rows[0], { product_id: null, name: "두유", price: "1.5" });
-    const { rows: logs } = await pool.query("SELECT data FROM audit_logs WHERE type = 'product_deleted'");
+    const { rows: logs } = await pool.query(`SELECT ${AUDIT_DATA} FROM audit_logs WHERE type = 'product_deleted'`);
     assert.deepEqual(logs[0].data, { product_id: id, name: "두유", category: "음료", price: 1.5, barcode: B1 });
     assert.equal((await as(manager).post(`/api/products/${id}/delete`, { version: v })).status, 404);
   });
@@ -295,7 +293,7 @@ describe("상품 고치기·지우기", () => {
     assert.equal(mine.type, "product_delete");
     assert.equal(mine.targetId, id);
     assert.deepEqual(mine.payload, { version: v, name: "두유", category: "음료", price: 1.5, barcode: B1 });
-    const req = (await pool.query("SELECT data FROM audit_logs WHERE type = 'approval_requested'")).rows[0].data;
+    const req = (await pool.query(`SELECT ${AUDIT_DATA} FROM audit_logs WHERE type = 'approval_requested'`)).rows[0].data;
     assert.deepEqual(req, { approvalId: r.body.approval.id, type: "product_delete", productId: id });
     assert.equal(await count("SELECT count(*) AS n FROM notifications WHERE kind = 'pending_approval' AND resolved_at IS NULL"), 1);
 
@@ -303,7 +301,7 @@ describe("상품 고치기·지우기", () => {
     assert.equal(ok.status, 200, JSON.stringify(ok.body));
     assert.deepEqual(ok.body.approval.result, { productId: id });
     assert.equal(await count("SELECT count(*) AS n FROM products"), 0);
-    const { rows: logs } = await pool.query("SELECT data FROM audit_logs WHERE type = 'product_deleted'");
+    const { rows: logs } = await pool.query(`SELECT ${AUDIT_DATA} FROM audit_logs WHERE type = 'product_deleted'`);
     assert.deepEqual(logs[0].data, { product_id: id, name: "두유", category: "음료", price: 1.5, barcode: B1, approval_id: r.body.approval.id });
     assert.equal(await count("SELECT count(*) AS n FROM notifications WHERE kind = 'pending_approval' AND resolved_at IS NULL"), 0);
   });
@@ -338,7 +336,7 @@ describe("상품 고치기·지우기", () => {
     assert.deepEqual(a, { status: "rejected", decided_by: manager.login, decision_note: "책임자가 상품을 직접 지웠어요." });
     assert.equal((await pool.query("SELECT status FROM approvals WHERE id = $1", [keep.body.approval.id])).rows[0].status, "pending", "다른 상품 요청은 그대로");
     assert.equal(await count("SELECT count(*) AS n FROM notifications WHERE kind = 'pending_approval' AND resolved_at IS NULL"), 1);
-    const log = (await pool.query("SELECT actor, data FROM audit_logs WHERE type = 'approval_rejected'")).rows[0];
+    const log = (await pool.query(`SELECT actor, ${AUDIT_DATA} FROM audit_logs WHERE type = 'approval_rejected'`)).rows[0];
     assert.deepEqual(log, { actor: manager.login, data: { approvalId: Number(r.body.approval.id), type: "product_delete", reason: "product_deleted" } });
     const mine = (await as(staff).get("/api/me/approvals")).body.approvals.find((x: { id: number }) => x.id === r.body.approval.id);
     assert.equal(mine.note, "책임자가 상품을 직접 지웠어요.");
@@ -535,7 +533,7 @@ describe("상품 엑셀 올리기", () => {
     const { rows: t } = await pool.query("SELECT name, price FROM products WHERE id = $1", [tofu]);
     assert.deepEqual(t[0], { name: "두부(큰 것)", price: "1.5" });
     assert.equal(await count("SELECT count(*) AS n FROM products WHERE barcode = $1", [B3]), 1);
-    const { rows: logs } = await pool.query("SELECT data FROM audit_logs WHERE type = 'product_import'");
+    const { rows: logs } = await pool.query(`SELECT ${AUDIT_DATA} FROM audit_logs WHERE type = 'product_import'`);
     assert.equal(logs.length, 1);
     assert.equal(logs[0].data.created_ids.length, 1);
     assert.deepEqual(logs[0].data.changes, [{ product_id: tofu, before: { name: "두부", price: 1 }, after: { name: "두부(큰 것)", price: 1.5 } }]);
@@ -633,7 +631,7 @@ describe("분류 정책", () => {
       { category: "라면", products: 2, policy: { mode: "category", limit: 2, active: true } },
       { category: "음료", products: 1, policy: { mode: "price", limit: 3, active: true } },
     ]);
-    const { rows } = await pool.query("SELECT data FROM audit_logs WHERE type = 'category_policies_updated'");
+    const { rows } = await pool.query(`SELECT ${AUDIT_DATA} FROM audit_logs WHERE type = 'category_policies_updated'`);
     assert.deepEqual(rows[0].data.removed, ["옛 분류"]);
     assert.equal(rows[0].data.changed.length, 2);
     // 제공 화면이 쓰는 정책에도 바로 반영

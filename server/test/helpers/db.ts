@@ -4,11 +4,14 @@ import { isLocalDatabaseUrl } from "../../src/config.js";
 import { createPool, type Pool } from "../../src/db.js";
 import { migrate } from "../../src/migrate.js";
 
+/** 감사 기록의 data에서 어느 PC의 어느 세션인지(모든 기록에 붙는다)를 뺀 것. */
+export const AUDIT_DATA = "data - '{shared_device_id,pin_session_id}'::text[] AS data";
+
 /**
  * 테스트마다 임시 DB를 만든다. TEST_DATABASE_URL은 DB를 만들 수 있는 로컬 계정이어야 한다.
  * 예: postgres://postgres@127.0.0.1:5432/postgres
  */
-export async function createTestDb(suffix = ""): Promise<{ pool: Pool; url: string; drop: () => Promise<void> }> {
+export async function createTestDb(suffix = "", migrationsDir?: string): Promise<{ pool: Pool; url: string; drop: () => Promise<void> }> {
   const admin = process.env.TEST_DATABASE_URL;
   if (!admin) throw new Error("TEST_DATABASE_URL을 정하세요(로컬 PostgreSQL 관리자 접속 주소).");
   if (!isLocalDatabaseUrl(admin)) throw new Error("TEST_DATABASE_URL은 이 PC의 PostgreSQL만 쓸 수 있어요.");
@@ -34,7 +37,7 @@ export async function createTestDb(suffix = ""): Promise<{ pool: Pool; url: stri
     await adminQuery(`DROP DATABASE IF EXISTS ${name} WITH (FORCE)`);
   };
   try {
-    await migrate(pool);
+    await migrate(pool, migrationsDir);
   } catch (err) {
     // 마이그레이션이 실패해도 임시 DB를 남기지 않는다.
     await drop().catch(() => undefined);

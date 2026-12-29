@@ -37,10 +37,11 @@ export function defaultTailscaleBin(
   return env.TAILSCALE_BIN?.trim() || (platform === "win32" ? findTailscaleExe(env, exists) : null) || "tailscale";
 }
 
-export function cliExec(bin: string): TailscaleExec {
+/** signal: 그만두면 띄운 tailscale도 끈다(로그인을 기다리는 up 등). */
+export function cliExec(bin: string, signal?: AbortSignal): TailscaleExec {
   return (args, timeoutMs) =>
     new Promise((resolve) => {
-      execFile(bin, args, { timeout: timeoutMs, windowsHide: true, env: childEnv(process.env) }, (err, stdout, stderr) => {
+      execFile(bin, args, { timeout: timeoutMs, windowsHide: true, env: childEnv(process.env), signal }, (err, stdout, stderr) => {
         const code = err ? (typeof (err as NodeJS.ErrnoException).code === "number" ? Number((err as NodeJS.ErrnoException).code) : 1) : 0;
         const missing = (err as NodeJS.ErrnoException | null)?.code === "ENOENT";
         resolve({ code: missing ? 127 : code, stdout: String(stdout), stderr: missing ? `tailscale 실행 파일을 찾지 못했어요(${bin}).` : String(stderr) });
@@ -61,32 +62,4 @@ export function parseSelf(raw: unknown): TailnetSelf | null {
   // 인증서는 *.ts.net 이름에만 나온다. MagicDNS가 꺼져 있으면 이름이 비어 있다.
   if (!ip || !/^[a-z0-9-]+(\.[a-z0-9-]+)*\.ts\.net$/.test(dnsName)) return null;
   return { ip, dnsName };
-}
-
-export async function readSelf(exec: TailscaleExec): Promise<{ self: TailnetSelf } | { problem: string }> {
-  const r = await exec(["status", "--json"], 10_000);
-  if (r.code === 127) return { problem: r.stderr };
-  if (r.code !== 0 && !r.stdout.trim()) return { problem: `tailscale status 실패: ${r.stderr.trim() || `코드 ${r.code}`}` };
-  let raw: unknown;
-  try {
-    raw = JSON.parse(r.stdout);
-  } catch {
-    return { problem: "tailscale status 결과를 읽지 못했어요." };
-  }
-  const self = parseSelf(raw);
-  if (!self) return { problem: "Tailscale이 켜져 있고 로그인돼 있는지, 관리 콘솔에서 MagicDNS가 켜져 있는지 확인하세요." };
-  return { self };
-}
-
-/**
- * Tailscale이 발급하는 이 PC 이름의 HTTPS 인증서를 파일로 받는다(관리 콘솔에서 HTTPS 인증서를 켜 둬야 한다).
- * tailscaled가 인증서를 보관하다 만료가 다가오면 새로 받으므로 자주 불러도 된다.
- */
-export async function fetchCert(exec: TailscaleExec, dnsName: string, certFile: string, keyFile: string): Promise<string | null> {
-  const r = await exec(["cert", "--cert-file", certFile, "--key-file", keyFile, dnsName], 120_000);
-  if (r.code === 0) return null;
-  const why = r.stderr.trim() || `코드 ${r.code}`;
-  return /https|cert.*(disabled|not enabled)|does not support|feature/i.test(why)
-    ? `인증서를 받지 못했어요(${why}). Tailscale 관리 콘솔 → DNS에서 HTTPS 인증서를 켜세요.`
-    : `인증서를 받지 못했어요(${why}).`;
 }

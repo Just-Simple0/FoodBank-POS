@@ -359,13 +359,13 @@ export function productsRouter(pool: Pool, deps: AccessDeps): Router {
   // 엑셀 올리기 미리 보기: 새로 넣을 상품, 고칠 상품, 그대로인 상품, 오류 줄.
   r.post("/import/preview", importJson, async (req, res) => {
     const body = productImportBody.parse(req.body);
-    res.json(productPlanView(await planProductImport(pool, body.rows)));
+    res.json(productPlanView(await deps.hub.imports.run(() => planProductImport(pool, body.rows))));
   });
 
   // 엑셀 올리기 반영(담당자도 됨, 예전 앱과 같음). 미리 본 결과(expected)와 지금 결과가 다르면 다시 보게 한다.
   r.post("/import", importJson, async (req, res) => {
     const body = commitBody.parse(req.body);
-    const result = await withTx(pool, async (c) => {
+    const result = await deps.hub.imports.run(() => withTx(pool, async (c) => {
       // 미리 보기와 반영 사이에 다른 자리에서 상품을 바꾸지 못하게 표를 잠근다(읽기는 된다).
       await c.query("LOCK TABLE products IN SHARE ROW EXCLUSIVE MODE");
       const plan = await planProductImport(c, body.rows);
@@ -382,7 +382,7 @@ export function productsRouter(pool: Pool, deps: AccessDeps): Router {
         changes: productImportChanges(plan),
       });
       return out;
-    });
+    }));
     res.json({ result });
   });
 

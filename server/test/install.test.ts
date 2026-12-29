@@ -296,14 +296,14 @@ describe("pos setup", () => {
     assert.equal(env.DATABASE_URL, `postgres://${APP_ROLE}:${t.provisioned[0]}@127.0.0.1:5432/${APP_DB}`);
     assert.equal(env.BACKUP_DIR, backupDir);
     assert.match(env.BACKUP_PASSWORD ?? "", /^[A-Za-z0-9]{24}$/);
-    // 메인 PC의 tailnet 주소에 HTTPS 443, 127.0.0.1은 상태 확인용. 없앤 방식 설정(IDENTITY_MODE)은 쓰지 않는다.
+    // 앱은 127.0.0.1에만 연다. 없앤 방식 설정(IDENTITY_MODE)은 쓰지 않는다. HTTPS_PORT는 방화벽 규칙(service install)만 본다.
     assert.equal(env.IDENTITY_MODE, undefined);
     assert.equal(env.HOST, "127.0.0.1");
     assert.equal(env.HTTPS_PORT, "443");
-    assert.equal(loadConfig({ ...env }).httpsPort, 443);
+    assert.equal(loadConfig({ ...env }).publicAccess, false);
     const out = t.out.join("\n");
-    assert.match(out, /HTTPS 인증서를 켜세요/);
-    assert.match(out, /사무실 공용 계정/);
+    assert.match(out, /pos reset-pin/);
+    assert.match(out, /http:\/\/localhost:3000\//);
     assert.doesNotMatch(out, /tailscale serve/);
     // 시험 설치 표시는 --test-install로만 남는다.
     assert.equal(env.POS_TEST_INSTALL, undefined);
@@ -530,13 +530,13 @@ describe("pos service", () => {
     assert.deepEqual(t.health, ["127.0.0.1:3100"]);
   });
 
-  it("응답은 127.0.0.1로 확인하고, HTTPS 주소를 안내한다", async () => {
+  it("응답은 127.0.0.1로 확인하고, 메인 PC에서 열 주소를 안내한다", async () => {
     const t = serviceDeps({});
     fs.appendFileSync(t.L.envFile, "HTTPS_PORT=8443\n");
     assert.equal(await serviceInstall(t.deps), 0, t.errs.join("\n"));
     assert.deepEqual(t.health, ["127.0.0.1:3100"]);
     const out = t.out.join("\n");
-    assert.match(out, /https:\/\/<이 PC 이름>\.<tailnet>\.ts\.net:8443\//);
+    assert.match(out, /http:\/\/localhost:3100\//);
     assert.doesNotMatch(out, /tailscale serve/);
     // 다른 직원 기기가 닿도록 앱을 시작하기 전에 방화벽을 Tailscale 주소에만 연다.
     const seq = t.calls.map(label);

@@ -130,6 +130,36 @@ export function renderEnvFile(entries: EnvEntry[]): string {
   return text;
 }
 
+/**
+ * 설정 파일의 한 줄만 바꾼다(없으면 끝에 더한다). 나머지 줄은 그대로 둔다.
+ * 쓰다 만 파일이 남지 않게 같은 폴더에 새로 쓰고 바꿔 넣는다(권한은 폴더에서 물려받는다).
+ */
+export function setEnvValue(file: string, key: string, value: string): void {
+  const line = renderEnvFile([{ key, value }]).trimEnd();
+  const text = fs.readFileSync(file, "utf8");
+  const before = parseEnv(text) as Record<string, string>;
+  const mine = new RegExp(`^[ \\t]*(?:export[ \\t]+)?${key}[ \\t]*=`);
+  const lines = text.split(/\r?\n/);
+  const at = lines.findIndex((l) => mine.test(l));
+  // 같은 줄이 여럿이면 뒤의 것이 이기므로 첫 줄만 남긴다.
+  const kept = lines.filter((l, i) => i === at || !mine.test(l)).map((l) => (mine.test(l) ? line : l));
+  if (at < 0) {
+    while (kept.length && !kept[kept.length - 1]!.trim()) kept.pop();
+    kept.push(line, "");
+  }
+  const next = kept.join("\r\n");
+  const after = parseEnv(next) as Record<string, string>;
+  if (after[key] !== value || Object.keys(before).some((k) => k !== key && after[k] !== before[k])) throw new Error(`설정 파일의 ${key}를 바꾸지 못했어요.`);
+  const tmp = `${file}.${process.pid}.tmp`;
+  try {
+    fs.writeFileSync(tmp, next, { flag: "wx", mode: 0o600 });
+    fs.renameSync(tmp, file);
+  } catch (e) {
+    fs.rmSync(tmp, { force: true });
+    throw e;
+  }
+}
+
 export function readEnvFile(file: string): Record<string, string> {
   return parseEnv(fs.readFileSync(file, "utf8")) as Record<string, string>;
 }

@@ -7,16 +7,15 @@ import { createApp } from "../src/app.js";
 import type { Pool } from "../src/db.js";
 import { dayKey, kstDate, monthRange, periodKey, quarterKey } from "../src/kst.js";
 import { categoryViolations, isEan13 } from "../src/points.js";
-import { createTestDb } from "./helpers/db.js";
-import { FakeTailnet, PEER_HEADER, peerFromHeader } from "./helpers/fake.js";
+import { AUDIT_DATA, createTestDb } from "./helpers/db.js";
+import { signIn } from "./helpers/fake.js";
 
 // 고객·상품·계정은 모두 가짜다(이름은 지어낸 것, example.com, 100.64.0.0/10).
 let db: Awaited<ReturnType<typeof createTestDb>>;
 let pool: Pool;
-let net: FakeTailnet;
 let app: ReturnType<typeof createApp>;
 let clock: Date;
-let staff: { ip: string; login: string };
+let staff: { cookie: string; login: string };
 
 before(async () => {
   db = await createTestDb();
@@ -31,32 +30,31 @@ beforeEach(async () => {
     `TRUNCATE notifications, audit_logs, devices, login_events, users, provision_exchanges, provision_items, provisions, visits,
               customers, products, category_policies RESTART IDENTITY CASCADE`,
   );
-  net = new FakeTailnet();
   // 2026-12-16 10:00 KST
   clock = new Date("2026-12-16T01:00:00Z");
-  app = createApp({ pool, whois: net, remoteAddressOf: peerFromHeader, maxDevicesPerUser: 3, logError: () => undefined, now: () => clock });
+  app = createApp({ pool, origin: "local", logError: () => undefined, now: () => clock });
   staff = await makeUser("staff@example.com", "staff");
 });
 
-function as(ip: string) {
+function as(cookie: string) {
   const agent = request(app);
-  const wrap = (r: request.Test) => r.set(PEER_HEADER, ip);
+  const wrap = (r: request.Test) => r.set("Cookie", cookie);
   return {
     get: (p: string) => wrap(agent.get(p)),
     post: (p: string, body?: object) => wrap(agent.post(p)).send(body ?? {}),
   };
 }
-const api = () => as(staff.ip);
+const api = () => as(staff.cookie);
 
 async function makeUser(login: string, role: "staff" | "manager") {
   await pool.query(
     "INSERT INTO users(tailscale_login, display_name, role, status, approved_at) VALUES ($1, 'Test', $2, 'active', now())",
     [login, role],
   );
-  const ip = net.addDevice(login);
-  const me = await as(ip).get("/api/me");
+  const cookie = await signIn(pool, login);
+  const me = await as(cookie).get("/api/me");
   assert.equal(me.body.state, "ok");
-  return { ip, login };
+  return { cookie, login };
 }
 
 async function customer(name: string, status = "지원", birth: string | null = "1950-01-02", phone: string | null = "01000000000") {
@@ -145,9 +143,8 @@ describe("고객 찾기", () => {
     assert.deepEqual(pct.body.customers, []);
   });
 
-  it("승인 안 된 사람은 찾을 수 없다", async () => {
-    const ip = net.addDevice("new@example.com");
-    const r = await as(ip).get("/api/customers/search").query({ q: "김" });
+  it("PIN을 넣지 않으면 찾을 수 없다", async () => {
+    const r = await as("").get("/api/customers/search").query({ q: "김" });
     assert.equal(r.status, 403);
   });
 
@@ -174,7 +171,7 @@ describe("고객 찾기", () => {
     const stopped = await customer("박중단", "중단");
     assert.equal((await api().get(`/api/customers/${stopped}/provision-status`)).status, 404);
     const mgr = await makeUser("mgr@example.com", "manager");
-    const m = await as(mgr.ip).get(`/api/customers/${stopped}/provision-status`);
+    const m = await as(mgr.cookie).get(`/api/customers/${stopped}/provision-status`);
     assert.equal(m.status, 200);
     assert.equal(m.body.customer.status, "중단");
   });
@@ -237,7 +234,7 @@ describe("물품 제공", () => {
     assert.equal(r.body.provision.quarter, "2026-Q4");
     const v = await pool.query("SELECT visit_date, period_key, source FROM visits");
     assert.deepEqual(v.rows, [{ visit_date: "2026-12-16", period_key: "26-27", source: "app" }]);
-    const log = await pool.query<{ data: Record<string, unknown> }>("SELECT data FROM audit_logs WHERE type = 'provision_created'");
+    const log = await pool.query<{ data: Record<string, unknown> }>(`SELECT ${AUDIT_DATA} FROM audit_logs WHERE type = 'provision_created'`);
     assert.equal(log.rows.length, 1);
     assert.equal(JSON.stringify(log.rows[0]!.data).includes("최가나"), false);
     // 상품 단가가 나중에 바뀌어도 기록은 그대로
@@ -293,7 +290,7 @@ describe("물품 제공", () => {
     assert.equal(r.body.error, "CUSTOMER_NOT_FOUND");
     assert.doesNotMatch(r.body.message, /중단/);
     const mgr = await makeUser("boss@example.com", "manager");
-    const m = await as(mgr.ip).post("/api/provisions", { requestId: randomUUID(), customerId: stopped, items: [{ productId: p, quantity: 1 }] });
+    const m = await as(mgr.cookie).post("/api/provisions", { requestId: randomUUID(), customerId: stopped, items: [{ productId: p, quantity: 1 }] });
     assert.equal(m.body.error, "CUSTOMER_NOT_SUPPORTED");
     const c = await customer("바");
     const gone = await provide(c, [{ productId: 9999, quantity: 1 }]);
@@ -371,7 +368,7 @@ describe("물품 제공", () => {
     assert.equal(again.body.provision, undefined);
     // 책임자는 처음 기록을 그대로 받는다.
     const mgr = await makeUser("boss@example.com", "manager");
-    const m = await as(mgr.ip).post("/api/provisions", body);
+    const m = await as(mgr.cookie).post("/api/provisions", body);
     assert.equal(m.status, 200);
     assert.equal(await count("SELECT count(*) AS n FROM provisions"), 1);
   });
@@ -432,7 +429,7 @@ describe("이번 제공 비고(#33)", () => {
     assert.equal(r.body.provision.note, "쌀은 다음 방문 때 드리기로 함");
     assert.equal(await count("SELECT count(*)::int AS n FROM customers WHERE note <> ''"), 0);
     // 감사 기록에는 비고 내용을 남기지 않고 적었는지만.
-    const { rows } = await pool.query<{ data: Record<string, unknown> }>("SELECT data FROM audit_logs WHERE type = 'provision_created' ORDER BY id");
+    const { rows } = await pool.query<{ data: Record<string, unknown> }>(`SELECT ${AUDIT_DATA} FROM audit_logs WHERE type = 'provision_created' ORDER BY id`);
     assert.equal(rows[0]!.data.note, undefined);
     assert.equal(rows[1]!.data.note, true);
     assert.ok(!JSON.stringify(rows[1]!.data).includes("드리기로"));
@@ -501,7 +498,7 @@ describe("이번 제공 비고(#33)", () => {
     assert.equal(both.body.provision.exchanges, 2);
 
     const { rows } = await pool.query<{ actor: string; created_at: Date; data: Record<string, unknown> }>(
-      "SELECT actor, created_at, data FROM audit_logs WHERE type = 'provision_note_changed' ORDER BY id",
+      `SELECT actor, created_at, ${AUDIT_DATA} FROM audit_logs WHERE type = 'provision_note_changed' ORDER BY id`,
     );
     assert.deepEqual(
       rows.map((x) => ({ actor: x.actor, data: x.data })),
@@ -515,7 +512,7 @@ describe("이번 제공 비고(#33)", () => {
 
     // 감사 로그 화면의 '물품 제공' 묶음에 보인다.
     const mgr = await makeUser("boss@example.com", "manager");
-    const logs = await as(mgr.ip).get("/api/admin/audit-logs").query({ group: "provisions" });
+    const logs = await as(mgr.cookie).get("/api/admin/audit-logs").query({ group: "provisions" });
     assert.equal(logs.status, 200);
     assert.ok(logs.body.logs.some((l: { type: string }) => l.type === "provision_note_changed"));
   });
@@ -527,7 +524,7 @@ describe("이번 제공 비고(#33)", () => {
     const mgr = await makeUser("boss@example.com", "manager");
     const res = await request(app)
       .patch(`/api/provisions/${r.body.provision.id}`)
-      .set(PEER_HEADER, mgr.ip)
+      .set("Cookie", mgr.cookie)
       .send({ version: 0, handledBy: "boss@example.com", note: "몰래 바꾸기" });
     assert.equal(res.status, 200);
     const { rows } = await pool.query<{ note: string }>("SELECT note FROM provisions");
@@ -538,7 +535,7 @@ describe("이번 제공 비고(#33)", () => {
 describe("지운 제공의 요청 번호", () => {
   it("지운 제공을 같은 요청 번호로 다시 보내도 되살리지 않는다(직접 지우기·승인 뒤 지우기)", async () => {
     const mgr = await makeUser("boss@example.com", "manager");
-    const boss = as(mgr.ip);
+    const boss = as(mgr.cookie);
     const p = await product("쌀", 5);
     for (const viaApproval of [false, true]) {
       const c = await customer(viaApproval ? "승인" : "직접");
@@ -773,7 +770,7 @@ describe("교환", () => {
     const orphan = await api().post(`/api/provisions/${prov.id}/exchange`, { version: prov.version, items: [{ productId: rice, quantity: 3 }] });
     assert.equal(orphan.status, 404);
     const mgr = await makeUser("boss@example.com", "manager");
-    const m = await as(mgr.ip).post(`/api/provisions/${prov.id}/exchange`, { version: prov.version, items: [{ productId: rice, quantity: 3 }] });
+    const m = await as(mgr.cookie).post(`/api/provisions/${prov.id}/exchange`, { version: prov.version, items: [{ productId: rice, quantity: 3 }] });
     assert.equal(m.status, 200);
   });
 
