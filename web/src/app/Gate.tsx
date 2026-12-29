@@ -1,5 +1,5 @@
 import { useQueryClient } from "@tanstack/react-query";
-import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import { ApiError, onConnectionLost } from "../api/client";
 import { meKey, pinStaffKey, pinStaffQuery, useMe } from "../api/me";
 import { todayKst } from "../lib/format";
@@ -32,7 +32,8 @@ export function Gate({ openDesk }: { openDesk: OpenDesk }) {
   const me = useMe();
   const qc = useQueryClient();
   const data = me.data;
-  const old = isOldScreen(data?.web);
+  const web = data?.web;
+  const old = useMemo(() => isOldScreen(web), [web]);
   // 이 브라우저에서 잠근 세션이면, 서버가 아직 세션을 끝냈다고 알려 주지 않았어도 직원 고르기로 가린다.
   const pinLocked = usePinLocked(data?.pin?.id);
   // 로그인을 보낸 뒤 누구의 세션인지 확인하기 전에는 새로 열지 않는다. 이미 열어 둔 세션이면 그대로 쓴다.

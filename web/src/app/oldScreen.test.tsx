@@ -5,21 +5,31 @@ import { meKey } from "../api/me";
 import { reloadPage } from "../lib/reloadPage";
 import { enterAs, lockNow, office } from "../test/office";
 import { renderApp } from "../test/render";
-import { resetOldScreen } from "./oldScreen";
 import { resetPinLocal } from "./pinLocal";
 
 // 업데이트한 뒤에도 열려 있던 옛 화면. 모두 지어낸 가짜 데이터.
 vi.mock("../lib/reloadPage", () => ({ reloadPage: vi.fn() }));
-beforeEach(() => vi.mocked(reloadPage).mockClear());
+const A = ["/assets/index-a.js", "/assets/index-a.css"];
+const B = ["/assets/index-b.js", "/assets/index-a.css"];
+beforeEach(() => {
+  vi.mocked(reloadPage).mockClear();
+  // 이 창은 A로 열렸다.
+  for (const href of A) {
+    const el = document.createElement("link");
+    el.setAttribute("href", href);
+    el.dataset.build = "";
+    document.head.append(el);
+  }
+});
 afterEach(() => {
   resetPinLocal();
-  resetOldScreen();
+  document.head.querySelectorAll("[data-build]").forEach((e) => e.remove());
   vi.unstubAllGlobals();
 });
 
-/** 서버가 내보내는 화면의 빌드를 함께 주는 가짜 사무실. */
+/** 서버가 내보내는 화면의 빌드 파일을 함께 주는 가짜 사무실. */
 function withBuild(start: number | null) {
-  const web = { build: "aaaa" };
+  const web = { build: A };
   const o = office({}, start);
   const real = o.pc;
   const get = globalThis.fetch;
@@ -39,12 +49,19 @@ describe("업데이트한 뒤에도 열려 있던 화면", () => {
     await screen.findByRole("navigation", { name: "메뉴" });
     await meClient.invalidateQueries({ queryKey: meKey, exact: true });
     expect(renew()).toBeNull();
-    web.build = "bbbb";
+    web.build = B;
     await meClient.invalidateQueries({ queryKey: meKey, exact: true });
     await waitFor(() => expect(renew()).not.toBeNull());
     expect(reloadPage).not.toHaveBeenCalled();
     await u.click(renew()!);
     expect(reloadPage).toHaveBeenCalledTimes(1);
+  });
+
+  it("첫 답을 받기 전에 이미 업데이트됐어도 알아챈다", async () => {
+    withBuild(2).build = B;
+    renderApp("/");
+    await screen.findByRole("navigation", { name: "메뉴" });
+    await waitFor(() => expect(renew()).not.toBeNull());
   });
 
   it("직원 고르기에서는 적던 PIN이 없을 때 스스로 새로 고친다", async () => {
@@ -53,7 +70,7 @@ describe("업데이트한 뒤에도 열려 있던 화면", () => {
     const { meClient } = renderApp("/");
     await u.click(await screen.findByRole("button", { name: /이사무/ }));
     await u.type(screen.getByLabelText("PIN"), "48");
-    web.build = "bbbb";
+    web.build = B;
     await meClient.invalidateQueries({ queryKey: meKey, exact: true });
     await new Promise((r) => setTimeout(r, 50));
     expect(reloadPage).not.toHaveBeenCalled();
@@ -67,7 +84,7 @@ describe("업데이트한 뒤에도 열려 있던 화면", () => {
     const { meClient } = renderApp("/");
     await screen.findByRole("navigation", { name: "메뉴" });
     await lockNow(u);
-    web.build = "bbbb";
+    web.build = B;
     await meClient.invalidateQueries({ queryKey: meKey, exact: true });
     await new Promise((r) => setTimeout(r, 50));
     expect(reloadPage).not.toHaveBeenCalled();

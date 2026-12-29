@@ -11,7 +11,7 @@ import { endPinSessions } from "../pin-session.js";
 
 const pinChangeBody = z.object({ current: z.string().max(32), next: z.string().max(32) });
 
-export function meRouter(pool: Pool, deps: AccessDeps, now: () => Date = () => new Date(), web: string | null = null): Router {
+export function meRouter(pool: Pool, deps: AccessDeps, now: () => Date = () => new Date(), web: string[] = []): Router {
   const r = Router();
 
   // 직원을 고르기 전(pin_required)에도 볼 수 있다. 화면은 state로 갈라 그린다.
@@ -27,7 +27,7 @@ export function meRouter(pool: Pool, deps: AccessDeps, now: () => Date = () => n
       device: { id, kind, name, epoch },
       // id: 이 세션의 번호. 화면이 잠금을 탭끼리 나누고, 서버 확인이 실패해도 그 세션을 가린 채로 두는 데 쓴다.
       pin: a.state === "ok" ? { id: a.pin.id, mustChange: a.pin.mustChange, idleMs: a.pin.idleMs } : null,
-      // 지금 내보내는 화면의 빌드. 업데이트한 뒤에도 열려 있던 옛 화면이 이것으로 알아챈다.
+      // 지금 내보내는 화면의 빌드 파일들. 업데이트한 뒤에도 열려 있던 옛 화면이 이것으로 알아챈다.
       web,
     });
   });

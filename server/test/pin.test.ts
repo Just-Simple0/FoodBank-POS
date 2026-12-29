@@ -104,23 +104,19 @@ describe("직원 고르기와 PIN", () => {
   it("직원을 고르기 전에는 아무것도 열리지 않는다", async () => {
     const { main } = await setup();
     const me = await main.get("/api/me");
-    assert.deepEqual(me.body, { state: "pin_required", user: null, device: { id: me.body.device.id, kind: "main", name: "메인 PC", epoch: 0 }, pin: null, web: null });
+    assert.deepEqual(me.body, { state: "pin_required", user: null, device: { id: me.body.device.id, kind: "main", name: "메인 PC", epoch: 0 }, pin: null, web: [] });
     const c = await main.get("/api/customers");
     assert.equal(c.status, 403);
     assert.equal(c.body.error, "PIN_REQUIRED");
   });
 
-  it("내보내는 화면의 빌드를 함께 알려, 화면이 바뀌면 달라진다", async () => {
+  it("내보내는 화면의 빌드 파일들을 함께 알린다", async () => {
     await setup();
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), "pos-build-"));
-    const build = async (html: string) => {
-      fs.writeFileSync(path.join(dir, "index.html"), html);
-      return (await request(createApp({ pool, origin: "local", webDir: dir })).get("/api/me")).body.web as string;
-    };
-    const one = await build('<script src="/assets/index-a.js"></script>');
-    assert.match(one, /^[0-9a-f]{12}$/);
-    assert.equal(await build('<script src="/assets/index-a.js"></script>'), one);
-    assert.notEqual(await build('<script src="/assets/index-b.js"></script>'), one);
+    const get = async () => (await request(createApp({ pool, origin: "local", webDir: dir })).get("/api/me")).body.web as string[];
+    assert.deepEqual(await get(), []);
+    fs.writeFileSync(path.join(dir, "index.html"), '<link rel="icon" href="/favicon.svg"><script type="module" crossorigin src="/assets/index-a1.js"></script><link rel="stylesheet" crossorigin href="/assets/index-b2.css">');
+    assert.deepEqual(await get(), ["/assets/index-a1.js", "/assets/index-b2.css"]);
     fs.rmSync(dir, { recursive: true, force: true });
   });
 
