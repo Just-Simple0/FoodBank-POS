@@ -38,21 +38,21 @@
 
 | | 로컬 포트(`PORT`, 3000) | 바깥 포트(`PUBLIC_PORT`, 3001) |
 |---|---|---|
-| 여는 때 | 늘 | `PUBLIC_ACCESS=on`이면 켜지자마자. 앱 주소를 알기 전에는 모두 거절(421) |
+| 여는 때 | 늘. `[::1]`의 같은 번호도 함께 잡는다 | `PUBLIC_ACCESS=on`이면 켜지자마자. 앱 주소를 알기 전에는 모두 거절(421) |
 | 누구로 보나 | 메인 PC | 기기 세션이 있는 등록된 PC |
 | 받는 `Host` | `localhost`, `127.0.0.1`, `[::1]` | 지금 앱 주소의 이름만 |
 | PIN 세션 쿠키 | `pos_pin_local` | `__Host-pos_pin`(Secure) |
 | 상태 확인 `/api/health` | 있음 | 없음 |
 
 - 로컬 포트는 중계가 붙이는 헤더(`X-Forwarded-For`, `Tailscale-User-Login` 등)가 있는 요청을 받지 않는다(403 `NOT_LOCAL`). 실수로 웹 중계(`tailscale serve`, Funnel, 리버스 프록시)로 이어도 등록 없이 메인 PC로 쓰이지 않는다. 연결을 그대로 넘기는 방식(`tailscale serve --tcp`)은 헤더가 없어 요청만 보고는 가를 수 없다. 그래서 어느 방식이든 로컬 포트로 잇는 Tailscale 설정이 있는지 앱이 따로 읽고 관리 → PC에 **위험**으로 알린다(아래 `localPortExposed`).
-- 메인 PC에서 여는 주소는 `http://127.0.0.1:<PORT>/` 하나로 적는다. `localhost`로 연 화면은 127.0.0.1로 넘긴다(302). 파일과 `/api`는 넘기지 않는다.
+- 메인 PC에서 여는 주소는 `http://127.0.0.1:<PORT>/` 하나로 적는다. `localhost`는 브라우저에 따라 `[::1]`로도 가서, 그 자리를 이 PC의 다른 프로그램이 쓰고 있으면 앱이 아닌 것이 열린다. 이 PC에 IPv6가 없으면 그냥 넘어가고, 그 자리를 남이 쓰고 있으면 책임자 알림 `local_port_taken`을 남긴다. `localhost`나 `[::1]`로 연 화면은 127.0.0.1로 넘긴다(302). 파일과 `/api`는 넘기지 않는다.
 - 쿠키는 이름이 다를 뿐 아니라, PIN 세션이 연 PC에 묶여 있어 다른 쪽으로 옮겨도 통하지 않는다. 메인 PC는 `http`라 `__Host-`와 Secure를 쓸 수 없다. 모두 HttpOnly, SameSite=Strict.
 - 바깥 포트를 열지 못해도(포트를 다른 프로그램이 씀) 메인 PC에서는 그대로 쓸 수 있다.
 
 ### 앱 주소
 다른 PC가 여는 주소는 메인 PC의 Tailscale 이름(`https://<PC 이름>.<tailnet 이름>.ts.net/`)이다. 설정 파일에 적지 않고 앱이 Tailscale에서 읽는다(`public-access.ts`, `tailscale/funnel.ts`).
 
-- 켤지는 `pos.env`의 `PUBLIC_ACCESS=on|off`. 줄이 없을 때의 값은 `config.ts`의 `PUBLIC_ACCESS_DEFAULT` 한 곳에 둔다. 바꾸는 명령은 `pos public-access on|off`이고, off로 한 것을 앱이 저절로 켜지 않는다.
+- 켤지는 `pos.env`의 `PUBLIC_ACCESS=on|off`. 줄이 없을 때의 값은 `config.ts`의 `PUBLIC_ACCESS_DEFAULT` 한 곳에 둔다. 마법사의 "다른 PC에서도 쓰기" 칸의 처음 값도 여기서 온다. 바꾸는 명령은 `pos public-access on|off`이고, off로 한 것을 앱이 저절로 켜지 않는다.
 - 켜져 있으면 30초마다 `tailscale status --json`과 `tailscale funnel status --json`을 본다. 우리 Funnel(`https=443`의 `/` → `http://127.0.0.1:<PUBLIC_PORT>`)이 꺼져 있으면 다시 켠다. 바깥 포트는 Tailscale을 보기 전에 먼저 잡고, 그 포트를 다른 프로그램이 쓰고 있으면 켜지 않고, 이미 켜진 우리 Funnel도 끈다.
 - 바깥 포트의 연결은 모두 1,000개까지, 그 가운데 기기 세션이 없는 쪽은 500개까지다. 넘으면 세션 없는 연결 가운데 가장 오래된 것을 끊어 등록된 PC의 자리를 남긴다.
 - 앱을 끌 때(업데이트 포함)는 우리 Funnel을 먼저 끄고 바깥 포트를 놓는다. 8초까지만 기다리고, 끄지 못해도 앱은 끈다. 다시 켜지면 저절로 연다. DB에 연결하지 못하거나 구조가 맞지 않아 시작하지 못할 때도 남아 있던 우리 Funnel을 끈다.
@@ -386,7 +386,9 @@
 - `pg_dump`가 도중에 실패하면 인증 태그 없이 끊어, 잘린 파일은 풀리지 않는다. `pg_dump`를 못 찾으면 `503 BACKUP_UNAVAILABLE`. 경로는 `PG_DUMP_BIN`(없으면 PATH의 `pg_dump`).
 - `pg_dump`는 앱과 같은 DB에, 앱과 같은 수준의 TLS로만 붙는다. 물려받은 접속 환경 변수(`PG`로 시작하는 것, `PGHOSTADDR`·`PGSERVICE` 등)는 모두 지우고 `DATABASE_URL`에서 호스트·포트·계정·암호·DB를 다시 채운다. 주소에 없는 포트·계정·암호·DB는 앱(pg)처럼 원래의 `PGPORT`·`PGUSER`·`PGPASSWORD`·`PGDATABASE`(와 `PGPASSFILE`)를 따른다.
 - TLS는 모드 이름을 그대로 넘기지 않는다. pg는 `prefer`·`require`·`verify-ca`도 서버 이름까지 확인하므로(`uselibpqcompat=true`가 아니면) libpq `verify-full`로, `sslmode=no-verify`와 `ssl=no-verify`는 `require`로, `uselibpqcompat=true`의 `prefer`는 평문으로 물러나지 않게 `require`로, 루트 인증서를 준 `require`·`verify-ca`는 `verify-ca`로 옮긴다. 주소에 TLS 설정이 없으면 pg처럼 `PGSSLMODE`를 읽고, 그것도 없으면 TLS 없이. 루트 인증서를 정하지 않은 확인 모드는 pg처럼 시스템 인증서 저장소(`sslrootcert=system`, libpq 16 이상)를 쓴다. 맞출 수 없으면 백업이 실패할 뿐 더 약하게 붙지 않는다.
-- 되살리기: 메인 PC에서 `pos decrypt-backup <백업 파일> [<풀어 낼 파일>]`(암호를 물어본다) → `pg_restore`. 앱 화면에 복원은 없다. 푼 파일은 본인만 쓰는 임시 폴더 안에서 만들어 처음부터 본인만 읽을 수 있게 하고(Windows는 그 폴더가 물려받은 권한을 끊고 본인 권한만 안으로 물려줌), 이미 있는 파일은 덮어쓰지 않는다. 그렇게 할 수 없는 폴더·디스크에서는 풀지 않는다.
+- 되살리기: 메인 PC에서 `pos decrypt-backup <백업 파일> [<풀어 낼 파일>]`(암호를 물어본다) → `pg_restore` → `pos after-restore`. 앱 화면에 복원은 없다.
+- `pos after-restore`(`after-restore.ts`): 되살린 DB는 백업한 때로 돌아가 그 뒤에 삭제한 PC와 직원이 다시 들어 있다. 앱을 켜기 전에 구조를 맞추고(`migrate`), 메인 PC 말고 모든 PC를 중지하고, 등록 링크와 열린 PIN 세션을 끝낸다. 감사 기록 `db_restored`(중지한 PC 수)와 책임자 알림 `db_restored`를 남긴다. 직원은 누가 그만두었는지 알 수 없어 그대로 두고, 알림에서 확인하게 한다. 앱이 돌고 있거나 더 새 버전의 DB면 하지 않는다. 여러 번 해도 된다.
+- 푼 파일은 본인만 쓰는 임시 폴더 안에서 만들어 처음부터 본인만 읽을 수 있게 하고(Windows는 그 폴더가 물려받은 권한을 끊고 본인 권한만 안으로 물려줌), 이미 있는 파일은 덮어쓰지 않는다. 그렇게 할 수 없는 폴더·디스크에서는 풀지 않는다.
 - 감사 기록(`backup_exported`, 크기·기기)과 책임자 알림.
 
 ### API (7단계)
@@ -474,7 +476,7 @@
 
 ## 6. 설치와 업데이트 (Windows)
 
-메인 PC와 직원 PC 모두 Windows. 설치하는 곳은 메인 PC 하나다. 다른 PC에는 아무것도 설치하지 않고 등록 링크만 연다(2장). 이 장의 설치 마법사와 방화벽 부분은 예전 방식 때 만든 것이라 다음 작업에서 새 방식에 맞게 고친다.
+메인 PC와 직원 PC 모두 Windows. 설치하는 곳은 메인 PC 하나다. 다른 PC에는 아무것도 설치하지 않고 등록 링크만 연다(2장).
 
 설치는 GitHub Releases의 `.exe` 설치 파일 하나로 한다(아래 "`.exe` 설치 파일"). 9단계에서 먼저 만든 Scoop 설치는 #29에서 없앴다. 예전 Scoop 설치에서 옮기는 순서는 install.md의 "예전 설정에서 옮기기".
 
@@ -483,7 +485,7 @@
 - 세 명령은 시작할 때 설치 폴더를 한 번 더 막는다: 안의 모든 주인을 Administrators로, 맨 위는 상속을 끊고 SYSTEM·Administrators 전체 권한, Users 읽기·실행만, 안은 그 권한을 물려받게 되돌린 뒤, SYSTEM·Administrators가 아닌 쪽에 쓰기·지우기 권한이 남지 않았는지 확인한다. 막지 못하면 아무것도 바꾸지 않고 멈춘다.
 - 앱 묶음(zip, `tools/release/package.mjs`): `pos.cmd`, `server/`(dist·migrations·package.json, 실행에 쓰는 패키지만 넣은 `node_modules`), `web/dist`. 설치 파일이 이것을 풀어 `app\`에 넣는다. 외부 패키지 없이 `node:zlib`로 만들고, 파일 순서·시각을 고정해 같은 입력이면 같은 zip이 나온다. CI(Ubuntu·Windows)가 매번 만들어 풀고 `pos version`과 서버 패키지 불러오기까지 확인한다.
 - 릴리스: `v<버전>` 태그 → 워크플로가 태그와 `server/package.json` 버전을 맞춰 보고 타입 검사·빌드·단위 테스트·묶음 확인을 거쳐 설치 파일과 `.sha256`을 초안 릴리스에 붙인다 → 사람이 공개.
-- 설정·데이터는 설치 폴더 밖 `%ProgramData%\FoodBankPOS\`(`pos.env`, `pgdata`, `logs`, `backups`, `service`, `updates`). 앱을 지우거나 다시 깔아도 남는다. 처음 만들 때 상속을 끊고 SYSTEM·Administrators·설치한 사람만 전체 권한을 준다(`initdb`·`pg_ctl`은 관리자 권한을 내려놓고 돌아 설치한 사람 본인 권한이 있어야 한다). 설치가 끝나면 설치한 사람을 빼 SYSTEM·Administrators만 남긴다.
+- 설정·데이터는 설치 폴더 밖 `%ProgramData%\FoodBankPOS\`(`pos.env`, `pgdata`, `logs`, `backups`, `service`, `updates`). 앱을 지우거나 다시 깔아도 남는다. 처음 만들 때 상속을 끊고 SYSTEM·Administrators·설치한 사람만 전체 권한을 준다(`initdb`·`pg_ctl`은 관리자 권한을 내려놓고 돌아 설치한 사람 본인 권한이 있어야 한다). 설치가 끝나면 설치한 사람을 빼 SYSTEM·Administrators만 남긴다. `%ProgramData%`에는 표준 사용자도 폴더를 만들 수 있다. 그래서 처음 설치에서 폴더가 이미 있는데 폴더나 `pos.env`의 주인이 Administrators·SYSTEM이 아니거나 다른 곳을 가리키는 연결이면 아무것도 쓰지 않고 멈춘다(`service install`과 다시 설치도 같다. 다만 예전에 깐 관리자 본인이 주인인 것은 받는다). 막을 때는 안의 것까지 주인을 Administrators로 바꾸고 따로 걸린 권한을 물려받는 것으로 되돌린다.
 - PowerShell을 부를 때는 출력을 UTF-8로 바꾼다(한글 사용자 이름이 든 경로가 깨지지 않게). 
 - 자식 프로세스(PowerShell·pg_ctl·설치 파일 등)에는 `DATABASE_URL`·`BACKUP_PASSWORD`·`PGPASSWORD`를 물려주지 않는다.
 - Node는 설치 폴더의 `node\node.exe`를 쓴다(`pos.cmd`는 그것을 먼저, 없으면 PATH의 node). 22보다 오래된 Node면 `pos`가 바로 멈춘다.
@@ -498,14 +500,14 @@
 - Tailscale은 우리 설치 파일에 넣지 않고(약관) 메인 PC가 공식 경로에서 직접 받는다: winget `Tailscale.Tailscale`, 안 되면 pkgs.tailscale.com의 안정판 목록에서 고른 MSI. MSI는 관리자·SYSTEM만 쓰는 새 폴더에 받아 Authenticode 서명(Valid, 조직이 하나뿐이고 정확히 `Tailscale Inc.`)을 확인한 뒤 설치하고, 깐 `tailscale.exe`의 서명도 본다. winget.exe는 PATH가 아니라 Windows 앱 폴더에서 찾는다(`server/src/ops/tailscale-install.ts`).
 - Tailscale은 다른 PC에서 쓸 때만 필요하다. 못 끝낸 것은 남은 일로 보여 주고 설치는 막지 않는다. 메인 PC에서는 언제나 `http://127.0.0.1:3000`으로 쓸 수 있다.
 - 순서: 절전 끄기 → Tailscale 설치 → 로그인(Run unattended 켜기) → 관리 콘솔에서 켤 것(MagicDNS와 HTTPS 인증서, 노드 키 만료 끄기, 다른 PC에서도 쓰기로 했으면 Funnel 허용) → DB와 서비스 → 앱이 Funnel을 켬 → 주소가 답하는지 보기.
-- 이 일은 `pos setup`과 `pos prepare`가 창에서 차례로 묻는다(`main-pc.ts`, `public-setup.ts`). 표준 입력과 출력이 모두 터미널일 때만 묻는다.
+- 이 일은 설치 마법사가 화면에서 한다(아래 "`.exe` 설치 파일"). 마법사를 쓰지 못할 때는 `pos setup`과 `pos prepare`가 창에서 차례로 묻는다(`main-pc.ts`, `public-setup.ts`). 표준 입력과 출력이 모두 터미널일 때만 묻는다. Tailscale 상태를 읽고 바꾸는 함수는 마법사와 같이 쓴다.
 - 방금 깐 Tailscale은 PC를 다시 시작하기 전까지 서비스의 PATH에 없을 수 있어, `TAILSCALE_BIN`이 없으면 `%ProgramFiles%\Tailscale\tailscale.exe`를 먼저 찾고 없을 때 PATH를 쓴다.
 - 시험: 단위 테스트가 가짜 `tailscale`로 순서와 실패를 보고, Windows CI가 PowerShell 5.1로 설치 스크립트의 구문과 서명 판정을 본다. 실제 설치, 로그인, 관리자 허용 창, Funnel은 시험 PC에서 사람이 본다.
 
 ### `pos service`
 - PostgreSQL: `pg_ctl register -N FoodBankPOS-PostgreSQL -S auto`(LocalSystem), 실패하면 1분 뒤 다시 시작(`sc failure`, 걸지 못하면 알리고 등록은 그대로).
 - 앱: WinSW 2.x(설치 폴더의 `winsw\WinSW.exe`를 `service` 폴더의 `FoodBankPOS.exe`로 복사하고 `.xml`을 옆에 둔다). `<설치 폴더>\node\node.exe <설치 폴더>\app\server\dist\cli.js start`, `POS_ENV_FILE`, PostgreSQL 서비스에 기댐, 자동 시작, 실패하면 10초·60초 뒤 다시 시작, 멈출 때 Ctrl+C를 node에 먼저 보내고(`stopparentprocessfirst`) 30초 기다림(그사이 백업을 그만두고 연결을 닫는다), 로그는 10MB씩 8개. 경로는 업데이트해도 같은 자리다.
-- `install`은 등록하기 전에 설정 파일의 듣는 방식을 본다(2장, 예전 serve·HTTP 설정이면 고칠 것을 알리고 아무것도 하지 않음). 이미 등록된 것은 건드리지 않고 시작만 한다. 방화벽 규칙(2장)을 만든 뒤 시작하고 `/api/health` 응답을 기다린다. `status`는 두 서비스·응답·마지막 밤 백업, `uninstall`은 등록만 지운다(데이터 남음).
+- `install`은 등록하기 전에 설정 파일의 듣는 방식을 본다(2장, 예전 serve·HTTP 설정이면 고칠 것을 알리고 아무것도 하지 않음). 이미 등록된 것은 건드리지 않고 시작만 한다. 두 포트 모두 127.0.0.1이라 방화벽은 열지 않는다. 예전 버전이 만든 규칙(`FoodBankPOS-HTTPS`)이 있으면 지우고(업데이트 때는 `pos migrate`가 지운다) 시작한 뒤 `/api/health` 응답을 기다린다. `status`는 두 서비스·응답·마지막 밤 백업, `uninstall`은 우리 Funnel을 끄고 등록만 지운다(데이터 남음).
 
 ### `pos update`
 1. 새 버전 확인(GitHub Releases `latest`, 초안·시험판 제외, 공개 저장소라 토큰 불필요). `--check`는 여기까지. 그다음은 관리자 권한이어야 한다.
@@ -513,18 +515,26 @@
    원래 돌던 앱 서비스만 멈추고, 그 뒤에도 앱 포트가 응답하면(`pos start`로 직접 띄운 앱. 설정의 HOST와 127.0.0.1, ::1을 모두 본다) 아무것도 하지 않고 멈춘다. 새 버전 응답 확인도 HOST 주소로 한다.
 3. 앱 서비스 중지(백업 뒤 기록이 빠지지 않게) → DB 백업(`update` 종류, 밤 백업과 같은 폴더·암호). 백업이 실패하면(실패 결과든 예외든) 아무것도 받지 않고 앱을 다시 켠 뒤 멈춤. 원래 멈춰 있던 앱은 멈추지도 켜지도 않는다(성공해도 시작하지 않음). 그 밖의 예상하지 못한 오류도 버전이 바뀌었으면 되돌리고, 아니면 원래 앱을 다시 켠다.
 4. 새 버전 깔기: PostgreSQL 서비스도 멈춤(설치 파일이 `pgsql` 폴더를 바꾼다) → 새 설치 파일을 조용히 실행(`/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /UPDATER=1`) → PostgreSQL 다시 시작. 그 뒤 설치 폴더의 `server/package.json` 버전이 새 버전인지 본다. 설치 파일은 시작하면 이전 프로그램 파일을 먼저 지우므로, 새 설치 파일을 실행한 뒤에는 실패했거나 버전이 그대로여도 되돌린다(PostgreSQL을 멈추지 못해 실행하지 않았으면 앱만 다시 켠다). PostgreSQL이 업데이트 전에 돌고 있었는지는 처음 한 번만 기록해, 새 버전에서 시작이 실패해 멈춰 있어도 되돌린 뒤에는 원래대로 다시 켠다.
-5. 새 버전의 `cli.js migrate`(같은 `pos.env`).
+5. 새 버전의 `cli.js migrate`(같은 `pos.env`). 끝에 PIN이 있는 책임자가 없으면 `pos reset-pin`을 한 줄로 안내한다.
+   `pos start`는 적용할 변경이 남았거나, 이 프로그램이 모르는 더 새 변경이 DB에 있으면 시작하지 않는다.
 6. 앱 서비스 시작, `/api/health` 확인.
-- 4~6이 실패하면 앱 서비스를 멈춘 뒤(멈추지 못하면 버전을 바꾸지 않고 직접 할 일을 알린다) 받아 둔 지금 버전의 설치 파일을 같은 방법으로 실행해 되돌리고, DB 접속과 앱 응답을 따로 확인해 알린 뒤, 3번 백업으로 되살리는 방법을 보여 준다: 앱 멈춤 → 메인 PC 내 문서에 `pos decrypt-backup` → `DROP SCHEMA public CASCADE` → `pg_restore --single-transaction --exit-on-error` → 시작 → 풀어 낸 파일 지우기. 자동으로 DB를 덮어쓰지 않는다.
+- 4~6이 실패하면 앱 서비스를 멈춘 뒤(멈추지 못하면 버전을 바꾸지 않고 직접 할 일을 알린다) 받아 둔 지금 버전의 설치 파일을 같은 방법으로 실행해 되돌리고, DB 접속과 앱 응답을 따로 확인해 알린 뒤, 3번 백업으로 되살리는 방법을 보여 준다: 앱 멈춤 → 메인 PC 내 문서에 `pos decrypt-backup` → `DROP SCHEMA public CASCADE` → `pg_restore --single-transaction --exit-on-error` → `pos after-restore` → 시작 → 풀어 낸 파일 지우기. 자동으로 DB를 덮어쓰지 않는다.
 - 성공하면 두 버전 말고 받아 둔 설치 파일은 지운다.
 
 ### `.exe` 설치 파일 (11단계)
 - 직원들이 익숙한 "다운로드 → 실행". 태그 릴리스 때 GitHub Actions(Windows)가 Inno Setup으로 `FoodBankPOS-Setup-<버전>.exe`와 `.sha256`을 만들어 초안 릴리스에 붙인다(`tools/release/installer.mjs`, `packaging/windows/pos.iss`).
 - 설치 폴더 `%ProgramFiles%\FoodBankPOS`(바꿀 수 없음, 관리자만 고침): `app\`(앱 묶음 zip의 내용), `node\`(Node), `pgsql\`(PostgreSQL 16 실행 파일, pgAdmin·StackBuilder·문서·헤더·디버그 기호는 뺌), `winsw\WinSW.exe`, `install-layout.json`(`{"kind":"exe"}`), `foodbank-pos.ico`(설치 파일, 앱 및 기능 목록, 바탕화면 바로가기의 아이콘), `THIRD-PARTY.txt`(함께 넣은 프로그램과 라이선스 전문의 위치), `licenses\`(받은 묶음에 전문이 없는 것, 저장소의 `packaging/windows/licenses`). 화면과 서버의 npm 패키지 전문은 묶을 때 `app\licenses\npm.txt`로 모으고, 전문을 찾지 못하거나 고지에 없는 DLL이 있으면 만들기를 멈춘다. `app`을 시스템 PATH에 올려 `pos`를 그대로 쓴다. 설정·데이터는 `%ProgramData%\FoodBankPOS`.
 - 함께 넣는 프로그램의 버전·주소·sha256은 `packaging/windows/deps.json`에 고정한다. 받은 파일이 sha256과 다르면 멈추고, 비어 있으면 값을 찍어 주며 태그 릴리스(`--require-pinned`)는 멈춘다. PostgreSQL은 16만 넣는다(데이터 폴더가 주 버전에 묶인다). PostgreSQL 실행 파일 묶음에는 Visual C++ 런타임이 없어, Microsoft의 `vc_redist.x64.exe`를 설치 파일에 넣어 둔다. 같은 주소의 파일이 새 버전으로 바뀌므로 sha256 대신 빌드할 때마다 받아 Microsoft 서명(Authenticode)을 확인한다: 상태 Valid, 서명 인증서 주체의 원래 바이트(DER)에서 읽은 조직(O, OID 2.5.4.10)이 하나뿐이고 정확히 `Microsoft Corporation`, 인증서 사슬의 맨 위가 `deps.json`에 적은 Microsoft 루트 인증서 지문 중 하나. 표시용 주체 문자열을 자르지 않아 다른 값 안의 쉼표·따옴표·`O=`에 속지 않고, Valid만으로는 누구의 서명인지 모르므로 루트까지 본다. 필요한 버전은 빌드가 PostgreSQL 파일(MSVC로 만든 .exe·.dll)의 링커 버전 중 가장 높은 것(14.xx)으로 정해 설치 파일에 넘기고, 함께 넣는 런타임이 그보다 오래되면 빌드를 멈춘다. 설치 파일은 파일을 바꾸기 전(PrepareToInstall, 조용히 실행·업데이트 포함) Microsoft가 안내하는 레지스트리 값(Installed·Major·Minor)으로 런타임이 없거나 그 버전보다 오래됐으면 조용히 깐다. 깐 뒤 다시 확인해 모자라면 파일을 바꾸지 않고 멈춘다(종료 코드 7). 다시 시작해야 마무리되면(3010·1641) 역시 멈추고 다시 시작한 뒤 다시 하라고 한다(종료 코드 8). `pos update`는 이 두 코드를 알아보고 이유를 알린 뒤, 파일이 그대로이므로 이전 설치 파일을 다시 실행하지 않고 서비스만 다시 켠다(그 밖의 오류는 되돌린다). CI는 시험용 인수(`/VCTEST=fail|restart|old`)로 실패·다시 시작·오래된 런타임 경로를 각각 확인한다.
-- 마법사: 처음 설치(`pos.env` 없음)면 첫 책임자의 Tailscale 계정·이름, 백업 폴더를 받고, 파일을 깐 뒤 보이는 창에서 `pos setup --service --pause`를 돌린다(백업 암호는 그 창에만 보이고 파일로 남지 않는다. Enter를 눌러야 닫힘). 실패하면 다시 할 명령을 알린다: 설정(설정 파일·DB·첫 책임자)은 끝나고 서비스 등록만 남았으면 `pos setup`이 종료 코드 3으로 끝나 `pos service install`을, 그 밖에는 창의 안내를 따른 뒤 `pos setup --service`를 안내한다(설정 파일이 있다고 DB 준비까지 끝난 것은 아니므로 파일 유무로 고르지 않는다). 계정은 `이름@도메인` 모양만, 이름·경로에 큰따옴표는 받지 않는다. 조용히 실행하면 파일만 깔고 설정은 하지 않으며, 마법사 입력 확인도 건너뛴다(조용히 실행해도 Inno가 페이지마다 확인 함수를 불러, 빈 입력에 창을 띄우면 아무도 닫지 못해 멈춘다). 조용히 실행될 수 있는 길의 알림 창은 모두 `/SUPPRESSMSGBOXES`가 닫는 종류로 띄운다.
-- 이미 설치돼 있으면(`pos.env`와 설치 폴더) `/UPDATER=1` 없이는 거절한다(업데이트는 화면이나 `pos update`로). 예전 Scoop 설치가 남은 PC(`%ProgramData%\scoop\apps\pos`)도 거절하고 옮기는 순서(install.md)를 알린다. 지운 뒤 다시 깔면(데이터만 남음) 파일을 깔고 서비스만 다시 등록한다(DB 구조가 이전 버전이면 `pos migrate` 뒤 한 번 더).
-- 지우기: 서비스 등록을 지우고(`pos service uninstall`) 프로그램 파일과 받아 둔 설치 파일, PATH만 지운다. `%ProgramData%\FoodBankPOS`(데이터·설정·백업)는 남긴다.
+- 마법사(`packaging/windows/wizard.iss`): 처음 설치(`pos.env` 없음)면 첫 책임자의 이름과 PIN(6자리, 두 번), 백업 폴더를 받고 파일을 깐 뒤, 화면이 이어서 PC 준비 → Tailscale 로그인 → 관리 콘솔에서 켤 것 → 마무리 → 자동 백업 암호 → 끝으로 간다. 로그인은 "나중에 할게요"로 건너뛸 수 있다. 검은 창은 띄우지 않는다.
+  - 마법사는 숨긴 도우미 `pos installer <단계> --status <파일> --cancel <파일>`(`installer-steps.ts`)를 기다리지 않고 띄우고, 상태 파일(`키=값`, `installer-status.ts`)을 0.5초마다 읽는다. 그만두면 취소 파일을 만든다. 처음 설정과 서비스 등록은 도중에 취소하지 않는다. 20초 동안 소식이 없으면 멈춘 것으로 본다.
+  - PIN은 도우미의 환경 변수로만 건네고 바로 지운다. 백업 암호는 마법사가 `pos.env`에서 읽어 그 화면에만 보인다. 둘 다 명령줄, 상태 파일, 설치 기록에 남기지 않는다.
+  - 실패하면 까닭과 다시 할 명령을 화면에 보인다. 설정이 끝나고 서비스 등록만 남았으면 `pos service install`, 그 전이면 만들다 만 설정과 데이터 폴더의 이름을 바꿔 두고(지우지 않음) 다시 할 수 있게 한다.
+  - 인터넷 창은 설치 파일을 실행한 사람의 권한으로 연다. 여는 주소는 `https://login.tailscale.com/`과 메인 PC의 `http://127.0.0.1:<포트>/`뿐이다.
+  - 조용히 실행하면 파일만 깔고 설정은 하지 않으며 화면도 만들지 않는다. 조용히 실행될 수 있는 길의 알림 창은 모두 `/SUPPRESSMSGBOXES`가 닫는 종류로 띄운다.
+  - 끝나면 모든 Windows 계정의 바탕화면에 `http://127.0.0.1:3000`을 여는 FoodBank POS 바로가기를 둔다. 예전 주소로 만든 것은 다시 설치하거나 업데이트할 때(`pos migrate`) 고치고, 프로그램을 지울 때 우리 표시(`[FoodBankPOS]`)가 있는 것만 지운다. 아이콘은 설치 폴더의 `foodbank-pos.ico`가 있으면 쓴다.
+  - CI(Windows)가 `tools/release/wizard-walk.ps1`로 창을 직접 눌러 그만두기, 처음 설치, 도중에 꺼진 뒤 이어서, 다시 설치를 본다. Tailscale과 Funnel은 건너뛴다.
+- 이미 설치돼 있으면(`pos.env`와 설치 폴더) `/UPDATER=1` 없이는 거절한다(업데이트는 화면이나 `pos update`로). 예전 Scoop 설치가 남은 PC(`%ProgramData%\scoop\apps\pos`)도 거절하고 옮기는 순서(install.md)를 알린다. 지운 뒤 다시 깔거나(데이터만 남음), 설정까지 하고 꺼져 앱 서비스가 없는 PC면(설치 폴더가 있어도) 파일을 깔고 서비스만 다시 등록한다. DB 구조가 이전 버전이면 업데이트처럼 먼저 백업하고(`update` 종류, 실패하면 멈춤) 구조를 맞춘 뒤 한 번 더 등록한다. 직원이 한 명도 없는 DB는 처음 설정이 끊긴 것이라 백업하지 않는다.
+- 지우기: 서비스 등록을 지우고(`pos service uninstall`) 프로그램 파일과 받아 둔 설치 파일, 바탕화면 바로가기, PATH만 지운다. `%ProgramData%\FoodBankPOS`(데이터·설정·백업)는 남긴다.
 - CI(Windows)가 PR마다 설치 파일을 만들어 조용히 깔고, 가짜 책임자로 `pos setup --service` → `/api/health`·`pos service status` → 다시 실행하면 거절되는지 → 조용히 지운 뒤 서비스·PATH가 없어지고 데이터는 남았는지까지 본다. 설치 단계마다 시간 제한을 두어, 창을 띄우고 기다리면 멈춘 채로 두지 않고 실패로 끝낸다.
 - 코드 서명이 없어 Windows SmartScreen 경고가 뜬다(“추가 정보 → 실행”). 서명 인증서는 비용이 들어 따로 결정.
 

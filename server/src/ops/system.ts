@@ -13,6 +13,11 @@ import { parseEnv } from "node:util";
 export interface RunOptions {
   /** 출력을 이 창에 그대로 보여 준다(오래 걸리는 설치·업데이트). 이때 stdout·stderr는 비어 있다. */
   inherit?: boolean;
+  /**
+   * 출력을 모으되, 명령이 끝나면 바로 돌아온다. 그 명령이 띄우고 남긴 프로그램(pg_ctl start의 PostgreSQL, 설치 뒤 켜진 Tailscale 창)이
+   * 출력 통로를 물려받아 쥐고 있으면 통로가 닫힐 때까지 기다리는 보통 방식은 끝나지 않는다.
+   */
+  capture?: boolean;
   env?: NodeJS.ProcessEnv;
 }
 
@@ -25,7 +30,7 @@ export interface RunResult {
 export type Runner = (cmd: string, args: string[], opts?: RunOptions) => Promise<RunResult>;
 
 /** 설정 파일에서 읽은 비밀값. 이 명령이 띄우는 프로그램(PowerShell·pg_ctl·설치 파일 등)에는 물려주지 않는다. */
-const SECRET_ENV = new Set(["database_url", "backup_password", "pos_backup_password", "pgpassword"]);
+const SECRET_ENV = new Set(["database_url", "backup_password", "pos_backup_password", "pgpassword", "pos_setup_pin"]);
 
 /** 비밀값을 뺀 환경 변수. */
 export function childEnv(env: NodeJS.ProcessEnv = process.env, extra: Record<string, string> = {}): NodeJS.ProcessEnv {
@@ -53,7 +58,29 @@ export const spawnRunner: Runner = (cmd, args, opts = {}) =>
       resolve({ code: err.code === "ENOENT" ? 127 : 1, stdout, stderr: stderr || err.message }),
     );
     child.once("close", (code) => resolve({ code: code ?? 1, stdout, stderr }));
+    if (opts.capture && !opts.inherit) {
+      child.once("exit", (code) => {
+        // 남은 출력이 들어올 잠깐만 준다. 그 안에 통로가 닫히면 위의 close가 먼저 끝낸다.
+        setTimeout(() => {
+          child.stdout?.destroy();
+          child.stderr?.destroy();
+          resolve({ code: code ?? 1, stdout, stderr });
+        }, CAPTURE_GRACE_MS);
+      });
+    }
   });
+
+const CAPTURE_GRACE_MS = 1000;
+
+/** 창이 없는 프로세스(설치 마법사의 도우미)용. 창에 보여 줄 출력(inherit)을 모아 onOutput에 넘긴다. */
+export function windowlessRunner(run: Runner, onOutput: (cmd: string, r: RunResult) => void): Runner {
+  return async (cmd, args, opts = {}) => {
+    if (!opts.inherit) return run(cmd, args, opts);
+    const r = await run(cmd, args, { ...opts, inherit: false, capture: true });
+    onOutput(cmd, r);
+    return r;
+  };
+}
 
 // ── 폴더 ─────────────────────────────────────────────
 
@@ -199,10 +226,21 @@ export async function isElevated(run: Runner): Promise<boolean> {
  * 지금 사용자를 넣는 까닭: initdb·pg_ctl은 관리자 권한을 뺀 토큰으로 돌기 때문에 Administrators만으로는 데이터 폴더에 못 쓴다.
  * 그래서 pos setup 동안만 넣고, 끝나면 빼고 다시 건다(관리자 권한 없이 돈 프로그램이 pos.env의 암호를 읽지 못하게).
  * 안의 파일(pos.env, pgdata 등)은 이 권한을 물려받는다. 다 쓴 뒤 다시 읽어 확인한다.
+ * 주인은 권한을 언제든 다시 열 수 있으므로, 안의 것까지 주인을 Administrators로 바꾸고 따로 걸려 있던 권한을 물려받는 것으로 되돌린다.
+ * 도는 PostgreSQL이 그사이 파일을 만들고 지우면 하나가 실패할 수 있어 몇 번 다시 한다.
  */
 export const PROTECT_DIR = `
 $ErrorActionPreference = 'Stop'
 $p = $env:POS_TARGET
+function Each($what, [string[]]$a) {
+  for ($i = 0; $i -lt 5; $i++) {
+    & icacls.exe @a /T /C /Q | Out-Null
+    if ($LASTEXITCODE -eq 0) { return }
+    Start-Sleep -Milliseconds 500
+  }
+  throw ($what + ' failed')
+}
+Each 'setowner' @($p, '/setowner', '*S-1-5-32-544')
 $allow = @(
   [System.Security.Principal.SecurityIdentifier]::new('S-1-5-18'),
   [System.Security.Principal.SecurityIdentifier]::new('S-1-5-32-544')
@@ -214,12 +252,44 @@ foreach ($sid in $allow) {
   $acl.AddAccessRule([System.Security.AccessControl.FileSystemAccessRule]::new($sid, 'FullControl', 'ContainerInherit,ObjectInherit', 'None', 'Allow'))
 }
 [System.IO.Directory]::SetAccessControl($p, $acl)
-$check = [System.IO.Directory]::GetAccessControl($p, [System.Security.AccessControl.AccessControlSections]::Access)
+if ([System.IO.Directory]::GetFileSystemEntries($p).Length) { Each 'reset' @((Join-Path $p '*'), '/reset') }
+$check = [System.IO.Directory]::GetAccessControl($p, [System.Security.AccessControl.AccessControlSections]'Access, Owner')
 if (-not $check.AreAccessRulesProtected) { throw 'inheritance still on' }
+if ($check.GetOwner([System.Security.Principal.SecurityIdentifier]).Value -ne 'S-1-5-32-544') { throw 'owner not changed' }
 foreach ($r in @($check.GetAccessRules($true, $true, [System.Security.Principal.SecurityIdentifier]))) {
   if ($r.AccessControlType -ne 'Allow' -or -not ($allow -contains $r.IdentityReference)) { throw ('unexpected rule ' + $r.IdentityReference.Value) }
 }
 `;
+
+/**
+ * 설정·데이터 폴더와 설정 파일이 관리자가 만든 것인지 본다. ProgramData에는 표준 사용자도 폴더를 만들 수 있어, 설치하기 전에 만들어 둔 것이면
+ * 그 안의 설정 파일이나 실행 파일을 믿을 수 없다. 다른 곳을 가리키는 폴더(연결)도 받지 않는다. 안을 훑기 전에 본다.
+ */
+const CHECK_OWNER = `
+$ErrorActionPreference = 'Stop'
+$ok = @('S-1-5-18', 'S-1-5-32-544')
+if ($env:POS_INCLUDE_ME -eq '1') { $ok += [System.Security.Principal.WindowsIdentity]::GetCurrent().User.Value }
+foreach ($f in $env:POS_TARGET, $env:POS_FILE) {
+  $item = Get-Item -LiteralPath $f -Force -ErrorAction SilentlyContinue
+  if (-not $item) { continue }
+  if ($item.Attributes -band [System.IO.FileAttributes]::ReparsePoint) { 'foreign'; exit }
+  $sec = $item.GetAccessControl([System.Security.AccessControl.AccessControlSections]::Owner)
+  if ($ok -notcontains $sec.GetOwner([System.Security.Principal.SecurityIdentifier]).Value) { 'foreign'; exit }
+}
+'ok'
+`;
+
+/**
+ * 설정·데이터 폴더를 써도 되는지. 안 되면 까닭과 할 일, 되거나 아직 없으면 null.
+ * mine: 이미 쓰던 PC(서비스 등록, 다시 설치). 예전 버전으로 깔 때 이 관리자 계정이 주인으로 남았을 수 있어 본인도 받는다.
+ */
+export async function dataDirProblem(run: Runner, L: Layout, o: { mine?: boolean } = {}): Promise<string | null> {
+  if (!fs.existsSync(L.dir)) return null;
+  const r = await powershell(run, CHECK_OWNER, { POS_TARGET: L.dir, POS_FILE: L.envFile, ...(o.mine ? { POS_INCLUDE_ME: "1" } : {}) });
+  if (r.code !== 0) return `${L.dir} 폴더의 주인을 확인하지 못해 멈췄어요: ${r.stderr.trim().split(/\r?\n/)[0] ?? ""}`;
+  if (r.stdout.trim() !== "foreign") return null;
+  return `${L.dir} 폴더를 관리자가 아닌 계정이 만들어 두어 쓰지 않고 멈췄어요. 폴더의 이름을 바꾼 뒤 다시 하세요. 이 PC에서 전에 FoodBank POS를 썼다면 바꾸지 말고 개발자에게 알려 주세요.`;
+}
 
 /** Get-Service의 상태(Running, Stopped, …). 없는 서비스는 Missing. 표시 언어와 상관없이 영어 이름으로 나온다. */
 export async function serviceState(run: Runner, name: string): Promise<string> {
@@ -232,30 +302,14 @@ export async function serviceState(run: Runner, name: string): Promise<string> {
   return r.stdout.trim() || "Missing";
 }
 
-/** direct 방식 앱이 tailnet 주소에 여는 HTTPS 포트를 Windows 방화벽에서 여는 규칙 이름. */
+/** 예전 버전이 만들던 Windows 방화벽 규칙의 이름. 이제는 밖에서 바로 들어오는 포트가 없어 만들지 않고, 남아 있으면 지운다. */
 export const FIREWALL_RULE = "FoodBankPOS-HTTPS";
 
 /**
- * Windows 방화벽은 서비스가 여는 포트를 묻지 않고 막는다. HTTPS_PORT로 Tailscale 주소(100.64.0.0/10)에서
- * 오는 연결만 받게 규칙을 새로 쓴다(같은 이름이 있으면 지우고 다시). 사무실 LAN이나 인터넷 쪽은 열지 않는다.
- * 프로그램 경로로 묶지 않고 포트와 원격 주소로만 연다.
- */
-export async function allowTailnetHttps(run: Runner, port: number): Promise<boolean> {
-  const r = await powershell(
-    run,
-    `$ErrorActionPreference = 'Stop'
-Get-NetFirewallRule -Name $env:POS_RULE -ErrorAction SilentlyContinue | Remove-NetFirewallRule
-New-NetFirewallRule -Name $env:POS_RULE -DisplayName 'FoodBank POS (Tailscale HTTPS)' -Direction Inbound -Action Allow -Protocol TCP -LocalPort ([int]$env:POS_PORT) -RemoteAddress '100.64.0.0/10' -Profile Any | Out-Null`,
-    { POS_RULE: FIREWALL_RULE, POS_PORT: String(port) },
-  );
-  return r.code === 0;
-}
-
-/**
- * 앱이 만든 방화벽 규칙을 지운다. 설정 파일을 읽지 않고 이름으로 찾아 지운다(설정이 깨졌거나 포트를 바꾼 뒤에도 남지 않게).
+ * 예전 방화벽 규칙을 이름으로 찾아 지운다(설치, 업데이트, 지우기 때).
  * removed: 있어서 지움, none: 원래 없음, failed: 지우지 못함.
  */
-export async function removeTailnetHttps(run: Runner): Promise<"removed" | "none" | "failed"> {
+export async function removeFirewallRule(run: Runner): Promise<"removed" | "none" | "failed"> {
   const r = await powershell(
     run,
     `$rule = Get-NetFirewallRule -Name $env:POS_RULE -ErrorAction SilentlyContinue

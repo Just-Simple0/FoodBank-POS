@@ -2,11 +2,9 @@
 
 사무실 메인 PC(Windows) 한 대에 FoodBank POS를 설치하고, 매일 밤 백업과 업데이트를 하는 방법입니다. 메인 PC는 서버를 겸하면서 여러 직원이 업무를 보는 PC입니다. 다른 PC에는 아무것도 설치하지 않습니다.
 
-> 접속 방식이 PC 등록과 PIN으로 바뀌었습니다([설계 2장](design.md)). 아래에서 설치 마법사와 쉬운 설명서(`guide/메인PC.md`)의 Tailscale 계정과 직원 PC 준비 파일 이야기는 예전 방식 때 쓴 것으로, 설치 마법사를 새로 만들면서 고칩니다. 앱을 여는 주소와 직원을 추가하는 방법은 "메인 PC에서 열기"와 "직원과 PC"를 따르세요.
-
 컴퓨터에 익숙하지 않은 분은 인쇄해서 옆에 두고 따라 할 수 있는 쉬운 설명서를 보세요: [메인 PC 준비하기](guide/메인PC.md), [다른 PC에서 쓰기](guide/직원PC.md). 이 문서는 운영자·개발자용으로 자세히 적은 것입니다.
 
-설치는 GitHub Releases의 **설치 파일(.exe)** 로 합니다. 마법사가 처음 설정과 서비스 등록까지 하고, 업데이트도 책임자 화면에서 누르면 됩니다. 예전 버전에서 Scoop으로 깔았거나 `tailscale serve`를 쓰던 PC는 아래 "예전 설정에서 옮기기"를 먼저 보세요.
+설치는 GitHub Releases의 **설치 파일(.exe)** 로 합니다. 마법사가 처음 설정과 서비스 등록, 다른 PC에서 쓸 준비까지 하고, 업데이트도 책임자 화면에서 누르면 됩니다. 예전 버전에서 Scoop으로 깔았거나 `tailscale serve`를 쓰던 PC는 아래 "예전 설정에서 옮기기"를 먼저 보세요.
 
 개발자가 메인 PC가 아닌 시험 PC에 깔아 합성 데이터로 화면을 확인하는 순서는 [시험 PC에 깔아 보기](try-on-windows.md)에 있습니다. 거기서 쓰는 시험 설치(`/TESTINSTALL=1`, `pos setup --test-install`)는 실제 메인 PC에서 쓰지 마세요.
 
@@ -14,26 +12,32 @@
 
 ## 준비
 
-아래에서 절전 끄기와 Tailscale 준비는 설치 마법사가 물어보면서 대신 합니다(아래 "메인 PC 준비 마법사"). 직접 해 두었으면 건너뜁니다.
+아래에서 절전 끄기와 Tailscale 준비는 설치 마법사가 화면에서 대신 합니다. 직접 해 두었으면 저절로 넘어갑니다.
 
 - 절전·최대 절전을 끄고, Windows 업데이트 재부팅은 업무 시간 밖으로 정하세요.
 - 디스크 암호화(BitLocker)를 켜세요.
 - 자동 백업을 받을 외장 디스크를 꽂아 두세요. 드라이브 문자가 바뀌지 않게 정해 두면 좋습니다(예: `E:`).
-- [Tailscale](https://tailscale.com/download/windows)을 공식 설치 파일로 설치하고, **사무실 공용 계정**으로 로그인하세요. 책임자 본인 계정으로 로그인하면 메인 PC를 쓰는 모든 사람이 책임자가 됩니다.
-- 그 계정의 [Tailscale 관리 콘솔](https://login.tailscale.com/admin/dns) → DNS에서 **MagicDNS**와 **HTTPS 인증서**를 켜세요. 앱이 이 이름으로 HTTPS 인증서를 받습니다.
-- **Run unattended를 켜세요.** Windows의 Tailscale은 기본으로 로그인한 Windows 사용자 안에서 돌아, 그 사람이 로그아웃하거나 PC가 다시 시작되면 끊깁니다. Tailscale 아이콘 → Preferences → **Run unattended**, 또는 `tailscale set --unattended=true`. 켠 Windows 계정이 이 PC의 Tailscale 설정을 갖게 되어 다른 계정에서는 바꿀 수 없으니 관리자 계정에서 켜세요([Tailscale 문서](https://tailscale.com/docs/how-to/run-unattended)).
-- **노드 키 만료를 끄세요.** 기기 로그인(노드 키)은 기본 **180일** 뒤 만료되고, 그러면 모든 직원이 접속하지 못합니다. 관리 콘솔 → [Machines](https://login.tailscale.com/admin/machines) → 메인 PC 줄의 ⋯ → **Disable key expiry**. 믿는 기기에만 쓰는 설정이라 메인 PC만 끕니다. 직원 PC는 그대로 두고, 만료되면 본인이 다시 로그인합니다.
 
-### 메인 PC 준비 마법사(pos prepare)
+### 다른 PC에서 쓰려면: Tailscale
 
-설치 파일이 여는 검은 창(`pos setup`)이 맨 앞에서 차례로 확인합니다. 이미 된 것은 건너뜁니다. 절전 끄기와 Tailscale 설치는 `y`를 눌렀을 때만 하고, 로그인 화면은 Enter를 누르면 엽니다. 로그인되면 Run unattended는 더 묻지 않고 켭니다. 나중에 남은 것만 다시 하려면 관리자 권한 PowerShell에서 `pos prepare`.
+Tailscale은 **메인 PC에만** 깔고, 다른 PC가 여는 앱 주소(`https://<메인 PC 이름>.<tailnet 이름>.ts.net/`)를 만드는 데만 씁니다. 직원의 이름이나 PIN과는 상관없습니다. 없어도 메인 PC에서는 그대로 쓸 수 있습니다.
+
+- [Tailscale](https://tailscale.com/download/windows)을 공식 설치 파일로 설치하고 로그인하세요. 한 사람이 나가도 이어 쓸 수 있게 사무실에서 함께 관리하는 계정이 좋습니다.
+- [Tailscale 관리 콘솔](https://login.tailscale.com/admin/dns) → DNS에서 **MagicDNS**와 **HTTPS 인증서**를 켜세요.
+- **Funnel을 허용하세요.** 앱 주소를 인터넷에 여는 기능입니다([Tailscale 문서](https://tailscale.com/docs/features/tailscale-funnel)). 마법사나 `pos prepare`가 허용하는 페이지를 열어 줍니다. Funnel을 켜고 지키는 일은 앱이 하니 `tailscale funnel` 명령을 직접 칠 필요는 없습니다.
+- **Run unattended를 켜세요.** Windows의 Tailscale은 기본으로 로그인한 Windows 사용자 안에서 돌아, 그 사람이 로그아웃하거나 PC가 다시 시작되면 끊깁니다. 마법사가 로그인 뒤에 켭니다. 직접 하려면 Tailscale 아이콘 → Preferences → **Run unattended**, 또는 `tailscale set --unattended=true`. 켠 Windows 계정이 이 PC의 Tailscale 설정을 갖게 되어 다른 계정에서는 바꿀 수 없으니 관리자 계정에서 켜세요([Tailscale 문서](https://tailscale.com/docs/how-to/run-unattended)).
+- **노드 키 만료를 끄세요.** 기기 로그인(노드 키)은 기본 **180일** 뒤 만료되고, 그러면 다른 PC에서 접속하지 못합니다. 관리 콘솔 → [Machines](https://login.tailscale.com/admin/machines) → 메인 PC 줄의 ⋯ → **Disable key expiry**.
+
+### 마법사를 못 쓸 때(pos prepare)
+
+마법사에서 건너뛴 것을 이어서 하거나 마법사 없이 깔았을 때 관리자 권한 PowerShell에서 `pos prepare`를 합니다. `pos setup`도 맨 앞에서 1~5를 합니다. 이미 된 것은 건너뛰고, 절전 끄기와 Tailscale 설치, 앱 주소 열기는 `y`를 눌렀을 때만 합니다.
 
 1. 절전·최대 절전(전원에 꽂혀 있을 때) 끄기
 2. Tailscale이 없으면 설치: winget의 `Tailscale.Tailscale`, 안 되면 pkgs.tailscale.com의 공식 MSI를 받아 Tailscale Inc. 서명을 확인한 뒤 설치합니다. 서명이 다르면 설치하지 않습니다.
 3. 로그인 화면을 열고 기다린 뒤 Run unattended 켜기
 4. MagicDNS와 HTTPS 인증서: 꺼져 있으면 관리 콘솔의 DNS 페이지를 열고 기다립니다.
 5. 노드 키 만료: 켜져 있으면 관리 콘솔의 Machines 페이지를 열고 기다립니다.
-6. 다른 PC에서 쓰기: `y`를 누르면 Funnel을 허용하는 페이지를 열고, 앱 주소를 연 뒤 답하는지 봅니다(서비스를 등록한 뒤에).
+6. 다른 PC에서 쓰기: Funnel을 허용하는 페이지를 열고, 앱 주소를 연 뒤 답하는지 봅니다.
 
 끝내지 못한 것이 있어도 설치는 이어지고, 남은 일을 화면에 보여 줍니다. 조용한 설치(`/VERYSILENT`), 업데이트, 입력을 받을 수 없는 창에서는 아무것도 묻거나 바꾸지 않습니다.
 
@@ -41,36 +45,40 @@
 
 1. [Releases](https://github.com/Just-Simple0/FoodBank-POS/releases/latest)에서 `FoodBankPOS-Setup-<버전>.exe`를 받습니다. 같은 이름의 `.sha256`과 맞춰 보려면 PowerShell에서 `Get-FileHash .\FoodBankPOS-Setup-<버전>.exe`.
 2. 실행합니다. 코드 서명이 없어 "Windows의 PC 보호" 창이 뜨면 **추가 정보 → 실행**을 누르세요. 관리자 권한을 묻습니다.
-3. 마법사에 첫 책임자의 Tailscale 로그인 계정(예: `manager@example.com`)과 이름, 매일 밤 백업 폴더(외장 디스크 권장)를 적습니다.
-4. 파일을 깐 뒤 검은 창이 열려 `pos setup --service`를 진행합니다(아래 "처음 설정(pos setup)"과 "서비스 등록"의 일). 끝에 **백업 암호**가 나오니 종이에 적어 안전한 곳에 두고 Enter를 누르세요. 이 암호는 어디에도 저장되지 않습니다.
-5. 아래 "메인 PC에서 열기"부터 이어서 합니다.
+3. 마법사에 첫 책임자의 이름과 PIN(숫자 6자리, 두 번), 매일 밤 백업 폴더(외장 디스크 권장)를 적습니다.
+4. 파일을 깐 뒤 같은 창에서 이어집니다: 이 PC 준비(절전 끄기, Tailscale 설치, 다른 PC에서도 쓰기) → Tailscale 로그인 → 관리 콘솔에서 켤 것 → 마무리(아래 "처음 설정(pos setup)"과 "서비스 등록"의 일). 로그인은 건너뛸 수 있고, 그래도 설치는 끝납니다.
+5. **자동 백업 암호**가 나오면 종이에 적어 안전한 곳에 두고 **종이에 적었어요**를 누르세요. 암호는 이 화면과 설정 파일(`pos.env`)에만 있습니다.
+6. **마침**을 누르면 `http://127.0.0.1:3000/`이 열립니다. 바탕화면에도 FoodBank POS 바로가기가 생깁니다.
 
 - 프로그램은 `C:\Program Files\FoodBankPOS`, 설정·데이터·백업·로그는 `C:\ProgramData\FoodBankPOS`에 있습니다. `pos` 명령도 PATH에 올라가 관리자 권한 PowerShell에서 그대로 쓸 수 있습니다(설치 직후 새로 연 창에서).
 - Node.js·PostgreSQL 16·WinSW가 함께 들어 있어 따로 깔 것이 없습니다. PostgreSQL에 필요한 Visual C++ 런타임은 PC에 없거나 오래됐을 때만 설치 중에 함께 깝니다. 깔지 못하면 프로그램 파일을 바꾸지 않고 멈추고, Windows를 다시 시작해야 하면 다시 시작한 뒤 설치 파일을 다시 실행하라고 알립니다. 함께 넣은 프로그램과 라이선스는 설치 폴더의 `THIRD-PARTY.txt`에 있습니다.
-- 처음 설정이 도중에 멈추면 창에 나온 안내대로 고친 뒤 관리자 권한 PowerShell에서 마법사가 알려 준 명령으로 다시 합니다. 설정은 끝나고 서비스 등록만 안 됐다면 `pos service install`, 그 밖에는 `pos setup --service`입니다(창에서 폴더를 치우라고 했다면 먼저 치운 뒤). `pos setup --service`는 서비스 등록만 남았을 때 종료 코드 3으로 끝나 마법사가 이를 구분합니다.
+- 처음 설정이 도중에 멈추면 화면에 까닭이 나옵니다. 고친 뒤 **다시 하기**를 누르거나, 화면이 알려 준 명령을 관리자 권한 PowerShell에서 합니다. 설정은 끝나고 서비스 등록만 안 됐다면 `pos service install`, 그 밖에는 `pos setup --service`입니다. 만들다 만 설정 파일과 데이터 폴더는 지우지 않고 이름에 `.failed-<시각>`을 붙여 둡니다.
+- 설정을 시작하기 전에 **그만두기**를 누르면 프로그램 파일만 깔립니다. 설치 파일을 다시 실행하면 처음부터 이어집니다.
 - 조용히 실행(`/VERYSILENT`)하면 파일만 깔고 처음 설정은 하지 않습니다.
-- 이미 설치된 PC에서 설치 파일을 다시 실행하면 거절합니다. 업데이트는 아래 "업데이트"를 보세요.
+- 이미 설치된 PC에서 설치 파일을 다시 실행하면 거절합니다. 업데이트는 아래 "업데이트"를 보세요. 마무리 도중 전원이 나가 서비스가 등록되지 않은 PC면 거절하지 않고 서비스 등록부터 이어서 합니다. 첫 책임자나 백업 암호를 확인해야 하면 마지막 화면의 **남은 일**에 나옵니다.
+- `C:\ProgramData\FoodBankPOS` 폴더를 관리자가 아닌 계정이 미리 만들어 두었으면 그 안의 것을 쓰지 않고 멈춥니다. FoodBank POS를 처음 까는 PC면 그 폴더의 이름을 바꾸고 다시 하세요.
 
 ## 처음 설정(pos setup)
 
 마법사가 대신 실행합니다. 마법사 없이 조용히 깔았거나(`/VERYSILENT`) 처음 설정이 도중에 멈췄을 때 직접 실행합니다.
 
 ```powershell
-pos setup --manager 책임자계정@example.com --name 이름 --backup-dir E:\FoodBankPOS-backup
+pos setup --name 이름 --backup-dir E:\FoodBankPOS-backup
 ```
 
-- `--manager`: 첫 책임자의 Tailscale 로그인 계정. 빼면 물어봅니다.
-- `--backup-dir`: 자동 백업 폴더(외장 디스크 권장). **폴더를 미리 만들어 두세요.** 빼면 메인 PC 안(`%ProgramData%\FoodBankPOS\backups`)에 둡니다.
+- `--name`: 첫 책임자의 이름. 빼면 물어봅니다. PIN은 명령에 적지 않고 물어보면 넣습니다(화면에 보이지 않음). 물어볼 수 없는 창이면 PIN 없이 만들고, 나중에 `pos reset-pin`으로 정합니다.
+- `--backup-dir`: 자동 백업 폴더(외장 디스크 권장). **폴더를 미리 만들어 두세요.** 빼면 메인 PC 안(`%ProgramData%\FoodBankPOS\backups`)에 둡니다. 이름에 따옴표나 `#`은 쓸 수 없습니다.
+  - 다른 폴더(외장 디스크 포함)의 권한은 앱이 바꾸지 않습니다. 직원의 표준 계정이 백업 파일을 지울 수 있는지 폴더 속성 → 보안에서 보고, 지울 수 있으면 Administrators와 SYSTEM만 남기세요. 외장 디스크가 exFAT면 권한을 걸 수 없으니 NTFS로 포맷하거나 디스크를 따로 보관하세요.
 - 포트를 바꿔야 하면 `--pg-port`(PostgreSQL, 기본 5432), `--port`(앱, 기본 3000).
 
 하는 일:
 
-1. `%ProgramData%\FoodBankPOS\`를 만들고 관리자 권한과 SYSTEM만 읽을 수 있게 막습니다(설치하는 동안만 설치한 계정도 씁니다).
+1. `%ProgramData%\FoodBankPOS\`를 만들고 관리자 권한과 SYSTEM만 읽을 수 있게 막습니다(설치하는 동안만 설치한 계정도 씁니다). 안의 것까지 주인을 Administrators로 바꿉니다.
 2. 이 앱 전용 PostgreSQL 데이터 폴더(`pgdata`)를 만들고, 이 PC 안(127.0.0.1)에서만 접속을 받게 합니다.
 3. 앱 계정(`pos`)과 DB(`foodbank_pos`)를 만들고, 설정 파일 `pos.env`를 씁니다. DB 관리자(`postgres`) 암호는 어디에도 남기지 않습니다.
 4. DB 구조를 적용하고 첫 책임자 계정을 만듭니다.
 
-마지막에 **자동 백업 암호**를 한 번 보여 줍니다. 1번 폴더에서 설치한 계정의 권한을 빼지 못하면 암호는 보여 주되 실패로 끝나고, `pos service install`이 등록 전에 다시 막아 봅니다(막지 못하면 등록하지 않음). 설정이 중간에 멈춰도 그 권한은 빼고 끝나며, 그것마저 안 되면 따로 알려 줍니다. 종이에 적어 메인 PC와 떨어진 곳에 보관하세요. 메인 PC가 망가지면 이 암호 없이는 백업을 풀 수 없습니다.
+마지막에 **자동 백업 암호**를 한 번 보여 줍니다(마법사로 깔면 마법사 화면에만). 1번 폴더에서 설치한 계정의 권한을 빼지 못하면 암호는 보여 주되 실패로 끝나고, `pos service install`이 등록 전에 다시 막아 봅니다(막지 못하면 등록하지 않음). 설정이 중간에 멈춰도 그 권한은 빼고 끝나며, 그것마저 안 되면 따로 알려 줍니다. 종이에 적어 메인 PC와 떨어진 곳에 보관하세요. 메인 PC가 망가지면 이 암호 없이는 백업을 풀 수 없습니다.
 
 ## 서비스 등록
 
@@ -82,29 +90,48 @@ pos service install
 
 - PostgreSQL(`FoodBankPOS-PostgreSQL`)과 앱(`FoodBankPOS`)이 Windows 서비스로 등록되고, PC를 켜면 자동으로 시작합니다. 앱은 비정상으로 끝나면 다시 시작합니다. PostgreSQL에도 같은 복구 설정을 걸어 보고, 걸지 못하면 화면에 알려 줍니다(서비스 관리자의 복구 탭에서 정할 수 있습니다).
 - 두 서비스는 SYSTEM 계정으로 돌고, 설치 폴더(`C:\Program Files\FoodBankPOS`)의 프로그램만 씁니다. 등록하기 전에 그 폴더를 관리자와 SYSTEM만 고칠 수 있게 막고, 막지 못하면 등록하지 않습니다.
+- 두 서비스 모두 이 PC 안(127.0.0.1)에서만 열려 Windows 방화벽은 열지 않습니다. 예전 버전이 만든 규칙(`FoodBankPOS-HTTPS`)이 있으면 설치하거나 업데이트할 때 지웁니다.
 - 앱 로그: `%ProgramData%\FoodBankPOS\logs\`
 - 상태 보기: `pos service status`(두 서비스 상태, 앱 응답, 마지막 자동 백업)
 
 ## 메인 PC에서 열기
 
-메인 PC의 브라우저에서 `http://127.0.0.1:3000/`을 엽니다(`pos.env`의 `PORT`를 바꿨으면 그 번호). 메인 PC는 등록할 것이 없습니다. 이 주소는 메인 PC 안에서만 열립니다.
+바탕화면의 **FoodBank POS**를 열거나 메인 PC의 브라우저에서 `http://127.0.0.1:3000/`을 엽니다(`pos.env`의 `PORT`를 바꿨으면 그 번호). 메인 PC는 등록할 것이 없습니다. 이 주소는 메인 PC 안에서만 열립니다. `localhost`로 열어도 이 주소로 넘어갑니다. 크롬이나 엣지에서 `localhost` 주소를 앱으로 설치해 두었다면 지우고 이 주소에서 다시 설치하세요.
 
-처음에는 첫 책임자에게 PIN이 없습니다. 관리자 권한 PowerShell에서 임시 PIN을 만듭니다.
+이름을 고르고 설치할 때 정한 PIN을 넣습니다. PIN 없이 설정했거나 잊었으면 관리자 권한 PowerShell에서 임시 PIN을 만듭니다.
 
 ```powershell
 pos reset-pin                    # 책임자를 고르면 임시 PIN을 한 번 보여 줍니다
 pos create-manager --name 이름   # 책임자를 더 만들 때(PIN을 물어봅니다)
 ```
 
-이름을 고르고 임시 PIN을 넣으면 자기 PIN으로 바꾸게 됩니다. 유일한 책임자가 PIN을 잊었거나 5번 틀려 잠겼을 때도 `pos reset-pin`으로 풉니다.
+임시 PIN으로 들어가면 자기 PIN으로 바꾸게 됩니다. 책임자가 혼자인데 PIN을 잊었거나 5번 틀려 잠겼을 때도 메인 PC의 관리자 권한 PowerShell에서 `pos reset-pin`으로 임시 PIN을 만듭니다.
+
+## 다른 PC에서 쓰는 앱 주소
+
+다른 PC가 여는 앱 주소는 **기본으로 꺼져 있습니다**. 마법사의 **다른 PC에서도 쓰기**나 `pos prepare`에서 켭니다. 켜고 끄기만 하려면:
+
+```powershell
+pos public-access on     # 열기
+pos public-access off    # 닫기. 다른 PC에서는 바로 못 씁니다
+```
+
+- 설정 파일의 `PUBLIC_ACCESS=on|off`에 적고 앱을 다시 시작합니다. 끈 것은 앱이 저절로 켜지 않습니다.
+- 켜 두면 앱이 30초마다 보고, 끊겼으면 다시 엽니다. 앱을 멈추거나 업데이트하는 동안에는 닫혀 있다가, 앱이 켜지면(PC를 켤 때도) 저절로 다시 열립니다.
+- 켜 둔 뒤에 Tailscale 관리 콘솔에서 HTTPS나 Funnel 허용을 끄면 관리 → PC에 까닭이 나옵니다. `pos prepare`로 다시 허용하세요.
+- `pos public-access off`가 "다른 Funnel이 열려 있어"라고 하면 앱이 켠 것이 아닌 설정이 443번에 남아 있는 것입니다. `tailscale funnel status`로 보고, 쓰지 않는 것이면 끄세요.
+- **Tailscale 계정이나 메인 PC의 이름을 바꾸면 앱 주소도 바뀝니다.** 앱은 새 주소로 저절로 옮겨 가지만, 다른 PC는 옛 주소로 들어올 수 없고 새 주소에서 다시 등록해야 합니다. 되도록 바꾸지 마세요.
+- 이 PC에서 `tailscale serve`나 `tailscale funnel`로 443번에 다른 것을 열어 두었으면 앱이 덮어쓰지 않고 열지 않습니다. `tailscale serve status`로 확인하세요.
+- 3000번은 메인 PC 안에서만 쓰는 포트입니다. `tailscale serve`(`--tcp` 포함)나 `tailscale funnel`로 잇지 마세요. 이으면 관리 → PC에 **위험**으로 나옵니다.
+- 처음 여는 이름은 인터넷에 퍼지는 데 10분쯤 걸릴 수 있습니다.
 
 ## 직원과 PC
 
 - **직원 추가**: 책임자가 관리 → 직원에서 이름, 역할, 임시 PIN(숫자 6자리)으로 만들고 PIN을 직접 알려 줍니다. 직원은 처음 들어올 때 자기 PIN으로 바꿉니다.
 - **이름이 바뀌었거나 그만두었을 때**: 직원의 판에서 이름을 바꾸면 지난 기록도 새 이름으로 보입니다. 잠깐 쉬면 **사용 중지**, 다시 오면 **사용 재개**를 누릅니다. 그만두었거나 잘못 추가했으면 **삭제**합니다. 삭제는 되돌릴 수 없고, 지난 기록에는 이름이 남습니다.
-- **다른 PC**: 책임자가 만든 등록 링크를 그 PC에서 한 번 열거나 등록 번호를 넣으면 등록됩니다. 설치할 것도 Tailscale 계정도 없습니다. 등록할 때 **여러 직원**이 쓰는지 **책임자만** 쓰는지 고르고, 나중에 PC의 판에서 바꿀 수 있습니다. 브라우저 기록을 지웠거나 PC를 바꿨으면 그 PC의 판에서 **다시 등록**을 누릅니다. 잃어버렸거나 안 쓰는 PC는 관리 → PC에서 중지하거나 삭제합니다. 먼저 메인 PC의 관리자 권한 PowerShell에서 `pos prepare`로 앱 주소를 열어야 합니다(기본은 꺼져 있습니다). 닫을 때는 `pos public-access off`.
+- **다른 PC**: 책임자가 만든 등록 링크를 그 PC에서 한 번 열거나 등록 번호를 넣으면 등록됩니다. 설치할 것도 Tailscale 계정도 없습니다([다른 PC에서 쓰기](guide/직원PC.md)). 등록할 때 **여러 직원**이 쓰는지 **책임자만** 쓰는지 고르고, 나중에 PC의 판에서 바꿀 수 있습니다. 브라우저 기록을 지웠거나 PC를 바꿨으면 그 PC의 판에서 **다시 등록**을 누릅니다. 잃어버렸거나 안 쓰는 PC는 관리 → PC에서 중지하거나 삭제합니다.
 - **잠금**: 다 쓰면 화면의 **잠금**을 누릅니다. 손대지 않으면 담당자는 10분, 책임자는 5분 뒤 저절로 잠깁니다. PIN을 5번 틀리면 그 직원은 잠기고 책임자에게 알림이 가니, 본인이 맞으면 **잠금 풀기**나 새 임시 PIN을 줍니다.
-- **Windows 계정**: 메인 PC에서 직원은 표준 계정(관리자 아님)으로 씁니다. 관리자 계정과 암호는 운영자만 압니다. 설정 파일(DB 암호, 백업 암호)·데이터·백업 폴더는 관리자와 SYSTEM만 읽을 수 있어, 표준 계정으로는 열리지 않습니다.
+- **Windows 계정**: 메인 PC에서 직원은 표준 계정(관리자 아님)으로 씁니다. 관리자 계정과 암호는 운영자만 압니다. 설정 파일(DB 암호, 백업 암호)·데이터와 메인 PC 안의 백업 폴더(`C:\ProgramData\FoodBankPOS`)는 관리자와 SYSTEM만 읽을 수 있어, 표준 계정으로는 열리지 않습니다.
 
 ## 예전 설정에서 옮기기
 
@@ -112,13 +139,14 @@ pos create-manager --name 이름   # 책임자를 더 만들 때(PIN을 물어�
 
 ### Tailscale 계정으로 들어가던 버전에서 업데이트했을 때
 
-업데이트하면 예전 주소(`https://<메인 PC 이름>.<tailnet 이름>.ts.net/`)로는 열리지 않습니다. 고객, 상품, 기록과 직원의 PIN은 그대로입니다.
+업데이트하면 다른 PC에서 쓰던 예전 주소로는 바로 열리지 않습니다. 직원 PC에 깔았던 Tailscale과 `직원PC-준비.cmd`는 이제 쓰지 않으니 지워도 됩니다. 고객, 상품, 기록과 직원의 PIN은 그대로입니다.
 
 1. 메인 PC에서 `http://127.0.0.1:3000/`을 엽니다. PIN이 있는 직원은 이름을 고르고 하던 대로 넣습니다.
 2. 책임자에게 PIN이 없으면 `pos reset-pin`으로 만듭니다.
 3. 승인을 기다리던 계정과 사무실 공용 계정은 사용 중지로 바뀌어 있습니다. 더 쓸 사람은 관리 → 직원에서 다시 사용하게 하고 임시 PIN을 줍니다. 안 쓰는 것은 삭제해도 됩니다.
+4. 다른 PC에서도 쓰려면 `pos prepare`를 하고, PC마다 등록합니다(위 "직원과 PC").
 
-`pos.env`의 `HTTPS_PORT`, `MAX_DEVICES_PER_USER`, `PUBLIC_HOST` 줄은 이제 앱이 보지 않습니다. 남아 있어도 됩니다.
+`pos.env`의 `HTTPS_PORT`, `MAX_DEVICES_PER_USER`, `PUBLIC_HOST`, `PUBLIC_URL` 줄은 이제 앱이 보지 않습니다. 남아 있어도 됩니다.
 
 ### serve 설정이 남아 있을 때(`IDENTITY_MODE=serve`)
 
@@ -135,7 +163,7 @@ pos create-manager --name 이름   # 책임자를 더 만들 때(PIN을 물어�
 
 1. `pos.env`의 `HOST`를 `127.0.0.1`로 바꿉니다. `IDENTITY_MODE=direct` 줄은 그대로 둬도 되고 지워도 됩니다.
 2. `Restart-Service FoodBankPOS`를 실행하고 메인 PC에서 `http://127.0.0.1:3000/`이 열리는지 봅니다.
-3. 예전 방식으로 열던 방화벽 규칙(`PORT` 번호를 직접 연 규칙)이 있으면 지웁니다.
+3. 손으로 만든 방화벽 규칙(`PORT` 번호를 직접 연 규칙)이 있으면 지웁니다.
 
 ### Scoop으로 깔았을 때
 
@@ -184,6 +212,8 @@ pos update             # 업데이트
 
 - 앱을 먼저 멈추는 것은 백업 뒤에 들어온 기록이 업데이트 전 백업에서 빠지지 않게 하려는 것입니다. 서비스가 아니라 `pos start`로 직접 띄운 창이 있으면(설정한 주소와 이 PC 안 주소 모두 확인) 업데이트하지 않으니 그 창을 먼저 닫으세요. 백업이 실패하면 설치 파일을 실행하지 않고 앱을 다시 켭니다. 업데이트 전에 앱이 멈춰 있었다면 멈춘 채로 둡니다.
 - DB는 자동으로 덮어쓰지 않으니, 되돌린 뒤 필요하면 아래 되살리기 방법으로 업데이트 전 백업을 되살리세요. 명령이 그 방법을 화면에 함께 보여 줍니다.
+- 업데이트한 뒤 들어올 수 있는 책임자가 없으면(PIN이 없음) `pos migrate`와 `pos update`가 `pos reset-pin`을 하라고 알려 줍니다.
+- 새 버전이 쓰던 DB는 예전 버전으로 열지 않습니다. 앱이 시작하지 않고 로그에 까닭이 남습니다. 새 버전을 다시 깔거나, 업데이트 전 백업을 되살리세요.
 - 화면에서 띄운 업데이트가 진행 중이면 `pos update`는 아무것도 바꾸지 않고 끝나니, 끝난 뒤 다시 하세요(반대로 `pos update`가 도는 동안에는 화면에서 누를 수 없습니다).
 - 확인을 끄려면 `pos.env`에 `UPDATE_CHECK=off`를 넣고 `Restart-Service FoodBankPOS`.
 - PostgreSQL은 큰 버전(16)이 바뀌지 않습니다. 설치 파일에는 16의 작은 버전만 들어갑니다.
@@ -216,27 +246,30 @@ pos update             # 업데이트
   if ($LASTEXITCODE -ne 0) { throw "지금 DB를 비우지 못해 멈췄어요." }
   & "$pg\pg_restore.exe" --single-transaction --exit-on-error --no-owner -h 127.0.0.1 -p 5432 -U pos -d foodbank_pos $dump
   if ($LASTEXITCODE -ne 0) { throw "되살리지 못했어요. 앱은 멈춘 채로 두고 아래 안내를 보세요." }
+  & $pos after-restore            # DB 구조를 이 버전에 맞추고, 메인 PC 말고 모든 PC를 중지한다
+  if ($LASTEXITCODE -ne 0) { throw "되살린 DB를 이 버전에 맞추지 못했어요. 앱은 멈춘 채로 두고 개발자에게 알려 주세요. 풀어 낸 파일($dump)은 지우지 않았어요." }
   Start-Service FoodBankPOS
   (Get-Service FoodBankPOS).WaitForStatus("Running", "00:00:30")
   Remove-Item $dump
-  "되살렸어요."
+  "되살렸어요. 책임자가 관리 → PC에서 쓰는 PC를 재연결하고, 관리 → 직원에서 그만둔 사람을 다시 지워 주세요."
 }
 ```
+
+**되살린 뒤에 꼭 할 일**: PC 등록, 직원, PIN은 백업한 때로 돌아갑니다. 그 뒤에 삭제한 PC와 직원도 다시 들어 있습니다. 그래서 `pos after-restore`가 메인 PC 말고 모든 PC를 중지하고 등록 링크와 열린 세션을 끝냅니다. 책임자가 PC 탭에서 재연결하고, 직원 탭에서 그만둔 사람을 다시 지워 주세요. 관리 → 알림에도 같은 안내가 나옵니다.
 
 - 풀어 낸 `.dump`는 **암호화되지 않은 파일**입니다. 외장 디스크(권한을 걸 수 없는 exFAT일 수 있음)가 아니라 메인 PC의 내 문서에 풀고, 되살린 뒤 바로 지우세요.
 - `decrypt-backup`은 백업 암호를 묻습니다(자동 백업은 `pos setup`에서 적어 둔 암호, 앱 화면에서 내보낸 백업은 그때 정한 암호).
 - `psql`·`pg_restore`는 `pos` 계정 암호를 묻습니다. `pos.env`의 `DATABASE_URL`에 있습니다(`postgres://pos:<암호>@…`).
 - `DROP SCHEMA`는 지금 DB의 표를 모두 지웁니다. 백업보다 새 버전에서 생긴 표가 남지 않게 하려는 것입니다. 그래서 바로 앞의 `pos backup`을 꼭 하세요.
-- `pg_restore`는 하나라도 실패하면 전부 되돌립니다. 이때는 DB가 빈 상태이고, 블록은 앱을 다시 켜지 않고 `.dump`도 남겨 둡니다. 그 `.dump`를 지운 뒤 앞에서 받은 `pos backup` 파일로 같은 순서를 다시 하세요. 그래도 안 되면 앱을 켜지 말고 개발자에게 알려 주세요.
+- `pg_restore`는 하나라도 실패하면 전부 되돌립니다. 이때는 DB가 빈 상태이고, 블록은 앱을 다시 켜지 않고 `.dump`도 남겨 둡니다. 그 `.dump`를 지운 뒤 앞에서 받은 `pos backup` 파일로 같은 순서를 다시 하세요. 빈 DB는 백업할 수 없으니 이번에는 블록에서 `& $pos backup` 줄과 바로 다음 줄을 빼고 붙여 넣습니다. 그래도 안 되면 앱을 켜지 말고 개발자에게 알려 주세요.
 - 되살리기는 됐는데 앱이 30초 안에 켜지지 않으면 `.dump`를 남기고 "되살렸어요"를 보이지 않습니다. 로그(`C:\ProgramData\FoodBankPOS\logs`)를 보고 개발자에게 알려 주세요.
-
-- PC 등록, 직원, PIN도 백업한 때의 것으로 돌아갑니다. 되살린 뒤 PC 목록과 직원 목록을 꼭 확인하세요.
+- 업데이트 전 백업처럼 옛 구조의 백업도 이 순서로 됩니다. `pos after-restore`가 구조를 맞춥니다. 이것이 실패하면 앱을 켜지 않고 `.dump`도 지우지 않습니다. 까닭을 고친 뒤 `pos after-restore`, `Start-Service FoodBankPOS`를 차례로 하고, 다 되면 `.dump`를 지우세요.
 
 ## 지우기
 
-`pos service uninstall`은 서비스 등록만 지웁니다. 데이터(`%ProgramData%\FoodBankPOS\`)와 백업은 남습니다.
+`pos service uninstall`은 앱이 켠 Funnel을 끄고 서비스 등록만 지웁니다. 데이터(`%ProgramData%\FoodBankPOS\`)와 백업은 남습니다.
 
-프로그램을 지우려면 설정 → 앱 → FoodBank POS → 제거. 서비스 등록과 프로그램 파일만 지우고 데이터·설정·백업은 남깁니다. 다시 깔면 남은 데이터로 서비스만 다시 등록합니다. 데이터까지 없애려면 지운 뒤 `C:\ProgramData\FoodBankPOS`를 직접 지우세요(백업 파일을 먼저 옮겨 두세요).
+프로그램을 지우려면 설정 → 앱 → FoodBank POS → 제거. 서비스 등록과 프로그램 파일, 설치할 때 만든 바탕화면 바로가기만 지우고 데이터·설정·백업은 남깁니다. 다시 깔면 남은 데이터로 서비스만 다시 등록합니다. 그사이 버전이 올라 DB 구조가 다르면 먼저 백업 폴더에 백업(`foodbank-pos-update-….posbak`)을 받은 뒤에 맞춥니다. 외장 디스크가 빠지는 등 백업하지 못하면 구조를 바꾸지 않고 멈춥니다. 데이터까지 없애려면 지운 뒤 `C:\ProgramData\FoodBankPOS`를 직접 지우세요(백업 파일을 먼저 옮겨 두세요).
 
 ## 릴리스 만들기(개발자)
 

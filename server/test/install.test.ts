@@ -9,7 +9,7 @@ import { ConfigError, loadConfig, parseBackupAt } from "../src/config.js";
 import { APP_SERVICE, PG_SERVICE, serviceInstall, serviceUninstall, winswXml, type ServiceDeps } from "../src/ops/service.js";
 import { APP_DB, APP_ROLE, EXIT_SERVICE_PENDING, runSetup, setupThenService, type SetupDeps } from "../src/ops/setup.js";
 import net from "node:net";
-import { appHosts, dataLayout, exeInstall, FIREWALL_RULE, generateSecret, LAYOUT_MARKER, listeningOnAny, portInUse, PS_UTF8, renderEnvFile, waitForHealth, type InstallPaths, type RunOptions, type Runner } from "../src/ops/system.js";
+import { appHosts, dataLayout, exeInstall, FIREWALL_RULE, generateSecret, LAYOUT_MARKER, listeningOnAny, portInUse, PS_UTF8, renderEnvFile, setEnvValue, waitForHealth, type InstallPaths, type RunOptions, type Runner } from "../src/ops/system.js";
 import { fetchLatestVersion, INSTALLER_ARGS, installerName, isNewer, parseVersion, restoreSteps, runUpdate, type UpdateDeps } from "../src/ops/update.js";
 
 /**
@@ -39,15 +39,19 @@ const script = (c: Call) => {
   return s.slice(PS_UTF8.length);
 };
 const isPs = (c: Call, needle: string) => c.cmd === "powershell.exe" && script(c).includes(needle);
+/** 설치 폴더 막기. 데이터 폴더와 달리 Users에게 읽기를 준다. */
+const isLock = (c: Call) => isPs(c, "S-1-5-32-545");
 /** 실행 파일 이름(.exe 없이). Windows에서는 exe()가 .exe를 붙인다. */
 const base = (cmd: string) => cmd.split(/[\\/]/).pop()!.replace(/\.exe$/i, "");
 const label = (c: Call): string => {
   if (c.cmd !== "powershell.exe") return `${base(c.cmd)} ${c.args.join(" ")}`;
   const s = script(c);
   if (s.includes("IsInRole")) return "ps:elevated";
-  if (s.includes("/setowner")) return "ps:lock";
+  if (s.includes("GetOwner") && !s.includes("SetAccessRuleProtection")) return "ps:owner";
+  // 설치 폴더만 Users에게 읽기를 준다.
+  if (s.includes("S-1-5-32-545")) return "ps:lock";
   if (s.includes("SetAccessRuleProtection")) return "ps:protect";
-  if (s.includes("New-NetFirewallRule")) return `ps:firewall ${c.opts?.env?.POS_PORT}`;
+  assert.ok(!s.includes("New-NetFirewallRule"), "방화벽은 열지 않는다");
   if (s.includes("Remove-NetFirewallRule")) return "ps:firewall-remove";
   if (s.includes("Start-Service")) return `ps:start ${c.opts?.env?.POS_SERVICE}`;
   if (s.includes("Stop-Service")) return `ps:stop ${c.opts?.env?.POS_SERVICE}`;
@@ -139,6 +143,18 @@ describe("도구", () => {
     assert.throws(() => renderEnvFile([{ key: "lower", value: "1" }]));
   });
 
+  it("설정 파일의 한 줄만 바꾸고 나머지는 그대로 둔다", () => {
+    const file = path.join(tmp, "pos.env");
+    fs.writeFileSync(file, "# 설명 PUBLIC_ACCESS=on\r\nBACKUP_PASSWORD=abc\r\nPUBLIC_ACCESS=off\r\n\r\n# 끝\r\nPUBLIC_ACCESS = off\r\n");
+    setEnvValue(file, "PUBLIC_ACCESS", "on");
+    assert.equal(fs.readFileSync(file, "utf8"), "# 설명 PUBLIC_ACCESS=on\r\nBACKUP_PASSWORD=abc\r\nPUBLIC_ACCESS=on\r\n\r\n# 끝\r\n");
+    fs.writeFileSync(file, "PORT=3000\n");
+    setEnvValue(file, "PUBLIC_ACCESS", "off");
+    assert.equal(fs.readFileSync(file, "utf8"), "PORT=3000\r\nPUBLIC_ACCESS=off\r\n");
+    assert.deepEqual(fs.readdirSync(tmp), ["pos.env"]);
+    assert.throws(() => setEnvValue(file, "PUBLIC_ACCESS", "on\nPORT=1"));
+  });
+
   it("설정·데이터 폴더는 ProgramData 아래", () => {
     const L = dataLayout({ ProgramData: "C:\\ProgramData" });
     assert.equal(L.envFile, "C:\\ProgramData\\FoodBankPOS\\pos.env");
@@ -220,7 +236,7 @@ describe("pos setup", () => {
   function setupDeps(over: Partial<SetupDeps> = {}, handler?: (c: Call) => Partial<{ code: number; stdout: string }> | void) {
     const g = fakeInstall(path.join(tmp, "Program Files", "FoodBankPOS"));
     const provisioned: string[] = [];
-    const prepared: { url: string; login: string; name: string }[] = [];
+    const prepared: { url: string; name: string; pin: string | null }[] = [];
     const out: string[] = [];
     const errs: string[] = [];
     const fake = fakeRunner((c) => {
@@ -263,7 +279,7 @@ describe("pos setup", () => {
 
   it("--test-install이면 설정 파일에 시험 설치 표시를 남긴다", async () => {
     const t = setupDeps();
-    assert.equal(await runSetup({ manager: "m@example.com", backupDir: path.join(tmp, "b"), testInstall: true }, t.deps), 0, t.errs.join("\n"));
+    assert.equal(await runSetup({ name: "관리 예시", backupDir: path.join(tmp, "b"), testInstall: true }, t.deps), 0, t.errs.join("\n"));
     const env = parseEnv(fs.readFileSync(dataLayout(t.deps.env).envFile, "utf8"));
     assert.equal(env.POS_TEST_INSTALL, "1");
     assert.ok(t.out.some((l) => l.includes("시험 설치")));
@@ -272,7 +288,7 @@ describe("pos setup", () => {
   it("설치 폴더 막기 → 폴더 권한 → initdb → 임시 시작 → DB·설정 파일 → 마이그레이션·책임자 → 멈춤", async () => {
     const backupDir = path.join(tmp, "ext-backup");
     const t = setupDeps();
-    const code = await runSetup({ manager: "Manager@Example.com", name: "관리 예시", backupDir }, t.deps);
+    const code = await runSetup({ name: " 관리  예시 ", backupDir }, t.deps);
     assert.equal(code, 0, t.errs.join("\n"));
     const L = dataLayout(t.deps.env);
     assert.deepEqual(
@@ -296,14 +312,15 @@ describe("pos setup", () => {
     assert.equal(env.DATABASE_URL, `postgres://${APP_ROLE}:${t.provisioned[0]}@127.0.0.1:5432/${APP_DB}`);
     assert.equal(env.BACKUP_DIR, backupDir);
     assert.match(env.BACKUP_PASSWORD ?? "", /^[A-Za-z0-9]{24}$/);
-    // 앱은 127.0.0.1에만 연다. 없앤 방식 설정(IDENTITY_MODE)은 쓰지 않는다. HTTPS_PORT는 방화벽 규칙(service install)만 본다.
+    // 앱은 127.0.0.1에만 연다. 없앤 설정(IDENTITY_MODE, HTTPS_PORT)은 쓰지 않는다. 다른 PC에서 쓰는 주소는 꺼 둔 채로 적는다.
     assert.equal(env.IDENTITY_MODE, undefined);
     assert.equal(env.HOST, "127.0.0.1");
-    assert.equal(env.HTTPS_PORT, "443");
+    assert.equal(env.HTTPS_PORT, undefined);
+    assert.deepEqual([env.PUBLIC_ACCESS, env.PUBLIC_PORT], ["off", "3001"]);
     assert.equal(loadConfig({ ...env }).publicAccess, false);
     const out = t.out.join("\n");
     assert.match(out, /pos reset-pin/);
-    assert.match(out, /http:\/\/localhost:3000\//);
+    assert.match(out, /http:\/\/127\.0\.0\.1:3000\//);
     assert.doesNotMatch(out, /tailscale serve/);
     // 시험 설치 표시는 --test-install로만 남는다.
     assert.equal(env.POS_TEST_INSTALL, undefined);
@@ -311,9 +328,26 @@ describe("pos setup", () => {
     assert.ok(fs.existsSync(backupDir));
     // 관리자 암호 파일은 남지 않는다.
     assert.deepEqual(fs.readdirSync(L.dir).filter((f) => f.startsWith(".setup-")), []);
-    assert.deepEqual(t.prepared, [{ url: env.DATABASE_URL, login: "manager@example.com", name: "관리 예시" }]);
+    assert.deepEqual(t.prepared, [{ url: env.DATABASE_URL, name: "관리 예시", pin: null }]);
     // 백업 암호를 한 번 보여 준다.
     assert.ok(t.out.some((l) => l.includes(env.BACKUP_PASSWORD!)));
+  });
+
+  it("창에서 하면 이름과 PIN을 묻고, 다른 PC에서도 쓰겠다고 하면 그렇게 적는다. PIN은 화면에 남지 않는다", async () => {
+    const pins = ["123456", "482915", "482916", "482915", "482915"];
+    const t = setupDeps({ ask: async (q) => (/이름/.test(q) ? "관리 예시" : ""), askHidden: async () => pins.shift() ?? "" });
+    assert.equal(await runSetup({ publicAccess: true, appPort: 3001 }, t.deps), 0, t.errs.join("\n"));
+    assert.deepEqual(t.prepared.map((p) => [p.name, p.pin]), [["관리 예시", "482915"]]);
+    const env = parseEnv(fs.readFileSync(dataLayout(t.deps.env).envFile, "utf8"));
+    assert.deepEqual([env.PUBLIC_ACCESS, env.PORT, env.PUBLIC_PORT], ["on", "3001", "3002"]);
+    assert.ok(loadConfig({ ...env }).publicAccess);
+    assert.ok(![...t.out, ...t.errs].join("\n").includes("482915"));
+    assert.doesNotMatch(t.out.join("\n"), /pos reset-pin/);
+
+    fs.rmSync(dataLayout(t.deps.env).dir, { recursive: true });
+    const bad = setupDeps({ ask: async () => "관리 예시", askHidden: async () => "111111" });
+    assert.equal(await runSetup({}, bad.deps), 2);
+    assert.ok(!fs.existsSync(dataLayout(bad.deps.env).dir));
   });
 
   it("이미 설정돼 있거나 데이터 폴더가 있으면 아무것도 바꾸지 않는다", async () => {
@@ -321,34 +355,62 @@ describe("pos setup", () => {
     const L = dataLayout(t.deps.env);
     fs.mkdirSync(L.dir, { recursive: true });
     fs.writeFileSync(L.envFile, "DATABASE_URL=postgres://pos:x@127.0.0.1/pos\n");
-    assert.equal(await runSetup({ manager: "m@example.com", backupDir: path.join(tmp, "b") }, t.deps), 1);
+    assert.equal(await runSetup({ name: "관리 예시", backupDir: path.join(tmp, "b") }, t.deps), 1);
     assert.equal(fs.readFileSync(L.envFile, "utf8"), "DATABASE_URL=postgres://pos:x@127.0.0.1/pos\n");
 
     fs.rmSync(L.envFile);
     fs.mkdirSync(L.pgdata);
     fs.writeFileSync(path.join(L.pgdata, "PG_VERSION"), "16\n");
     const t2 = setupDeps();
-    assert.equal(await runSetup({ manager: "m@example.com", backupDir: path.join(tmp, "b") }, t2.deps), 1);
+    assert.equal(await runSetup({ name: "관리 예시", backupDir: path.join(tmp, "b") }, t2.deps), 1);
     assert.ok(!t2.calls.some((c) => base(c.cmd) === "initdb"));
   });
 
-  it("관리자 권한이 아니거나, 포트를 쓰고 있거나, 책임자 계정이 없으면 시작하지 않는다", async () => {
+  it("관리자가 아닌 계정이 데이터 폴더를 먼저 만들어 두었으면 그 안의 것을 쓰지 않고 멈춘다", async () => {
+    const foreign = (c: Call) => (label(c) === "ps:owner" ? { stdout: "foreign\r\n" } : undefined);
+    const t = setupDeps({}, foreign);
+    const L = dataLayout(t.deps.env);
+    fs.mkdirSync(L.dir, { recursive: true });
+    fs.writeFileSync(L.envFile, "PG_DUMP_BIN=C:\\x\\y.exe\n");
+    const o = { name: "관리 예시", backupDir: path.join(tmp, "b") };
+    assert.equal(await runSetup(o, t.deps), 1);
+    assert.match(t.errs.join("\n"), /관리자가 아닌 계정이 만들어 두어/);
+    assert.deepEqual(t.calls.map(label), ["ps:elevated", "ps:owner"]);
+    // 표준 계정이 아니라 설치하는 계정 본인이 주인이어도 처음 설치에서는 받지 않는다.
+    assert.equal(t.calls[1]!.opts?.env?.POS_INCLUDE_ME, undefined);
+
+    // 처음에 볼 때는 없었는데 만들기 직전에 생긴 것도 본다.
+    fs.rmSync(L.dir, { recursive: true });
+    const late = setupDeps({ prepare: async () => void fs.mkdirSync(L.dir) }, foreign);
+    assert.equal(await runSetup(o, late.deps), 1);
+    assert.ok(!late.calls.some((c) => label(c) === "ps:protect"));
+    assert.deepEqual(fs.readdirSync(L.dir), []);
+
+    // 주인을 보지 못해도 멈춘다. 관리자가 만든 빈 폴더면 그대로 쓴다.
+    const blind = setupDeps({}, (c) => (label(c) === "ps:owner" ? { code: 1, stderr: "Access denied(예시)" } : undefined));
+    assert.equal(await runSetup(o, blind.deps), 1);
+    assert.match(blind.errs.join("\n"), /주인을 확인하지 못해.*Access denied/);
+    const ok = setupDeps({}, (c) => (label(c) === "ps:owner" ? { stdout: "ok\r\n" } : undefined));
+    assert.equal(await runSetup(o, ok.deps), 0, ok.errs.join("\n"));
+  });
+
+  it("관리자 권한이 아니거나, 포트를 쓰고 있거나, 책임자 이름이 없으면 시작하지 않는다", async () => {
     const notAdmin = setupDeps({}, (c) => (isPs(c, "IsInRole") ? { stdout: "False" } : undefined));
-    assert.equal(await runSetup({ manager: "m@example.com" }, notAdmin.deps), 1);
+    assert.equal(await runSetup({ name: "관리 예시" }, notAdmin.deps), 1);
     assert.equal(notAdmin.calls.length, 1);
 
     const busy = setupDeps({ portInUse: async () => true });
-    assert.equal(await runSetup({ manager: "m@example.com" }, busy.deps), 1);
-    assert.ok(!busy.calls.some((c) => isPs(c, "/setowner")));
+    assert.equal(await runSetup({ name: "관리 예시" }, busy.deps), 1);
+    assert.ok(!busy.calls.some((c) => isLock(c)));
 
     const appBusy = setupDeps({ portInUse: async (p) => p === 3000 });
-    assert.equal(await runSetup({ manager: "m@example.com" }, appBusy.deps), 1);
+    assert.equal(await runSetup({ name: "관리 예시" }, appBusy.deps), 1);
     assert.match(appBusy.errs.join("\n"), /3000번 포트/);
-    assert.ok(!appBusy.calls.some((c) => isPs(c, "/setowner")));
+    assert.ok(!appBusy.calls.some((c) => isLock(c)));
 
     // 설정 파일에 쓸 수 없는 백업 폴더 이름이면 폴더를 만들기 전에 멈춘다.
     const badDir = setupDeps();
-    assert.equal(await runSetup({ manager: "m@example.com", backupDir: path.join(tmp, "a#b") }, badDir.deps), 2);
+    assert.equal(await runSetup({ name: "관리 예시", backupDir: path.join(tmp, "a#b") }, badDir.deps), 2);
     assert.ok(!fs.existsSync(dataLayout(badDir.deps.env).dir));
 
     const noManager = setupDeps();
@@ -358,25 +420,25 @@ describe("pos setup", () => {
 
   it("설치 파일로 깐 곳이 아니면(개발 PC 등) 아무것도 바꾸지 않는다", async () => {
     const t = setupDeps({ install: null });
-    assert.equal(await runSetup({ manager: "m@example.com", backupDir: path.join(tmp, "b") }, t.deps), 1);
+    assert.equal(await runSetup({ name: "관리 예시", backupDir: path.join(tmp, "b") }, t.deps), 1);
     assert.match(t.errs.join("\n"), /설치 파일\(\.exe\)로 깐 메인 PC에서 써요/);
-    assert.ok(!t.calls.some((c) => isPs(c, "/setowner")));
+    assert.ok(!t.calls.some((c) => isLock(c)));
     assert.ok(!fs.existsSync(dataLayout(t.deps.env).dir));
   });
 
   it("설치 폴더를 막지 못하면 데이터 폴더를 만들지 않는다", async () => {
-    const t = setupDeps({}, (c) => (isPs(c, "/setowner") ? { code: 1 } : undefined));
-    assert.equal(await runSetup({ manager: "m@example.com", backupDir: path.join(tmp, "b") }, t.deps), 1);
+    const t = setupDeps({}, (c) => (isLock(c) ? { code: 1 } : undefined));
+    assert.equal(await runSetup({ name: "관리 예시", backupDir: path.join(tmp, "b") }, t.deps), 1);
     assert.ok(!fs.existsSync(dataLayout(t.deps.env).dir));
   });
 
   it("설치가 끝난 뒤 설치한 계정 권한을 빼지 못하면 백업 암호는 보여 주되 실패로 끝낸다", async () => {
     let protects = 0;
     const t = setupDeps({}, (c) => {
-      if (isPs(c, "SetAccessRuleProtection") && !isPs(c, "/setowner") && ++protects === 2) return { code: 1 };
+      if (isPs(c, "SetAccessRuleProtection") && !isLock(c) && ++protects === 2) return { code: 1 };
     });
     // 설정은 끝났으니 다시 할 일은 pos service install뿐이라는 코드로 끝낸다(.exe 마법사가 이 값으로 안내를 고른다).
-    assert.equal(await runSetup({ manager: "m@example.com", backupDir: path.join(tmp, "b") }, t.deps), EXIT_SERVICE_PENDING);
+    assert.equal(await runSetup({ name: "관리 예시", backupDir: path.join(tmp, "b") }, t.deps), EXIT_SERVICE_PENDING);
     assert.match(t.out.join("\n"), /자동 백업 암호: /);
     assert.match(t.errs.join("\n"), /권한을 빼지 못했어요/);
     assert.doesNotMatch(t.out.join("\n"), /다음 순서/);
@@ -384,7 +446,7 @@ describe("pos setup", () => {
 
   it("Windows가 아니면 쓰지 않는다", async () => {
     const t = setupDeps({ platform: "linux" });
-    assert.equal(await runSetup({ manager: "m@example.com" }, t.deps), 2);
+    assert.equal(await runSetup({ name: "관리 예시" }, t.deps), 2);
     assert.equal(t.calls.length, 0);
   });
 
@@ -394,7 +456,7 @@ describe("pos setup", () => {
         throw new Error("마이그레이션 실패(예시)");
       },
     });
-    assert.equal(await runSetup({ manager: "m@example.com", backupDir: path.join(tmp, "b") }, t.deps), 1);
+    assert.equal(await runSetup({ name: "관리 예시", backupDir: path.join(tmp, "b") }, t.deps), 1);
     const L = dataLayout(t.deps.env);
     assert.ok(fs.existsSync(L.envFile));
     assert.deepEqual(t.calls.slice(-2).map((c) => label(c).split(" ").slice(0, 2).join(" ")), ["pg_ctl stop", "ps:protect"]);
@@ -413,7 +475,7 @@ describe("pos setup", () => {
       },
     });
     // 설정 파일은 이미 썼지만 DB 준비가 안 됐으니 서비스 등록만 남은 경우(EXIT_SERVICE_PENDING)가 아니다.
-    assert.equal(await runSetup({ manager: "m@example.com", backupDir: path.join(tmp, "b"), testInstall: true }, t.deps), 1);
+    assert.equal(await runSetup({ name: "관리 예시", backupDir: path.join(tmp, "b"), testInstall: true }, t.deps), 1);
     assert.ok(fs.existsSync(dataLayout(t.deps.env).envFile));
     assert.match(t.errs.join("\n"), /치운 뒤 pos setup --test-install을 다시/);
   });
@@ -440,7 +502,7 @@ describe("pos setup", () => {
 
   it("initdb가 실패하거나 중간에 예외가 나도 임시 권한을 빼고, 그것마저 실패하면 알린다", async () => {
     const initFail = setupDeps({}, (c) => (base(c.cmd) === "initdb" ? { code: 1 } : undefined));
-    assert.equal(await runSetup({ manager: "m@example.com", backupDir: path.join(tmp, "b") }, initFail.deps), 1);
+    assert.equal(await runSetup({ name: "관리 예시", backupDir: path.join(tmp, "b") }, initFail.deps), 1);
     assert.equal(label(initFail.calls.at(-1)!).split(" ")[0], "ps:protect");
     assert.equal(initFail.calls.at(-1)!.opts?.env?.POS_INCLUDE_ME, undefined);
 
@@ -452,17 +514,17 @@ describe("pos setup", () => {
         },
       },
       (c) => {
-        if (isPs(c, "SetAccessRuleProtection") && !isPs(c, "/setowner") && ++protects === 2) return { code: 1 };
+        if (isPs(c, "SetAccessRuleProtection") && !isLock(c) && ++protects === 2) return { code: 1 };
       },
     );
-    assert.equal(await runSetup({ manager: "m@example.com", backupDir: path.join(tmp, "b2") }, both.deps), 1);
+    assert.equal(await runSetup({ name: "관리 예시", backupDir: path.join(tmp, "b2") }, both.deps), 1);
     assert.match(both.errs.join("\n"), /권한도 빼지 못했어요/);
     assert.ok(!fs.existsSync(dataLayout(both.deps.env).envFile));
   });
 
   it("폴더 권한을 막지 못하면 데이터 폴더를 만들지 않는다", async () => {
     const t = setupDeps({}, (c) => (isPs(c, "SetAccessRuleProtection") ? { code: 1 } : undefined));
-    assert.equal(await runSetup({ manager: "m@example.com", backupDir: path.join(tmp, "b") }, t.deps), 1);
+    assert.equal(await runSetup({ name: "관리 예시", backupDir: path.join(tmp, "b") }, t.deps), 1);
     assert.ok(!t.calls.some((c) => base(c.cmd) === "initdb"));
   });
 });
@@ -501,12 +563,13 @@ describe("pos service", () => {
     return { deps, calls: fake.calls, L, g, out, errs, health };
   }
 
-  it("처음 등록: PostgreSQL 등록·시작 → WinSW 복사·설정·등록 → 방화벽 → 시작 → 응답 확인", async () => {
+  it("처음 등록: PostgreSQL 등록·시작 → WinSW 복사·설정·등록 → 예전 방화벽 규칙 지우기 → 시작 → 응답 확인", async () => {
     const t = serviceDeps({});
     assert.equal(await serviceInstall(t.deps), 0, t.errs.join("\n"));
     const seq = t.calls.map(label);
     assert.deepEqual(seq, [
       "ps:elevated",
+      "ps:owner",
       "ps:lock",
       "ps:protect",
       `ps:state ${PG_SERVICE}`,
@@ -515,16 +578,16 @@ describe("pos service", () => {
       `ps:start ${PG_SERVICE}`,
       `ps:state ${APP_SERVICE}`,
       `${APP_SERVICE} install`,
-      "ps:firewall 443",
+      "ps:firewall-remove",
       `ps:start ${APP_SERVICE}`,
     ]);
     const xml = fs.readFileSync(path.join(t.L.service, `${APP_SERVICE}.xml`), "utf8");
     // 설치 폴더의 고정 경로(업데이트해도 같은 자리, 관리자만 고칠 수 있음)
     assert.ok(xml.includes(`<executable>${t.g.node}</executable>`));
     assert.ok(xml.includes(`"${t.g.cli}" start`));
-    assert.equal(t.calls[4]!.cmd, path.join(t.g.pgBin, "pg_ctl.exe"));
-    assert.equal(t.calls[2]!.opts?.env?.POS_TARGET, t.L.dir);
-    assert.equal(t.calls[2]!.opts?.env?.POS_INCLUDE_ME, undefined);
+    assert.equal(t.calls[5]!.cmd, path.join(t.g.pgBin, "pg_ctl.exe"));
+    assert.equal(t.calls[3]!.opts?.env?.POS_TARGET, t.L.dir);
+    assert.equal(t.calls[3]!.opts?.env?.POS_INCLUDE_ME, undefined);
     assert.match(xml, /<stopparentprocessfirst>true<\/stopparentprocessfirst>/);
     assert.equal(fs.readFileSync(path.join(t.L.service, `${APP_SERVICE}.exe`), "utf8"), "fake exe");
     assert.deepEqual(t.health, ["127.0.0.1:3100"]);
@@ -536,23 +599,17 @@ describe("pos service", () => {
     assert.equal(await serviceInstall(t.deps), 0, t.errs.join("\n"));
     assert.deepEqual(t.health, ["127.0.0.1:3100"]);
     const out = t.out.join("\n");
-    assert.match(out, /http:\/\/localhost:3100\//);
+    assert.match(out, /http:\/\/127\.0\.0\.1:3100\//);
     assert.doesNotMatch(out, /tailscale serve/);
-    // 다른 직원 기기가 닿도록 앱을 시작하기 전에 방화벽을 Tailscale 주소에만 연다.
-    const seq = t.calls.map(label);
-    const fw = seq.indexOf("ps:firewall 8443");
-    assert.ok(fw >= 0 && fw < seq.indexOf(`ps:start ${APP_SERVICE}`), seq.join(" | "));
-    const ps = script(t.calls[fw]!);
-    assert.match(ps, /-RemoteAddress '100\.64\.0\.0\/10'/);
-    assert.match(ps, /-Direction Inbound/);
-    assert.equal(t.calls[fw]!.opts?.env?.POS_RULE, FIREWALL_RULE);
   });
 
-  it("방화벽 규칙을 못 만들어도 설치는 이어 간다", async () => {
-    const t = serviceDeps({}, (c) => (isPs(c, "New-NetFirewallRule") ? { code: 1 } : undefined));
+  it("예전 버전이 만든 방화벽 규칙은 설치할 때 지운다. 못 지워도 설치는 이어 간다", async () => {
+    const t = serviceDeps({}, (c) => (isPs(c, "Remove-NetFirewallRule") ? { stdout: "removed\r\n" } : undefined));
     assert.equal(await serviceInstall(t.deps), 0, t.errs.join("\n"));
-    assert.match(t.errs.join("\n"), /100\.64\.0\.0\/10/);
-    assert.ok(t.calls.map(label).includes("ps:firewall 443"));
+    assert.match(t.out.join("\n"), /지움: 방화벽 규칙 FoodBankPOS-HTTPS/);
+    const fail = serviceDeps({}, (c) => (isPs(c, "Remove-NetFirewallRule") ? { code: 1 } : undefined));
+    assert.equal(await serviceInstall(fail.deps), 0, fail.errs.join("\n"));
+    assert.match(fail.errs.join("\n"), /FoodBankPOS-HTTPS/);
   });
 
   it("예전 설치의 설정(serve 방식, tailnet IP의 HTTP)이 남아 있으면 고칠 것을 알리고 아무것도 등록하지 않는다", async () => {
@@ -565,12 +622,21 @@ describe("pos service", () => {
       assert.equal(await serviceInstall(t.deps), 1);
       assert.match(t.errs.join("\n"), want);
       assert.match(t.errs.join("\n"), /예전 설정에서 옮기기/);
-      assert.deepEqual(t.calls.map(label), ["ps:elevated"]);
+      assert.deepEqual(t.calls.map(label), ["ps:elevated", "ps:owner"]);
     }
     // #14부터 pos setup이 쓰던 IDENTITY_MODE=direct는 그대로 등록한다.
     const ok = serviceDeps({});
     fs.appendFileSync(ok.L.envFile, "IDENTITY_MODE=direct\n");
     assert.equal(await serviceInstall(ok.deps), 0, ok.errs.join("\n"));
+  });
+
+  it("관리자가 아닌 계정이 만든 데이터 폴더면 등록하지 않는다. 예전에 깐 관리자 본인은 받는다", async () => {
+    const t = serviceDeps({}, (c) => (label(c) === "ps:owner" ? { stdout: "foreign" } : undefined));
+    assert.equal(await serviceInstall(t.deps), 1);
+    assert.match(t.errs.join("\n"), /전에 FoodBank POS를 썼다면 바꾸지 말고/);
+    assert.deepEqual(t.calls.map(label), ["ps:elevated", "ps:owner"]);
+    const env = t.calls[1]!.opts?.env;
+    assert.deepEqual([env?.POS_TARGET, env?.POS_FILE, env?.POS_INCLUDE_ME], [t.L.dir, t.L.envFile, "1"]);
   });
 
   it("이미 등록돼 있으면 다시 등록하지 않고 시작만", async () => {
@@ -588,11 +654,11 @@ describe("pos service", () => {
     const t = serviceDeps({});
     fs.rmSync(t.L.envFile);
     assert.equal(await serviceInstall(t.deps), 1);
-    assert.equal(t.calls.length, 1);
+    assert.deepEqual(t.calls.map(label), ["ps:elevated", "ps:owner"]);
     const none = serviceDeps({});
     assert.equal(await serviceInstall({ ...none.deps, install: null }), 1);
     assert.match(none.errs.join("\n"), /설치 파일\(\.exe\)로 깐 메인 PC에서 써요/);
-    assert.ok(!none.calls.some((c) => isPs(c, "/setowner") || base(c.cmd) === "pg_ctl"));
+    assert.ok(!none.calls.some((c) => isLock(c) || base(c.cmd) === "pg_ctl"));
     for (const [app, file] of [
       ["pos", (g: InstallPaths) => g.cli],
       ["winsw", (g: InstallPaths) => path.join(g.winswDir, "WinSW.exe")],
@@ -601,16 +667,16 @@ describe("pos service", () => {
       fs.rmSync(file(t2.g));
       assert.equal(await serviceInstall(t2.deps), 1);
       assert.match(t2.errs.join("\n"), new RegExp(app));
-      assert.ok(!t2.calls.some((c) => isPs(c, "/setowner") || base(c.cmd) === "pg_ctl"));
+      assert.ok(!t2.calls.some((c) => isLock(c) || base(c.cmd) === "pg_ctl"));
     }
     // 폴더를 막지 못하면 등록하지 않는다.
-    const t3 = serviceDeps({}, (c) => (isPs(c, "/setowner") ? { code: 1 } : undefined));
+    const t3 = serviceDeps({}, (c) => (isLock(c) ? { code: 1 } : undefined));
     assert.equal(await serviceInstall(t3.deps), 1);
     assert.ok(!t3.calls.some((c) => base(c.cmd) === "pg_ctl"));
     // 설정 폴더를 다시 막지 못해도 등록하지 않는다.
-    const t4 = serviceDeps({}, (c) => (isPs(c, "SetAccessRuleProtection") && !isPs(c, "/setowner") ? { code: 1 } : undefined));
+    const t4 = serviceDeps({}, (c) => (isPs(c, "SetAccessRuleProtection") && !isLock(c) ? { code: 1 } : undefined));
     assert.equal(await serviceInstall(t4.deps), 1);
-    assert.ok(t4.calls.some((c) => isPs(c, "/setowner")));
+    assert.ok(t4.calls.some((c) => isLock(c)));
     assert.ok(!t4.calls.some((c) => base(c.cmd) === "pg_ctl"));
   });
 
@@ -654,6 +720,21 @@ describe("pos service", () => {
     const fail = serviceDeps({ [PG_SERVICE]: "Running", [APP_SERVICE]: "Running" }, (c) => (isPs(c, "Remove-NetFirewallRule") ? { code: 1 } : undefined));
     assert.equal(await serviceUninstall(fail.deps), 0);
     assert.match(fail.errs.join("\n"), /FoodBankPOS-HTTPS/);
+  });
+
+  it("등록을 지우면 열려 있던 앱 주소(Funnel)도 닫는다. 설정 파일을 못 읽어도 기본 포트로 본다", async () => {
+    for (const [extra, port] of [["PUBLIC_PORT=3105\n", 3105], [null, 3001]] as const) {
+      const t = serviceDeps({ [PG_SERVICE]: "Running", [APP_SERVICE]: "Running" });
+      if (extra) fs.appendFileSync(t.L.envFile, extra);
+      else fs.rmSync(t.L.envFile);
+      const asked: number[] = [];
+      assert.equal(await serviceUninstall({ ...t.deps, closeFunnel: async (p) => (asked.push(p), "off") }), 0);
+      assert.deepEqual(asked, [port]);
+      assert.match(t.out.join("\n"), /닫음: 다른 PC의 앱 주소/);
+    }
+    const t = serviceDeps({ [PG_SERVICE]: "Running", [APP_SERVICE]: "Running" });
+    assert.equal(await serviceUninstall({ ...t.deps, closeFunnel: async () => ({ problem: "예시" }) }), 0);
+    assert.match(t.out.join("\n"), /tailscale funnel status/);
   });
 });
 
@@ -749,7 +830,7 @@ describe("pos update", () => {
     assert.ok(t.out.some((l) => l.includes("0.1.0 → 0.2.0")));
     assert.equal(await runUpdate({ yes: true }, { ...t.deps, install: null }), 1);
     assert.match(t.errs.join("\n"), /설치 파일\(\.exe\)로 깐 메인 PC에서 써요/);
-    assert.ok(!t.calls.some((c) => isPs(c, "/setowner") || isPs(c, "Stop-Service")));
+    assert.ok(!t.calls.some((c) => isLock(c) || isPs(c, "Stop-Service")));
     assert.equal(t.backups(), 0);
   });
 
@@ -814,7 +895,7 @@ describe("pos update", () => {
     const guide = t.errs.join("\n");
     assert.match(guide, /pos decrypt-backup "E:\\backup\\foodbank-pos-update-20261217-1000\.posbak"/);
     assert.match(guide, /DROP SCHEMA public CASCADE; CREATE SCHEMA public;/);
-    assert.match(guide, /pg_restore --single-transaction --exit-on-error --no-owner -h 127\.0\.0\.1 -p 5432 -U pos -d foodbank_pos/);
+    assert.match(guide, /pg_restore\.exe" --single-transaction --exit-on-error --no-owner -h 127\.0\.0\.1 -p 5432 -U pos -d foodbank_pos/);
     assert.match(guide, /자동으로 DB를 덮어쓰지 않았어요/);
   });
 
@@ -841,10 +922,15 @@ describe("pos update", () => {
   });
 
   it("되살리기 안내: 풀어 낸 파일은 메인 PC 내 문서에, 다 쓰면 지우기", () => {
-    const steps = restoreSteps("E:\\b\\x.posbak", "-h 127.0.0.1 -p 5432 -U pos -d foodbank_pos").join("\n");
+    const steps = restoreSteps("E:\\b\\x.posbak", "-h 127.0.0.1 -p 5432 -U pos -d foodbank_pos", "C:\\Program Files\\FoodBankPOS\\pgsql\\bin").join("\n");
+    // PATH에는 pos만 있다. 적힌 그대로 붙여 넣어도 되게 PostgreSQL 도구는 전체 경로로 부른다.
+    assert.match(steps, /& "C:\\Program Files\\FoodBankPOS\\pgsql\\bin\\psql\.exe" -v ON_ERROR_STOP=1 -h 127\.0\.0\.1/);
+    assert.match(steps, /& "C:\\Program Files\\FoodBankPOS\\pgsql\\bin\\pg_restore\.exe" --single-transaction/);
     assert.match(steps, /\$env:USERPROFILE\\Documents\\foodbank-restore\.dump/);
     assert.ok(steps.indexOf("Stop-Service") < steps.indexOf("DROP SCHEMA"));
     assert.ok(steps.indexOf("DROP SCHEMA") < steps.indexOf("pg_restore"));
+    assert.ok(steps.indexOf("pg_restore") < steps.indexOf("pos after-restore"));
+    assert.ok(steps.indexOf("pos after-restore") < steps.indexOf("Start-Service"));
     assert.match(steps, /지우세요/);
   });
 

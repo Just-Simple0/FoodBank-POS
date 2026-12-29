@@ -9,17 +9,22 @@ import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 import { parse as parseConnectionString } from "pg-connection-string";
 import { AccessHub } from "./access-hub.js";
+import { afterRestore } from "./after-restore.js";
 import { createApp } from "./app.js";
 import { runBackup, startBackupSchedule } from "./auto-backup.js";
 import { BackupDecryptError, createDecryptor, pgDumpSource } from "./backup.js";
 import { ConfigError, loadConfig, type Config } from "./config.js";
 import { clearPastCounter } from "./counter-store.js";
 import { createPool, safeError } from "./db.js";
-import { createManager, listManagers, ManagerError, resetManagerPin } from "./manager.js";
-import { migrate, pendingMigrations } from "./migrate.js";
-import { serviceInstall, serviceStatus, serviceUninstall, APP_SERVICE, type ServiceDeps } from "./ops/service.js";
+import { listenIpv6, syncLocalPortNotice } from "./local-port.js";
+import { createManager, listManagers, managerHint, ManagerError, resetManagerPin } from "./manager.js";
+import { migrate, newerDbProblem, pendingMigrations } from "./migrate.js";
+import { dropFirewallRule, serviceInstall, serviceStatus, serviceUninstall, APP_SERVICE, type ServiceDeps } from "./ops/service.js";
 import { provisionDatabase, runSetup, setupThenService } from "./ops/setup.js";
 import { prepareMainPc } from "./ops/main-pc.js";
+import { openAppDb } from "./ops/app-db.js";
+import { publicDesktop, refreshAppLink } from "./ops/desktop-link.js";
+import { runInstaller } from "./ops/installer-steps.js";
 import { finishPublic, localUrl, publicAnswers, publicSettings } from "./ops/public-setup.js";
 import { downloadInstaller, pruneInstallers } from "./ops/installer-download.js";
 import { appHosts, dataLayout, installPaths, listeningOnAny, portInUse, spawnRunner, isElevated, readEnvFile, setEnvValue, startService, stopService, waitForHealth, type InstallPaths } from "./ops/system.js";
@@ -61,8 +66,8 @@ function appVersion(): string {
 const HELP = `pos <명령>
 
 메인 PC 설치·운영(관리자 권한 PowerShell, 자세한 순서는 docs/install.md)
-  setup [--manager <계정>] [--name <이름>] [--backup-dir <폴더>] [--pg-port <번호>] [--port <번호>] [--service] [--test-install]
-                                처음 한 번: 데이터 폴더·DB·설정 파일(pos.env)·첫 책임자(PIN은 끝난 뒤 pos reset-pin으로)
+  setup [--name <첫 책임자 이름>] [--backup-dir <폴더>] [--pg-port <번호>] [--port <번호>] [--service] [--test-install]
+                                처음 한 번: 데이터 폴더·DB·설정 파일(pos.env)·첫 책임자(PIN은 물어봄)
                                 (--service: 끝나면 이어서 서비스 등록, --test-install: 개발자 확인용 시험 설치로 표시)
   prepare                       메인 PC 준비 확인: 절전 끄기, Tailscale 설치·로그인·Run unattended, MagicDNS·HTTPS 인증서, 로그인 만료 끄기,
                                 설치한 PC면 다른 PC에서도 쓸지(이미 된 것은 건너뜀. setup을 창에서 하면 먼저 물어봄)
@@ -77,6 +82,8 @@ const HELP = `pos <명령>
   migrate                       DB 구조 변경 적용
   create-manager --name <이름>   책임자 만들기(PIN은 물어봄. 창이 아니면 표준 입력의 첫 줄)
   reset-pin [--id <번호>]        책임자에게 임시 PIN을 만들어 한 번 보여 줌(PIN을 잊었거나 잠겼을 때. 번호를 빼면 물어봄)
+  after-restore                 백업을 되살린 뒤 앱을 켜기 전에: DB 구조를 맞추고, 메인 PC 말고 모든 PC를 중지하고,
+                                등록 링크와 열린 세션을 끝냄(순서는 docs/install.md의 '백업 되살리기')
   decrypt-backup <백업 파일> [<풀어 낼 파일>]
                                 백업(.posbak)을 암호로 풀어 pg_restore용 파일로 만들기
                                 (암호는 물어봄. POS_BACKUP_PASSWORD로도 줄 수 있음)
@@ -246,6 +253,32 @@ async function runPublic(ask: (q: string) => Promise<string>): Promise<string[]>
   }
 }
 
+/** 설치 마법사가 창 없이 띄운 도우미. 이 프로세스에는 보여 줄 창이 없다. */
+function installerCommand(args: string[], pin: string | undefined): Promise<number> {
+  return runInstaller(args, {
+    run: spawnRunner,
+    platform: process.platform,
+    env: process.env,
+    install: install(),
+    findTailscale: tailscaleExe,
+    exec: cliExec,
+    sleep: wait,
+    now: () => new Date(),
+    portInUse: (port) => portInUse(port),
+    provision: provisionDatabase,
+    openDb: openAppDb,
+    waitForHealth: (port, ms, host) => waitForHealth(port, ms, fetch, host),
+    answers: publicAnswers,
+    desktop: publicDesktop(process.env, process.platform, process.cwd()),
+    pin,
+    onCrash: (handler) => {
+      const last = (e: unknown) => void handler(e).finally(() => process.exit(1));
+      process.once("uncaughtException", last);
+      process.once("unhandledRejection", last);
+    },
+  });
+}
+
 function serviceDeps(): ServiceDeps {
   return {
     install: install(),
@@ -255,6 +288,10 @@ function serviceDeps(): ServiceDeps {
     platform: process.platform,
     env: process.env,
     waitForHealth: (port, ms, host) => waitForHealth(port, ms, fetch, host),
+    closeFunnel: async (publicPort) => {
+      const bin = tailscaleExe();
+      return bin ? closeOurFunnel(cliExec(bin), publicPort, fileAddressStore(addressFile(dataLayout().envFile))) : "none";
+    },
     lastBackup: async () => {
       const file = dataLayout().envFile;
       if (!fs.existsSync(file)) return null;
@@ -341,6 +378,7 @@ async function decryptBackup(rest: string[]): Promise<number> {
   console.log(`풀었어요: ${out}`);
   console.log("되살리는 순서는 docs/install.md의 '백업 되살리기'를 보세요. 핵심은:");
   console.log(`  pg_restore --single-transaction --exit-on-error --no-owner -d <DB 이름> "${out}"`);
+  console.log("  그다음 앱을 켜기 전에 pos after-restore를 꼭 하세요.");
   console.log("풀어 낸 파일에는 고객 정보가 암호 없이 들어 있어요. 다 쓰면 지우세요.");
   return 0;
 }
@@ -613,6 +651,9 @@ function updateControl(): UpdateControl {
 
 async function main(argv: string[]): Promise<number> {
   const [cmd = "help", ...rest] = argv;
+  // 첫 책임자의 PIN은 읽자마자 환경에서 지운다(이 프로세스가 띄우는 프로그램에 물려주지 않게).
+  const setupPin = process.env.POS_SETUP_PIN || undefined;
+  delete process.env.POS_SETUP_PIN;
   const major = Number(process.versions.node.split(".")[0]);
   if (!(major >= 22) || typeof process.loadEnvFile !== "function") {
     console.error(`Node.js ${process.versions.node}은(는) 너무 오래됐어요. 22 이상이 필요해요.`);
@@ -627,19 +668,19 @@ async function main(argv: string[]): Promise<number> {
     return 0;
   }
 
+  // 설치 마법사(packaging/windows)의 도우미. 사람이 치는 명령이 아니라 안내(HELP)에 넣지 않는다.
+  if (cmd === "installer") return installerCommand(rest, setupPin);
+
   // 처음 설치: 설정 파일을 이 명령이 만든다.
   if (cmd === "setup") {
     const { values } = parseArgs({
       args: rest,
       options: {
-        manager: { type: "string" },
         name: { type: "string" },
         "backup-dir": { type: "string" },
         "pg-port": { type: "string" },
         port: { type: "string" },
         service: { type: "boolean" },
-        // .exe 설치 마법사가 띄운 창: 끝나면 Enter를 누를 때까지 창을 닫지 않는다(백업 암호를 적어 둘 수 있게).
-        pause: { type: "boolean" },
         // 개발자가 직접 확인해 보는 PC: pos.env에 시험 설치 표시를 남긴다(이 설치에만 시험용 합성 데이터를 넣을 수 있다).
         "test-install": { type: "boolean" },
       },
@@ -650,7 +691,6 @@ async function main(argv: string[]): Promise<number> {
     let left: string[] = [];
     let code = await runSetup(
       {
-        manager: values.manager,
         name: values.name,
         backupDir: values["backup-dir"],
         pgPort: values["pg-port"] ? Number(values["pg-port"]) : undefined,
@@ -665,6 +705,7 @@ async function main(argv: string[]): Promise<number> {
         platform: process.platform,
         env: process.env,
         ask,
+        askHidden: ask ? askHidden : undefined,
         prepare: guide
           ? async () => {
               left = await runPrepare(guide);
@@ -678,8 +719,7 @@ async function main(argv: string[]): Promise<number> {
           try {
             const applied = await migrate(pool);
             log(`DB 구조 적용: ${applied.join(", ")}`);
-            // PIN은 서비스를 등록한 뒤 pos reset-pin으로 정한다. 이름을 비웠으면 적어 준 계정 이름을 쓴다.
-            await createManager(pool, m.name || m.login, null);
+            await createManager(pool, m.name, m.pin);
           } finally {
             await pool.end();
           }
@@ -692,9 +732,6 @@ async function main(argv: string[]): Promise<number> {
       log("이어서 서비스 등록…");
       code = await setupThenService(code, () => serviceInstall(serviceDeps()), errLog);
       if (code === 0 && guide) showLeft([...left, ...(await runPublic(guide))]);
-    }
-    if (values.pause && process.stdin.isTTY) {
-      await lineAsker()!(code === 0 ? "\n다 됐어요. Enter를 누르면 창이 닫혀요. " : "\nEnter를 누르면 창이 닫혀요. ");
     }
     return code;
   }
@@ -812,7 +849,34 @@ async function main(argv: string[]): Promise<number> {
   try {
     if (cmd === "migrate") {
       const applied = await migrate(pool);
+      // 업데이트가 새 버전의 이 명령을 부른다. 예전 버전이 만든 방화벽 규칙은 이때 지운다.
+      const g = install();
+      if (process.platform === "win32" && g) {
+        await dropFirewallRule({ run: spawnRunner, log, err: errLog });
+        // 예전 바로가기는 localhost를 연다. 못 고쳐도 앱이 127.0.0.1로 넘겨 주니 업데이트는 그대로 한다.
+        try {
+          refreshAppLink(publicDesktop(process.env, process.platform, process.cwd()), localUrl(config.port), g.root);
+        } catch (e) {
+          errLog(`바탕화면 바로가기를 고치지 못했어요: ${e instanceof Error ? e.message : String(e)}`);
+        }
+      }
       console.log(applied.length ? `적용: ${applied.join(", ")}` : "적용할 변경이 없어요.");
+      const hint = await managerHint(pool);
+      if (hint) console.log(hint);
+      return 0;
+    }
+
+    if (cmd === "after-restore") {
+      if (await listeningOnAny(config.port, appHosts(config.host))) {
+        console.error(`앱이 아직 ${config.port}번 포트에서 돌고 있어요. Stop-Service ${APP_SERVICE}로 멈춘 뒤 다시 하세요. 아무것도 바꾸지 않았어요.`);
+        return 1;
+      }
+      const r = await afterRestore(pool, new Date());
+      console.log(r.migrated.length ? `DB 구조를 이 버전에 맞췄어요: ${r.migrated.join(", ")}` : "DB 구조는 이 버전과 같아요.");
+      console.log(`메인 PC 말고 모든 PC를 중지했어요(${r.stopped}대). 등록 링크와 열린 세션도 끝냈어요.`);
+      const hint = await managerHint(pool);
+      if (hint) console.log(hint);
+      console.log("앱을 켠 뒤 책임자가 관리 → PC에서 쓰는 PC를 재연결하고, 관리 → 직원에서 그만둔 사람을 다시 지워 주세요.");
       return 0;
     }
 
@@ -933,6 +997,8 @@ async function main(argv: string[]): Promise<number> {
         return 1;
       };
       try {
+        const newer = await newerDbProblem(pool);
+        if (newer) return refuse(newer);
         const pending = await pendingMigrations(pool);
         if (pending.length) return refuse(`적용 안 된 DB 변경이 있어요(${pending.map((m) => m.version).join(", ")}). pos migrate를 먼저 실행하세요.`);
       } catch (e) {
@@ -978,6 +1044,16 @@ async function main(argv: string[]): Promise<number> {
       // 주소를 열지 못해도 메인 PC에서는 쓸 수 있게 앱은 그대로 돈다.
       if (!config.publicAccess) console.log("다른 PC에서는 열지 않아요(PUBLIC_ACCESS=off). 메인 PC에서만 열려요.");
       access.start();
+      const v6 = await listenIpv6(
+        () => new Promise((resolve, reject) => {
+          const s = localApp.listen(config.port, "::1", (err?: Error) => (err ? reject(err) : resolve(s)));
+          s.keepAliveTimeout = 75_000;
+        }),
+      );
+      if (v6.state === "taken") {
+        console.error(`주의: 다른 프로그램이 [::1]:${config.port}를 쓰고 있어요. 이 PC에서는 ${localUrl(config.port)}로 열고, localhost로는 열지 마세요.`);
+      }
+      await syncLocalPortNotice(pool, v6.state === "taken", config.port).catch((e: Error) => console.error("알림을 남기지 못했어요:", e.message));
       // 지울 때가 된 기록·고객, 오래 안 쓴 기기를 알림으로만 알린다(설계 4장).
       // 창구의 지난 날 메모는 여기서 지운다(기록이 아니라서).
       const check = () => {
@@ -1001,7 +1077,8 @@ async function main(argv: string[]): Promise<number> {
           clearInterval(every);
           stopUpdateCheck?.();
           // 도는 백업을 그만두게 하고(쓰다 만 파일은 지움) 끝난 뒤에 연결을 닫는다.
-          const local = () => new Promise<void>((done) => server.close(() => done()));
+          const servers = v6.state === "opened" ? [server, v6.server] : [server];
+          const local = () => Promise.all(servers.map((s) => new Promise<void>((done) => s.close(() => done()))));
           // Funnel 끄기는 백업이 멈추기를 기다리지 않는다(서비스 관리자가 기다려 주는 시간이 정해져 있다).
           void Promise.allSettled([access.stop(), Promise.resolve(schedule?.stop()).finally(local)]).then(() => resolve());
         };

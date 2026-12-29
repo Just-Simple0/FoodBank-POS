@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { after, before, beforeEach, describe, it } from "node:test";
 import { createApp } from "../src/app.js";
 import type { Pool } from "../src/db.js";
+import { openAppDb } from "../src/ops/app-db.js";
 import { createManager, listManagers, ManagerError, resetManagerPin } from "../src/manager.js";
 import { verifyPin, weakPinReason } from "../src/pin.js";
 import { Browser } from "./helpers/browser.js";
@@ -50,6 +51,19 @@ describe("첫 책임자 만들기", () => {
     assert.deepEqual(await listManagers(pool), [{ id, name: "manager@example.com", hasPin: false, locked: false }]);
     await resetManagerPin(pool, id);
     assert.equal((await browser().get("/api/pin/staff")).body.staff.length, 1);
+  });
+});
+
+describe("설치 마법사의 도우미가 쓰는 앱 DB", () => {
+  it("구조를 맞추고 첫 책임자를 만들고, PIN이 있는 책임자가 있는지 본다", async () => {
+    const app = openAppDb(db.url);
+    try {
+      assert.deepEqual(await app.migrate(), []); // 시험 DB는 이미 맞춰져 있다.
+      await app.createManager("박책임", "482913");
+      assert.deepEqual((await app.managers()).map((m) => m.hasPin), [true]);
+    } finally {
+      await app.close();
+    }
   });
 });
 

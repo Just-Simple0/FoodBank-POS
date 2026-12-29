@@ -5,6 +5,7 @@ import { installTailscale, tailscaleInstallProblem } from "./tailscale-install.j
 
 /**
  * 메인 PC 준비(#52). 설치 마법사를 쓰지 못할 때 창에서 하는 `pos setup`의 앞부분과 `pos prepare`가 부른다.
+ * 조각들은 설치 마법사의 도우미(installer-steps.ts)도 쓴다.
  * 절전 끄기, Tailscale 설치·로그인·Run unattended, MagicDNS·HTTPS 인증서, 노드 키 만료를 차례로 보고,
  * 이미 된 것은 건너뛰고 사람이 할 것은 그 페이지를 열어 준 뒤 기다린다.
  * Tailscale은 다른 PC에서 쓸 주소를 만드는 데만 쓴다. 메인 PC에서 쓰는 것은 Tailscale도 인터넷도 필요 없다.

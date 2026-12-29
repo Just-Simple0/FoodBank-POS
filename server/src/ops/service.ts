@@ -1,7 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import {
-  allowTailnetHttps,
+  dataDirProblem,
   dataLayout,
   FIREWALL_RULE,
   isElevated,
@@ -12,7 +12,7 @@ import {
   powershell,
   PROTECT_DIR,
   readEnvFile,
-  removeTailnetHttps,
+  removeFirewallRule,
   serviceState,
   startService,
   stopService,
@@ -22,14 +22,15 @@ import {
   urlHost,
 } from "./system.js";
 import { listenProblem } from "../config.js";
+import { localUrl, publicSettings } from "./public-setup.js";
 
 /**
  * `pos service install|status|uninstall`(설계 6장). 관리자 권한 PowerShell에서 한 번.
  * - PostgreSQL: `pg_ctl register`로 FoodBankPOS-PostgreSQL 서비스(자동 시작, 실패하면 다시 시작).
  * - 앱: .exe 설치 폴더의 WinSW를 FoodBankPOS.exe로 복사하고 설정 XML을 옆에 둔 FoodBankPOS 서비스.
  *   Node와 앱 경로는 %ProgramFiles%\FoodBankPOS 아래의 고정 경로(업데이트해도 같은 자리, 관리자만 고침).
- * - 방화벽: 앱이 tailnet 주소에 여는 HTTPS 포트를 Tailscale 주소에서만 받게 연다.
- * 지우기(uninstall)는 서비스 등록만 지운다. 데이터·설정·백업은 그대로 둔다.
+ * - 방화벽: 앱은 127.0.0.1에만 열어 방화벽을 열 것이 없다. 예전 버전이 만든 규칙이 남아 있으면 지운다.
+ * 지우기(uninstall)는 서비스 등록을 지우고, 다른 PC의 앱 주소(Funnel)가 열려 있으면 닫는다. 데이터·설정·백업은 그대로 둔다.
  */
 
 export const PG_SERVICE = "FoodBankPOS-PostgreSQL";
@@ -44,6 +45,8 @@ export interface ServiceDeps {
   waitForHealth: (port: number, timeoutMs: number | undefined, host: string) => Promise<boolean>;
   /** status에서 마지막 자동 백업 한 줄(DB를 못 읽으면 null). */
   lastBackup?: () => Promise<string | null>;
+  /** 지울 때, 우리가 연 Tailscale Funnel이 있으면 닫는다. */
+  closeFunnel?: (publicPort: number) => Promise<"off" | "none" | { problem: string }>;
   /** .exe 설치 폴더. 설치 파일로 깐 곳이 아니면 null(등록하지 않는다). */
   install: InstallPaths | null;
 }
@@ -100,16 +103,22 @@ function appAddress(L: Layout): { host: string; port: number } {
   return { host: e.HOST?.trim() || "127.0.0.1", port: Number.isInteger(port) && port > 0 && port < 65536 ? port : 3000 };
 }
 
-/** 앱이 tailnet 주소에 여는 HTTPS 포트(HTTPS_PORT, 기본 443). */
-function httpsPortOf(e: Record<string, string>): number {
-  const p = Number(e.HTTPS_PORT?.trim() || "443");
-  return Number.isInteger(p) && p > 0 && p < 65536 ? p : 443;
+/** 예전 버전의 방화벽 규칙이 있으면 지운다. 못 지워도 설치는 그대로 한다(그 규칙은 이제 아무 데도 닿지 않는다). */
+export async function dropFirewallRule(d: Pick<ServiceDeps, "run" | "log" | "err">): Promise<void> {
+  const fw = await removeFirewallRule(d.run);
+  if (fw === "removed") d.log(`지움: 방화벽 규칙 ${FIREWALL_RULE}(이제 쓰지 않아요)`);
+  else if (fw === "failed") d.err(`방화벽 규칙(${FIREWALL_RULE})을 지우지 못했어요. Windows 방화벽의 들어오는 규칙에 있으면 지우세요.`);
 }
 
 export async function serviceInstall(d: ServiceDeps): Promise<number> {
   const L = await preflight(d);
   if (!L) return 1;
   const { run, log, err } = d;
+  const foreign = await dataDirProblem(run, L, { mine: true });
+  if (foreign) {
+    err(foreign);
+    return 1;
+  }
   if (!fs.existsSync(L.envFile) || !fs.existsSync(path.join(L.pgdata, "PG_VERSION"))) {
     err("먼저 pos setup을 하세요(설정 파일과 데이터 폴더가 없어요).");
     return 1;
@@ -182,10 +191,7 @@ export async function serviceInstall(d: ServiceDeps): Promise<number> {
   } else {
     log(`이미 등록됨: ${APP_SERVICE} (설정을 새로 썼어요. 반영하려면 Restart-Service ${APP_SERVICE})`);
   }
-  const httpsPort = httpsPortOf(env);
-  // 메인 PC 자신의 브라우저는 방화벽을 거치지 않지만, 다른 직원 기기는 이 규칙이 있어야 닿는다.
-  if (await allowTailnetHttps(run, httpsPort)) log(`방화벽: Tailscale 주소에서 오는 ${httpsPort}번 포트 연결을 열었어요(${FIREWALL_RULE}).`);
-  else err(`방화벽 규칙(${FIREWALL_RULE})을 만들지 못했어요. 다른 직원 기기에서 열리지 않으면 Windows 방화벽에서 TCP ${httpsPort} 들어오는 연결을 100.64.0.0/10에서만 허용하세요.`);
+  await dropFirewallRule(d);
   if (!(await startService(run, APP_SERVICE))) {
     err(`${APP_SERVICE}를 시작하지 못했어요. ${L.logs} 폴더의 로그를 확인하세요.`);
     return 1;
@@ -196,7 +202,7 @@ export async function serviceInstall(d: ServiceDeps): Promise<number> {
     return 1;
   }
   log(`앱이 ${urlHost(host)}:${port}에서 돌고 있어요.`);
-  log(`메인 PC에서는 http://localhost:${port}/ 로 열어요.`);
+  log(`메인 PC에서는 ${localUrl(port)} 로 열어요.`);
   return 0;
 }
 
@@ -251,10 +257,19 @@ export async function serviceUninstall(d: ServiceDeps): Promise<number> {
       ok = false;
     }
   }
-  // 앱 전용 규칙은 설정 파일과 상관없이 이름으로 찾아 지운다.
-  const fw = await removeTailnetHttps(run);
-  if (fw === "removed") log(`지움: 방화벽 규칙 ${FIREWALL_RULE}`);
-  else if (fw === "failed") err(`방화벽 규칙(${FIREWALL_RULE})을 지우지 못했어요. Windows 방화벽의 들어오는 규칙에서 지우세요.`);
+  await dropFirewallRule(d);
+  // 앱이 없는데 주소만 열려 있으면, 나중에 그 포트를 쓰는 다른 프로그램이 인터넷에 이어진다.
+  if (d.closeFunnel) {
+    let env: Record<string, string> = {};
+    try {
+      env = readEnvFile(L.envFile);
+    } catch {
+      // 설정 파일이 없거나 못 읽으면 기본 포트로 본다.
+    }
+    const r = await d.closeFunnel(publicSettings(env).publicPort);
+    if (r === "off") log("닫음: 다른 PC의 앱 주소(Tailscale Funnel)");
+    else if (typeof r === "object") log(`Tailscale을 보지 못했어요(${r.problem}). 앱 주소를 열어 두었다면 tailscale funnel status로 보고 끄세요.`);
+  }
   log(`데이터·설정·백업은 그대로 두었어요: ${L.dir}`);
   return ok ? 0 : 1;
 }

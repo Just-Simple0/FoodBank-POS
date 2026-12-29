@@ -44,6 +44,13 @@ export interface ManagerInfo {
   locked: boolean;
 }
 
+/** 들어올 수 있는(PIN이 있는) 책임자가 없으면 메인 PC에서 할 일, 있으면 null. */
+export async function managerHint(pool: Pool): Promise<string | null> {
+  const managers = await listManagers(pool);
+  if (managers.some((m) => m.hasPin)) return null;
+  return managers.length ? "PIN이 있는 책임자가 없어요. pos reset-pin으로 임시 PIN을 만드세요." : "사용 중인 책임자가 없어요. pos create-manager --name <이름>으로 만드세요.";
+}
+
 /** 사용 중인 책임자. */
 export async function listManagers(pool: Pool): Promise<ManagerInfo[]> {
   const { rows } = await pool.query<ManagerInfo>(

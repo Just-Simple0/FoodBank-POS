@@ -5,8 +5,9 @@ import os from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, it } from "node:test";
 import { DNS_PAGE, isYes, LEFT_INSTALL, LEFT_SIGNIN, MACHINES_PAGE, parseAcSeconds, prepareMainPc, type MainPcDeps } from "../src/ops/main-pc.js";
+import { LINK_FILE, publicDesktop, refreshAppLink, writeAppLink } from "../src/ops/desktop-link.js";
 import { runSetup, type SetupDeps } from "../src/ops/setup.js";
-import { exeInstall, powershell, spawnRunner, type Runner } from "../src/ops/system.js";
+import { dataDirProblem, dataLayout, exeInstall, powershell, PROTECT_DIR, spawnRunner, type Runner } from "../src/ops/system.js";
 import { TAILSCALE_INSTALL_PS } from "../src/ops/tailscale-install.js";
 import { defaultTailscaleBin } from "../src/tailscale/self.js";
 
@@ -23,6 +24,100 @@ beforeEach(() => {
 });
 afterEach(() => {
   fs.rmSync(tmp, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+});
+
+describe("바탕화면 바로가기", () => {
+  const file = () => path.join(tmp, "Desktop", LINK_FILE);
+
+  it("메인 PC에서만 열리는 주소를 연다. 설치 폴더에 아이콘이 있으면 그것을 쓴다", () => {
+    const dir = path.dirname(file());
+    assert.equal(writeAppLink(dir, "http://127.0.0.1:3000/", tmp), file());
+    assert.equal(fs.readFileSync(file(), "utf8"), "[InternetShortcut]\r\nURL=http://127.0.0.1:3000/\r\n[FoodBankPOS]\r\nShortcut=1\r\n");
+    fs.writeFileSync(path.join(tmp, "foodbank-pos.ico"), "fake");
+    writeAppLink(dir, "http://127.0.0.1:3010/", tmp);
+    assert.equal(fs.readFileSync(file(), "utf8"), `[InternetShortcut]\r\nURL=http://127.0.0.1:3010/\r\nIconFile=${path.join(tmp, "foodbank-pos.ico")}\r\nIconIndex=0\r\n[FoodBankPOS]\r\nShortcut=1\r\n`);
+    for (const bad of ["https://main-pc.example.ts.net/", "http://127.0.0.1/", "http://127.0.0.1:3000/x", "http://127.0.0.1:3000/\r\nURL=http://example.com/", "file:///C:/x"]) {
+      assert.throws(() => writeAppLink(dir, bad), /올바르지 않아요/, bad);
+    }
+  });
+
+  it("예전 버전이 만든 것은 새로 쓰고, 이름만 같은 다른 파일은 덮어쓰지 않는다", () => {
+    const dir = path.dirname(file());
+    fs.mkdirSync(dir);
+    fs.writeFileSync(file(), "[InternetShortcut]\r\nURL=https://main-pc.example.ts.net/\r\n");
+    writeAppLink(dir, "http://127.0.0.1:3000/");
+    assert.match(fs.readFileSync(file(), "utf8"), /127\.0\.0\.1:3000/);
+    fs.writeFileSync(file(), "[InternetShortcut]\r\nURL=https://example.com/\r\n");
+    assert.throws(() => writeAppLink(dir, "http://127.0.0.1:3000/"), /덮어쓰지 않았어요/);
+    assert.match(fs.readFileSync(file(), "utf8"), /example\.com/);
+  });
+
+  it("업데이트 때는 우리 바로가기만 새 주소로 고친다. 지웠으면 다시 만들지 않는다", () => {
+    const dir = path.dirname(file());
+    assert.equal(refreshAppLink(dir, "http://127.0.0.1:3000/", null), false);
+    assert.ok(!fs.existsSync(file()));
+    fs.mkdirSync(dir, { recursive: true });
+    fs.writeFileSync(file(), "[InternetShortcut]\r\nURL=http://localhost:3000/\r\n[FoodBankPOS]\r\nShortcut=1\r\n");
+    assert.equal(refreshAppLink(dir, "http://127.0.0.1:3000/", null), true);
+    assert.match(fs.readFileSync(file(), "utf8"), /URL=http:\/\/127\.0\.0\.1:3000\//);
+    fs.writeFileSync(file(), "[InternetShortcut]\r\nURL=https://example.com/\r\n");
+    assert.equal(refreshAppLink(dir, "http://127.0.0.1:3000/", null), false);
+    assert.match(fs.readFileSync(file(), "utf8"), /example\.com/);
+  });
+
+  it("모든 Windows 계정이 보는 바탕화면에 둔다", () => {
+    assert.equal(publicDesktop({ PUBLIC: "C:\\Users\\Public" }, "win32", "C:\\Windows\\System32"), "C:\\Users\\Public\\Desktop");
+    assert.equal(publicDesktop({}, "linux", "/work"), "/work");
+  });
+});
+
+/** 폴더의 주인과 권한은 Windows에서만 본다(CI의 러너는 관리자 권한으로 돈다). 표준 계정 대신 관리자가 아닌 묶음(Users)을 주인으로 둔다. */
+describe("데이터 폴더의 주인과 권한", { skip: process.platform !== "win32" && "Windows에서만" }, () => {
+  const L = () => dataLayout({ POS_DATA_DIR: path.join(tmp, "data") });
+  const icacls = (...a: string[]) => assert.equal(spawnSync("icacls.exe", a, { encoding: "utf8" }).status, 0, a.join(" "));
+  const read = async (p: string) => {
+    const r = await powershell(
+      spawnRunner,
+      "$s = (Get-Item -LiteralPath $env:POS_TARGET -Force).GetAccessControl(); $t = [System.Security.Principal.SecurityIdentifier]; $s.GetOwner($t).Value; $s.GetAccessRules($true, $true, $t) | ForEach-Object { $_.IdentityReference.Value }",
+      { POS_TARGET: p },
+    );
+    const [owner, ...who] = r.stdout.trim().split(/\r?\n/);
+    return { owner, who: [...new Set(who)].sort() };
+  };
+
+  it("관리자가 아닌 계정이 만들었거나 다른 곳을 가리키면 쓰지 않는다. 관리자 권한으로 만든 것은 쓴다", async () => {
+    assert.equal(await dataDirProblem(spawnRunner, L()), null, "아직 없음");
+    fs.mkdirSync(L().dir);
+    assert.equal(await dataDirProblem(spawnRunner, L()), null);
+    fs.writeFileSync(L().envFile, "PORT=3000\r\n");
+    icacls(L().envFile, "/setowner", "*S-1-5-32-545");
+    assert.match((await dataDirProblem(spawnRunner, L()))!, /관리자가 아닌 계정/, "설정 파일만 남의 것");
+    fs.rmSync(L().envFile);
+    icacls(L().dir, "/setowner", "*S-1-5-32-545");
+    assert.match((await dataDirProblem(spawnRunner, L(), { mine: true }))!, /관리자가 아닌 계정/);
+    fs.rmSync(L().dir, { recursive: true });
+    fs.mkdirSync(path.join(tmp, "elsewhere"));
+    fs.symlinkSync(path.join(tmp, "elsewhere"), L().dir, "junction");
+    assert.match((await dataDirProblem(spawnRunner, L()))!, /관리자가 아닌 계정/);
+  });
+
+  it("막을 때 안의 것까지 주인을 Administrators로 바꾸고, 따로 준 권한을 없앤다", async () => {
+    const { dir } = L();
+    const inner = path.join(dir, "service", "안 파일.txt");
+    fs.mkdirSync(path.dirname(inner), { recursive: true });
+    fs.writeFileSync(inner, "x");
+    icacls(dir, "/grant", "*S-1-5-32-545:(OI)(CI)F", "/T");
+    icacls(dir, "/setowner", "*S-1-5-32-545", "/T");
+    for (let i = 0; i < 2; i++) {
+      const r = await powershell(spawnRunner, PROTECT_DIR, { POS_TARGET: dir });
+      assert.equal(r.code, 0, r.stderr);
+      for (const p of [dir, path.dirname(inner), inner]) assert.deepEqual(await read(p), { owner: "S-1-5-32-544", who: ["S-1-5-18", "S-1-5-32-544"] }, p);
+    }
+    // 빈 폴더도 된다(처음 설치).
+    const empty = path.join(tmp, "empty");
+    fs.mkdirSync(empty);
+    assert.equal((await powershell(spawnRunner, PROTECT_DIR, { POS_TARGET: empty, POS_INCLUDE_ME: "1" })).code, 0);
+  });
 });
 
 describe("tailscale 실행 파일 찾기", () => {
@@ -199,7 +294,7 @@ describe("pos prepare·setup은 물어볼 창이 없으면 바꾸지 않는다",
       prepare: async () => void prepared++,
       install: g,
     };
-    // 책임자 계정이 없어 마법사 다음에서 멈춘다.
+    // 책임자 이름이 없어 마법사 다음에서 멈춘다.
     assert.equal(await runSetup({}, deps), 2);
     assert.equal(prepared, 1);
     // 마법사를 주지 않으면(비대화형) 그냥 지나간다.

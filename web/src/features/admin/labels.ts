@@ -98,6 +98,7 @@ const AUDIT_TYPE_LABEL: Record<string, string> = {
   backup_exported: "백업 파일 내보내기",
   visit_backup: "방문 기록 백업 내려받기",
   update_started: "프로그램 업데이트 시작",
+  db_restored: "백업 되살림",
   // 예전 앱 관리자 작업의 이름(옮겨 온 기록에만 있다).
   approveUser: "계정 승인",
   setRole: "역할 변경",
@@ -566,6 +567,8 @@ export function auditDetail(l: AuditLog): string {
       return `${formatDay(str(d.cutoff))} 기준 ${formatCount(Number(d.count) || 0)}명`;
     case "backup_exported":
       return typeof d.size === "number" ? formatBytes(d.size) : "";
+    case "db_restored":
+      return `PC ${formatCount(Number(d.devices) || 0)}대 중지`;
     default:
       return "";
   }
@@ -618,6 +621,8 @@ const NOTIFICATION_LABEL: Record<string, string> = {
   old_backups: "오래된 백업",
   update_available: "새 버전",
   update_failed: "업데이트 실패",
+  db_restored: "백업 되살림",
+  local_port_taken: "주소 겹침",
   pin_locked: "PIN 잠김",
   request_approved: "승인 소식",
   request_rejected: "거부 소식",
@@ -672,6 +677,13 @@ export function notificationText(n: Pick<Notification, "kind" | "detail" | "who"
       const when = str(d.at) ? `${formatDateTime(str(d.at))} ` : "";
       return { text: `${when}${str(d.from)} → ${str(d.to)} 업데이트가 끝나지 않았어요. 메인 PC의 FoodBankPOS\\logs 폴더에서 업데이트 기록을 확인하세요.`, tab: null };
     }
+    case "db_restored":
+      return {
+        text: `백업을 되살려 메인 PC 말고 모든 PC를 중지했어요${Number(d.devices) ? `(${formatCount(Number(d.devices))}대)` : ""}. PC 탭에서 쓰는 PC를 재연결하고, 직원 탭에서 그만둔 사람을 다시 지워 주세요.`,
+        tab: "devices",
+      };
+    case "local_port_taken":
+      return { text: `메인 PC의 다른 프로그램이 앱과 같은 번호(${str(d.port)})를 쓰고 있어요. 메인 PC에서는 바탕화면의 FoodBank POS로만 열어 주세요.`, tab: null };
     default:
       return { text: "", tab: null };
   }

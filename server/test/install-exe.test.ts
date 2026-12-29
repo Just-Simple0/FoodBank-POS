@@ -40,7 +40,9 @@ const label = (c: Call): string => {
   if (c.cmd !== "powershell.exe") return `${base(c.cmd)} ${c.args.join(" ")}`;
   const s = script(c);
   if (s.includes("IsInRole")) return "ps:elevated";
-  if (s.includes("/setowner")) return "ps:lock";
+  if (s.includes("GetOwner") && !s.includes("SetAccessRuleProtection")) return "ps:owner";
+  // 설치 폴더만 Users에게 읽기를 준다.
+  if (s.includes("S-1-5-32-545")) return "ps:lock";
   if (s.includes("SetAccessRuleProtection")) return "ps:protect";
   if (s.includes("Start-Service")) return `ps:start ${c.opts?.env?.POS_SERVICE}`;
   if (s.includes("Stop-Service")) return `ps:stop ${c.opts?.env?.POS_SERVICE}`;
@@ -133,7 +135,7 @@ describe(".exe 설치에서 pos setup", () => {
       now: () => new Date(),
       install: g,
     };
-    assert.equal(await runSetup({ manager: "manager@example.com", backupDir: path.join(tmp, "backup") }, deps), 1);
+    assert.equal(await runSetup({ name: "관리 예시", backupDir: path.join(tmp, "backup") }, deps), 1);
     assert.match(errs.join("\n"), /설치 파일을 다시 받아 실행하세요/);
     assert.ok(!fs.existsSync(path.join(tmp, "data")));
   });
