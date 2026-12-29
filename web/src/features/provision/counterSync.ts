@@ -335,9 +335,6 @@ export class CounterSync {
   private say(n: CounterNotice) {
     if (n.type !== "handled" || !n.open || !this.onScreen) this.notify(n);
   }
-  private recording(): boolean {
-    return [...this.jobs.values()].some((j) => j.sending);
-  }
   /** 그 직원이 다시 들어와야 해서 보내지 못하는지. */
   get atDoor(): boolean {
     return this.parked && this.doorShut;
@@ -541,9 +538,10 @@ export class CounterSync {
     this.stale();
   }
 
-  /** 지금 창을 닫으면 잃는 것이 있는지(기록을 보내는 중이거나, 끊겼거나, 앞의 답을 알아야 보낼 수 있는 것이 있음). */
+  /** 지금 창을 닫으면 잃는 것이 있는지(기록을 보내는 중이거나 됐는지 아직 모르거나, 끊겼거나, 앞의 답을 알아야 보낼 수 있는 것이 있음). */
   wouldLose(): boolean {
-    if (this.recording()) return true;
+    // 답을 못 받은 기록은 요청 번호가 이 화면에만 있다. 닫으면 됐는지 다시 확인할 길이 없다.
+    if ([...this.jobs.values()].some((j) => j.sending || j.unanswered)) return true;
     return this.pending.length > 0 && (this.fails > 0 || this.parked || this.batch(false).ops.length < this.pending.length);
   }
   /** 창을 닫는 순간 아직 못 보낸 것. 답은 못 받지만 번호가 있어 두 번 담기지 않는다. */

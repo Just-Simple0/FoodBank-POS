@@ -678,6 +678,48 @@ describe("기록은 됐는데 답이 오지 않으면", () => {
   });
 });
 
+describe("답을 못 받은 기록이 있는 채 창을 닫거나 새로 고치면", () => {
+  const leaving = () => {
+    const e = new Event("beforeunload", { cancelable: true });
+    window.dispatchEvent(e);
+    return e.defaultPrevented;
+  };
+  async function unanswered() {
+    counter.wait(SKY, [[rice, 1]]);
+    counter.wait(SEA);
+    open();
+    await choose("김하늘");
+    expect(leaving()).toBe(false);
+    counter.before = (what) => {
+      if (what === "record") throw new TypeError("끊김");
+    };
+    fireEvent.click(saveButton());
+    await screen.findByText(/다시 누르면 같은 기록인지 확인해요/);
+    // 못 보낸 변경은 없고 연결도 살아 있다.
+    expect(leaving()).toBe(true);
+    counter.before = () => {};
+  }
+
+  it("다른 고객을 담는 사이에도 브라우저가 묻고, 확인이 끝나면 묻지 않는다", async () => {
+    await unanswered();
+    await choose("박바다");
+    expect(leaving()).toBe(true);
+    await choose("김하늘");
+    fireEvent.click(saveButton());
+    await toast(/김하늘님 제공을 기록했어요/);
+    expect(leaving()).toBe(false);
+  });
+
+  it("기록되지 않은 것으로 확인돼도 묻지 않는다", async () => {
+    await unanswered();
+    lee({ type: "add_line", visitorId: counter.visitors[0]!.id, productId: milk.id, delta: 1 });
+    fireEvent.click(saveButton());
+    await screen.findByRole("group", { name: "그사이 담은 것이 바뀌었어요" });
+    expect(counter.recorded.size).toBe(0);
+    expect(leaving()).toBe(false);
+  });
+});
+
 describe("초점이 있던 대기 고객을 남이 끝내면", () => {
   it("옆 고객으로, 없으면 찾기 칸으로 옮긴다. 다른 곳에 있던 초점은 건드리지 않는다", async () => {
     const sky = counter.wait(SKY, [[rice, 1]]);

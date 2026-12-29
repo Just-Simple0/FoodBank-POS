@@ -71,7 +71,7 @@ function heldSync(qc: QueryClient, me: ReturnType<typeof useActiveMe>): CounterS
     if (e.type === "removed" && (e.query.state.data as Held | undefined)?.sync === sync) stop();
   });
   window.addEventListener("online", () => sync.poke(), { signal: on.signal });
-  // 못 보낸 것을 두고 창을 닫으려 하면 브라우저가 묻게 한다. 보낼 수 있는 것은 닫히는 순간에 마저 보낸다(번호가 있어 두 번 담기지 않는다).
+  // 못 보낸 것이나 됐는지 모르는 기록을 두고 창을 닫으려 하면 브라우저가 묻게 한다. 보낼 수 있는 것은 닫히는 순간에 마저 보낸다(번호가 있어 두 번 담기지 않는다).
   window.addEventListener("beforeunload", (e) => sync.wouldLose() && e.preventDefault(), { signal: on.signal });
   window.addEventListener(
     "pagehide",
