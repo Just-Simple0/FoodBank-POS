@@ -26,6 +26,8 @@ type
   TJob = (jobNone, jobLook, jobReady, jobSignin, jobConsole, jobFinish, jobRepair);
 
 var
+  { 글의 폭을 재는 칸. 보이지 않는다. }
+  Ruler: TNewStaticText;
   ManagerPage: TInputQueryWizardPage;
   BackupPage: TInputDirWizardPage;
   PrepPage, LoginPage, ConsolePage, WorkPage, PasswordPage: TWizardPage;
@@ -91,11 +93,106 @@ begin
   Result := '"' + S + '"';
 end;
 
+{ ── 줄 나누기 ──
+  Windows는 한글을 글자마다 끊을 수 있다고 보아 단어 중간에서 줄을 바꾼다. 그래서 넘치기 전에 우리가 줄을 나눈다. }
+
+function TextWidth(S: String; Font: TFont): Integer;
+begin
+  if Ruler = nil then
+  begin
+    Ruler := TNewStaticText.Create(WizardForm);
+    Ruler.Visible := False;
+    Ruler.Parent := WizardForm;
+    Ruler.ShowAccelChar := False;
+    Ruler.WordWrap := False;
+    Ruler.AutoSize := True;
+  end;
+  Ruler.Font.Assign(Font);
+  Ruler.Caption := S;
+  Result := Ruler.Width;
+end;
+
+{ 한 문장을 띄어쓰기에서만 나눈다. 띄어쓰기가 없는 긴 주소는 그대로 둔다. }
+function FitWords(S: String; Font: TFont; Width: Integer): String;
+var
+  Line, Word: String;
+  P: Integer;
+begin
+  Result := '';
+  Line := '';
+  while S <> '' do
+  begin
+    P := Pos(' ', S);
+    if P = 0 then
+      P := Length(S) + 1;
+    Word := Copy(S, 1, P - 1);
+    Delete(S, 1, P);
+    if Line = '' then
+      Line := Word
+    else if TextWidth(Line + ' ' + Word, Font) <= Width then
+      Line := Line + ' ' + Word
+    else
+    begin
+      Result := Result + Line + #13#10;
+      Line := Word;
+    end;
+  end;
+  Result := Result + Line;
+end;
+
+{ 한글이나 괄호로 끝나는 문장의 끝('요. ')이 있는 자리. 없으면 0. 버전이나 파일 이름의 점은 문장의 끝이 아니다. }
+function SentenceEnd(S: String): Integer;
+var
+  I: Integer;
+begin
+  Result := 0;
+  for I := 2 to Length(S) - 1 do
+    if (S[I] = '.') and (S[I + 1] = ' ') and ((S[I - 1] = ')') or ((Ord(S[I - 1]) >= $AC00) and (Ord(S[I - 1]) <= $D7A3))) then
+    begin
+      Result := I;
+      exit;
+    end;
+end;
+
+{ 한 줄에 다 들어가면 그대로, 아니면 문장마다 줄을 나누고, 그래도 긴 문장은 띄어쓰기에서 나눈다. 이미 나눈 줄은 지킨다. }
+function Fit(S: String; Font: TFont; Width: Integer): String;
+var
+  Line: String;
+  P: Integer;
+begin
+  Result := '';
+  { 글자 모양에 따라 재는 값이 조금 다를 수 있어 끝을 조금 남긴다. }
+  Width := Width - ScaleX(4);
+  repeat
+    P := Pos(#13#10, S);
+    if P = 0 then
+      P := Length(S) + 1;
+    Line := Copy(S, 1, P - 1);
+    Delete(S, 1, P + 1);
+    if TextWidth(Line, Font) > Width then
+      while SentenceEnd(Line) > 0 do
+      begin
+        P := SentenceEnd(Line);
+        Result := Result + FitWords(Copy(Line, 1, P), Font, Width) + #13#10;
+        Delete(Line, 1, P + 1);
+      end;
+    Result := Result + FitWords(Line, Font, Width);
+    if S <> '' then
+      Result := Result + #13#10;
+  until S = '';
+end;
+
+{ 알림 창의 글. 창의 폭은 Windows가 정하므로 좁은 창에도 들어가는 폭으로 나눈다. }
+function FitBox(S: String): String;
+begin
+  Result := Fit(S, WizardForm.Font, ScaleX(270));
+end;
+
 procedure Say(S: String; Kind: TMsgBoxType);
 begin
   Hold := Hold + 1;
   try
-    MsgBox(S, Kind, MB_OK);
+    MsgBox(FitBox(S), Kind, MB_OK);
   finally
     Hold := Hold - 1;
   end;
@@ -106,7 +203,7 @@ function Ask(S: String): Boolean;
 begin
   Hold := Hold + 1;
   try
-    Result := MsgBox(S, mbConfirmation, MB_YESNO or MB_DEFBUTTON2) = IDYES;
+    Result := MsgBox(FitBox(S), mbConfirmation, MB_YESNO or MB_DEFBUTTON2) = IDYES;
   finally
     Hold := Hold - 1;
   end;
@@ -162,6 +259,7 @@ end;
 
 procedure SetText(L: TNewStaticText; S: String);
 begin
+  S := Fit(S, L.Font, L.Width);
   if L.Caption <> S then
     L.Caption := S;
 end;
@@ -425,24 +523,29 @@ end;
 
 { ── 화면 만들기 ── }
 
-function AddText(Page: TWizardPage; Top: Integer; S: String): TNewStaticText;
+function AddTextAt(Page: TWizardPage; Left, Top, Width: Integer; S: String): TNewStaticText;
 begin
   Result := TNewStaticText.Create(Page);
   Result.Parent := Page.Surface;
   Result.AutoSize := False;
   Result.ShowAccelChar := False;
   Result.WordWrap := True;
-  Result.Left := 0;
+  Result.Left := Left;
   Result.Top := Top;
-  Result.Width := Page.SurfaceWidth;
-  Result.Caption := S;
+  Result.Width := Width;
+  Result.Caption := Fit(S, Result.Font, Width);
   Result.AdjustHeight;
 end;
 
-{ 글이 바뀌는 칸. 두 줄, 세 줄이 돼도 잘리지 않게 높이를 정해 둔다. }
-function AddStatus(Page: TWizardPage; Top, Height: Integer): TNewStaticText;
+function AddText(Page: TWizardPage; Top: Integer; S: String): TNewStaticText;
 begin
-  Result := AddText(Page, Top, '');
+  Result := AddTextAt(Page, 0, Top, Page.SurfaceWidth, S);
+end;
+
+{ 글이 바뀌는 칸. 줄이 늘어도 잘리지 않게 높이를 넉넉히 정해 둔다. }
+function AddStatus(Page: TWizardPage; Top, Width, Height: Integer): TNewStaticText;
+begin
+  Result := AddTextAt(Page, 0, Top, Width, '');
   Result.Height := Height;
 end;
 
@@ -594,10 +697,7 @@ end;
 
 function AddNote(Page: TWizardPage; Top: Integer; S: String): TNewStaticText;
 begin
-  Result := AddText(Page, Top, S);
-  Result.Left := ScaleX(18);
-  Result.Width := Page.SurfaceWidth - Result.Left;
-  Result.AdjustHeight;
+  Result := AddTextAt(Page, ScaleX(18), Top, Page.SurfaceWidth - ScaleX(18), S);
 end;
 
 procedure CreatePrepPage(AfterID: Integer);
@@ -617,8 +717,7 @@ begin
   PrepBar := AddBar(PrepPage, Below(T, 12));
   PrepSkip := AddButton(PrepPage, PrepPage.SurfaceWidth - ScaleX(110), Below(PrepBar, 6), ScaleX(110), '건너뛰기', @PrepSkipClick);
   PrepSkip.Visible := False;
-  PrepStatus := AddStatus(PrepPage, Below(PrepBar, 8), PrepPage.SurfaceHeight - Below(PrepBar, 8));
-  PrepStatus.Width := PrepSkip.Left - ScaleX(8);
+  PrepStatus := AddStatus(PrepPage, Below(PrepBar, 8), PrepSkip.Left - ScaleX(8), PrepPage.SurfaceHeight - Below(PrepBar, 8));
 end;
 
 { ── Tailscale 로그인 ── }
@@ -741,7 +840,7 @@ begin
   LoginButton := AddButton(LoginPage, 0, Below(T, 14), W, '로그인 페이지 열기', @LoginClick);
   LoginAgain := AddButton(LoginPage, W + ScaleX(8), LoginButton.Top, W, '페이지 다시 열기', @LoginAgainClick);
   LoginLater := AddButton(LoginPage, LoginPage.SurfaceWidth - ScaleX(110), LoginButton.Top, ScaleX(110), '나중에 할게요', @LoginLaterClick);
-  LoginStatus := AddStatus(LoginPage, Below(LoginButton, 14), ScaleY(84));
+  LoginStatus := AddStatus(LoginPage, Below(LoginButton, 14), LoginPage.SurfaceWidth, LoginPage.SurfaceHeight - Below(LoginButton, 14));
 end;
 
 { ── 관리 콘솔에서 켤 것 ── }
@@ -767,6 +866,19 @@ begin
     Result := Result + #13#10 + '- Funnel 허용하기';
 end;
 
+{ PC 이름이 길면 방법이 한 줄 늘어난다. 아래 것들을 그만큼 내린다. }
+procedure PlaceConsole;
+begin
+  ExpiryHow.AdjustHeight;
+  FunnelTitle.Top := Below(ExpiryHow, 14);
+  FunnelMark.Top := FunnelTitle.Top;
+  FunnelButton.Top := FunnelTitle.Top + ScaleY(4);
+  FunnelHow.Top := Below(FunnelTitle, 2);
+  ConsoleAgain.Top := Below(FunnelHow, 16);
+  ConsoleStatus.Top := ConsoleAgain.Top;
+  ConsoleStatus.Height := ConsolePage.SurfaceHeight - ConsoleStatus.Top;
+end;
+
 procedure RefreshConsole;
 var
   P: Integer;
@@ -779,7 +891,8 @@ begin
   Pc := '이 PC';
   if P > 1 then
     Pc := '이 PC(' + Copy(FactHost, 1, P - 1) + ')';
-  SetText(ExpiryHow, Pc + ' 줄 오른쪽 끝 ⋯ → [Disable key expiry]. 안 하면 180일 뒤 다른 PC가 못 써요.');
+  SetText(ExpiryHow, Pc + ' 줄 오른쪽 끝 ⋯ → [Disable key expiry].' + #13#10 + '안 하면 180일 뒤 다른 PC가 못 써요.');
+  PlaceConsole;
   FunnelTitle.Visible := PublicCheck.Checked;
   FunnelMark.Visible := PublicCheck.Checked;
   FunnelHow.Visible := PublicCheck.Checked;
@@ -834,25 +947,20 @@ begin
   else
     Why := '이대로 두면 다른 PC는 아직 못 써요.';
   if ConsoleLeft <> '' then
-    Result := Ask('아직 남은 것이 있어요.' + #13#10 + ConsoleLeft + #13#10#13#10 + Why + ' 나중에 하기로 하고 넘어갈까요?');
+    Result := Ask('아직 남은 것이 있어요.' + #13#10 + ConsoleLeft + #13#10#13#10 + Why + #13#10 + '나중에 하기로 하고 넘어갈까요?');
   if Result then
     CancelJob;
 end;
 
-{ 한 줄: 할 일과 됨/남음, 방법, 오른쪽에 여는 단추. 방법은 단추 왼쪽에 두 줄까지 적는다. }
+{ 한 줄: 할 일과 됨/남음, 방법, 오른쪽에 여는 단추. 방법은 단추 왼쪽에 문장마다 한 줄씩 적는다. }
 function AddRow(Top: Integer; Title, How, ButtonText: String; Click: TNotifyEvent; var TitleLabel, MarkLabel: TNewStaticText; var Button: TNewButton): TNewStaticText;
 begin
   Button := AddButton(ConsolePage, ConsolePage.SurfaceWidth - ScaleX(140), Top + ScaleY(4), ScaleX(140), ButtonText, Click);
-  TitleLabel := AddText(ConsolePage, Top, Title);
+  TitleLabel := AddTextAt(ConsolePage, 0, Top, ScaleX(170), Title);
   TitleLabel.Font.Style := [fsBold];
-  TitleLabel.Width := ScaleX(170);
-  MarkLabel := AddText(ConsolePage, Top, '남음');
-  MarkLabel.Left := ScaleX(178);
-  MarkLabel.Width := ScaleX(50);
+  MarkLabel := AddTextAt(ConsolePage, ScaleX(178), Top, ScaleX(50), '남음');
   MarkLabel.Font.Style := [fsBold];
-  Result := AddText(ConsolePage, Below(TitleLabel, 2), How);
-  Result.Width := Button.Left - ScaleX(12);
-  Result.AdjustHeight;
+  Result := AddTextAt(ConsolePage, 0, Below(TitleLabel, 2), Button.Left - ScaleX(12), How);
 end;
 
 procedure CreateConsolePage(AfterID: Integer);
@@ -861,13 +969,13 @@ var
   B: TNewButton;
 begin
   ConsolePage := CreateCustomPage(AfterID, '관리 콘솔에서 켤 것', 'Tailscale 관리 페이지에서 해요. 하고 나면 이 화면이 저절로 바뀌어요.');
-  T := AddRow(0, '앱 주소와 HTTPS', '[Enable MagicDNS]와 맨 아래 [Enable HTTPS]를 누르세요. 단추가 안 보이면 이미 켜진 거예요.', 'DNS 페이지', @DnsClick, Title, DnsMark, B);
-  ExpiryHow := AddRow(Below(T, 12), '로그인 만료 끄기', '이 PC(가나다라마바사아자차카타파하) 줄 오른쪽 끝 ⋯ → [Disable key expiry]. 안 하면 180일 뒤 다른 PC가 못 써요.', 'Machines 페이지', @MachinesClick, Title, ExpiryMark, B);
-  FunnelHow := AddRow(Below(ExpiryHow, 12), 'Funnel 허용', '다른 PC가 앱 주소로 들어오게 해요. 열린 페이지에서 허용하세요.', '허용 페이지', @FunnelClick, FunnelTitle, FunnelMark, FunnelButton);
-  ConsoleAgain := AddButton(ConsolePage, ConsolePage.SurfaceWidth - ScaleX(140), Below(FunnelHow, 14), ScaleX(140), '다시 확인', @WatchConsole);
+  T := AddRow(0, '앱 주소와 HTTPS', '[Enable MagicDNS]와 맨 아래 [Enable HTTPS]를 누르세요.' + #13#10 + '단추가 안 보이면 이미 켜진 거예요.', 'DNS 페이지', @DnsClick, Title, DnsMark, B);
+  ExpiryHow := AddRow(Below(T, 14), '로그인 만료 끄기', '이 PC 줄 오른쪽 끝 ⋯ → [Disable key expiry].' + #13#10 + '안 하면 180일 뒤 다른 PC가 못 써요.', 'Machines 페이지', @MachinesClick, Title, ExpiryMark, B);
+  FunnelHow := AddRow(Below(ExpiryHow, 14), 'Funnel 허용', '다른 PC가 앱 주소로 들어오게 해요.' + #13#10 + '열린 페이지에서 허용하세요.', '허용 페이지', @FunnelClick, FunnelTitle, FunnelMark, FunnelButton);
+  ConsoleAgain := AddButton(ConsolePage, ConsolePage.SurfaceWidth - ScaleX(140), Below(FunnelHow, 16), ScaleX(140), '다시 확인', @WatchConsole);
   ConsoleAgain.Visible := False;
-  ConsoleStatus := AddStatus(ConsolePage, ConsoleAgain.Top, ScaleY(34));
-  ConsoleStatus.Width := ConsoleAgain.Left - ScaleX(12);
+  ConsoleStatus := AddStatus(ConsolePage, ConsoleAgain.Top, ConsoleAgain.Left - ScaleX(12), ScaleY(34));
+  PlaceConsole;
 end;
 
 { ── 마무리 ── }
@@ -940,7 +1048,7 @@ begin
     S := S + #13#10#13#10 + '문제를 고쳤으면 [다시 하기]를 누르세요. 그래도 안 되면:';
   if Hint <> '' then
     S := S + #13#10#13#10 + Hint;
-  WorkMemo.Text := S + #13#10#13#10 + '관리자 권한 PowerShell에서 할 명령:' + #13#10 + ResultAgain;
+  WorkMemo.Text := Fit(S, WorkMemo.Font, WorkMemo.Width - ScaleX(32)) + #13#10#13#10 + '관리자 권한 PowerShell에서 할 명령:' + #13#10 + ResultAgain;
   WorkMemo.Visible := True;
   WorkRetry.Visible := CanRetry;
   WizardForm.NextButton.Enabled := True;
@@ -954,7 +1062,7 @@ begin
   if Mode = modeReinstall then
     Caption := '서비스 다시 등록';
   WorkPage := CreateCustomPage(AfterID, Caption, '');
-  WorkStatus := AddStatus(WorkPage, 0, ScaleY(48));
+  WorkStatus := AddStatus(WorkPage, 0, WorkPage.SurfaceWidth, ScaleY(48));
   WorkBar := AddBar(WorkPage, Below(WorkStatus, 6));
   WorkRetry := AddButton(WorkPage, 0, WorkPage.SurfaceHeight - WizardForm.NextButton.Height, ScaleX(110), '다시 하기', @WorkRetryClick);
   WorkRetry.Visible := False;
@@ -1036,7 +1144,7 @@ begin
     S := '프로그램은 깔았지만 설정을 마치지 못했어요. 문제를 고친 뒤 관리자 권한 PowerShell에서 이 명령을 하세요:' + #13#10#13#10 + ResultAgain;
   end;
   WizardForm.FinishedLabel.Top := Below(WizardForm.FinishedHeadingLabel, 10);
-  WizardForm.FinishedLabel.Caption := S;
+  WizardForm.FinishedLabel.Caption := Fit(S, WizardForm.FinishedLabel.Font, WizardForm.FinishedLabel.Width);
   WizardForm.FinishedLabel.AdjustHeight;
 
   Top := Below(WizardForm.FinishedLabel, 10);
@@ -1046,7 +1154,7 @@ begin
     StringChangeEx(Left, ' | ', #13#10 + '- ', True);
     LeftMemo.Top := Top;
     LeftMemo.Height := OpenCheck.Top - Top - ScaleY(8);
-    LeftMemo.Text := '남은 일' + #13#10 + '- ' + Left;
+    LeftMemo.Text := Fit('남은 일' + #13#10 + '- ' + Left, LeftMemo.Font, LeftMemo.Width - ScaleX(32));
     LeftMemo.Visible := True;
   end;
   OpenCheck.Visible := OpenReady;
@@ -1165,8 +1273,10 @@ begin
   end;
   if IsTestInstall then
     WizardForm.Caption := WizardForm.Caption + ' (시험 설치)';
+  CreatePrepPage(wpInstalling);
+  { 칸이 설명 바로 아래에 놓이므로, 설명은 만들기 전에 나눠 둔다. 화면의 폭은 모두 같다. }
   ManagerPage := CreateInputQueryPage(wpSelectTasks, '첫 책임자', '이 앱을 처음 관리할 사람',
-    'PIN은 책임자 본인이 정하세요. 앱을 열 때 이름을 고르고 PIN을 눌러요. 다른 직원은 나중에 관리 화면에서 더해요.');
+    Fit('PIN은 책임자 본인이 정하세요. 앱을 열 때 이름을 고르고 PIN을 눌러요. 다른 직원은 나중에 관리 화면에서 더해요.', WizardForm.Font, PrepPage.SurfaceWidth));
   ManagerPage.Add('이름:', False);
   ManagerPage.Add('PIN(숫자 6자리):', True);
   ManagerPage.Add('PIN 한 번 더:', True);
@@ -1174,11 +1284,10 @@ begin
   ManagerPage.Edits[1].MaxLength := 6;
   ManagerPage.Edits[2].MaxLength := 6;
   BackupPage := CreateInputDirPage(ManagerPage.ID, '매일 밤 백업', '백업 파일을 둘 폴더',
-    '매일 밤 DB를 암호를 건 백업 파일로 남겨요. 메인 PC가 고장 나도 남도록 외장 디스크를 권해요. 나중에 바꿀 수 있어요.',
+    Fit('매일 밤 DB를 암호를 건 백업 파일로 남겨요. 메인 PC가 고장 나도 남도록 외장 디스크를 권해요. 나중에 바꿀 수 있어요.', WizardForm.Font, PrepPage.SurfaceWidth),
     False, '');
   BackupPage.Add('');
   BackupPage.Values[0] := DataDir + '\backups';
-  CreatePrepPage(wpInstalling);
   CreateLoginPage(PrepPage.ID);
   CreateConsolePage(LoginPage.ID);
   CreateWorkPage(ConsolePage.ID);
