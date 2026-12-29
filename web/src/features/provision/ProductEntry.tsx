@@ -84,7 +84,8 @@ function readQty(s: string): number | null {
 export const ProductEntry = forwardRef<
   ProductEntryHandle,
   {
-    onAdd: (p: Product, quantity: number) => void;
+    /** 담았으면 true. 그사이 담을 수 없게 됐으면(기록이 시작됐거나 고객이 사라짐) false. */
+    onAdd: (p: Product, quantity: number) => boolean;
     /** 누구에게 담기는지(등록 칸 안내에 쓴다). */
     customerName: string;
     /** 찾거나 등록하는 중인지. 그동안 저장하면 그 물품이 빠지므로 부모가 저장을 막는다. */
@@ -225,9 +226,15 @@ export const ProductEntry = forwardRef<
     }
     return why !== null;
   }
+  /** 담는다. 못 찾았던 것이면 정말 담은 때에만 글에서 뺀다. */
   function added(p: Product, q: number) {
     if (held(p.name)) return;
-    onAddRef.current(p, q);
+    if (!onAddRef.current(p, q)) {
+      alertBlocked();
+      toastError(null, `${josa(p.name, "은/는")} 담지 않았어요. 화면을 확인하고 다시 담아 주세요.`, "held-scan");
+      return;
+    }
+    if (p.barcode) forget(p.barcode);
     setMessage({ tone: "done", text: `${p.name} ${q}개를 담았어요.` });
   }
 
@@ -242,17 +249,12 @@ export const ProductEntry = forwardRef<
 
   function scan(code: string, q = 1) {
     const known = latest.current.catalog?.byBarcode.get(code);
-    if (known) {
-      forget(code);
-      return added(known, q);
-    }
+    if (known) return added(known, q);
     if (held(`바코드 ${code}`)) return;
     setPending((list) => [...list, code]);
     chain.current = chain.current.then(async () => {
       try {
-        const found = await lookupBarcode(code);
-        forget(code);
-        added(found, q);
+        added(await lookupBarcode(code), q);
       } catch (err) {
         const why = err instanceof ApiError ? err.code : null;
         if (why === "PRODUCT_NOT_FOUND") {

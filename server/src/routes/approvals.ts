@@ -225,7 +225,7 @@ export function adminApprovalsRouter(pool: Pool, deps: AccessDeps, now: () => Da
     const { allowDuplicate, expected } = approveBody.parse(req.body);
     const me = req.access!.user;
     const out = await withTx(pool, async (c) => {
-      await stillManager(c, req.access!);
+      await stillManager(c, req.access!, now());
       // 상품 지우기 요청은 승인 요청 줄보다 상품 지우기 잠금을 먼저 잡는다(책임자의 직접 지우기와 같은 순서).
       const peek = await c.query<{ type: string; target_id: string | null }>("SELECT type, target_id FROM approvals WHERE id = $1", [id]);
       const p0 = peek.rows[0];
@@ -258,7 +258,7 @@ export function adminApprovalsRouter(pool: Pool, deps: AccessDeps, now: () => Da
     const { note } = rejectBody.parse(req.body);
     const me = req.access!.user;
     const out = await withTx(pool, async (c) => {
-      await stillManager(c, req.access!);
+      await stillManager(c, req.access!, now());
       const a = await lockPending(c, id);
       const { rows } = await c.query<ApprovalRow>(
         `UPDATE approvals SET status = 'rejected', decided_by = $2, decided_at = now(), decision_note = $3 WHERE id = $1 RETURNING ${COLS}`,

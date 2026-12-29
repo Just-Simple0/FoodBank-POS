@@ -203,7 +203,7 @@ export function adminRouter(pool: Pool, deps: AccessDeps, now: () => Date = () =
       await lockInvites(c, at);
       const managers = await lockActiveManagers(c);
       const u = await lockUser(c, id);
-      await stillManager(c, req.access!);
+      await stillManager(c, req.access!, now());
       const nextRole = body.role ?? u.role;
       const nextStatus = body.status ?? u.status;
       const losesManager = u.role === "manager" && u.status === "active" && (nextRole !== "manager" || nextStatus !== "active");
@@ -250,7 +250,7 @@ export function adminRouter(pool: Pool, deps: AccessDeps, now: () => Date = () =
       await lockInvites(c, at);
       const managers = await lockActiveManagers(c);
       const u = await lockUser(c, id);
-      await stillManager(c, req.access!);
+      await stillManager(c, req.access!, now());
       if (managers.some((m) => m.id === id)) assertManagerLeft(managers, id);
       await endPinSessions(c, { userId: id }, "user_changed", at);
       await resolvePinLocked(c, id, actor.id);
@@ -275,7 +275,7 @@ export function adminRouter(pool: Pool, deps: AccessDeps, now: () => Date = () =
     const hash = await hashPin(body.pin);
     const id = await withTx(pool, async (c) => {
       await checkStaffName(c, body.name);
-      await stillManager(c, req.access!);
+      await stillManager(c, req.access!, now());
       const { rows } = await c.query<{ id: number }>(
         `WITH n AS (SELECT nextval(pg_get_serial_sequence('users', 'id')) AS id)
          INSERT INTO users(id, tailscale_login, display_name, role, status, approved_by, approved_at,
@@ -301,7 +301,7 @@ export function adminRouter(pool: Pool, deps: AccessDeps, now: () => Date = () =
     await withTx(pool, async (c) => {
       await lockActiveManagers(c);
       const u = await lockUser(c, id);
-      await stillManager(c, req.access!);
+      await stillManager(c, req.access!, now());
       if (u.status !== "active") throw new HttpError(409, "NOT_ACTIVE", "사용 중인 직원에게만 PIN을 줄 수 있어요.");
       await c.query(
         `UPDATE users SET pin_hash = $2, pin_set_at = $3, pin_must_change = true, pin_failed = 0, pin_locked_at = NULL WHERE id = $1`,
@@ -322,7 +322,7 @@ export function adminRouter(pool: Pool, deps: AccessDeps, now: () => Date = () =
     await withTx(pool, async (c) => {
       await lockActiveManagers(c);
       await lockUser(c, id);
-      await stillManager(c, req.access!);
+      await stillManager(c, req.access!, now());
       const { rowCount } = await c.query("UPDATE users SET pin_failed = 0, pin_locked_at = NULL WHERE id = $1 AND pin_locked_at IS NOT NULL", [id]);
       if (!rowCount) throw new HttpError(409, "NOT_LOCKED", "잠긴 PIN이 아니에요.");
       await resolvePinLocked(c, id, actor.id);

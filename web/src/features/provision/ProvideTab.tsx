@@ -610,7 +610,9 @@ function VisitorPanel({
 
   const [added, setAdded] = useState<{ key: string } | null>(null);
   function add(p: Product, quantity: number) {
-    if (sync.addLine(key, p, quantity)) setAdded({ key: lineKey({ productId: p.id }) });
+    const ok = sync.addLine(key, p, quantity);
+    if (ok) setAdded({ key: lineKey({ productId: p.id }) });
+    return ok;
   }
 
   return (

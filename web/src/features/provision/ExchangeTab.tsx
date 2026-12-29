@@ -440,13 +440,15 @@ function ExchangeEditor({
   const [added, setAdded] = useState<{ key: string } | null>(null);
   /** 원래 받은 상품을 다시 담으면 원래 값(그때 점수·이름)으로 센다. 서버도 그렇게 계산한다. */
   function add(p: Product, quantity: number) {
+    if (lockedRef.current) return false;
     products.seen(p);
     const was = original.find((l) => l.productId === p.id);
     const line = was
       ? { productId: p.id, name: was.name, category: was.category, price: was.price }
       : { productId: p.id, name: p.name, category: p.category, price: p.price };
     edit({ type: "add", line, quantity });
-    if (!lockedRef.current) setAdded({ key: lineKey({ productId: p.id }) });
+    setAdded({ key: lineKey({ productId: p.id }) });
+    return true;
   }
 
   const totals = `원래 ${formatPoints(from)}점 → 교환 ${formatPoints(total)}점(${diffText(diff)})`;
