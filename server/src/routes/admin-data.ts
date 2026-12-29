@@ -157,7 +157,7 @@ export function adminDataRouter(pool: Pool, deps: AccessDeps, now: () => Date, o
     const body = purgeBody.parse(req.body);
     if (body.confirm !== PURGE_PHRASE) throw new HttpError(400, "CONFIRM_MISMATCH", "삭제 확인 문구가 일치하지 않아요.");
     const me = req.access!.user;
-    const out = await purgeOldData(pool, body.cutoff, body.customers, now(), { id: me.id, login: me.tailscale_login }, (c) => stillManager(c, req.access!));
+    const out = await purgeOldData(pool, body.cutoff, body.customers, now(), { id: me.id, login: me.tailscale_login }, (c) => stillManager(c, req.access!, now()));
     res.json({ cutoff: body.cutoff, deleted: out.records, customers: out.customers });
   });
 

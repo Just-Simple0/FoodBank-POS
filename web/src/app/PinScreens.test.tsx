@@ -368,9 +368,11 @@ describe("책임자만 쓰는 PC", () => {
       const lee: PinStaff = { id: 5, name: "정관리", role: "manager", locked: false };
       const choi: PinStaff = { id: 6, name: "최관리", role: "manager", locked: false };
       let staff = [lee];
+      let state: Me = own;
       const waiting: ((r: { status: number; body: unknown }) => void)[] = [];
       const { calls } = mockFetch({
-        "GET /api/me": () => ({ body: own }),
+        "GET /api/me": () => ({ body: state }),
+        "POST /api/pin/lock": () => ((state = own), { body: { ok: true } }),
         "GET /api/pin/staff": () => ({ body: { staff } }),
         "POST /api/pin/login": () => new Promise<{ status: number; body: unknown }>((r) => waiting.push(r)),
       });
@@ -396,9 +398,21 @@ describe("책임자만 쓰는 PC", () => {
       expect(screen.queryByText(/맞지 않아요/)).toBeNull();
       await u.keyboard("22{Enter}");
       await waitFor(() => expect(waiting).toHaveLength(2));
+      // 앞사람의 로그인이 늦게 되면: 그 화면을 열지 않고 닫은 뒤에, 지금 사람의 것을 보낸다.
+      await turnTo(lee);
+      await u.keyboard("333333{Enter}");
+      await act(() => new Promise((r) => setTimeout(r, 30)));
+      expect(waiting).toHaveLength(2);
+      state = { ...me({ user: { id: 6, displayName: "최관리", role: "manager", status: "active" } }), device: own.device } as Me;
+      await act(async () => waiting[1]!({ status: 200, body: { ok: true } }));
+      await waitFor(() => expect(waiting).toHaveLength(3));
+      expect(screen.getByRole("heading", { name: "정관리님, PIN을 넣으세요" })).toBeInTheDocument();
+      const order = calls.map((c) => c.url).filter((x) => x === "/api/pin/login" || x === "/api/pin/lock");
+      expect(order).toEqual(["/api/pin/login", "/api/pin/login", "/api/pin/lock", "/api/pin/login"]);
       expect(bodies(calls, "POST /api/pin/login")).toEqual([
         { userId: 5, pin: "111111" },
         { userId: 6, pin: "222222" },
+        { userId: 5, pin: "333333" },
       ]);
     } finally {
       vi.useRealTimers();

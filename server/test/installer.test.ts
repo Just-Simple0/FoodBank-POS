@@ -6,7 +6,7 @@ import path from "node:path";
 import { parseEnv } from "node:util";
 import { afterEach, beforeEach, describe, it } from "node:test";
 import { LINK_FILE } from "../src/ops/desktop-link.js";
-import { takeSetupTurn, TURN_FILE } from "../src/ops/setup-turn.js";
+import { runInTurn, takeSetupTurn, TURN_FILE } from "../src/ops/setup-turn.js";
 import { Redactor, StatusFile, type StatusIo } from "../src/ops/installer-status.js";
 import { runInstaller, type AppDb, type InstallerDeps } from "../src/ops/installer-steps.js";
 import { childEnv, dataLayout, exeInstall, PS_UTF8, spawnRunner, type Runner } from "../src/ops/system.js";
@@ -63,7 +63,8 @@ interface World {
   healthy: () => boolean;
   /** 다른 PC의 주소가 답하는지. */
   answers: boolean;
-  managers: { hasPin: boolean }[];
+  managers: { hasPin: boolean; locked: boolean }[];
+  migrateFails: boolean;
   /** 책임자를 읽다 실패하는 횟수. */
   managerFails: number;
   newer: string | null;
@@ -73,7 +74,7 @@ interface World {
 }
 
 function fakePc(init: Partial<World> = {}) {
-  const w: World = { ac: 0, acStuck: false, installed: true, installCode: 0, state: "Running", login: LOGIN, signs: true, dns: true, https: true, funnel: true, expiry: "", busy: false, serviceFails: 0, healthy: () => true, answers: true, managers: [{ hasPin: true }], managerFails: 0, newer: null, backup: "none", foreign: false, ...init };
+  const w: World = { ac: 0, acStuck: false, installed: true, installCode: 0, state: "Running", login: LOGIN, signs: true, dns: true, https: true, funnel: true, expiry: "", busy: false, serviceFails: 0, healthy: () => true, answers: true, managers: [{ hasPin: true, locked: false }], migrateFails: false, managerFails: 0, newer: null, backup: "none", foreign: false, ...init };
   const calls: string[] = [];
   const db: string[] = [];
   const secrets: string[] = [];
@@ -145,7 +146,11 @@ function fakePc(init: Partial<World> = {}) {
   const appDb = (url: string): AppDb => {
     secrets.push(url);
     return {
-      migrate: async () => (db.push("migrate"), ["001"]),
+      migrate: async () => {
+        if (w.migrateFails) throw new Error("구조 변경 실패(예시)");
+        db.push("migrate");
+        return ["001"];
+      },
       newer: async () => w.newer,
       backupBeforeMigrate: async (env) => {
         assert.ok(env.BACKUP_DIR && env.BACKUP_PASSWORD);
@@ -622,8 +627,14 @@ describe("repair", () => {
     assert.deepEqual([s.service, s.open, s.url, s.password, s.public], ["yes", "yes", LOCAL_URL, "yes", "off"]);
     assert.deepEqual(t.db, ["close"]);
     assert.ok(!("left" in s), s.left);
-    t.w.managers = [{ hasPin: false }];
-    assert.match((await t.step("repair")).left!, /pos reset-pin/);
+    // PIN이 없거나 모두 잠겨 있으면 아무도 못 들어간다. 한 명이라도 들어올 수 있으면 된다.
+    const [none, locked, fine] = [{ hasPin: false, locked: false }, { hasPin: true, locked: true }, { hasPin: true, locked: false }];
+    for (const managers of [[none], [locked], [locked, none]]) {
+      t.w.managers = managers;
+      assert.match((await t.step("repair")).left!, /pos reset-pin/);
+    }
+    t.w.managers = [locked, fine];
+    assert.ok(!("left" in (await t.step("repair"))));
     t.w.managers = [];
     assert.match((await t.step("repair")).left!, /pos create-manager/);
   });
@@ -649,6 +660,17 @@ describe("repair", () => {
     s = await t.step("repair");
     assert.equal(s.state, "failed");
     assert.equal(s.again, "pos service install");
+  });
+
+  it("구조를 맞추지 못하면 앞서 나온 서비스 오류가 아니라 그 까닭과, 받아 둔 백업을 알린다", async () => {
+    const t = await installed({ serviceFails: 9, backup: { file: "D:\\backup\\before.posbak" }, migrateFails: true });
+    const s = await t.step("repair");
+    assert.deepEqual([s.state, s.service, s.retry], ["failed", "no", "yes"]);
+    assert.match(s.error!, /DB 구조를 이 버전에 맞추지 못했어요: 구조 변경 실패/);
+    assert.match(s.hint!, /before\.posbak/);
+    assert.match(s.again!, /pos migrate.*pos service install/);
+    Object.assign(t.w, { serviceFails: 0, migrateFails: false });
+    assert.equal((await t.step("repair")).state, "done");
   });
 
   it("구조를 바꾸기 전에 백업하지 못하면 멈추고, 백업이 됐을 때만 이어지는 명령을 알린다", async () => {
@@ -735,6 +757,34 @@ describe("한 번에 하나만", () => {
       assert.ok(t.calls.filter((c) => c === "start FoodBankPOS").length >= 2);
     });
   }
+
+  it("다시 하기 전에 앞의 것이 이미 처음 설정을 끝냈어도 실패로 보지 않고 서비스 등록만 이어서 한다", async () => {
+    const t = fakePc();
+    assert.equal((await t.step(...FINISH)).state, "done");
+    const env = fs.readFileSync(t.L.envFile, "utf8");
+    const s = await t.step(...FINISH);
+    assert.deepEqual([s.state, s.password, s.open, s.error], ["done", "yes", "yes", ""]);
+    assert.equal(fs.readFileSync(t.L.envFile, "utf8"), env);
+    assert.equal(t.calls.filter((c) => c.startsWith("initdb")).length, 1);
+  });
+
+  it("창에서 하는 명령은 다른 것이 하는 중이거나 그런지 알 수 없으면 아무것도 하지 않고 까닭을 알린다", async () => {
+    const said: string[] = [];
+    let worked = 0;
+    let released = 0;
+    const go = (take: () => (() => void) | null, code = 0) => runInTurn(take, (m) => void said.push(m), async () => (worked++, code));
+    const broken = (code: string) => () => {
+      throw Object.assign(new Error(`${code}(예시)`), { code });
+    };
+    assert.equal(await go(() => null), 1);
+    assert.equal(await go(broken("EPERM")), 1);
+    assert.equal(await go(broken("EIO")), 1);
+    assert.equal(worked, 0);
+    assert.match(said.join("\n"), /다른 설치 작업이 아직.*\n관리자 권한이 필요해요.*\n.*확인하지 못해 시작하지 않았어요: EIO/);
+    assert.equal(await go(() => () => void released++, 3), 3);
+    await assert.rejects(runInTurn(() => () => void released++, () => undefined, () => Promise.reject(new Error("멈춤"))));
+    assert.deepEqual([worked, released], [1, 2]);
+  });
 
   it("기다리는 동안에는 그만둘 수 있고, 15분이 지나면 시작하지 않고 할 일을 알린다", async () => {
     const { t, first, go } = await slowFinish();

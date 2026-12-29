@@ -123,8 +123,9 @@ export const pinStaffQuery = { queryKey: pinStaffKey, queryFn: () => api.get<{ s
 export const usePinStaff = () => useQuery({ ...pinStaffQuery, refetchInterval: 60_000 });
 
 // 답이 오지 않아도 문 앞에서 멈춰 서지 않게 끊는다. 잠금은 끝내지 못해도 화면은 가려져 있고, 다음 직원이 들어오면 세션이 바뀐다.
-const door = (path: string, body?: unknown) => limited((signal) => api.post<{ ok: true }>(path, body, signal));
-export const pinLogin = (userId: number, pin: string) => door("/api/pin/login", { userId, pin });
+const door = <T = { ok: true }>(path: string, body?: unknown) => limited((signal) => api.post<T>(path, body, signal));
+/** sessionId: 방금 연 세션. */
+export const pinLogin = (userId: number, pin: string) => door<{ ok: true; sessionId: number }>("/api/pin/login", { userId, pin });
 /** sessionId: 잠그는 그 세션. 늦게 닿아도 그사이 다른 탭에서 들어온 직원의 세션은 끝내지 않는다. */
 export const pinLock = (sessionId: number | undefined) => door("/api/pin/lock", { sessionId });
 export const pinActivity = () => door("/api/pin/activity");

@@ -379,6 +379,33 @@ describe("쓰는 사람 바꾸기", () => {
     }
   });
 
+  it("고르던 것과 똑같이 다른 책임자가 저장했으면 끝난 것이고, 다음에 고치는 것은 지금 것에서 시작한다", async () => {
+    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"], shouldAdvanceTime: true });
+    try {
+      const u = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+      const s = server([main, mine, pc({ kind: "managers", managers: [jung] })]);
+      renderApp("/admin/devices/2");
+      const panel = await screen.findByRole("complementary", { name: "창구 1번 PC" });
+      const kim = () => within(boxes(panel)).getByRole("checkbox", { name: /김관리/ });
+      const save = () => within(panel).queryByRole("button", { name: "쓰는 사람 저장" });
+      await within(boxes(panel)).findByRole("checkbox", { name: /김관리/ });
+      await u.click(kim());
+      expect(save()).toBeInTheDocument();
+      s.db.devices = s.db.devices.map((d) => (d.id === 2 ? { ...d, managers: [jung, { id: 1, name: "김관리", blocked: false }] } : d));
+      act(() => void vi.advanceTimersByTime(60_100));
+      await waitFor(() => expect(save()).toBeNull());
+      // 처음 모습으로 되돌리는 것도 고친 것이다.
+      await u.click(kim());
+      expect(kim()).not.toBeChecked();
+      await u.click(save()!);
+      await waitFor(() => expect(save()).toBeNull());
+      expect(s.posts()).toEqual([["PATCH /api/admin/devices/2", { kind: "managers", managerIds: [5], was: { kind: "managers", managerIds: [5, 1] } }]]);
+      expect(kim()).not.toBeChecked();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("지금 쓰는 PC에서는 본인이 골라진 채이고 뺄 수 없다. 메인 PC에는 고르기가 없다", async () => {
     const u = userEvent.setup();
     server();

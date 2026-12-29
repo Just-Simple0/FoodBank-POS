@@ -853,6 +853,37 @@ describe("끊긴 동안 모르는 바코드를 이어 찍으면", () => {
     expect(screen.queryByText(/찾지 못했어요/)).not.toBeInTheDocument();
     expect(entry()).toHaveFocus();
   });
+
+  it("그사이 상품을 알게 됐어도 기록하는 중이라 담지 못했으면 못 찾은 것으로 남아 있고, 기록이 안 된 뒤 다시 찍어 담으면 빠진다", async () => {
+    const u = userEvent.setup();
+    const p: Product = { id: 62, name: "새 물품 62", category: "음료", price: 1, barcode: ean(62) };
+    extra[`GET /api/products/barcode/${p.barcode}`] = () => {
+      throw new TypeError("끊김");
+    };
+    let fail = () => {};
+    counter.before = (what) => (what === "record" ? new Promise((_, no) => (fail = () => no(new TypeError("끊김")))) : undefined);
+    counter.wait(SKY, [[rice, 1]]);
+    open();
+    await choose("김하늘");
+    await u.keyboard(`${p.barcode}{Enter}`);
+    const left = () => screen.queryByText(new RegExp(`찾지 못했어요.*${p.barcode}`));
+    await waitFor(() => expect(left()).toBeInTheDocument());
+    // 다른 자리에서 등록한 상품이 목록으로 들어온다.
+    counter.products = [...counter.products, p];
+    await sleep(2_500);
+    fireEvent.click(saveButton());
+    await waitFor(() => expect(calls.some((c) => c.url === "/api/provisions")).toBe(true));
+    scan(p.barcode!);
+    expect(await screen.findByText(/새 물품 62[은는] 담지 않았어요/)).toBeInTheDocument();
+    expect(shown()).toEqual([["물품01", 1]]);
+    counter.before = () => {};
+    await act(async () => fail());
+    await waitFor(() => expect(saveButton()).toBeEnabled());
+    expect(left()).toBeInTheDocument();
+    scan(p.barcode!);
+    await waitFor(() => expect(shown()).toContainEqual(["새 물품 62", 1]));
+    expect(left()).toBeNull();
+  }, 15_000);
 });
 
 describe("직원이 바뀌면", () => {

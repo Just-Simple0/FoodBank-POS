@@ -1,7 +1,8 @@
 /**
  * 책상마다 따로 갖는 주소 기록. 브라우저의 뒤로 가기 목록은 탭에 하나뿐인데, 여러 직원의 화면이 한 탭을 번갈아 쓴다.
  * 그래서 브라우저의 칸(slot)은 자리로만 쓰고, 그 자리에 무엇을 적을지는 지금 쓰는 책상이 정한다.
- * - 잠그면 주소를 첫 화면으로 바꾼다(찾던 고객 이름이 주소에 있을 수 있다). 돌아오면 보던 주소를 되돌린다.
+ * - 찾던 글자와 화면이 넘긴 값은 이 탭의 메모리에만 두고 주소창에는 적지 않는다. 새로 고치면 화면은 그대로 열리고 찾던 글자만 비워진다.
+ * - 잠그면 주소를 첫 화면으로 바꾼다. 돌아오면 보던 주소를 되돌린다.
  * - 뒤로 가기로 다른 직원의 칸에 닿으면 그 주소를 열지 않고 내 기록으로 바꿔 적는다.
  * - 새로 고침 뒤에는 기억이 없으니, 내가 적은 칸(owner)이면 브라우저에 적힌 주소를 그대로 쓴다. 다른 직원이 적은 칸이면 첫 화면에서 연다.
  * React Router에는 진짜 window 대신 필요한 것만 든 window를 준다.
@@ -19,6 +20,16 @@ const home = () => import.meta.env.BASE_URL;
 const slotState = () => (window.history.state ?? null) as (SlotState & Record<string, unknown>) | null;
 const slotNow = () => slotState()?.slot ?? 0;
 const here = () => window.location.pathname + window.location.search + window.location.hash;
+const parse = (url: string) => new URL(url, window.location.origin);
+
+/** 주소창에 적어도 되는 모양: 사람이 친 글자를 뺀다. */
+const TYPED = ["q"];
+function plain(url: string): string {
+  const u = parse(url);
+  // 없는 것까지 지우면 나머지 글자의 적는 법이 바뀐다.
+  for (const name of TYPED) if (u.searchParams.has(name)) u.searchParams.delete(name);
+  return u.pathname + u.search + u.hash;
+}
 
 /** 아무도 들어와 있지 않은 동안: 뒤로 가기를 눌러도 앞사람이 보던 주소가 주소창에 뜨지 않게. */
 const clearSlot = () => window.history.replaceState({ slot: slotNow(), owner: null }, "", home());
@@ -33,6 +44,8 @@ export function hideAddress(): () => void {
 export class DeskHistory {
   private readonly entries = new Map<number, Entry>();
   private at = 0;
+  /** 라우터가 있다고 아는 칸. 보던 화면을 그대로 둔 채 자리만 옮긴 동안에는 at과 다르다. */
+  private told = 0;
   private slot = 0;
   private open = false;
   private readonly heard = new Set<(e: PopStateEvent) => void>();
@@ -46,10 +59,18 @@ export class DeskHistory {
     const was = slotState();
     // 다른 탭에서 직원이 바뀐 뒤 새로 고쳤거나 브라우저가 이 탭을 되살린 것이면, 앞 직원이 보던 주소다.
     const others = was?.owner != null && was.owner !== owner;
-    if (start === null && !others) this.entries.set(0, { url: here(), state: was && "idx" in was ? was : null });
-    else this.entries.set(0, { url: start ?? home(), state: null });
-    // 화살표 함수로 두어 아래 get state()가 이 객체의 것을 읽게 한다.
+    this.entries.set(0, { url: start ?? (others ? home() : here()), state: null });
+    // 화살표 함수로 두어 아래 get state()와 get()이 이 객체의 것을 읽게 한다.
     const now = () => this.entries.get(this.at)!.state;
+    // 라우터가 보는 주소는 주소창이 아니라 내 기록의 것이다(찾던 글자까지 든 온전한 주소). 옮겨 가는 일은 진짜 것이 한다.
+    const url = () => parse(this.entries.get(this.at)!.url);
+    const location = new Proxy({} as Location, {
+      get: (_, key) => {
+        if (key === "pathname" || key === "search" || key === "hash" || key === "href") return url()[key];
+        const v: unknown = Reflect.get(window.location, key, window.location);
+        return typeof v === "function" ? (v as (...a: unknown[]) => unknown).bind(window.location) : v;
+      },
+    });
     const history = {
       get state() {
         return now();
@@ -63,7 +84,7 @@ export class DeskHistory {
     };
     this.window = {
       document: window.document,
-      location: window.location,
+      location,
       sessionStorage: window.sessionStorage,
       history,
       addEventListener: (type: string, fn: (e: PopStateEvent) => void) => (type === "popstate" ? void this.heard.add(fn) : window.addEventListener(type, fn as EventListener)),
@@ -93,48 +114,67 @@ export class DeskHistory {
     window.removeEventListener("popstate", this.onPop);
   }
 
+  /** 브라우저의 칸에 적어 두는 것. 어느 자리이고 누가 적었는지뿐이다. */
+  private mark() {
+    return { slot: this.slot, owner: this.owner };
+  }
+
+  /** 지금 칸에서 by만큼 떨어진 칸의 라우터 값. 라우터는 이것으로 어느 쪽으로 얼마나 갔는지 안다. */
+  private stateAt(by: number) {
+    const idx = (this.entries.get(this.at)!.state as { idx?: number } | null)?.idx ?? 0;
+    return { usr: null, key: `slot${this.at + by}`, idx: idx + by };
+  }
+
   private write() {
-    const { url, state } = this.entries.get(this.at)!;
-    window.history.replaceState({ ...(state as object | null), slot: this.slot, owner: this.owner }, "", url);
+    window.history.replaceState(this.mark(), "", plain(this.entries.get(this.at)!.url));
   }
 
   private push(state: unknown, url: string) {
     this.at += 1;
     for (const n of [...this.entries.keys()]) if (n >= this.at) this.entries.delete(n);
     this.entries.set(this.at, { url, state });
+    this.told = this.at;
     if (!this.open) return;
     this.slot += 1;
-    window.history.pushState({ ...(state as object | null), slot: this.slot, owner: this.owner }, "", url);
+    window.history.pushState(this.mark(), "", plain(url));
   }
 
   private replace(state: unknown, url: string) {
     this.entries.set(this.at, { url, state });
+    this.told = this.at;
     if (this.open) this.write();
   }
 
   private readonly onPop = (e: PopStateEvent) => {
     const real = slotState();
-    if (real?.slot === undefined) {
-      // 본문으로 건너뛰기(#main) 같은 링크로 브라우저가 스스로 만든 새 칸.
+    const now = this.entries.get(this.at)!;
+    if (real?.slot === undefined && window.location.hash && parse(plain(now.url)).pathname === window.location.pathname) {
+      // 본문으로 건너뛰기(#main) 같은 링크로 브라우저가 스스로 만든 새 칸. 찾던 글자는 내 기록의 것을 잇는다.
+      const next = parse(now.url);
+      next.hash = window.location.hash;
+      const state = this.stateAt(1);
       this.at += 1;
       for (const n of [...this.entries.keys()]) if (n >= this.at) this.entries.delete(n);
-      this.entries.set(this.at, { url: here(), state: real });
+      this.entries.set(this.at, { url: next.pathname + next.search + next.hash, state });
       this.slot += 1;
       this.write();
     } else {
-      const want = this.at + real.slot - this.slot;
-      this.slot = real.slot;
-      if (!this.entries.has(want)) {
-        if (real.owner !== this.owner) {
-          // 내 기록이 더 없다: 다른 직원의 칸이면 보던 화면 그대로 둔다.
-          this.write();
-          return;
-        }
-        this.entries.set(want, { url: here(), state: real });
-      }
+      // 자리가 적히지 않은 칸은 이 화면을 열기 전의 것이다(등록 화면 등). 바로 앞 칸으로 본다.
+      const slot = real?.slot ?? this.slot - 1;
+      const by = slot - this.slot;
+      const want = this.at + by;
+      this.slot = slot;
+      const known = this.entries.has(want);
+      const mine = real?.slot !== undefined && real.owner === this.owner;
+      // 내 기록이 더 없다. 새로 고치기 전에 내가 지나온 칸이면 적힌 주소를 열고, 아니면 보던 화면 그대로 둔다.
+      if (!known) this.entries.set(want, { url: mine ? here() : now.url, state: this.stateAt(by) });
       this.at = want;
       this.write();
+      if (!known && !mine) return;
+      // 자리만 옮겼다가 돌아온 것이면 라우터에게는 달라진 것이 없다.
+      if (want === this.told) return;
     }
+    this.told = this.at;
     for (const fn of this.heard) fn(e);
   };
 }

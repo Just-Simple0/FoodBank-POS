@@ -42,20 +42,25 @@ export interface ManagerInfo {
   id: number;
   name: string;
   hasPin: boolean;
+  /** 메인 PC에서 잠겼는지. 다른 PC에서만 잠긴 것은 메인 PC에 들어와 풀 수 있다. */
   locked: boolean;
 }
 
-/** 들어올 수 있는(PIN이 있는) 책임자가 없으면 메인 PC에서 할 일, 있으면 null. */
+/** 지금 메인 PC에 들어올 수 있는지. PIN이 있고 잠기지 않아야 한다. */
+export const canEnter = (m: Pick<ManagerInfo, "hasPin" | "locked">) => m.hasPin && !m.locked;
+
+/** 들어올 수 있는 책임자가 없으면 메인 PC에서 할 일, 있으면 null. */
 export async function managerHint(pool: Pool): Promise<string | null> {
   const managers = await listManagers(pool);
-  if (managers.some((m) => m.hasPin)) return null;
-  return managers.length ? "PIN이 있는 책임자가 없어요. pos reset-pin으로 임시 PIN을 만드세요." : "사용 중인 책임자가 없어요. pos create-manager --name <이름>으로 만드세요.";
+  if (managers.some(canEnter)) return null;
+  if (!managers.length) return "사용 중인 책임자가 없어요. pos create-manager --name <이름>으로 만드세요.";
+  return managers.some((m) => m.hasPin) ? "책임자의 PIN이 모두 잠겨 있어요. pos reset-pin으로 임시 PIN을 만드세요." : "PIN이 있는 책임자가 없어요. pos reset-pin으로 임시 PIN을 만드세요.";
 }
 
 /** 사용 중인 책임자. */
 export async function listManagers(pool: Pool): Promise<ManagerInfo[]> {
   const { rows } = await pool.query<ManagerInfo>(
-    `SELECT id, COALESCE(NULLIF(display_name, ''), '이름 없음') AS name, pin_hash IS NOT NULL AS "hasPin", EXISTS (SELECT 1 FROM pin_tries t WHERE t.user_id = users.id AND t.locked_at IS NOT NULL) AS locked
+    `SELECT id, COALESCE(NULLIF(display_name, ''), '이름 없음') AS name, pin_hash IS NOT NULL AS "hasPin", EXISTS (SELECT 1 FROM pin_tries t JOIN devices d ON d.id = t.device_id WHERE t.user_id = users.id AND d.kind = 'main' AND t.locked_at IS NOT NULL) AS locked
        FROM users WHERE role = 'manager' AND status = 'active' AND tailscale_login IS NOT NULL ORDER BY id`,
   );
   return rows;

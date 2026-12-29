@@ -138,6 +138,8 @@ export function PinPickScreen({ pc, onStaff }: { pc: ThisPc; onStaff: (ids: numb
   }
   /** 지금 칸에서 보낸 것만 결과를 보이려고 센다. */
   const turn = useRef(0);
+  /** 앞서 보낸 것이 끝날 때. 다음 것은 그 뒤에 보내, 늦게 된 앞사람의 로그인이 다음 사람의 것을 덮지 않는다. */
+  const before = useRef<Promise<void>>(Promise.resolve());
   useEffect(() => {
     turn.current++;
     if (pickedId !== null) pinRef.current?.focus();
@@ -191,11 +193,21 @@ export function PinPickScreen({ pc, onStaff }: { pc: ThisPc; onStaff: (ids: numb
     setPending(true);
     const mine = turn.current;
     const here = () => mine === turn.current;
+    const last = before.current;
+    let done = () => {};
+    before.current = new Promise((r) => (done = r));
     try {
+      await last;
       // 앞 직원의 잠금 요청이 아직 가는 중이면 끝난 뒤에 들어간다.
       await pinLockingSettled();
       if (!here()) return;
-      await pinLogin(picked.id, pin);
+      const { sessionId } = await pinLogin(picked.id, pin);
+      if (!here()) {
+        // 그사이 넣을 사람이 바뀌었다. 화면에 보이는 사람이 아니므로 방금 연 세션을 닫는다.
+        await trackPinLocking(pinLock(sessionId));
+        await qc.invalidateQueries({ queryKey: meKey, exact: true });
+        return;
+      }
       await qc.invalidateQueries({ queryKey: meKey, exact: true });
       // PIN은 맞았지만 내 상태를 새로 받지 못했다. PIN은 그대로 두어 다시 누르기만 하면 된다.
       const now = qc.getQueryState<Me>(meKey);
@@ -212,6 +224,7 @@ export function PinPickScreen({ pc, onStaff }: { pc: ThisPc; onStaff: (ids: numb
       if (err instanceof ApiError && (err.code === "WRONG_PIN" || err.code === "PIN_LOCKED")) shake(pinRef.current?.parentElement);
       pinRef.current?.focus();
     } finally {
+      done();
       if (here()) setPending(false);
     }
   }

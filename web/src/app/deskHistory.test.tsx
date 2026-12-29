@@ -14,10 +14,24 @@ const LISTS = {
   [`GET /api/customers?q=${encodeURIComponent("김하늘")}`]: () => ({ body: { customers: [], total: 0, page: 1, pageSize: 50 } }),
 };
 const at = () => decodeURIComponent(window.location.pathname + window.location.search);
+const looking = () => screen.getByRole<HTMLInputElement>("searchbox", { name: "고객 찾기" }).value;
+/** 이 탭의 브라우저 기록에 적힌 모든 것(주소와 값). */
+let written: string[] = [];
 const title = (name: string) => screen.findByRole("heading", { level: 1, name });
 
-beforeEach(() => window.history.replaceState(null, "", "/"));
+beforeEach(() => {
+  window.history.replaceState(null, "", "/");
+  written = [];
+  for (const how of ["pushState", "replaceState"] as const) {
+    const real = window.history[how].bind(window.history);
+    vi.spyOn(window.history, how).mockImplementation((state, _, url) => {
+      written.push(decodeURIComponent(`${JSON.stringify(state)} ${url}`));
+      real(state, "", url);
+    });
+  }
+});
 afterEach(() => {
+  vi.restoreAllMocks();
   resetDeskHistoryForTest();
   resetPinLocal();
   vi.unstubAllGlobals();
@@ -47,12 +61,14 @@ describe("직원마다 따로 갖는 주소", () => {
     await title("오늘");
     await back();
     await title("고객");
-    expect(at()).toBe("/customers?q=김하늘");
+    expect(at()).toBe("/customers");
+    expect(looking()).toBe("김하늘");
 
     await lockNow(u);
     expect(at()).toBe("/");
     await enterAs(u, "이사무");
-    expect(at()).toBe("/customers?q=김하늘");
+    expect(at()).toBe("/customers");
+    expect(looking()).toBe("김하늘");
     await u.click(screen.getByRole("link", { name: "오늘" }));
     await title("오늘");
     await lockNow(u);
@@ -93,7 +109,8 @@ describe("직원마다 따로 갖는 주소", () => {
     expect(at()).toBe("/products");
     await back();
     await title("고객");
-    expect(at()).toBe("/customers?q=김하늘");
+    expect(at()).toBe("/customers");
+    expect(looking()).toBe("김하늘");
   });
 
   it("새로 고친 뒤에도 내가 지나온 칸으로 돌아간다", async () => {
@@ -112,7 +129,65 @@ describe("직원마다 따로 갖는 주소", () => {
     await title("상품");
     await back();
     await title("고객");
-    expect(at()).toBe("/customers?q=김하늘");
+    expect(at()).toBe("/customers");
+    // 찾던 글자는 메모리에만 있었다.
+    expect(looking()).toBe("");
+  });
+
+  it("찾던 글자와 화면이 넘긴 값은 브라우저의 방문 기록에 적지 않는다. 뒤로 가면 이 탭의 기억으로 되살린다", async () => {
+    const u = userEvent.setup();
+    const { calls } = office({ ...LISTS, "GET /api/customers?q=*": () => ({ body: { customers: [], total: 0, page: 1, pageSize: 50 } }) });
+    start("/customers");
+    await u.type(await screen.findByRole("searchbox", { name: "고객 찾기" }), "박구름");
+    await waitFor(() => expect(calls.some((c) => c.url === `/api/customers?q=${encodeURIComponent("박구름")}`)).toBe(true));
+    await u.click(await screen.findByRole("link", { name: "상품" }));
+    await title("상품");
+    await back();
+    await title("고객");
+    expect(looking()).toBe("박구름");
+    expect(at()).toBe("/customers");
+    await lockNow(u);
+    await enterAs(u, "이사무");
+    expect(looking()).toBe("박구름");
+    expect(written.length).toBeGreaterThan(3);
+    expect(written.join("\n")).not.toMatch(/박|q=/);
+    for (const w of written.slice(1)) expect(w).toMatch(/^\{"slot":-?\d+,"owner":("2:7\.0"|null)\} /);
+  });
+
+  it("이 화면을 열기 전의 칸으로 뒤로 가도 보던 화면 그대로고, 앞으로 가면 지나온 차례대로 열린다", async () => {
+    const u = userEvent.setup();
+    office(LISTS);
+    window.history.replaceState(null, "", "/register");
+    start("/customers?q=김하늘");
+    await title("고객");
+    await u.click(screen.getByRole("link", { name: "상품" }));
+    await title("상품");
+    await back();
+    await title("고객");
+    await back();
+    expect(at()).toBe("/customers");
+    expect(looking()).toBe("김하늘");
+    const forward = () =>
+      act(async () => {
+        window.history.forward();
+        await new Promise((r) => setTimeout(r, 30));
+      });
+    await forward();
+    expect(at()).toBe("/customers");
+    expect(looking()).toBe("김하늘");
+    await forward();
+    await title("상품");
+    expect(at()).toBe("/products");
+    // 본문으로 건너뛰는 링크가 만든 칸은 앞으로 간 것이다.
+    await act(async () => {
+      window.location.hash = "main";
+      await new Promise((r) => setTimeout(r, 30));
+    });
+    expect(at()).toBe("/products");
+    await back();
+    await title("상품");
+    await back();
+    await title("고객");
   });
 
   it("새로 고친 탭의 주소가 다른 직원이 보던 것이면 열지 않고 첫 화면에서 시작한다", async () => {
@@ -144,10 +219,10 @@ describe("직원마다 따로 갖는 주소", () => {
 
   it("적던 것과 받은 자료를 브라우저 저장소에 쓰지 않는다", async () => {
     const u = userEvent.setup();
-    office(LISTS);
+    const { calls } = office(LISTS);
     start("/customers");
     await u.type(await screen.findByRole("searchbox", { name: "고객 찾기" }), "김하늘");
-    await waitFor(() => expect(at()).toContain("김하늘"));
+    await waitFor(() => expect(calls.some((c) => c.url === `/api/customers?q=${encodeURIComponent("김하늘")}`)).toBe(true));
     await lockNow(u);
     const stored = [window.localStorage, window.sessionStorage].flatMap((s) => Array.from({ length: s.length }, (_, i) => decodeURIComponent(`${s.key(i)}=${s.getItem(s.key(i)!)}`))).join();
     expect(stored).not.toContain("김하늘");
