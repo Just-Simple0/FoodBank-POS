@@ -4,7 +4,7 @@ import { ApiError, onConnectionLost } from "../api/client";
 import { meKey, pinStaffQuery, useMe, type ActiveMe } from "../api/me";
 import { ErrorScreen } from "./ErrorScreen";
 import { useNoHeldPress } from "./heldKeys";
-import { usePinLocked } from "./pinLocal";
+import { usePinDoorHeld, usePinLocked } from "./pinLocal";
 import { PinChangeScreen, PinIdleLock, PinPickScreen } from "./PinScreens";
 import { Checking } from "./StateScreen";
 
@@ -22,6 +22,8 @@ export function Gate({ children }: { children: ReactNode }) {
   const identity = data?.state === "ok" ? `${data.user.id}:${data.device.id}` : null;
   // 이 브라우저에서 잠근 세션이면, 서버가 아직 세션을 끝냈다고 알려 주지 않았어도 직원 고르기로 가린다.
   const pinLocked = usePinLocked(data?.state === "ok" ? data.pin?.id : undefined);
+  // 로그인을 보낸 뒤에는 화면에 보이는 사람의 세션인 것이 확실해질 때까지 열지 않는다.
+  const held = usePinDoorHeld();
   // 직원을 고르기 전이면 곧 필요한 직원 목록을 내 상태와 나란히 받는다. 차례로 받으면 밖에서 열 때 한 번 더 기다린다.
   useEffect(() => {
     void qc.prefetchQuery(pinStaffQuery);
@@ -55,7 +57,7 @@ export function Gate({ children }: { children: ReactNode }) {
   if (!data || refused) {
     return <ErrorScreen error={me.error} onRetry={() => me.refetch()} retrying={me.isFetching} />;
   }
-  if (data.state === "pin_required" || pinLocked) {
+  if (data.state === "pin_required" || pinLocked || held) {
     return <PinPickScreen pc={data.device} lastUserId={shown === null ? null : Number(shown.split(":")[0])} />;
   }
   // 사람이 바뀐 직후 한 번은 캐시를 비우기 전이라 안쪽을 그리지 않는다(그리기 전에 비워진다).
