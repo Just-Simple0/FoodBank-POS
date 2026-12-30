@@ -51,6 +51,7 @@ if (-not $backup) { throw '백업 파일이 없어요' }
 . (Block import); Ok '옮기기'
 . (Block verify); Ok '맞춰 보기'
 . (Block start); Wait-App
+. (Block after); Ok '옮긴 뒤 백업'
 
 # 물러나기: 멈추고, 옮기기 전 백업으로 되돌린 뒤 다시 옮긴다.
 . (Block hold)

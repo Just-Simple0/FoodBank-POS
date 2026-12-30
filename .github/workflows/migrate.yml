@@ -68,7 +68,7 @@ jobs:
       # 에뮬레이터는 띄운 단계가 끝나면 함께 꺼지므로, 끝까지 한 단계에서 한다.
       - name: 순서표대로 내보내고, 옮기고, 맞춰 보고, 되돌리고, 다시 옮기기
         timeout-minutes: 25
-        shell: powershell
+        shell: pwsh
         run: |
           $ErrorActionPreference = "Stop"
           $t = $env:RUNNER_TEMP
@@ -79,7 +79,7 @@ jobs:
           $env:Path = "$env:JAVA_HOME_21_X64\bin;$env:Path"
           Start-Process "$t\fb\node_modules\.bin\firebase.cmd" -ArgumentList 'emulators:start', '--only', 'firestore', '--project', 'demo-foodbank' -WorkingDirectory $t -RedirectStandardOutput "$t\emu.log" -RedirectStandardError "$t\emu.err" -WindowStyle Hidden
           $env:Path = $was
-          for ($i = 0; $i -lt 60; $i++) { try { Invoke-WebRequest -UseBasicParsing http://127.0.0.1:8787/ | Out-Null; break } catch { Start-Sleep -Seconds 3 } }
+          for ($i = 0; $i -lt 60; $i++) { try { Invoke-WebRequest http://127.0.0.1:8787/ | Out-Null; break } catch { Start-Sleep -Seconds 3 } }
           if ($i -eq 60) { Get-Content "$t\emu.log", "$t\emu.err"; throw "에뮬레이터가 켜지지 않았어요" }
           npm run -s pos -- legacy-fake "$t\fake" --demo
           if ($LASTEXITCODE -ne 0) { throw "가짜 자료를 만들지 못했어요" }
@@ -89,7 +89,8 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw "가짜 자료를 넣지 못했어요" }
           node rehearse.mjs key "$t\key.json"
           Pop-Location
-          & .\tools\migration\rehearse.ps1 -Zip (Get-Item release\FoodBankPOS-migration-*.zip).FullName -Key "$t\key.json"
+          # 옮기는 날과 같은 Windows PowerShell 5.1로 한다.
+          powershell.exe -NoProfile -ExecutionPolicy Bypass -File tools\migration\rehearse.ps1 -Zip (Get-Item release\FoodBankPOS-migration-*.zip).FullName -Key "$t\key.json"
           if ($LASTEXITCODE -ne 0) { throw "순서표대로 되지 않았어요" }
           node tools/migration/rehearse.mjs compare "$t\fake" C:\pos-move\legacy-export
           if ($LASTEXITCODE -ne 0) { throw "내보낸 것이 넣은 것과 달라요" }

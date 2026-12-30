@@ -345,11 +345,11 @@ export class Report {
   add(key: string, n = 1): void {
     this.counts[key] = (this.counts[key] ?? 0) + n;
   }
-  /** ref: 새 DB 번호, 또는 들어가지 않은 줄이면 '파일:줄'. 20개까지만 남긴다. */
+  /** ref: 새 DB 번호, 또는 들어가지 않은 줄이면 '파일:줄'. 고칠 것을 빠짐없이 찾을 수 있게 모두 남긴다. */
   issue(key: string, ref?: number | string): void {
     const e = (this.issues[key] ??= { count: 0, samples: [] });
     e.count++;
-    if (ref !== undefined && e.samples.length < 20) e.samples.push(ref);
+    if (ref !== undefined) e.samples.push(ref);
   }
 }
 
