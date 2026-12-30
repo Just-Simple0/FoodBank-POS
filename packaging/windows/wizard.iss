@@ -122,7 +122,7 @@ begin
   Line := '';
   while S <> '' do
   begin
-    P := Pos(' ', S);
+    P := Find(' ', S);
     if P = 0 then
       P := Length(S) + 1;
     Word := Copy(S, 1, P - 1);
@@ -164,7 +164,7 @@ begin
   { 글자 모양에 따라 재는 값이 조금 다를 수 있어 끝을 조금 남긴다. }
   Width := Width - ScaleX(4);
   repeat
-    P := Pos(#13#10, S);
+    P := Find(#13#10, S);
     if P = 0 then
       P := Length(S) + 1;
     Line := Copy(S, 1, P - 1);
@@ -236,7 +236,7 @@ var
 begin
   Result := S <> '';
   for I := 1 to Length(S) do
-    if Pos(S[I], 'abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789:/._-?=&%') = 0 then
+    if Find(S[I], 'abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789:/._-?=&%') = 0 then
       Result := False;
 end;
 
@@ -315,7 +315,7 @@ begin
   ManagerPage.Values[0] := Trim(ManagerPage.Values[0]);
   if ManagerPage.Values[0] = '' then
     Say('첫 책임자의 이름을 적으세요.', mbError)
-  else if Pos('"', ManagerPage.Values[0]) > 0 then
+  else if Find('"', ManagerPage.Values[0]) > 0 then
     Say('이름에 큰따옴표(")는 쓸 수 없어요.', mbError)
   else
   begin
@@ -338,7 +338,7 @@ begin
   if not Result then
     Say('백업 폴더를 D:\FoodBankPOS-backup처럼 드라이브부터 적으세요.', mbError)
   { 설정 파일에 그대로 쓸 수 없는 글자(system.ts의 renderEnvFile). 파일을 다 깔고 나서 멈추지 않게 여기서 본다. 39번은 작은따옴표다. }
-  else if (Pos('"', Dir) > 0) or (Pos('#', Dir) > 0) or (Pos(#39, Dir) > 0) or (Pos('`', Dir) > 0) then
+  else if (Find('"', Dir) > 0) or (Find('#', Dir) > 0) or (Find(#39, Dir) > 0) or (Find('`', Dir) > 0) then
   begin
     Result := False;
     Say('백업 폴더 이름에 따옴표나 # 글자는 쓸 수 없어요. 다른 폴더를 적으세요.', mbError);
@@ -887,7 +887,7 @@ begin
   Mark(DnsMark, (FactDns = 'on') and (FactHttps = 'on'));
   Mark(ExpiryMark, FactExpiry = 'off');
   Mark(FunnelMark, FactFunnel = 'on');
-  P := Pos('.', FactHost);
+  P := Find('.', FactHost);
   Pc := '이 PC';
   if P > 1 then
     Pc := '이 PC(' + Copy(FactHost, 1, P - 1) + ')';
