@@ -1,5 +1,5 @@
 // 옮기는 날 예전 앱에 새 기록이 들어오지 않게 하는 Firestore 규칙(docs/move-day.md 6번).
-// 예전 앱의 규칙에서 읽기만 남겼다. 볼 수 있는 사람은 그대로이고, 쓰기는 모두 막는다.
+// 예전 앱의 규칙에서 읽기와 로그인만 남겼다. 볼 수 있는 사람은 그대로이고, 고객과 기록에 쓰는 것은 모두 막는다.
 // 물러날 때는 6번에서 저장해 둔 원래 규칙을 다시 게시한다.
 rules_version = '2';
 service cloud.firestore {
@@ -15,7 +15,12 @@ service cloud.firestore {
     function isMember() { return isAdmin() || isUser(); }
     function isOwner(uid) { return signedIn() && request.auth.uid == uid; }
 
-    match /users/{uid} { allow get: if isOwner(uid); }
+    // 로그인할 때마다 예전 앱이 자기 문서에 마지막 로그인 시각을 적는다. 이것까지 막으면 아무도 들어가지 못한다.
+    match /users/{uid} {
+      allow get: if isOwner(uid);
+      allow update: if isOwner(uid)
+                    && request.resource.data.diff(resource.data).affectedKeys().hasOnly(["lastLoginAt", "providers"]);
+    }
     match /users/{uid}/logins/{logId} { allow read: if isOwner(uid); }
     match /customers/{id} {
       allow read: if isAdmin() || (isUser() && resource.data.status == "지원");

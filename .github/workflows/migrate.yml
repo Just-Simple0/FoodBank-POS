@@ -22,8 +22,26 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  # 릴리스와 똑같이 리눅스에서 묶은 zip을 Windows의 tar로 푼다.
+  zip:
+    name: 내보내기 도구 묶음
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: node tools/release/migration-zip.mjs
+      - uses: actions/upload-artifact@v4
+        with:
+          name: migration
+          path: release/FoodBankPOS-migration-*
+          if-no-files-found: error
+          retention-days: 7
+
   rehearse:
     name: Windows에서 자료를 옮겨 보기
+    needs: zip
     runs-on: windows-latest
     timeout-minutes: 45
     env:
@@ -46,11 +64,13 @@ jobs:
         run: |
           $found = @("${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe", "$env:ProgramFiles\Inno Setup 6\ISCC.exe") | Where-Object { Test-Path $_ }
           if (-not $found) { choco install innosetup -y --no-progress }
-      - name: 설치 파일과 내보내기 도구 묶음 만들기
+      - name: 설치 파일 만들기
         timeout-minutes: 15
-        run: |
-          node tools/release/installer.mjs
-          node tools/release/migration-zip.mjs
+        run: node tools/release/installer.mjs
+      - uses: actions/download-artifact@v4
+        with:
+          name: migration
+          path: release
       - name: 백업 폴더를 외장 디스크 맨 위로 골라 설치하기
         timeout-minutes: 15
         shell: pwsh

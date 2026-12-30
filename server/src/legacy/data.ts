@@ -268,15 +268,24 @@ export function cleanText(v: unknown): { v: string; rrn: boolean } {
 }
 
 /** 예전 전화 칸의 글을 새 앱의 번호 모양(0으로 시작)에 맞춘다: +82, 엑셀에서 앞의 0이 빠진 휴대번호. */
+const plain = (s: string) => s.normalize("NFKC").replace(/[‐‑‒–—−]/g, "-");
 const phoneText = (v: unknown) =>
-  str(v)
+  plain(str(v))
     .replace(/[()\s]+/g, " ")
     .replace(/ ?([-.]) ?/g, "$1")
-    .replace(/(?<!\d)(?:\+\s*82|82(?=[-. ]?1[016789][-. ]?\d{3,4}[-. ]?\d{4}(?!\d)))[-. ]*0?[-. ]*(?=[1-9])/g, "0")
-    .replace(/(?<!\d[-. ]?)(?=1[016789][-. ]?\d{3,4}[-. ]?\d{4}(?!\d))/g, "0");
+    .replace(/(?<!\d)(?:\+\s*82|82(?=[-. ]?1[016789][-. ]?\d{3,4}[-. ]?\d{4}(?!\d)))[-. ]*0?[-. ]*(?=1[016789]|[2-7])/g, "0")
+    .replace(/(?<!\d[-. ]?)(?=1[016789][-. ]?\d{3,4}[-. ]?\d{4}(?!\d))/g, "0")
+    // 앞에 적힌 다른 숫자(지역번호만 적은 것 등)와 휴대번호가 이어 붙지 않게 나눈다.
+    .replace(/ (?=01[016789][-. ]?\d{3,4}[-. ]?\d{4}(?!\d))/g, " / ");
 
 /** 적힌 것이 없다는 뜻으로 넣은 글. 옮길 것이 없다. */
 const NOTHING = /^(?:[-.\s]*|없음|없슴|무|x)$/i;
+
+/** 생년월일 칸에 주민번호를 통째로 적은 것이면 앞의 생년월일만 남긴다. */
+const birthOnly = (raw: string) => {
+  const digits = plain(raw).replace(/\D/g, "");
+  return digits.length >= 13 ? digits.slice(0, digits.length >= 15 ? 8 : 6) : raw;
+};
 
 /**
  * 예전 고객 문서의 전화·생년월일·성별·상태를 읽는다. 새 칸에 다 담지 못한 글은 kept에 적힌 그대로 모은다.
@@ -284,10 +293,18 @@ const NOTHING = /^(?:[-.\s]*|없음|없슴|무|x)$/i;
  */
 export function legacyPerson(c: LegacyDoc, today: string) {
   const texts = [c.phonePrimary, c.phoneSecondary, c.phone].map(phoneText);
-  const phones = pickPhones(texts[0]!, texts.slice(1).join(" "));
+  const phones = pickPhones(texts[0]!, texts.slice(1).join(" / "));
   const used = [phones.primary, phones.secondary];
   // 넣은 번호와 사이의 기호를 빼고도 글자가 남는 칸은(지역번호 없는 번호, 셋째 번호, "딸" 같은 덧붙임) 통째로 남긴다.
-  const left = texts.map((t) => t.replace(/(?<!\d)0\d{1,2}[-. ]?\d{3,4}[-. ]?\d{4}(?!\d)/g, (m) => (used.includes(m.replace(/\D/g, "")) ? " " : m)).replace(/[-.,/·;|\s]+/g, " ").trim());
+  const left = texts.map((t) =>
+    t
+      .split(/[,/;]/)
+      .filter((part) => !used.includes(part.replace(/[-. ]/g, "")))
+      .join(" ")
+      .replace(/(?<!\d)0\d{1,2}[-. ]?\d{3,4}[-. ]?\d{4}(?!\d)/g, (m) => (used.includes(m.replace(/\D/g, "")) ? " " : m))
+      .replace(/[-.,/·;|\s]+/g, " ")
+      .trim(),
+  );
   const phoneKept = [...new Set([c.phonePrimary, c.phoneSecondary, c.phone].filter((_, i) => left[i] && !NOTHING.test(left[i]!)).map((v) => str(v).trim()))];
 
   const birthRaw = str(c.birth).trim();
@@ -296,12 +313,12 @@ export function legacyPerson(c: LegacyDoc, today: string) {
   const status = parseStatus(str(c.status));
   const kept = [
     phoneKept.length ? `전화 ${phoneKept.join(" / ")}` : "",
-    birthRaw && !birth ? `생년월일 ${birthRaw}` : "",
+    birthRaw && !birth ? `생년월일 ${birthOnly(birthRaw)}` : "",
     gender === undefined ? `성별 ${str(c.gender).trim()}` : "",
     status === undefined ? `상태 ${str(c.status).trim()}` : "",
   ].filter(Boolean);
   // 주민번호처럼 보이는 글자는 여기서도 지운다.
-  const line = cleanText(kept.join(", "));
+  const line = cleanText(plain(kept.join(", ")));
   const note = cleanText(c.note);
   return {
     phones,

@@ -64,7 +64,7 @@ pos service status
 ```powershell
 mkdir C:\pos-move
 icacls C:\pos-move /inheritance:r /grant:r "*S-1-5-32-544:(OI)(CI)F" "*S-1-5-18:(OI)(CI)F"
-tar -xf (Get-Item "$HOME\Downloads\FoodBankPOS-migration-*.zip").FullName -C C:\pos-move
+tar -xf (Get-Item "$HOME\Downloads\FoodBankPOS-migration-*.zip" | Sort-Object LastWriteTime | Select-Object -Last 1).FullName -C C:\pos-move
 dir C:\pos-move\tool
 ```
 
@@ -102,11 +102,14 @@ $env:GOOGLE_APPLICATION_CREDENTIALS = "C:\pos-move\key.json"
 - [ ] 그날 아침에 들어온 **승인 대기까지 모두 처리**합니다.
 - [ ] **예전 앱에 쓰지 못하게 막습니다.** Firebase 콘솔 → Firestore → **규칙**에서:
   1. 지금 있는 규칙을 **모두 복사해 메모장에 붙여 넣고** `원래-규칙.txt`로 바탕 화면에 저장합니다. 물러날 때 꼭 씁니다.
-  2. [읽기만 되는 규칙](../tools/migration/firestore-readonly.rules)을 모두 복사해 바꿔 넣고 **게시**합니다. 보는 것은 그대로 되고, 적는 것만 막힙니다.
+  2. [읽기만 되는 규칙](../tools/migration/firestore-readonly.rules)을 모두 복사해 바꿔 넣고 **게시**합니다. 로그인과 보는 것은 그대로 되고, 적는 것만 막힙니다.
   3. 예전 앱에서 고객 하나의 비고를 고쳐 봅니다. 저장되지 않으면 됩니다(1분쯤 걸릴 수 있습니다).
 
 <!-- step:export -->
 ```powershell
+cd C:\pos-move\tool
+$node = "C:\Program Files\FoodBankPOS\node\node.exe"
+$env:GOOGLE_APPLICATION_CREDENTIALS = "C:\pos-move\key.json"
 & $node export.mjs --out C:\pos-move\legacy-export
 ```
 
@@ -154,7 +157,7 @@ Start-Service FoodBankPOS
 pos backup
 ```
 
-- [ ] 고객 화면의 검색에 **예전 앱에 적힌**을 넣습니다. 나온 고객은 전화나 생년월일을 다 읽지 못한 사람이니, 비고를 보고 고친 뒤 그 줄을 지웁니다. 예전 앱을 볼 수 있는 동안 하는 것이 쉽습니다. 번호를 정할 수 없으면 비고에 그대로 둡니다.
+- [ ] 고객 화면 위에서 상태를 **전체**로 바꾸고, 검색에 **예전 앱에 적힌**을 넣습니다. 나온 고객은 전화, 생년월일, 성별, 상태를 다 읽지 못한 사람이니(상태를 못 읽으면 "중단"으로 들어갑니다), 비고를 보고 고친 뒤 그 줄을 지웁니다. 예전 앱을 볼 수 있는 동안 하는 것이 쉽습니다. 번호를 정할 수 없으면 비고에 그대로 둡니다.
 
 ## 9. 직원과 다른 PC
 
@@ -209,10 +212,11 @@ $env:PGPASSWORD = ([uri](($e -match '^DATABASE_URL=') -replace '^DATABASE_URL=')
 $env:POS_BACKUP_PASSWORD = (($e -match '^BACKUP_PASSWORD=') -replace '^BACKUP_PASSWORD=')[0]
 ```
 
-"되살렸어요"가 나오면 창을 닫고, 옛 보고서를 지우고, 다시 저절로 켜지게 합니다.
+"되살렸어요"가 나오면 창을 닫고, 옛 보고서를 지우고, 다시 저절로 켜지게 합니다. **7번을 하기 전에 물러났으면** 옮긴 것이 없으니 되돌리기는 건너뛰고 아래만 합니다.
 
 <!-- step:again -->
 ```powershell
 Remove-Item C:\pos-move\legacy-import-report.json -ErrorAction SilentlyContinue
 Set-Service FoodBankPOS -StartupType Automatic
+Start-Service FoodBankPOS
 ```
