@@ -43,15 +43,7 @@
 
 사무실에 늘 켜 두는 PC 한 대가 **메인 PC**예요. 앱과 데이터가 모두 여기에 있고, 다른 PC와 태블릿은 브라우저로 열어요.
 
-```mermaid
-flowchart LR
-  A["메인 PC의 브라우저"] --> S
-  B["등록한 다른 PC·태블릿"] -- HTTPS --> S
-  subgraph main["메인 PC"]
-    S["FoodBank POS"] --> D[("PostgreSQL")]
-  end
-  D -- "매일 밤, 암호화" --> K["백업 폴더"]
-```
+<p align="center"><img src="docs/images/how.png" alt="다른 PC와 태블릿은 브라우저로 메인 PC의 FoodBank POS를 열어요. 고객, 상품, 기록은 메인 PC에 있고, 매일 밤 암호로 잠가 백업 폴더에 남겨요."></p>
 
 - **등록한 PC만 열려요.** 다른 PC는 책임자가 만든 등록 링크를 한 번 열어야 쓸 수 있고, 그 전에는 아무것도 보이지 않아요. 다른 PC에서 쓰는 기능은 켰을 때만 열려요.
 - **직원마다 자기 PIN으로 들어가요.** 자리를 비우면 저절로 잠겨요.
