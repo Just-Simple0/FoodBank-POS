@@ -5,6 +5,28 @@ import { BURST_MS } from "../features/provision/scanBurst";
 const SCAN_DIGITS = 8;
 /** 찍은 글자 바로 뒤에 스캐너가 붙이는 Enter. 사람은 글자를 치고 이렇게 빨리 누르지 못한다. */
 const TAIL_MS = 100;
+/** PIN의 마지막 숫자 뒤에 이만큼 조용해야 저절로 보낸다. 바코드면 그사이(글자 사이 BURST_MS) 다음 숫자가 온다. */
+export const SETTLE_MS = 100;
+/** 저절로 보낸 뒤 이만큼은 손에 익어 누른 Enter를 받지 않는다. */
+const HABIT_MS = 1000;
+
+/**
+ * PIN을 저절로 보낸 뒤에도 하던 대로 Enter를 누르는 사람이 많다. 그사이 화면이 열렸으면 잠그기 전에 초점이 있던 단추(「이대로 기록」 등)가 눌리고,
+ * 틀렸으면 빈 칸을 보내 남은 횟수 안내가 가려진다. 그 Enter를 잠깐 버린다. 다른 글쇠를 누르면 새로 하는 일이니 바로 그친다.
+ */
+export function dropHabitEnter() {
+  const stop = () => {
+    clearTimeout(timer);
+    window.removeEventListener("keydown", onKey, true);
+  };
+  const onKey = (e: KeyboardEvent) => {
+    if (e.key !== "Enter" || e.ctrlKey || e.metaKey || e.altKey) return stop();
+    e.preventDefault();
+    e.stopImmediatePropagation();
+  };
+  const timer = setTimeout(stop, HABIT_MS);
+  window.addEventListener("keydown", onKey, true);
+}
 
 /**
  * 직원 고르기와 PIN 화면에서, 잠긴 줄 모르고 찍은 바코드를 버린다. 그대로 두면 숫자가 PIN으로 들어가고 뒤의 Enter가 보내서,
