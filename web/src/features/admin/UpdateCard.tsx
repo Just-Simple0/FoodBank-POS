@@ -115,7 +115,7 @@ export function UpdateCard({ info: d, failed, retrying, onRetry }: Props) {
                     {!!d.notes?.length && <Button onClick={() => setReading(true)}>바뀌는 점</Button>}
                   </div>
                   {d.notes === null && <Hint>바뀌는 점은 아직 받지 못했어요. 그래도 업데이트할 수 있어요.</Hint>}
-                  <Hint>업데이트하는 동안(보통 몇 분) 모든 PC에서 앱을 쓸 수 없어요. 손님 응대가 없을 때 하세요.</Hint>
+                  <Hint>업데이트하는 동안(보통 몇 분) 모든 PC에서 앱을 쓸 수 없어요. 응대하는 고객이 없을 때 하세요.</Hint>
                 </>
               ) : (
                 <Quiet>이 PC는 설치 파일(.exe)로 깐 메인 PC가 아니라서 여기서 업데이트할 수 없어요.</Quiet>
@@ -129,7 +129,7 @@ export function UpdateCard({ info: d, failed, retrying, onRetry }: Props) {
             title={`${josa(d.latest ?? "새 버전", "(으)로")} 업데이트할까요?`}
             description={
               <span className="keep-lines">
-                {"업데이트하는 동안(보통 몇 분) 모든 PC에서 앱을 쓸 수 없어요. \n손님 응대가 없을 때 하세요. \n먼저 백업을 하고, 새 버전이 제대로 켜지지 않으면 지금 버전으로 되돌려요."}
+                {"업데이트하는 동안(보통 몇 분) 모든 PC에서 앱을 쓸 수 없어요. \n응대하는 고객이 없을 때 하세요. \n먼저 백업을 하고, 새 버전이 제대로 켜지지 않으면 지금 버전으로 되돌려요."}
               </span>
             }
             wide

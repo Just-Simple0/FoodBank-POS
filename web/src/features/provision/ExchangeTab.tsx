@@ -19,7 +19,7 @@ import { ErrorBox } from "../../components/ErrorBox";
 import { Kbd } from "../../components/Kbd";
 import { PointBox } from "../../components/PointBox";
 import { Tag } from "../../components/Tag";
-import { toastError, toastInfo, toastSuccess } from "../../components/toast";
+import { dismissToast, toastError, toastInfo, toastSuccess } from "../../components/toast";
 import { formatDateTime, formatDay } from "../../lib/format";
 import { categoryViolations, formatPoints, fromTenths, POINT_LIMIT, toTenths } from "../../lib/points";
 import { CartTable, sameLines } from "./CartTable";
@@ -351,7 +351,7 @@ function ExchangeEditor({
   useEffect(() => {
     if (warnedCart === undefined || warnedCart === cartSig) return;
     setWarn(null);
-    toastInfo("확인하는 사이 담은 내용이 바뀌었어요. 다시 기록해 주세요.");
+    toastInfo("확인하는 사이 담은 내용이 바뀌었어요. 다시 기록해 주세요.", "cart-changed");
     if (document.activeElement === document.body) focusEntry();
   }, [warnedCart, cartSig, focusEntry]);
 
@@ -414,6 +414,8 @@ function ExchangeEditor({
 
   function submit() {
     if (blocked || lockedRef.current) return;
+    // 다시 눌렀으니 「다시 기록해 주세요」는 끝난 말이다. 남아 있으면 기록된 뒤에 또 누르게 된다.
+    dismissToast("cart-changed");
     if (searching) return toastInfo(searching);
     // 이미 묻는 중이면 한 번 더 묻지 않고 확인 단추로.
     if (warn) return barRef.current?.focus();
