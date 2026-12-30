@@ -26,8 +26,12 @@ function trickle(port: number, start: string, every: number): Promise<{ ms: numb
   return new Promise((resolve) => {
     const at = performance.now();
     let got = "";
-    const s = net.connect(port, "127.0.0.1", () => s.write(start));
-    const timer = setInterval(() => s.write("1"), every);
+    let timer: NodeJS.Timeout | undefined;
+    // 이어지기 전에 글자를 보태면(느린 PC) 앞부분보다 먼저 나가 잘못된 요청이 된다.
+    const s = net.connect(port, "127.0.0.1", () => {
+      s.write(start);
+      timer = setInterval(() => s.write("1"), every);
+    });
     s.on("data", (d) => (got += d));
     s.on("error", () => undefined);
     s.on("close", () => (clearInterval(timer), resolve({ ms: performance.now() - at, got })));

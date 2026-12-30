@@ -52,6 +52,13 @@ describe("바뀐 점 읽기", () => {
     assert.deepEqual([n!.everyone, n!.managers], [["모두"], ["제목 없이 적은 줄", "잘못 적은 제목"]]);
   });
 
+  it("제목을 잘못 적어도 책임자용 글이 담당자 쪽에 붙지 않는다", () => {
+    for (const head of ["###책임자에게만", "#### 책임자에게만", "# 책임자에게만"]) {
+      const [n] = parseChangelog(`## 1.0.1\n### 모두에게\n- 모두\n${head}\n- 책임자만 볼 글\n`);
+      assert.deepEqual([n!.everyone, n!.managers], [["모두"], ["책임자만 볼 글"]], head);
+    }
+  });
+
   it("줄 수와 길이를 제한하고 보이지 않는 글자를 뺀다", () => {
     const [n] = parseChangelog(`## 1.0.1\n### 모두에게\n- 거\u202e꾸로\u0007\n- ${"가".repeat(1000)}\n${"- 줄\n".repeat(200)}`);
     assert.equal(n!.everyone[0], "거꾸로");

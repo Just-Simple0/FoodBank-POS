@@ -131,6 +131,34 @@ describe("다른 PC의 화면", () => {
     await renewed();
   }, 40_000);
 
+  it("서버에 닿지 않는 동안에는 새로 고치지 않고, 다시 닿으면 새로 고친다", async () => {
+    const u = userEvent.setup();
+    let down = false;
+    const s = site(2, {
+      "GET /api/me": () => {
+        if (down) throw new TypeError("network");
+        return { body: { ...s.pc.me, web: s.server.web, updated: s.server.updated } };
+      },
+    });
+    const { finish, meClient } = s.open();
+    await menu();
+    await u.click(screen.getByRole("button", { name: /찾기/ }));
+    await finish(ALL);
+    // 기다리는 사이 메인 PC가 꺼졌다. 지금 새로 고치면 브라우저의 오류 화면만 남는다.
+    down = true;
+    act(() => void meClient.invalidateQueries({ queryKey: meKey, exact: true }));
+    await waitFor(() => expect(meClient.getQueryState(meKey)?.status).toBe("error"), { timeout: 8_000 });
+    await u.keyboard("{Escape}");
+    await longEnough();
+    expect(reloadPage).not.toHaveBeenCalled();
+    await lockNow(u);
+    await longEnough();
+    expect(reloadPage).not.toHaveBeenCalled();
+    down = false;
+    await act(() => meClient.invalidateQueries({ queryKey: meKey, exact: true }));
+    await renewed();
+  }, 30_000);
+
   it("창구에서 아직 보내지 못했거나 기록됐는지 모르는 것이 있으면 기다린다", async () => {
     const { finish } = site(2).open();
     await menu();
