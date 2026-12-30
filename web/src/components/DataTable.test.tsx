@@ -182,6 +182,31 @@ describe("줄 옮기고 열기", () => {
     expect(body).not.toHaveAttribute("data-by-key");
   });
 
+  it("줄 단추에 초점을 둔 채 마우스로 다른 줄에 가면, 감춰진 단추 대신 그 줄이 초점을 받는다(#111)", async () => {
+    const user = userEvent.setup();
+    const onDelete = vi.fn();
+    const act = col.display({ id: "act", cell: ({ row }) => <span className="row-buttons"><button type="button" onClick={() => onDelete(row.id)}>지우기</button></span> });
+    const withButton = [...columns, act];
+    render(<DataTable label="표" columns={withButton} data={rows.slice(0, 3)} getRowId={(r) => String(r.id)} rowNav />);
+    const [first, second] = bodyRows();
+    const move = (el: Element) => {
+      const e = new MouseEvent("mousemove", { bubbles: true });
+      Object.defineProperties(e, { movementX: { value: 3 }, movementY: { value: 0 } });
+      fireEvent(el, e);
+    };
+    const button = within(first!).getByRole("button");
+    await user.tab();
+    while (document.activeElement !== button) await user.tab();
+    // 같은 줄 안에서는 단추가 그대로 보이니 옮기지 않는다
+    move(first!);
+    expect(button).toHaveFocus();
+    move(second!);
+    expect(first).toHaveFocus();
+    expect(second!.parentElement).not.toHaveAttribute("data-by-key");
+    await user.keyboard("{Enter}");
+    expect(onDelete).not.toHaveBeenCalled();
+  });
+
   it("마우스로 누른 줄도 고른 줄로 보이고, 글쇠는 마우스를 옮긴 뒤에도 그 줄에 움직인다(#111)", async () => {
     const user = userEvent.setup();
     const onRowKey = vi.fn();
