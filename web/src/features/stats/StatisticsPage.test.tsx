@@ -1219,6 +1219,19 @@ describe("생명사랑", () => {
     await waitFor(() => expect(screen.getByRole("row", { name: /한가람/ })).toHaveFocus());
   });
 
+  it("누른 줄을 두고 마우스를 옮겨도 Delete는 누른 줄에 움직인다(#111)", async () => {
+    const user = userEvent.setup();
+    base(me(), { "GET /api/stats/lifelove": () => ({ body: { lifelove: [life(), life({ id: 8, name: "한가람" })], total: 2, page: 1, pageSize: 20 } }) });
+    renderApp("/records/life");
+    await user.click(await screen.findByText("한가람"));
+    await user.hover(screen.getByText("김하늘"));
+    expect(screen.getByRole("row", { name: /한가람/ })).toHaveFocus();
+    await user.keyboard("{Delete}");
+    expect(await screen.findByRole("alertdialog", { name: "한가람 고객의 생명사랑 표시를 지울까요?" })).toBeInTheDocument();
+    await user.keyboard("{Escape}");
+    await waitFor(() => expect(screen.getByRole("row", { name: /한가람/ })).toHaveFocus());
+  });
+
   it("연도·분기를 바꾸면 바로 다시 부르고, 없으면 그 분기를 말해 준다. 이미 표시가 없으면 알린다", async () => {
     const user = userEvent.setup();
     const calls = base(me(), {
@@ -1538,14 +1551,15 @@ describe("기록의 표", () => {
     expect(screen.getByRole("row", { name: /한가람/ })).toContainElement(marked()[0]!);
   });
 
-  it("생명사랑은 제공일로도 찾고, Delete 꼬리표는 초점이 있는 줄에만 보인다", async () => {
+  it("생명사랑은 제공일로도 찾고, 줄 안에는 Delete 꼬리표 없이 표 아래 안내만 있다(#111)", async () => {
     const user = userEvent.setup();
     const calls = base();
     renderApp("/records/life");
     const table = await screen.findByRole("table", { name: "생명사랑 제공 현황" });
     await within(table).findByText("김하늘");
-    // 마우스만 올라간 줄에는 단추만 보이고, 들어오자마자 첫 줄에 나와 있지 않는다(#20)
-    expect(within(table).getByText("Delete").parentElement).toHaveClass("invisible", "group-focus-visible/row:visible");
+    expect(within(table).queryByText("Delete")).toBeNull();
+    expect(screen.getByText((_, el) => el?.tagName === "SPAN" && /↑ ?↓ 옮기기 · Delete ?지우기 ·/.test((el.textContent ?? "").replace(/\s+/g, " ")))).toBeInTheDocument();
+    // 단추는 들어오자마자 첫 줄에 나와 있지 않는다(#20)
     expect(within(table).getByRole("button", { name: /생명사랑 지우기$/ }).parentElement).toHaveClass("row-buttons");
     await user.selectOptions(screen.getByLabelText("찾을 칸"), "제공일");
     await user.type(search(), "12. 16.");

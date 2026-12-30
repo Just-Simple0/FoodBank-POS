@@ -10,6 +10,7 @@ import {
 import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode, type RefObject } from "react";
 import { cn } from "../lib/cn";
 import { formatCount } from "../lib/format";
+import { openedByKey } from "../lib/pressGuard";
 import { clearLeaving, DUR, EASE_MOVE, holdSide, leaveRow, play } from "../lib/motion";
 import { useSavedRows, type SavedList } from "../lib/savedRows";
 import { BeforeChange } from "./BeforeChange";
@@ -232,6 +233,9 @@ export function DataTable<T>({
   const tabStop = !rowNav
     ? null
     : (pageRows.find((r) => r.id === activeId)?.id ?? pageRows.find((r) => isSelected?.(r.original))?.id ?? pageRows[0]?.id ?? null);
+  // 줄 단추를 한 줄에만 보이려고, 마우스와 키보드 가운데 마지막에 쓴 쪽을 적어 둔다(styles.css의 row-buttons). 마우스를 움직일 때마다 표를 다시 그리지 않게 바로 적는다.
+  const lastUsed = (key: boolean) => bodyRef.current?.toggleAttribute("data-by-key", key);
+  const ifByKey = () => openedByKey() && lastUsed(true);
   const focusRow = (i: number) => bodyRef.current?.querySelectorAll<HTMLElement>("tr[data-row]")[i]?.focus();
   useEffect(() => {
     if (!focusRowsRef) return;
@@ -331,7 +335,19 @@ export function DataTable<T>({
                 </tr>
               ))}
             </thead>
-            <tbody ref={bodyRef}>
+            <tbody
+              ref={bodyRef}
+              {...(rowNav
+                ? {
+                    onKeyDownCapture: ifByKey,
+                    // 찾기 칸의 ↓나 키보드로 닫은 창에서 돌아온 때도 키보드로 고른 것이다.
+                    onFocus: ifByKey,
+                    onMouseDown: () => lastUsed(false),
+                    // ↑↓로 표가 넘어가 멈춘 마우스 밑의 줄이 바뀐 것은 마우스를 쓴 것이 아니다(움직인 거리가 0이다).
+                    onMouseMove: ({ nativeEvent: e }: { nativeEvent: MouseEvent }) => (e.movementX === 0 && e.movementY === 0) || lastUsed(false),
+                  }
+                : {})}
+            >
               {loading ? (
                 Array.from({ length: 5 }, (_, i) => (
                   <tr key={i}>
@@ -354,7 +370,8 @@ export function DataTable<T>({
                       "shadow-[inset_0_1px_0_var(--line2)]",
                       isSelected?.(row.original) ? "bg-sprout" : "hover:bg-off",
                       onOpenRow && "cursor-pointer",
-                      rowNav && "group/row scroll-mt-[42px] focus-visible:outline-[2.5px] focus-visible:-outline-offset-3 focus-visible:outline-pine",
+                      // 글쇠는 초점이 있는 줄에 움직인다. 마우스로 누른 줄은 테두리가 없으니 고른 줄의 바탕으로 보인다.
+                      rowNav && "scroll-mt-[42px] focus:not-focus-visible:bg-sprout focus-visible:outline-[2.5px] focus-visible:-outline-offset-3 focus-visible:outline-pine",
                       rowClass?.(row.original),
                     )}
                     aria-selected={isSelected ? isSelected(row.original) : undefined}
