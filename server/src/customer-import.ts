@@ -13,6 +13,8 @@ import {
   parseStatus,
   pickPhones,
   extractPhones,
+  splitPhones,
+  unreadDigits,
   type CustomerDbRow,
   type CustomerFields,
   type FieldName,
@@ -135,22 +137,26 @@ function normalizeRow(r: ImportRow, today: string): Normalized {
 
   if (r.broken.length > 0) errors.push(`엑셀 오류 값(#N/A 등)이 든 칸이 있어요: ${r.broken.join(", ")}. 파일에서 고친 뒤 올리세요.`);
 
-  if (r.phone1.trim() || r.phone2.trim()) {
+  const [phone1, phone2, mobile, tel] = [r.phone1, r.phone2, r.mobile, r.tel].map(splitPhones) as [string, string, string, string];
+  if (phone1.trim() || phone2.trim()) {
     // 대표·보조 칸이 나뉜 명단: 칸마다 따로 반영한다(빈 칸은 있던 값을 둔다). 다른 전화 칸은 쓰지 않는다.
-    const [p1, ...more1] = extractPhones(r.phone1);
-    const [p2, ...more2] = extractPhones(r.phone2);
+    const [p1, ...more1] = extractPhones(phone1);
+    const [p2, ...more2] = extractPhones(phone2);
     if (p1) given.phonePrimary = p1;
     if (p2 && p2 !== p1) given.phoneSecondary = p2;
-    if (!p1 && !p2) warnings.push("전화번호를 읽지 못해 비워 둬요.");
-    const dropped = more1.length + more2.length + extractPhones(`${r.mobile} ${r.tel}`).length;
+    const dropped = more1.length + more2.length + extractPhones(`${mobile} ${tel}`).length;
     if (dropped > 0) warnings.push(`전화번호는 대표·보조 칸의 하나씩만 넣어요(${dropped}개 뺌).`);
-  } else if (r.mobile.trim() || r.tel.trim()) {
-    const p = pickPhones(r.mobile, r.tel);
+  } else if (mobile.trim() || tel.trim()) {
+    const p = pickPhones(mobile, tel);
     if (p.primary) given.phonePrimary = p.primary;
     if (p.secondary) given.phoneSecondary = p.secondary;
-    if (!p.primary) warnings.push("전화번호를 읽지 못해 비워 둬요.");
     if (p.dropped > 0) warnings.push(`전화번호는 두 개까지만 넣어요(${p.dropped}개 뺌).`);
   }
+  const phones = [phone1, phone2, mobile, tel];
+  const unread = phones.flatMap(unreadDigits);
+  if (!given.phonePrimary && !given.phoneSecondary) {
+    if (phones.some((t) => t.trim())) warnings.push("전화번호를 읽지 못해 비워 둬요.");
+  } else if (unread.length > 0) warnings.push(`전화 칸에 적힌 숫자 가운데 넣지 않은 것이 있어요: ${unread.slice(0, 3).join(", ")}${unread.length > 3 ? " 등" : ""}.`);
 
   return { row: r.row, key: name && given.birth ? `${normalizeName(name)}|${given.birth}` : "", given, errors, warnings };
 }

@@ -731,6 +731,63 @@ describe("엑셀 올리기", () => {
     assert.equal(await count("SELECT count(*) AS n FROM customers WHERE status = '중단'"), 0);
   });
 
+  it("지역번호가 따로 적힌 휴대번호를 맞게 읽고, 넣지 않은 숫자는 그 줄에 알린다", async () => {
+    const left = (n: string) => [`전화 칸에 적힌 숫자 가운데 넣지 않은 것이 있어요: ${n}.`];
+    const M = "01000000001";
+    const cases: [text: string, primary: string | null, secondary: string | null, warnings: string[]][] = [
+      // 이 번호는 이슈에 적힌, 만든 것이다
+      ["053 010-1234-5678", "01012345678", null, left("053")],
+      ["053-010-1234-5678", "01012345678", null, left("053")],
+      ["02 010-1234-5678", "01012345678", null, left("02")],
+      ["010 010-1234-5678", "01012345678", null, left("010")],
+      ["053) 010-1234-5678", "01012345678", null, left("053")],
+      ["053/010-1234-5678", "01012345678", null, left("053")],
+      ["053 01012345678", "01012345678", null, left("053")],
+      ["(053)010-0000-0001", M, null, left("053")],
+      ["053.010.0000.0001", M, null, left("053")],
+      ["053 010 0000 0001", M, null, left("053")],
+      ["053 070-0000-0001", "07000000001", null, left("053")],
+      // 집 전화와 휴대번호를 함께 적은 것
+      ["053-000-0001 010-0000-0001", M, "0530000001", []],
+      ["053-000-0001-010-0000-0001", M, "0530000001", []],
+      ["02-0000-0001 / 010-0000-0001 (딸)", M, "0200000001", []],
+      ["010-0000-0001, 010-0000-0002", M, "01000000002", []],
+      // 가운데가 휴대번호처럼 시작하는 집 전화는 나누지 않는다
+      ["053-0101-0001", "05301010001", null, []],
+      ["010-0101-0001", "01001010001", null, []],
+      ["010-0000-0001 1588-0000", M, null, left("1588-0000")],
+      ["010-0000-0001 ０２", M, null, left("０２")],
+      ["010-0000-0001 010-0000-0002 010-0000-0003", M, "01000000002", ["전화번호는 두 개까지만 넣어요(1개 뺌)."]],
+      ["1588-0000", null, null, ["전화번호를 읽지 못해 비워 둬요."]],
+      ["없음", null, null, ["전화번호를 읽지 못해 비워 둬요."]],
+      ["", null, null, []],
+    ];
+    const rows = cases.flatMap(([text], i) => [
+      row({ row: 3 * i + 2, name: `가상고객${i}가`, mobile: text }),
+      row({ row: 3 * i + 3, name: `가상고객${i}나`, mobile: "", tel: text }),
+      row({ row: 3 * i + 4, name: `가상고객${i}다`, mobile: "", phone1: text }),
+    ]);
+    const p = await as(manager).post("/api/customers/import/preview", { rows, mode: "file" });
+    assert.equal(p.body.summary.new, rows.length);
+    cases.forEach(([text, primary, secondary, warnings], i) => {
+      const got = [0, 1, 2].map((k) => p.body.rows[3 * i + k]);
+      for (const g of got.slice(0, 2)) assert.deepEqual([g.values.phonePrimary, g.values.phoneSecondary, g.warnings], [primary, secondary, warnings], text);
+      // 대표·보조가 나뉜 명단은 칸마다 하나씩만 넣는다(지금처럼). 하나만 적힌 칸은 똑같이 읽는다.
+      if (!secondary) assert.deepEqual([got[2].values.phonePrimary, got[2].warnings], [primary, warnings], text);
+    });
+    const split = await as(manager).post("/api/customers/import/preview", {
+      rows: [row({ mobile: "", phone1: "053 010-0000-0001", phone2: "02-010-0000-0002" }), row({ row: 3, name: "새사람", mobile: "", phone1: "053-000-0001 010-0000-0001" })],
+      mode: "file",
+    });
+    assert.deepEqual(
+      split.body.rows.map((x: { values: Record<string, unknown>; warnings: string[] }) => [x.values.phonePrimary, x.values.phoneSecondary, x.warnings]),
+      [
+        [M, "01000000002", left("053, 02")],
+        ["0530000001", null, ["전화번호는 대표·보조 칸의 하나씩만 넣어요(1개 뺌)."]],
+      ],
+    );
+  });
+
   it("대표·보조 칸이 나뉜 명단은 적힌 순서대로 둔다", async () => {
     const rows = [row({ mobile: "", phone1: "031-000-0001", phone2: "010-0000-0004" })];
     const p = await as(manager).post("/api/customers/import/preview", { rows, mode: "file" });

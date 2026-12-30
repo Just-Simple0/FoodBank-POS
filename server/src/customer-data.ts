@@ -158,6 +158,9 @@ export function parseBirth(raw: string, today: string): string | null {
 const isPhoneDigits = (s: string) => /^0\d{8,10}$/.test(s);
 const isMobile = (s: string) => /^01[016789]/.test(s);
 
+/** 앞뒤가 다른 숫자에 붙지 않은 번호 하나. */
+const PHONE_RE = /(?<!\d)0\d{1,2}[-. ]?\d{3,4}[-. ]?\d{4}(?!\d)/g;
+
 /**
  * 칸 안의 글에서 전화번호를 뽑는다(여러 개, 괄호·하이픈·점·공백·쉼표·빗금 섞여도 됨).
  * 앞뒤가 다른 숫자에 붙지 않은 0으로 시작하는 9~11자리만 번호로 본다(주민번호 조각 같은 것은 버린다).
@@ -165,11 +168,23 @@ const isMobile = (s: string) => /^01[016789]/.test(s);
 export function extractPhones(textValue: string): string[] {
   const out: string[] = [];
   const cleaned = textValue.replace(/[()]/g, " ");
-  for (const m of cleaned.matchAll(/(?<!\d)0\d{1,2}[-. ]?\d{3,4}[-. ]?\d{4}(?!\d)/g)) {
+  for (const m of cleaned.matchAll(PHONE_RE)) {
     const digits = m[0].replace(/\D/g, "");
     if (isPhoneDigits(digits) && !out.includes(digits)) out.push(digits);
   }
   return out;
+}
+
+/**
+ * 엑셀 전화 칸에서 앞에 적힌 숫자(지역번호만 적은 것 등)와 그 뒤의 휴대번호·070 번호가 한 번호로 이어 붙지 않게 나눈다.
+ * 예전 자료 옮기기는 제 규칙(legacy/data.ts)으로 읽으니 여기를 고쳐도 달라지지 않는다.
+ */
+export function splitPhones(textValue: string): string {
+  return textValue.replace(/[()]/g, " ").replace(/(?<=\d)[-. ](?=0(?:1[016789]|70)[-. ]?\d{3,4}[-. ]?\d{4}(?!\d))/g, " / ");
+}
+/** splitPhones로 나눈 글에서 어느 번호에도 들지 않은 숫자들(적힌 모양대로). */
+export function unreadDigits(split: string): string[] {
+  return split.replace(PHONE_RE, " / ").match(/\p{Nd}+(?:[-. ]\p{Nd}+)*/gu) ?? [];
 }
 
 /**

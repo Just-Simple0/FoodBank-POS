@@ -1283,6 +1283,19 @@ describe("엑셀 올리기", () => {
     });
   });
 
+  it("전화 칸에 넣지 않은 숫자가 있으면 그 줄에 알린다", async () => {
+    const user = userEvent.setup();
+    const warning = "전화 칸에 적힌 숫자 가운데 넣지 않은 것이 있어요: 053.";
+    const row = { ...newRow, values: { ...newRow.values, phonePrimary: "01000000001" }, warnings: [warning] };
+    routes({ "POST /api/customers/import/preview": () => ({ body: { summary: summary({ total: 1, error: 0 }), rows: [row], stop: [] } }) });
+    renderApp("/customers/import");
+    await screen.findByRole("heading", { name: "엑셀로 고객 올리기" });
+    await pick(user, listFile());
+    const line = within(await screen.findByRole("table", { name: "새 고객" })).getByRole("row", { name: /박구름/ });
+    expect(line).toHaveTextContent("전화번호 010-0000-0001");
+    expect(line).toHaveTextContent(warning);
+  });
+
   it("중단될 고객이 500명을 넘어도 쪽을 넘겨 끝까지 볼 수 있다", async () => {
     const user = userEvent.setup();
     const stop = Array.from({ length: 501 }, (_, i) => ({ id: 1000 + i, name: `가상고객${i + 1}호`, birth: null }));
