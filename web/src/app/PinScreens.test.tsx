@@ -287,7 +287,7 @@ describe("잠긴 줄 모르고 바코드를 찍으면", () => {
 describe("6자리를 넣으면 저절로 들어가기(#102)", () => {
   const wait = (ms: number) => act(() => new Promise<void>((r) => setTimeout(r, ms)));
   /** 저절로 보내기를 기다리고도 남는 시간. */
-  const SETTLED = 160;
+  const SETTLED = 600;
   const NOTE = "바코드는 들어온 뒤에 찍어 주세요.";
   type Reply = { status?: number; body: unknown };
   /** 이사무의 PIN 칸을 연다. reply가 없으면 482913만 맞고, 틀릴 때마다 남은 횟수가 준다. */
@@ -395,7 +395,12 @@ describe("6자리를 넣으면 저절로 들어가기(#102)", () => {
     button.remove();
   });
 
-  it.each([1, 20, 40])("바코드는(글자 사이 %dms) 보내지 않는다. 치던 PIN이 있어도, 이어 찍어도 같다", async (gap) => {
+  it.each([
+    [1, 0],
+    [20, 0],
+    [40, 0],
+    [20, 300],
+  ])("바코드는(글자 사이 %dms, 화면이 %dms 버벅여도) 보내지 않는다. 치던 PIN이 있어도, 이어 찍어도 같다", async (gap, stall) => {
     const { u, input, sent } = await open();
     await u.keyboard("12");
     // 바쁜 자동 검사 PC에서도 글자 사이가 똑같게, 시각을 정해 준다.
@@ -408,7 +413,8 @@ describe("6자리를 넣으면 저절로 들어가기(#102)", () => {
       const go = fireEvent(input, e);
       if (go && /\d/.test(k) && input.value.length < 6) fireEvent.change(input, { target: { value: input.value + k } });
       if (go && k === "Enter") fireEvent.submit(input.form!);
-      act(() => vi.advanceTimersByTime(gap));
+      // 버벅이면 다음 글자를 늦게 처리할 뿐, 누른 때(timeStamp)는 그대로다.
+      act(() => vi.advanceTimersByTime(gap + (input.value.length === 6 ? stall : 0)));
       at += gap;
     };
     for (let i = 0; i < 2; i++) {
