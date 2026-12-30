@@ -20,6 +20,13 @@ test("저장소의 deps.json이 모양 확인을 통과한다", () => {
   assert.equal(d.vcredist.signer, "Microsoft Corporation");
 });
 
+test("설치 화면의 코드는 Inno의 Pos를 쓰지 않는다(한글 Windows에서 한글을 두 칸으로 센다)", () => {
+  for (const f of ["pos.iss", "wizard.iss"]) {
+    const code = fs.readFileSync(path.join(root, "packaging", "windows", f), "utf8").replace(/\{[^}]*\}/g, "");
+    assert.doesNotMatch(code, /\bPos\s*\(/i, f);
+  }
+});
+
 test("deps.json: 이상한 값은 거절한다", () => {
   const good = JSON.parse(depsText);
   const bad = (change, msg) => {
@@ -304,7 +311,7 @@ test("설치 파일이 우리 것으로 알아보는 표시와 이름이 서버�
 
 test("백업 폴더 이름에 설정 파일에 쓸 수 없는 글자가 있으면 파일을 깔기 전에 막는다", () => {
   const check = /function CheckBackupPage[\s\S]*?\nend;/.exec(wizard.replace(/\r/g, ""))[0];
-  const refused = [...check.matchAll(/Pos\((?:'([^']+)'|#(\d+)), Dir\) > 0/g)].map((m) => m[1] ?? String.fromCharCode(Number(m[2])));
+  const refused = [...check.matchAll(/Find\((?:'([^']+)'|#(\d+)), Dir\) > 0/g)].map((m) => m[1] ?? String.fromCharCode(Number(m[2])));
   const system = fs.readFileSync(path.join(root, "server", "src", "ops", "system.ts"), "utf8");
   const [, set] = /if \(\/\[\\r\\n([^\]]+)\]\/\.test\(e\.value\)/.exec(system);
   assert.deepEqual(refused.sort(), [...set].sort());
