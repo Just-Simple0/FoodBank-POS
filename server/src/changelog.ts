@@ -36,8 +36,8 @@ export function parseChangelog(text: string): Note[] {
       items = null;
     } else if (/^##\s/.test(line)) {
       note = null;
-    } else if (note && /^###\s/.test(line)) {
-      // 누구에게 보일지 모르는 제목이면 담당자에게 새지 않게 책임자 쪽에 둔다.
+    } else if (note && line.startsWith("#")) {
+      // 누구에게 보일지 모르는 제목(잘못 적은 것도)이면 담당자에게 새지 않게 책임자 쪽에 둔다.
       items = /^###\s+모두에게$/.test(line) ? note.everyone : note.managers;
     } else if (note && line) {
       const item = /^[-*]\s+(.*)$/.exec(line)?.[1];
