@@ -102,8 +102,8 @@ type
 var
   Mode: TMode;
 
-{ Sub이 S의 몇 번째 글자에서 시작하는지. 없으면 0. Inno의 Pos는 쓰지 않는다: 글을 Windows의 코드 페이지로 바꿔 세므로,
-  한글 Windows에서는 한글을 두 칸으로 센 자리가 나온다(그 자리에서 자르면 엉뚱한 글자가 지워진다). }
+{ Sub이 S의 몇 번째 글자에서 시작하는지. 없으면 0. Inno의 Pos는 쓰지 않는다: 넘기는 글의 형에 따라 Windows의 코드 페이지로
+  바꿔 세므로, 한글 Windows에서는 한글을 두 칸으로 센 자리가 나올 수 있다(그 자리에서 자르면 엉뚱한 글자가 지워진다). }
 function Find(Sub, S: String): Integer;
 var
   I: Integer;
