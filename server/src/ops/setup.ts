@@ -314,7 +314,7 @@ export async function runSetup(o: SetupOptions, d: SetupDeps): Promise<number> {
     try {
       fs.mkdirSync(L.logs, { recursive: true });
       // 드라이브 맨 위(E:\)는 있어도 Windows의 mkdir이 권한 오류로 끝나므로, 없을 때만 만든다.
-      if (!fs.existsSync(backupDir)) fs.mkdirSync(backupDir, { recursive: true });
+      if (!fs.statSync(backupDir, { throwIfNoEntry: false })?.isDirectory()) fs.mkdirSync(backupDir, { recursive: true });
     } catch (e) {
       err(`폴더를 만들지 못했어요: ${(e as Error).message}`);
       err("외장 디스크라면 꽂혀 있는지, 드라이브 글자가 맞는지 확인하세요.");
