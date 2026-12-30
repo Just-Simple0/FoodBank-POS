@@ -123,15 +123,17 @@ export function Gate({ openDesk }: { openDesk: OpenDesk }) {
   useEffect(() => () => desks.keep(() => false), [desks]);
 
   // 업데이트한 뒤의 옛 화면이 스스로 새로 고칠지: 모든 PC를 새로 고치기로 했거나, 이 창에서 업데이트를 눌렀다.
-  const renewing = old && !!web && !!data?.updated && (data.updated.reload || startedHere(data.updated.to));
-  const nothingAway = useAutoRenew(renewing ? web : null, !usable, () => list.some((d) => d.owed));
+  // 서버에 닿지 않을 때 새로 고치면 브라우저의 오류 화면만 남으므로 다시 닿을 때까지 기다린다.
+  const renewable = old && !me.isError ? (web ?? null) : null;
+  const renewing = renewable !== null && !!data?.updated && (data.updated.reload || startedHere(data.updated.to));
+  const nothingAway = useAutoRenew(renewing ? renewable : null, !usable, () => list.some((d) => d.owed));
 
   const ready = key !== null && list.some((d) => d.key === key);
   let door: ReactNode = null;
   if (me.isPending) door = <Checking />;
   else if (!data || refused) door = <ErrorScreen error={me.error} onRetry={() => me.refetch()} retrying={me.isFetching} />;
   // 사용이 중지됐거나 PIN이 없어진 직원의 책상은 버린다.
-  else if (!usable) door = <PinPickScreen pc={data.device} blocked={blocked} onStaff={(ids) => desks.keep((d) => ids.includes(d.userId))} renew={old && web && (!list.length || nothingAway) ? web : null} />;
+  else if (!usable) door = <PinPickScreen pc={data.device} blocked={blocked} onStaff={(ids) => desks.keep((d) => ids.includes(d.userId))} renew={!list.length || nothingAway ? renewable : null} />;
   else if (!inside) door = <PinChangeScreen me={usable} />;
   // 책상을 놓기 바로 전 한 번. 그리기 전에 놓인다.
   else if (!ready) door = <Checking pc={data.device} />;
