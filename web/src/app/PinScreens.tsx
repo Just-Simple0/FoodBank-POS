@@ -230,7 +230,7 @@ export function PinPickScreen({ pc, blocked, onStaff, renew = null }: { pc: This
     if (next.length === PIN_LENGTH && !heldDigit.current)
       auto.current = setTimeout(() => {
         dropHabitEnter();
-        void latestSubmit.current();
+        void latestSubmit.current(true);
       }, SETTLE_MS);
   }
   const latestSubmit = useRef(submit);
@@ -238,7 +238,8 @@ export function PinPickScreen({ pc, blocked, onStaff, renew = null }: { pc: This
     latestSubmit.current = submit;
   });
 
-  async function submit() {
+  /** byAuto: 6자리가 차서 저절로 보낸 것. */
+  async function submit(byAuto = false) {
     stopAuto();
     if (!picked || pending) return;
     setScanned(false);
@@ -276,7 +277,11 @@ export function PinPickScreen({ pc, blocked, onStaff, renew = null }: { pc: This
         if (!here()) return drop(opened);
         const now = await askMe();
         if (!here()) return drop(opened);
-        if (now?.state === "ok" && now.pin.id === opened && now.user.id === picked.id) return clearPinUnsure();
+        if (now?.state === "ok" && now.pin.id === opened && now.user.id === picked.id) {
+          // 답이 늦었으면 처음 것은 이미 그쳤다. 들어간 줄 모르고 누른 Enter가 막 열린 화면의 단추를 누르지 않게 다시 버린다.
+          if (byAuto) dropHabitEnter();
+          return clearPinUnsure();
+        }
         // PIN은 맞았지만 내 상태를 새로 받지 못했거나 그사이 다른 탭에서 바뀌었다. PIN은 그대로 두어 다시 누르기만 하면 된다.
         fail("들어가지 못했어요. 다시 눌러 주세요.");
         if (!now) drop(opened);

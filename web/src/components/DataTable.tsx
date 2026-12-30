@@ -245,6 +245,13 @@ export function DataTable<T>({
   // 줄 단추를 한 줄에만 보이려고, 마우스와 키보드 가운데 마지막에 쓴 쪽을 적어 둔다(styles.css의 row-buttons). 마우스를 움직일 때마다 표를 다시 그리지 않게 바로 적는다.
   const lastUsed = (key: boolean) => bodyRef.current?.toggleAttribute("data-by-key", key);
   const ifByKey = () => openedByKey() && lastUsed(true);
+  // 마우스로 넘어가면 초점이 있던 단추가 감춰진다. 안 보이는 단추가 Enter를 받지 않게 초점을 그 줄로 옮긴다.
+  const byMouse = (over: EventTarget | null) => {
+    const el = document.activeElement;
+    const row = bodyRef.current?.contains(el) && el?.closest(".row-buttons") ? el.closest<HTMLElement>("tr[data-row]") : null;
+    if (row && !row.contains(over as Node | null)) row.focus({ preventScroll: true });
+    lastUsed(false);
+  };
   const focusRow = (i: number) => bodyRef.current?.querySelectorAll<HTMLElement>("tr[data-row]")[i]?.focus();
   useEffect(() => {
     if (!focusRowsRef) return;
@@ -349,7 +356,7 @@ export function DataTable<T>({
                     onFocus: ifByKey,
                     onMouseDown: () => lastUsed(false),
                     // ↑↓로 표가 넘어가 멈춘 마우스 밑의 줄이 바뀐 것은 마우스를 쓴 것이 아니다(움직인 거리가 0이다).
-                    onMouseMove: ({ nativeEvent: e }: { nativeEvent: MouseEvent }) => (e.movementX === 0 && e.movementY === 0) || lastUsed(false),
+                    onMouseMove: ({ nativeEvent: e }: { nativeEvent: MouseEvent }) => (e.movementX === 0 && e.movementY === 0) || byMouse(e.target),
                   }
                 : {})}
             >

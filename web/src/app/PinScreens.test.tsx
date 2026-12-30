@@ -382,6 +382,19 @@ describe("6자리를 넣으면 저절로 들어가기(#102)", () => {
     button.remove();
   });
 
+  it("답이 늦게 와도, 막 들어간 화면의 단추를 습관으로 누른 Enter가 누르지 않는다", async () => {
+    const { u } = await open(() => new Promise((r) => setTimeout(() => r(null as never), 1100)));
+    await u.keyboard("482913");
+    await screen.findByRole("navigation", { name: "메뉴" }, { timeout: 3000 });
+    const button = document.body.appendChild(document.createElement("button"));
+    const clicked = vi.fn();
+    button.onclick = clicked;
+    button.focus();
+    await u.keyboard("{Enter}");
+    expect(clicked).not.toHaveBeenCalled();
+    button.remove();
+  });
+
   it.each([1, 20, 40])("바코드는(글자 사이 %dms) 보내지 않는다. 치던 PIN이 있어도, 이어 찍어도 같다", async (gap) => {
     const { u, input, sent } = await open();
     await u.keyboard("12");

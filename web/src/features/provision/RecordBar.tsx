@@ -5,7 +5,6 @@ import { formatPoints } from "../../lib/points";
 import { warningTexts, type ServerWarnings } from "./limits";
 import { digitJustTyped } from "./useCartShortcuts";
 import { cn } from "../../lib/cn";
-import { GUARD_MS } from "../../lib/pressGuard";
 import { useChangeEffect } from "../../lib/useChangeEffect";
 
 export interface RecordBarHandle {
@@ -19,6 +18,9 @@ export const wideButton = "w-full justify-start [&>:last-child:not(:first-child)
 export function Why({ children, late = false }: { children: string; /** 금방 끝나면 보이지 않게 조금 늦게 나타난다. */ late?: boolean }) {
   return <p className={cn("mx-0.5 mb-1.5 text-right text-[13px] text-mut", late && "[animation:overlay-in_160ms_400ms_both]")}>{children}</p>;
 }
+
+/** 윈도우와 브라우저는 0.5초 안의 둘째 누르기를 두 번 누른 것(더블클릭)으로 본다. 그보다 조금 길게. */
+const DOUBLE_MS = 600;
 
 /**
  * 기록 단추 자리에서 묻는 띠(PRV-04). 막는 일이 아니라 묻는 일이라 창을 띄우지 않는다.
@@ -69,7 +71,7 @@ const AskBar = forwardRef<
           // 기록하려고 누른 Ctrl+Enter를 떼지 않고 있어도 띠가 저절로 넘어가지 않게.
           onKeyDown={(e) => e.key === "Enter" && (e.repeat || e.ctrlKey || e.metaKey) && e.preventDefault()}
           // 「제공 기록」을 두 번 누르면(더블클릭) 둘째 누르기가 그 자리에 뜬 이 단추에 닿는다. 읽기 전에 넘어가지 않게 버린다.
-          onClick={(e) => (e.detail > 1 && performance.now() - askedAt.current < GUARD_MS ? undefined : onConfirm())}
+          onClick={(e) => (e.detail > 1 && performance.now() - askedAt.current < DOUBLE_MS ? undefined : onConfirm())}
         >
           <span>{confirmLabel}</span>
         </Button>
