@@ -281,7 +281,8 @@ pos update             # 업데이트
 2. **설명서 맞추기**: 바뀐 화면을 설명서의 글과 그림에 옮기고 `tools/manual/content.py`의 `VERSION`과 `DATE`를 고친 뒤 `python3 tools/manual/build.py`로 `docs/manual`을 다시 만들어 함께 커밋합니다. 화면이 하나도 바뀌지 않았어도 버전은 맞춰야 합니다. 방법은 [tools/manual/README.md](../tools/manual/README.md)에 있습니다. 원본만 고치고 다시 만들지 않으면 시험이 실패하고, 설명서의 버전이 태그와 다르면 릴리스가 실패합니다.
 3. `server/package.json`의 `version`을 올리고 병합합니다. 그 버전의 글이 `CHANGELOG.md`에 없으면 시험과 릴리스가 실패합니다.
 4. `git tag v<버전>` → 태그를 올리면 GitHub Actions가 확인(타입 검사·빌드·단위 테스트·앱 묶음)을 거쳐 설치 파일(`FoodBankPOS-Setup-<버전>.exe`)과 `.sha256`을 만들어 초안 릴리스에 붙입니다. 설명은 `CHANGELOG.md`의 그 버전 글입니다.
-5. 초안을 확인하고 공개합니다. 공개하면 .exe로 설치한 PC의 책임자 화면에 하루 안에 새 버전 알림이 뜹니다.
+5. 먼저 써 보려면 초안을 **Pre-release**로 공개합니다. 깔린 PC는 `releases/latest`만 보므로 알림이 뜨지 않습니다. 시험 PC에서만 받으려면 `packaging/windows/preview.json`의 `tag_name`을 그 태그로 맞춰 main에 두고, 시험 PC의 `C:\ProgramData\FoodBankPOS\pos.env`에 `POS_RELEASES_URL=https://raw.githubusercontent.com/Just-Simple0/FoodBank-POS/main/packaging/windows/preview.json`을 적은 뒤 `Restart-Service FoodBankPOS`를 하고 화면에서 업데이트합니다. 다 봤으면 그 줄을 지우고 다시 켭니다.
+6. 초안을 확인하고 공개합니다. 공개하면 .exe로 설치한 PC의 책임자 화면에 하루 안에 새 버전 알림이 뜹니다.
 
 설치 파일에 넣는 앱 묶음(zip)은 로컬에서도 만들어 확인할 수 있습니다: `npm run build` → `node tools/release/package.mjs --check`.
 
