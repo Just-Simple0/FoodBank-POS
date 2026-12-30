@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
 import { after, before, beforeEach, describe, it } from "node:test";
 import request from "supertest";
 import { createApp } from "../src/app.js";
@@ -1285,6 +1286,18 @@ describe("빠뜨린 생명사랑 표시 붙이기(#110)", () => {
     const q = await prov(a, "2026-12-10T01:00:00Z");
     const both = await Promise.all([add(manager, p), add(manager, q)]);
     assert.deepEqual(both.map((r) => r.status).sort(), [200, 409]);
+  });
+
+  it("창구에서 같은 고객의 생명사랑을 동시에 기록해도 한쪽은 묻는다", async () => {
+    for (let i = 0; i < 6; i++) {
+      const a = await customer(`가나다${i}`);
+      const id = await prov(a, "2026-11-10T01:00:00Z");
+      const product = (await pool.query<{ id: number }>("INSERT INTO products(name, category, price) VALUES ($1, '곡류', 1) RETURNING id", [`쌀${i}`])).rows[0]!.id;
+      const counter = () => as(staff).post("/api/provisions", { requestId: randomUUID(), customerId: a, items: [{ productId: product, quantity: 1 }], lifelove: true });
+      const both = await Promise.all(i % 2 ? [counter(), add(manager, id)] : [add(manager, id), counter()]);
+      assert.equal(both.filter((r) => r.body.error === "CONFIRM_REQUIRED").length, 1, JSON.stringify(both.map((r) => [r.status, r.body])));
+      assert.equal((await pool.query("SELECT count(*)::int AS n FROM provisions WHERE customer_id = $1 AND lifelove", [a])).rows[0].n, 1);
+    }
   });
 
   it("담당자는 승인 요청이 되고, 승인하면 붙는다", async () => {
