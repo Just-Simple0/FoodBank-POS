@@ -2,7 +2,7 @@ import { execFileSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
-import { STALE_MS } from "./update-status.js";
+import { sleepMs, STALE_MS } from "./update-status.js";
 
 /**
  * 업데이트 잠금(%ProgramData%\FoodBankPOS\updates\update.lock). 책임자 화면과 터미널의 pos update가 같이 쓴다.
@@ -163,10 +163,6 @@ export function updateLocked(updatesDir: string, env: LockEnv = defaultLockEnv()
   const file = lockPath(updatesDir);
   if (!fs.existsSync(file)) return false;
   return !stale(file, readLock(file), env);
-}
-
-function sleepMs(ms: number) {
-  Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
 }
 
 /**

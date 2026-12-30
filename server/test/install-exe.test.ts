@@ -832,6 +832,25 @@ describe("업데이트 진행 상황 파일", () => {
     assert.deepEqual(fs.readdirSync(dir), ["status.json"]);
   });
 
+  it("화면이 읽는 바로 그때라 바꿔 넣지 못하면(Windows) 잠깐 뒤 다시 한다", (t) => {
+    const dir = path.join(tmp, "updates");
+    const s: UpdateStatus = { state: "running", from: "0.1.0", to: "0.2.0", startedAt: "2026-12-17T01:00:00.000Z" };
+    assert.ok(writeStatus(dir, s));
+    const real = fs.renameSync;
+    let blocked = 2;
+    const rename = t.mock.method(fs, "renameSync", (from: string, to: string) => {
+      if (blocked-- > 0) throw Object.assign(new Error("EPERM"), { code: "EPERM" });
+      real(from, to);
+    });
+    assert.ok(writeStatus(dir, { ...s, state: "done", ok: true }));
+    assert.equal(readStatus(dir)!.state, "done");
+    // 끝내 안 되면 오래 붙잡지 않고 실패로 알리고, 임시 파일은 치운다.
+    blocked = Infinity;
+    assert.equal(writeStatus(dir, s), false);
+    assert.ok(rename.mock.callCount() < 20);
+    assert.deepEqual(fs.readdirSync(dir), ["status.json"]);
+  });
+
   it("진행 중: queued·running이고 오래되지 않았을 때만", () => {
     const now = new Date("2026-12-17T03:00:00Z");
     const at = (ms: number) => new Date(now.getTime() - ms).toISOString();
