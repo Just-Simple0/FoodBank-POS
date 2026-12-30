@@ -19,6 +19,7 @@ import { adminApprovalsRouter, myApprovalsRouter } from "./routes/approvals.js";
 import { changesRouter, type AppChanges } from "./routes/changes.js";
 import { counterRouter } from "./routes/counter.js";
 import { customersRouter } from "./routes/customers.js";
+import { manualsRouter } from "./routes/manuals.js";
 import { meRouter } from "./routes/me.js";
 import { pinRouter } from "./routes/pin.js";
 import { registerRouter } from "./routes/register.js";
@@ -27,7 +28,7 @@ import { provisionsRouter } from "./routes/provisions.js";
 import { dashboardRouter } from "./routes/dashboard.js";
 import { myTodayRouter } from "./routes/today.js";
 import { statsRouter } from "./routes/stats.js";
-import { appNotes, appVersion } from "./version.js";
+import { appNotes, appVersion, manualDir } from "./version.js";
 import { HolidayCalendar, nagerHolidays, type HolidaySource } from "./holidays.js";
 
 interface AppOptions {
@@ -59,6 +60,8 @@ interface AppOptions {
   updates?: UpdateChecker;
   /** 지금 버전과 바뀐 점(시험용). 기본은 이 앱의 것(CHANGELOG.md). */
   changes?: AppChanges;
+  /** 설명서 PDF가 있는 폴더(시험용). 기본은 앱에 함께 넣은 것. */
+  manualDir?: string;
   /** 다른 PC가 여는 주소의 상태(pos start가 넣는다). 없으면 hub에 정해 둔 주소로 답한다. */
   publicAddress?: () => PublicAddress;
 }
@@ -167,6 +170,7 @@ export function createApp(opts: AppOptions) {
   const changes = opts.changes ?? { current: appVersion(), notes: appNotes() };
   app.use("/api/me", changesRouter(opts.pool, deps, changes));
   app.use("/api/me", meRouter(opts.pool, deps, now, { web, changes, updates: opts.updates }));
+  app.use("/api/manuals", manualsRouter(deps, opts.manualDir ?? manualDir, changes.current));
   app.use("/api/admin/approvals", adminApprovalsRouter(opts.pool, deps, now));
   if (opts.updates) app.use("/api/admin", adminUpdateRouter(opts.pool, deps, opts.updates, now));
   app.use("/api/admin", adminDevicesRouter(opts.pool, deps, now, opts.publicAddress));

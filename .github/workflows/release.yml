@@ -31,6 +31,8 @@ jobs:
           fi
       # 이 버전의 바뀐 점(CHANGELOG.md)이 없으면 여기서 멈춘다.
       - run: node tools/release/notes.mjs
+      # 설명서가 이 버전의 것이 아니거나 고치고 다시 만들지 않았어도 멈춘다.
+      - run: node tools/release/manual.mjs
       - run: npm ci
       - run: npm run typecheck
       - run: npm run build

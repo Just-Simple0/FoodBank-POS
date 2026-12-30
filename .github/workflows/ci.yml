@@ -50,7 +50,7 @@ jobs:
       - name: 예전 앱 내보내기 도구의 값 변환 시험(가짜 값, firebase-admin 없이)
         run: node --test tools/migration/encode.test.mjs tools/migration/protect.test.mjs
       - name: 설치 파일 도구 시험
-        run: node --test tools/release/installer.test.mjs tools/release/licenses.test.mjs tools/release/notes.test.mjs
+        run: node --test tools/release/installer.test.mjs tools/release/licenses.test.mjs tools/release/notes.test.mjs tools/release/manual.test.mjs
       # 태그 릴리스는 Ubuntu에서 묶으므로 여기서도 같은 확인을 한다.
       - name: 릴리스 묶음을 풀어 돌려 보기
         run: node tools/release/package.mjs --check
@@ -127,7 +127,7 @@ jobs:
           # old: 런타임이 오래된 것처럼 다뤄 함께 넣은 vc_redist.x64.exe를 실제로 실행한다.
           if (-not (Select-String -Path install.log -Pattern 'vc_redist exit' -SimpleMatch -Quiet)) { Get-Content install.log; throw "런타임 설치 경로를 거치지 않았어요" }
           $root = "$env:ProgramFiles\FoodBankPOS"
-          foreach ($f in 'install-layout.json','foodbank-pos.ico','node\node.exe','pgsql\bin\pg_ctl.exe','winsw\WinSW.exe','app\pos.cmd','app\server\dist\cli.js','THIRD-PARTY.txt','licenses\WinSW.txt','pgsql\commandlinetools_3rd_party_licenses.txt') {
+          foreach ($f in 'install-layout.json','foodbank-pos.ico','node\node.exe','pgsql\bin\pg_ctl.exe','winsw\WinSW.exe','app\pos.cmd','app\server\dist\cli.js','app\docs\manual\staff.pdf','app\docs\manual\manager.pdf','THIRD-PARTY.txt','licenses\WinSW.txt','pgsql\commandlinetools_3rd_party_licenses.txt') {
             if (-not (Test-Path "$root\$f")) { throw "$f 이(가) 없어요" }
           }
           $machinePath = [Environment]::GetEnvironmentVariable('Path', 'Machine')
