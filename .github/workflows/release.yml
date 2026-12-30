@@ -78,6 +78,9 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ github.ref_name }}
         run: |
+          # 1.0.0 전은 제목에 베타라고만 적는다. 태그에 붙이거나 pre-release로 두면 앱이 새 버전을 찾지 못한다.
+          title="$TAG"
+          case "$TAG" in v0.*) title="$TAG (베타)" ;; esac
           gh release create "$TAG" release/FoodBankPOS-Setup-*.exe release/FoodBankPOS-Setup-*.exe.sha256 \
-            --draft --verify-tag --title "$TAG" \
+            --draft --verify-tag --title "$title" \
             --notes "설치·업데이트 방법은 docs/install.md를 보세요. 공개하면 .exe로 설치한 PC의 책임자 화면에 새 버전 안내가 떠요."

@@ -119,6 +119,9 @@ export function UpdateCard({ info: d, failed, retrying, onRetry }: Props) {
   );
 }
 
+/** 1.0.0 전은 베타다. 업데이트가 숫자 세 칸만 읽으므로 번호에는 붙이지 않는다. */
+const isBeta = (v: string) => v.startsWith("0.");
+
 function Versions({ d }: { d: UpdateInfo }) {
   const run = d.run?.state === "done" ? d.run : null;
   return (
@@ -127,12 +130,14 @@ function Versions({ d }: { d: UpdateInfo }) {
         <dt>지금 버전</dt>
         <dd className="num">
           <b>{d.current}</b>
+          {isBeta(d.current) && <Tag>베타</Tag>}
         </dd>
         <dt>최신 버전</dt>
         <dd className="num">
           {d.latest ? (
             <>
               <b>{d.latest}</b>
+              {isBeta(d.latest) && <Tag>베타</Tag>}
               {d.newer ? <Tag tone="yellow">새 버전 있음</Tag> : <Tag tone="green">최신이에요</Tag>}
             </>
           ) : (
