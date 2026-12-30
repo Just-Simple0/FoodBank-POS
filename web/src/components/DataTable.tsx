@@ -245,11 +245,13 @@ export function DataTable<T>({
   // 줄 단추를 한 줄에만 보이려고, 마우스와 키보드 가운데 마지막에 쓴 쪽을 적어 둔다(styles.css의 row-buttons). 마우스를 움직일 때마다 표를 다시 그리지 않게 바로 적는다.
   const lastUsed = (key: boolean) => bodyRef.current?.toggleAttribute("data-by-key", key);
   const ifByKey = () => openedByKey() && lastUsed(true);
-  // 마우스로 넘어가면 초점이 있던 단추가 감춰진다. 안 보이는 단추가 Enter를 받지 않게 초점을 그 줄로 옮긴다.
-  const byMouse = (over: EventTarget | null) => {
-    const el = document.activeElement;
-    const row = bodyRef.current?.contains(el) && el?.closest(".row-buttons") ? el.closest<HTMLElement>("tr[data-row]") : null;
-    if (row && !row.contains(over as Node | null)) row.focus({ preventScroll: true });
+  // 마우스 쪽일 때는 올라간 줄의 단추만 보인다. 다른 줄의 단추에 초점이 남거나 돌아오면, 안 보이는 단추가 Enter를 받지 않게 초점을 그 줄로 옮긴다.
+  const over = useRef<Node | null>(null);
+  const byMouse = (el: EventTarget | null) => {
+    over.current = el as Node | null;
+    const at = document.activeElement;
+    const row = bodyRef.current?.contains(at) && at?.closest(".row-buttons") ? at.closest<HTMLElement>("tr[data-row]") : null;
+    if (row && !row.contains(over.current)) row.focus({ preventScroll: true });
     lastUsed(false);
   };
   const focusRow = (i: number) => bodyRef.current?.querySelectorAll<HTMLElement>("tr[data-row]")[i]?.focus();
@@ -353,10 +355,12 @@ export function DataTable<T>({
                 ? {
                     onKeyDownCapture: ifByKey,
                     // 찾기 칸의 ↓나 키보드로 닫은 창에서 돌아온 때도 키보드로 고른 것이다.
-                    onFocus: ifByKey,
-                    onMouseDown: () => lastUsed(false),
+                    onFocus: () => (openedByKey() ? lastUsed(true) : byMouse(over.current)),
+                    onMouseDown: (e: { target: EventTarget }) => byMouse(e.target),
                     // ↑↓로 표가 넘어가 멈춘 마우스 밑의 줄이 바뀐 것은 마우스를 쓴 것이 아니다(움직인 거리가 0이다).
                     onMouseMove: ({ nativeEvent: e }: { nativeEvent: MouseEvent }) => (e.movementX === 0 && e.movementY === 0) || byMouse(e.target),
+                    // 키보드로 고르고 있을 때 마우스가 표를 벗어난 것은 그대로 둔다.
+                    onMouseLeave: () => (bodyRef.current?.hasAttribute("data-by-key") ? (over.current = null) : byMouse(null)),
                   }
                 : {})}
             >

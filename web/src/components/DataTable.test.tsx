@@ -185,8 +185,8 @@ describe("줄 옮기고 열기", () => {
   it("줄 단추에 초점을 둔 채 마우스로 다른 줄에 가면, 감춰진 단추 대신 그 줄이 초점을 받는다(#111)", async () => {
     const user = userEvent.setup();
     const onDelete = vi.fn();
-    const act = col.display({ id: "act", cell: ({ row }) => <span className="row-buttons"><button type="button" onClick={() => onDelete(row.id)}>지우기</button></span> });
-    const withButton = [...columns, act];
+    const buttons = col.display({ id: "act", cell: ({ row }) => <span className="row-buttons"><button type="button" onClick={() => onDelete(row.id)}>지우기</button></span> });
+    const withButton = [...columns, buttons];
     render(<DataTable label="표" columns={withButton} data={rows.slice(0, 3)} getRowId={(r) => String(r.id)} rowNav />);
     const [first, second] = bodyRows();
     const move = (el: Element) => {
@@ -205,6 +205,20 @@ describe("줄 옮기고 열기", () => {
     expect(second!.parentElement).not.toHaveAttribute("data-by-key");
     await user.keyboard("{Enter}");
     expect(onDelete).not.toHaveBeenCalled();
+    // 같은 줄 안에서 움직이다가 표 밖으로 바로 나가도 마찬가지다
+    act(() => button.focus());
+    move(first!);
+    expect(button).toHaveFocus();
+    fireEvent.mouseLeave(first!.parentElement!);
+    expect(first).toHaveFocus();
+    // 마우스로 닫은 창이 초점을 단추에 돌려줄 때도
+    await user.click(document.body);
+    act(() => button.focus());
+    expect(first).toHaveFocus();
+    // 단추를 마우스로 누르면 그대로 눌린다
+    await user.click(button);
+    expect(onDelete).toHaveBeenCalledTimes(1);
+    expect(button).toHaveFocus();
   });
 
   it("마우스로 누른 줄도 고른 줄로 보이고, 글쇠는 마우스를 옮긴 뒤에도 그 줄에 움직인다(#111)", async () => {
