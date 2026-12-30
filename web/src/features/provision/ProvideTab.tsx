@@ -13,7 +13,7 @@ import { MotionItem, MotionList } from "../../components/Motion";
 import { Note } from "../../components/Note";
 import { PointBox } from "../../components/PointBox";
 import { Tag } from "../../components/Tag";
-import { toastInfo } from "../../components/toast";
+import { dismissToast, toastInfo } from "../../components/toast";
 import { alertBlocked } from "../../lib/alertSound";
 import { cn } from "../../lib/cn";
 import { formatCount, formatDateTime, formatDay, formatPhone } from "../../lib/format";
@@ -550,7 +550,7 @@ function VisitorPanel({
   useEffect(() => {
     if (!stale) return;
     sync.setJob(key, { ask: null });
-    toastInfo("확인하는 사이 담은 내용이 바뀌었어요. 다시 기록해 주세요.");
+    toastInfo("확인하는 사이 담은 내용이 바뀌었어요. 다시 기록해 주세요.", "cart-changed");
     if (document.activeElement === document.body) focusEntry();
   }, [stale, sync, key, focusEntry]);
 
@@ -590,6 +590,8 @@ function VisitorPanel({
   }
   function submit() {
     if (blocked || sync.job(key).sending) return;
+    // 다시 눌렀으니 「다시 기록해 주세요」는 끝난 말이다. 남아 있으면 기록된 뒤에 또 누르게 된다.
+    dismissToast("cart-changed");
     if (searching) return toastInfo(searching);
     // 보낼 수 없는 비고를 두고 기록하면 적은 것이 조용히 빠진다.
     if (noteRef.current?.stop()) return toastInfo("비고에 주민등록번호가 있어요. 지우고 기록해 주세요.");

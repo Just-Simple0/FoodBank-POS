@@ -1270,6 +1270,10 @@ describe("이대로 기록할까요 띠(PRV-04)", () => {
     await user.click(screen.getByRole("button", { name: "봉지라면 하나 빼기" }));
     expect((await screen.findAllByText("확인하는 사이 담은 내용이 바뀌었어요. 다시 기록해 주세요.")).length).toBeGreaterThan(0);
     expect(screen.getByRole("button", { name: /제공 기록 · 4점/ })).toBeEnabled();
+    // 다시 누르면 그 알림은 거둔다. 기록된 뒤에도 남아 또 누르게 하지 않는다
+    await user.keyboard("{Control>}{Enter}{/Control}");
+    await recordBar();
+    await waitFor(() => expect([...document.querySelectorAll("[data-sonner-toast]")].filter((t) => t.textContent!.includes("다시 기록해 주세요") && t.getAttribute("data-removed") !== "true")).toHaveLength(0), { timeout: 800 });
   });
 
   it("띠가 떠 있는 동안 비고를 적을 수 있고, 적은 비고로 기록한다", async () => {
