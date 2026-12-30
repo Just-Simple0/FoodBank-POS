@@ -13,6 +13,8 @@ const A = ["/assets/index-a.js", "/assets/index-a.css"];
 const B = ["/assets/index-b.js", "/assets/index-a.css"];
 beforeEach(() => {
   vi.mocked(reloadPage).mockClear();
+  // 앞 시험에서 새로 고쳐 본 것을 잊는다(새 탭).
+  sessionStorage.clear();
   // 이 창은 A로 열렸다.
   for (const href of A) {
     const el = document.createElement("link");

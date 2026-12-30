@@ -300,6 +300,9 @@ async function powerCut(to, phase) {
   await waitFor("업데이트 결과 남기기", () => status().state === "done", 60);
 }
 
+/** 화면이 받는 업데이트 결과. 잘 끝나 지금 버전이 됐을 때만 있고, reload면 옛 화면들이 스스로 새로 고친다. */
+const updated = async () => (await api("GET", "/api/me")).body.updated ?? null;
+
 /** 이 책임자에게 아직 보지 않은 것으로 나오는 버전들. */
 const unseen = async () => (await api("GET", "/api/me/changes")).body.versions.filter((v) => v.isNew).map((v) => v.version);
 /** 업데이트한 뒤 바뀐 점이 뜨고, 봤다고 하면 다시 뜨지 않는다. */
@@ -404,6 +407,19 @@ async function walk() {
     must(/켜지지 않았어요.*이전 버전으로 되돌렸고/.test(last.message), "화면에 결과가 보인다");
     await same(base, "자료와 설정이 그대로");
 
+    say("\n■ 화면에서 「모든 PC 자동 새로고침」을 켜고 눌렀는데 되돌려짐: 새로 고치라는 표시가 남지 않는다");
+    feed.latest = V.badMigration;
+    await enter();
+    const before = await api("GET", "/api/admin/update/before?screen=ci-walk-screen");
+    eq([before.status, Array.isArray(before.body.pcs), before.body.waiting], [200, true, 0], "시작하기 전에 쓰는 PC와 기다리는 고객을 볼 수 있다");
+    const doomed = await api("POST", "/api/admin/update", { reload: true });
+    eq([doomed.status, doomed.body.run?.reload], [202, true], "고른 것을 진행 기록에 적는다");
+    await waitFor("되돌리고 결과 남기기", () => status().state === "done", 420);
+    await waitFor("앱이 다시 답하기", healthy, 60);
+    last = await settled(BASE, "화면에서 누른 것이 되돌려진 뒤");
+    eq([last.ok, await updated()], [false, null], "되돌렸으면 화면들이 새로 고치지 않는다");
+    await same(base, "자료와 설정이 그대로");
+
     say("\n■ 깔기 전에 창을 닫음: 앱이 멈춘 채 남고, pos update를 다시 하면 켜진다");
     const journal = path.join(updates, "resume.json");
     await closeWindow(V.noStart, async () => !(await healthy()));
@@ -433,6 +449,7 @@ async function walk() {
     await powerCut(V.good, "install");
     last = await settled(V.good, "깔다가 꺼진 뒤");
     eq([last.ok, last.from, last.to], [true, BASE, V.good], "화면에 성공으로 보인다");
+    eq(await updated(), { to: V.good, reload: false }, "터미널에서 올렸으면 다른 화면은 단추만 보인다(앞에서 켠 것이 이어지지 않는다)");
     await same(base, "자료와 설정이 그대로");
 
     say("\n■ 책임자 화면의 단추로 업데이트");
@@ -443,7 +460,7 @@ async function walk() {
     eq(checked.body.notes?.map((n) => n.version), versionsTo(V.good2).filter((v) => v !== V.good), "바뀌는 점은 지금 버전 뒤의 것이 모두 보인다");
     base = await snapshot();
     pid = await appPid();
-    const started = await api("POST", "/api/admin/update", {});
+    const started = await api("POST", "/api/admin/update", { reload: true });
     eq([started.status, started.body.run?.state, started.body.running], [202, "queued", true], "단추를 누르면 시작한다");
     eq((await api("POST", "/api/admin/update", {})).status, 409, "두 번 눌러도 한 번만 한다");
     const t0 = Date.now();
@@ -464,6 +481,7 @@ async function walk() {
     await waitFor("앱이 다시 답하기", healthy, 60);
     last = await settled(V.good2, "화면으로 업데이트한 뒤");
     eq([last.ok, last.from, last.to], [true, V.good, V.good2], "화면에 성공으로 보인다");
+    eq([status().reload, await updated()], [true, { to: V.good2, reload: true }], "켠 것이 앱이 다시 켜진 뒤에도 남아 화면들이 새로 고친다");
     must((await appPid()) !== pid, "새 버전의 앱이 돈다");
     await same(base, "자료와 설정이 그대로");
 

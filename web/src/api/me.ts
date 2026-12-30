@@ -1,6 +1,13 @@
 import { useMutation, useQuery, useQueryClient, type QueryClient } from "@tanstack/react-query";
 import type { Approval } from "./admin";
 import { api, ApiError, limited } from "./client";
+import { screenHeader } from "./screen";
+
+/** 마지막 업데이트가 잘 끝나 지금 버전이 된 것. reload: 옛 화면이 모두 스스로 새로 고치기로 했다. */
+export interface Updated {
+  to: string;
+  reload: boolean;
+}
 
 export type Role = "staff" | "manager";
 
@@ -30,15 +37,16 @@ export interface ActiveMe {
   device: ThisPc;
   pin: PinSession;
   web?: string[];
+  updated?: Updated;
   /** 업데이트한 뒤 아직 보지 않은 바뀐 점이 있다. */
   news?: boolean;
 }
 /** 쓸 수 있는 PC의 상태. 등록 안 됐거나 멈춘 PC는 여기까지 오지 못한다(deviceSession.ts). */
-export type Me = ActiveMe | { state: "pin_required"; user: null; device: ThisPc; pin: null; web?: string[] };
+export type Me = ActiveMe | { state: "pin_required"; user: null; device: ThisPc; pin: null; web?: string[]; updated?: Updated };
 
 export const meKey = ["me"] as const;
 
-export const meQuery = { queryKey: meKey, queryFn: () => limited((signal) => api.get<Me>("/api/me", signal)) };
+export const meQuery = { queryKey: meKey, queryFn: () => limited((signal) => api.get<Me>("/api/me", signal, screenHeader())) };
 
 export function useMe() {
   return useQuery({

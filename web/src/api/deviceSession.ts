@@ -75,7 +75,25 @@ const post = async <T>(path: string, body?: unknown): Promise<T> => {
   return readBody<T>(await sendOnce(path, { ...jsonInit("POST", body), ...(signal && { signal }) }));
 };
 
-const askChallenge = async () => (await post<{ challenge: string }>("/api/device/challenge")).challenge;
+/** 모든 PC를 새로 고치기로 한 업데이트 뒤면 새 화면의 빌드 파일들이 문제와 함께 온다. 내 상태(/api/me)를 물을 수 없는 등록·중지 화면이 이것으로 안다. */
+let newWeb: string[] | null = null;
+export const useNewWeb = (): readonly string[] | null =>
+  useSyncExternalStore(
+    (fn) => {
+      listeners.add(fn);
+      return () => listeners.delete(fn);
+    },
+    () => newWeb,
+  );
+
+async function askChallenge(): Promise<string> {
+  const { challenge, web = null } = await post<{ challenge: string; web?: string[] }>("/api/device/challenge");
+  if (web?.join() !== newWeb?.join()) {
+    newWeb = web;
+    for (const fn of listeners) fn();
+  }
+  return challenge;
+}
 
 /** 번호 화면이 미리 받아 둔 문제. 번호를 넣으면 바로 등록을 보낼 수 있다. */
 let ready: { at: number; challenge: string } | null = null;
@@ -206,6 +224,7 @@ export function registerPc(by: { token: string } | { code: string }): Promise<Re
 /** 시험용: 탭을 새로 연 것과 같게. */
 export function resetDeviceSessionForTest(): void {
   block = null;
+  newWeb = null;
   ready = null;
   renewing = null;
   unanswered = null;

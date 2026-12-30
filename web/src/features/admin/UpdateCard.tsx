@@ -1,13 +1,18 @@
 import { useQueryClient } from "@tanstack/react-query";
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { checkUpdate, refreshAdmin, startUpdate, type UpdateInfo } from "../../api/admin";
+import { meKey } from "../../api/me";
+import { useMeClient } from "../../app/activeMe";
+import { markUpdateStarted, startedHere } from "../../app/autoRenew";
 import { Button, Spinner } from "../../components/Button";
+import { Switch } from "../../components/Check";
 import { ConfirmDialog } from "../../components/ConfirmDialog";
 import { ErrorBox } from "../../components/ErrorBox";
 import { Tag } from "../../components/Tag";
 import { toastError, toastInfo, toastSuccess } from "../../components/toast";
 import { josa } from "../../lib/josa";
 import { ChangesDialog } from "../changes/ChangesDialog";
+import { BeforeUpdate } from "./BeforeUpdate";
 import { shortWhen, updateRunText } from "./labels";
 import { Card, Hint, Quiet, Skeleton } from "./ui";
 
@@ -30,8 +35,19 @@ export function UpdateCard({ info: d, failed, retrying, onRetry }: Props) {
   const [checking, setChecking] = useState(false);
   const [confirm, setConfirm] = useState(false);
   const [reading, setReading] = useState(false);
+  /** 끝나면 모든 PC의 화면도 새로 고칠지. 물을 때마다 꺼짐에서 시작한다. */
+  const [reload, setReload] = useState(false);
   const startRef = useRef<HTMLButtonElement>(null);
   const stateRef = useRef<HTMLDivElement>(null);
+
+  // 이 창에서 누른 업데이트가 끝나면 1분을 기다리지 않고 내 상태를 물어, 새 화면으로 스스로 새로 고친다(app/autoRenew.ts).
+  const meClient = useMeClient();
+  const run = d?.run;
+  useEffect(() => {
+    if (run?.state !== "done" || !startedHere(run.to)) return;
+    if (run.ok) void meClient.invalidateQueries({ queryKey: meKey, exact: true });
+    else markUpdateStarted(null);
+  }, [run?.state, run?.ok, run?.to, run?.finishedAt, meClient]);
 
   async function check() {
     setChecking(true);
@@ -51,7 +67,8 @@ export function UpdateCard({ info: d, failed, retrying, onRetry }: Props) {
   }
 
   async function start() {
-    const r = await startUpdate();
+    const r = await startUpdate(reload);
+    markUpdateStarted(r.run?.to ?? r.latest);
     qc.setQueryData(["admin", "update"], r);
     toastInfo("업데이트를 시작했어요. 몇 분 동안 앱이 멈췄다가 다시 켜져요.");
   }
@@ -92,7 +109,7 @@ export function UpdateCard({ info: d, failed, retrying, onRetry }: Props) {
               (d.mode === "screen" ? (
                 <>
                   <div className="flex flex-wrap items-center gap-2">
-                    <Button ref={startRef} variant="primary" icon="dl" disabled={checking} onClick={() => setConfirm(true)}>
+                    <Button ref={startRef} variant="primary" icon="dl" disabled={checking} onClick={() => (setReload(false), setConfirm(true))}>
                       {josa(d.latest ?? "새 버전", "(으)로")} 업데이트
                     </Button>
                     {!!d.notes?.length && <Button onClick={() => setReading(true)}>바뀌는 점</Button>}
@@ -115,11 +132,24 @@ export function UpdateCard({ info: d, failed, retrying, onRetry }: Props) {
                 {"업데이트하는 동안(보통 몇 분) 모든 PC에서 앱을 쓸 수 없어요. \n손님 응대가 없을 때 하세요. \n먼저 백업을 하고, 새 버전이 제대로 켜지지 않으면 지금 버전으로 되돌려요."}
               </span>
             }
+            wide
             confirmLabel="업데이트 시작"
             onConfirm={start}
             // 시작하면 누른 단추가 사라진다. 진행 안내로 옮긴다.
             restoreFocus={() => (startRef.current ?? stateRef.current)?.focus()}
-          />
+          >
+            <div className="flex min-h-[150px] flex-col gap-4">
+              <BeforeUpdate open={confirm} />
+              <div>
+                <Switch checked={reload} onChange={setReload}>
+                  끝나면 모든 PC 자동 새로고침
+                </Switch>
+                <p className="mt-1.5 text-[12.5px] leading-normal text-mut">
+                  {reload ? "다른 PC도 새 화면으로 저절로 바뀌어요. 적다 만 것이 있으면 저장할 때까지 기다려요." : "이 화면만 저절로 바뀌고, 다른 PC에는 「새 버전으로 새로 고침」 단추가 보여요."}
+                </p>
+              </div>
+            </div>
+          </ConfirmDialog>
         </>
       )}
     </Card>

@@ -7,12 +7,14 @@ import { HttpError } from "../errors.js";
 import { requireAccess, type AccessDeps } from "../gate.js";
 import { hashPin, verifyPin, weakPinReason } from "../pin.js";
 import { clearPinTries, countWrongPin, lockedHere, pinLocked } from "../pin-lock.js";
+import { SCREEN_HEADER } from "../open-screens.js";
 import { endPinSessions } from "../pin-session.js";
+import type { UpdateChecker } from "../update-check.js";
 import { hasNews, type AppChanges } from "./changes.js";
 
 const pinChangeBody = z.object({ current: z.string().max(32), next: z.string().max(32) });
 
-export function meRouter(pool: Pool, deps: AccessDeps, now: () => Date, { web, changes }: { web: string[]; changes: AppChanges }): Router {
+export function meRouter(pool: Pool, deps: AccessDeps, now: () => Date, { web, changes, updates }: { web: string[]; changes: AppChanges; updates?: UpdateChecker | undefined }): Router {
   const r = Router();
 
   // 직원을 고르기 전(pin_required)에도 볼 수 있다. 화면은 state로 갈라 그린다.
@@ -21,6 +23,8 @@ export function meRouter(pool: Pool, deps: AccessDeps, now: () => Date, { web, c
     const a = await deps.resolve(req);
     const { id, kind, name, session_epoch: epoch } = a.device;
     const user = a.state === "ok" ? a.user : null;
+    deps.hub.screens.note(id, req.get(SCREEN_HEADER), user?.id ?? null, now());
+    const updated = updates?.applied();
     res.json({
       state: a.state,
       user: user && { id: user.id, displayName: user.display_name, role: user.role, status: user.status },
@@ -30,6 +34,8 @@ export function meRouter(pool: Pool, deps: AccessDeps, now: () => Date, { web, c
       pin: a.state === "ok" ? { id: a.pin.id, mustChange: a.pin.mustChange, idleMs: a.pin.idleMs } : null,
       // 지금 내보내는 화면의 빌드 파일들. 업데이트한 뒤에도 열려 있던 옛 화면이 이것으로 알아챈다.
       web,
+      // 마지막 업데이트가 잘 끝나 지금 버전이 된 것이면. reload면 옛 화면이 스스로 새로 고친다.
+      ...(updated && { updated }),
       // 업데이트한 뒤 아직 보지 않은 바뀐 점이 있는지. 임시 PIN을 바꾸기 전에는 볼 곳이 없어 묻지 않는다.
       ...(a.state === "ok" && { news: !a.pin.mustChange && (await hasNews(pool, changes, a.user)) }),
     });

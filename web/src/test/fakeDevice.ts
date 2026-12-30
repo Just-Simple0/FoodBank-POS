@@ -52,6 +52,8 @@ export function stubPublicServer(routes: Record<string, (body: unknown) => Answe
     code: "48271593",
     /** 다음 등록의 답을 잃어버린다(서버에서는 됐다). */
     loseAnswer: false,
+    /** 모든 PC를 새로 고치기로 한 업데이트 뒤에 문제와 함께 주는 새 화면의 빌드 파일들. */
+    web: undefined as string[] | undefined,
     calls: [] as string[],
     store,
   };
@@ -69,7 +71,7 @@ export function stubPublicServer(routes: Record<string, (body: unknown) => Answe
   const answer = async (key: string, body: never): Promise<Answer> => {
     if (key === "POST /api/device/challenge") {
       live = `문제${++seq}`;
-      return { body: { challenge: live, expiresInSec: 120 } };
+      return { body: { challenge: live, expiresInSec: 120, web: s.web } };
     }
     if (key === "POST /api/device/session") {
       const b = body as { keyId: string; challenge: string; signature: string };

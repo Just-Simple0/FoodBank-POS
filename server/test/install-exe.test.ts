@@ -410,6 +410,17 @@ describe(".exe 설치에서 pos update", () => {
     assert.match(t.statuses.at(-1)!.message!, /되돌리지도 못했어요/);
   });
 
+  it("화면에서 고른 자동 새로고침은 그 업데이트의 진행 기록 끝까지 남고, 터미널에서 하면 꺼짐이다", async () => {
+    const t = exeUpdate();
+    assert.equal(await runUpdate({ yes: true, queuedTo: "0.2.0", reload: true }, t.deps), 0, t.errs.join("\n"));
+    assert.deepEqual(t.statuses.map((s) => [s.state, s.reload]), [["running", true], ["done", true]]);
+    fs.rmSync(tmp, { recursive: true, force: true });
+    fs.mkdirSync(tmp, { recursive: true });
+    const cli = exeUpdate();
+    assert.equal(await runUpdate({ yes: true }, cli.deps), 0);
+    assert.ok(cli.statuses.every((s) => !("reload" in s)));
+  });
+
   describe("도중에 꺼진 업데이트를 이어서", () => {
     const j = (phase: UpdateJournal["phase"], more: Partial<UpdateJournal> = {}): UpdateJournal => ({
       phase,
@@ -433,6 +444,17 @@ describe(".exe 설치에서 pos update", () => {
       assert.equal(t.states[APP_SERVICE], "Running");
       assert.deepEqual(t.statuses.map((s) => [s.state, s.ok, s.from, s.to]), [["running", undefined, "0.1.0", "0.2.0"], ["done", true, "0.1.0", "0.2.0"]]);
       assert.deepEqual(t.journal, ["clear"]);
+    });
+
+    it("고른 자동 새로고침은 도중에 꺼졌다 이어서 끝내도 그대로다", async () => {
+      const t = exeUpdate();
+      let saved: UpdateJournal | undefined;
+      t.deps.journal = { save: async (x) => ((saved ??= x), null), clear: async () => undefined };
+      assert.equal(await runUpdate({ yes: true, reload: true }, t.deps), 0);
+      assert.equal(saved!.reload, true);
+      t.statuses.length = 0;
+      assert.equal(await resumeUpdate(j("install", { reload: true }), { ...t.deps, currentVersion: "0.2.0" }), 0, t.errs.join("\n"));
+      assert.deepEqual(t.statuses.map((s) => [s.state, s.reload]), [["running", true], ["done", true]]);
     });
 
     it("이어서 한 새 버전이 켜지지 않으면 이전 버전으로 되돌린다", async () => {
@@ -802,6 +824,10 @@ describe("업데이트 진행 상황 파일", () => {
     assert.equal(readStatus(dir), null);
     fs.writeFileSync(statusPath(dir), "{");
     assert.equal(readStatus(dir), null);
+    // 끝나면 새로 고치기로 한 것은 켰을 때만 읽는다.
+    assert.ok(!("reload" in back));
+    assert.ok(writeStatus(dir, { ...s, ok: true, reload: true }));
+    assert.equal(readStatus(dir)!.reload, true);
     // 임시 파일이 남지 않는다.
     assert.deepEqual(fs.readdirSync(dir), ["status.json"]);
   });

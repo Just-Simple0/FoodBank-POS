@@ -38,6 +38,7 @@ import { useCurrentProducts } from "./useCurrentProducts";
 import { useLeaveGuard } from "./useLeaveGuard";
 import { useOverLimitAlert } from "./useOverLimitAlert";
 import { useChangeEffect } from "../../lib/useChangeEffect";
+import { useHoldRenew } from "../../lib/useHoldRenew";
 
 /** 제공 기록의 품목을 장바구니 줄로. 같은 상품이 두 줄이면 합친다. */
 function linesOf(p: Provision): CartLine[] {
@@ -58,6 +59,7 @@ export function ExchangeTab() {
   const handed = useHandoff();
   useCatalog(true);
   const [customer, setCustomer] = useState<CustomerHit | null>(handed);
+  useHoldRenew(customer !== null);
   const [selected, setSelected] = useState<Provision | null>(null);
   const [dirty, setDirty] = useState(false);
   const [sending, setSending] = useState(false);

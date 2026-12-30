@@ -27,6 +27,7 @@ import { toastError, toastSuccess } from "../../components/toast";
 import { cn } from "../../lib/cn";
 import { formatCount, formatDay, formatPhone } from "../../lib/format";
 import { usePressGuard } from "../../lib/pressGuard";
+import { useHoldRenew } from "../../lib/useHoldRenew";
 import { useNoFileDrop } from "../../lib/useNoFileDrop";
 import { usePageKeys } from "../products/usePageKeys";
 import { REQUESTED } from "./CustomerEditor";
@@ -68,6 +69,7 @@ export function ImportPage() {
   /** 반영하는 동안에는 되돌아가는 단추를 막는다. */
   const [committing, setCommitting] = useState(false);
   useNoFileDrop();
+  useHoldRenew(step !== null);
 
   return (
     <FillPage>

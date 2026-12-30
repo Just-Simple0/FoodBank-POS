@@ -24,8 +24,8 @@ import { Tag } from "../components/Tag";
 import { toastError, toastSuccess } from "../components/toast";
 import { cn } from "../lib/cn";
 import { shake } from "../lib/motion";
-import { reloadPage } from "../lib/reloadPage";
 import { useMeClient } from "./activeMe";
+import { renewOnce } from "./autoRenew";
 import { canPinLogin, clearPinUnsure, inPinTurn, markPinLocked, markPinUnsure, pinLockingSettled, pinUnsure, trackPinLocking, usePinLocking } from "./pinLocal";
 import { DigitBoxes } from "./DigitBoxes";
 import { dropHabitEnter, SETTLE_MS, useScanGuard } from "./scanGuard";
@@ -96,8 +96,8 @@ function StaffTag({ staff: s }: { staff: PinStaff }) {
  * blocked: 열린 세션이 있어도 이 브라우저에서는 열 수 없다(canPinLogin).
  * onStaff: 고를 수 있는 직원을 새로 받을 때마다 그 번호들을 알린다.
  */
-/** renew: 업데이트 뒤의 옛 화면이고 치워 둔 것도 없다. 적던 PIN도 읽을 안내도 없을 때 스스로 새로 고친다. */
-export function PinPickScreen({ pc, blocked, onStaff, renew = false }: { pc: ThisPc; blocked: boolean; onStaff: (ids: number[]) => void; renew?: boolean }) {
+/** renew: 업데이트 뒤의 옛 화면이고 치워 둔 화면에 잃을 것도 없으면 새 화면의 빌드 파일들. 적던 PIN도 읽을 안내도 없을 때 스스로 새로 고친다. */
+export function PinPickScreen({ pc, blocked, onStaff, renew = null }: { pc: ThisPc; blocked: boolean; onStaff: (ids: number[]) => void; renew?: readonly string[] | null }) {
   const qc = useMeClient();
   const staff = usePinStaff();
   const [chosen, setChosen] = useState<PinStaff | null>(null);
@@ -113,7 +113,7 @@ export function PinPickScreen({ pc, blocked, onStaff, renew = false }: { pc: Thi
   // 틀렸다는 말이나 바코드 안내를 읽는 중이면 치우지 않는다.
   const idle = pin === "" && !pending && !error && !scanned;
   useEffect(() => {
-    if (renew && idle) reloadPage();
+    if (renew && idle) renewOnce(renew);
   }, [renew, idle]);
   const pinRef = useRef<HTMLInputElement>(null);
   const listRef = useRef<HTMLUListElement>(null);

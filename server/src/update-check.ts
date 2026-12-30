@@ -40,8 +40,8 @@ export interface UpdateControl {
   readStatus: () => UpdateStatus | null;
   /** 화면·터미널 공통 업데이트 잠금을 누가 잡고 있는지(터미널의 pos update 포함). */
   busy: () => boolean;
-  /** 업데이트 작업을 띄운다(책임자 화면에서 누름). 잠금을 잡고 queued를 남긴 뒤 띄운다. 잠금을 못 잡으면 UpdateBusyError, 그 밖의 실패도 예외. */
-  launch: (to: string) => Promise<void>;
+  /** 업데이트 작업을 띄운다(책임자 화면에서 누름). 잠금을 잡고 queued를 남긴 뒤 띄운다. 잠금을 못 잡으면 UpdateBusyError, 그 밖의 실패도 예외. reload: 끝나면 모든 PC의 화면도 새로 고침. */
+  launch: (to: string, reload: boolean) => Promise<void>;
 }
 
 /** 다른 업데이트가 잠금을 잡고 있어 띄우지 않았다(아무것도 쓰지 않음). */
@@ -120,6 +120,12 @@ export class UpdateChecker {
       .catch(() => undefined)
       .finally(() => (this.notesPending = null));
     return this.notesPending;
+  }
+
+  /** 마지막 업데이트로 지금 버전이 됐으면 그 버전과, 모든 PC를 새로 고치기로 했는지. 실패해서 되돌렸거나 그 뒤 다른 버전이 깔렸으면 null. */
+  applied(): { to: string; reload: boolean } | null {
+    const s = this.control.readStatus();
+    return s?.state === "done" && s.ok === true && s.from !== s.to && s.to === this.control.current ? { to: s.to, reload: s.reload === true } : null;
   }
 
   view(running: (s: UpdateStatus | null) => boolean): UpdateView {

@@ -11,6 +11,7 @@ import { Icon } from "../../components/Icon";
 import { Note } from "../../components/Note";
 import { cn } from "../../lib/cn";
 import { formatCount } from "../../lib/format";
+import { useHoldRenew } from "../../lib/useHoldRenew";
 import { useSlashFocus } from "../../lib/useSlashFocus";
 import { eanPath } from "./ean";
 import { StateCard } from "./StateCard";
@@ -30,6 +31,7 @@ export function BarcodePrintPage({ onClose, onAdd }: { onClose: () => void; onAd
   const duplicates = list.data?.duplicates ?? 0;
   /** 고른 순서대로의 상품 번호. 처음(null)은 모두 고름. */
   const [picked, setPicked] = useState<number[] | null>(null);
+  useHoldRenew(picked !== null);
   const [q, setQ] = useState("");
   const searchRef = useRef<HTMLInputElement>(null);
   const listRef = useRef<HTMLDivElement>(null);

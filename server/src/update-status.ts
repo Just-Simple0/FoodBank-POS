@@ -47,6 +47,7 @@ export function readStatus(updatesDir: string): UpdateStatus | null {
   const s: UpdateStatus = { state: r.state, from: r.from, to: r.to, startedAt: r.startedAt };
   if (iso(r.finishedAt)) s.finishedAt = r.finishedAt;
   if (typeof r.ok === "boolean") s.ok = r.ok;
+  if (r.reload === true) s.reload = true;
   if (typeof r.message === "string") s.message = r.message.slice(0, 300);
   return s;
 }

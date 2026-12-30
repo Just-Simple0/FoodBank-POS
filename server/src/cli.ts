@@ -706,13 +706,13 @@ function updateControl(): UpdateControl {
     notes: (version) => fetchChangelog(fetch, version, process.env.POS_CHANGELOG_BASE?.trim() || undefined),
     readStatus: () => readStatus(L.updates),
     busy: () => updateLocked(L.updates),
-    launch: async (to) => {
+    launch: async (to, reload) => {
       if (!g) throw new Error("설치 파일로 깐 메인 PC가 아니에요.");
       // 화면·터미널 공통 잠금을 먼저 잡는다. 띄운 작업(pos update --from-screen)이 넘겨받는다.
       const lock = acquireUpdateLock(L.updates, "screen");
       if (!lock.ok) throw new UpdateBusyError();
       const startedAt = new Date().toISOString();
-      if (!writeStatus(L.updates, { state: "queued", from: current, to, startedAt })) {
+      if (!writeStatus(L.updates, { state: "queued", from: current, to, startedAt, ...(reload && { reload }) })) {
         lock.release();
         throw new Error("업데이트 상태 파일을 쓰지 못했어요.");
       }
@@ -1009,7 +1009,7 @@ async function main(argv: string[]): Promise<number> {
           } finally {
             lock.release();
           }
-        } else code = await runUpdate({ check: values.check, yes: values.yes, queuedTo }, deps);
+        } else code = await runUpdate({ check: values.check, yes: values.yes, queuedTo, reload: queued?.reload }, deps);
         const done = last as UpdateStatus | null;
         if (done?.state === "done" && done.ok && g) pruneInstallers(g.updates, [done.from, done.to]);
         // 실패는 책임자 알림으로도 남긴다(화면에서 띄운 업데이트는 창이 없어서).

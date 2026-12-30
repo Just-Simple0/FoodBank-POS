@@ -19,6 +19,8 @@ interface Open {
   /** 직원 고르기로 돌려보낸 오류. 다시 들어왔으면 할 말이 끝난 것이다. */
   atDoor: boolean;
   gone?: (() => void) | undefined;
+  /** 되돌리기가 있다. */
+  undo: boolean;
 }
 const open: Open[] = [];
 let seq = 0;
@@ -48,7 +50,7 @@ function show(kind: Kind, message: string, options: ExternalToast, id: string | 
     forget(old.id);
     toast.dismiss(old.id);
   }
-  open.push({ id, kind, message, atDoor, gone });
+  open.push({ id, kind, message, atDoor, gone, undo: !!options.action });
   const done = () => {
     forget(id);
     gone?.();
@@ -104,6 +106,9 @@ export function toastError(err: unknown, fallback = "처리하지 못했어요. 
   if (key) forget(key);
   show("error", message, ERROR, key, undefined, err instanceof ApiError && err.code === "PIN_REQUIRED");
 }
+
+/** 새로 고치면 다시 볼 수 없는 알림(닫지 않은 오류, 되돌리기)이 떠 있는지. 저절로 사라지는 것은 세지 않는다. */
+export const hasLastingToast = () => open.some((t) => (t.kind === "error" && !t.atDoor) || t.undo);
 
 /** 잠글 때: 떠 있던 알림을 바로 치운다(고객 이름이 적혀 있을 수 있다). 닫지 않은 오류만 돌려주니, 돌아오면 다시 띄운다. */
 export function putAwayToasts(): () => void {

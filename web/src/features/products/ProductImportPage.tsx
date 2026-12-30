@@ -22,6 +22,7 @@ import { toastSuccess } from "../../components/toast";
 import { cn } from "../../lib/cn";
 import { formatCount } from "../../lib/format";
 import { formatPoints } from "../../lib/points";
+import { useHoldRenew } from "../../lib/useHoldRenew";
 import { useNoFileDrop } from "../../lib/useNoFileDrop";
 import type { ParsedProducts } from "./importFile";
 import { SubPageHead } from "./SubPageHead";
@@ -51,6 +52,7 @@ export function ProductImportPage({ onClose }: { onClose: () => void }) {
   const [step, setStep] = useState<Step>({ kind: "pick" });
   const [busy, setBusy] = useState<"read" | "commit" | null>(null);
   const [error, setError] = useState<string | null>(null);
+  useHoldRenew(step.kind === "preview");
   const fileRef = useRef<HTMLInputElement>(null);
   // 읽는 중에 화면을 떠나거나 다른 파일을 고르면, 늦게 끝난 앞의 결과는 버린다.
   const readSeq = useRef(0);

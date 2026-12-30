@@ -29,15 +29,16 @@ const badChallenge = () => new HttpError(409, "BAD_CHALLENGE", "시간이 지났
 
 /**
  * 바깥 포트에서 등록 안 된 브라우저가 부를 수 있는 단 세 곳: 문제 받기, 등록된 PC의 새 기기 세션, PC 등록.
+ * newWeb: 「끝나면 모든 PC 자동 새로고침」을 켠 업데이트 뒤면 지금 화면의 빌드 파일들. 내 상태를 물을 수 없는 등록·중지 화면이 이것으로 새로 고친다.
  * 누구나 부를 수 있으므로 본문을 작게 막고, 모르는 키·토큰·번호는 DB에 묻지 않고 돌려보낸다(access-hub.ts).
  */
-export function registerRouter(pool: Pool, hub: AccessHub, now: () => Date): Router {
+export function registerRouter(pool: Pool, hub: AccessHub, now: () => Date, newWeb: () => string[] | undefined = () => undefined): Router {
   const r = Router();
   const small = express.json({ limit: "4kb" });
 
   // 서명할 한 번짜리 문제. 아무것도 적어 두지 않으므로 얼마든지 내준다.
   r.post("/device/challenge", small, (_req, res) => {
-    res.json({ challenge: hub.tokens.newChallenge(), expiresInSec: CHALLENGE_TTL_MS / 1000 });
+    res.json({ challenge: hub.tokens.newChallenge(), expiresInSec: CHALLENGE_TTL_MS / 1000, web: newWeb() });
   });
 
   // 등록된 PC가 문제에 서명하고 한 시간짜리 기기 세션 쿠키를 받는다.

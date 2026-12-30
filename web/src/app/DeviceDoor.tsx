@@ -1,7 +1,7 @@
 import { useQueryClient } from "@tanstack/react-query";
 import { useEffect, useId, useLayoutEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { ApiError, NETWORK_ERROR } from "../api/client";
-import { prepareRegister, registerPc, renewSession, setBlock, useBlock, type RegisterResult } from "../api/deviceSession";
+import { prepareRegister, registerPc, renewSession, setBlock, useBlock, useNewWeb, type RegisterResult } from "../api/deviceSession";
 import { meQuery, pinStaffQuery, type ThisPc } from "../api/me";
 import { Button } from "../components/Button";
 import { CopyButton } from "../components/CopyButton";
@@ -13,8 +13,10 @@ import { clearDrafts } from "../features/provision/draft";
 import { josa } from "../lib/josa";
 import { shake } from "../lib/motion";
 import { useDocumentTitle } from "../lib/useDocumentTitle";
+import { renewOnce } from "./autoRenew";
 import { hideAddress } from "./deskHistory";
 import { DigitBoxes } from "./DigitBoxes";
+import { isOldScreen } from "./oldScreen";
 import { inApp, inIpadTab, inKakao } from "./openedIn";
 import { DoorActions, DoorFrame, DoorWait, StateLayout, whoOf } from "./StateScreen";
 
@@ -43,11 +45,22 @@ function useForgetScreens() {
   }, []);
 }
 
+/** 모든 PC를 새로 고치기로 한 업데이트 뒤의 옛 화면이면 스스로 새로 고친다. 적던 번호나 읽을 안내가 있으면(idle이 아니면) 기다린다. */
+function useDoorRenew(idle: boolean) {
+  const web = useNewWeb();
+  useEffect(() => {
+    if (web && idle && isOldScreen([...web])) renewOnce(web);
+  }, [web, idle]);
+}
+
 const CHECK_MS = 30_000;
+/** 번호 화면을 띄워 둔 채 업데이트해도 알게 다시 묻는 간격. 미리 받아 둔 문제도 새것으로 바뀐다. */
+const PREPARE_MS = 60_000;
 
 /** 책임자가 중지한 PC. 재연결하면 등록은 그대로라 저절로 이어진다. */
 function Suspended() {
   useForgetScreens();
+  useDoorRenew(true);
   useEffect(() => {
     const check = () => void renewSession().catch(() => undefined);
     const timer = setInterval(check, CHECK_MS);
@@ -91,7 +104,10 @@ function CodeScreen({ onResult }: { onResult: (r: RegisterResult) => void }) {
   useEffect(() => {
     prepare();
     ref.current?.focus();
+    const timer = setInterval(prepare, PREPARE_MS);
+    return () => clearInterval(timer);
   }, []);
+  useDoorRenew(code === "" && !pending && !error);
 
   const wrong = (message: string) => {
     setError(message);

@@ -2,7 +2,7 @@ import { QueryObserver, type QueryClient } from "@tanstack/react-query";
 import type { createBrowserRouter } from "react-router";
 import { currentTurn, giveTurn, setCurrentTurn, Turn } from "../api/turn";
 import type { Role } from "../api/me";
-import { putAwayToasts } from "../components/toast";
+import { hasLastingToast, putAwayToasts } from "../components/toast";
 import { clearLeaving } from "../lib/motion";
 import { todayKst } from "../lib/format";
 import { askOnUnload, hasUnsaved } from "../lib/useUnloadAsk";
@@ -25,6 +25,8 @@ interface Away {
   /** 저장하지 않은 것이 있으면, 치워 둔 동안 창을 닫으려 할 때 대신 묻는다. 풀 때 부른다. */
   stopAsking?: () => void;
   toasts?: () => void;
+  /** 닫지 않은 오류가 있어 돌아오면 다시 띄운다. */
+  unread?: boolean;
 }
 
 /** 잠금 단추로 잠갔으면 돌아왔을 때 그 단추가 아니라 그 앞에 쓰던 칸으로 간다(Enter 한 번에 다시 잠기지 않게). */
@@ -99,7 +101,9 @@ export class Desk {
 
   /** 떠 있던 알림을 치운다. 화면을 그리기 전에 불린다. */
   clearToasts() {
-    if (this.away && !this.away.toasts) this.away.toasts = putAwayToasts();
+    if (!this.away || this.away.toasts) return;
+    this.away.unread = hasLastingToast();
+    this.away.toasts = putAwayToasts();
   }
 
   /** 놓은 뒤 그리기 전에: 넘겨 둔 자리와 초점을 되돌린다. 다시 나타난 것의 들어오는 움직임은 보이지 않게 끝낸다. */
@@ -130,6 +134,11 @@ export class Desk {
   /** 아직 서버에 가지 못한 것이 있는지(창구). */
   get unsent() {
     return this.turn.unsent();
+  }
+
+  /** 돌아올 직원에게 아직 전하지 못한 것이 있는지: 못 보낸 것, 읽지 않은 오류. 적다 만 것은 lib/useUnloadAsk.ts가 센다. */
+  get owed() {
+    return this.unsent || this.away?.unread === true;
   }
 
   /** 같은 직원이 돌아왔지만 이 화면은 다시 쓰지 않는다. 못 보낸 것은 그 직원이 한 일이라, 마저 보낸 뒤에 버린다. */

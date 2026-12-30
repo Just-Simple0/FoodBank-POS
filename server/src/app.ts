@@ -100,6 +100,7 @@ export function createApp(opts: AppOptions) {
   const local = opts.origin === "local";
   const logError = (err: unknown) => (opts.logError ?? ((e) => console.error(e)))(safeError(err));
   if (!local && !opts.hub) throw new Error("바깥 포트의 앱에는 로컬 포트의 앱과 함께 쓰는 hub를 주세요.");
+  const web = webAssets(opts.webDir);
   const app = express();
   app.disable("x-powered-by");
   app.set("trust proxy", false);
@@ -145,7 +146,7 @@ export function createApp(opts: AppOptions) {
   } else {
     // 등록 안 된 브라우저가 부를 수 있는 것은 등록에 필요한 세 곳뿐. 나머지는 본문을 읽기 전에 같은 답으로 돌려보낸다.
     app.post(["/api/device/challenge", "/api/device/session", "/api/register"], bodyWithin(opts.registerBodyMs ?? REGISTER_BODY_MS), jsonOnly);
-    app.use("/api", registerRouter(opts.pool, hub, now));
+    app.use("/api", registerRouter(opts.pool, hub, now, () => (opts.updates?.applied()?.reload ? web : undefined)));
     app.use("/api", registeredGate(opts.pool, hub));
   }
 
@@ -165,7 +166,7 @@ export function createApp(opts: AppOptions) {
   app.use("/api/me", myTodayRouter(opts.pool, deps));
   const changes = opts.changes ?? { current: appVersion(), notes: appNotes() };
   app.use("/api/me", changesRouter(opts.pool, deps, changes));
-  app.use("/api/me", meRouter(opts.pool, deps, now, { web: webAssets(opts.webDir), changes }));
+  app.use("/api/me", meRouter(opts.pool, deps, now, { web, changes, updates: opts.updates }));
   app.use("/api/admin/approvals", adminApprovalsRouter(opts.pool, deps, now));
   if (opts.updates) app.use("/api/admin", adminUpdateRouter(opts.pool, deps, opts.updates, now));
   app.use("/api/admin", adminDevicesRouter(opts.pool, deps, now, opts.publicAddress));

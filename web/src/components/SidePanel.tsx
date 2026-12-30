@@ -8,6 +8,7 @@ import { IconButton } from "./Button";
 import { Icon } from "./Icon";
 import { LeaveImage } from "./Motion";
 import { useChangeEffect } from "../lib/useChangeEffect";
+import { useHoldRenew } from "../lib/useHoldRenew";
 import { usePortalHost, usePutAway } from "./PortalHost";
 
 /**
@@ -372,6 +373,7 @@ export function SidePanel(props: SidePanelProps) {
   });
 
   const scrim = useRef<HTMLDivElement>(null);
+  useHoldRenew(true);
 
   // 목록 옆 판은 열릴 때 스스로 초점을 받는다(떠 있는 판은 아래 Dialog가 한다). 다른 고객으로 바꿀 때는 부르는 쪽이 key로 새로 연다.
   useChangeEffect(() => {
@@ -631,6 +633,7 @@ export function PanelBar({
   const id = useId();
   const box = useRef<HTMLDivElement>(null);
   const asked = useRef(again);
+  useHoldRenew(true);
   useEffect(() => {
     if (asked.current === again) return;
     asked.current = again;

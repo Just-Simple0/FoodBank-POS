@@ -5,6 +5,7 @@ import type { Pool } from "./db.js";
 import { CounterPresence } from "./counter-store.js";
 import { DeviceTokens } from "./device-key.js";
 import { HttpError } from "./errors.js";
+import { OpenScreens } from "./open-screens.js";
 import { Turn } from "./turn.js";
 
 /** 등록 링크와 번호를 쓸 수 있는 시간. */
@@ -95,6 +96,8 @@ export class AccessHub {
   readonly links: KnownValues;
   /** 창구에서 누가 어느 고객을 열었는지. 메인 PC와 등록한 PC가 서로 보여야 하므로 여기에 하나만 둔다. */
   readonly presence = new CounterPresence();
+  /** 열려 있는 화면마다 적다 만 것이 있는지. 책임자가 업데이트하기 전에 본다. */
+  readonly screens = new OpenScreens();
   /** 엑셀 올리기(고객·상품, 미리 보기와 반영). 줄이 많으면 서버를 오래 붙잡으므로 두 포트를 통틀어 한 번에 하나만 한다. */
   readonly imports = new Turn(IMPORTS_MAX, () => new HttpError(429, "IMPORT_BUSY", "다른 엑셀을 올리는 중이에요. 잠시 뒤 다시 해 보세요."));
   /** 살아 있는 등록 번호 → 링크. 번호는 경우의 수가 적어 해시도 DB에 두지 않는다(다시 시작하면 번호는 못 쓰고 링크는 된다). */
