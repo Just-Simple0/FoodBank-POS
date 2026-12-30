@@ -40,3 +40,12 @@ test("이번 버전의 설명서가 아니면 릴리스가 멈춘다", () => {
   assert.match(manualProblems(root, "99.0.0")[0], /이번 버전은 99\.0\.0/);
   assert.match(read(".github/workflows/release.yml"), /^ {6}- run: node tools\/release\/manual\.mjs$/m);
 });
+
+test("앱 묶음에 두 설명서가 들어가고, 깔아 본 PC에서도 있는지 본다", () => {
+  const pack = read("tools/release/package.mjs");
+  for (const name of ["staff.pdf", "manager.pdf"]) {
+    assert.match(pack, new RegExp(`for \\(const name of \\[[^\\]]*"${name}"[^\\]]*\\]\\) add\\(\`docs/manual/`));
+    assert.match(pack, new RegExp(`"docs/manual/${name}"[^\\]]*\\]\\) \\{`));
+    assert.ok(read(".github/workflows/ci.yml").includes(`'app\\docs\\manual\\${name}'`));
+  }
+});

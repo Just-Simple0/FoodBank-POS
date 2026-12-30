@@ -1,5 +1,6 @@
 import { strToU8, unzipSync, zipSync, type Unzipped } from "fflate";
 import { josa } from "./josa";
+import { saveBlob } from "./saveBlob";
 
 /**
  * 엑셀(.xlsx) 첫 시트를 읽고, 간단한 표를 써 내는 작은 도구.
@@ -274,14 +275,5 @@ export function writeSheet(opts: { sheetName: string; header: string[]; rows: Sh
 
 /** 만든 파일을 내려받게 한다. */
 export function downloadBytes(bytes: Uint8Array, filename: string) {
-  const blob = new Blob([bytes as BlobPart], { type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" });
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement("a");
-  a.href = url;
-  a.download = filename;
-  document.body.appendChild(a);
-  a.click();
-  a.remove();
-  // 클릭 직후 바로 풀면 일부 브라우저에서 내려받기가 끊긴다.
-  setTimeout(() => URL.revokeObjectURL(url), 30_000);
+  saveBlob(new Blob([bytes as BlobPart], { type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" }), filename);
 }
