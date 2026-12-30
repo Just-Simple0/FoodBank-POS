@@ -178,6 +178,26 @@ describe("키보드와 주소", () => {
     "GET /api/customers/8": () => ({ body: { customer: detail({ id: 8, name: "이바다", version: "w1" }) } }),
   };
 
+  it("없던 고객을 다른 PC에서 추가한 뒤 같은 말로 Enter를 누르거나 지웠다가 다시 치면 새로 찾는다(#97)", async () => {
+    const user = userEvent.setup();
+    let names: string[] = [];
+    const Q = `/api/customers?q=${encodeURIComponent("최별")}&status=${encodeURIComponent("지원")}`;
+    routes({ [`GET ${Q}`]: () => ({ body: page(names.map((name, i) => cust({ id: 20 + i, name }))) }) });
+    renderApp("/customers");
+    await screen.findByText("김하늘");
+    const box = screen.getByRole("searchbox", { name: "고객 찾기" });
+    await user.type(box, "최별");
+    expect(await screen.findByText(/^‘최별’.*없어요$/)).toBeInTheDocument();
+    names = ["최별"];
+    await user.keyboard("{Enter}");
+    expect(await screen.findByRole("row", { name: /최별/ })).toBeInTheDocument();
+    names = ["최별", "최별하"];
+    await user.clear(box);
+    await screen.findByText("김하늘");
+    await user.type(box, "최별");
+    expect(await screen.findByRole("row", { name: /최별하/ })).toBeInTheDocument();
+  });
+
   it("찾기 칸에서 ↓로 표에 들어가 Enter로 열고, Esc로 닫으면 그 줄로 돌아온다", async () => {
     const user = userEvent.setup();
     routes(both);

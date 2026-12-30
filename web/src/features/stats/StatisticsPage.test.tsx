@@ -245,6 +245,28 @@ describe("제공 내역", () => {
     expect(within(panel).queryByRole("textbox", { name: /비고/ })).not.toBeInTheDocument();
   });
 
+  it.each([
+    ["제공 내역", "", "/api/stats/provisions", { provisions: [prov()] }],
+    ["방문", "/visits", "/api/stats/visits", { visits: [visit()] }],
+    ["생명사랑", "/life", "/api/stats/lifelove", { lifelove: [life()] }],
+  ])("%s: 없던 기록이 그사이 생겼으면 같은 말로 다시 Enter를 눌러 새로 받는다(#97)", async (_, tab, path, rows) => {
+    const user = userEvent.setup();
+    let there = false;
+    const empty = Object.fromEntries(Object.keys(rows).map((k) => [k, []]));
+    const calls = base(me(), {
+      [`GET ${path}`]: (u) => ({ body: there || !u.searchParams.get("q") ? { ...rows, total: 1, page: 1, pageSize: 20 } : { ...empty, total: 0, page: 1, pageSize: 20 } }),
+    });
+    renderApp(`/records${tab}`);
+    await row(/김하늘/);
+    await user.type(search(), "김하늘{Enter}");
+    expect(await screen.findByText(/^‘김하늘’.*없어요$/)).toBeInTheDocument();
+    there = true;
+    const before = calls.filter((c) => c.url.pathname === path).length;
+    await user.keyboard("{Enter}");
+    expect(await row(/김하늘/)).toBeInTheDocument();
+    expect(calls.filter((c) => c.url.pathname === path)).toHaveLength(before + 1);
+  });
+
   it("찾기 칸에서 ↓, ↑↓, Enter로 판을 열고 주소에 남는다. Esc로 닫으면 그 줄로 돌아온다", async () => {
     const user = userEvent.setup();
     const calls = base(me(), {

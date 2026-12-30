@@ -85,7 +85,7 @@ interface Paged {
 }
 
 export const PAGE_SIZES = [10, 20, 50, 100] as const;
-const statsKey = ["stats"] as const;
+export const statsKey = ["stats"] as const;
 
 /** 이 결과를 물은 조건(asked). 새로 찾는 동안 앞 결과를 둘 때 "‘박가’로 찾은 …" 같은 글이 앞서 바뀌지 않게. */
 const askedBy = <P>(p: P) => <R extends object>(r: R): R & { asked: P } => ({ ...r, asked: p });

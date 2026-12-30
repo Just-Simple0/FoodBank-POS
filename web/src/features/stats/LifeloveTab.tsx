@@ -1,7 +1,7 @@
 import type { ColumnDef } from "@tanstack/react-table";
 import { useQueryClient } from "@tanstack/react-query";
 import { useMemo, useRef, useState, type ReactNode } from "react";
-import { alreadyRequested, cancelLifelove, exportLife, goneMessage, refreshAfterProvisionChange, useLifeList, type LifeRow, type LifeSort } from "../../api/stats";
+import { alreadyRequested, cancelLifelove, exportLife, goneMessage, refreshAfterProvisionChange, statsKey, useLifeList, type LifeRow, type LifeSort } from "../../api/stats";
 import { Button } from "../../components/Button";
 import { ConfirmDialog } from "../../components/ConfirmDialog";
 import { DataTable } from "../../components/DataTable";
@@ -31,7 +31,7 @@ export function LifeloveTab({ manager }: { manager: boolean }) {
   const [year, setYear] = useState(now.year);
   const [q, setQ] = useState(now.q);
   const quarter = `${year}-Q${q}`;
-  const s = useListState<LifeSort>("name");
+  const s = useListState<LifeSort>([...statsKey, "lifelove"], "name");
   const list = useLifeList({ quarter, ...s.search, sort: s.sort.id, dir: s.sort.dir, page: s.page, pageSize: s.pageSize });
   const data = list.data;
   useClampPage(data, s.page, s.setPage);

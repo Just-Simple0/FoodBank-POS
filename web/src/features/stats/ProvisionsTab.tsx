@@ -3,7 +3,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useLocation } from "react-router";
 import { ApiError } from "../../api/client";
-import { alreadyRequested, deleteProvision, exportProvisions, goneMessage, handlerOf, provisionKey, refreshAfterProvisionChange, useProvision, useProvisionList, type ProvisionRow, type ProvisionSort } from "../../api/stats";
+import { alreadyRequested, deleteProvision, exportProvisions, goneMessage, handlerOf, provisionKey, refreshAfterProvisionChange, statsKey, useProvision, useProvisionList, type ProvisionRow, type ProvisionSort } from "../../api/stats";
 import { Button } from "../../components/Button";
 import { ConfirmDialog } from "../../components/ConfirmDialog";
 import { DataTable } from "../../components/DataTable";
@@ -151,7 +151,7 @@ export function ProvisionsTab({ manager, openId }: { manager: boolean; openId: n
   // 방문 일자에서 연 제공이면 그날 목록부터(그 줄이 왼쪽에 보이게).
   const startDay = (useLocation().state as { day?: string } | null)?.day;
   const [range, setRange] = useState<DateRange>(() => (openId !== null && startDay ? { from: startDay, to: startDay } : quickRange("today")));
-  const s = useListState<ProvisionSort>("date", "desc");
+  const s = useListState<ProvisionSort>([...statsKey, "provisions"], "date", "desc");
   const inverted = range.from > range.to;
   const list = useProvisionList({ ...range, ...s.search, sort: s.sort.id, dir: s.sort.dir, page: s.page, pageSize: s.pageSize }, !inverted);
   useKeepSaved("provisions", !list.isSuccess);

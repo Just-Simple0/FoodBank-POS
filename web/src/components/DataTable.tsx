@@ -116,6 +116,15 @@ function render<C extends object>(def: ReactNode | ((ctx: C) => ReactNode), ctx:
   return typeof def === "function" ? def(ctx) : def;
 }
 
+/** 다시 받는 중임을 알리는 가는 줄. 보던 것은 그대로 두고 맨 위에만 흐른다. */
+export function RefreshBar({ className }: { className: string }) {
+  return (
+    <div role="status" aria-label="새로 불러오는 중" className={cn("inset-x-0 top-0 left-0 z-20 -mb-0.5 h-0.5 overflow-hidden bg-mint", className)}>
+      <div className="progress-bar h-full w-1/3 animate-[progress_1.1s_linear_infinite] bg-forest" />
+    </div>
+  );
+}
+
 const alignClass = { left: "text-left", right: "text-right", center: "text-center" } as const;
 
 export function DataTable<T>({
@@ -278,11 +287,7 @@ export function DataTable<T>({
             steady ? cn("overflow-x-hidden bg-[linear-gradient(var(--surface2)_42px,transparent_42px)]", sideScroll) : "overflow-x-auto",
           )}
         >
-          {refreshing && !loading && (
-            <div role="status" aria-label="새로 불러오는 중" className="sticky inset-x-0 top-0 left-0 z-20 -mb-0.5 h-0.5 overflow-hidden bg-mint">
-              <div className="progress-bar h-full w-1/3 animate-[progress_1.1s_linear_infinite] bg-forest" />
-            </div>
-          )}
+          {refreshing && !loading && <RefreshBar className="sticky" />}
           {/* 나눔 선은 줄(tr)에 긋는다. border-collapse면 줄이 움직일 때 표에 남고, 칸마다 그으면 칸이 옮겨 갈 때 끊긴다. */}
           <table className={cn(steady ? "w-[100cqw]" : "w-full", "border-separate border-spacing-0 text-[14.5px]", tableClass)} aria-label={label} aria-busy={loading || refreshing || undefined}>
             <thead className={cn(fill && "sticky top-0 z-10")}>

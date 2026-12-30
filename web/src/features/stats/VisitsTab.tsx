@@ -1,7 +1,7 @@
 import type { ColumnDef } from "@tanstack/react-table";
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from "react";
 import { useNavigate } from "react-router";
-import { exportVisits, handlerOf, useVisitDay, useVisitList, type VisitRow, type VisitSort } from "../../api/stats";
+import { exportVisits, handlerOf, statsKey, useVisitDay, useVisitList, type VisitRow, type VisitSort } from "../../api/stats";
 import { Button } from "../../components/Button";
 import { DataTable } from "../../components/DataTable";
 import { DateRangePicker, type DateRange } from "../../components/DateRangePicker";
@@ -42,7 +42,7 @@ export function VisitsTab({ manager }: { manager: boolean }) {
   const navigate = useNavigate();
   const today = todayKst();
   const [range, setRange] = useState<DateRange>(() => visitRange("thisFiscal"));
-  const s = useListState<VisitSort>("name");
+  const s = useListState<VisitSort>([...statsKey, "visits"], "name");
   const inverted = range.from > range.to;
   const list = useVisitList({ ...range, ...s.search, sort: s.sort.id, dir: s.sort.dir, page: s.page, pageSize: s.pageSize }, !inverted);
   const data = inverted ? undefined : list.data;

@@ -1,7 +1,7 @@
 import type { ColumnDef, SortingState } from "@tanstack/react-table";
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from "react";
 import { Navigate, useLocation, useMatch, useSearchParams, type BlockerFunction } from "react-router";
-import { exportCustomers, STATUSES, useCustomerList, type CustomerStatus, type CustomerView, type ListParams, type SortKey } from "../../api/customers";
+import { customersKey, exportCustomers, STATUSES, useCustomerList, type CustomerStatus, type CustomerView, type ListParams, type SortKey } from "../../api/customers";
 import { useActiveMe } from "../../app/Gate";
 import { Button, IconButton } from "../../components/Button";
 import { DataTable, useRowPlace } from "../../components/DataTable";
@@ -19,6 +19,7 @@ import { useJustAdded } from "../../lib/addMany";
 import { cn } from "../../lib/cn";
 import { formatDay, formatPhone, todayKst } from "../../lib/format";
 import { josa } from "../../lib/josa";
+import { useSearchAgain } from "../../lib/useSearchAgain";
 import { useSlashFocus } from "../../lib/useSlashFocus";
 import { useKeepSaved } from "../../lib/savedRows";
 import { CustomerEditor, type EditorTarget } from "./CustomerEditor";
@@ -113,7 +114,8 @@ function CustomerList({ target, fromImport }: { target: EditorTarget | null; /**
     latestUpdate.current = update;
   });
 
-  // 검색어는 잠깐 멈췄을 때 주소에 반영한다.
+  // 검색어는 잠깐 멈췄을 때 주소에 반영한다. 같은 말로 다시 찾으면(Enter) 새로 받는다.
+  const fresh = useSearchAgain([...customersKey, "list"]);
   const [q, setQ] = useState(params.q);
   const lastUrlQ = useRef(params.q);
   useEffect(() => {
@@ -126,6 +128,7 @@ function CustomerList({ target, fromImport }: { target: EditorTarget | null; /**
   useEffect(() => {
     if (q.trim() === params.q) return;
     const t = setTimeout(() => {
+      fresh.forget(q.trim());
       lastUrlQ.current = q.trim();
       latestUpdate.current({ q: q.trim() });
     }, 250);
@@ -411,7 +414,9 @@ function CustomerList({ target, fromImport }: { target: EditorTarget | null; /**
               value={q}
               onChange={(e) => setQ(e.target.value)}
               onKeyDown={(e) => {
-                if (e.nativeEvent.isComposing || e.key !== "ArrowDown") return;
+                if (e.nativeEvent.isComposing) return;
+                if (e.key === "Enter" && !e.repeat && q.trim() === params.q) fresh.again();
+                if (e.key !== "ArrowDown") return;
                 e.preventDefault();
                 focusRows.current?.();
               }}
@@ -434,7 +439,7 @@ function CustomerList({ target, fromImport }: { target: EditorTarget | null; /**
         </div>
 
         <div ref={listRef} className="flex min-h-0 flex-1 flex-col">
-          {list.isError && !data ? (
+          {list.isError && !data?.total ? (
             <StateCard>
               <ErrorBox title="고객 목록을 불러오지 못했어요" onRetry={() => void list.refetch()} retrying={list.isFetching} />
             </StateCard>
