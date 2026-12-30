@@ -1,4 +1,4 @@
-import { normalizeName, parseBirth, parseGender, parseStatus, pickPhones, tidyName } from "../customer-data.js";
+import { normalizeName, parseBirth, tidyName } from "../customer-data.js";
 import type { Client, Pool } from "../db.js";
 import { withTx } from "../db.js";
 import { quarterKey, kstDate } from "../kst.js";
@@ -14,6 +14,7 @@ import {
   kstDay,
   LegacyImportError,
   legacyDay,
+  legacyPerson,
   legacyUid,
   nextDay,
   OLD_EXPORT_FILES,
@@ -253,14 +254,9 @@ export async function importLegacy(pool: Pool, dir: string, now: Date): Promise<
       }
       const nameText = cleanText(c.name);
       const name = tidyName(nameText.v);
-      const birthRaw = str(c.birth).trim();
-      const birth = birthRaw ? parseBirth(birthRaw, today) : null;
-      const gender = parseGender(str(c.gender));
-      const status = parseStatus(str(c.status));
-      const phones = pickPhones(str(c.phonePrimary), [str(c.phoneSecondary), str(c.phone)].join(" "));
+      const { phones, birthRaw, birth, gender, status, ...person } = legacyPerson(c, today);
       const region1 = cleanText(c.region1);
       const address = cleanText(c.address);
-      const note = cleanText(c.note);
       const userType = cleanText(c.type ?? c.userType);
       const category = cleanText(c.category);
       const updatedAt = when(c.updatedAt);
@@ -281,7 +277,7 @@ export async function importLegacy(pool: Pool, dir: string, now: Date): Promise<
           phones.secondary,
           userType.v,
           category.v,
-          note.v,
+          person.note,
           createdAt,
           updatedAt ?? createdAt,
           strOrNull(c.updatedBy),
@@ -305,7 +301,8 @@ export async function importLegacy(pool: Pool, dir: string, now: Date): Promise<
         R.add(`customers.unknown_status_value.${str(c.status).trim().slice(0, 20) || "(빈 칸)"}`);
       }
       if (phones.dropped > 0) R.issue("customers.extra_phones_dropped", id);
-      if ([nameText, region1, address, note, userType, category].some((t) => t.rrn)) R.issue("customers.rrn_like_text_removed", id);
+      if (person.phoneKept) R.issue("customers.phone_kept_in_note", id);
+      if (person.rrn || [nameText, region1, address, userType, category].some((t) => t.rrn)) R.issue("customers.rrn_like_text_removed", id);
       if (!updatedAt) R.issue("customers.no_updated_at", id);
       if (!first && !updatedAt) R.issue("customers.created_at_set_to_import_time", id);
       const key = `${normalizeName(name)}|${birth ?? ""}`;

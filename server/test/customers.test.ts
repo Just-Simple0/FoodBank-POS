@@ -163,6 +163,9 @@ describe("정리 함수", () => {
     // 엑셀이 숫자로 바꿔 앞의 0을 잃은 2000년대생 번호(12자리)
     assert.equal(stripRrn("메모 103124000000"), "메모");
     assert.ok(!hasRrn("01000000001"));
+    // 12자리는 05로 시작하는 안심번호만 남긴다
+    assert.ok(!hasRrn("050700000001"));
+    assert.ok(hasRrn("010111000000"));
     // 뒤를 가린 번호
     assert.equal(stripRrn("참고 480312-2****** 끝"), "참고  끝");
     assert.ok(!hasRrn("480312-2"));

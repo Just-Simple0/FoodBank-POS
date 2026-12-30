@@ -18,6 +18,7 @@ on:
       - "server/src/update-*.ts"
       - "server/src/routes/admin-update.ts"
       - "server/src/ops/**"
+      - "server/package.json"
 
 permissions:
   contents: read
@@ -55,3 +56,44 @@ jobs:
       - name: 되는 업데이트와 안 되는 업데이트를 차례로 해 보기
         timeout-minutes: 35
         run: node tools/release/update-walk.mjs run ${{ runner.temp }}\update-walk
+
+  # 앞자리가 바뀌는 때(0.1.1 → 1.0.0)처럼, 이미 나간 버전의 코드가 이번 버전을 찾아 스스로 올라오는지 본다.
+  released:
+    name: 공개된 앞 버전에서 올려 보기
+    runs-on: windows-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm run build
+      - name: 받은 프로그램 캐시(Node·PostgreSQL·WinSW)
+        uses: actions/cache@v4
+        with:
+          path: .cache/installer
+          key: installer-deps-${{ hashFiles('packaging/windows/deps.json') }}
+      - name: Inno Setup 준비
+        shell: pwsh
+        run: |
+          $found = @("${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe", "$env:ProgramFiles\Inno Setup 6\ISCC.exe") | Where-Object { Test-Path $_ }
+          if (-not $found) { choco install innosetup -y --no-progress }
+      - name: 공개된 최신 버전을 받아 이번 버전으로 올리기
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $ErrorActionPreference = "Stop"
+          $w = Join-Path $env:RUNNER_TEMP 'released'
+          $to = node -p "require('./server/package.json').version"
+          $from = (gh release view --json tagName --jq .tagName).TrimStart('v')
+          if ($LASTEXITCODE -ne 0 -or -not $from) { throw "공개된 버전을 찾지 못했어요" }
+          if ([version]$from -ge [version]$to) { "공개된 버전($from)이 이번 버전($to)보다 낮지 않아 볼 것이 없어요."; exit 0 }
+          gh release download "v$from" --dir "$w\v$from" --pattern "FoodBankPOS-Setup-$from.exe*"
+          if ($LASTEXITCODE -ne 0) { throw "공개된 설치 파일을 받지 못했어요" }
+          node tools/release/installer.mjs --out "$w\v$to"
+          if ($LASTEXITCODE -ne 0) { throw "설치 파일을 만들지 못했어요" }
+          node tools/release/update-walk.mjs released $w $from
+          if ($LASTEXITCODE -ne 0) { throw "$from 에서 $to 로 올리지 못했어요" }

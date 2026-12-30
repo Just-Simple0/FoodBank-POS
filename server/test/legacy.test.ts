@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
+import { randomUUID } from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -7,7 +8,7 @@ import { after, before, describe, it } from "node:test";
 import request from "supertest";
 import { createApp } from "../src/app.js";
 import type { Pool } from "../src/db.js";
-import { ISSUE_TEXT, issueLine, LegacyImportError, legacyDay, readCollection, when } from "../src/legacy/data.js";
+import { ISSUE_TEXT, issueLine, LegacyImportError, legacyDay, legacyPerson, readCollection, when } from "../src/legacy/data.js";
 import { demoBarcode, demoExport, isDemoExport, isFakeExport, writeDemoExport, writeFakeExport } from "../src/legacy/fake.js";
 import { importLegacy, type LegacyImportResult } from "../src/legacy/import.js";
 import { demoConfirmProblem, demoInstallProblem, practiceProblem, testInstallMarked } from "../src/legacy/practice.js";
@@ -60,6 +61,40 @@ describe("예전 값 읽기", () => {
     assert.equal(legacyDay("20250602"), "2025-06-02");
     assert.equal(legacyDay(20250602), "2025-06-02");
     for (const bad of ["2025-02-30", "19990101", "21010101", "250602", "날짜아님", "", null, 2025, {}]) assert.equal(legacyDay(bad), null);
+  });
+
+  it("전화 칸을 읽고, 새 칸에 다 담지 못한 글은 적힌 그대로 비고에 남긴다", () => {
+    const read = (c: Record<string, unknown>) => {
+      const p = legacyPerson({ _id: "x", ...c }, "2026-12-30");
+      return [p.phones.primary, p.phones.secondary, p.note];
+    };
+    // 고쳐 읽을 수 있는 것: 엑셀에서 앞의 0이 빠진 휴대번호(숫자, 글자), +82
+    for (const v of [1000000001, "1000000001", "10-0000-0001", "+82 10-0000-0001", "+821000000001", "821000000001", "82-10-0000-0001", "+82 (0)10-0000-0001", "(010) 0000-0001", "010.0000.0001"])
+      assert.deepEqual(read({ phonePrimary: v }), ["01000000001", null, ""], String(v));
+    assert.deepEqual(read({ phone: "+82 2-000-0001" }), ["020000001", null, ""]);
+    // 어느 번호인지 정할 수 없는 것은 그대로 남긴다
+    for (const v of ["421-0000", "1588-0000", "4210000", "010-0000-000"]) assert.deepEqual(read({ phonePrimary: v }), [null, null, `[예전 앱에 적힌 것] 전화 ${v}`], v);
+    assert.deepEqual(read({ phonePrimary: "010-0000-0001 (딸)", note: "계단 있음" }), ["01000000001", null, "계단 있음\n[예전 앱에 적힌 것] 전화 010-0000-0001 (딸)"]);
+    assert.deepEqual(read({ phone: "010-0000-0001, 010-0000-0002, 010-0000-0003" }), ["01000000001", "01000000002", "[예전 앱에 적힌 것] 전화 010-0000-0001, 010-0000-0002, 010-0000-0003"]);
+    assert.deepEqual(read({ phonePrimary: "010-0000-0001", phoneSecondary: "421-0000", phone: "421-0000" }), ["01000000001", null, "[예전 앱에 적힌 것] 전화 421-0000"]);
+    // 예전 앱이 보이려고 나눠 적은 서울 번호는 전화 칸에 들어가면 그만이다
+    assert.deepEqual(read({ phonePrimary: "01000000001", phoneSecondary: "0200000001", phone: "010-0000-0001 / 02-000-00001" }), ["01000000001", "0200000001", ""]);
+    // 붙임표 없이 적은 안심번호는 주민번호가 아니다. 모양이 다른 붙임표와 전각 숫자도 읽는다
+    assert.equal(read({ phone: "050700000001" })[2], "[예전 앱에 적힌 것] 전화 050700000001");
+    assert.deepEqual(read({ phone: "０１０–００００–０００１" }), ["01000000001", null, ""]);
+    // 지역번호만 따로 적힌 칸이 다음 번호와 이어 붙지 않는다
+    assert.deepEqual(read({ phone: "053 010-0000-0001" }), ["01000000001", null, "[예전 앱에 적힌 것] 전화 053 010-0000-0001"]);
+    assert.deepEqual(read({ phoneSecondary: "053", phone: "010-0000-0001" }), ["01000000001", null, "[예전 앱에 적힌 것] 전화 053"]);
+    assert.deepEqual(read({ phone: "+82 1588-0000" }), [null, null, "[예전 앱에 적힌 것] 전화 +82 1588-0000"]);
+    // 생년월일 칸에 주민번호를 통째로 적은 것은 앞자리만 남긴다
+    for (const [v, kept] of [["19500101-2000000", "19500101"], ["1950.01.01–2000000", "19500101"], ["500101.2000000", "500101"]]) assert.equal(read({ birth: v })[2], `[예전 앱에 적힌 것] 생년월일 ${kept}`);
+    // 남길 것이 없는 것
+    for (const v of [undefined, null, "", " ", "-", "없음", "010-0000-0001"]) assert.equal(read({ phonePrimary: v, phone: v })[2], "", String(v));
+    // 주민번호처럼 보이는 글자는 비고에도 남기지 않는다
+    assert.equal(read({ phonePrimary: "480312-2000000" })[2], "[예전 앱에 적힌 것] 전화");
+    // 생년월일, 성별, 상태도 못 읽으면 그대로 남긴다
+    assert.equal(read({ birth: "500101", gender: "모름", status: "보류" })[2], "[예전 앱에 적힌 것] 생년월일 500101, 성별 모름, 상태 보류");
+    assert.equal(read({ birth: "1950.01.01", gender: "여", status: "지원" })[2], "");
   });
 
   it("읽을 수 없는 줄은 줄 번호만 알리고 멈춘다", () => {
@@ -474,6 +509,69 @@ describe("시험용 합성 데이터", () => {
     assert.match(demoInstallProblem({ fromShell: false, marked: false })!, /시험 설치가 아니라/);
     assert.match(demoInstallProblem({ fromShell: false, marked: "unreadable" })!, /읽지 못해/);
     assert.match(demoInstallProblem({ fromShell: true, marked: true })!, /DATABASE_URL을 지우고/);
+  });
+});
+
+describe("영업 중에 옮기는 날", () => {
+  it("그날 아침 예전 앱에 적은 제공이 오늘 기록으로 보이고, 이번 달 중복 막기에도 걸린다", async () => {
+    const at = (kst: string) => new Date(`${kst}+09:00`);
+    const now = at("2026-12-31T11:30:00");
+    const db = await createTestDb();
+    try {
+      await db.pool.query("INSERT INTO users(tailscale_login, display_name, role, status, approved_at) VALUES ('manager@example.com', '관리 나', 'manager', 'active', now())");
+      const dir = path.join(tmp(), "export");
+      writeDemoExport(dir, NOW);
+      const lines = (f: string) => fs.readFileSync(path.join(dir, `${f}.jsonl`), "utf8").trim().split("\n").map((l) => JSON.parse(l) as Record<string, unknown>);
+      const save = (f: string, docs: unknown[]) => fs.writeFileSync(path.join(dir, `${f}.jsonl`), docs.map((d) => JSON.stringify(d)).join("\n") + "\n");
+      const provisions = lines("provisions");
+      const visits = lines("visits");
+      const customers = lines("customers");
+      const cameInDec = new Set(visits.filter((v) => String(v.dateKey).startsWith("2026-12")).map((v) => v.customerId));
+      const fresh = customers.filter((c) => c.status === "지원" && !cameInDec.has(c._id));
+      // 08:40은 UTC로 전날이라, 예전 앱이 고객 문서의 방문 날짜를 하루 앞으로 적던 때다.
+      const [early, later, none] = [fresh[0]!, fresh[1]!, fresh[2]!];
+      for (const [c, time, mapDay] of [[early, "2026-12-31T08:40:00", "2026-12-30"], [later, "2026-12-31T10:20:00", "2026-12-31"]] as const) {
+        const ts = { __ts: at(time).toISOString() };
+        provisions.push({ ...provisions.at(-1)!, _id: `아침_${String(c._id)}`, customerId: c._id, customerName: c.name, customerBirth: c.birth, timestamp: ts, quarterKey: "2026-Q4" });
+        visits.push({ _id: `2026-12-31_${String(c._id)}`, day: 20261231, dateKey: "2026-12-31", customerId: c._id, customerName: c.name, periodKey: "26-27", createdAt: ts, createdBy: "demoStaff1" });
+        const map = (c.visits ?? {}) as Record<string, string[]>;
+        c.visits = { ...map, "26-27": [...(map["26-27"] ?? []), mapDay] };
+      }
+      save("provisions", provisions);
+      save("visits", visits);
+      save("customers", customers);
+      syncManifest(dir, false);
+      const r = await importLegacy(db.pool, dir, now);
+      assert.deepEqual(Object.keys(r.issues), ["visits.customer_map_utc_day_merged"]);
+      const checks = await verifyLegacy(db.pool, dir, { sample: 150, now });
+      assert.deepEqual(checks.filter((c) => !c.ok && !c.info).map((c) => c.name), []);
+
+      const cookie = await signIn(db.pool, "manager@example.com");
+      const appAt = (d: Date) => createApp({ pool: db.pool, origin: "local", logError: () => undefined, now: () => d, holidays: async () => [] });
+      const idOf = async (c: Record<string, unknown>) => (await db.pool.query<{ id: number }>("SELECT id FROM customers WHERE legacy_id = $1", [c._id])).rows[0]!.id;
+      const productId = (await db.pool.query<{ id: number }>("SELECT id FROM products WHERE price = 1 ORDER BY id LIMIT 1")).rows[0]!.id;
+      const provide = (d: Date, customerId: number) =>
+        request(appAt(d)).post("/api/provisions").set("Cookie", cookie).set("X-Requested-With", "pos").send({ customerId, items: [{ productId, quantity: 1 }], requestId: randomUUID() });
+      for (const c of [early, later]) {
+        const id = await idOf(c);
+        const s = await request(appAt(now)).get(`/api/customers/${id}/provision-status`).set("Cookie", cookie);
+        assert.equal(s.body.visitedThisMonth, "2026-12-31");
+        const again = await provide(now, id);
+        assert.deepEqual([again.status, again.body.error], [409, "MONTHLY_LIMIT"]);
+      }
+      // 옮기는 동안 종이에 적어 둔 고객은 새 앱에서 기록한다. 셋 다 오늘 방문으로 센다.
+      const third = await provide(now, await idOf(none));
+      assert.equal(third.status, 201, JSON.stringify(third.body));
+      const { rows } = await db.pool.query<{ n: number }>("SELECT count(*)::int AS n FROM visits WHERE visit_date = '2026-12-31'");
+      assert.equal(rows[0]!.n, 3);
+      const day = await request(appAt(now)).get("/api/stats/provisions?from=2026-12-31&to=2026-12-31").set("Cookie", cookie);
+      assert.equal(day.status, 200);
+      // 달이 바뀐 이튿날에는 다시 받을 수 있다.
+      const next = at("2027-01-01T10:00:00");
+      assert.equal((await provide(next, await idOf(later))).status, 201);
+    } finally {
+      await db.drop();
+    }
   });
 });
 

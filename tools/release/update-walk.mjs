@@ -2,6 +2,7 @@
 //
 //   node tools/release/update-walk.mjs build <폴더>   버전만 올린 새 설치 파일들을 만든다(구조 변경 하나씩 넣음)
 //   node tools/release/update-walk.mjs run <폴더>     첫 버전을 깔고 가짜 자료를 넣은 뒤, 되는 업데이트와 안 되는 업데이트를 차례로 한다
+//   node tools/release/update-walk.mjs released <폴더> <버전>   공개된 앞 버전에서 이 저장소의 버전으로 화면 단추를 눌러 올린다
 //
 // 새 버전은 이 PC에 띄운 가짜 릴리스 서버(127.0.0.1)에서 받는다. 진짜 릴리스는 만들지 않는다.
 // 업데이트마다 자료(표마다 건수와 내용), 설정 파일, PIN, 등록된 PC가 그대로인지 본다.
@@ -17,17 +18,18 @@ import { parseEnv } from "node:util";
 import pg from "pg";
 
 const repo = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..");
-const [mode, dirArg] = process.argv.slice(2);
-if (!["build", "run"].includes(mode) || !dirArg) {
-  console.error("사용법: node tools/release/update-walk.mjs build|run <폴더>");
+const [mode, dirArg, fromArg] = process.argv.slice(2);
+if (!["build", "run", "released"].includes(mode) || !dirArg || (mode === "released" && !/^\d+\.\d+\.\d+$/.test(fromArg ?? ""))) {
+  console.error("사용법: node tools/release/update-walk.mjs build|run <폴더> | released <폴더> <공개된 버전>");
   process.exit(2);
 }
 const work = path.resolve(dirArg);
 const setupName = (v) => `FoodBankPOS-Setup-${v}.exe`;
 
 /** 만들 버전들. 앞의 것이 깔리는 첫 버전이고 그대로 이 저장소의 것이다. */
-const BASE = JSON.parse(fs.readFileSync(path.join(repo, "server", "package.json"), "utf8")).version;
-const next = (n) => BASE.replace(/\d+$/, (p) => String(Number(p) + n));
+const REPO = JSON.parse(fs.readFileSync(path.join(repo, "server", "package.json"), "utf8")).version;
+const BASE = mode === "released" ? fromArg : REPO;
+const next = (n) => REPO.replace(/\d+$/, (p) => String(Number(p) + n));
 const V = { good: next(1), badMigration: next(2), noStart: next(3), blocked: next(4), good2: next(5) };
 
 // ── 만들기 ────────────────────────────────────────────
@@ -281,6 +283,23 @@ async function powerCut(to, phase) {
   await waitFor("업데이트 결과 남기기", () => status().state === "done", 60);
 }
 
+/** 공개된 앞 버전에서 이 저장소의 버전으로. */
+async function fromReleased(base) {
+  say(`\n■ 공개된 ${BASE}에서 화면의 단추로 ${REPO}까지`);
+  feed.latest = REPO;
+  await enter();
+  const checked = await api("POST", "/api/admin/update/check", {});
+  eq([checked.body.current, checked.body.latest, checked.body.newer, checked.body.mode], [BASE, REPO, true, "screen"], "새 버전이 보인다");
+  eq((await api("POST", "/api/admin/update", {})).status, 202, "단추를 누르면 시작한다");
+  await waitFor("새 버전이 깔리고 앱이 답하기", async () => installed() === REPO && (await healthy()), 420);
+  await waitFor("업데이트 결과 남기기", () => status().state === "done", 60);
+  const last = await settled(REPO, "올린 뒤");
+  eq([last.ok, last.from, last.to], [true, BASE, REPO], "화면에 성공으로 보인다");
+  await same(base, "자료와 설정이 그대로");
+  await enter();
+  eq((await api("POST", "/api/admin/update/check", {})).body.newer, false, "최신이라고 나온다");
+}
+
 async function walk() {
   const { crt, close } = await serve();
   // 터미널의 pos update와 SYSTEM으로 도는 화면 업데이트가 모두 가짜 서버의 인증서를 믿게.
@@ -321,6 +340,7 @@ async function walk() {
     await c.end();
     must(devices >= 2 && counts.customers > 0 && counts.provisions > 0 && counts.products > 0, `자료가 있다: ${JSON.stringify({ devices, ...counts })}`);
     let base = await snapshot();
+    if (mode === "released") return await fromReleased(base);
 
     say("\n■ 내려받다 끊김, sha256이 다름, Windows가 막는 설치 파일: 앱을 멈추지 않는다");
     let pid = await appPid();
