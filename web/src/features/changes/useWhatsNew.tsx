@@ -20,7 +20,8 @@ const busyNow = () => {
  */
 export function useWhatsNew(): { waiting: boolean; ask: () => void; dialog: ReactNode } {
   const { news } = useActiveMe();
-  const waiting = news === true && !useOldScreen();
+  const old = useOldScreen();
+  const waiting = news === true && !old;
   const { pathname } = useLocation();
   const { load, markSeen } = useChanges();
   const [shown, setShown] = useState<Changes | null>(null);

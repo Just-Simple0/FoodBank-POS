@@ -22,13 +22,14 @@ import { Field, inputClass } from "../components/Field";
 import { GiftBox, Icon } from "../components/Icon";
 import { Tag } from "../components/Tag";
 import { toastError, toastSuccess } from "../components/toast";
+import { BURST_MS } from "../features/provision/scanBurst";
 import { cn } from "../lib/cn";
 import { shake } from "../lib/motion";
 import { useMeClient } from "./activeMe";
 import { renewOnce } from "./autoRenew";
 import { canPinLogin, clearPinUnsure, inPinTurn, markPinLocked, markPinUnsure, pinLockingSettled, pinUnsure, trackPinLocking, usePinLocking } from "./pinLocal";
 import { DigitBoxes } from "./DigitBoxes";
-import { dropHabitEnter, SETTLE_MS, useScanGuard } from "./scanGuard";
+import { dropHabitEnter, SETTLE_FAST_MS, SETTLE_MS, useScanGuard } from "./scanGuard";
 import { DoorActions, DoorWait, StateLayout, whoOf } from "./StateScreen";
 
 const PIN_LENGTH = 6;
@@ -155,6 +156,8 @@ export function PinPickScreen({ pc, blocked, onStaff, renew = null }: { pc: This
   const stopAuto = () => clearTimeout(auto.current);
   /** 누르고 있어 되풀이된 숫자가 섞였다. 사람이 다 넣은 PIN이 아닐 수 있어 저절로 보내지 않는다. */
   const heldDigit = useRef(false);
+  /** 마지막으로 누른 숫자의 때와, 그 앞 숫자와 스캐너만큼 붙어 왔는지. */
+  const lastDigit = useRef({ at: -Infinity, fast: false });
   // 사람이 바뀐 화면이 그려지는 바로 그때 센다. 그 틈에 앞사람의 것을 지금 것으로 보지 않게.
   useLayoutEffect(() => {
     turn.current++;
@@ -231,7 +234,7 @@ export function PinPickScreen({ pc, blocked, onStaff, renew = null }: { pc: This
       auto.current = setTimeout(() => {
         dropHabitEnter();
         void latestSubmit.current(true);
-      }, SETTLE_MS);
+      }, lastDigit.current.fast ? SETTLE_FAST_MS : SETTLE_MS);
   }
   const latestSubmit = useRef(submit);
   useEffect(() => {
@@ -356,6 +359,7 @@ export function PinPickScreen({ pc, blocked, onStaff, renew = null }: { pc: This
                 if (e.key === "Enter" && e.repeat) e.preventDefault();
                 if (!/^\d$/.test(e.key)) return;
                 stopAuto();
+                lastDigit.current = { at: e.timeStamp, fast: e.timeStamp - lastDigit.current.at <= BURST_MS };
                 if (e.repeat) heldDigit.current = true;
               }}
               invalid={!!error?.red}

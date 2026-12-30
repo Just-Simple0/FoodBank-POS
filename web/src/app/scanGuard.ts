@@ -7,6 +7,8 @@ const SCAN_DIGITS = 8;
 const TAIL_MS = 100;
 /** PIN의 마지막 숫자 뒤에 이만큼 조용해야 저절로 보낸다. 바코드면 그사이(글자 사이 BURST_MS) 다음 숫자가 온다. */
 export const SETTLE_MS = 100;
+/** 마지막 두 숫자가 스캐너만큼 빨리(BURST_MS) 왔으면 더 기다린다. PC가 잠깐 버벅여 바코드의 다음 숫자가 늦어도 앞 6자리를 PIN으로 보내지 않게. */
+export const SETTLE_FAST_MS = 500;
 /** 저절로 보낸 뒤와 그래서 들어간 뒤 이만큼은 손에 익어 누른 Enter를 받지 않는다. */
 const HABIT_MS = 1000;
 
