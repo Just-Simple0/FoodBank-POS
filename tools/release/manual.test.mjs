@@ -19,13 +19,18 @@ test("글이나 그림을 고치고 다시 만들지 않으면 알아챈다", ()
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "pos-manual-"));
   try {
     fs.cpSync(path.join(root, "tools", "manual"), path.join(tmp, "tools", "manual"), { recursive: true, filter: (p) => !/[\\/](out|__pycache__)$/.test(p) });
+    const font = path.join("web", "src", "fonts", "asta-sans");
+    fs.cpSync(path.join(root, font), path.join(tmp, font), { recursive: true });
     fs.cpSync(path.join(root, "docs", "manual"), path.join(tmp, "docs", "manual"), { recursive: true });
     assert.deepEqual(manualProblems(tmp), []);
     const dir = path.join(tmp, "tools", "manual");
-    const before = sourceHash(dir);
+    const before = sourceHash(tmp);
     fs.writeFileSync(path.join(dir, "shot", "zz.jpg"), "가짜 그림");
-    assert.notEqual(sourceHash(dir), before);
+    assert.notEqual(sourceHash(tmp), before);
     fs.rmSync(path.join(dir, "shot", "zz.jpg"));
+    assert.equal(sourceHash(tmp), before);
+    fs.appendFileSync(path.join(tmp, font, "index.css"), "\n");
+    assert.notEqual(sourceHash(tmp), before);
     fs.appendFileSync(path.join(dir, "content.py"), "\n");
     fs.appendFileSync(path.join(tmp, "docs", "manual", "staff.pdf"), " ");
     assert.match(manualProblems(tmp).join("\n"), /다시 만들지 않았어요[\s\S]*staff\.pdf이 manual\.json과/);

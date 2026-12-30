@@ -108,8 +108,9 @@ def figs(blocks):
 sha=lambda p:hashlib.sha256(open(p,'rb').read()).hexdigest()
 def source():
     """원본의 지문: 파일 이름과 내용. 시험(tools/release/manual.mjs)이 같은 방법으로 셈한다."""
-    names=['build.py','content.py','pdf.py','style.css']+['shot/'+f for f in os.listdir(SHOT)]
-    return hashlib.sha256(''.join(f'{n} {sha(HERE+"/"+n)}\n' for n in sorted(names)).encode()).hexdigest()
+    files={n:HERE+'/'+n for n in ['build.py','content.py','pdf.py','style.css']+['shot/'+f for f in os.listdir(SHOT)]}
+    files|={'font/'+n:FONT+n for n in ['index.css']+['files/'+f for f in os.listdir(FONT+'files')]}
+    return hashlib.sha256(''.join(f'{n} {sha(files[n])}\n' for n in sorted(files)).encode()).hexdigest()
 if __name__=='__main__':
     shutil.rmtree(OUT,ignore_errors=True)
     text='';shots=set()

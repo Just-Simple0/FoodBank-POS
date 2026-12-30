@@ -14,10 +14,15 @@ const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", ".
 const sha = (file) => createHash("sha256").update(fs.readFileSync(file)).digest("hex");
 
 /** 원본의 지문. tools/manual/build.py의 source()와 같은 방법이다. */
-export function sourceHash(dir) {
-  const names = ["build.py", "content.py", "pdf.py", "style.css", ...fs.readdirSync(path.join(dir, "shot")).map((n) => `shot/${n}`)].sort();
+export function sourceHash(repo) {
+  const dir = path.join(repo, "tools", "manual");
+  const font = path.join(repo, "web", "src", "fonts", "asta-sans");
+  const files = new Map([
+    ...["build.py", "content.py", "pdf.py", "style.css", ...fs.readdirSync(path.join(dir, "shot")).map((n) => `shot/${n}`)].map((n) => [n, path.join(dir, n)]),
+    ...["index.css", ...fs.readdirSync(path.join(font, "files")).map((n) => `files/${n}`)].map((n) => [`font/${n}`, path.join(font, n)]),
+  ]);
   return createHash("sha256")
-    .update(names.map((n) => `${n} ${sha(path.join(dir, n))}\n`).join(""))
+    .update([...files.keys()].sort().map((n) => `${n} ${sha(files.get(n))}\n`).join(""))
     .digest("hex");
 }
 
@@ -26,7 +31,7 @@ export function manualProblems(repo, version) {
   const docs = path.join(repo, "docs", "manual");
   const m = JSON.parse(fs.readFileSync(path.join(docs, "manual.json"), "utf8"));
   const out = [];
-  if (m.source !== sourceHash(path.join(repo, "tools", "manual"))) out.push("설명서의 원본(tools/manual)을 고친 뒤 PDF를 다시 만들지 않았어요.");
+  if (m.source !== sourceHash(repo)) out.push("설명서의 원본(tools/manual)이나 글꼴을 고친 뒤 PDF를 다시 만들지 않았어요.");
   for (const name of ["staff.pdf", "manager.pdf"]) {
     const file = path.join(docs, name);
     if (!fs.existsSync(file) || sha(file) !== m.files?.[name]) out.push(`docs/manual/${name}이 manual.json과 맞지 않아요.`);
