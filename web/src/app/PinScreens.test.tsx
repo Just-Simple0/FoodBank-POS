@@ -400,7 +400,8 @@ describe("6자리를 넣으면 저절로 들어가기(#102)", () => {
     await u.keyboard("12");
     // 바쁜 자동 검사 PC에서도 글자 사이가 똑같게, 시각을 정해 준다.
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
-    let at = performance.now() + 60;
+    // 소수 시각이면 40ms씩 더한 사이가 40.00…1이 되어 바코드로 보는 한계(BURST_MS)를 넘을 때가 있다.
+    let at = Math.ceil(performance.now()) + 60;
     const key = (k: string) => {
       const e = createEvent.keyDown(input, { key: k });
       Object.defineProperty(e, "timeStamp", { value: at });
