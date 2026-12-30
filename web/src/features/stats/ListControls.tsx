@@ -1,3 +1,4 @@
+import type { QueryKey } from "@tanstack/react-query";
 import type { SortingState } from "@tanstack/react-table";
 import { useEffect, useRef, useState, type KeyboardEvent, type ReactNode, type Ref, type RefObject } from "react";
 import { PAGE_SIZES, type SearchParams } from "../../api/stats";
@@ -8,19 +9,22 @@ import { Icon } from "../../components/Icon";
 import { cn } from "../../lib/cn";
 import { formatCount } from "../../lib/format";
 import { useChangeEffect } from "../../lib/useChangeEffect";
+import { useSearchAgain } from "../../lib/useSearchAgain";
 
 const EMPTY_SEARCH: SearchParams = { q: "", field: "", exact: false };
 
 /**
  * 표 하나의 검색·정렬·쪽 상태. 검색어는 잠깐 멈췄을 때 반영한다.
  * 조건이 바뀌면 첫 쪽으로. 기간을 바꿀 때는 resetSearch로 검색도 비운다(예전 앱과 같음).
+ * list는 그 표의 이름(queryKey). 같은 말로 다시 찾으면 새로 받는다.
  */
-export function useListState<S extends string>(defaultSort: S, defaultDir: "asc" | "desc" = "asc") {
+export function useListState<S extends string>(list: QueryKey, defaultSort: S, defaultDir: "asc" | "desc" = "asc") {
   const [draft, setDraft] = useState<SearchParams>(EMPTY_SEARCH);
   const [search, setSearch] = useState<SearchParams>(EMPTY_SEARCH);
   const [sort, setSort] = useState<{ id: S; dir: "asc" | "desc" }>({ id: defaultSort, dir: defaultDir });
   const [page, setPage] = useState(1);
   const [pageSize, setPageSize] = useState<number>(20);
+  const fresh = useSearchAgain(list);
 
   useEffect(() => {
     const next = { ...draft, q: draft.q.trim() };
@@ -28,27 +32,37 @@ export function useListState<S extends string>(defaultSort: S, defaultDir: "asc"
     // 칸·정확히 일치만 바꾼 것은 바로, 글자는 잠깐 멈췄을 때.
     const t = setTimeout(
       () => {
+        fresh.forget(next.q);
         setSearch(next);
         setPage(1);
       },
       next.q !== search.q ? 250 : 0,
     );
     return () => clearTimeout(t);
-  }, [draft, search]);
+  }, [draft, search, fresh]);
+
+  /** 아직 반영 전인 검색어까지 반영한다. */
+  const flush = () => {
+    const next = { ...draft, q: draft.q.trim() };
+    const changed = next.q !== search.q || next.field !== search.field || next.exact !== search.exact;
+    if (changed) {
+      fresh.forget(next.q);
+      setSearch(next);
+      setPage(1);
+    }
+    return { next, changed };
+  };
 
   const sorting: SortingState = [{ id: sort.id, desc: sort.dir === "desc" }];
   return {
     draft,
     setDraft: (patch: Partial<SearchParams>) => setDraft((d) => ({ ...d, ...patch })),
     search,
-    /** 찾기 칸의 Enter, 내려받기 등에서 아직 반영 전인 검색어까지 쓰려고. */
-    flush: () => {
-      const next = { ...draft, q: draft.q.trim() };
-      if (next.q !== search.q || next.field !== search.field || next.exact !== search.exact) {
-        setSearch(next);
-        setPage(1);
-      }
-      return next;
+    /** 내려받기 등에서 아직 반영 전인 검색어까지 쓰려고. */
+    flush: () => flush().next,
+    /** 찾기 칸의 Enter. 바로 찾고, 찾는 말이 그대로면 새로 받는다. */
+    find: () => {
+      if (!flush().changed) fresh.again();
     },
     resetSearch: () => {
       setDraft(EMPTY_SEARCH);
@@ -95,7 +109,7 @@ export function SearchField({
   focusRowsRef,
   autoFocus,
 }: {
-  state: Pick<ListState, "draft" | "setDraft" | "flush">;
+  state: Pick<ListState, "draft" | "setDraft" | "find">;
   inputRef: RefObject<HTMLInputElement | null>;
   focusRowsRef: RefObject<((id?: string) => boolean | void) | null>;
   autoFocus: boolean;
@@ -108,7 +122,7 @@ export function SearchField({
     if (e.nativeEvent.isComposing) return;
     if (e.key === "Enter") {
       e.preventDefault();
-      state.flush();
+      if (!e.repeat) state.find();
     } else if (e.key === "ArrowDown") {
       e.preventDefault();
       focusRowsRef.current?.();

@@ -22,13 +22,14 @@ import { Field, inputClass } from "../components/Field";
 import { GiftBox, Icon } from "../components/Icon";
 import { Tag } from "../components/Tag";
 import { toastError, toastSuccess } from "../components/toast";
+import { BURST_MS } from "../features/provision/scanBurst";
 import { cn } from "../lib/cn";
 import { shake } from "../lib/motion";
 import { reloadPage } from "../lib/reloadPage";
 import { useMeClient } from "./activeMe";
 import { canPinLogin, clearPinUnsure, inPinTurn, markPinLocked, markPinUnsure, pinLockingSettled, pinUnsure, trackPinLocking, usePinLocking } from "./pinLocal";
 import { DigitBoxes } from "./DigitBoxes";
-import { useScanGuard } from "./scanGuard";
+import { dropHabitEnter, SETTLE_FAST_MS, SETTLE_MS, useScanGuard } from "./scanGuard";
 import { DoorActions, DoorWait, StateLayout, whoOf } from "./StateScreen";
 
 const PIN_LENGTH = 6;
@@ -91,6 +92,7 @@ function StaffTag({ staff: s }: { staff: PinStaff }) {
 /**
  * 누가 쓰는지 고르고(AC-08) PIN을 넣는다(AC-09). 책임자만 쓰는 PC에는 고른 책임자만 나오고, 한 사람뿐이면 바로 PIN부터다.
  * 고를 수 있는 사람은 책임자에게 PIN을 받은 사용 중 직원이다. 5번 틀리면 그 직원은 책임자가 풀 때까지 이 PC에서 잠긴다.
+ * 6자리를 다 넣으면 저절로 들어간다(#102). 바코드의 앞 숫자일 수 있어 잠깐 기다렸다 보내고, 그사이 숫자가 더 오면 보내지 않는다.
  * 들어간 뒤 어느 화면을 열지는 Gate가 정한다(이 탭에서 쓰던 직원이면 보던 그대로, 아니면 오늘).
  * blocked: 열린 세션이 있어도 이 브라우저에서는 열 수 없다(canPinLogin).
  * onStaff: 고를 수 있는 직원을 새로 받을 때마다 그 번호들을 알린다.
@@ -101,7 +103,9 @@ export function PinPickScreen({ pc, blocked, onStaff, renew = false }: { pc: Thi
   const staff = usePinStaff();
   const [chosen, setChosen] = useState<PinStaff | null>(null);
   const [pin, setPin] = useState("");
-  const [error, setError] = useState<string | null>(null);
+  /** red: 칸도 빨갛게 보인다. 다시 넣기 시작하면 칸은 원래 모양으로 돌아오고, 글(남은 횟수 등)은 다음에 보낸 결과가 올 때까지 남는다. */
+  const [error, setError] = useState<{ text: string; red: boolean } | null>(null);
+  const fail = (text: string) => setError({ text, red: true });
   const [pending, setPending] = useState(false);
   /** 막 바코드가 찍혀 들어왔다. */
   const [scanned, setScanned] = useState(false);
@@ -147,8 +151,18 @@ export function PinPickScreen({ pc, blocked, onStaff, renew = false }: { pc: Thi
   }
   /** 지금 칸에서 보낸 것만 결과를 보이려고 센다. */
   const turn = useRef(0);
+  /** 저절로 보내려고 잠깐 기다리는 중. */
+  const auto = useRef<ReturnType<typeof setTimeout>>(undefined);
+  const stopAuto = () => clearTimeout(auto.current);
+  /** 누르고 있어 되풀이된 숫자가 섞였다. 사람이 다 넣은 PIN이 아닐 수 있어 저절로 보내지 않는다. */
+  const heldDigit = useRef(false);
+  /** 마지막으로 누른 숫자의 때와, 그 앞 숫자와 스캐너만큼 붙어 왔는지. */
+  const lastDigit = useRef({ at: -Infinity, fast: false });
   // 사람이 바뀐 화면이 그려지는 바로 그때 센다. 그 틈에 앞사람의 것을 지금 것으로 보지 않게.
-  useLayoutEffect(() => void turn.current++, [pickedId]);
+  useLayoutEffect(() => {
+    turn.current++;
+    return stopAuto;
+  }, [pickedId]);
   useEffect(() => {
     if (pickedId !== null) pinRef.current?.focus();
   }, [pickedId]);
@@ -167,6 +181,7 @@ export function PinPickScreen({ pc, blocked, onStaff, renew = false }: { pc: Thi
   }
   useScanGuard(() => {
     if (!picked) return;
+    stopAuto();
     setPin("");
     setError(null);
     setScanned(true);
@@ -207,12 +222,32 @@ export function PinPickScreen({ pc, blocked, onStaff, renew = false }: { pc: Thi
     return () => window.removeEventListener("keydown", onKey);
   }, [canGoBack]);
 
-  async function submit(e: FormEvent) {
-    e.preventDefault();
+  /** 칸에 넣거나 지운 때만 온다. 보냈다가 못 들어가 PIN이 남은 때에는 저절로 되풀이하지 않는다. */
+  function type(next: string) {
+    stopAuto();
+    // 보내는 동안 누른 것이 다음 PIN에 섞이지 않게.
+    if (pending) return;
+    if (next === "") heldDigit.current = false;
+    setPin(next);
+    setError((err) => err && { ...err, red: false });
+    if (next.length === PIN_LENGTH && !heldDigit.current)
+      auto.current = setTimeout(() => {
+        dropHabitEnter();
+        void latestSubmit.current(true);
+      }, lastDigit.current.fast ? SETTLE_FAST_MS : SETTLE_MS);
+  }
+  const latestSubmit = useRef(submit);
+  useEffect(() => {
+    latestSubmit.current = submit;
+  });
+
+  /** byAuto: 6자리가 차서 저절로 보낸 것. */
+  async function submit(byAuto = false) {
+    stopAuto();
     if (!picked || pending) return;
     setScanned(false);
     if (!/^\d{6}$/.test(pin)) {
-      setError("PIN은 숫자 6자리예요.");
+      fail("PIN은 숫자 6자리예요.");
       shake(pinRef.current?.parentElement);
       pinRef.current?.focus();
       return;
@@ -245,9 +280,13 @@ export function PinPickScreen({ pc, blocked, onStaff, renew = false }: { pc: Thi
         if (!here()) return drop(opened);
         const now = await askMe();
         if (!here()) return drop(opened);
-        if (now?.state === "ok" && now.pin.id === opened && now.user.id === picked.id) return clearPinUnsure();
+        if (now?.state === "ok" && now.pin.id === opened && now.user.id === picked.id) {
+          // 답이 늦었으면 처음 것은 이미 그쳤다. 들어간 줄 모르고 누른 Enter가 막 열린 화면의 단추를 누르지 않게 다시 버린다.
+          if (byAuto) dropHabitEnter();
+          return clearPinUnsure();
+        }
         // PIN은 맞았지만 내 상태를 새로 받지 못했거나 그사이 다른 탭에서 바뀌었다. PIN은 그대로 두어 다시 누르기만 하면 된다.
-        setError("들어가지 못했어요. 다시 눌러 주세요.");
+        fail("들어가지 못했어요. 다시 눌러 주세요.");
         if (!now) drop(opened);
         else {
           // 다른 직원을 고른 뒤에 늦게 열리지 않게 이 세션은 더 쓰지 않는다.
@@ -261,11 +300,12 @@ export function PinPickScreen({ pc, blocked, onStaff, renew = false }: { pc: Thi
         else if (!left) clearPinUnsure();
         if (!here()) return;
         setPin("");
+        heldDigit.current = false;
         if (err instanceof ApiError) {
-          if (err.code === "WRONG_PIN") setError(remainingText(err, "PIN이"));
-          else setError(err.message);
+          if (err.code === "WRONG_PIN") fail(remainingText(err, "PIN이"));
+          else fail(err.message);
           if (err.code === "PIN_LOCKED" || err.code === "STAFF_NOT_FOUND") void qc.invalidateQueries({ queryKey: pinStaffKey });
-        } else setError("들어가지 못했어요. 잠시 뒤 다시 해 보세요.");
+        } else fail("들어가지 못했어요. 잠시 뒤 다시 해 보세요.");
         if (err instanceof ApiError && (err.code === "WRONG_PIN" || err.code === "PIN_LOCKED")) shake(pinRef.current?.parentElement);
         pinRef.current?.focus();
       } finally {
@@ -294,19 +334,44 @@ export function PinPickScreen({ pc, blocked, onStaff, renew = false }: { pc: Thi
   if (picked)
     return (
       <StateLayout {...layout} title={`${picked.name}님, PIN을 넣으세요`}>
-        <form onSubmit={submit} noValidate>
+        <form
+          noValidate
+          onSubmit={(e) => {
+            e.preventDefault();
+            void submit();
+          }}
+        >
           <div className="mt-[30px] flex flex-col gap-2.5">
             <label htmlFor="pin-login" className="text-[14px] font-bold text-ink2">
               PIN
             </label>
-            <DigitBoxes {...PIN_INPUT} masked ref={pinRef} id="pin-login" length={PIN_LENGTH} value={pin} onChange={setPin} invalid={!!error} aria-describedby={error ? "pin-login-error" : undefined} />
+            <DigitBoxes
+              {...PIN_INPUT}
+              masked
+              ref={pinRef}
+              id="pin-login"
+              length={PIN_LENGTH}
+              value={pin}
+              onChange={type}
+              // 다 찬 칸은 숫자를 더 받지 않아 onChange가 오지 않는다. 그래도 숫자가 이어지면 PIN이 아니다(바코드, 잘못 더 친 것).
+              onKeyDown={(e) => {
+                // 누르고 있는 Enter(직원을 고른 것 등)가 빈 칸을 보내거나 틀린 뒤 또 보내지 않게.
+                if (e.key === "Enter" && e.repeat) e.preventDefault();
+                if (!/^\d$/.test(e.key)) return;
+                stopAuto();
+                lastDigit.current = { at: e.timeStamp, fast: e.timeStamp - lastDigit.current.at <= BURST_MS };
+                if (e.repeat) heldDigit.current = true;
+              }}
+              invalid={!!error?.red}
+              aria-describedby={error ? "pin-login-error" : undefined}
+            />
             {/* 오류가 떠도 아래 단추가 밀리지 않게 한 줄 자리를 늘 둔다. */}
             <div className="mt-0.5 flex min-h-6 flex-col gap-1.5 text-[15.5px]">
               <p id="pin-login-error" role="alert" className="flex items-center gap-[7px] font-semibold text-red empty:hidden">
                 {error && (
                   <>
                     <Icon name="alert" size={16} />
-                    {error}
+                    {error.text}
                   </>
                 )}
               </p>

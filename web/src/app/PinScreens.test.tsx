@@ -1,4 +1,4 @@
-import { act, cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, createEvent, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { ActiveMe, Me, PinStaff } from "../api/me";
@@ -284,6 +284,239 @@ describe("잠긴 줄 모르고 바코드를 찍으면", () => {
   });
 });
 
+describe("6자리를 넣으면 저절로 들어가기(#102)", () => {
+  const wait = (ms: number) => act(() => new Promise<void>((r) => setTimeout(r, ms)));
+  /** 저절로 보내기를 기다리고도 남는 시간. */
+  const SETTLED = 600;
+  const NOTE = "바코드는 들어온 뒤에 찍어 주세요.";
+  type Reply = { status?: number; body: unknown };
+  /** 이사무의 PIN 칸을 연다. reply가 없으면 482913만 맞고, 틀릴 때마다 남은 횟수가 준다. */
+  async function open(reply: (n: number) => Reply | Promise<Reply> | null = () => null) {
+    const u = userEvent.setup({ delay: null });
+    let state: Me = beforePin(mainPc);
+    let left = 5;
+    const sent: string[] = [];
+    mockFetch({
+      "GET /api/me": () => ({ body: state }),
+      "GET /api/pin/staff": () => ({ body: { staff: STAFF } }),
+      "POST /api/pin/login": async (init) => {
+        const { pin } = JSON.parse(String(init?.body));
+        sent.push(pin);
+        const r = await reply(sent.length);
+        if (r) return r;
+        if (pin !== "482913") return { status: 401, body: { error: "WRONG_PIN", message: "x", details: { remaining: --left } } };
+        state = picked();
+        return { body: { ok: true, sessionId: state.pin!.id } };
+      },
+    });
+    renderApp();
+    await u.click(await screen.findByRole("button", { name: /이사무/ }));
+    const input = screen.getByLabelText<HTMLInputElement>("PIN");
+    expect(input).toHaveFocus();
+    return { u, input, sent };
+  }
+  const inside = () => screen.findByRole("navigation", { name: "메뉴" });
+  /** 자리마다의 칸. */
+  const boxes = (input: HTMLElement) => [...input.parentElement!.querySelectorAll("[aria-hidden] > span")];
+  const red = (input: HTMLElement) => boxes(input).some((b) => b.className.includes("bg-redbg2"));
+
+  it("마지막 숫자를 넣으면 Enter 없이 들어간다. 단추는 그대로 있다", async () => {
+    const { u, sent } = await open();
+    await u.keyboard("48291");
+    await wait(SETTLED);
+    expect(sent).toEqual([]);
+    expect(screen.getByRole("button", { name: "들어가기" })).toBeEnabled();
+    await u.keyboard("3");
+    expect(sent).toEqual([]);
+    expect(await inside()).toBeInTheDocument();
+    expect(sent).toEqual(["482913"]);
+  });
+
+  it("마지막 숫자 바로 뒤에 Enter를 누르면 기다리지 않고 한 번만 보낸다", async () => {
+    const { u, input, sent } = await open();
+    await u.keyboard("111112{Enter}");
+    expect(await screen.findByText("PIN이 맞지 않아요. 4번 더 틀리면 잠겨요.")).toBeInTheDocument();
+    await wait(SETTLED);
+    expect(sent).toEqual(["111112"]);
+    expect(input).toHaveFocus();
+  });
+
+  it("저절로 보낸 뒤 손에 익은 Enter를 눌러도 또 보내거나 남은 횟수 안내를 가리지 않는다", async () => {
+    const { u, sent } = await open();
+    await u.keyboard("111112");
+    const left = await screen.findByText("PIN이 맞지 않아요. 4번 더 틀리면 잠겨요.");
+    await u.keyboard("{Enter}");
+    expect(left).toBeInTheDocument();
+    expect(sent).toEqual(["111112"]);
+    // 다시 넣기 시작하면 Enter가 도로 듣는다.
+    await wait(50);
+    await u.keyboard("482913{Enter}");
+    expect(await inside()).toBeInTheDocument();
+    expect(sent).toEqual(["111112", "482913"]);
+  });
+
+  it("보내는 동안 누른 것은 PIN에 섞이지 않고, 들어간 화면의 단추도 누르지 않는다", async () => {
+    let answer!: () => void;
+    const gate = new Promise<void>((r) => (answer = r));
+    const { u, input, sent } = await open((n) => (n === 1 ? gate.then(() => ({ status: 401, body: { error: "WRONG_PIN", message: "x", details: { remaining: 4 } } })) : null));
+    await u.keyboard("111112");
+    await waitFor(() => expect(sent).toHaveLength(1));
+    await u.keyboard("{Backspace}7{Enter}");
+    expect(input).toHaveValue("111112");
+    await act(async () => answer());
+    await waitFor(() => expect(input).toHaveValue(""));
+    await wait(SETTLED);
+    expect(sent).toEqual(["111112"]);
+
+    const clicked = vi.fn();
+    await u.keyboard("482913");
+    await inside();
+    const button = document.body.appendChild(document.createElement("button"));
+    button.onclick = clicked;
+    button.focus();
+    await u.keyboard("{Enter}");
+    expect(clicked).not.toHaveBeenCalled();
+    // 글쇠를 하나라도 누르면 새로 하는 일이다.
+    await u.keyboard("{Shift}{Enter}");
+    expect(clicked).toHaveBeenCalledTimes(1);
+    button.remove();
+  });
+
+  it("답이 늦게 와도, 막 들어간 화면의 단추를 습관으로 누른 Enter가 누르지 않는다", async () => {
+    const { u } = await open(() => new Promise((r) => setTimeout(() => r(null as never), 1100)));
+    await u.keyboard("482913");
+    await screen.findByRole("navigation", { name: "메뉴" }, { timeout: 3000 });
+    const button = document.body.appendChild(document.createElement("button"));
+    const clicked = vi.fn();
+    button.onclick = clicked;
+    button.focus();
+    await u.keyboard("{Enter}");
+    expect(clicked).not.toHaveBeenCalled();
+    button.remove();
+  });
+
+  it.each([
+    [1, 0],
+    [20, 0],
+    [40, 0],
+    [20, 300],
+  ])("바코드는(글자 사이 %dms, 화면이 %dms 버벅여도) 보내지 않는다. 치던 PIN이 있어도, 이어 찍어도 같다", async (gap, stall) => {
+    const { u, input, sent } = await open();
+    await u.keyboard("12");
+    // 바쁜 자동 검사 PC에서도 글자 사이가 똑같게, 시각을 정해 준다.
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    // 소수 시각이면 40ms씩 더한 사이가 40.00…1이 되어 바코드로 보는 한계(BURST_MS)를 넘을 때가 있다.
+    let at = Math.ceil(performance.now()) + 60;
+    const key = (k: string) => {
+      const e = createEvent.keyDown(input, { key: k });
+      Object.defineProperty(e, "timeStamp", { value: at });
+      const go = fireEvent(input, e);
+      if (go && /\d/.test(k) && input.value.length < 6) fireEvent.change(input, { target: { value: input.value + k } });
+      if (go && k === "Enter") fireEvent.submit(input.form!);
+      // 버벅이면 다음 글자를 늦게 처리할 뿐, 누른 때(timeStamp)는 그대로다.
+      act(() => vi.advanceTimersByTime(gap + (input.value.length === 6 ? stall : 0)));
+      at += gap;
+    };
+    for (let i = 0; i < 2; i++) {
+      [..."2000000000015", "Enter"].forEach(key);
+      act(() => vi.advanceTimersByTime(1000));
+      at += 1000;
+      expect(input).toHaveValue("");
+    }
+    vi.useRealTimers();
+    await wait(20);
+    expect(sent).toEqual([]);
+    expect(screen.getByRole("status")).toHaveTextContent(NOTE);
+  });
+
+  it("숫자가 하나 더 이어 오면 저절로 보내지 않는다. Enter로는 보낸다", async () => {
+    const { u, sent } = await open();
+    await u.keyboard("4829137");
+    await wait(SETTLED);
+    expect(sent).toEqual([]);
+    await u.keyboard("{Enter}");
+    expect(await inside()).toBeInTheDocument();
+    expect(sent).toEqual(["482913"]);
+  });
+
+  it("누르고 있어 채워진 숫자는 저절로 보내지 않는다. 비우고 다시 치면 보낸다", async () => {
+    const { u, input, sent } = await open();
+    fireEvent.keyDown(input, { key: "1" });
+    for (let n = 1; n <= 6; n++) {
+      if (n > 1) fireEvent.keyDown(input, { key: "1", repeat: true });
+      fireEvent.change(input, { target: { value: "1".repeat(n) } });
+    }
+    await wait(SETTLED);
+    expect(sent).toEqual([]);
+    await u.clear(input);
+    await u.keyboard("482913");
+    expect(await inside()).toBeInTheDocument();
+    expect(sent).toEqual(["482913"]);
+  });
+
+  it("붙여 넣은 PIN, 숫자 키패드, 글쇠 이름이 오지 않는 화면 키보드와 한글 입력 상태에서도 같다", async () => {
+    const { u, input, sent } = await open();
+    const wrong = (n: number) => screen.findByText(`PIN이 맞지 않아요. ${n}번 더 틀리면 잠겨요.`);
+    await u.paste("111112");
+    await wrong(4);
+    // 숫자 키패드
+    for (const [i, d] of [..."222223"].entries()) {
+      fireEvent.keyDown(input, { key: d, code: `Numpad${d}` });
+      fireEvent.change(input, { target: { value: "222223".slice(0, i + 1) } });
+    }
+    await wrong(3);
+    // 태블릿 화면 키보드(Unidentified), 한글 입력 상태(Process)
+    for (const [left, key, pin] of [[2, "Unidentified", "333334"], [1, "Process", "444445"]] as const) {
+      for (let i = 1; i <= 6; i++) {
+        fireEvent.keyDown(input, { key, keyCode: 229 });
+        fireEvent.change(input, { target: { value: pin.slice(0, i) } });
+      }
+      await wrong(left);
+    }
+    expect(sent).toEqual(["111112", "222223", "333334", "444445"]);
+  });
+
+  it("연결이 끊겨 들어가지 못했으면 저절로 되풀이하지 않는다", async () => {
+    let down = true;
+    const { u, input, sent } = await open(() => {
+      if (down) throw new TypeError("끊김");
+      return null;
+    });
+    await u.keyboard("482913");
+    await waitFor(() => expect(screen.getByRole("alert")).not.toBeEmptyDOMElement());
+    expect(input).toHaveValue("");
+    down = false;
+    await wait(SETTLED * 2);
+    expect(sent).toHaveLength(1);
+  });
+
+  it("틀리면 칸이 빨갛고, 다시 넣기 시작하면 칸만 돌아온다. 남은 횟수는 다음 결과까지 읽을 수 있다", async () => {
+    const { u, input } = await open();
+    await u.keyboard("111112");
+    const alert = screen.getByRole("alert");
+    await waitFor(() => expect(alert).toHaveTextContent("4번 더 틀리면 잠겨요."));
+    expect(red(input)).toBe(true);
+    expect(input).toHaveAttribute("aria-invalid", "true");
+    await wait(50);
+    await u.keyboard("2");
+    expect(red(input)).toBe(false);
+    expect(input).not.toHaveAttribute("aria-invalid");
+    expect(alert).toHaveTextContent("4번 더 틀리면 잠겨요.");
+    expect(input).toHaveAccessibleDescription(/4번 더 틀리면 잠겨요/);
+    await u.keyboard("22223");
+    await waitFor(() => expect(alert).toHaveTextContent("3번 더 틀리면 잠겨요."));
+    expect(red(input)).toBe(true);
+  });
+
+  it("보내려고 기다리는 사이 Esc로 돌아가면 보내지 않는다", async () => {
+    const { u, sent } = await open();
+    await u.keyboard("482913{Escape}");
+    expect(await screen.findByRole("heading", { name: "누가 쓰나요?" })).toBeInTheDocument();
+    await wait(SETTLED);
+    expect(sent).toEqual([]);
+  });
+});
+
 describe("들어가다 막혔을 때", () => {
   it("PIN은 맞았는데 이어서 내 상태를 못 받으면 알리고, 다시 누르면 들어간다", async () => {
     const u = userEvent.setup();
@@ -305,6 +538,9 @@ describe("들어가다 막혔을 때", () => {
     expect(await screen.findByText("들어가지 못했어요. 다시 눌러 주세요.")).toBeInTheDocument();
     expect(screen.getByLabelText("PIN")).toHaveValue("482913");
     down = false;
+    // PIN이 칸에 남아 있어도 저절로 되풀이해 보내지 않는다(#102).
+    await act(() => new Promise<void>((r) => setTimeout(r, 250)));
+    expect(session).toBe(31);
     await u.click(screen.getByRole("button", { name: "들어가기" }));
     expect(await screen.findByRole("navigation", { name: "메뉴" })).toBeInTheDocument();
   });

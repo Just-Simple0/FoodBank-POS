@@ -16,6 +16,7 @@ import {
 import { useActiveMe } from "../../app/Gate";
 import { TabPanel } from "../../components/Curtain";
 import { Button } from "../../components/Button";
+import { ConfirmDialog } from "../../components/ConfirmDialog";
 import { DataTable } from "../../components/DataTable";
 import { Icon } from "../../components/Icon";
 import { Note } from "../../components/Note";
@@ -25,6 +26,7 @@ import { FillPage } from "../../components/SidePanel";
 import { toastError, toastSuccess } from "../../components/toast";
 import { cn } from "../../lib/cn";
 import { formatCount, formatDay, formatPhone } from "../../lib/format";
+import { usePressGuard } from "../../lib/pressGuard";
 import { useNoFileDrop } from "../../lib/useNoFileDrop";
 import { usePageKeys } from "../products/usePageKeys";
 import { REQUESTED } from "./CustomerEditor";
@@ -340,6 +342,10 @@ function Preview({
 
   const [tab, setTab] = useState<RowGroup>(() => (s.error ? "error" : s.update || (!s.new && !s.stop) ? "update" : s.new ? "new" : "stop"));
   const [committing, setCommitting] = useState(false);
+  /** 중단될 고객이 있어 한 번 더 묻는 창. 닫히는 동안 글이 바뀌지 않게 물은 숫자를 둔다. */
+  const [asked, setAsked] = useState<{ stop: number; people: number } | null>(null);
+  const [askOpen, setAskOpen] = useState(false);
+  usePressGuard(askOpen, asked);
   const busy = useRef(false);
   const alive = useRef(true);
   useEffect(() => {
@@ -355,10 +361,19 @@ function Preview({
 
   const commitRef = useRef<HTMLButtonElement>(null);
   const backRef = useRef<HTMLButtonElement>(null);
-  useChangeEffect(() => {
+  const focusCommit = () => {
     const b = commitRef.current;
     (b && !b.disabled ? b : backRef.current)?.focus();
-  }, []);
+  };
+  useChangeEffect(focusCommit, []);
+
+  /** 책임자의 반영으로 중단될 고객이 있으면 먼저 묻는다. 담당자는 승인 요청이라 책임자가 승인할 때 묻는다. */
+  function submit() {
+    if (busy.current || blocked || nothing) return;
+    if (!manager || s.stop === 0) return void commit();
+    setAsked({ stop: s.stop, people });
+    setAskOpen(true);
+  }
 
   async function commit() {
     if (busy.current || blocked || nothing) return;
@@ -394,10 +409,10 @@ function Preview({
     }
   }
 
-  // Esc는 닫기, Ctrl+Enter는 반영. 다른 창이 떠 있으면 듣지 않는다.
-  const latest = useRef({ commit, onClose });
+  // Esc는 닫기, Ctrl+Enter는 반영(중단될 고객이 있으면 먼저 묻기). 다른 창이 떠 있으면 듣지 않는다.
+  const latest = useRef({ submit, onClose });
   useEffect(() => {
-    latest.current = { commit, onClose };
+    latest.current = { submit, onClose };
   });
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -407,7 +422,7 @@ function Preview({
         latest.current.onClose();
       } else if (e.key === "Enter" && (e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey) {
         e.preventDefault();
-        void latest.current.commit();
+        latest.current.submit();
       }
     };
     window.addEventListener("keydown", onKey);
@@ -479,11 +494,28 @@ function Preview({
           <Button keys={["Esc"]} disabled={committing} onClick={onClose}>
             닫기
           </Button>
-          <Button ref={commitRef} variant="primary" keys={["Ctrl", "Enter"]} pending={committing} disabled={blocked || nothing} onClick={() => void commit()}>
+          <Button ref={commitRef} variant="primary" keys={["Ctrl", "Enter"]} pending={committing} disabled={blocked || nothing} onClick={submit}>
             {`${count} ${manager ? "반영하기" : "승인 요청"}`}
           </Button>
         </span>
       </div>
+      {asked && (
+        <ConfirmDialog
+          open={askOpen}
+          onOpenChange={setAskOpen}
+          title={`지원 고객 ${formatCount(asked.stop)}명을 중단할까요?`}
+          description={
+            <span className="keep-lines">
+              파일에 없는 지원 고객 <b>{formatCount(asked.stop)}명</b>이 중단으로 바뀌어요.
+              {asked.people > 0 && ` 새로 넣거나 고칠 고객 ${formatCount(asked.people)}명도 함께 반영돼요.`}
+              {" \n"}중단된 고객은 담당자 화면과 창구 찾기에서 빠져요. 일부만 든 파일이면 취소하세요.
+            </span>
+          }
+          confirmLabel={`${formatCount(asked.stop)}명 중단하고 반영`}
+          onConfirm={commit}
+          restoreFocus={focusCommit}
+        />
+      )}
     </div>
   );
 }

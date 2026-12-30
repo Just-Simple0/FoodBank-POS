@@ -161,7 +161,7 @@ export interface Over {
 
 /** 기록할 때 보던 것. */
 export type Seen = Pick<CounterVisitor, "lines" | "lifelove" | "note">;
-/** 확인받을 것. limits: 분류 한도·생명사랑 겹침(그때 담은 것 cart), changed: 보던 것(seen)에서 담은 것이 바뀜. */
+/** 확인받을 것. limits: 분류 한도·생명사랑 겹침(그때 담은 것 cart. 덜 담은 것만 물으면 w는 비어 있다), changed: 보던 것(seen)에서 담은 것이 바뀜. */
 type RecordAsk = { kind: "limits"; w: ServerWarnings; cart: string; changed: boolean } | { kind: "changed"; seen: Seen };
 export interface RecordBody {
   requestId: string;

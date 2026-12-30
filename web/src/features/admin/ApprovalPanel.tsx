@@ -16,6 +16,7 @@ import { formatCount, formatDateTime, formatDay } from "../../lib/format";
 import { josa } from "../../lib/josa";
 import { formatPoints } from "../../lib/points";
 import {
+  addedQuarter,
   approvalChanges,
   approvalDiff,
   approvalTarget,
@@ -219,10 +220,12 @@ function Body({ a, preview, loaded, error, onRetry, retrying }: Pick<Props, "pre
     }
     case "provision_update":
     case "provision_delete":
+    case "lifelove_add":
     case "lifelove_delete": {
       const who = approvalWho(a);
       const pr = a.provision;
       const swap = swapOf(a);
+      const repeatSeen = (p.confirm as { lifeloveRepeat?: boolean } | undefined)?.lifeloveRepeat === true;
       // 이 제공은 남아 있으면 없어진 것은 맞바꿀 상대 제공이다.
       const swapGone = swap !== null && a.targetGone === true && pending && !!pr;
       return (
@@ -248,9 +251,14 @@ function Body({ a, preview, loaded, error, onRetry, retrying }: Pick<Props, "pre
                 </>
               )}
               <Hint>{swap ? "같은 달 두 제공의 고객과 방문 기록만 서로 바꿔요. 제공일시와 받은 것은 그대로예요." : "제공 내역은 고객과 처리자만 고칠 수 있어요. 받은 것은 그대로예요."}</Hint>
-              {(p.confirm as { lifeloveRepeat?: boolean } | undefined)?.lifeloveRepeat === true && (
+              {repeatSeen && (
                 <Note tone="yellow">{swap ? "두 고객 중 한 분이" : "새 고객이"} 이 제공의 분기에 이미 생명사랑을 받은 것을, 요청한 사람이 확인하고 보냈어요.</Note>
               )}
+            </Block>
+          ) : a.type === "lifelove_add" ? (
+            <Block label="바뀌는 것">
+              <Memo label="생명사랑">{`${addedQuarter(a)} 생명사랑으로 표시해요. \n제공일시와 받은 것은 그대로예요.`}</Memo>
+              {repeatSeen && <Note tone="yellow">이 고객이 이 제공의 분기에 이미 생명사랑을 받은 것을, 요청한 사람이 확인하고 보냈어요.</Note>}
             </Block>
           ) : (
             <Block label="지우는 것">

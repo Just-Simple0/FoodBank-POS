@@ -85,7 +85,7 @@ interface Paged {
 }
 
 export const PAGE_SIZES = [10, 20, 50, 100] as const;
-const statsKey = ["stats"] as const;
+export const statsKey = ["stats"] as const;
 
 /** 이 결과를 물은 조건(asked). 새로 찾는 동안 앞 결과를 둘 때 "‘박가’로 찾은 …" 같은 글이 앞서 바뀌지 않게. */
 const askedBy = <P>(p: P) => <R extends object>(r: R): R & { asked: P } => ({ ...r, asked: p });
@@ -110,6 +110,7 @@ export function goneMessage(err: unknown): string | null {
   if (!(err instanceof ApiError)) return null;
   if (err.code === "STALE") return "그사이 다른 자리에서 바뀌었어요. 목록을 새로 불러왔으니 다시 확인하세요.";
   if (err.code === "PROVISION_NOT_FOUND") return "이미 지워진 제공 내역이에요. 목록을 새로 불러왔어요.";
+  if (err.code === "ALREADY_LIFELOVE") return "이미 생명사랑으로 표시한 제공이에요. 목록을 새로 불러왔어요.";
   if (err.code === "NOT_LIFELOVE") return "이미 생명사랑 표시가 없는 제공이에요. 목록을 새로 불러왔어요.";
   return null;
 }
@@ -292,6 +293,10 @@ export async function editProvision(
 }
 export async function deleteProvision(id: number, version: number) {
   return applied(await api.post<Maybe202<{ deleted: { id: number } }>>(`/api/provisions/${id}/delete`, { version }));
+}
+/** 빠뜨린 생명사랑 표시 붙이기. 그 고객이 그 분기에 이미 받았으면 확인을 묻는다(CONFIRM_REQUIRED). */
+export async function addLifelove(id: number, body: { version: number; confirm?: { lifeloveRepeat: boolean } }) {
+  return applied(await api.post<Maybe202<{ provision: { id: number; version: number } }>>(`/api/provisions/${id}/lifelove-add`, body));
 }
 export async function cancelLifelove(id: number, version: number) {
   return applied(await api.post<Maybe202<{ provision: { id: number; version: number } }>>(`/api/provisions/${id}/lifelove-cancel`, { version }));

@@ -1,7 +1,7 @@
 import type { ColumnDef } from "@tanstack/react-table";
 import { useQueryClient } from "@tanstack/react-query";
 import { useMemo, useRef, useState, type ReactNode } from "react";
-import { alreadyRequested, cancelLifelove, exportLife, goneMessage, refreshAfterProvisionChange, useLifeList, type LifeRow, type LifeSort } from "../../api/stats";
+import { alreadyRequested, cancelLifelove, exportLife, goneMessage, refreshAfterProvisionChange, statsKey, useLifeList, type LifeRow, type LifeSort } from "../../api/stats";
 import { Button } from "../../components/Button";
 import { ConfirmDialog } from "../../components/ConfirmDialog";
 import { DataTable } from "../../components/DataTable";
@@ -16,6 +16,7 @@ import { cn } from "../../lib/cn";
 import { formatDateTime, formatDay } from "../../lib/format";
 import { josa } from "../../lib/josa";
 import { useSlashFocus } from "../../lib/useSlashFocus";
+import { RowActions } from "../admin/ui";
 import { download, lifeSheet } from "./exports";
 import { countOf, ExportButton, FieldSelect, PageSizeSelect, SearchField, StateCard, ToolEnd, ToolRow, useClampPage, useListState } from "./ListControls";
 import { DELETE_FAILED, EXPORT_FAILED, REQUESTED, withFallback } from "./messages";
@@ -30,7 +31,7 @@ export function LifeloveTab({ manager }: { manager: boolean }) {
   const [year, setYear] = useState(now.year);
   const [q, setQ] = useState(now.q);
   const quarter = `${year}-Q${q}`;
-  const s = useListState<LifeSort>("name");
+  const s = useListState<LifeSort>([...statsKey, "lifelove"], "name");
   const list = useLifeList({ quarter, ...s.search, sort: s.sort.id, dir: s.sort.dir, page: s.page, pageSize: s.pageSize });
   const data = list.data;
   useClampPage(data, s.page, s.setPage);
@@ -88,15 +89,13 @@ export function LifeloveTab({ manager }: { manager: boolean }) {
         id: "actions",
         header: () => <span className="sr-only">지우기</span>,
         enableSorting: false,
-        meta: { align: "right", className: cell("w-[230px]", "max-[1339px]:w-[190px]") },
-        // 단추는 키보드로 고른 줄과 마우스가 올라간 줄에만 보인다. Delete 꼬리표는 그 키가 지울 줄(초점이 있는 줄)에만 붙어, 둘이 함께 보여도 어느 줄인지 안다.
+        meta: { align: "right", className: cell("w-[180px]", "max-[1339px]:w-[156px]") },
         cell: ({ row }) => (
-          <span className="row-buttons inline-flex items-center gap-2">
+          <RowActions>
             <Button size="sm" variant="danger-soft" onClick={() => ask(row.original)} aria-label={`${row.original.name} ${formatDateTime(row.original.providedAt)} ${manager ? "생명사랑 지우기" : "삭제 요청"}`}>
               {manager ? "생명사랑 지우기" : "삭제 요청"}
             </Button>
-            <Kbd keys={["Delete"]} className="invisible group-focus-visible/row:visible group-focus/row:group-hover/row:visible" />
-          </span>
+          </RowActions>
         ),
       },
     ];

@@ -13,7 +13,7 @@ import { MotionItem, MotionList } from "../../components/Motion";
 import { Note } from "../../components/Note";
 import { PointBox } from "../../components/PointBox";
 import { Tag } from "../../components/Tag";
-import { toastInfo } from "../../components/toast";
+import { dismissToast, toastInfo } from "../../components/toast";
 import { alertBlocked } from "../../lib/alertSound";
 import { cn } from "../../lib/cn";
 import { formatCount, formatDateTime, formatDay, formatPhone } from "../../lib/format";
@@ -27,7 +27,7 @@ import { CATALOG_KEY, useCatalog } from "./catalog";
 import { changeTexts } from "./changes";
 import type { CounterSync, CounterView, CounterVisitor, NoteClash, Presence } from "./counterSync";
 import { CustomerSearch, type CustomerSearchHandle, type Refusal } from "./CustomerSearch";
-import { limitChips, pointParts, type ServerWarnings } from "./limits";
+import { limitChips, pointParts, roomText, type ServerWarnings } from "./limits";
 import { focusPanel } from "./NewProductPanel";
 import { NoteField } from "./NoteField";
 import { OverPanel } from "./OverPanel";
@@ -550,7 +550,7 @@ function VisitorPanel({
   useEffect(() => {
     if (!stale) return;
     sync.setJob(key, { ask: null });
-    toastInfo("확인하는 사이 담은 내용이 바뀌었어요. 다시 기록해 주세요.");
+    toastInfo("확인하는 사이 담은 내용이 바뀌었어요. 다시 기록해 주세요.", "cart-changed");
     if (document.activeElement === document.body) focusEntry();
   }, [stale, sync, key, focusEntry]);
 
@@ -578,15 +578,20 @@ function VisitorPanel({
   /** 화면이 아는 경고(분류 한도, 생명사랑 겹침). 서버에 다녀오지 않고 먼저 묻는다. 정책이 그사이 바뀌었으면 서버가 다시 묻는다. */
   const warnings: ServerWarnings | null =
     violations.length || (visitor.lifelove && s?.lifeloveThisQuarter) ? { violations, lifeloveRepeat: visitor.lifelove && s?.lifeloveThisQuarter ? { quarter: s.quarter } : null } : null;
-  function askOrSend() {
+  /** 30점이 안 되면 한 번 알린다(#99). 막지는 않는다. */
+  const room = roomText(total);
+  /** told: 덜 담은 것은 앞의 띠에서 이미 알렸다. */
+  function askOrSend(told = false) {
     // 답을 못 받은 그대로 다시 보내는 것이면 그때 확인받은 것으로 보낸다. 그 뒤에 담은 것이 달라졌으면 새로 묻는다.
     const { body } = sync.job(key);
     if (unanswered && body && sameItems(body, visitor)) void send(body.confirm);
-    else if (warnings) sync.setJob(key, { ask: { kind: "limits", w: warnings, cart: sig, changed: false } });
+    else if (warnings || (room && !told)) sync.setJob(key, { ask: { kind: "limits", w: warnings ?? { violations: [], lifeloveRepeat: null }, cart: sig, changed: false } });
     else void send({});
   }
   function submit() {
     if (blocked || sync.job(key).sending) return;
+    // 다시 눌렀으니 「다시 기록해 주세요」는 끝난 말이다. 남아 있으면 기록된 뒤에 또 누르게 된다.
+    dismissToast("cart-changed");
     if (searching) return toastInfo(searching);
     // 보낼 수 없는 비고를 두고 기록하면 적은 것이 조용히 빠진다.
     if (noteRef.current?.stop()) return toastInfo("비고에 주민등록번호가 있어요. 지우고 기록해 주세요.");
@@ -600,7 +605,7 @@ function VisitorPanel({
     if (noteRef.current?.stop()) return toastInfo("비고에 주민등록번호가 있어요. 지우고 기록해 주세요.");
     // 보여 준 경고만 승인해서 보낸다.
     if (ask.kind === "limits") void send(confirmOf(ask.w));
-    else askOrSend();
+    else askOrSend(true);
   }
 
   useCartShortcuts({
@@ -686,7 +691,7 @@ function VisitorPanel({
           <SharedNote ref={noteRef} sync={sync} visitor={visitor} clash={view.noteClash.get(key)} />
         </fieldset>
         {ask?.kind === "limits" ? (
-          <RecordBar ref={barRef} warnings={ask.w} customerName={name} changed={ask.changed} pending={sending} onBack={closeAsk} onConfirm={confirmAsk} />
+          <RecordBar ref={barRef} warnings={ask.w} room={room} customerName={name} changed={ask.changed} pending={sending} onBack={closeAsk} onConfirm={confirmAsk} />
         ) : ask?.kind === "changed" ? (
           <ChangedBar
             ref={barRef}
@@ -696,6 +701,7 @@ function VisitorPanel({
             who={visitor.others.length === 1 && visitor.others[0]!.user.id !== meId ? visitor.others[0]!.user.name : null}
             from={cartTotal(ask.seen.lines)}
             to={total}
+            room={room}
             pending={sending}
             onBack={closeAsk}
             onConfirm={confirmAsk}
@@ -714,7 +720,8 @@ function VisitorPanel({
   );
 }
 
-const confirmOf = (w: ServerWarnings): Confirm => ({ categoryLimits: w.violations, lifeloveRepeat: w.lifeloveRepeat !== null });
+/** 덜 담은 것만 물었으면 서버에 확인했다고 할 것이 없다. */
+const confirmOf = (w: ServerWarnings): Confirm => (w.violations.length || w.lifeloveRepeat ? { categoryLimits: w.violations, lifeloveRepeat: w.lifeloveRepeat !== null } : {});
 
 /** 치기를 멈추고 이만큼 지나면 다른 PC에도 보낸다. */
 const NOTE_WAIT_MS = 700;

@@ -10,6 +10,7 @@ import {
 import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode, type RefObject } from "react";
 import { cn } from "../lib/cn";
 import { formatCount } from "../lib/format";
+import { openedByKey } from "../lib/pressGuard";
 import { clearLeaving, DUR, EASE_MOVE, holdSide, leaveRow, play } from "../lib/motion";
 import { useSavedRows, type SavedList } from "../lib/savedRows";
 import { BeforeChange } from "./BeforeChange";
@@ -113,6 +114,15 @@ interface ServerPaging {
  */
 function render<C extends object>(def: ReactNode | ((ctx: C) => ReactNode), ctx: C): ReactNode {
   return typeof def === "function" ? def(ctx) : def;
+}
+
+/** 다시 받는 중임을 알리는 가는 줄. 보던 것은 그대로 두고 맨 위에만 흐른다. */
+export function RefreshBar({ className }: { className: string }) {
+  return (
+    <div role="status" aria-label="새로 불러오는 중" className={cn("inset-x-0 top-0 left-0 z-20 -mb-0.5 h-0.5 overflow-hidden bg-mint", className)}>
+      <div className="progress-bar h-full w-1/3 animate-[progress_1.1s_linear_infinite] bg-forest" />
+    </div>
+  );
 }
 
 const alignClass = { left: "text-left", right: "text-right", center: "text-center" } as const;
@@ -232,6 +242,18 @@ export function DataTable<T>({
   const tabStop = !rowNav
     ? null
     : (pageRows.find((r) => r.id === activeId)?.id ?? pageRows.find((r) => isSelected?.(r.original))?.id ?? pageRows[0]?.id ?? null);
+  // 줄 단추를 한 줄에만 보이려고, 마우스와 키보드 가운데 마지막에 쓴 쪽을 적어 둔다(styles.css의 row-buttons). 마우스를 움직일 때마다 표를 다시 그리지 않게 바로 적는다.
+  const lastUsed = (key: boolean) => bodyRef.current?.toggleAttribute("data-by-key", key);
+  const ifByKey = () => openedByKey() && lastUsed(true);
+  // 마우스 쪽일 때는 올라간 줄의 단추만 보인다. 다른 줄의 단추에 초점이 남거나 돌아오면, 안 보이는 단추가 Enter를 받지 않게 초점을 그 줄로 옮긴다.
+  const over = useRef<Node | null>(null);
+  const byMouse = (el: EventTarget | null) => {
+    over.current = el as Node | null;
+    const at = document.activeElement;
+    const row = bodyRef.current?.contains(at) && at?.closest(".row-buttons") ? at.closest<HTMLElement>("tr[data-row]") : null;
+    if (row && !row.contains(over.current)) row.focus({ preventScroll: true });
+    lastUsed(false);
+  };
   const focusRow = (i: number) => bodyRef.current?.querySelectorAll<HTMLElement>("tr[data-row]")[i]?.focus();
   useEffect(() => {
     if (!focusRowsRef) return;
@@ -274,11 +296,7 @@ export function DataTable<T>({
             steady ? cn("overflow-x-hidden bg-[linear-gradient(var(--surface2)_42px,transparent_42px)]", sideScroll) : "overflow-x-auto",
           )}
         >
-          {refreshing && !loading && (
-            <div role="status" aria-label="새로 불러오는 중" className="sticky inset-x-0 top-0 left-0 z-20 -mb-0.5 h-0.5 overflow-hidden bg-mint">
-              <div className="progress-bar h-full w-1/3 animate-[progress_1.1s_linear_infinite] bg-forest" />
-            </div>
-          )}
+          {refreshing && !loading && <RefreshBar className="sticky" />}
           {/* 나눔 선은 줄(tr)에 긋는다. border-collapse면 줄이 움직일 때 표에 남고, 칸마다 그으면 칸이 옮겨 갈 때 끊긴다. */}
           <table className={cn(steady ? "w-[100cqw]" : "w-full", "border-separate border-spacing-0 text-[14.5px]", tableClass)} aria-label={label} aria-busy={loading || refreshing || undefined}>
             <thead className={cn(fill && "sticky top-0 z-10")}>
@@ -331,7 +349,21 @@ export function DataTable<T>({
                 </tr>
               ))}
             </thead>
-            <tbody ref={bodyRef}>
+            <tbody
+              ref={bodyRef}
+              {...(rowNav
+                ? {
+                    onKeyDownCapture: ifByKey,
+                    // 찾기 칸의 ↓나 키보드로 닫은 창에서 돌아온 때도 키보드로 고른 것이다.
+                    onFocus: () => (openedByKey() ? lastUsed(true) : byMouse(over.current)),
+                    onMouseDown: (e: { target: EventTarget }) => byMouse(e.target),
+                    // ↑↓로 표가 넘어가 멈춘 마우스 밑의 줄이 바뀐 것은 마우스를 쓴 것이 아니다(움직인 거리가 0이다).
+                    onMouseMove: ({ nativeEvent: e }: { nativeEvent: MouseEvent }) => (e.movementX === 0 && e.movementY === 0) || byMouse(e.target),
+                    // 키보드로 고르고 있을 때 마우스가 표를 벗어난 것은 그대로 둔다.
+                    onMouseLeave: () => (bodyRef.current?.hasAttribute("data-by-key") ? (over.current = null) : byMouse(null)),
+                  }
+                : {})}
+            >
               {loading ? (
                 Array.from({ length: 5 }, (_, i) => (
                   <tr key={i}>
@@ -354,7 +386,8 @@ export function DataTable<T>({
                       "shadow-[inset_0_1px_0_var(--line2)]",
                       isSelected?.(row.original) ? "bg-sprout" : "hover:bg-off",
                       onOpenRow && "cursor-pointer",
-                      rowNav && "group/row scroll-mt-[42px] focus-visible:outline-[2.5px] focus-visible:-outline-offset-3 focus-visible:outline-pine",
+                      // 글쇠는 초점이 있는 줄에 움직인다. 마우스로 누른 줄은 테두리가 없으니 고른 줄의 바탕으로 보인다.
+                      rowNav && "scroll-mt-[42px] focus:not-focus-visible:bg-sprout focus-visible:outline-[2.5px] focus-visible:-outline-offset-3 focus-visible:outline-pine",
                       rowClass?.(row.original),
                     )}
                     aria-selected={isSelected ? isSelected(row.original) : undefined}

@@ -9,12 +9,12 @@ import { formatDateTime, formatDay, formatPhone } from "../../lib/format";
 import { APPROVAL_STATUS_LABEL, approvalTypeLabel, closedByMove, itemsBrief, swapOf } from "../admin/labels";
 import {
   addedRows,
+  askedText,
   changeRows,
   decidedText,
   HIDDEN_CUSTOMER,
   noteWasSaved,
   otherLines,
-  removalText,
   requestTarget,
   shortWhen,
   uploadRows,
@@ -116,8 +116,8 @@ function Target({ a }: { a: Approval }) {
 }
 
 function Asked({ a }: { a: Approval }) {
-  const removal = removalText(a);
-  if (removal) return <p className="num rounded-ctl bg-surface2 px-3.5 py-2.5 text-[14.5px] text-ink2">{removal}</p>;
+  const asked = askedText(a);
+  if (asked) return <p className="num rounded-ctl bg-surface2 px-3.5 py-2.5 text-[14.5px] text-ink2">{asked}</p>;
   const changes = changeRows(a);
   const swap = swapOf(a);
   if (changes.length)

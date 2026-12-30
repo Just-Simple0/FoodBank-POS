@@ -350,8 +350,8 @@
 
 /* 진한 옆 줄 위에서는 초점 색만 잎색으로(솔색은 숲색 바탕에서 잘 안 보인다). 모양은 같다. */
 /*
-  줄 끝 단추 묶음: 마우스가 올라간 줄과 키보드로 고른 줄(그 안의 단추에 초점이 있을 때도)에만 보인다. 들어오자마자, 또는 눌렀다가 마우스를 뗀
-  줄에 남아 있으면 그 줄을 지우라는 것처럼 보인다. 마우스가 없는 태블릿에서는 누른 줄에.
+  줄 끝 단추 묶음: 마우스와 키보드 가운데 마지막에 쓴 쪽의 한 줄에만 보인다. 마우스면 올라간 줄, 키보드면 고른 줄(그 안의 단추에 초점이 있을 때도).
+  어느 쪽인지는 DataTable이 tbody의 data-by-key로 알린다. 마우스를 뗀 줄에 남아 있으면 그 줄을 지우라는 것처럼 보인다.
   Tab으로 들어오는 줄(data-active)의 단추는 투명하게만 둔다. 숨기면(visibility) 줄에서 Tab을 눌렀을 때 초점을 받지 못한다.
 */
 @utility row-buttons {
@@ -361,13 +361,13 @@
   tr[data-active] & {
     visibility: visible;
   }
-  tr:is(:focus-visible, :has(:focus-visible)) & {
+  tbody[data-by-key] tr:is(:focus, :has(:focus)) & {
     visibility: visible;
     opacity: 1;
     pointer-events: auto;
   }
   @media (hover: hover) {
-    tr:hover & {
+    tbody:not([data-by-key]) tr:hover & {
       visibility: visible;
       opacity: 1;
       pointer-events: auto;

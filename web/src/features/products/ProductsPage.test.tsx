@@ -123,6 +123,69 @@ describe("상품 목록", () => {
     expect(await screen.findByText("라면")).toBeInTheDocument();
   });
 
+  describe("다른 PC에서 등록한 뒤 같은 바코드를 다시 찍으면(#97)", () => {
+    const NEW = "8800000000013";
+    const none = new RegExp(`^‘${NEW}’.* 찾은 상품이 없어요$`);
+    /** 없는 바코드를 한 번 찍은 화면. register로 다른 PC에서 등록한다. */
+    async function missed(reply: () => ReturnType<Parameters<typeof mockFetch>[0][string]> | null = () => null) {
+      const user = userEvent.setup();
+      let there = false;
+      const { calls } = routes({
+        [`GET /api/products?q=${NEW}`]: () => reply() ?? { body: page(there ? [prod({ id: 4, name: "라면", barcode: NEW })] : []) },
+      });
+      renderApp("/products");
+      await screen.findByText("쌀 10kg");
+      const box = screen.getByRole("searchbox", { name: "상품 찾기" });
+      await user.type(box, `${NEW}{Enter}`);
+      expect(await screen.findByText(none)).toBeInTheDocument();
+      const asked = () => calls.filter((c) => c.url === `/api/products?q=${NEW}`).length;
+      return { user, box, asked, register: () => (there = true) };
+    }
+
+    it("서버에서 새로 받아 바로 보인다. 누르고 있어도 한 번만 받는다", async () => {
+      const { user, box, asked, register } = await missed();
+      expect(asked()).toBe(1);
+      register();
+      // 앞의 바코드가 골라져 있어 덮어쓰인다.
+      await user.keyboard(`${NEW}{Enter}`);
+      expect(box).toHaveValue(NEW);
+      expect(await screen.findByText("라면")).toBeInTheDocument();
+      expect(asked()).toBe(2);
+      fireEvent.keyDown(box, { key: "Enter", repeat: true });
+      expect(asked()).toBe(2);
+    });
+
+    it("찾는 말을 지웠다가 바로 다시 찍어도 옛 답을 보이지 않는다", async () => {
+      const { user, asked, register } = await missed();
+      await user.click(screen.getByRole("button", { name: "찾는 말 지우기" }));
+      expect(await screen.findByText("쌀 10kg")).toBeInTheDocument();
+      register();
+      const seen: boolean[] = [];
+      const watch = new MutationObserver(() => seen.push(screen.queryByText(none) !== null));
+      watch.observe(document.body, { subtree: true, childList: true, characterData: true });
+      await user.keyboard(`${NEW}{Enter}`);
+      expect(await screen.findByText("라면")).toBeInTheDocument();
+      watch.disconnect();
+      expect(seen).not.toContain(true);
+      expect(asked()).toBe(2);
+    });
+
+    it("다시 찾는 동안 가는 줄이 흐르고, 받지 못하면 없다고 하지 않는다", async () => {
+      let next: (() => Promise<{ status: number; body: unknown }>) | null = null;
+      let release = () => {};
+      const gate = new Promise<void>((r) => (release = r));
+      const { user } = await missed(() => next?.() ?? null);
+      next = async () => (await gate, { status: 409, body: { error: "BUSY", message: "잠깐" } });
+      expect(screen.queryByRole("status", { name: "새로 불러오는 중" })).not.toBeInTheDocument();
+      await user.keyboard("{Enter}");
+      expect(await screen.findByRole("status", { name: "새로 불러오는 중" })).toBeInTheDocument();
+      expect(screen.getByText(none)).toBeInTheDocument();
+      release();
+      expect(await screen.findByText("상품 목록을 불러오지 못했어요")).toBeInTheDocument();
+      expect(screen.queryByText(none)).not.toBeInTheDocument();
+    });
+  });
+
   it("분류를 건 채 찾은 상품이 없으면 찾던 말은 두고 분류만 풀 수 있다", async () => {
     const user = userEvent.setup();
     const q = `q=${encodeURIComponent("두유")}`;

@@ -71,6 +71,13 @@ function open() {
 const card = async (name: string) => (await within(await screen.findByRole("list", { name: "대기 고객" })).findByText(name)).closest("button")!;
 const entry = () => screen.getByRole("combobox", { name: "바코드 또는 상품 이름" });
 const saveButton = () => screen.getByRole("button", { name: /^제공 기록/ });
+const confirmButton = () => screen.queryByRole("button", { name: "이대로 기록" });
+/** 기록을 누르고, 30점이 안 돼 묻는 띠(#99)가 뜨면 「이대로 기록」까지 누른다. */
+function record() {
+  if (!confirmButton()) fireEvent.click(saveButton());
+  const ok = confirmButton();
+  if (ok) fireEvent.click(ok);
+}
 async function choose(name: string) {
   fireEvent.click(await card(name));
   await screen.findByRole("heading", { name });
@@ -399,12 +406,12 @@ describe("기록", () => {
     counter.presence = [{ visitorId: sky, user: LEE, device: { id: 5, name: "창구 2번 PC" } }];
     await screen.findByText(/같이 담아도 돼요/);
     lee({ type: "add_line", visitorId: sky, productId: rice.id, delta: 1 }, { type: "remove_line", visitorId: sky, key: `p${milk.id}` }, { type: "add_line", visitorId: sky, productId: soap.id, delta: 2 });
-    fireEvent.click(saveButton());
+    record();
     const bar = await screen.findByRole("group", { name: "그사이 담은 것이 바뀌었어요" });
     expect(counter.recorded.size).toBe(0);
     expect(within(bar).getAllByRole("listitem").map((l) => l.textContent)).toEqual(["물품01 2개 → 3개", "물품02 빠짐", "물품03 2개 더해짐"]);
     expect(bar).toHaveTextContent("이담당님이 바꿨어요. 아직 기록하지 않았어요.");
-    expect(bar).toHaveTextContent("합계 1.5점 → 2.5점");
+    expect(bar).toHaveTextContent("합계 1.5점 → 2.5점합계가 2.5점이에요. 27.5점 더 담을 수 있어요.");
     // 표에도 무엇이 바뀌었는지 붙는다.
     expect(screen.getByRole("table", { name: "담은 물품" })).toHaveTextContent("2개 → 3개");
     expect(within(bar).getByRole("button", { name: "바뀐 대로 기록" })).toHaveFocus();
@@ -415,7 +422,7 @@ describe("기록", () => {
   });
 
   it("보내는 동안 다음 고객을 골라 담을 수 있고, 끝나도 담던 고객과 초점은 그대로다. 두 번 기록되지 않는다", async () => {
-    counter.wait(SKY, [[rice, 1]]);
+    counter.wait(SKY, [[rice, 60]]); // 30점이라 묻지 않고 바로 보낸다.
     counter.wait(SEA);
     let go!: () => void;
     const gate = new Promise<void>((r) => (go = r));
@@ -433,7 +440,7 @@ describe("기록", () => {
     expect(screen.getByRole("button", { name: "김하늘 대기에서 빼기" })).toBeDisabled();
     scan(milk.barcode!);
     act(() => go());
-    expect(await toast(/김하늘님 제공을 기록했어요\(0\.5점\)/)).toBeInTheDocument();
+    expect(await toast(/김하늘님 제공을 기록했어요\(30점\)/)).toBeInTheDocument();
     expect(screen.getByRole("heading", { name: "박바다" })).toBeInTheDocument();
     expect(entry()).toHaveFocus();
     scan(milk.barcode!);
@@ -450,7 +457,7 @@ describe("기록", () => {
     counter.before = (what) => (what === "record" ? gate : undefined);
     open();
     await choose("김하늘");
-    fireEvent.click(saveButton());
+    record();
     await waitFor(() => expect(calls.some((c) => c.url === "/api/provisions")).toBe(true));
     lee({ type: "add_line", visitorId: sky, productId: soap.id, delta: 1 });
     await choose("박바다");
@@ -476,7 +483,7 @@ describe("기록", () => {
       await real(init, url);
       throw new TypeError("답을 잃음");
     });
-    fireEvent.click(saveButton());
+    record();
     expect(await screen.findByText(/다시 누르면 같은 기록인지 확인해요/)).toBeInTheDocument();
     // 누르지 않아도 알아서 확인한다. 남이 끝낸 것처럼 보이지 않는다.
     expect(await toast(/김하늘님 제공을 기록했어요\(0\.5점\)/)).toBeInTheDocument();
@@ -493,7 +500,7 @@ describe("기록을 누르고 자리를 떠난 사이", () => {
     counter.before = (what) => (what === "record" ? gate : undefined);
     const app = open();
     await choose("김하늘");
-    fireEvent.click(saveButton());
+    record();
     await waitFor(() => expect(calls.some((c) => c.url === "/api/provisions")).toBe(true));
     return { ...app, go: () => act(() => go()) };
   }
@@ -539,7 +546,7 @@ describe("기록을 누르고 자리를 떠난 사이", () => {
     await choose("김하늘");
     const at = calls.length;
     counter.before = (what) => void (what === "record" && counter.visitors.some((v) => v.id === sky) && counter.end(sky, "removed"));
-    fireEvent.click(saveButton());
+    record();
     expect(await screen.findByText("이담당님이 김하늘님을 대기에서 뺐어요")).toBeInTheDocument();
     expect(calls.slice(at).some((c) => c.url === "/api/provisions")).toBe(true);
     await sleep(50);
@@ -583,7 +590,7 @@ describe("기록의 답을 못 받은 뒤", () => {
     counter.before = (what) => {
       if (what === "record") throw new TypeError("끊김");
     };
-    fireEvent.click(saveButton());
+    record();
     await screen.findByText(/다시 누르면 같은 기록인지 확인해요/);
     counter.before = () => {};
     scan(milk.barcode!);
@@ -612,7 +619,7 @@ describe("기록의 답을 못 받은 뒤", () => {
     await screen.findByText(/다시 누르면 같은 기록인지 확인해요/);
     fireEvent.click(within(bar).getByRole("button", { name: /고치|돌아가|닫기/ }));
     counter.before = () => {};
-    fireEvent.click(saveButton());
+    record();
     await toast(/김하늘님 제공을 기록했어요/);
     expect(sent()).toHaveLength(2);
     expect(sent()[1]!.requestId).toBe(sent()[0]!.requestId);
@@ -627,7 +634,7 @@ describe("기록의 답을 못 받은 뒤", () => {
     try {
       let stuck = true;
       counter.before = (what) => (what === "record" && stuck ? new Promise(() => {}) : undefined);
-      fireEvent.click(saveButton());
+      record();
       await waitFor(() => expect(sent()).toHaveLength(1));
       const { signal } = calls.find((c) => c.url === "/api/provisions")!.init!;
       expect(signal?.aborted).toBe(false);
@@ -635,7 +642,7 @@ describe("기록의 답을 못 받은 뒤", () => {
       expect(await screen.findByText(/다시 누르면 같은 기록인지 확인해요/)).toBeInTheDocument();
       expect(signal?.aborted).toBe(true);
       stuck = false;
-      fireEvent.click(saveButton());
+      record();
       expect(await toast(/김하늘님 제공을 기록했어요/)).toBeInTheDocument();
       expect(sent()[1]!.requestId).toBe(sent()[0]!.requestId);
     } finally {
@@ -664,7 +671,7 @@ describe("기록은 됐는데 답이 오지 않으면", () => {
     });
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"], shouldAdvanceTime: true });
     try {
-      fireEvent.click(saveButton());
+      record();
       await waitFor(() => expect(counter.recorded.size).toBe(1));
       await act(() => vi.advanceTimersByTimeAsync(10_500));
       expect(document.body).not.toHaveTextContent("기록하지 못했어요");
@@ -693,7 +700,7 @@ describe("답을 못 받은 기록이 있는 채 창을 닫거나 새로 고치�
     counter.before = (what) => {
       if (what === "record") throw new TypeError("끊김");
     };
-    fireEvent.click(saveButton());
+    record();
     await screen.findByText(/다시 누르면 같은 기록인지 확인해요/);
     // 못 보낸 변경은 없고 연결도 살아 있다.
     expect(leaving()).toBe(true);
@@ -705,7 +712,7 @@ describe("답을 못 받은 기록이 있는 채 창을 닫거나 새로 고치�
     await choose("박바다");
     expect(leaving()).toBe(true);
     await choose("김하늘");
-    fireEvent.click(saveButton());
+    record();
     await toast(/김하늘님 제공을 기록했어요/);
     expect(leaving()).toBe(false);
   });
@@ -713,7 +720,7 @@ describe("답을 못 받은 기록이 있는 채 창을 닫거나 새로 고치�
   it("기록되지 않은 것으로 확인돼도 묻지 않는다", async () => {
     await unanswered();
     lee({ type: "add_line", visitorId: counter.visitors[0]!.id, productId: milk.id, delta: 1 });
-    fireEvent.click(saveButton());
+    record();
     await screen.findByRole("group", { name: "그사이 담은 것이 바뀌었어요" });
     expect(counter.recorded.size).toBe(0);
     expect(leaving()).toBe(false);
@@ -871,14 +878,14 @@ describe("끊긴 동안 모르는 바코드를 이어 찍으면", () => {
     // 다른 자리에서 등록한 상품이 목록으로 들어온다.
     counter.products = [...counter.products, p];
     await sleep(2_500);
-    fireEvent.click(saveButton());
+    record();
     await waitFor(() => expect(calls.some((c) => c.url === "/api/provisions")).toBe(true));
     scan(p.barcode!);
     expect(await screen.findByText(/새 물품 62[은는] 담지 않았어요/)).toBeInTheDocument();
     expect(shown()).toEqual([["물품01", 1]]);
     counter.before = () => {};
     await act(async () => fail());
-    await waitFor(() => expect(saveButton()).toBeEnabled());
+    await waitFor(() => expect(confirmButton()).toBeEnabled());
     expect(left()).toBeInTheDocument();
     scan(p.barcode!);
     await waitFor(() => expect(shown()).toContainEqual(["새 물품 62", 1]));
@@ -961,6 +968,9 @@ it("고객을 찾아 넣고, 찍고, 기록하고, 다음 고객을 바로 친�
   await user.keyboard(`${rice.barcode}{Enter}${milk.barcode}{Enter}`);
   expect(shown()).toEqual([["물품01", 1], ["물품02", 1]]);
   await user.keyboard("{Control>}{Enter}{/Control}");
+  // 30점이 안 되면 한 번 알리고, 커서는 확인 단추에 있어 Enter로 넘긴다(#99).
+  expect(screen.getByRole("group", { name: "이대로 기록할까요?" })).toHaveTextContent("합계가 1점이에요. 29점 더 담을 수 있어요.");
+  await user.keyboard("{Enter}");
   expect(await toast(/김하늘님 제공을 기록했어요\(1점\)/)).toBeInTheDocument();
   await waitFor(() => expect(search).toHaveFocus());
 });

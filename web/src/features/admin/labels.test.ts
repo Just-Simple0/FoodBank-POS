@@ -2,8 +2,8 @@ import { describe, expect, it } from "vitest";
 import type { Approval, AuditLog, Notification } from "../../api/admin";
 import type { ProvisionRow } from "../../api/stats";
 import { defaultBackupRange, lastYearRange, provisionBackupSheet, visitBackupSheet } from "./backupSheets";
-import { approvalBrief, approvalChanges, approvalDiff, approvalName, approvalSummary, approvalTarget, approvalTypeLabel, auditContent, auditDetail, auditGroupLabel, auditTarget, auditTypeLabel, formatBytes, notificationLabel, notificationText, shortWhen, swapOf, updateRunText } from "./labels";
-import { changeRows, requestSummary } from "../me/requestText";
+import { approvalBrief, approvalChanges, approvalDiff, approvalEffect, approvalName, approvalSummary, approvalTarget, approvalTone, approvalTypeLabel, approvalWho, auditContent, auditDetail, auditGroupLabel, auditTarget, auditTypeLabel, formatBytes, notificationLabel, notificationText, shortWhen, swapOf, updateRunText } from "./labels";
+import { askedText, changeRows, requestSummary, requestTarget, requestTone } from "../me/requestText";
 
 // 모두 지어낸 가짜 데이터.
 
@@ -103,6 +103,24 @@ describe("승인 요청 대상·내용", () => {
     expect(approvalSummary(confirmed)).toBe("고객 → 박구름, 분기 생명사랑 중복 확인함");
   });
 
+  it("생명사랑 표시 요청은 제공한 날의 분기로 들어간다고 알린다(#110)", () => {
+    // 한국 시간으로 12월 31일 23:30
+    const a = approval({ type: "lifelove_add", targetId: 7, payload: { version: 0, summary: { customerName: "김하늘", providedAt: "2026-12-31T14:30:00.000Z" } } });
+    expect([approvalTypeLabel(a.type), approvalTone(a.type)]).toEqual(["생명사랑 표시", "green"]);
+    expect(approvalTarget(a)).toBe("김하늘 · 2026. 12. 31. 23:30");
+    expect(approvalWho(a).name).toBe("김하늘");
+    expect(approvalSummary(a)).toBe("2026년 4분기 생명사랑으로 표시");
+    expect(approvalBrief(a)).toEqual({ text: "2026년 4분기 생명사랑으로 표시", sub: "" });
+    expect(approvalEffect(a)).toMatch(/^승인하면 김하늘 고객의 이 제공이 2026년 4분기 생명사랑으로 들어가요\./);
+    expect(requestTone(a.type)).toBe("green");
+    expect(requestTarget(a).name).toBe("김하늘");
+    expect(requestSummary(a).text).toBe("2026년 4분기 생명사랑으로 표시");
+    expect(askedText(a)).toBe("빠뜨린 생명사랑 표시를 붙여 달라고 했어요. 2026년 4분기로 들어가요.");
+    const confirmed = { ...a, payload: { ...a.payload, confirm: { lifeloveRepeat: true } } };
+    expect(approvalBrief(confirmed).sub).toBe("분기 생명사랑 중복 확인함");
+    expect(askedText(confirmed)).toMatch(/이미 받은 것을 확인하고 보냈어요\.$/);
+  });
+
   it("두 제공의 고객을 맞바꾸는 요청은 두 고객을 함께 보인다(#21)", () => {
     const a = approval({
       type: "provision_update",
@@ -199,6 +217,9 @@ describe("감사 로그 내용", () => {
     expect(auditTypeLabel("provision_export")).toBe("제공 내역 엑셀 내려받기");
     expect(auditDetail(log({ type: "provision_export", data: { ...period, count: 1234 } }))).toBe("2026. 12. 1. ~ 2026. 12. 16. · 1,234건");
     expect(auditDetail(log({ type: "visit_export", data: { ...period, count: 12 } }))).toBe("2026. 12. 1. ~ 2026. 12. 16. · 12명");
+    expect(auditTypeLabel("lifelove_add")).toBe("생명사랑 표시");
+    expect(auditDetail(log({ type: "lifelove_add", data: { provisionId: 7, quarter: "2026-Q4", version: 1 } }))).toBe("2026년 4분기");
+    expect(auditDetail(log({ type: "lifelove_add", data: { quarter: "2026-Q4", lifeloveRepeat: true } }))).toBe("2026년 4분기 · 분기 중복 확인함");
     expect(auditDetail(log({ type: "lifelove_export", data: { quarter: "2026-Q4", count: 3 } }))).toBe("2026년 4분기 · 3건");
     expect(auditDetail(log({ type: "visit_backup", data: { ...period, count: 4 } }))).toBe("2026. 12. 1. ~ 2026. 12. 16. · 4건");
     expect(auditTarget(log({ type: "provision_export", group: "provisions", target: null, data: { ...period, count: 1 } }))).toBe("-");

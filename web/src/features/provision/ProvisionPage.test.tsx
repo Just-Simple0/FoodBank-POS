@@ -136,6 +136,13 @@ const score = (total: string) => screen.getByRole("img", { name: new RegExp(`^(�
 /** 기록 단추 자리의 확인 띠. */
 const recordBar = () => screen.findByRole("group", { name: "이대로 기록할까요?" });
 
+/** 기록을 누르고, 30점이 안 돼 묻는 띠(#99)에서 「이대로 기록」까지 누른다. 띠가 이미 떠 있으면 거기서 누른다. */
+async function record(user: ReturnType<typeof userEvent.setup>) {
+  const save = screen.queryByRole("button", { name: /제공 기록/ });
+  if (save) await user.click(save);
+  await user.click(within(await recordBar()).getByRole("button", { name: "이대로 기록" }));
+}
+
 /** 두 번째로 온 고객. */
 const sea = {
   "GET /api/customers/search?q=%EA%B9%80%EB%B0%94": () => ({ body: { customers: [hit({ id: 8, name: "김바다" })] } }),
@@ -540,11 +547,10 @@ describe("물품 제공", () => {
     const user = await addCustomer();
     await user.type(entry(), "2000000000015{Enter}");
     await screen.findByRole("table", { name: "담은 물품" });
-    const save = screen.getByRole("button", { name: /제공 기록/ });
-    await user.click(save);
+    await record(user);
     expect(await screen.findByText(/다시 누르면 같은 기록인지 확인해요/)).toBeInTheDocument();
-    await waitFor(() => expect(save).toBeEnabled());
-    await user.click(save);
+    await waitFor(() => expect(screen.getByRole("button", { name: "이대로 기록" })).not.toHaveAttribute("aria-busy"));
+    await record(user);
     expect(await screen.findByText("김하늘님 제공을 기록했어요(7점).")).toBeInTheDocument();
     expect(bodies[1]!.requestId).toBe(bodies[0]!.requestId);
   });
@@ -563,13 +569,12 @@ describe("물품 제공", () => {
     const user = await addCustomer();
     await user.type(entry(), "2000000000015{Enter}");
     await screen.findByRole("table", { name: "담은 물품" });
-    const save = screen.getByRole("button", { name: /제공 기록/ });
-    await user.click(save);
-    await waitFor(() => expect(save).toBeEnabled());
-    await user.click(save);
+    await record(user);
+    await waitFor(() => expect(screen.getByRole("button", { name: "이대로 기록" })).not.toHaveAttribute("aria-busy"));
+    await record(user);
     expect((await screen.findAllByText(/다른 자리에서 지워졌어요/)).length).toBeGreaterThan(0);
-    await waitFor(() => expect(save).toBeEnabled());
-    await user.click(save);
+    await waitFor(() => expect(screen.getByRole("button", { name: /제공 기록/ })).toBeEnabled());
+    await record(user);
     expect((await screen.findAllByText("김하늘님 제공을 기록했어요(7점).")).length).toBeGreaterThan(0);
     expect(bodies[1]!.requestId).toBe(bodies[0]!.requestId);
     expect(bodies[2]!.requestId).not.toBe(bodies[0]!.requestId);
@@ -634,6 +639,8 @@ describe("물품 제공", () => {
     const qty = within(table).getByRole("textbox", { name: /쌀 4kg/ });
     await user.clear(qty);
     await user.type(qty, "3{Control>}{Enter}{/Control}");
+    expect(await recordBar()).toHaveTextContent("합계가 21점이에요. 9점 더 담을 수 있어요.");
+    await user.keyboard("{Enter}");
     expect(await screen.findByText("김하늘님 제공을 기록했어요(21점).")).toBeInTheDocument();
     expect(body!.items).toEqual([{ productId: 1, quantity: 3 }]);
   });
@@ -812,7 +819,7 @@ describe("이번 제공 비고(#33)", () => {
     // 비고 칸에서 친 숫자는 상품 칸으로 가지 않는다.
     await user.type(noteBox(), "2");
     expect(noteBox()).toHaveValue("  쌀은 다음 방문 때 드리기로 함 2");
-    await user.click(screen.getByRole("button", { name: /제공 기록/ }));
+    await record(user);
     await waitFor(() => expect(sent?.note).toBe("쌀은 다음 방문 때 드리기로 함 2"));
   });
 
@@ -831,7 +838,7 @@ describe("이번 제공 비고(#33)", () => {
     // 치기를 멈추면 다른 PC에도 보인다.
     await waitFor(() => expect(counter.visitors[0]!.note).toBe("다음에 두부"));
     await user.clear(noteBox());
-    await user.click(screen.getByRole("button", { name: /제공 기록/ }));
+    await record(user);
     await waitFor(() => expect(sent?.note).toBe(""));
   });
 
@@ -1001,7 +1008,7 @@ describe("고객이 이어서 올 때", () => {
     const user = await addCustomer();
     await user.type(entry(), "2000000000015{Enter}");
     await screen.findByRole("table", { name: "담은 물품" });
-    await user.click(screen.getByRole("button", { name: /제공 기록/ }));
+    await record(user);
     const box = await customerBox();
     await user.type(box, "2000000000015{Enter}");
     const note = "기록하는 중이라 아직 담지 않았어요. 끝난 뒤에 다시 찍어 주세요.";
@@ -1196,11 +1203,12 @@ describe("이대로 기록할까요 띠(PRV-04)", () => {
     const user = await addCustomer();
     await user.type(entry(), "2000000000015{Enter}");
     await screen.findByRole("table", { name: "담은 물품" });
-    await user.click(screen.getByRole("button", { name: /제공 기록/ }));
+    await record(user);
     await waitFor(() => expect(ids).toHaveLength(1));
     await user.type(await screen.findByRole("textbox", { name: /이번 제공 비고/ }), "문 앞에 둠");
     for (const n of [2, 3, 4]) {
-      await user.click(await screen.findByRole("button", { name: /제공 기록/ }));
+      await waitFor(() => expect(screen.getByRole("button", { name: "이대로 기록" })).not.toHaveAttribute("aria-busy"));
+      await record(user);
       await waitFor(() => expect(ids).toHaveLength(n));
     }
     expect((await screen.findAllByText(/비고는 처음 적은 대로예요/)).length).toBeGreaterThan(0);
@@ -1262,6 +1270,10 @@ describe("이대로 기록할까요 띠(PRV-04)", () => {
     await user.click(screen.getByRole("button", { name: "봉지라면 하나 빼기" }));
     expect((await screen.findAllByText("확인하는 사이 담은 내용이 바뀌었어요. 다시 기록해 주세요.")).length).toBeGreaterThan(0);
     expect(screen.getByRole("button", { name: /제공 기록 · 4점/ })).toBeEnabled();
+    // 다시 누르면 그 알림은 거둔다. 기록된 뒤에도 남아 또 누르게 하지 않는다
+    await user.keyboard("{Control>}{Enter}{/Control}");
+    await recordBar();
+    await waitFor(() => expect([...document.querySelectorAll("[data-sonner-toast]")].filter((t) => t.textContent!.includes("다시 기록해 주세요") && t.getAttribute("data-removed") !== "true")).toHaveLength(0), { timeout: 800 });
   });
 
   it("띠가 떠 있는 동안 비고를 적을 수 있고, 적은 비고로 기록한다", async () => {
@@ -1275,6 +1287,134 @@ describe("이대로 기록할까요 띠(PRV-04)", () => {
     expect(notes).toHaveLength(0);
     await user.keyboard("{Enter}");
     await waitFor(() => expect(notes).toEqual(["담당자 판단"]));
+  });
+});
+
+describe("30점이 안 될 때 한 번 알리기(#99)", () => {
+  const TUNA_BAR = TUNA.barcode!;
+  const bar = () => screen.queryByRole("group", { name: "이대로 기록할까요?" });
+  const press = (user: ReturnType<typeof userEvent.setup>) => user.keyboard("{Control>}{Enter}{/Control}");
+  /** 쌀 7점을 quantity만큼 담아 둔다. sent는 보낸 확인. */
+  async function filled(quantity: number, extra: Parameters<typeof routes>[0] = {}) {
+    const sent: { confirm: unknown }[] = [];
+    routes({
+      "POST /api/provisions": (init) => {
+        sent.push(JSON.parse(String(init?.body)));
+        return { status: 201, body: { provision: { id: 1, total: 7 } } };
+      },
+      ...extra,
+    });
+    counter.products.push(TUNA);
+    counter.wait(7, [[rice, quantity]]);
+    const user = userEvent.setup();
+    renderApp("/provision");
+    await choose(user, "김하늘");
+    await waitFor(() => expect(entry()).toHaveFocus());
+    await waitFor(() => expect(screen.getByRole("button", { name: /^제공 기록 ·/ })).toBeEnabled());
+    return { user, sent };
+  }
+
+  it("합계와 더 담을 수 있는 점수를 보이고, Esc로 돌아가고 Enter로 기록한다", async () => {
+    const { user, sent } = await filled(1);
+    await user.type(entry(), `${TUNA_BAR}{Enter}`);
+    await press(user);
+    expect(within(bar()!).getAllByRole("listitem").map((l) => l.textContent)).toEqual(["합계가 9.5점이에요. 20.5점 더 담을 수 있어요."]);
+    expect(within(bar()!).getByRole("button", { name: "이대로 기록" })).toHaveFocus();
+    expect(sent).toHaveLength(0);
+    await user.keyboard("{Escape}");
+    expect(bar()).toBeNull();
+    await waitFor(() => expect(entry()).toHaveFocus());
+    await press(user);
+    // 누르고 있어 되풀이된 Enter로는 넘어가지 않는다.
+    fireEvent.keyDown(document.activeElement!, { key: "Enter", repeat: true });
+    expect(sent).toHaveLength(0);
+    await user.keyboard("{Enter}");
+    expect(await screen.findByText(/김하늘님 제공을 기록했어요/)).toBeInTheDocument();
+    // 서버에는 따로 확인했다고 하지 않는다(서버에는 이 규칙이 없다).
+    expect(sent.map((b) => b.confirm)).toEqual([{}]);
+  });
+
+  it("30점을 꽉 채웠으면 묻지 않는다", async () => {
+    const { user, sent } = await filled(4);
+    await user.type(entry(), "봉지라면");
+    await user.click(await screen.findByRole("option", { name: /봉지라면/ }));
+    expect(score("30")).toBeInTheDocument();
+    await press(user);
+    expect(await screen.findByText(/김하늘님 제공을 기록했어요/)).toBeInTheDocument();
+    expect(sent).toHaveLength(1);
+  });
+
+  it("분류 한도와 생명사랑 경고가 있으면 띠 하나에 함께 묻는다", async () => {
+    const { user, sent } = await filled(3, {
+      "GET /api/customers/7/provision-status": () => ({ body: status({ lifeloveThisQuarter: true }) }),
+      "GET /api/category-policies": () => ({ body: { policies: [{ category: "곡류", mode: "category", limit: 2, active: true }] } }),
+    });
+    await user.click(screen.getByRole("checkbox", { name: /생명사랑/ }));
+    await press(user);
+    expect(within(await recordBar()).getAllByRole("listitem").map((l) => l.textContent)).toEqual([
+      expect.stringContaining("곡류가 한도보다 1개 많아요"),
+      expect.stringContaining("이미 생명사랑을 받았어요"),
+      "합계가 21점이에요. 9점 더 담을 수 있어요.",
+    ]);
+    await user.keyboard("{Enter}");
+    expect(await screen.findByText(/김하늘님 제공을 기록했어요/)).toBeInTheDocument();
+    expect(sent).toHaveLength(1);
+    expect(sent[0]!.confirm).toMatchObject({ lifeloveRepeat: true, categoryLimits: [expect.objectContaining({ category: "곡류" })] });
+  });
+
+  it("띠가 뜬 채 바코드를 찍으면 리더기의 Enter로 기록되지 않고 상품이 담긴다. 다시 누르면 바뀐 점수로 묻는다", async () => {
+    const { user, sent } = await filled(1);
+    for (const total of ["9.5", "12"]) {
+      await press(user);
+      expect(within(bar()!).getByRole("button", { name: "이대로 기록" })).toHaveFocus();
+      await user.keyboard(`${TUNA_BAR}{Enter}`);
+      expect(score(total)).toBeInTheDocument();
+      await waitFor(() => expect(bar()).toBeNull());
+      expect(entry()).toHaveFocus();
+      expect(entry()).toHaveValue("");
+    }
+    // 잘못 읽힌 바코드는 담기지 않고, 띠도 넘어가지 않는다.
+    await press(user);
+    await user.keyboard("2000000099027{Enter}");
+    expect(bar()).toHaveTextContent("합계가 12점이에요. 18점 더 담을 수 있어요.");
+    expect(sent).toHaveLength(0);
+    expect(counter.recorded.size).toBe(0);
+  });
+
+  it("바코드가 찍히는 중에 서버가 물어 띠가 떠도 커서를 빼앗지 않는다", async () => {
+    let answer!: () => void;
+    const gate = new Promise<void>((r) => (answer = r));
+    const { user, sent } = await filled(1, {
+      "POST /api/provisions": async (init) => {
+        sent.push(JSON.parse(String(init?.body)));
+        await gate;
+        return { status: 409, body: { error: "CONFIRM_REQUIRED", message: "확인이 필요한 내용이 있어요.", details: { violations: [], lifeloveRepeat: { quarter: "2026-Q4" } } } };
+      },
+    });
+    await press(user);
+    await user.keyboard("{Enter}");
+    await waitFor(() => expect(sent).toHaveLength(1));
+    await user.keyboard(TUNA_BAR.slice(0, 12));
+    fireEvent.keyDown(entry(), { key: TUNA_BAR[12] });
+    fireEvent.change(entry(), { target: { value: TUNA_BAR } });
+    await act(async () => answer());
+    expect(await screen.findByText(/이미 생명사랑을 받았어요/)).toBeInTheDocument();
+    expect(entry()).toHaveFocus();
+    await user.keyboard("{Enter}");
+    expect(score("9.5")).toBeInTheDocument();
+    expect(sent).toHaveLength(1);
+  });
+
+  it("「제공 기록」을 두 번 누른 둘째 누르기는 그 자리에 뜬 확인 단추를 누르지 않는다", async () => {
+    const { sent } = await filled(1);
+    fireEvent.click(screen.getByRole("button", { name: /^제공 기록 ·/ }), { detail: 1 });
+    fireEvent.click(within(bar()!).getByRole("button", { name: "이대로 기록" }), { detail: 2 });
+    // 천천히 두 번 눌러도(브라우저는 0.5초까지 두 번 누른 것으로 본다) 같다.
+    await new Promise((r) => setTimeout(r, 450));
+    fireEvent.click(within(bar()!).getByRole("button", { name: "이대로 기록" }), { detail: 2 });
+    await new Promise((r) => setTimeout(r, 30));
+    expect(sent).toHaveLength(0);
+    expect(bar()).toBeInTheDocument();
   });
 });
 
@@ -1300,7 +1440,7 @@ describe("막혔을 때 알림음(#40)", () => {
     await user.type(entry(), "2000000000016{Enter}");
     expect(rings()).toBe(2);
     await user.clear(entry());
-    await user.click(screen.getByRole("button", { name: /제공 기록/ }));
+    await record(user);
     expect(await screen.findByText("김하늘님 제공을 기록했어요(7.5점).")).toBeInTheDocument();
     expect(rings()).toBe(2);
   });
@@ -1652,6 +1792,8 @@ describe("물품 교환", () => {
     await user.click(screen.getByRole("button", { name: /교환 기록 · 9점 → 12점/ }));
     expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument();
     expect(await recordBar()).toHaveTextContent("라면이 한도보다 1개 많아요(3개 · 한도 2개).");
+    // 덜 담은 것을 알리는 글(#99)은 창구에만 있다.
+    expect(await recordBar()).not.toHaveTextContent("더 담을 수 있어요");
     await user.keyboard("{Enter}");
     expect((await screen.findAllByText(/그사이 다른 자리에서 이 제공을 바꿨어요/)).length).toBeGreaterThan(0);
     expect(sent!.confirm).toEqual({ categoryLimits: [{ category: "라면", mode: "category", limit: 2, quantity: 3 }] });
@@ -1719,11 +1861,13 @@ describe("창구에서 손이 미끄러질 때", () => {
     { id: 7, name: "김하늘", lines: [line(ramen)] },
     { id: 8, name: "박바다", lines: [line(milk)] },
   ];
+  /** 둘 다 30점이라 묻지 않고 바로 기록한다. */
+  const full = two.map((v) => ({ ...v, lines: [line(milk, 30)] }));
   const ctrlEnter = (repeat = false) => fireEvent.keyDown(document.activeElement!, { key: "Enter", ctrlKey: true, repeat });
   const ids = (sent: { customerId: number }[]) => sent.map((s) => s.customerId);
 
   it("기록하면 다음 고객을 저절로 고르지 않고 찾기 칸으로 간다. 한 번 더 누르거나 누르고 있어도 다음 고객까지 기록하지 않는다", async () => {
-    const { sent, user } = await openWith(two);
+    const { sent, user } = await openWith(full);
     ctrlEnter(true);
     expect(sent).toHaveLength(0);
     ctrlEnter();
@@ -1742,7 +1886,7 @@ describe("창구에서 손이 미끄러질 때", () => {
   });
 
   it("「제공 기록」을 두 번 눌러도 한 번만 보내고, 둘째 누르기가 다음 고객에게 가지 않는다", async () => {
-    const { sent } = await openWith(two);
+    const { sent } = await openWith(full);
     const save = screen.getByRole("button", { name: /^제공 기록 ·/ });
     fireEvent.click(save, { detail: 1 });
     fireEvent.click(save, { detail: 2 });
@@ -1774,9 +1918,11 @@ describe("창구에서 손이 미끄러질 때", () => {
       },
     });
     ctrlEnter();
+    fireEvent.click(within(await recordBar()).getByRole("button", { name: "이대로 기록" }));
     const bar = await screen.findByRole("group", { name: "그사이 담은 것이 바뀌었어요" });
     expect(bar).toHaveTextContent("봉지라면 2점 → 3점");
     expect(bar).toHaveTextContent("합계 2점 → 3점");
+    expect(bar).toHaveTextContent("합계가 3점이에요. 27점 더 담을 수 있어요.");
     expect(within(bar).getByRole("button", { name: "바뀐 대로 기록" })).toHaveFocus();
     fireEvent.click(within(bar).getByRole("button", { name: "바뀐 대로 기록" }));
     expect(await screen.findByText("김하늘님 제공을 기록했어요(3점).")).toBeInTheDocument();

@@ -1,7 +1,7 @@
 import type { ColumnDef, SortingState } from "@tanstack/react-table";
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from "react";
 import { Navigate, useLocation, useMatch, useSearchParams, type BlockerFunction } from "react-router";
-import { exportCustomers, STATUSES, useCustomerList, type CustomerStatus, type CustomerView, type ListParams, type SortKey } from "../../api/customers";
+import { customersKey, exportCustomers, STATUSES, useCustomerList, type CustomerStatus, type CustomerView, type ListParams, type SortKey } from "../../api/customers";
 import { useActiveMe } from "../../app/Gate";
 import { Button, IconButton } from "../../components/Button";
 import { DataTable, useRowPlace } from "../../components/DataTable";
@@ -19,6 +19,7 @@ import { useJustAdded } from "../../lib/addMany";
 import { cn } from "../../lib/cn";
 import { formatDay, formatPhone, todayKst } from "../../lib/format";
 import { josa } from "../../lib/josa";
+import { useSearchAgain } from "../../lib/useSearchAgain";
 import { useSlashFocus } from "../../lib/useSlashFocus";
 import { useKeepSaved } from "../../lib/savedRows";
 import { CustomerEditor, type EditorTarget } from "./CustomerEditor";
@@ -113,7 +114,8 @@ function CustomerList({ target, fromImport }: { target: EditorTarget | null; /**
     latestUpdate.current = update;
   });
 
-  // 검색어는 잠깐 멈췄을 때 주소에 반영한다.
+  // 검색어는 잠깐 멈췄을 때 주소에 반영한다. 같은 말로 다시 찾으면(Enter) 새로 받는다.
+  const fresh = useSearchAgain([...customersKey, "list"]);
   const [q, setQ] = useState(params.q);
   const lastUrlQ = useRef(params.q);
   useEffect(() => {
@@ -126,6 +128,7 @@ function CustomerList({ target, fromImport }: { target: EditorTarget | null; /**
   useEffect(() => {
     if (q.trim() === params.q) return;
     const t = setTimeout(() => {
+      fresh.forget(q.trim());
       lastUrlQ.current = q.trim();
       latestUpdate.current({ q: q.trim() });
     }, 250);
@@ -238,10 +241,22 @@ function CustomerList({ target, fromImport }: { target: EditorTarget | null; /**
         cell: ({ row }) => <span className="block truncate">{row.original.region1}</span>,
       },
       !split && {
+        id: "address",
+        header: "주소",
+        enableSorting: false,
+        // 창이 좁아지면 주소, 이용자분류, 비고, 이용자구분 순으로 감춘다. 비고에 늘 110px 넘게 남는 폭만 쓴다.
+        meta: { className: manager ? "w-[150px] min-[1900px]:w-[168px] max-[1699px]:hidden" : "w-[148px] min-[1440px]:w-[200px] min-[1700px]:w-[320px] max-[1279px]:hidden" },
+        cell: ({ row }) => (
+          <span className="block truncate" title={row.original.address || undefined}>
+            {row.original.address}
+          </span>
+        ),
+      },
+      !split && {
         id: "phone",
         header: "전화번호",
         enableSorting: false,
-        meta: { className: "w-[148px] min-[1800px]:w-[170px]" },
+        meta: { className: "w-[148px] min-[1900px]:w-[170px]" },
         cell: ({ row: { original: c } }) => (
           // 보조 번호만 있는 분은 그 번호를 보인다. 연락할 길이 있는데 "없음"이면 다시 묻게 된다.
           <span className="num whitespace-nowrap">{c.phonePrimary || c.phoneSecondary ? formatPhone(c.phonePrimary || c.phoneSecondary) : <span className="text-mut">없음</span>}</span>
@@ -252,8 +267,20 @@ function CustomerList({ target, fromImport }: { target: EditorTarget | null; /**
           id: "type",
           header: "이용자구분",
           enableSorting: false,
-          meta: { className: "w-[194px] min-[1800px]:w-[210px] max-[1279px]:hidden" },
+          meta: { className: "w-[194px] min-[1900px]:w-[210px] max-[1279px]:hidden" },
           cell: ({ row }) => <span className="block truncate">{row.original.userType}</span>,
+        },
+      !split &&
+        manager && {
+          id: "category",
+          header: "이용자분류",
+          enableSorting: false,
+          meta: { className: "w-[128px] max-[1529px]:hidden" },
+          cell: ({ row }) => (
+            <span className="block truncate" title={row.original.category || undefined}>
+              {row.original.category}
+            </span>
+          ),
         },
       !split && {
         id: "note",
@@ -271,7 +298,7 @@ function CustomerList({ target, fromImport }: { target: EditorTarget | null; /**
         accessorKey: "lastVisit",
         header: "최근 방문",
         // 비고가 숨는 좁은 창과 판이 열린 때는 이 열이 남는 자리를 갖는다.
-        meta: { className: split ? "max-[1439px]:hidden" : cn("min-[1800px]:w-[150px]", manager ? "min-[1440px]:w-[132px]" : "min-[1200px]:w-[132px]") },
+        meta: { className: split ? "max-[1439px]:hidden" : cn("min-[1900px]:w-[150px]", manager ? "min-[1440px]:w-[132px]" : "min-[1200px]:w-[132px]") },
         cell: ({ row: { original: c } }) => (
           <span className="num whitespace-nowrap">{c.lastVisit ? formatDay(c.lastVisit) : <span className="text-mut">기록 없음</span>}</span>
         ),
@@ -387,7 +414,9 @@ function CustomerList({ target, fromImport }: { target: EditorTarget | null; /**
               value={q}
               onChange={(e) => setQ(e.target.value)}
               onKeyDown={(e) => {
-                if (e.nativeEvent.isComposing || e.key !== "ArrowDown") return;
+                if (e.nativeEvent.isComposing) return;
+                if (e.key === "Enter" && !e.repeat && q.trim() === params.q) fresh.again();
+                if (e.key !== "ArrowDown") return;
                 e.preventDefault();
                 focusRows.current?.();
               }}
@@ -410,7 +439,7 @@ function CustomerList({ target, fromImport }: { target: EditorTarget | null; /**
         </div>
 
         <div ref={listRef} className="flex min-h-0 flex-1 flex-col">
-          {list.isError && !data ? (
+          {list.isError && !data?.total ? (
             <StateCard>
               <ErrorBox title="고객 목록을 불러오지 못했어요" onRetry={() => void list.refetch()} retrying={list.isFetching} />
             </StateCard>

@@ -149,6 +149,91 @@ describe("줄 옮기고 열기", () => {
     expect(focus.current!("없는 줄")).toBe(false);
   });
 
+  it("줄 단추는 마우스와 키보드 가운데 마지막에 쓴 쪽의 한 줄에만 보이게 적어 둔다(#111)", async () => {
+    const user = userEvent.setup();
+    const focus: { current: ((id?: string) => boolean | void) | null } = { current: null };
+    render(<DataTable label="표" columns={columns} data={rows.slice(0, 3)} getRowId={(r) => String(r.id)} rowNav focusRowsRef={focus} footExtra={<button type="button">밖</button>} />);
+    const [first, second, third] = bodyRows();
+    const body = first!.parentElement!;
+    // 쓴 적이 없거나 마우스면 올라간 줄에
+    expect(body).not.toHaveAttribute("data-by-key");
+    await user.click(second!);
+    expect(second).toHaveFocus();
+    expect(body).not.toHaveAttribute("data-by-key");
+    await user.keyboard("{ArrowDown}");
+    expect(third).toHaveFocus();
+    expect(body).toHaveAttribute("data-by-key");
+    // 표가 넘어가 멈춘 마우스 밑의 줄이 바뀐 것(움직인 거리 0)은 마우스를 쓴 것이 아니다
+    const move = (by: number) => {
+      const e = new MouseEvent("mousemove", { bubbles: true });
+      Object.defineProperties(e, { movementX: { value: by }, movementY: { value: 0 } });
+      fireEvent(first!, e);
+    };
+    move(0);
+    expect(body).toHaveAttribute("data-by-key");
+    move(3);
+    expect(body).not.toHaveAttribute("data-by-key");
+    // 표 밖에서 키보드로 들어온 것(찾기 칸의 ↓, 닫은 창)도 키보드다
+    await user.click(screen.getByRole("button", { name: "밖" }));
+    await user.keyboard("{ArrowDown}");
+    act(() => void focus.current!());
+    expect(body).toHaveAttribute("data-by-key");
+    await user.pointer({ target: second!, keys: "[MouseLeft]" });
+    expect(body).not.toHaveAttribute("data-by-key");
+  });
+
+  it("줄 단추에 초점을 둔 채 마우스로 다른 줄에 가면, 감춰진 단추 대신 그 줄이 초점을 받는다(#111)", async () => {
+    const user = userEvent.setup();
+    const onDelete = vi.fn();
+    const buttons = col.display({ id: "act", cell: ({ row }) => <span className="row-buttons"><button type="button" onClick={() => onDelete(row.id)}>지우기</button></span> });
+    const withButton = [...columns, buttons];
+    render(<DataTable label="표" columns={withButton} data={rows.slice(0, 3)} getRowId={(r) => String(r.id)} rowNav />);
+    const [first, second] = bodyRows();
+    const move = (el: Element) => {
+      const e = new MouseEvent("mousemove", { bubbles: true });
+      Object.defineProperties(e, { movementX: { value: 3 }, movementY: { value: 0 } });
+      fireEvent(el, e);
+    };
+    const button = within(first!).getByRole("button");
+    await user.tab();
+    while (document.activeElement !== button) await user.tab();
+    // 같은 줄 안에서는 단추가 그대로 보이니 옮기지 않는다
+    move(first!);
+    expect(button).toHaveFocus();
+    move(second!);
+    expect(first).toHaveFocus();
+    expect(second!.parentElement).not.toHaveAttribute("data-by-key");
+    await user.keyboard("{Enter}");
+    expect(onDelete).not.toHaveBeenCalled();
+    // 같은 줄 안에서 움직이다가 표 밖으로 바로 나가도 마찬가지다
+    act(() => button.focus());
+    move(first!);
+    expect(button).toHaveFocus();
+    fireEvent.mouseLeave(first!.parentElement!);
+    expect(first).toHaveFocus();
+    // 마우스로 닫은 창이 초점을 단추에 돌려줄 때도
+    await user.click(document.body);
+    act(() => button.focus());
+    expect(first).toHaveFocus();
+    // 단추를 마우스로 누르면 그대로 눌린다
+    await user.click(button);
+    expect(onDelete).toHaveBeenCalledTimes(1);
+    expect(button).toHaveFocus();
+  });
+
+  it("마우스로 누른 줄도 고른 줄로 보이고, 글쇠는 마우스를 옮긴 뒤에도 그 줄에 움직인다(#111)", async () => {
+    const user = userEvent.setup();
+    const onRowKey = vi.fn();
+    render(<DataTable label="표" columns={columns} data={rows.slice(0, 3)} getRowId={(r) => String(r.id)} rowNav onRowKey={onRowKey} />);
+    const [first, second] = bodyRows();
+    await user.click(second!);
+    await user.hover(first!);
+    expect(second).toHaveFocus();
+    expect(second).toHaveClass("focus:not-focus-visible:bg-sprout");
+    await user.keyboard("{Delete}");
+    expect(onRowKey).toHaveBeenLastCalledWith(expect.objectContaining({ key: "Delete" }), rows[1]);
+  });
+
   it("Enter를 누르고 있어 되풀이된 것으로는 다시 열지 않는다", () => {
     const onOpenRow = vi.fn();
     render(<DataTable label="표" columns={columns} data={rows.slice(0, 3)} onOpenRow={onOpenRow} />);

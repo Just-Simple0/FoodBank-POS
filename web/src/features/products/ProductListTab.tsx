@@ -1,7 +1,7 @@
 import type { ColumnDef, SortingState } from "@tanstack/react-table";
 import { useEffect, useMemo, useRef, useState, type RefObject } from "react";
 import { useLocation, useNavigate, useSearchParams } from "react-router";
-import { DEFAULT_PRODUCT_SORT, exportProducts, useProductList, type ProductListParams, type ProductSort, type ProductView } from "../../api/products";
+import { DEFAULT_PRODUCT_SORT, exportProducts, productsKey, useProductList, type ProductListParams, type ProductSort, type ProductView } from "../../api/products";
 import { useCategories } from "../../api/provision";
 import { Button, IconButton } from "../../components/Button";
 import { CategoryTag } from "../../components/CategoryTag";
@@ -20,6 +20,7 @@ import { cn } from "../../lib/cn";
 import { formatCount, formatDay, todayKst } from "../../lib/format";
 import { particle } from "../../lib/josa";
 import { formatPoints } from "../../lib/points";
+import { useSearchAgain } from "../../lib/useSearchAgain";
 import { useSlashFocus } from "../../lib/useSlashFocus";
 import { useKeepSaved } from "../../lib/savedRows";
 import { isStoreBarcode } from "./ean";
@@ -174,7 +175,8 @@ export function ProductListTab({
   }
 
   // ── 찾기 ──
-  // 검색어는 잠깐 멈췄을 때 주소에 반영한다. Enter(바코드 리더기)는 바로.
+  // 검색어는 잠깐 멈췄을 때 주소에 반영한다. Enter(바코드 리더기)는 바로. 같은 바코드를 또 찍으면 그사이 등록됐을 수 있으니 새로 받는다.
+  const fresh = useSearchAgain([...productsKey, "list"]);
   const [q, setQ] = useState(params.q);
   const lastUrlQ = useRef(params.q);
   useEffect(() => {
@@ -184,6 +186,7 @@ export function ProductListTab({
     }
   }, [params.q]);
   function search(value: string) {
+    fresh.forget(value);
     lastUrlQ.current = value;
     latestUpdate.current({ q: value });
   }
@@ -339,7 +342,8 @@ export function ProductListTab({
     ) : undefined;
 
   let body;
-  if (list.isError && !data) {
+  // 다시 찾다가 못 받았는데 앞의 답으로 "없어요"라고 하지 않는다.
+  if (list.isError && !data?.total) {
     body = (
       <StateCard>
         <ErrorBox title="상품 목록을 불러오지 못했어요" onRetry={() => void list.refetch()} retrying={list.isFetching} />
@@ -347,7 +351,7 @@ export function ProductListTab({
     );
   } else if (data && data.total === 0) {
     body = (
-      <StateCard>
+      <StateCard busy={list.isFetching}>
         {asked.q ? (
           <EmptyState
             title={`‘${asked.q}’${particle(asked.q, "(으)로")} 찾은 상품이 없어요`}
@@ -485,6 +489,7 @@ export function ProductListTab({
               if (e.key === "Enter") {
                 e.preventDefault();
                 if (q.trim() !== params.q) search(q.trim());
+                else if (!e.repeat) fresh.again();
                 // 이어서 찍은 바코드가 앞의 것 뒤에 붙지 않게 골라 둔다.
                 e.currentTarget.select();
               } else if (e.key === "ArrowDown") {

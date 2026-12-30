@@ -43,13 +43,13 @@ const MANAGER_COLS = `,
                 SELECT jsonb_agg(jsonb_build_object('id', b.id, 'name', b.payload->'customer'->>'name', 'status', b.status) ORDER BY b.id) FROM approvals b
                  WHERE b.type = 'customer_add' AND b.requested_by = a.requested_by AND b.requested_at = a.requested_at
               ) END AS batch,
-              CASE WHEN a.type IN ('provision_update', 'provision_delete', 'lifelove_delete') THEN (
+              CASE WHEN a.type IN ('provision_update', 'provision_delete', 'lifelove_add', 'lifelove_delete') THEN (
                 SELECT jsonb_build_object('handledBy', p.handled_by, 'handlerName', ${handlerNameSql("p.handled_by")}, 'total', p.total, 'items',
                          COALESCE((SELECT jsonb_agg(jsonb_build_object('name', i.name, 'quantity', i.quantity) ORDER BY i.id) FROM provision_items i WHERE i.provision_id = p.id), '[]'::jsonb))
                   FROM provisions p WHERE p.id = ${TARGET_ID}
               ) END AS provision,
               CASE WHEN a.type IN ('customer_update', 'customer_delete') THEN tc.id IS NULL
-                   WHEN a.type IN ('provision_update', 'provision_delete', 'lifelove_delete') THEN NOT EXISTS (SELECT 1 FROM provisions p WHERE p.id = ${TARGET_ID})
+                   WHEN a.type IN ('provision_update', 'provision_delete', 'lifelove_add', 'lifelove_delete') THEN NOT EXISTS (SELECT 1 FROM provisions p WHERE p.id = ${TARGET_ID})
                      -- 맞바꾸는 요청은 상대 제공이 지워져도 승인할 수 없다.
                      OR (a.payload->'swap' IS NOT NULL AND NOT EXISTS (SELECT 1 FROM provisions p WHERE p.id = (a.payload->'swap'->>'id')::bigint))
                    WHEN a.type = 'product_delete' THEN NOT EXISTS (SELECT 1 FROM products p WHERE p.id = ${TARGET_ID})

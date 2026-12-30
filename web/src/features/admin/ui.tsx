@@ -150,7 +150,7 @@ export function PickBar({ label, count, unit, message, hint, onClear, disabled, 
   );
 }
 
-/** 키보드로 고른 줄과 마우스가 올라간 줄에만 보이는 줄 끝 단추 묶음. */
+/** 마우스가 올라간 줄이나 키보드로 고른 줄, 마지막에 쓴 쪽의 한 줄에만 보이는 줄 끝 단추 묶음. */
 export function RowActions({ children }: { children: ReactNode }) {
   return <span className="row-buttons inline-flex justify-end gap-2 whitespace-nowrap">{children}</span>;
 }
