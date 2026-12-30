@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
+import { randomUUID } from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -497,6 +498,69 @@ describe("시험용 합성 데이터", () => {
     assert.match(demoInstallProblem({ fromShell: false, marked: false })!, /시험 설치가 아니라/);
     assert.match(demoInstallProblem({ fromShell: false, marked: "unreadable" })!, /읽지 못해/);
     assert.match(demoInstallProblem({ fromShell: true, marked: true })!, /DATABASE_URL을 지우고/);
+  });
+});
+
+describe("영업 중에 옮기는 날", () => {
+  it("그날 아침 예전 앱에 적은 제공이 오늘 기록으로 보이고, 이번 달 중복 막기에도 걸린다", async () => {
+    const at = (kst: string) => new Date(`${kst}+09:00`);
+    const now = at("2026-12-31T11:30:00");
+    const db = await createTestDb();
+    try {
+      await db.pool.query("INSERT INTO users(tailscale_login, display_name, role, status, approved_at) VALUES ('manager@example.com', '관리 나', 'manager', 'active', now())");
+      const dir = path.join(tmp(), "export");
+      writeDemoExport(dir, NOW);
+      const lines = (f: string) => fs.readFileSync(path.join(dir, `${f}.jsonl`), "utf8").trim().split("\n").map((l) => JSON.parse(l) as Record<string, unknown>);
+      const save = (f: string, docs: unknown[]) => fs.writeFileSync(path.join(dir, `${f}.jsonl`), docs.map((d) => JSON.stringify(d)).join("\n") + "\n");
+      const provisions = lines("provisions");
+      const visits = lines("visits");
+      const customers = lines("customers");
+      const cameInDec = new Set(visits.filter((v) => String(v.dateKey).startsWith("2026-12")).map((v) => v.customerId));
+      const fresh = customers.filter((c) => c.status === "지원" && !cameInDec.has(c._id));
+      // 08:40은 UTC로 전날이라, 예전 앱이 고객 문서의 방문 날짜를 하루 앞으로 적던 때다.
+      const [early, later, none] = [fresh[0]!, fresh[1]!, fresh[2]!];
+      for (const [c, time, mapDay] of [[early, "2026-12-31T08:40:00", "2026-12-30"], [later, "2026-12-31T10:20:00", "2026-12-31"]] as const) {
+        const ts = { __ts: at(time).toISOString() };
+        provisions.push({ ...provisions.at(-1)!, _id: `아침_${String(c._id)}`, customerId: c._id, customerName: c.name, customerBirth: c.birth, timestamp: ts, quarterKey: "2026-Q4" });
+        visits.push({ _id: `2026-12-31_${String(c._id)}`, day: 20261231, dateKey: "2026-12-31", customerId: c._id, customerName: c.name, periodKey: "26-27", createdAt: ts, createdBy: "demoStaff1" });
+        const map = (c.visits ?? {}) as Record<string, string[]>;
+        c.visits = { ...map, "26-27": [...(map["26-27"] ?? []), mapDay] };
+      }
+      save("provisions", provisions);
+      save("visits", visits);
+      save("customers", customers);
+      syncManifest(dir, false);
+      const r = await importLegacy(db.pool, dir, now);
+      assert.deepEqual(Object.keys(r.issues), ["visits.customer_map_utc_day_merged"]);
+      const checks = await verifyLegacy(db.pool, dir, { sample: 150, now });
+      assert.deepEqual(checks.filter((c) => !c.ok && !c.info).map((c) => c.name), []);
+
+      const cookie = await signIn(db.pool, "manager@example.com");
+      const appAt = (d: Date) => createApp({ pool: db.pool, origin: "local", logError: () => undefined, now: () => d, holidays: async () => [] });
+      const idOf = async (c: Record<string, unknown>) => (await db.pool.query<{ id: number }>("SELECT id FROM customers WHERE legacy_id = $1", [c._id])).rows[0]!.id;
+      const productId = (await db.pool.query<{ id: number }>("SELECT id FROM products WHERE price = 1 ORDER BY id LIMIT 1")).rows[0]!.id;
+      const provide = (d: Date, customerId: number) =>
+        request(appAt(d)).post("/api/provisions").set("Cookie", cookie).set("X-Requested-With", "pos").send({ customerId, items: [{ productId, quantity: 1 }], requestId: randomUUID() });
+      for (const c of [early, later]) {
+        const id = await idOf(c);
+        const s = await request(appAt(now)).get(`/api/customers/${id}/provision-status`).set("Cookie", cookie);
+        assert.equal(s.body.visitedThisMonth, "2026-12-31");
+        const again = await provide(now, id);
+        assert.deepEqual([again.status, again.body.error], [409, "MONTHLY_LIMIT"]);
+      }
+      // 옮기는 동안 종이에 적어 둔 고객은 새 앱에서 기록한다. 셋 다 오늘 방문으로 센다.
+      const third = await provide(now, await idOf(none));
+      assert.equal(third.status, 201, JSON.stringify(third.body));
+      const { rows } = await db.pool.query<{ n: number }>("SELECT count(*)::int AS n FROM visits WHERE visit_date = '2026-12-31'");
+      assert.equal(rows[0]!.n, 3);
+      const day = await request(appAt(now)).get("/api/stats/provisions?from=2026-12-31&to=2026-12-31").set("Cookie", cookie);
+      assert.equal(day.status, 200);
+      // 달이 바뀐 이튿날에는 다시 받을 수 있다.
+      const next = at("2027-01-01T10:00:00");
+      assert.equal((await provide(next, await idOf(later))).status, 201);
+    } finally {
+      await db.drop();
+    }
   });
 });
 
