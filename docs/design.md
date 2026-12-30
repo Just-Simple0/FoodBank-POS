@@ -504,7 +504,7 @@
 ### 설치 폴더와 데이터 폴더
 - 서비스는 LocalSystem으로 돌므로, 서비스가 실행하는 코드(PostgreSQL·Node·`cli.js`·WinSW)는 관리자만 고칠 수 있는 설치 폴더(`%ProgramFiles%\FoodBankPOS`)에서만 가져온다. `pos`는 지금 도는 `cli.js`가 `<설치 폴더>\app\server\dist\cli.js`이고 `<설치 폴더>\install-layout.json`이 `exe`일 때만 설치된 것으로 본다. 아니면(개발 PC, 묶음을 풀어 돌린 것) `setup`·`service install`·`update`(`--check` 말고)는 아무것도 바꾸지 않고 설치 파일로 깔라고 알린다.
 - 세 명령은 시작할 때 설치 폴더를 한 번 더 막는다: 안의 모든 주인을 Administrators로, 맨 위는 상속을 끊고 SYSTEM·Administrators 전체 권한, Users 읽기·실행만, 안은 그 권한을 물려받게 되돌린 뒤, SYSTEM·Administrators가 아닌 쪽에 쓰기·지우기 권한이 남지 않았는지 확인한다. 막지 못하면 아무것도 바꾸지 않고 멈춘다.
-- 앱 묶음(zip, `tools/release/package.mjs`): `pos.cmd`, `server/`(dist·migrations·package.json, 실행에 쓰는 패키지만 넣은 `node_modules`), `web/dist`, `CHANGELOG.md`. 설치 파일이 이것을 풀어 `app\`에 넣는다. 외부 패키지 없이 `node:zlib`로 만들고, 파일 순서·시각을 고정해 같은 입력이면 같은 zip이 나온다. CI(Ubuntu·Windows)가 매번 만들어 풀고 `pos version`과 서버 패키지 불러오기까지 확인한다.
+- 앱 묶음(zip, `tools/release/package.mjs`): `pos.cmd`, `server/`(dist·migrations·package.json, 실행에 쓰는 패키지만 넣은 `node_modules`), `web/dist`, `CHANGELOG.md`, `docs/manual/*.pdf`. 설치 파일이 이것을 풀어 `app\`에 넣는다. 외부 패키지 없이 `node:zlib`로 만들고, 파일 순서·시각을 고정해 같은 입력이면 같은 zip이 나온다. CI(Ubuntu·Windows)가 매번 만들어 풀고 `pos version`과 서버 패키지 불러오기까지 확인한다.
 - 릴리스: `v<버전>` 태그 → 워크플로가 태그와 `server/package.json` 버전을 맞춰 보고 타입 검사·빌드·단위 테스트·묶음 확인을 거쳐 설치 파일과 `.sha256`을 초안 릴리스에 붙인다 → 사람이 공개. 릴리스 설명은 `CHANGELOG.md`의 그 버전 글이고(`tools/release/notes.mjs`), 없으면 실패한다. 1.0.0 전은 베타: 릴리스 제목과 앱의 프로그램 버전 옆에 「베타」를 보이고, 번호와 태그에는 붙이지 않는다(앱은 숫자 세 칸만 읽고 pre-release는 찾지 않는다).
 - 설정·데이터는 설치 폴더 밖 `%ProgramData%\FoodBankPOS\`(`pos.env`, `pgdata`, `logs`, `backups`, `service`, `updates`). 앱을 지우거나 다시 깔아도 남는다. 처음 만들 때 상속을 끊고 SYSTEM·Administrators·설치한 사람만 전체 권한을 준다(`initdb`·`pg_ctl`은 관리자 권한을 내려놓고 돌아 설치한 사람 본인 권한이 있어야 한다). 설치가 끝나면 설치한 사람을 빼 SYSTEM·Administrators만 남긴다. `%ProgramData%`에는 표준 사용자도 폴더를 만들 수 있다. 그래서 처음 설치에서 폴더가 이미 있는데 폴더나 `pos.env`의 주인이 Administrators·SYSTEM이 아니거나 다른 곳을 가리키는 연결이면 아무것도 쓰지 않고 멈춘다(`service install`과 다시 설치도 같다. 다만 예전에 깐 관리자 본인이 주인인 것은 받는다). 막을 때는 안의 것까지 주인을 Administrators로 바꾸고 따로 걸린 권한을 물려받는 것으로 되돌린다.
 - PowerShell을 부를 때는 출력을 UTF-8로 바꾼다(한글 사용자 이름이 든 경로가 깨지지 않게). 
@@ -581,6 +581,7 @@
 - 바뀐 점: 버전마다 `CHANGELOG.md`에 「모두에게」와 「책임자에게만」으로 나눠 적고, 앱 묶음에 함께 넣는다. 어디서 받았든 글자로만 읽고(HTML·링크·굵게 표시는 적힌 그대로) 줄 수와 길이를 제한한다(`server/src/changelog.ts`).
   - 업데이트하기 전: 새 버전을 찾으면 그 태그의 `CHANGELOG.md`를 한 번 받아(5초, 256KB까지) `GET /api/admin/update`의 `notes`에 지금 버전 뒤의 것을 모두 싣는다. 받지 못하면 `null`이고 확인과 업데이트는 그대로 된다.
   - 업데이트한 뒤: 직원마다 본 버전(`users.seen_version`)을 적어 한 번만 보인다. `/api/me`의 `news`가 참이면 화면이 `GET /api/me/changes`로 받아, 들어와서 「오늘」이 열렸을 때만 창으로 보이고 다른 화면이면 옆 줄에 「바뀐 점」만 둔다. 닫으면 `POST /api/me/changes/seen` `{version}`. 새로 만든 직원은 그때의 버전을 본 것으로 적고, 비어 있으면(이 칸이 생기기 전부터 쓰던 직원) 1.0.0까지 본 것으로 친다. 책임자에게만 해당하는 글은 API가 담당자에게 보내지 않는다. 지난 버전의 글은 내 정보 → 「바뀐 점」에서 모두 다시 본다.
+- 설명서: 담당자용과 책임자용 PDF(`docs/manual`, 만드는 곳은 `tools/manual`)를 앱 묶음에 함께 넣어 인터넷 없이도 열리고 늘 앱의 버전과 맞는다. 릴리스는 설명서의 버전이 태그와 다르거나 원본을 고치고 다시 만들지 않았으면 멈춘다(`tools/release/manual.mjs`). 내 정보 → 「설명서」에서 `GET /api/manuals/staff.pdf`, `/api/manuals/manager.pdf`(책임자만)로 받는다. 내려받기는 다른 파일처럼 화면이 받고, 열기는 새 탭이 직접 받는다. 새 탭은 끝난 기기 세션(1시간)을 새로 받을 수 없으므로, 화면이 먼저 `GET /api/manuals/staff`로 물어 세션을 살리고 파일의 주소를 받은 뒤 탭을 보낸다.
 - 받는 설치 파일은 같은 GitHub 릴리스의 `.sha256`과 맞춘다. 즉 저장소(릴리스 권한)를 믿는다. 서명이 생기면 서명 확인을 더한다.
 
 ## 7. 진행 순서

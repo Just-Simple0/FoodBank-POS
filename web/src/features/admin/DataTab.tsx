@@ -11,6 +11,7 @@ import { Field, inputClass } from "../../components/Field";
 import { Segmented } from "../../components/Segmented";
 import { toastError, toastInfo, toastSuccess } from "../../components/toast";
 import { formatCount, formatDay } from "../../lib/format";
+import { saveBlob } from "../../lib/saveBlob";
 import { download } from "../stats/exports";
 import { QUICK_RANGES, quickRange } from "../stats/periods";
 import { defaultBackupRange, lastYearRange, provisionBackupSheet, visitBackupSheet } from "./backupSheets";
@@ -134,14 +135,7 @@ function FullBackup() {
     const back = myTurn();
     try {
       const { blob, filename } = await exportBackup(password);
-      const url = URL.createObjectURL(blob);
-      const a = document.createElement("a");
-      a.href = url;
-      a.download = filename;
-      document.body.appendChild(a);
-      a.click();
-      a.remove();
-      setTimeout(() => URL.revokeObjectURL(url), 30_000);
+      saveBlob(blob, filename);
       setPassword("");
       setAgain("");
       setTried(false);
