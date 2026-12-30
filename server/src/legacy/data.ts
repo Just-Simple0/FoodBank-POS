@@ -1,6 +1,6 @@
 import fs from "node:fs";
 import path from "node:path";
-import { hasRrn, isRealDate, stripRrn } from "../customer-data.js";
+import { hasRrn, isRealDate, parseBirth, parseGender, parseStatus, pickPhones, stripRrn } from "../customer-data.js";
 import { PRICE_MAX } from "../product-data.js";
 import { kstDate, periodKey } from "../kst.js";
 
@@ -267,6 +267,54 @@ export function cleanText(v: unknown): { v: string; rrn: boolean } {
   return hasRrn(s) ? { v: strip(s), rrn: true } : { v: s, rrn: false };
 }
 
+/** 예전 전화 칸의 글을 새 앱의 번호 모양(0으로 시작)에 맞춘다: +82, 엑셀에서 앞의 0이 빠진 휴대번호. */
+const phoneText = (v: unknown) =>
+  str(v)
+    .replace(/[()\s]+/g, " ")
+    .replace(/ ?([-.]) ?/g, "$1")
+    .replace(/(?<!\d)(?:\+\s*82|82(?=[-. ]?1[016789][-. ]?\d{3,4}[-. ]?\d{4}(?!\d)))[-. ]*0?[-. ]*(?=[1-9])/g, "0")
+    .replace(/(?<!\d[-. ]?)(?=1[016789][-. ]?\d{3,4}[-. ]?\d{4}(?!\d))/g, "0");
+
+/** 적힌 것이 없다는 뜻으로 넣은 글. 옮길 것이 없다. */
+const NOTHING = /^(?:[-.\s]*|없음|없슴|무|x)$/i;
+
+/**
+ * 예전 고객 문서의 전화·생년월일·성별·상태를 읽는다. 새 칸에 다 담지 못한 글은 kept에 적힌 그대로 모은다.
+ * kept는 비고 끝에 붙는다. 내보낸 폴더와 예전 앱을 지운 뒤에는 원래 글을 찾을 곳이 없어서다.
+ */
+export function legacyPerson(c: LegacyDoc, today: string) {
+  const texts = [c.phonePrimary, c.phoneSecondary, c.phone].map(phoneText);
+  const phones = pickPhones(texts[0]!, texts.slice(1).join(" "));
+  const used = [phones.primary, phones.secondary];
+  // 넣은 번호와 사이의 기호를 빼고도 글자가 남는 칸은(지역번호 없는 번호, 셋째 번호, "딸" 같은 덧붙임) 통째로 남긴다.
+  const left = texts.map((t) => t.replace(/(?<!\d)0\d{1,2}[-. ]?\d{3,4}[-. ]?\d{4}(?!\d)/g, (m) => (used.includes(m.replace(/\D/g, "")) ? " " : m)).replace(/[-.,/·;|\s]+/g, " ").trim());
+  const phoneKept = [...new Set([c.phonePrimary, c.phoneSecondary, c.phone].filter((_, i) => left[i] && !NOTHING.test(left[i]!)).map((v) => str(v).trim()))];
+
+  const birthRaw = str(c.birth).trim();
+  const birth = birthRaw ? parseBirth(birthRaw, today) : null;
+  const gender = parseGender(str(c.gender));
+  const status = parseStatus(str(c.status));
+  const kept = [
+    phoneKept.length ? `전화 ${phoneKept.join(" / ")}` : "",
+    birthRaw && !birth ? `생년월일 ${birthRaw}` : "",
+    gender === undefined ? `성별 ${str(c.gender).trim()}` : "",
+    status === undefined ? `상태 ${str(c.status).trim()}` : "",
+  ].filter(Boolean);
+  // 주민번호처럼 보이는 글자는 여기서도 지운다.
+  const line = cleanText(kept.join(", "));
+  const note = cleanText(c.note);
+  return {
+    phones,
+    phoneKept: phoneKept.length > 0,
+    birthRaw,
+    birth,
+    gender,
+    status,
+    note: line.v ? [note.v, `[예전 앱에 적힌 것] ${line.v}`].filter(Boolean).join("\n") : note.v,
+    rrn: note.rrn || line.rrn,
+  };
+}
+
 /** 바코드가 들어 있는 칸 이름(그 아래 값은 모두 두고 지우지 않는다). */
 const BARCODE_KEY = /barcode|바코드|^ean$/i;
 
@@ -326,7 +374,8 @@ export const ISSUE_TEXT: Record<string, string> = {
   "customers.birth_unreadable_set_empty": "생년월일을 읽을 수 없어 비움",
   "customers.unknown_gender_set_empty": "성별을 알 수 없어 비움",
   "customers.unknown_status_set_to_중단": "상태를 알 수 없어 '중단'으로(값별 개수는 보고서 counts)",
-  "customers.extra_phones_dropped": "전화번호가 셋 이상이라 둘만 남김",
+  "customers.extra_phones_dropped": "전화번호가 셋 이상이라 둘만 전화 칸에 넣음(나머지는 비고에 남김)",
+  "customers.phone_kept_in_note": "전화 칸에 번호로 읽지 못한 글이 있어 적힌 그대로 비고에 남김",
   "customers.rrn_like_text_removed": "주민번호처럼 보이는 글자를 지움(이름·지역·주소·메모·이용자구분·분류)",
   "customers.same_name_birth": "이름과 생년월일이 같은 고객 묶음(합치지 않음)",
   "customers.no_updated_at": "수정 시각이 없는 고객",

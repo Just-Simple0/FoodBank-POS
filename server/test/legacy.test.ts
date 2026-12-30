@@ -7,7 +7,7 @@ import { after, before, describe, it } from "node:test";
 import request from "supertest";
 import { createApp } from "../src/app.js";
 import type { Pool } from "../src/db.js";
-import { ISSUE_TEXT, issueLine, LegacyImportError, legacyDay, readCollection, when } from "../src/legacy/data.js";
+import { ISSUE_TEXT, issueLine, LegacyImportError, legacyDay, legacyPerson, readCollection, when } from "../src/legacy/data.js";
 import { demoBarcode, demoExport, isDemoExport, isFakeExport, writeDemoExport, writeFakeExport } from "../src/legacy/fake.js";
 import { importLegacy, type LegacyImportResult } from "../src/legacy/import.js";
 import { demoConfirmProblem, demoInstallProblem, practiceProblem, testInstallMarked } from "../src/legacy/practice.js";
@@ -60,6 +60,29 @@ describe("예전 값 읽기", () => {
     assert.equal(legacyDay("20250602"), "2025-06-02");
     assert.equal(legacyDay(20250602), "2025-06-02");
     for (const bad of ["2025-02-30", "19990101", "21010101", "250602", "날짜아님", "", null, 2025, {}]) assert.equal(legacyDay(bad), null);
+  });
+
+  it("전화 칸을 읽고, 새 칸에 다 담지 못한 글은 적힌 그대로 비고에 남긴다", () => {
+    const read = (c: Record<string, unknown>) => {
+      const p = legacyPerson({ _id: "x", ...c }, "2026-12-30");
+      return [p.phones.primary, p.phones.secondary, p.note];
+    };
+    // 고쳐 읽을 수 있는 것: 엑셀에서 앞의 0이 빠진 휴대번호(숫자, 글자), +82
+    for (const v of [1000000001, "1000000001", "10-0000-0001", "+82 10-0000-0001", "+821000000001", "821000000001", "82-10-0000-0001", "+82 (0)10-0000-0001", "(010) 0000-0001", "010.0000.0001"])
+      assert.deepEqual(read({ phonePrimary: v }), ["01000000001", null, ""], String(v));
+    assert.deepEqual(read({ phone: "+82 2-000-0001" }), ["020000001", null, ""]);
+    // 어느 번호인지 정할 수 없는 것은 그대로 남긴다
+    for (const v of ["421-0000", "1588-0000", "4210000", "010-0000-000"]) assert.deepEqual(read({ phonePrimary: v }), [null, null, `[예전 앱에 적힌 것] 전화 ${v}`], v);
+    assert.deepEqual(read({ phonePrimary: "010-0000-0001 (딸)", note: "계단 있음" }), ["01000000001", null, "계단 있음\n[예전 앱에 적힌 것] 전화 010-0000-0001 (딸)"]);
+    assert.deepEqual(read({ phone: "010-0000-0001, 010-0000-0002, 010-0000-0003" }), ["01000000001", "01000000002", "[예전 앱에 적힌 것] 전화 010-0000-0001, 010-0000-0002, 010-0000-0003"]);
+    assert.deepEqual(read({ phonePrimary: "010-0000-0001", phoneSecondary: "421-0000", phone: "421-0000" }), ["01000000001", null, "[예전 앱에 적힌 것] 전화 421-0000"]);
+    // 남길 것이 없는 것
+    for (const v of [undefined, null, "", " ", "-", "없음", "010-0000-0001"]) assert.equal(read({ phonePrimary: v, phone: v })[2], "", String(v));
+    // 주민번호처럼 보이는 글자는 비고에도 남기지 않는다
+    assert.equal(read({ phonePrimary: "480312-2000000" })[2], "[예전 앱에 적힌 것] 전화");
+    // 생년월일, 성별, 상태도 못 읽으면 그대로 남긴다
+    assert.equal(read({ birth: "500101", gender: "모름", status: "보류" })[2], "[예전 앱에 적힌 것] 생년월일 500101, 성별 모름, 상태 보류");
+    assert.equal(read({ birth: "1950.01.01", gender: "여", status: "지원" })[2], "");
   });
 
   it("읽을 수 없는 줄은 줄 번호만 알리고 멈춘다", () => {

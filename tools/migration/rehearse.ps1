@@ -12,6 +12,7 @@ $docs = Join-Path $PSScriptRoot '..\..\docs'
 $guide = Get-Content (Join-Path $docs 'move-day.md') -Raw -Encoding UTF8
 $install = Get-Content (Join-Path $docs 'install.md') -Raw -Encoding UTF8
 
+$fullPath = $env:Path
 # 막 깐 PC처럼: 설치가 PATH에 넣은 pos는 있고 node와 npm은 없다.
 $env:Path = ([Environment]::GetEnvironmentVariable('Path', 'Machine') -split ';' | Where-Object { $_ -and -not (Test-Path (Join-Path $_ 'node.exe')) -and -not (Test-Path (Join-Path $_ 'npm.cmd')) }) -join ';'
 if (Get-Command node, npm -ErrorAction SilentlyContinue) { throw 'node나 npm이 아직 보여요' }
@@ -66,5 +67,7 @@ Wait-App
 . (Block import); Ok '되돌린 뒤 다시 옮기기'
 . (Block verify); Ok '되돌린 뒤 맞춰 보기'
 . (Block start); Wait-App
+$env:Path = $fullPath
+Set-Location (Join-Path $docs '..')
 Write-Host "`n순서표대로 끝까지 됐어요." -ForegroundColor Green
 exit 0

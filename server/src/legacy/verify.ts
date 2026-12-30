@@ -1,6 +1,6 @@
-import { pickPhones, parseBirth, tidyName } from "../customer-data.js";
+import { parseBirth, tidyName } from "../customer-data.js";
 import type { Pool } from "../db.js";
-import { checkExportDir, cleanText, itemQty, itemsSum, kstDay, legacyUid, num, productPrice, provisionTooBig, provisionTotal, readCollection, str, tenth, when, type LegacyDoc } from "./data.js";
+import { checkExportDir, cleanText, itemQty, itemsSum, kstDay, legacyPerson, legacyUid, num, productPrice, provisionTooBig, provisionTotal, readCollection, str, tenth, when, type LegacyDoc } from "./data.js";
 
 /**
  * 옮긴 뒤 내보내기 폴더와 DB를 맞춰 본다. 결과에는 개수·합계·새 DB 번호·맞음/다름만 있고 개인정보는 없다.
@@ -119,6 +119,23 @@ export async function verifyLegacy(pool: Pool, dir: string, opts: { sample: numb
     check("날마다 방문자 수(예전 캐시와, 참고)", diff.length === 0, `같음 ${match}일, 다름 ${diff.length}일${diff.length ? ` 예: ${diff.slice(0, 10).join(", ")}` : ""}`, true);
   }
 
+  // 전화와 비고는 모든 고객을 본다. 읽지 못한 글이 비고에라도 남았는지까지.
+  {
+    const today = kstDay(opts.now);
+    const { rows } = await pool.query<{ id: number; legacy_id: string; phone_primary: string | null; phone_secondary: string | null; note: string }>(
+      "SELECT id, legacy_id, phone_primary, phone_secondary, note FROM customers WHERE legacy_id IS NOT NULL",
+    );
+    const byId = new Map(rows.map((r) => [r.legacy_id, r]));
+    const wrong: number[] = [];
+    for (const c of ex.customers) {
+      const r = byId.get(c._id);
+      if (!r) continue; // 없는 고객은 위에서 센다
+      const want = legacyPerson(c, today);
+      if (r.phone_primary !== want.phones.primary || r.phone_secondary !== want.phones.secondary || r.note !== want.note) wrong.push(Number(r.id));
+    }
+    check("고객마다 전화번호와 비고", wrong.length === 0, wrong.length ? `다른 고객 ${wrong.length}명, 번호: ${wrong.slice(0, 20).join(", ")}` : "모두 같음");
+  }
+
   // 6) 고객 표본: 칸마다 같은지만
   {
     const rand = opts.random ?? Math.random;
@@ -144,7 +161,7 @@ export async function verifyLegacy(pool: Pool, dir: string, opts: { sample: numb
       const ok =
         r.name === tidyName(cleanText(c.name).v) &&
         r.birth === (birthRaw ? parseBirth(birthRaw, today) : null) &&
-        r.phone_primary === pickPhones(str(c.phonePrimary), [str(c.phoneSecondary), str(c.phone)].join(" ")).primary &&
+        r.phone_primary === legacyPerson(c, today).phones.primary &&
         r.user_type === cleanText(c.type ?? c.userType).v &&
         r.category === cleanText(c.category).v;
       if (!ok) wrongIds.push(Number(r.id));

@@ -90,7 +90,7 @@ pos import-legacy C:\pos-move\legacy-export
 pos verify-legacy C:\pos-move\legacy-export
 ```
 
-고객·상품·제공·승인 요청 하나하나가 옮겨졌는지, 점수 합과 품목 수량 합, 달마다 제공 건수, 제공한 날의 방문, 고객 몇 명의 이름·생년월일·전화·구분을 내보낸 파일과 견줍니다. `--sample <수>`로 견줄 고객 수를 바꿉니다(기본 30).
+고객·상품·제공·승인 요청 하나하나가 옮겨졌는지, 점수 합과 품목 수량 합, 달마다 제공 건수, 제공한 날의 방문, 모든 고객의 전화와 비고, 고객 몇 명의 이름·생년월일·구분을 내보낸 파일과 견줍니다. `--sample <수>`로 견줄 고객 수를 바꿉니다(기본 30).
 
 - **맞음**: 같습니다.
 - **참고**: 예전 앱의 캐시(`stats_daily`)나 예전 오류 때문에 달라도 되는 항목입니다. 실패로 세지 않습니다.
@@ -105,6 +105,8 @@ Start-Service FoodBankPOS
 ## 9. 보고서의 '확인할 것'
 
 옮기면서 고치거나 넣지 않은 것입니다. 보고서의 `samples`에 새 DB 번호(들어가지 않은 것은 `파일:줄`)가 20개까지 있으니, 화면에서 찾아 필요하면 고칩니다.
+
+고객의 전화·생년월일·성별·상태를 다 읽지 못하면 **예전 앱에 적힌 그대로 비고 끝에** `[예전 앱에 적힌 것] …`으로 남깁니다. 예전 앱을 지운 뒤에도 볼 수 있으니, 그 고객을 만날 때 고치고 그 줄을 지우면 됩니다. +82로 적힌 번호와 엑셀에서 앞의 0이 빠진 휴대번호는 고쳐서 전화 칸에 넣습니다.
 
 | 이름 | 뜻 |
 |---|---|
@@ -124,7 +126,8 @@ Start-Service FoodBankPOS
 | `customers.birth_unreadable_set_empty` | 생년월일을 읽을 수 없어 비움 |
 | `customers.unknown_gender_set_empty` | 성별을 알 수 없어 비움 |
 | `customers.unknown_status_set_to_중단` | 상태를 알 수 없어 '중단'으로(값별 개수는 보고서 counts) |
-| `customers.extra_phones_dropped` | 전화번호가 셋 이상이라 둘만 남김 |
+| `customers.extra_phones_dropped` | 전화번호가 셋 이상이라 둘만 전화 칸에 넣음(나머지는 비고에) |
+| `customers.phone_kept_in_note` | 전화 칸에 번호로 읽지 못한 글이 있음(지역번호 없는 번호, 1588 번호, "딸" 같은 덧붙임 등). 적힌 그대로 비고에 남김 |
 | `customers.rrn_like_text_removed` | 주민번호처럼 보이는 글자를 지움(이름·지역·주소·메모·이용자구분·분류) |
 | `customers.same_name_birth` | 이름과 생년월일이 같은 고객 묶음(합치지 않음) |
 | `customers.no_updated_at` | 수정 시각이 없는 고객 |

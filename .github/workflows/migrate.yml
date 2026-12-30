@@ -51,26 +51,6 @@ jobs:
         run: |
           node tools/release/installer.mjs
           node tools/release/migration-zip.mjs
-      - name: 가짜 자료를 에뮬레이터에 넣기
-        timeout-minutes: 8
-        shell: pwsh
-        run: |
-          $ErrorActionPreference = "Stop"
-          $env:Path = "$env:JAVA_HOME_21_X64\bin;$env:Path"
-          $t = $env:RUNNER_TEMP
-          Set-Content "$t\firebase.json" '{"emulators":{"firestore":{"host":"127.0.0.1","port":8787},"ui":{"enabled":false}}}'
-          npm install --prefix "$t\fb" --no-audit --no-fund firebase-tools@14.27.0
-          if ($LASTEXITCODE -ne 0) { throw "에뮬레이터를 받지 못했어요" }
-          Start-Process "$t\fb\node_modules\.bin\firebase.cmd" -ArgumentList 'emulators:start', '--only', 'firestore', '--project', 'demo-foodbank' -WorkingDirectory $t -RedirectStandardOutput "$t\emu.log" -RedirectStandardError "$t\emu.err" -WindowStyle Hidden
-          for ($i = 0; $i -lt 60; $i++) { try { Invoke-RestMethod http://127.0.0.1:8787/ | Out-Null; break } catch { Start-Sleep -Seconds 3 } }
-          if ($i -eq 60) { Get-Content "$t\emu.log", "$t\emu.err"; throw "에뮬레이터가 켜지지 않았어요" }
-          npm run -s pos -- legacy-fake "$t\fake" --demo
-          Push-Location tools\migration
-          npm ci --ignore-scripts --no-audit --no-fund
-          node rehearse.mjs seed "$t\fake"
-          if ($LASTEXITCODE -ne 0) { throw "가짜 자료를 넣지 못했어요" }
-          node rehearse.mjs key "$t\key.json"
-          Pop-Location
       - name: 백업 폴더를 외장 디스크 맨 위로 골라 설치하기
         timeout-minutes: 15
         shell: pwsh
@@ -85,11 +65,31 @@ jobs:
           # 옮기는 날과 같은 Windows PowerShell 5.1로 한다. 설치가 PATH에 넣은 pos만 보이고 node와 npm은 없다.
           & "$env:ProgramFiles\FoodBankPOS\app\pos.cmd" setup --name "CI" --backup-dir X:\ --service
           if ($LASTEXITCODE -ne 0) { throw "드라이브 맨 위를 백업 폴더로 고르면 설치가 끝나지 않아요" }
-      - name: 내보내고, 옮기고, 맞춰 보고, 되돌리고, 다시 옮기기
-        timeout-minutes: 15
+      # 에뮬레이터는 띄운 단계가 끝나면 함께 꺼지므로, 끝까지 한 단계에서 한다.
+      - name: 순서표대로 내보내고, 옮기고, 맞춰 보고, 되돌리고, 다시 옮기기
+        timeout-minutes: 25
         shell: powershell
         run: |
-          & .\tools\migration\rehearse.ps1 -Zip (Get-Item release\FoodBankPOS-migration-*.zip).FullName -Key "$env:RUNNER_TEMP\key.json"
-      - name: 넣은 것과 내보낸 것 견주기
-        shell: pwsh
-        run: node tools/migration/rehearse.mjs compare "$env:RUNNER_TEMP\fake" C:\pos-move\legacy-export
+          $ErrorActionPreference = "Stop"
+          $t = $env:RUNNER_TEMP
+          npm install --prefix "$t\fb" --no-audit --no-fund firebase-tools@14.27.0
+          if ($LASTEXITCODE -ne 0) { throw "에뮬레이터를 받지 못했어요" }
+          [IO.File]::WriteAllText("$t\firebase.json", '{"emulators":{"firestore":{"host":"127.0.0.1","port":8787},"ui":{"enabled":false}}}')
+          $was = $env:Path
+          $env:Path = "$env:JAVA_HOME_21_X64\bin;$env:Path"
+          Start-Process "$t\fb\node_modules\.bin\firebase.cmd" -ArgumentList 'emulators:start', '--only', 'firestore', '--project', 'demo-foodbank' -WorkingDirectory $t -RedirectStandardOutput "$t\emu.log" -RedirectStandardError "$t\emu.err" -WindowStyle Hidden
+          $env:Path = $was
+          for ($i = 0; $i -lt 60; $i++) { try { Invoke-WebRequest -UseBasicParsing http://127.0.0.1:8787/ | Out-Null; break } catch { Start-Sleep -Seconds 3 } }
+          if ($i -eq 60) { Get-Content "$t\emu.log", "$t\emu.err"; throw "에뮬레이터가 켜지지 않았어요" }
+          npm run -s pos -- legacy-fake "$t\fake" --demo
+          if ($LASTEXITCODE -ne 0) { throw "가짜 자료를 만들지 못했어요" }
+          Push-Location tools\migration
+          npm ci --ignore-scripts --no-audit --no-fund
+          node rehearse.mjs seed "$t\fake"
+          if ($LASTEXITCODE -ne 0) { throw "가짜 자료를 넣지 못했어요" }
+          node rehearse.mjs key "$t\key.json"
+          Pop-Location
+          & .\tools\migration\rehearse.ps1 -Zip (Get-Item release\FoodBankPOS-migration-*.zip).FullName -Key "$t\key.json"
+          if ($LASTEXITCODE -ne 0) { throw "순서표대로 되지 않았어요" }
+          node tools/migration/rehearse.mjs compare "$t\fake" C:\pos-move\legacy-export
+          if ($LASTEXITCODE -ne 0) { throw "내보낸 것이 넣은 것과 달라요" }
