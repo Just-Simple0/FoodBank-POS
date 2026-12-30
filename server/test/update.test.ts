@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { after, before, beforeEach, describe, it } from "node:test";
 import request from "supertest";
 import { createApp } from "../src/app.js";
+import { parseChangelog } from "../src/changelog.js";
 import type { Pool } from "../src/db.js";
 import type { UpdateStatus } from "../src/ops/update.js";
 import { syncUpdateNotice, UpdateBusyError, UpdateChecker, type UpdateControl, type UpdateMode } from "../src/update-check.js";
@@ -111,6 +112,56 @@ describe("새 버전 알림", () => {
     const checker = new UpdateChecker(pool, c);
     await Promise.all([checker.check(), checker.check(), checker.check()]);
     assert.equal(c.checks, 1);
+  });
+});
+
+describe("업데이트하기 전의 바뀌는 점", () => {
+  const NOTES = parseChangelog("## 0.3.0\n- 다음\n## 0.2.0\n- 둘째\n## 0.1.5\n- 첫째\n## 0.1.0\n- 지금\n");
+  const withNotes = (notes: UpdateControl["notes"]) => {
+    const c = Object.assign(new FakeControl(() => new Date()), { notes });
+    return { c, checker: new UpdateChecker(pool, c) };
+  };
+  const shown = (checker: UpdateChecker) => checker.view(() => false).notes?.map((n) => n.version);
+
+  it("지금 버전 뒤로 새 버전까지의 글을 한 번만 받는다", async () => {
+    const asked: string[] = [];
+    const { checker } = withNotes(async (v) => (asked.push(v), NOTES));
+    await checker.check();
+    await checker.loadNotes();
+    assert.deepEqual(shown(checker), ["0.2.0", "0.1.5"]);
+    await checker.check();
+    await checker.loadNotes();
+    assert.deepEqual(asked, ["0.2.0"]);
+  });
+
+  it("받지 못해도 확인은 그대로 되고, 다음에 확인할 때 다시 받는다", async () => {
+    let fail = true;
+    const { checker } = withNotes(async () => {
+      if (fail) throw new Error("끊김(예시)");
+      return NOTES;
+    });
+    await checker.check();
+    await checker.loadNotes();
+    const v = checker.view(() => false);
+    assert.deepEqual([v.newer, v.checkError, v.notes], [true, null, null]);
+    fail = false;
+    await checker.check();
+    await checker.loadNotes();
+    assert.deepEqual(shown(checker), ["0.2.0", "0.1.5"]);
+  });
+
+  it("글이 오지 않아도 확인은 기다리지 않는다", async () => {
+    const { checker } = withNotes(() => new Promise(() => undefined));
+    await checker.check();
+    assert.equal(checker.view(() => false).notes, null);
+  });
+
+  it("최신이면 받지 않는다", async () => {
+    const { c, checker } = withNotes(async () => assert.fail("받지 않아야 해요"));
+    c.latestVersion = "0.1.0";
+    await checker.check();
+    await checker.loadNotes();
+    assert.equal("notes" in checker.view(() => false), false);
   });
 });
 

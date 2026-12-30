@@ -16,6 +16,8 @@ on:
       - "server/src/migrate.ts"
       - "server/src/*backup*.ts"
       - "server/src/update-*.ts"
+      - "server/src/changelog.ts"
+      - "server/src/open-screens.ts"
       - "server/src/routes/admin-update.ts"
       - "server/src/ops/**"
       - "server/package.json"
@@ -31,7 +33,7 @@ jobs:
   update:
     name: Windows에서 업데이트해 보기
     runs-on: windows-latest
-    timeout-minutes: 60
+    timeout-minutes: 65
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -54,7 +56,7 @@ jobs:
         timeout-minutes: 20
         run: node tools/release/update-walk.mjs build ${{ runner.temp }}\update-walk
       - name: 되는 업데이트와 안 되는 업데이트를 차례로 해 보기
-        timeout-minutes: 35
+        timeout-minutes: 40
         run: node tools/release/update-walk.mjs run ${{ runner.temp }}\update-walk
 
   # 앞자리가 바뀌는 때(0.1.1 → 1.0.0)처럼, 이미 나간 버전의 코드가 이번 버전을 찾아 스스로 올라오는지 본다.

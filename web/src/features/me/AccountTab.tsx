@@ -3,6 +3,7 @@ import { displayNameOf, PC_KIND_LABEL, ROLE_LABEL } from "../../api/me";
 import { useActiveMe } from "../../app/Gate";
 import { PinChangeForm } from "../../app/PinScreens";
 import { Card } from "./Card";
+import { ChangesCard } from "./ChangesCard";
 import { PcCard } from "./PcCard";
 
 function Row({ label, children }: { label: string; children: ReactNode }) {
@@ -34,13 +35,14 @@ function AccountCard() {
   );
 }
 
-/** 계정(ME-04~05): 왼쪽은 계정과 이 PC, 오른쪽은 PIN 바꾸기. 창이 1200px보다 좁으면 한 줄로 세운다. */
+/** 계정(ME-04~05): 왼쪽은 계정과 이 PC, 바뀐 점, 오른쪽은 PIN 바꾸기. 창이 1200px보다 좁으면 한 줄로 세운다. */
 export function AccountTab() {
   return (
     <div className="-m-1 flex min-h-0 flex-1 flex-col gap-3.5 overflow-y-auto p-1 min-[1200px]:flex-row min-[1200px]:gap-5 [&>*]:shrink-0">
       <div className="flex flex-col gap-3.5 min-[1200px]:w-[560px]">
         <AccountCard />
         <PcCard />
+        <ChangesCard />
       </div>
       <div className="min-[1200px]:w-[560px] min-[1200px]:shrink!">
         <Card title="PIN" description="나를 고른 뒤 넣는 숫자 6자리예요. 다른 사람이 알게 됐으면 바꾸세요.">

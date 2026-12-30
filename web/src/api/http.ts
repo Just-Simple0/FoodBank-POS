@@ -19,6 +19,18 @@ export const NETWORK_TEXT = ["서버에 연결하지 못했어요.", "메인 PC�
 
 const networkError = () => new ApiError(0, NETWORK_ERROR, NETWORK_TEXT.join(" "));
 
+const going = { reads: 0, writes: 0 };
+/** 지금 답을 기다리는 요청 수. 업데이트 뒤 스스로 새로 고칠 때 보내는 중인 것이 끊기지 않게 본다(app/autoRenew.ts). */
+export const requestsGoing = (): Readonly<typeof going> => going;
+export async function counted<T>(kind: keyof typeof going, run: () => Promise<T>): Promise<T> {
+  going[kind]++;
+  try {
+    return await run();
+  } finally {
+    going[kind]--;
+  }
+}
+
 /** 있는 그대로 한 번 보낸다. 닿지 못하면 NETWORK 오류. */
 export async function sendOnce(path: string, init: RequestInit): Promise<Response> {
   try {

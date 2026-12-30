@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { z } from "zod";
-import type { Client, Pool } from "./db.js";
+import type { Client, Pool, Queryable } from "./db.js";
 import { readSnapshot, withTx } from "./db.js";
 import { HttpError } from "./errors.js";
 import { list, rowId } from "./input.js";
@@ -228,6 +228,12 @@ async function deletePast(c: Client, day: string) {
   );
   await c.query("DELETE FROM counter_ops WHERE day < $1", [day]);
   await c.query("DELETE FROM counter_days WHERE day IN (SELECT day FROM counter_days WHERE day < $1 FOR UPDATE SKIP LOCKED)", [day]);
+}
+
+/** 지금 창구에서 기다리는 고객 수. */
+export async function countWaiting(db: Queryable, at: Date): Promise<number> {
+  const { rows } = await db.query<{ n: number }>("SELECT count(*)::int AS n FROM counter_visitors WHERE day = $1 AND state = 'waiting'", [dayKey(kstDate(at))]);
+  return rows[0]!.n;
 }
 
 /** 창구를 쓰지 않아도 지난 날의 것이 남지 않게, 정리 때마다(cli.ts)와 백업을 만들기 바로 전에 부른다. */

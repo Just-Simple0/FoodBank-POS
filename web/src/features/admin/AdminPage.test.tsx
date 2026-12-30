@@ -1500,6 +1500,80 @@ describe("프로그램 버전", () => {
     await waitFor(() => expect(document.activeElement).toHaveTextContent(/^0\.2\.0으로 업데이트하는 중이에요/));
   });
 
+  it("시작하기 전에 쓰고 있는 PC와 적다 만 것, 기다리는 고객을 보이고, 그래도 시작할 수 있다", async () => {
+    const u = userEvent.setup();
+    const pcs = [
+      { pc: "창구 2번 PC", staff: "이사무", unsaved: true },
+      { pc: "상담실 PC", staff: "정도움", unsaved: null },
+      { pc: "안쪽 PC", staff: "한보탬", unsaved: false },
+      { pc: "문 앞 PC", staff: null, unsaved: true },
+    ];
+    const calls = base({
+      "GET /api/admin/update": () => ({ body: info() }),
+      "GET /api/admin/update/before": () => ({ body: { pcs, waiting: 3 } }),
+      "POST /api/admin/update": () => ({ status: 202, body: info({ running: true, run: { state: "queued", from: "0.1.0", to: "0.2.0", startedAt: "2026-12-16T02:00:00.000Z" } }) }),
+    });
+    renderApp("/admin/alerts");
+    await u.click(await screen.findByRole("button", { name: "0.2.0으로 업데이트" }));
+    const d = await screen.findByRole("alertdialog");
+    const rows = within(await within(d).findByRole("list", { name: "지금 쓰고 있는 PC" })).getAllByRole("listitem");
+    expect(rows.map((r) => r.textContent)).toEqual(["창구 2번 PC이사무적다 만 것 있음", "상담실 PC정도움적다 만 것 모름", "안쪽 PC한보탬적다 만 것 없음", "문 앞 PC잠긴 화면적다 만 것 있음"]);
+    expect(d).toHaveTextContent("적다 만 것이 있는 PC가 있어요.");
+    expect(d).toHaveTextContent("창구에서 기다리는 고객이 3명 있어요.");
+    // 묻고 있는 화면은 서버가 빼게 번호를 함께 보낸다.
+    expect(calls.find((c) => c.url.pathname === "/api/admin/update/before")!.url.searchParams.get("screen")).toMatch(/^[0-9a-f]{16}$/);
+    await u.click(within(d).getByRole("button", { name: "업데이트 시작" }));
+    expect(await screen.findByText(/0\.2\.0으로 업데이트하는 중이에요/)).toBeInTheDocument();
+    expect(calls.filter((c) => c.init?.method === "POST").map((c) => JSON.parse(String(c.init!.body)))).toEqual([{ reload: false }]);
+  });
+
+  it("모든 PC 자동 새로고침은 물을 때마다 꺼짐에서 시작하고, 켜면 함께 보낸다. 쓰는 PC를 확인하지 못해도 시작할 수 있다", async () => {
+    const u = userEvent.setup();
+    const calls = base({
+      "GET /api/admin/update": () => ({ body: info() }),
+      "GET /api/admin/update/before": () => ({ status: 500, body: { error: "X", message: "x" } }),
+      "POST /api/admin/update": () => ({ status: 202, body: info({ running: true, run: { state: "queued", from: "0.1.0", to: "0.2.0", startedAt: "2026-12-16T02:00:00.000Z" } }) }),
+    });
+    renderApp("/admin/alerts");
+    const ask = async () => {
+      await u.click(await screen.findByRole("button", { name: "0.2.0으로 업데이트" }));
+      return screen.findByRole("alertdialog");
+    };
+    const toggle = (d: HTMLElement) => within(d).getByRole("switch", { name: "끝나면 모든 PC 자동 새로고침" });
+    let d = await ask();
+    expect(await within(d).findByText(/확인하지 못했어요. 그래도 시작할 수 있어요/)).toBeInTheDocument();
+    expect(toggle(d)).not.toBeChecked();
+    await u.click(toggle(d));
+    expect(toggle(d)).toBeChecked();
+    await u.keyboard("{Escape}");
+    await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
+    d = await ask();
+    expect(toggle(d)).not.toBeChecked();
+    await u.click(toggle(d));
+    await u.click(within(d).getByRole("button", { name: "업데이트 시작" }));
+    await screen.findByText(/0\.2\.0으로 업데이트하는 중이에요/);
+    expect(calls.filter((c) => c.init?.method === "POST").map((c) => JSON.parse(String(c.init!.body)))).toEqual([{ reload: true }]);
+  });
+
+  it("업데이트하기 전에 바뀌는 점을 볼 수 있다", async () => {
+    const u = userEvent.setup();
+    base({ "GET /api/admin/update": () => ({ body: info({ notes: [{ version: "0.2.0", everyone: ["둘째 글"], managers: ["책임자 글"] }, { version: "0.1.5", everyone: ["건너뛴 글"], managers: [] }] }) }) });
+    renderApp("/admin/alerts");
+    await u.click(await screen.findByRole("button", { name: "바뀌는 점" }));
+    const d = await screen.findByRole("dialog", { name: "0.2.0에서 바뀌는 점" });
+    for (const text of ["둘째 글", "책임자 글", "건너뛴 글"]) expect(within(d).getByText(text)).toBeInTheDocument();
+    await u.keyboard("{Escape}");
+    await waitFor(() => expect(screen.getByRole("button", { name: "바뀌는 점" })).toHaveFocus());
+  });
+
+  it("바뀌는 점을 받지 못했어도 업데이트할 수 있다", async () => {
+    base({ "GET /api/admin/update": () => ({ body: info({ notes: null }) }) });
+    renderApp("/admin/alerts");
+    expect(await screen.findByRole("button", { name: "0.2.0으로 업데이트" })).toBeEnabled();
+    expect(screen.getByText(/바뀌는 점은 아직 받지 못했어요/)).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "바뀌는 점" })).toBeNull();
+  });
+
   it("1.0.0 전 버전에만 베타라고 붙인다", async () => {
     base({ "GET /api/admin/update": () => ({ body: info({ latest: "1.0.0" }) }) });
     renderApp("/admin/alerts");

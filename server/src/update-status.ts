@@ -16,6 +16,29 @@ export function statusPath(updatesDir: string): string {
   return path.join(updatesDir, STATUS_FILE);
 }
 
+/** 이 프로세스를 잠깐 멈춘다. */
+export function sleepMs(ms: number) {
+  Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
+}
+
+/**
+ * 바꿔 넣는다. Windows에서는 다른 프로세스가 읽는 바로 그 순간이면 막힌다(열려 있는 화면마다 내 상태를 물을 때 앱이 이 파일을 읽는다).
+ * 읽기는 금방 끝나므로 짧게 되풀이하고, 그래도 안 되면 예외.
+ */
+function replaceFile(tmp: string, file: string) {
+  for (let left = 10; ; left--) {
+    try {
+      return fs.renameSync(tmp, file);
+    } catch (e) {
+      if (left <= 1 || !["EPERM", "EACCES", "EBUSY"].includes((e as NodeJS.ErrnoException).code ?? "")) {
+        fs.rmSync(tmp, { force: true });
+        throw e;
+      }
+      sleepMs(30);
+    }
+  }
+}
+
 /** 다른 프로세스가 반쯤 쓴 파일을 읽지 않게 임시 파일에 쓰고 바꿔 넣는다. 실패해도 업데이트는 멈추지 않는다. */
 export function writeStatus(updatesDir: string, s: UpdateStatus): boolean {
   try {
@@ -23,7 +46,7 @@ export function writeStatus(updatesDir: string, s: UpdateStatus): boolean {
     const file = statusPath(updatesDir);
     const tmp = `${file}.${process.pid}.tmp`;
     fs.writeFileSync(tmp, `${JSON.stringify(s)}\n`);
-    fs.renameSync(tmp, file);
+    replaceFile(tmp, file);
     return true;
   } catch {
     return false;
@@ -47,6 +70,7 @@ export function readStatus(updatesDir: string): UpdateStatus | null {
   const s: UpdateStatus = { state: r.state, from: r.from, to: r.to, startedAt: r.startedAt };
   if (iso(r.finishedAt)) s.finishedAt = r.finishedAt;
   if (typeof r.ok === "boolean") s.ok = r.ok;
+  if (r.reload === true) s.reload = true;
   if (typeof r.message === "string") s.message = r.message.slice(0, 300);
   return s;
 }

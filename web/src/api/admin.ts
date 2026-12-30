@@ -1,5 +1,8 @@
 import { keepPreviousData, useQuery, type QueryClient } from "@tanstack/react-query";
+import type { ChangeNote } from "../features/changes/useChanges";
 import { api, ApiError, connectionLost, send } from "./client";
+import { counted } from "./http";
+import { SCREEN_ID } from "./screen";
 import { errorOf, jsonInit } from "./http";
 import type { ImportMode, ImportSummary } from "./customers";
 import { meKey, pinStaffKey, type PcKind, type Role } from "./me";
@@ -74,6 +77,8 @@ export interface UpdateInfo {
   mode: "screen" | "unavailable";
   run: UpdateRun | null;
   running: boolean;
+  /** 새 버전이 있을 때만: 지금 버전 뒤로 바뀌는 점. 받지 못했으면 null이고, 그래도 업데이트할 수 있다. */
+  notes?: ChangeNote[] | null;
 }
 
 const updateKey = [...adminKey, "update"] as const;
@@ -100,7 +105,28 @@ export function useUpdateInfo() {
 }
 
 export const checkUpdate = () => api.post<UpdateInfo>("/api/admin/update/check");
-export const startUpdate = () => api.post<UpdateInfo>("/api/admin/update");
+/** reload: 끝나면 모든 PC의 화면도 새로 고침. 이번 업데이트에만 쓴다. */
+export const startUpdate = (reload: boolean) => api.post<UpdateInfo>("/api/admin/update", { reload });
+
+export interface BeforeUpdate {
+  /** 지금 쓰고 있는 다른 PC. staff가 null이면 잠겨 있다. unsaved가 null이면 화면의 소식이 없어 모른다. */
+  pcs: { pc: string; staff: string | null; unsaved: boolean | null }[];
+  /** 창구에서 기다리는 고객 수. */
+  waiting: number;
+}
+/** 시작하기 전에 볼 것. 창이 열려 있는 동안 10초마다 다시 본다. */
+export function useBeforeUpdate(open: boolean) {
+  return useQuery({
+    queryKey: [...updateKey, "before"],
+    queryFn: () => api.get<BeforeUpdate>(`/api/admin/update/before?screen=${SCREEN_ID}`),
+    enabled: open,
+    // 지난번에 본 것은 이미 낡았다.
+    gcTime: 0,
+    staleTime: 0,
+    refetchInterval: 10_000,
+    retry: false,
+  });
+}
 
 // ── 탭 배지 ──
 
@@ -477,7 +503,9 @@ export function useCleanupRows<K extends CleanupKind>(kind: K, page: number) {
  * 전체 백업 파일을 받는다. 서버가 암호로 잠근 파일을 흘려보내므로 JSON이 아니라 파일로 받는다.
  * 실패하면 서버의 안내 문구를 담은 ApiError.
  */
-export async function exportBackup(password: string): Promise<{ blob: Blob; filename: string }> {
+export const exportBackup = (password: string): Promise<{ blob: Blob; filename: string }> => counted("writes", () => backupFile(password));
+
+async function backupFile(password: string): Promise<{ blob: Blob; filename: string }> {
   const res = await send("/api/admin/backup/export", jsonInit("POST", { password }, "application/octet-stream, application/json"));
   if (!res.ok) throw await errorOf(res, "백업 파일을 만들지 못했어요. 잠시 뒤 다시 시도하세요.");
   let blob: Blob;

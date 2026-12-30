@@ -12,6 +12,7 @@
 //   server/package.json, server/dist/, server/migrations/
 //   server/node_modules/                서버가 실행 중에 쓰는 패키지만(npm ls --omit=dev 기준, 이 PC에 깔린 그대로)
 //   web/dist/                           화면
+//   CHANGELOG.md                        버전마다 바뀐 점(앱의 「바뀐 점」이 읽는다)
 //   licenses/npm.txt                    화면과 서버에 들어간 npm 패키지의 라이선스 전문
 //
 // 같은 입력이면 같은 zip이 나오도록 파일을 이름순으로 넣고 시각을 고정한다. 외부 패키지 없이 node:zlib만 쓴다.
@@ -221,6 +222,7 @@ const POS_CMD = [
 ].join("\r\n");
 add("pos.cmd", Buffer.from(POS_CMD, "utf8"));
 add("server/package.json", path.join(root, "server", "package.json"));
+add("CHANGELOG.md", path.join(root, "CHANGELOG.md"));
 addDir(path.join(root, "server", "dist"), "server/dist");
 addDir(path.join(root, "server", "migrations"), "server/migrations");
 const serverPackages = productionPackages("server", ["express", "pg"]);
@@ -275,7 +277,7 @@ if (check) {
       cwd: path.join(tmp, "server", "dist"),
       env,
     });
-    for (const need of ["server/migrations/001_init.sql", "web/dist/index.html", "web/dist/licenses/asta-sans-OFL.txt", "licenses/npm.txt", "pos.cmd"]) {
+    for (const need of ["server/migrations/001_init.sql", "web/dist/index.html", "web/dist/licenses/asta-sans-OFL.txt", "licenses/npm.txt", "CHANGELOG.md", "pos.cmd"]) {
       if (!fs.existsSync(path.join(tmp, ...need.split("/")))) fail(`풀어 보니 ${need}가 없어요.`);
     }
     // 사무실 PC는 인터넷이 없을 수 있어 글꼴 파일이 묶음 안에 있어야 한다(화면은 글꼴을 밖에서 받지 않는다).

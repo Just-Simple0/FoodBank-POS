@@ -1,5 +1,5 @@
 import { renewSession, sessionExpired } from "./deviceSession";
-import { ApiError, errorOf, jsonInit, NETWORK_ERROR, readBody, sendOnce } from "./http";
+import { ApiError, counted, errorOf, jsonInit, NETWORK_ERROR, readBody, sendOnce } from "./http";
 import { currentTurn, type Turn } from "./turn";
 
 export { ApiError, limited, NETWORK_ERROR, NETWORK_TEXT } from "./http";
@@ -59,24 +59,25 @@ export function send(path: string, init: RequestInit): Promise<Response> {
  * 잠그기 전에 보낸 요청의 답은 그 직원이 돌아온 뒤에 전한다(turn.ts).
  * 읽기는 그사이 낡았으니 답을 버리고 다시 받는다. 바꾸는 요청은 다시 보내지 않고 받아 둔 결과를 그대로 전한다.
  */
-async function call<T>(path: string, init: RequestInit): Promise<T> {
+const call = <T>(path: string, init: RequestInit): Promise<T> => (init.method === "GET" ? ask<T>(path, init) : counted("writes", () => ask<T>(path, init)));
+
+async function ask<T>(path: string, init: RequestInit): Promise<T> {
   const turn = turnFor(path);
-  const result = await send(path, init)
-    .then((res) => noticing(path, () => readBody<T>(res)))
+  const result = await counted("reads", () => send(path, init).then((res) => noticing(path, () => readBody<T>(res))))
     .then(
       (value) => ({ value }),
       (error: unknown) => ({ error }),
     );
   if (turn?.paused) {
     await turn.mine();
-    if (init.method === "GET") return call<T>(path, init);
+    if (init.method === "GET") return ask<T>(path, init);
   }
   if ("error" in result) throw result.error;
   return result.value;
 }
 
 export const api = {
-  get: <T>(path: string, signal?: AbortSignal) => call<T>(path, { method: "GET", headers: { Accept: "application/json" }, ...(signal && { signal }) }),
+  get: <T>(path: string, signal?: AbortSignal, headers?: Record<string, string>) => call<T>(path, { method: "GET", headers: { Accept: "application/json", ...headers }, ...(signal && { signal }) }),
   post: <T>(path: string, body?: unknown, signal?: AbortSignal) => call<T>(path, { ...jsonInit("POST", body), ...(signal && { signal }) }),
   patch: <T>(path: string, body?: unknown) => call<T>(path, jsonInit("PATCH", body)),
   put: <T>(path: string, body?: unknown) => call<T>(path, jsonInit("PUT", body)),

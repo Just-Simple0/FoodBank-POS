@@ -77,6 +77,8 @@ export interface UpdateOptions {
   yes?: boolean;
   /** 책임자 화면에서 띄운 업데이트의 목표 버전. 바꾸기 전에 끝나도(이미 최신, 권한 없음 등) 결과를 남긴다. */
   queuedTo?: string;
+  /** 끝나면 모든 PC의 화면을 새로 고치기로 했는지(책임자 화면에서 켬). 터미널에서 하면 늘 꺼짐이다. */
+  reload?: boolean | undefined;
 }
 
 /** 업데이트 진행 상황(책임자 화면이 읽는다). 경로·비밀값은 넣지 않는다. */
@@ -90,6 +92,8 @@ export interface UpdateStatus {
   ok?: boolean;
   /** 실패했을 때 마지막 오류 한 줄. */
   message?: string;
+  /** 끝나면 모든 PC의 화면도 새로 고침. 이 업데이트에만 쓴다: 다음 업데이트는 기록을 새로 쓴다. */
+  reload?: boolean;
 }
 
 export interface UpdateDeps {
@@ -155,6 +159,8 @@ export interface UpdateJournal {
   appWasRunning: boolean;
   /** 앱을 멈춘 때(업데이트 전 백업 바로 전). */
   startedAt: string;
+  /** 끝나면 모든 PC의 화면도 새로 고침. 도중에 꺼졌다 이어서 끝내도 고른 대로 한다. */
+  reload?: boolean;
 }
 
 export interface UpdateJournalStore {
@@ -380,7 +386,7 @@ async function runUpdateUnlocked(o: UpdateOptions, d: UpdateDeps): Promise<numbe
   let code: number;
   try {
     code = await updateInner(o, inner, (from, to) => {
-      started = { state: "running", from, to, startedAt: now().toISOString() };
+      started = { state: "running", from, to, startedAt: now().toISOString(), ...(o.reload && { reload: true }) };
       d.onStatus!(started);
     });
   } catch (e) {
@@ -516,7 +522,7 @@ async function updateInner(o: UpdateOptions, d: UpdateDeps, markStarted: (from: 
   // 멈춘 뒤에 잰다: 멈추는 사이에 적은 것은 백업에 들어가고, 이 뒤의 것만 「새 버전에서 적은 것」이다.
   const startedAt = (d.now ?? (() => new Date()))().toISOString();
   const s: UpdateState = { backupFile: null, installTried: false };
-  const ctx: Ctx = { d, g, track, latest, wasRunning, restart, s, newSetup, oldSetup, startedAt };
+  const ctx: Ctx = { d, g, track, latest, wasRunning, restart, s, newSetup, oldSetup, startedAt, reload: o.reload === true };
   return await guarded(ctx, () => afterStop(ctx));
 }
 
@@ -549,7 +555,7 @@ async function note(c: Ctx, phase: UpdateJournal["phase"], backupFile: string): 
   const j = c.d.journal;
   if (!j) return null;
   return await j
-    .save({ phase, from: c.d.currentVersion, to: c.latest, newSetup: c.newSetup, oldSetup: c.oldSetup, backupFile, appWasRunning: c.wasRunning, startedAt: c.startedAt })
+    .save({ phase, from: c.d.currentVersion, to: c.latest, newSetup: c.newSetup, oldSetup: c.oldSetup, backupFile, appWasRunning: c.wasRunning, startedAt: c.startedAt, ...(c.reload && { reload: true }) })
     .catch((e: Error) => e.message);
 }
 
@@ -564,7 +570,7 @@ export async function resumeUpdate(j: UpdateJournal, deps: UpdateDeps, o: { setu
     deps.err(notInstalledMessage("pos update"));
     return 1;
   }
-  const status: UpdateStatus = { state: "running", from: j.from, to: j.to, startedAt: j.startedAt };
+  const status: UpdateStatus = { state: "running", from: j.from, to: j.to, startedAt: j.startedAt, ...(j.reload === true && { reload: true }) };
   let lastError = "";
   let outcome = "";
   const d: UpdateDeps = {
@@ -594,6 +600,7 @@ export async function resumeUpdate(j: UpdateJournal, deps: UpdateDeps, o: { setu
     newSetup: j.newSetup,
     oldSetup: j.oldSetup,
     startedAt: j.startedAt,
+    reload: j.reload === true,
   };
   const why = "업데이트 도중에 PC가 꺼졌거나 작업이 끊겼어요.";
   const code = await guarded(ctx, async () => {
@@ -632,6 +639,7 @@ interface Ctx {
   oldSetup: string;
   /** 앱을 멈춘 때. */
   startedAt: string;
+  reload: boolean;
 }
 
 /** 앱을 멈춘 뒤의 3~6단계. 실패하면 스스로 되돌리고 1을 돌려준다. 예외는 runUpdate가 받아 앱을 되살린다. */

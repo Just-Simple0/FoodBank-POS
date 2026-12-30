@@ -3,7 +3,10 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalS
 import { ApiError, onConnectionLost } from "../api/client";
 import { meKey, pinStaffKey, pinStaffQuery, useMe } from "../api/me";
 import { todayKst } from "../lib/format";
+import { screenChanged } from "../api/screen";
+import { onUnsavedChange } from "../lib/useUnloadAsk";
 import { MeClientContext } from "./activeMe";
+import { forgetRenewed, startedHere, useAutoRenew } from "./autoRenew";
 import { Desks, type OpenDesk } from "./desk";
 import { DeskView } from "./DeskView";
 import { ErrorScreen } from "./ErrorScreen";
@@ -20,6 +23,8 @@ export { useActiveMe } from "./activeMe";
 const RECHECK_MS = 5_000;
 /** 하루가 바뀌었는지 보는 간격. */
 const DAY_CHECK_MS = 60_000;
+/** 적다 만 것이 생기거나 없어진 것을 이만큼 모아 한 번에 알린다. */
+const TELL_MS = 500;
 
 /**
  * 직원을 고르고 PIN을 넣어야 안쪽 화면을 본다. 이 PC를 쓸 수 있는지는 바깥의 DeviceDoor가 본다.
@@ -34,6 +39,21 @@ export function Gate({ openDesk }: { openDesk: OpenDesk }) {
   const data = me.data;
   const web = data?.web;
   const old = useMemo(() => isOldScreen(web), [web]);
+  useEffect(() => {
+    if (web && !old) forgetRenewed();
+  }, [web, old]);
+  // 책임자가 업데이트하기 전에 볼 수 있게, 적다 만 것이 생기거나 없어지면 1분을 기다리지 않고 알린다(내 상태를 물을 때 함께 간다).
+  useEffect(() => {
+    let timer = 0;
+    const off = onUnsavedChange(() => {
+      window.clearTimeout(timer);
+      timer = window.setTimeout(() => screenChanged() && void qc.invalidateQueries({ queryKey: meKey, exact: true }), TELL_MS);
+    });
+    return () => {
+      window.clearTimeout(timer);
+      off();
+    };
+  }, [qc]);
   // 이 브라우저에서 잠근 세션이면, 서버가 아직 세션을 끝냈다고 알려 주지 않았어도 직원 고르기로 가린다.
   const pinLocked = usePinLocked(data?.pin?.id);
   // 로그인을 보낸 뒤 누구의 세션인지 확인하기 전에는 새로 열지 않는다. 이미 열어 둔 세션이면 그대로 쓴다.
@@ -102,12 +122,18 @@ export function Gate({ openDesk }: { openDesk: OpenDesk }) {
   }, [desks, key]);
   useEffect(() => () => desks.keep(() => false), [desks]);
 
+  // 업데이트한 뒤의 옛 화면이 스스로 새로 고칠지: 모든 PC를 새로 고치기로 했거나, 이 창에서 업데이트를 눌렀다.
+  // 서버에 닿지 않을 때 새로 고치면 브라우저의 오류 화면만 남으므로 다시 닿을 때까지 기다린다.
+  const renewable = old && !me.isError ? (web ?? null) : null;
+  const renewing = renewable !== null && !!data?.updated && (data.updated.reload || startedHere(data.updated.to));
+  const nothingAway = useAutoRenew(renewing ? renewable : null, !usable, () => list.some((d) => d.owed));
+
   const ready = key !== null && list.some((d) => d.key === key);
   let door: ReactNode = null;
   if (me.isPending) door = <Checking />;
   else if (!data || refused) door = <ErrorScreen error={me.error} onRetry={() => me.refetch()} retrying={me.isFetching} />;
   // 사용이 중지됐거나 PIN이 없어진 직원의 책상은 버린다.
-  else if (!usable) door = <PinPickScreen pc={data.device} blocked={blocked} onStaff={(ids) => desks.keep((d) => ids.includes(d.userId))} renew={old && !list.length} />;
+  else if (!usable) door = <PinPickScreen pc={data.device} blocked={blocked} onStaff={(ids) => desks.keep((d) => ids.includes(d.userId))} renew={!list.length || nothingAway ? renewable : null} />;
   else if (!inside) door = <PinChangeScreen me={usable} />;
   // 책상을 놓기 바로 전 한 번. 그리기 전에 놓인다.
   else if (!ready) door = <Checking pc={data.device} />;

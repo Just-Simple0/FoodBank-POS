@@ -190,7 +190,8 @@ async function resolvePinLocked(c: Client, userId: number, by: number): Promise<
   );
 }
 
-export function adminRouter(pool: Pool, deps: AccessDeps, now: () => Date = () => new Date()): Router {
+/** version: 새 직원이 이미 본 것으로 칠 버전(지금 버전). 처음 들어올 때 「바뀐 점」이 뜨지 않게 한다. */
+export function adminRouter(pool: Pool, deps: AccessDeps, now: () => Date, version: string): Router {
   const r = Router();
   r.use(requireAccess(deps), requireManager());
 
@@ -285,9 +286,9 @@ export function adminRouter(pool: Pool, deps: AccessDeps, now: () => Date = () =
       const { rows } = await c.query<{ id: number }>(
         `WITH n AS (SELECT nextval(pg_get_serial_sequence('users', 'id')) AS id)
          INSERT INTO users(id, tailscale_login, display_name, role, status, approved_by, approved_at,
-                           pin_hash, pin_set_at, pin_must_change)
-         SELECT n.id, 'main-pc:' || n.id, $1, $2, 'active', $3, $4, $5, $4, true FROM n RETURNING id`,
-        [body.name, body.role, actor.id, at, hash],
+                           pin_hash, pin_set_at, pin_must_change, seen_version)
+         SELECT n.id, 'main-pc:' || n.id, $1, $2, 'active', $3, $4, $5, $4, true, $6 FROM n RETURNING id`,
+        [body.name, body.role, actor.id, at, hash, version],
       );
       await audit(c, "user_created_main_pc", actor.tailscale_login, { user_id: rows[0]!.id, role: body.role });
       return rows[0]!.id;

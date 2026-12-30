@@ -5,6 +5,7 @@ import { withTx } from "./db.js";
 import { hashPin, weakPinReason } from "./pin.js";
 import { clearPinTries } from "./pin-lock.js";
 import { endPinSessions } from "./pin-session.js";
+import { appVersion } from "./version.js";
 
 /** 메인 PC의 관리자 명령(`pos create-manager`, `pos reset-pin`, `pos setup`)이 하는 책임자 계정 일. */
 
@@ -27,10 +28,10 @@ export async function createManager(pool: Pool, name: string, pin: string | null
     if (same) throw new ManagerError("같은 이름의 직원이 이미 있어요. PIN을 잊었으면 pos reset-pin을 쓰세요.");
     const { rows } = await c.query<{ id: number }>(
       `WITH n AS (SELECT nextval(pg_get_serial_sequence('users', 'id')) AS id)
-       INSERT INTO users(id, tailscale_login, display_name, role, status, approved_at, pin_hash, pin_set_at)
-       SELECT n.id, 'main-pc:' || n.id, $1, 'manager', 'active', $2, $3, CASE WHEN $3::text IS NULL THEN NULL ELSE $2::timestamptz END FROM n
+       INSERT INTO users(id, tailscale_login, display_name, role, status, approved_at, pin_hash, pin_set_at, seen_version)
+       SELECT n.id, 'main-pc:' || n.id, $1, 'manager', 'active', $2, $3, CASE WHEN $3::text IS NULL THEN NULL ELSE $2::timestamptz END, $4 FROM n
        RETURNING id`,
-      [display, now, hash],
+      [display, now, hash, appVersion()],
     );
     const id = rows[0]!.id;
     await audit(c, "manager_created_cli", null, { user_id: id });

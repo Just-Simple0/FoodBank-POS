@@ -6,7 +6,10 @@ import { registerPc } from "../api/deviceSession";
 import { stubPublicServer } from "../test/fakeDevice";
 import { mockFetch } from "../test/fetchMock";
 import { me } from "../test/fixtures";
+import { reloadPage } from "../lib/reloadPage";
 import { renderApp } from "../test/render";
+
+vi.mock("../lib/reloadPage", () => ({ reloadPage: vi.fn() }));
 
 const UA = navigator.userAgent;
 const stubNavigator = (over: object) => {
@@ -275,5 +278,60 @@ describe("쓰던 PC가 멈추거나 삭제되면", () => {
     s.session = true;
     fireEvent(window, new StorageEvent("storage", { key: "pos.device.session", newValue: String(Date.now()) }));
     expect(await screen.findByRole("heading", { name: "누가 쓰나요?" })).toBeInTheDocument();
+  });
+});
+
+describe("업데이트한 뒤에도 열려 있던 등록·중지 화면", () => {
+  const NEW = ["/assets/index-new.js"];
+  beforeEach(() => {
+    vi.mocked(reloadPage).mockClear();
+    sessionStorage.clear();
+  });
+
+  it("모든 PC를 새로 고치기로 했으면 스스로 새로 고치되, 적던 번호가 있으면 기다리고 한 번만 한다", async () => {
+    const u = user();
+    const s = stubPublicServer();
+    renderApp();
+    const code = await screen.findByLabelText("등록 번호");
+    await u.type(code, "48");
+    s.web = NEW;
+    const asked = s.calls.length;
+    pass(61_000);
+    await waitFor(() => expect(s.calls.length).toBeGreaterThan(asked));
+    await act(async () => {});
+    expect(reloadPage).not.toHaveBeenCalled();
+    await u.clear(code);
+    await waitFor(() => expect(reloadPage).toHaveBeenCalledTimes(1));
+    // 새로 고쳤는데도 옛 화면이면 되풀이하지 않는다.
+    cleanup();
+    renderApp();
+    await screen.findByLabelText("등록 번호");
+    pass(61_000);
+    await act(async () => {});
+    expect(reloadPage).toHaveBeenCalledTimes(1);
+  });
+
+  it("그러기로 하지 않았으면 그대로 둔다", async () => {
+    const s = stubPublicServer();
+    renderApp();
+    await screen.findByLabelText("등록 번호");
+    const asked = s.calls.length;
+    pass(61_000);
+    await waitFor(() => expect(s.calls.length).toBeGreaterThan(asked));
+    await act(async () => {});
+    expect(reloadPage).not.toHaveBeenCalled();
+  });
+
+  it("중지된 PC의 화면도 새로 고친다", async () => {
+    const s = stubPublicServer();
+    await registerPc({ token: "TOKEN" });
+    s.device = "suspended";
+    s.session = false;
+    renderApp();
+    await screen.findByRole("heading", { name: "책임자가 사용을 멈춘 PC예요" });
+    expect(reloadPage).not.toHaveBeenCalled();
+    s.web = NEW;
+    pass(31_000);
+    await waitFor(() => expect(reloadPage).toHaveBeenCalledTimes(1));
   });
 });

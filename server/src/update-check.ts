@@ -1,3 +1,4 @@
+import { notesBetween, type Note } from "./changelog.js";
 import type { Queryable } from "./db.js";
 import { notify } from "./access.js";
 import { isNewer, type UpdateStatus } from "./ops/update.js";
@@ -19,6 +20,8 @@ interface UpdateView {
   checkedAt: string | null;
   /** 마지막 확인이 실패했으면 그 이유. */
   checkError: string | null;
+  /** 새 버전이 있을 때만: 지금 버전 뒤로 바뀌는 점. 아직 받지 못했으면 null. */
+  notes?: Note[] | null;
   mode: UpdateMode;
   /** 마지막 업데이트 진행 상황. */
   run: UpdateStatus | null;
@@ -32,11 +35,13 @@ export interface UpdateControl {
   mode: UpdateMode;
   /** 최신 공개 버전(초안·시험판 제외). */
   latest: () => Promise<string>;
+  /** 그 버전의 태그에 있는 바뀐 점. 받지 못하면 예외. */
+  notes?: (version: string) => Promise<Note[]>;
   readStatus: () => UpdateStatus | null;
   /** 화면·터미널 공통 업데이트 잠금을 누가 잡고 있는지(터미널의 pos update 포함). */
   busy: () => boolean;
-  /** 업데이트 작업을 띄운다(책임자 화면에서 누름). 잠금을 잡고 queued를 남긴 뒤 띄운다. 잠금을 못 잡으면 UpdateBusyError, 그 밖의 실패도 예외. */
-  launch: (to: string) => Promise<void>;
+  /** 업데이트 작업을 띄운다(책임자 화면에서 누름). 잠금을 잡고 queued를 남긴 뒤 띄운다. 잠금을 못 잡으면 UpdateBusyError, 그 밖의 실패도 예외. reload: 끝나면 모든 PC의 화면도 새로 고침. */
+  launch: (to: string, reload: boolean) => Promise<void>;
 }
 
 /** 다른 업데이트가 잠금을 잡고 있어 띄우지 않았다(아무것도 쓰지 않음). */
@@ -76,6 +81,8 @@ export class UpdateChecker {
   private checkedAt: Date | null = null;
   private checkError: string | null = null;
   private pending: Promise<void> | null = null;
+  private notes: { version: string; list: Note[] } | null = null;
+  private notesPending: Promise<void> | null = null;
 
   constructor(
     private readonly db: Queryable,
@@ -91,6 +98,8 @@ export class UpdateChecker {
         this.latest = v;
         this.checkError = null;
         await syncUpdateNotice(this.db, this.control.current, v);
+        // 확인과 업데이트는 이 글을 기다리지 않는다.
+        void this.loadNotes();
       } catch (e) {
         this.checkError = e instanceof Error ? e.message : String(e);
       } finally {
@@ -101,12 +110,33 @@ export class UpdateChecker {
     return this.pending;
   }
 
+  /** 새 버전의 바뀌는 점을 한 번 받아 둔다. 받지 못하면 다음에 확인할 때 다시 받고, 업데이트는 그대로 할 수 있다. */
+  loadNotes(): Promise<void> {
+    const v = this.latest;
+    if (!v || !this.control.notes || !isNewer(v, this.control.current) || this.notes?.version === v) return Promise.resolve();
+    this.notesPending ??= this.control
+      .notes(v)
+      .then((list) => void (this.notes = { version: v, list }))
+      .catch(() => undefined)
+      .finally(() => (this.notesPending = null));
+    return this.notesPending;
+  }
+
+  /** 마지막 업데이트로 지금 버전이 됐으면 그 버전과, 모든 PC를 새로 고치기로 했는지. 실패해서 되돌렸거나 그 뒤 다른 버전이 깔렸으면 null. */
+  applied(): { to: string; reload: boolean } | null {
+    const s = this.control.readStatus();
+    return s?.state === "done" && s.ok === true && s.from !== s.to && s.to === this.control.current ? { to: s.to, reload: s.reload === true } : null;
+  }
+
   view(running: (s: UpdateStatus | null) => boolean): UpdateView {
     const run = this.control.readStatus();
+    const { current } = this.control;
+    const newer = this.latest !== null && isNewer(this.latest, current);
     return {
-      current: this.control.current,
+      current,
       latest: this.latest,
-      newer: this.latest !== null && isNewer(this.latest, this.control.current),
+      newer,
+      ...(newer && { notes: this.notes?.version === this.latest ? notesBetween(this.notes.list, current, this.latest) : null }),
       checkedAt: this.checkedAt?.toISOString() ?? null,
       checkError: this.checkError,
       mode: this.control.mode,

@@ -277,9 +277,10 @@ pos update             # 업데이트
 
 ## 릴리스 만들기(개발자)
 
-1. `server/package.json`의 `version`을 올리고 병합합니다.
-2. `git tag v<버전>` → 태그를 올리면 GitHub Actions가 확인(타입 검사·빌드·단위 테스트·앱 묶음)을 거쳐 설치 파일(`FoodBankPOS-Setup-<버전>.exe`)과 `.sha256`을 만들어 초안 릴리스에 붙입니다.
-3. 초안을 확인하고 공개합니다. 공개하면 .exe로 설치한 PC의 책임자 화면에 하루 안에 새 버전 알림이 뜹니다.
+1. `CHANGELOG.md` 맨 위에 새 버전의 글(`## <버전>`)을 적습니다. 「모두에게」와 「책임자에게만」으로 나누고, 개발 용어나 PR 번호 대신 쓰는 분이 화면에서 느끼는 말로 적습니다. 이 글이 릴리스 설명과 앱의 「바뀐 점」에 그대로 나옵니다.
+2. `server/package.json`의 `version`을 올리고 병합합니다. 그 버전의 글이 `CHANGELOG.md`에 없으면 시험과 릴리스가 실패합니다.
+3. `git tag v<버전>` → 태그를 올리면 GitHub Actions가 확인(타입 검사·빌드·단위 테스트·앱 묶음)을 거쳐 설치 파일(`FoodBankPOS-Setup-<버전>.exe`)과 `.sha256`을 만들어 초안 릴리스에 붙입니다. 설명은 `CHANGELOG.md`의 그 버전 글입니다.
+4. 초안을 확인하고 공개합니다. 공개하면 .exe로 설치한 PC의 책임자 화면에 하루 안에 새 버전 알림이 뜹니다.
 
 설치 파일에 넣는 앱 묶음(zip)은 로컬에서도 만들어 확인할 수 있습니다: `npm run build` → `node tools/release/package.mjs --check`.
 

@@ -36,6 +36,7 @@ import { copyRunnerNode, launchUpdateTask, pruneRunnerDirs, samePath, updateLogN
 import { notify } from "./access.js";
 import { addressFile, closeOurFunnel, fileAddressStore, PublicAccess } from "./public-access.js";
 import { publicServer } from "./public-server.js";
+import { fetchChangelog } from "./changelog.js";
 import { UpdateBusyError, UpdateChecker, type UpdateControl } from "./update-check.js";
 import { acquireUpdateLock, updateLocked } from "./update-lock.js";
 import { readStatus, writeStatus } from "./update-status.js";
@@ -48,6 +49,7 @@ import { createPrivateDir, PrivateFileError, publishNoOverwrite, sealPrivateFile
 import { runRetentionChecks } from "./retention.js";
 import { funnelOpen, readFunnelConfig } from "./tailscale/funnel.js";
 import { cliExec, defaultTailscaleBin, findTailscaleExe } from "./tailscale/self.js";
+import { appVersion } from "./version.js";
 
 const cliFile = fileURLToPath(import.meta.url);
 const here = path.dirname(cliFile);
@@ -55,16 +57,6 @@ const here = path.dirname(cliFile);
 const install = (): InstallPaths | null => installPaths(cliFile);
 /** server/dist(또는 src)에서 본 web/dist. */
 const defaultWebDir = path.resolve(here, "..", "..", "web", "dist");
-
-/** server/package.json의 버전. */
-function appVersion(): string {
-  try {
-    const v = (JSON.parse(fs.readFileSync(path.resolve(here, "..", "package.json"), "utf8")) as { version?: unknown }).version;
-    return typeof v === "string" ? v : "0.0.0";
-  } catch {
-    return "0.0.0";
-  }
-}
 
 const HELP = `pos <명령>
 
@@ -711,15 +703,16 @@ function updateControl(): UpdateControl {
     current,
     mode: process.platform === "win32" && g ? "screen" : "unavailable",
     latest: () => fetchLatestVersion(fetch, process.env.POS_RELEASES_URL?.trim() || DEFAULT_RELEASES_URL),
+    notes: (version) => fetchChangelog(fetch, version, process.env.POS_CHANGELOG_BASE?.trim() || undefined),
     readStatus: () => readStatus(L.updates),
     busy: () => updateLocked(L.updates),
-    launch: async (to) => {
+    launch: async (to, reload) => {
       if (!g) throw new Error("설치 파일로 깐 메인 PC가 아니에요.");
       // 화면·터미널 공통 잠금을 먼저 잡는다. 띄운 작업(pos update --from-screen)이 넘겨받는다.
       const lock = acquireUpdateLock(L.updates, "screen");
       if (!lock.ok) throw new UpdateBusyError();
       const startedAt = new Date().toISOString();
-      if (!writeStatus(L.updates, { state: "queued", from: current, to, startedAt })) {
+      if (!writeStatus(L.updates, { state: "queued", from: current, to, startedAt, ...(reload && { reload }) })) {
         lock.release();
         throw new Error("업데이트 상태 파일을 쓰지 못했어요.");
       }
@@ -1016,7 +1009,7 @@ async function main(argv: string[]): Promise<number> {
           } finally {
             lock.release();
           }
-        } else code = await runUpdate({ check: values.check, yes: values.yes, queuedTo }, deps);
+        } else code = await runUpdate({ check: values.check, yes: values.yes, queuedTo, reload: queued?.reload }, deps);
         const done = last as UpdateStatus | null;
         if (done?.state === "done" && done.ok && g) pruneInstallers(g.updates, [done.from, done.to]);
         // 실패는 책임자 알림으로도 남긴다(화면에서 띄운 업데이트는 창이 없어서).

@@ -16,6 +16,7 @@ import { adminDevicesRouter } from "./routes/admin-devices.js";
 import { adminUpdateRouter } from "./routes/admin-update.js";
 import type { UpdateChecker } from "./update-check.js";
 import { adminApprovalsRouter, myApprovalsRouter } from "./routes/approvals.js";
+import { changesRouter, type AppChanges } from "./routes/changes.js";
 import { counterRouter } from "./routes/counter.js";
 import { customersRouter } from "./routes/customers.js";
 import { meRouter } from "./routes/me.js";
@@ -26,6 +27,7 @@ import { provisionsRouter } from "./routes/provisions.js";
 import { dashboardRouter } from "./routes/dashboard.js";
 import { myTodayRouter } from "./routes/today.js";
 import { statsRouter } from "./routes/stats.js";
+import { appNotes, appVersion } from "./version.js";
 import { HolidayCalendar, nagerHolidays, type HolidaySource } from "./holidays.js";
 
 interface AppOptions {
@@ -55,6 +57,8 @@ interface AppOptions {
   registerBodyMs?: number;
   /** 책임자 화면 업데이트 안내(pos start가 넣는다). 없으면 /api/admin/update는 없음(404). */
   updates?: UpdateChecker;
+  /** 지금 버전과 바뀐 점(시험용). 기본은 이 앱의 것(CHANGELOG.md). */
+  changes?: AppChanges;
   /** 다른 PC가 여는 주소의 상태(pos start가 넣는다). 없으면 hub에 정해 둔 주소로 답한다. */
   publicAddress?: () => PublicAddress;
 }
@@ -96,6 +100,7 @@ export function createApp(opts: AppOptions) {
   const local = opts.origin === "local";
   const logError = (err: unknown) => (opts.logError ?? ((e) => console.error(e)))(safeError(err));
   if (!local && !opts.hub) throw new Error("바깥 포트의 앱에는 로컬 포트의 앱과 함께 쓰는 hub를 주세요.");
+  const web = webAssets(opts.webDir);
   const app = express();
   app.disable("x-powered-by");
   app.set("trust proxy", false);
@@ -141,7 +146,7 @@ export function createApp(opts: AppOptions) {
   } else {
     // 등록 안 된 브라우저가 부를 수 있는 것은 등록에 필요한 세 곳뿐. 나머지는 본문을 읽기 전에 같은 답으로 돌려보낸다.
     app.post(["/api/device/challenge", "/api/device/session", "/api/register"], bodyWithin(opts.registerBodyMs ?? REGISTER_BODY_MS), jsonOnly);
-    app.use("/api", registerRouter(opts.pool, hub, now));
+    app.use("/api", registerRouter(opts.pool, hub, now, () => (opts.updates?.applied()?.reload ? web : undefined)));
     app.use("/api", registeredGate(opts.pool, hub));
   }
 
@@ -159,11 +164,13 @@ export function createApp(opts: AppOptions) {
   app.use("/api/pin", pinRouter(opts.pool, deps, now));
   app.use("/api/me/approvals", myApprovalsRouter(opts.pool, deps));
   app.use("/api/me", myTodayRouter(opts.pool, deps));
-  app.use("/api/me", meRouter(opts.pool, deps, now, webAssets(opts.webDir)));
+  const changes = opts.changes ?? { current: appVersion(), notes: appNotes() };
+  app.use("/api/me", changesRouter(opts.pool, deps, changes));
+  app.use("/api/me", meRouter(opts.pool, deps, now, { web, changes, updates: opts.updates }));
   app.use("/api/admin/approvals", adminApprovalsRouter(opts.pool, deps, now));
   if (opts.updates) app.use("/api/admin", adminUpdateRouter(opts.pool, deps, opts.updates, now));
   app.use("/api/admin", adminDevicesRouter(opts.pool, deps, now, opts.publicAddress));
-  app.use("/api/admin", adminRouter(opts.pool, deps, now));
+  app.use("/api/admin", adminRouter(opts.pool, deps, now, changes.current));
   app.use("/api/admin", adminDataRouter(opts.pool, deps, now, { dump: opts.dump, exportMax: opts.exportMax, backupStallMs: opts.backupStallMs, logError }));
   app.use("/api/customers", customersRouter(opts.pool, deps, now));
   app.use("/api/products", productsRouter(opts.pool, deps));
