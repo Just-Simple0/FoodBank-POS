@@ -4,13 +4,13 @@
 
 <p align="center">
   <b>푸드마켓 창구를 위한 POS</b><br>
-  고객을 찾고, 물품을 담고, 제공을 기록하는 일을 한 화면에서 해요.<br>
-  사무실 Windows PC 한 대에 깔면 되고, 고객 정보는 그 PC에 저장돼요.
+  고객 찾기, 물품 담기, 제공 기록을 한곳에서 해요.<br>
+  사무실 Windows PC 한 대면 되고, 고객 정보는 그 PC에 저장돼요.
 </p>
 
 <p align="center">
   <a href="https://github.com/Just-Simple0/FoodBank-POS/releases/latest"><b>설치 파일 받기</b></a> ·
-  <a href="docs/guide/메인PC.md">설치 따라 하기</a> ·
+  <a href="docs/guide/메인PC.md">설치 방법</a> ·
   <a href="docs/manual/staff.pdf">담당자 설명서</a> ·
   <a href="docs/manual/manager.pdf">책임자 설명서</a>
 </p>
