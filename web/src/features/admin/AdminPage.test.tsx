@@ -1500,6 +1500,25 @@ describe("프로그램 버전", () => {
     await waitFor(() => expect(document.activeElement).toHaveTextContent(/^0\.2\.0으로 업데이트하는 중이에요/));
   });
 
+  it("업데이트하기 전에 바뀌는 점을 볼 수 있다", async () => {
+    const u = userEvent.setup();
+    base({ "GET /api/admin/update": () => ({ body: info({ notes: [{ version: "0.2.0", everyone: ["둘째 글"], managers: ["책임자 글"] }, { version: "0.1.5", everyone: ["건너뛴 글"], managers: [] }] }) }) });
+    renderApp("/admin/alerts");
+    await u.click(await screen.findByRole("button", { name: "바뀌는 점" }));
+    const d = await screen.findByRole("dialog", { name: "0.2.0에서 바뀌는 점" });
+    for (const text of ["둘째 글", "책임자 글", "건너뛴 글"]) expect(within(d).getByText(text)).toBeInTheDocument();
+    await u.keyboard("{Escape}");
+    await waitFor(() => expect(screen.getByRole("button", { name: "바뀌는 점" })).toHaveFocus());
+  });
+
+  it("바뀌는 점을 받지 못했어도 업데이트할 수 있다", async () => {
+    base({ "GET /api/admin/update": () => ({ body: info({ notes: null }) }) });
+    renderApp("/admin/alerts");
+    expect(await screen.findByRole("button", { name: "0.2.0으로 업데이트" })).toBeEnabled();
+    expect(screen.getByText(/바뀌는 점은 아직 받지 못했어요/)).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "바뀌는 점" })).toBeNull();
+  });
+
   it("1.0.0 전 버전에만 베타라고 붙인다", async () => {
     base({ "GET /api/admin/update": () => ({ body: info({ latest: "1.0.0" }) }) });
     renderApp("/admin/alerts");

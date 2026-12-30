@@ -8,10 +8,11 @@ import { requireAccess, type AccessDeps } from "../gate.js";
 import { hashPin, verifyPin, weakPinReason } from "../pin.js";
 import { clearPinTries, countWrongPin, lockedHere, pinLocked } from "../pin-lock.js";
 import { endPinSessions } from "../pin-session.js";
+import { hasNews, type AppChanges } from "./changes.js";
 
 const pinChangeBody = z.object({ current: z.string().max(32), next: z.string().max(32) });
 
-export function meRouter(pool: Pool, deps: AccessDeps, now: () => Date = () => new Date(), web: string[] = []): Router {
+export function meRouter(pool: Pool, deps: AccessDeps, now: () => Date, { web, changes }: { web: string[]; changes: AppChanges }): Router {
   const r = Router();
 
   // 직원을 고르기 전(pin_required)에도 볼 수 있다. 화면은 state로 갈라 그린다.
@@ -29,6 +30,8 @@ export function meRouter(pool: Pool, deps: AccessDeps, now: () => Date = () => n
       pin: a.state === "ok" ? { id: a.pin.id, mustChange: a.pin.mustChange, idleMs: a.pin.idleMs } : null,
       // 지금 내보내는 화면의 빌드 파일들. 업데이트한 뒤에도 열려 있던 옛 화면이 이것으로 알아챈다.
       web,
+      // 업데이트한 뒤 아직 보지 않은 바뀐 점이 있는지. 임시 PIN을 바꾸기 전에는 볼 곳이 없어 묻지 않는다.
+      ...(a.state === "ok" && { news: !a.pin.mustChange && (await hasNews(pool, changes, a.user)) }),
     });
   });
 

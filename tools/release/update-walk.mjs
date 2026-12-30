@@ -31,6 +31,10 @@ const REPO = JSON.parse(fs.readFileSync(path.join(repo, "server", "package.json"
 const BASE = mode === "released" ? fromArg : REPO;
 const next = (n) => REPO.replace(/\d+$/, (p) => String(Number(p) + n));
 const V = { good: next(1), badMigration: next(2), noStart: next(3), blocked: next(4), good2: next(5) };
+/** 시험 버전마다 지어낸 바뀐 점. 그 버전의 CHANGELOG에는 앞 버전들의 것까지 들어 있다. */
+const versionsTo = (version) => Object.values(V).slice(0, Object.values(V).indexOf(version) + 1).reverse();
+const changelogOf = (version, repoText) =>
+  `${versionsTo(version).map((v) => `## ${v}\n\n### 모두에게\n\n- ${v} 모두\n\n### 책임자에게만\n\n- ${v} 책임자\n`).join("\n")}\n${repoText}`;
 
 // ── 만들기 ────────────────────────────────────────────
 
@@ -40,16 +44,21 @@ function build() {
   const migrations = path.join(repo, "server", "migrations");
   const pkg = fs.readFileSync(pkgFile, "utf8");
   const cli = fs.readFileSync(cliFile, "utf8");
+  const changesFile = path.join(repo, "CHANGELOG.md");
+  const changes = fs.readFileSync(changesFile, "utf8");
   const added = [];
   const make = (version, sql, cliText = cli) => {
     fs.writeFileSync(pkgFile, pkg.replace(/"version": "[^"]+"/, `"version": "${version}"`));
     fs.writeFileSync(cliFile, cliText);
+    fs.writeFileSync(changesFile, version === BASE ? changes : changelogOf(version, changes));
     for (const [name, text] of Object.entries(sql)) {
       const f = path.join(migrations, name);
       fs.writeFileSync(f, text);
       added.push(f);
     }
     execFileSync(process.execPath, [path.join(repo, "tools", "release", "installer.mjs"), "--out", path.join(work, `v${version}`)], { cwd: repo, stdio: "inherit" });
+    // 업데이트하기 전에 새 버전의 태그에서 받는 글.
+    fs.copyFileSync(changesFile, path.join(work, `v${version}`, "CHANGELOG.md"));
     for (const f of added.splice(0)) fs.rmSync(f);
   };
   const one = { "900_ci_next.sql": "CREATE TABLE ci_next (id int PRIMARY KEY);\nALTER TABLE products ADD COLUMN ci_next text NOT NULL DEFAULT 'x';\n" };
@@ -65,6 +74,7 @@ function build() {
   } finally {
     fs.writeFileSync(pkgFile, pkg);
     fs.writeFileSync(cliFile, cli);
+    fs.writeFileSync(changesFile, changes);
     for (const f of added) fs.rmSync(f, { force: true });
   }
   // Windows가 켜 주지 않는 설치 파일: 실행 파일이 아닌 것을 같은 이름으로 둔다(sha256은 맞다).
@@ -122,7 +132,14 @@ const ps = async (script) => {
 /** 가짜 릴리스 서버. feed.latest가 최신 버전, feed.fault는 내려받기를 어떻게 망칠지. */
 const feed = { latest: BASE, fault: null, asked: [] };
 function serve() {
-  const releases = http.createServer((_req, res) => {
+  const releases = http.createServer((req, res) => {
+    const notes = /^\/(v\d+\.\d+\.\d+)\/CHANGELOG\.md$/.exec(req.url ?? "");
+    if (notes) {
+      const file = path.join(work, notes[1], "CHANGELOG.md");
+      res.statusCode = fs.existsSync(file) ? 200 : 404;
+      res.end(res.statusCode === 200 ? fs.readFileSync(file) : "");
+      return;
+    }
     res.setHeader("content-type", "application/json");
     res.end(JSON.stringify({ tag_name: `v${feed.latest}`, draft: false, prerelease: false }));
   });
@@ -184,7 +201,7 @@ async function waitFor(what, fn, seconds = 120) {
   }
 }
 
-/** 업데이트가 건드리지 않아야 하는 것: 표마다 건수와 내용, 설정 파일. 알림과 백업 기록, 접속 시각은 뺀다. */
+/** 업데이트가 건드리지 않아야 하는 것: 표마다 건수와 내용, 설정 파일. 알림과 백업 기록, 접속 시각, 본 버전(seen_version, 1.0.1에서 생김)은 뺀다. */
 const SKIP = new Set(["notifications", "backup_runs", "schema_migrations", "audit_logs", "pin_sessions", "login_events", "ci_next"]);
 async function snapshot() {
   const c = new pg.Client({ connectionString: parseEnv(fs.readFileSync(envFile, "utf8")).DATABASE_URL });
@@ -196,7 +213,7 @@ async function snapshot() {
       if (SKIP.has(t)) continue;
       const r = await c.query(
         `SELECT count(*)::int AS n, md5(coalesce(string_agg(j, '|' ORDER BY j), '')) AS h
-           FROM (SELECT (to_jsonb(x) - 'ci_next' - 'ci_more' - 'last_seen_at' - 'last_used_at')::text AS j FROM "${t}" x) y`,
+           FROM (SELECT (to_jsonb(x) - 'ci_next' - 'ci_more' - 'last_seen_at' - 'last_used_at' - 'seen_version')::text AS j FROM "${t}" x) y`,
       );
       out[t] = `${r.rows[0].n}건 ${r.rows[0].h}`;
     }
@@ -283,6 +300,16 @@ async function powerCut(to, phase) {
   await waitFor("업데이트 결과 남기기", () => status().state === "done", 60);
 }
 
+/** 이 책임자에게 아직 보지 않은 것으로 나오는 버전들. */
+const unseen = async () => (await api("GET", "/api/me/changes")).body.versions.filter((v) => v.isNew).map((v) => v.version);
+/** 업데이트한 뒤 바뀐 점이 뜨고, 봤다고 하면 다시 뜨지 않는다. */
+async function changesOnce(want) {
+  await enter();
+  eq([(await api("GET", "/api/me")).body.news, await unseen()], [true, want], "처음 들어오면 바뀐 점이 보인다(건너뛴 버전까지)");
+  eq((await api("POST", "/api/me/changes/seen", { version: want[0] })).status, 200, "닫으면 본 것으로 적는다");
+  eq([(await api("GET", "/api/me")).body.news, await unseen()], [false, []], "다시 들어와도 뜨지 않는다");
+}
+
 /** 공개된 앞 버전에서 이 저장소의 버전으로. */
 async function fromReleased(base) {
   say(`\n■ 공개된 ${BASE}에서 화면의 단추로 ${REPO}까지`);
@@ -298,6 +325,11 @@ async function fromReleased(base) {
   await same(base, "자료와 설정이 그대로");
   await enter();
   eq((await api("POST", "/api/admin/update/check", {})).body.newer, false, "최신이라고 나온다");
+  // 본 버전을 적기 전(1.0.0까지)부터 쓰던 책임자면 그 뒤의 것부터 뜬다.
+  const after = (a, b) => a.localeCompare(b, "en", { numeric: true }) > 0;
+  const written = [...fs.readFileSync(path.join(repo, "CHANGELOG.md"), "utf8").matchAll(/^## (\d+\.\d+\.\d+)\s*$/gm)].map((m) => m[1]);
+  const want = written.filter((v) => after(v, BASE) && after(v, "1.0.0") && !after(v, REPO));
+  if (want.length) await changesOnce(want);
 }
 
 async function walk() {
@@ -321,7 +353,7 @@ async function walk() {
     eq((await pos(["import-legacy", demo, "--demo", "--report", path.join(work, "demo.json")], { input: "foodbank_pos\n", env: { POS_ENV_FILE: testEnv }, quiet: true })).code, 0, "합성 자료 넣기");
     fs.rmSync(testEnv);
     // 앱이 물어볼 곳을 가짜 서버로. 설정 파일은 이제부터 바뀌지 않아야 한다.
-    fs.appendFileSync(envFile, `\nPOS_RELEASES_URL=http://127.0.0.1:${RELEASES}/latest\nPOS_DOWNLOAD_BASE=https://127.0.0.1:${DOWNLOADS}\n`);
+    fs.appendFileSync(envFile, `\nPOS_RELEASES_URL=http://127.0.0.1:${RELEASES}/latest\nPOS_DOWNLOAD_BASE=https://127.0.0.1:${DOWNLOADS}\nPOS_CHANGELOG_BASE=http://127.0.0.1:${RELEASES}\n`);
     await ps("Restart-Service FoodBankPOS");
     await waitFor("앱이 답하기", healthy);
 
@@ -341,6 +373,7 @@ async function walk() {
     must(devices >= 2 && counts.customers > 0 && counts.provisions > 0 && counts.products > 0, `자료가 있다: ${JSON.stringify({ devices, ...counts })}`);
     let base = await snapshot();
     if (mode === "released") return await fromReleased(base);
+    eq((await api("GET", "/api/me")).body.news, false, "새로 설치했으면 바뀐 점이 뜨지 않는다");
 
     say("\n■ 내려받다 끊김, sha256이 다름, Windows가 막는 설치 파일: 앱을 멈추지 않는다");
     let pid = await appPid();
@@ -407,6 +440,7 @@ async function walk() {
     await enter();
     const checked = await api("POST", "/api/admin/update/check", {});
     eq([checked.body.latest, checked.body.newer, checked.body.mode], [V.good2, true, "screen"], "새 버전이 보인다");
+    eq(checked.body.notes?.map((n) => n.version), versionsTo(V.good2).filter((v) => v !== V.good), "바뀌는 점은 지금 버전 뒤의 것이 모두 보인다");
     base = await snapshot();
     pid = await appPid();
     const started = await api("POST", "/api/admin/update", {});
@@ -432,6 +466,9 @@ async function walk() {
     eq([last.ok, last.from, last.to], [true, V.good, V.good2], "화면에 성공으로 보인다");
     must((await appPid()) !== pid, "새 버전의 앱이 돈다");
     await same(base, "자료와 설정이 그대로");
+
+    await changesOnce(versionsTo(V.good2));
+    await same(base, "바뀐 점을 봐도 자료와 설정이 그대로");
 
     must(poked, "까는 중에 이어서 하기 작업을 한 번 돌려 봤다");
 

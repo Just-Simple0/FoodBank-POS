@@ -24,6 +24,8 @@ export function adminUpdateRouter(pool: Pool, deps: AccessDeps, checker: UpdateC
 
   r.post("/update/check", async (_req, res) => {
     await checker.check();
+    // 누른 사람은 바뀌는 점까지 바로 보게 잠깐 기다린다(많아야 5초).
+    await checker.loadNotes();
     res.json(view());
   });
 

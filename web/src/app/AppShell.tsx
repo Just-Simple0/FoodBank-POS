@@ -7,6 +7,7 @@ import { BeforeChange } from "../components/BeforeChange";
 import { Curtain, viewOf } from "../components/Curtain";
 import { Icon, GiftBox } from "../components/Icon";
 import { Kbd } from "../components/Kbd";
+import { useWhatsNew } from "../features/changes/useWhatsNew";
 import { cn } from "../lib/cn";
 import { bump, DUR, EASE_MOVE, play } from "../lib/motion";
 import { reloadPage } from "../lib/reloadPage";
@@ -172,6 +173,7 @@ export function AppShell() {
   };
 
   const old = useOldScreen();
+  const whatsNew = useWhatsNew();
   const tool = collapsed ? "h-9 w-10 touch:size-11" : "size-8.5 touch:size-11";
   const foldLabel = collapsed ? "옆 줄 펴기" : "옆 줄 접기";
   const foldButton = !narrow && (
@@ -320,6 +322,18 @@ export function AppShell() {
               {collapsed ? "새 버전" : "새 버전으로 새로 고침"}
             </button>
           )}
+          {whatsNew.waiting && (
+            <button
+              type="button"
+              data-part="news"
+              onClick={whatsNew.ask}
+              title="업데이트하면서 바뀐 점이 있어요."
+              className={collapsed ? cn(railItem, "mb-1") : "flex h-[42px] shrink-0 items-center gap-[9px] rounded-[11px] px-3 font-semibold text-on-soft transition-colors duration-150 ease-out hover:bg-forest2/60 hover:text-on"}
+            >
+              <Icon name="info" size={collapsed ? 22 : 18} className="text-leaf" />
+              바뀐 점
+            </button>
+          )}
           {collapsed ? (
             <>
               <div className="mb-1 flex flex-col items-center gap-1.5">
@@ -376,6 +390,7 @@ export function AppShell() {
           <Outlet />
         </Curtain>
       </main>
+      {whatsNew.dialog}
       <QuickFind open={finding} onOpenChange={setFinding} manager={isManager} returnTo={() => findFrom.current} />
     </div>
   );

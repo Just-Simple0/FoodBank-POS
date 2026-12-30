@@ -30,6 +30,8 @@ export interface ActiveMe {
   device: ThisPc;
   pin: PinSession;
   web?: string[];
+  /** 업데이트한 뒤 아직 보지 않은 바뀐 점이 있다. */
+  news?: boolean;
 }
 /** 쓸 수 있는 PC의 상태. 등록 안 됐거나 멈춘 PC는 여기까지 오지 못한다(deviceSession.ts). */
 export type Me = ActiveMe | { state: "pin_required"; user: null; device: ThisPc; pin: null; web?: string[] };

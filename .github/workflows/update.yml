@@ -16,6 +16,7 @@ on:
       - "server/src/migrate.ts"
       - "server/src/*backup*.ts"
       - "server/src/update-*.ts"
+      - "server/src/changelog.ts"
       - "server/src/routes/admin-update.ts"
       - "server/src/ops/**"
       - "server/package.json"

@@ -7,6 +7,7 @@ import { ErrorBox } from "../../components/ErrorBox";
 import { Tag } from "../../components/Tag";
 import { toastError, toastInfo, toastSuccess } from "../../components/toast";
 import { josa } from "../../lib/josa";
+import { ChangesDialog } from "../changes/ChangesDialog";
 import { shortWhen, updateRunText } from "./labels";
 import { Card, Hint, Quiet, Skeleton } from "./ui";
 
@@ -28,6 +29,7 @@ export function UpdateCard({ info: d, failed, retrying, onRetry }: Props) {
   const qc = useQueryClient();
   const [checking, setChecking] = useState(false);
   const [confirm, setConfirm] = useState(false);
+  const [reading, setReading] = useState(false);
   const startRef = useRef<HTMLButtonElement>(null);
   const stateRef = useRef<HTMLDivElement>(null);
 
@@ -89,9 +91,13 @@ export function UpdateCard({ info: d, failed, retrying, onRetry }: Props) {
               d.newer &&
               (d.mode === "screen" ? (
                 <>
-                  <Button ref={startRef} variant="primary" icon="dl" className="self-start" disabled={checking} onClick={() => setConfirm(true)}>
-                    {josa(d.latest ?? "새 버전", "(으)로")} 업데이트
-                  </Button>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <Button ref={startRef} variant="primary" icon="dl" disabled={checking} onClick={() => setConfirm(true)}>
+                      {josa(d.latest ?? "새 버전", "(으)로")} 업데이트
+                    </Button>
+                    {!!d.notes?.length && <Button onClick={() => setReading(true)}>바뀌는 점</Button>}
+                  </div>
+                  {d.notes === null && <Hint>바뀌는 점은 아직 받지 못했어요. 그래도 업데이트할 수 있어요.</Hint>}
                   <Hint>업데이트하는 동안(보통 몇 분) 모든 PC에서 앱을 쓸 수 없어요. 손님 응대가 없을 때 하세요.</Hint>
                 </>
               ) : (
@@ -99,6 +105,7 @@ export function UpdateCard({ info: d, failed, retrying, onRetry }: Props) {
               ))
             )}
           </div>
+          <ChangesDialog open={reading} onClose={() => setReading(false)} title={`${d.latest ?? "새 버전"}에서 바뀌는 점`} versions={d.notes ?? []} />
           <ConfirmDialog
             open={confirm}
             onOpenChange={setConfirm}

@@ -1,4 +1,5 @@
 import { keepPreviousData, useQuery, type QueryClient } from "@tanstack/react-query";
+import type { ChangeNote } from "../features/changes/useChanges";
 import { api, ApiError, connectionLost, send } from "./client";
 import { errorOf, jsonInit } from "./http";
 import type { ImportMode, ImportSummary } from "./customers";
@@ -74,6 +75,8 @@ export interface UpdateInfo {
   mode: "screen" | "unavailable";
   run: UpdateRun | null;
   running: boolean;
+  /** 새 버전이 있을 때만: 지금 버전 뒤로 바뀌는 점. 받지 못했으면 null이고, 그래도 업데이트할 수 있다. */
+  notes?: ChangeNote[] | null;
 }
 
 const updateKey = [...adminKey, "update"] as const;
