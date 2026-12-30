@@ -1405,6 +1405,9 @@ describe("30점이 안 될 때 한 번 알리기(#99)", () => {
     const { sent } = await filled(1);
     fireEvent.click(screen.getByRole("button", { name: /^제공 기록 ·/ }), { detail: 1 });
     fireEvent.click(within(bar()!).getByRole("button", { name: "이대로 기록" }), { detail: 2 });
+    // 천천히 두 번 눌러도(브라우저는 0.5초까지 두 번 누른 것으로 본다) 같다.
+    await new Promise((r) => setTimeout(r, 450));
+    fireEvent.click(within(bar()!).getByRole("button", { name: "이대로 기록" }), { detail: 2 });
     await new Promise((r) => setTimeout(r, 30));
     expect(sent).toHaveLength(0);
     expect(bar()).toBeInTheDocument();
