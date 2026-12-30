@@ -4,7 +4,7 @@ import { ROLE_LABEL } from "../../api/me";
 import { formatCount, formatDateTime, formatDay, formatPhone, todayKst } from "../../lib/format";
 import { formatPoints } from "../../lib/points";
 import { josa } from "../../lib/josa";
-import { quarterText } from "../stats/periods";
+import { quarterOf, quarterText } from "../stats/periods";
 import { usersOf } from "./pcText";
 
 /** 관리 화면의 글자들. 서버의 영어 이름을 사람이 읽는 말로 바꾼다. */
@@ -89,6 +89,7 @@ const AUDIT_TYPE_LABEL: Record<string, string> = {
   provision_note_changed: "제공 비고 수정",
   provision_update: "제공 내역 수정",
   provision_delete: "제공 내역 삭제",
+  lifelove_add: "생명사랑 표시",
   lifelove_cancel: "생명사랑 취소",
   provision_export: "제공 내역 엑셀 내려받기",
   visit_export: "방문 일자 엑셀 내려받기",
@@ -136,6 +137,7 @@ const APPROVAL_TYPE_LABEL: Record<string, string> = {
   customer_bulk_upload: "고객 엑셀 올리기",
   provision_update: "제공 내역 수정",
   provision_delete: "제공 내역 삭제",
+  lifelove_add: "생명사랑 표시",
   lifelove_delete: "생명사랑 취소",
   product_delete: "상품 삭제",
 };
@@ -233,6 +235,7 @@ export function approvalTarget(a: Approval): string {
     }
     case "provision_update":
     case "provision_delete":
+    case "lifelove_add":
     case "lifelove_delete": {
       const s = obj(p.summary);
       const at = str(s.providedAt);
@@ -283,6 +286,8 @@ export function approvalSummary(a: Approval): string {
     }
     case "provision_delete":
       return "제공 내역 삭제";
+    case "lifelove_add":
+      return `${addedQuarter(a)} 생명사랑으로 표시${obj(p.confirm).lifeloveRepeat === true ? ", 분기 생명사랑 중복 확인함" : ""}`;
     case "lifelove_delete":
       return "생명사랑 표시 취소";
     default:
@@ -321,6 +326,8 @@ export function approvalEffect(a: Approval): string {
       return `승인하면 ${josa(who, "이/가")} 상품 목록에서 지워져요. \n이미 남은 제공 기록은 그대로예요. 지운 상품은 되돌릴 수 없어요.`;
     case "provision_delete":
       return `승인하면 ${who} 고객의 제공 내역이 지워져요. 되돌릴 수 없어요. \n그날 이 고객의 다른 제공이 없으면 방문 기록도 함께 지워져요.`;
+    case "lifelove_add":
+      return `승인하면 ${who} 고객의 이 제공이 ${addedQuarter(a)} 생명사랑으로 들어가요. \n제공일시와 받은 것은 그대로예요.`;
     case "lifelove_delete":
       return "승인하면 생명사랑 표시만 떼고, 제공 내역은 그대로 남아요.";
     default:
@@ -338,7 +345,9 @@ export function fieldValue(k: string, v: unknown): string {
 
 export const isBulk = (a: Approval) => a.type === "customer_bulk_upload";
 export const bulkOf = (a: Approval) => obj(a.payload) as BulkRequest;
-const isProvision = (a: Approval) => ["provision_update", "provision_delete", "lifelove_delete"].includes(a.type);
+/** 생명사랑 표시 요청이 들어갈 분기: 요청한 날이 아니라 제공한 날로 정한다. */
+export const addedQuarter = (a: Approval) => quarterText(quarterOf(str(obj(obj(a.payload).summary).providedAt)));
+const isProvision = (a: Approval) => ["provision_update", "provision_delete", "lifelove_add", "lifelove_delete"].includes(a.type);
 
 /** 승인 표와 판의 '대상': 이름(굵게)과 덧붙이는 말. */
 export function approvalWho(a: Approval): { name: string; meta: string } {
@@ -423,7 +432,10 @@ export function approvalBrief(a: Approval): { text: string; sub: string } {
     if (obj(p.confirm).lifeloveRepeat === true) sub.push("분기 생명사랑 중복 확인함");
   } else if (a.type === "customer_delete") text = "고객 지우기";
   else if (a.type === "product_delete") text = "상품 지우기";
-  else if (a.type === "lifelove_delete") text = "생명사랑 표시만 떼기";
+  else if (a.type === "lifelove_add") {
+    text = `${addedQuarter(a)} 생명사랑으로 표시`;
+    if (obj(p.confirm).lifeloveRepeat === true) sub.push("분기 생명사랑 중복 확인함");
+  } else if (a.type === "lifelove_delete") text = "생명사랑 표시만 떼기";
   else if (a.type === "provision_delete") text = a.provision ? `${itemsBrief(a.provision.items)} · ${formatPoints(Number(a.provision.total))}점` : "제공 내역 지우기";
   else if (isBulk(a)) {
     const { summary: s, mode } = bulkOf(a);
@@ -538,6 +550,8 @@ export function auditDetail(l: AuditLog): string {
       return `${approvalTypeLabel(str(d.type))} · 요청 ${str(d.approvalId)}번`;
     case "provision_update":
       return d.swappedProvisionId !== undefined ? "다른 제공과 고객 맞바꾸기" : "";
+    case "lifelove_add":
+      return [quarterText(str(d.quarter)), d.lifeloveRepeat === true ? "분기 중복 확인함" : ""].filter(Boolean).join(" · ");
     case "provision_note_changed":
     case "customer_note_changed":
       return `${shown(d.from)} → ${shown(d.to)}`;

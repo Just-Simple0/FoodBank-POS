@@ -113,9 +113,10 @@ type ApprovalPayload =
   | { type: "customer_update"; targetId: number; payload: { version: string; allowDuplicate: boolean; /** 비고를 뺀 칸을 줄인 값(digestWithoutNote) */ rest: string; /** 같이 고친 비고를 바로 저장했으면 true(#34) */ noteSaved?: true }; changes: Changes }
   | { type: "customer_delete"; targetId: number; payload: { version: string; name: string; birth: string | null } }
   | { type: "customer_bulk_upload"; payload: { rows: ImportRow[]; mode: ImportMode; summary: ImportSummary; /** 중단될 고객(승인 화면에 보일 이름) */ stop: StopView[]; /** 올린 파일 이름(승인 화면에 보임) */ fileName?: string } }
-  // 통계 화면의 제공 기록 고치기·지우기·생명사랑 취소(6단계). summary는 승인 화면에 보일 이름·제공일시.
+  // 통계 화면의 제공 기록 고치기·지우기·생명사랑 표시 붙이기와 떼기(6단계). summary는 승인 화면에 보일 이름·제공일시.
   | { type: "provision_update"; targetId: number; payload: { version: number; summary: ProvisionSummary; swap?: SwapSummary }; changes: ProvisionChanges }
   | { type: "provision_delete"; targetId: number; payload: { version: number; summary: ProvisionSummary } }
+  | { type: "lifelove_add"; targetId: number; payload: { version: number; summary: ProvisionSummary; /** 그 분기에 이미 받은 것을 요청한 사람이 확인했으면. */ confirm?: { lifeloveRepeat: true } } }
   | { type: "lifelove_delete"; targetId: number; payload: { version: number; summary: ProvisionSummary } }
   // 담당자의 상품 지우기(기능 추가 12). 요청할 때의 상품 정보를 승인 화면에 보인다.
   | { type: "product_delete"; targetId: number; payload: { version: string; name: string; category: string; price: number; barcode: string | null } };

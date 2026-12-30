@@ -1155,6 +1155,26 @@ describe("제공 지우기·생명사랑 취소", () => {
     assert.equal((await as(staff).post(`/api/provisions/${other}/delete`, { version: 0 })).status, 202);
   });
 
+  it("담당자가 생명사랑 표시를 요청해 두면 같은 제공의 다른 요청은 막고, 제공이 바뀌었으면 승인하지 않는다", async () => {
+    const a = await customer("가나다");
+    const id = await prov(a, "2026-12-10T01:00:00Z");
+    const add = () => as(staff).post(`/api/provisions/${id}/lifelove-add`, { version: 0 });
+    // 두 번 눌러 동시에 와도 하나만
+    const both = await Promise.all([add(), add()]);
+    assert.deepEqual(both.map((r) => r.status).sort(), [202, 409]);
+    const approval = both.find((r) => r.status === 202)!.body.approval.id as number;
+    const message = "이 제공에 생명사랑을 표시하는 승인 요청이 이미 기다리고 있어요.";
+    assert.equal((await as(staff).get(`/api/stats/provisions/${id}`)).body.waiting, message);
+    assert.equal((await as(staff).post(`/api/provisions/${id}/delete`, { version: 0 })).body.message, message);
+    await as(manager).patch(`/api/provisions/${id}`, { version: 0, handledBy: "manager@example.com" });
+    assert.equal((await as(manager).post(`/api/admin/approvals/${approval}/approve`)).body.error, "STALE");
+    await as(manager).post(`/api/provisions/${id}/delete`, { version: 1 });
+    assert.equal((await as(manager).post(`/api/admin/approvals/${approval}/approve`)).body.error, "TARGET_GONE");
+    const seen = (await as(manager).get(`/api/admin/approvals/${approval}`)).body.approval;
+    assert.equal(seen.targetGone, true);
+    assert.equal((await as(staff).post(`/api/me/approvals/${approval}/cancel`)).status, 200);
+  });
+
   it("같은 제공을 두 자리에서 동시에 고치면 하나만 된다", async () => {
     const a = await customer("가나다");
     const b = await customer("라마바");
@@ -1182,5 +1202,125 @@ describe("제공 지우기·생명사랑 취소", () => {
     ]);
     assert.ok([200, 204].includes(del.status) || del.status === 409, `${del.status} ${JSON.stringify(del.body)}`);
     assert.ok([200, 409].includes(edit.status), `${edit.status} ${JSON.stringify(edit.body)}`);
+  });
+});
+
+describe("빠뜨린 생명사랑 표시 붙이기(#110)", () => {
+  const row = async (id: number) => (await pool.query("SELECT * FROM provisions WHERE id = $1", [id])).rows[0];
+  const add = (who: { cookie: string }, id: number, body: object = {}) => as(who).post(`/api/provisions/${id}/lifelove-add`, { version: 0, ...body });
+  const lifeIds = async (quarter: string) => ((await as(staff).get("/api/stats/lifelove", { quarter })).body.lifelove as { id: number }[]).map((x) => x.id);
+  const approve = (id: number) => as(manager).post(`/api/admin/approvals/${id}/approve`);
+  const logs = async (type: string) => (await pool.query(`SELECT actor, ${AUDIT_DATA} FROM audit_logs WHERE type = $1`, [type])).rows;
+
+  it("책임자는 바로 붙인다. 표시만 바뀌고, 명단과 창구에 바로 보이고, 감사 기록이 남는다", async () => {
+    const a = await customer("가나다");
+    const id = await prov(a, "2026-12-10T01:00:00Z", [["쌀", 1, 2]], { handledBy: "old@example.com" });
+    const before = await row(id);
+    const status = async () => (await as(staff).get(`/api/customers/${a}/provision-status`)).body.lifeloveThisQuarter;
+    assert.equal(await status(), false);
+    const r = await add(manager, id);
+    assert.deepEqual([r.status, r.body], [200, { provision: { id, version: 1 } }]);
+    const { lifelove, version: v, updated_at, updated_by, ...rest } = await row(id);
+    assert.deepEqual([lifelove, v, updated_by], [true, 1, "manager@example.com"]);
+    assert.deepEqual(updated_at, clock);
+    const { lifelove: _l, version: _v, updated_at: _a, updated_by: _b, ...was } = before;
+    assert.deepEqual(rest, was, "제공일시·처리자·합계·고객은 그대로");
+    assert.deepEqual(await visitDays(a), ["2026-12-10"]);
+    assert.equal((await pool.query("SELECT count(*)::int AS n FROM provision_items WHERE provision_id = $1", [id])).rows[0].n, 1);
+    assert.deepEqual(await lifeIds("2026-Q4"), [id]);
+    assert.equal(await status(), true);
+    assert.deepEqual(await logs("lifelove_add"), [{ actor: "manager@example.com", data: { provisionId: id, customerId: a, quarter: "2026-Q4", version: 1 } }]);
+    const found = (await as(manager).get("/api/admin/audit-logs", { group: "provisions" })).body.logs as { type: string; subject: string }[];
+    assert.equal(found.find((l) => l.type === "lifelove_add")?.subject, "가나다");
+    // 다시 누르면 판이 달라졌고, 새 판으로 와도 이미 표시했다
+    assert.equal((await add(manager, id)).body.error, "STALE");
+    assert.equal((await add(manager, id, { version: 1 })).body.error, "ALREADY_LIFELOVE");
+    assert.equal((await add(staff, id, { version: 1 })).body.error, "ALREADY_LIFELOVE");
+  });
+
+  it("분기는 붙이는 날이 아니라 제공한 날(한국 시간)로 정한다", async () => {
+    clock = new Date("2027-01-05T01:00:00Z");
+    const a = await customer("가나다");
+    // 한국 시간으로 12월 31일 23:30과 1월 1일 0:30
+    const last = await prov(a, "2026-12-31T14:30:00Z");
+    const first = await prov(a, "2026-12-31T15:30:00Z");
+    assert.equal((await add(manager, last)).status, 200);
+    assert.equal((await add(manager, first)).status, 200, "다른 분기라 묻지 않는다");
+    assert.deepEqual(await lifeIds("2026-Q4"), [last]);
+    assert.deepEqual(await lifeIds("2027-Q1"), [first]);
+  });
+
+  it("옮겨 온 옛 기록에도 붙인다. 고객이 지워진 기록은 책임자만", async () => {
+    const a = await customer("가나다");
+    const { rows } = await pool.query<{ id: number }>(
+      `INSERT INTO provisions(customer_id, legacy_customer_id, customer_name, total, provided_at, legacy_id) VALUES ($1, 'old-1', '가나다', 3, '2026-08-03T01:00:00Z', 'p-1') RETURNING id`,
+      [a],
+    );
+    const id = rows[0]!.id;
+    assert.equal((await add(manager, id)).status, 200);
+    assert.deepEqual([(await row(id)).quarter_key, (await row(id)).legacy_id], ["2026-Q3", "p-1"]);
+    const b = await customer("라마바");
+    const gone = await prov(b, "2026-12-10T01:00:00Z");
+    await deleteCustomer(pool, b);
+    assert.equal((await add(staff, gone)).status, 404);
+    assert.equal((await add(manager, gone)).status, 200);
+    const stopped = await prov(await customer("사아자", { status: "중단" }), "2026-12-10T01:00:00Z");
+    assert.equal((await add(staff, stopped)).status, 404);
+  });
+
+  it("그 분기에 이미 받은 고객이면 한 번 더 묻고, 확인하면 붙이고 기록에 남긴다", async () => {
+    const a = await customer("가나다");
+    await prov(a, "2026-10-05T01:00:00Z", [["쌀", 1, 1]], { lifelove: true });
+    const id = await prov(a, "2026-12-10T01:00:00Z");
+    const ask = await add(manager, id);
+    assert.deepEqual([ask.status, ask.body.error, ask.body.details], [409, "CONFIRM_REQUIRED", { violations: [], lifeloveRepeat: { quarter: "2026-Q4" } }]);
+    assert.equal((await row(id)).lifelove, false);
+    assert.equal((await add(manager, id, { confirm: { lifeloveRepeat: true } })).status, 200);
+    assert.equal((await logs("lifelove_add"))[0].data.lifeloveRepeat, true);
+  });
+
+  it("같은 고객의 두 제공에 동시에 붙여도 하나는 묻는다", async () => {
+    const a = await customer("가나다");
+    const p = await prov(a, "2026-11-10T01:00:00Z");
+    const q = await prov(a, "2026-12-10T01:00:00Z");
+    const both = await Promise.all([add(manager, p), add(manager, q)]);
+    assert.deepEqual(both.map((r) => r.status).sort(), [200, 409]);
+  });
+
+  it("담당자는 승인 요청이 되고, 승인하면 붙는다", async () => {
+    const a = await customer("가나다");
+    const id = await prov(a, "2026-12-10T01:00:00Z");
+    const r = await add(staff, id);
+    assert.equal(r.status, 202);
+    assert.equal((await row(id)).lifelove, false);
+    const mine = (await as(staff).get("/api/me/approvals")).body.approvals[0];
+    assert.equal(mine.type, "lifelove_add");
+    assert.deepEqual(mine.payload, { version: 0, summary: { customerName: "가나다", providedAt: "2026-12-10T01:00:00.000Z" } });
+    const notice = (await pool.query("SELECT detail FROM notifications WHERE kind = 'pending_approval'")).rows[0].detail;
+    assert.deepEqual(notice, { approvalId: r.body.approval.id, type: "lifelove_add" });
+    const seen = (await as(manager).get(`/api/admin/approvals/${r.body.approval.id}`)).body.approval;
+    assert.equal(seen.provision.total, 1);
+    assert.equal((await approve(r.body.approval.id)).status, 200);
+    assert.deepEqual(await lifeIds("2026-Q4"), [id]);
+    assert.deepEqual((await logs("approval_approved"))[0].data, { approvalId: r.body.approval.id, type: "lifelove_add", provisionId: id, customerId: a, quarter: "2026-Q4", version: 1 });
+    assert.equal((await pool.query("SELECT count(*)::int AS n FROM notifications WHERE kind = 'request_approved'")).rows[0].n, 1);
+  });
+
+  it("담당자에게도 요청할 때 묻고, 요청한 뒤에 겹친 것은 승인할 때 막는다", async () => {
+    const a = await customer("가나다");
+    const id = await prov(a, "2026-12-10T01:00:00Z");
+    const r = await add(staff, id);
+    const late = await prov(a, "2026-11-05T01:00:00Z", [["쌀", 1, 1]], { lifelove: true });
+    const no = await approve(r.body.approval.id);
+    assert.deepEqual([no.status, no.body.error], [409, "LIFELOVE_REPEAT"]);
+    assert.match(no.body.message, /이 고객이 이 제공의 분기\(2026-Q4\)에 이미 생명사랑을 받았어요\. 거부/);
+    assert.equal((await row(id)).lifelove, false);
+    await as(manager).post(`/api/admin/approvals/${r.body.approval.id}/reject`, {});
+    assert.equal((await add(staff, id)).body.error, "CONFIRM_REQUIRED");
+    const again = await add(staff, id, { confirm: { lifeloveRepeat: true } });
+    assert.equal(again.status, 202);
+    assert.deepEqual((await as(staff).get("/api/me/approvals")).body.approvals[0].payload.confirm, { lifeloveRepeat: true });
+    assert.equal((await approve(again.body.approval.id)).status, 200);
+    assert.deepEqual((await lifeIds("2026-Q4")).sort(), [id, late].sort());
   });
 });

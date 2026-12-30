@@ -117,6 +117,13 @@ export function dotted(day: string | null | undefined): string {
   return day ? day.replaceAll("-", ".") : "";
 }
 
+/** 그 시각(한국 시간)의 분기 'YYYY-Qn'. 시각이 없으면 빈 글자. */
+export function quarterOf(iso: string): string {
+  if (!iso) return "";
+  const { year, q } = currentQuarter(todayKst(new Date(iso)));
+  return `${year}-Q${q}`;
+}
+
 /** 서버의 분기 키(2026-Q4)를 읽는 말로. */
 export function quarterText(q: string): string {
   const m = /^(\d{4})-Q([1-4])$/.exec(q);

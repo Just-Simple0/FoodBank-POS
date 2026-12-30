@@ -1,18 +1,18 @@
 import type { Client } from "./db.js";
 import { HttpError } from "./errors.js";
 import { addDays } from "./holidays.js";
-import { dayKey, kstDate, kstStartSql, monthRange, periodKey } from "./kst.js";
+import { dayKey, kstDate, kstStartSql, monthRange, periodKey, quarterKey } from "./kst.js";
 import { lifeloveInQuarter, monthVisit } from "./routes/customers.js";
 
 /**
- * 제공 기록 고치기·지우기·생명사랑 취소(6단계, 통계 화면). 책임자가 바로 할 때와 담당자 요청을 승인할 때가 같은 함수를 쓴다.
+ * 제공 기록 고치기·지우기·생명사랑 표시 붙이기와 떼기(6단계, 통계 화면). 책임자가 바로 할 때와 담당자 요청을 승인할 때가 같은 함수를 쓴다.
  * 예전 앱처럼 고칠 수 있는 것은 고객과 처리자뿐이다. 제공일시·품목은 고치지 않는다(품목은 지우고 다시 등록).
  * 같은 달의 두 제공이 서로 고객이 뒤바뀌어 기록됐으면 한 번에 맞바꾼다(#21). 한쪽씩은 한 달 한 번에 걸려 옮길 수 없다.
  *
  * 잠금 순서: 고객 표(ROW EXCLUSIVE) → 고객 줄(id 순) → 제공 줄(맞바꿀 때는 둘을 id 순). 제공 등록·고객 지우기와 같은 순서라 서로 기다리다 멈추지 않는다.
  */
 
-export const PROVISION_APPROVAL_TYPES = ["provision_update", "provision_delete", "lifelove_delete"] as const;
+export const PROVISION_APPROVAL_TYPES = ["provision_update", "provision_delete", "lifelove_add", "lifelove_delete"] as const;
 
 export interface ProvisionChanges {
   customerId?: { from: number | null; to: number };
@@ -84,6 +84,7 @@ export const provisionStale = () => new HttpError(409, "STALE", "그사이 다�
 const WAITING_FOR: Record<string, string> = {
   provision_update: "이 제공을 고치는",
   provision_delete: "이 제공을 지우는",
+  lifelove_add: "이 제공에 생명사랑을 표시하는",
   lifelove_delete: "이 제공의 생명사랑 표시를 지우는",
 };
 /** 이 제공에 기다리는 승인 요청이 있으면(다른 제공과 맞바꾸는 요청에 끼었어도) 그 안내. 없으면 null. */
@@ -360,6 +361,35 @@ export async function applyLifeloveCancel(c: Client, target: ProvisionTarget, ac
   return { provisionId: target.id, quarter: target.quarter_key, version: rows[0]!.version };
 }
 
+/**
+ * 창구에서 빠뜨린 생명사랑 표시만 붙인다(#110). 분기는 붙이는 날이 아니라 제공한 날로 정한다.
+ * 그 고객이 그 분기에 다른 생명사랑을 받았으면 창구처럼 확인을 받는다. 고객이 지워진 기록은 견줄 고객이 없어 묻지 않는다.
+ */
+export async function checkLifeloveAdd(c: Client, target: ProvisionTarget, confirmed: boolean): Promise<{ quarter: string; lifeloveRepeat: string | null }> {
+  if (target.lifelove) throw new HttpError(409, "ALREADY_LIFELOVE", "이미 생명사랑으로 표시한 제공이에요.");
+  const quarter = quarterKey(kstDate(target.provided_at));
+  const repeat = target.customer_id !== null && (await lifeloveInQuarter(c, target.customer_id, quarter));
+  if (repeat && !confirmed) {
+    throw new HttpError(409, "CONFIRM_REQUIRED", "확인이 필요한 내용이 있어요.", { violations: [], lifeloveRepeat: { quarter } });
+  }
+  return { quarter, lifeloveRepeat: repeat ? quarter : null };
+}
+
+export async function applyLifeloveAdd(
+  c: Client,
+  target: ProvisionTarget,
+  actor: string,
+  at: Date,
+  confirmed: boolean,
+): Promise<{ provisionId: number; customerId: number | null; quarter: string; version: number; lifeloveRepeat?: true }> {
+  const { quarter, lifeloveRepeat } = await checkLifeloveAdd(c, target, confirmed);
+  const { rows } = await c.query<{ version: number }>(
+    "UPDATE provisions SET lifelove = true, quarter_key = $2, updated_at = $3, updated_by = $4, version = version + 1 WHERE id = $1 RETURNING version",
+    [target.id, quarter, at, actor],
+  );
+  return { provisionId: target.id, customerId: target.customer_id, quarter, version: rows[0]!.version, ...(lifeloveRepeat !== null ? { lifeloveRepeat: true as const } : {}) };
+}
+
 /** 승인 요청 반영. 요청 뒤 제공이 바뀌었으면(버전) 반영하지 않는다. */
 export async function applyProvisionApproval(
   c: Client,
@@ -395,24 +425,34 @@ export async function applyProvisionApproval(
         if (err instanceof HttpError && err.code === "MONTHLY_LIMIT") {
           throw new HttpError(409, "MONTHLY_LIMIT", `승인하려고 다시 보니, 바꿀 고객은 ${err.message} 거부해 주세요.`, err.details);
         }
-        if (err instanceof HttpError && err.code === "CONFIRM_REQUIRED") {
-          const { quarter: q = "", customerName } = (err.details?.lifeloveRepeat ?? {}) as { quarter?: string; customerName?: string };
-          throw new HttpError(
-            409,
-            "LIFELOVE_REPEAT",
-            `승인하려고 다시 보니, ${customerName ? `${customerName} 고객이` : "바꿀 고객이"} 이 제공의 분기(${q})에 이미 생명사랑을 받았어요. 거부하고, 확인한 뒤 다시 요청하게 해 주세요.`,
-            err.details,
-          );
-        }
-        throw err;
+        throw lateRepeat(err, "바꿀 고객이");
       }
     case "provision_delete":
       return applyDelete(c, target, at);
+    case "lifelove_add":
+      try {
+        // 요청 뒤에 그 분기의 생명사랑이 생겼을 수 있어 다시 본다. 요청할 때 확인받은 것은 그대로 넘긴다.
+        return await applyLifeloveAdd(c, target, actor, at, p.confirm?.lifeloveRepeat === true);
+      } catch (err) {
+        throw lateRepeat(err, "이 고객이");
+      }
     case "lifelove_delete":
       return applyLifeloveCancel(c, target, actor, at);
     default:
       throw new HttpError(400, "UNSUPPORTED_APPROVAL", "이 화면에서 처리할 수 없는 요청이에요.");
   }
+}
+
+/** 승인할 때 확인받지 않은 분기 생명사랑 중복이 나왔으면 거부하라는 안내로 바꾼다. 다른 오류는 그대로. */
+function lateRepeat(err: unknown, who: string): unknown {
+  if (!(err instanceof HttpError) || err.code !== "CONFIRM_REQUIRED") return err;
+  const { quarter: q = "", customerName } = (err.details?.lifeloveRepeat ?? {}) as { quarter?: string; customerName?: string };
+  return new HttpError(
+    409,
+    "LIFELOVE_REPEAT",
+    `승인하려고 다시 보니, ${customerName ? `${customerName} 고객이` : who} 이 제공의 분기(${q})에 이미 생명사랑을 받았어요. 거부하고, 확인한 뒤 다시 요청하게 해 주세요.`,
+    err.details,
+  );
 }
 
 /** 바꿀 처리자가 지금도 사용 중인 직원인지. 직원 줄은 잡지 않는다(직원 삭제와 잠그는 순서가 달라 서로 기다리다 멈출 수 있다). */

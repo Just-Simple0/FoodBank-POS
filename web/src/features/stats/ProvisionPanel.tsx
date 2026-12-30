@@ -2,7 +2,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import { useEffect, useId, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import { flushSync } from "react-dom";
 import { ApiError } from "../../api/client";
-import { alreadyRequested, editProvision, goneMessage, handlerOf, handlersKey, provisionKey, refreshAfterProvisionChange, useHandlers, type Candidate, type ProvisionRow, type SwapTarget } from "../../api/stats";
+import { addLifelove, alreadyRequested, editProvision, goneMessage, handlerOf, handlersKey, provisionKey, refreshAfterProvisionChange, useHandlers, type Candidate, type ProvisionRow, type SwapTarget } from "../../api/stats";
 import { Button } from "../../components/Button";
 import { selectClass } from "../../components/Field";
 import { Note } from "../../components/Note";
@@ -15,7 +15,7 @@ import { josa } from "../../lib/josa";
 import { itemsBrief, shortWhen } from "../admin/labels";
 import { CandidateSearch, swapWhen } from "./CandidateSearch";
 import { points, REQUESTED, withFallback } from "./messages";
-import { quarterText } from "./periods";
+import { quarterOf, quarterText } from "./periods";
 import { ReceivedItems } from "./ReceivedItems";
 import { useLeaveBlocker } from "../../lib/useLeaveBlocker";
 import { useUnloadAsk } from "../../lib/useUnloadAsk";
@@ -52,6 +52,7 @@ interface Props {
 
 /**
  * 제공 내역 열기·고치기(REC-03). 고칠 수 있는 것은 고객과 처리자뿐이고, 담당자가 저장하면 승인 요청이 된다.
+ * 창구에서 빠뜨린 생명사랑 표시는 따로 「생명사랑 표시하기」로 붙인다(#110). 제공한 날의 분기로 들어가고 다른 것은 그대로다.
  * 고객을 바꾸면 서버가 새 고객의 한도를 본다: 그달에 이미 받아 갔으면 막고(찾기 목록에서도 고를 수 없다),
  * 생명사랑 제공인데 새 고객이 그 분기에 생명사랑을 받았으면 판 아래에서 한 번 더 묻는다.
  * 그달에 이미 받은 고객을 고르면 그 제공과 고객을 서로 맞바꾼다(#21).
@@ -71,6 +72,9 @@ export function ProvisionPanel({ provision: latest, customer, manager, waiting: 
   const [released, setReleased] = useState(false);
   /** 서버가 확인을 요청한 생명사랑 겹침(그 분기와 겹치는 고객). 고객을 다시 고르면 거둔다. */
   const [repeat, setRepeat] = useState<{ quarter: string; name: string } | null>(null);
+  /** 생명사랑 표시를 묻는 중. 물을 때 보여 준 제공의 판으로 보낸다. repeat는 그 분기에 이미 받았다고 서버가 알려 다시 묻는 것. */
+  const [life, setLife] = useState<{ provision: ProvisionRow; repeat: boolean } | null>(null);
+  const lifeRef = useRef<HTMLButtonElement>(null);
   const searchRef = useRef<HTMLInputElement>(null);
   const undoRef = useRef<HTMLButtonElement>(null);
   const deleteRef = useRef<HTMLButtonElement>(null);
@@ -115,6 +119,53 @@ export function ProvisionPanel({ provision: latest, customer, manager, waiting: 
     searchRef.current?.focus();
   };
 
+  const stopLife = () => {
+    flushSync(() => setLife(null));
+    (lifeRef.current && !lifeRef.current.disabled ? lifeRef.current : (searchRef.current ?? undoRef.current))?.focus();
+  };
+
+  async function markLife() {
+    if (saving || life === null) return;
+    const { provision: p, repeat: confirmed } = life;
+    setSaving(true);
+    try {
+      const r = await addLifelove(p.id, { version: p.version, ...(confirmed ? { confirm: { lifeloveRepeat: true } } : {}) });
+      toastSuccess(r.kind === "requested" ? REQUESTED : `${quarterText(quarterOf(p.providedAt))} 생명사랑으로 표시했어요.`);
+      await refreshAfterProvisionChange(qc);
+      leaving.current = true;
+      onSaved(r.kind === "done" ? ["name"] : null);
+    } catch (err) {
+      if (err instanceof ApiError && err.code === "CONFIRM_REQUIRED") {
+        setLife({ provision: p, repeat: true });
+        return;
+      }
+      if (alreadyRequested(err)) {
+        setLife(null);
+        await showWaiting(err);
+        return;
+      }
+      const gone = goneMessage(err);
+      if (!gone) {
+        toastError(withFallback(err, "표시하지 못했어요. 잠시 뒤 다시 눌러 주세요."));
+        return;
+      }
+      toastError(undefined, gone);
+      await startOver(err);
+    } finally {
+      if (!leaving.current) setSaving(false);
+    }
+  }
+
+  /** 판을 연 뒤에 다른 자리에서 요청했다. 새로 받아 판에 알린다. */
+  async function showWaiting(err: unknown) {
+    await qc.invalidateQueries({ queryKey: provisionKey(base.id) });
+    // 새로 받지 못했거나 그사이 처리됐으면 판에 보일 것이 없으니 알림으로.
+    if (!qc.getQueryData<{ waiting: string | null }>(provisionKey(base.id))?.waiting) toastError(err);
+    // 누른 단추가 막히니 초점을 옮겨 둔다.
+    flushSync(() => setSaving(false));
+    (undoRef.current ?? searchRef.current)?.focus();
+  }
+
   async function submit(confirmed = false) {
     if (saving || !changed || discarding || waiting !== null) return;
     if (!confirmed && repeat !== null) return;
@@ -137,14 +188,8 @@ export function ProvisionPanel({ provision: latest, customer, manager, waiting: 
         return;
       }
       setRepeat(null);
-      // 판을 연 뒤에 다른 자리에서 요청했다. 새로 받아 판에 알린다.
       if (alreadyRequested(err)) {
-        await qc.invalidateQueries({ queryKey: provisionKey(base.id) });
-        // 새로 받지 못했거나 그사이 처리됐으면 판에 보일 것이 없으니 알림으로.
-        if (!qc.getQueryData<{ waiting: string | null }>(provisionKey(base.id))?.waiting) toastError(err);
-        // 누른 단추가 막히니 초점을 옮겨 둔다.
-        flushSync(() => setSaving(false));
-        (undoRef.current ?? searchRef.current)?.focus();
+        await showWaiting(err);
         return;
       }
       // 고르는 사이 그 직원이 명단에서 빠졌다. 명단을 새로 받아 다시 고르게 한다.
@@ -187,6 +232,9 @@ export function ProvisionPanel({ provision: latest, customer, manager, waiting: 
       setSwap(null);
       setHandler(null);
       setRepeat(null);
+      setLife(null);
+      // 저장하는 동안 막힌 찾기 칸은 초점을 받지 못한다.
+      setSaving(false);
     });
     searchRef.current?.focus();
   }
@@ -206,6 +254,29 @@ export function ProvisionPanel({ provision: latest, customer, manager, waiting: 
         </Button>
         <Button variant="primary" keys={["Esc"]} autoFocus onClick={keepEditing}>
           계속 고치기
+        </Button>
+      </PanelBar>
+    );
+  } else if (life !== null) {
+    const whose = `${life.provision.customerName} 고객`;
+    const quarter = quarterText(quarterOf(life.provision.providedAt));
+    bar = (
+      <PanelBar
+        key={life.repeat ? "life-repeat" : "life"}
+        title={life.repeat ? "그래도 생명사랑을 표시할까요?" : `${whose}의 이 제공에 생명사랑 ${manager ? "표시를 붙일까요?" : "표시를 요청할까요?"}`}
+        items={[
+          ...(life.repeat
+            ? [`${josa(whose, "은/는")} ${quarter}에 이미 생명사랑을 받았어요.`]
+            : [`${quarter} 생명사랑으로 들어가요.`, "제공일시와 받은 것은 그대로예요."]),
+          ...(changed ? ["고치던 처리자는 함께 저장하지 않고 버려요."] : []),
+        ]}
+      >
+        {/* 두 번 누른 것의 둘째 누르기가, 같은 자리에 막 바뀐 「그래도」를 읽기도 전에 누르지 않게. */}
+        <Button pending={saving} onClick={(e) => e.detail < 2 && void markLife()}>
+          {`${life.repeat ? "그래도 " : ""}${manager ? "표시하기" : "승인 요청"}`}
+        </Button>
+        <Button variant="primary" keys={["Esc"]} autoFocus disabled={saving} onClick={stopLife}>
+          취소
         </Button>
       </PanelBar>
     );
@@ -229,6 +300,7 @@ export function ProvisionPanel({ provision: latest, customer, manager, waiting: 
   const close = () => {
     if (saving) return;
     if (discarding) keepEditing();
+    else if (life !== null) stopLife();
     else if (repeat !== null) pickAgain();
     else {
       before.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
@@ -346,6 +418,12 @@ export function ProvisionPanel({ provision: latest, customer, manager, waiting: 
           <span className="num text-mut">
             {[contact?.gender, formatDay(base.customerBirth), contact?.phone && formatPhone(contact.phone)].filter(Boolean).join(" · ")}
           </span>
+          {/* 고객을 바꾸는 중에는 누구에게 붙이는지 헷갈려 감춘다. */}
+          {!base.lifelove && !picked && (
+            <Button ref={lifeRef} size="sm" className="-my-1 ml-auto" disabled={saving || waiting !== null} onClick={() => setLife({ provision: base, repeat: false })}>
+              생명사랑 표시하기
+            </Button>
+          )}
         </div>
         {picked ? (
           <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 rounded-ctl bg-mint2 px-3.5 py-2 text-[14.5px]" onKeyDown={typeAgain}>
@@ -375,6 +453,7 @@ export function ProvisionPanel({ provision: latest, customer, manager, waiting: 
                 setPicked(c);
                 setSwap(s);
                 setRepeat(null);
+                setLife(null);
               });
               undoRef.current?.focus();
             }}

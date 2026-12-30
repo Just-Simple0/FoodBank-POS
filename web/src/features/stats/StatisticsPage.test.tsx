@@ -1341,6 +1341,150 @@ describe("이미 기다리는 승인 요청", () => {
   });
 });
 
+describe("빠뜨린 생명사랑 표시 붙이기(#110)", () => {
+  const ADD = "/api/provisions/7/lifelove-add";
+  const MARK = "생명사랑 표시하기";
+  const posts = (calls: ReturnType<typeof stub>) => calls.filter((c) => c.url.pathname === ADD).map((c) => JSON.parse(String(c.init!.body)));
+  /** 표시가 없는 제공. 표시하면 목록과 판이 새 판(version)으로 온다. */
+  function unmarked(who = me(), add: Route = () => ({ body: { provision: { id: 7, version: 2 } } }), over: Partial<ProvisionRow> = {}, waiting: () => string | null = () => null) {
+    let now = prov({ lifelove: false, ...over });
+    return base(who, {
+      "GET /api/stats/provisions": () => ({ body: { provisions: [now], total: 1, page: 1, pageSize: 20 } }),
+      "GET /api/stats/provisions/7": () => ({ body: { provision: now, customer: null, waiting: waiting() } }),
+      [`POST ${ADD}`]: async (u, init) => {
+        const r = await add(u, init);
+        if (r?.status === undefined) now = { ...now, lifelove: true, version: 2 };
+        return r;
+      },
+    });
+  }
+
+  it("표시가 있는 제공에는 단추가 없고, 고객을 바꾸는 중에도 감춘다", async () => {
+    const user = userEvent.setup();
+    base();
+    const first = renderApp("/records");
+    expect(within(await openPanel(user)).queryByRole("button", { name: MARK })).toBeNull();
+    first.unmount();
+    unmarked();
+    renderApp("/records");
+    const panel = await openPanel(user);
+    expect(within(panel).getByRole("button", { name: MARK })).toBeEnabled();
+    await pickNew(user, panel);
+    expect(within(panel).queryByRole("button", { name: MARK })).toBeNull();
+  });
+
+  it("책임자는 들어갈 분기를 보고 바로 표시한다. 두 번 눌러도 한 번만 보내고, 판이 닫혀 초점은 그 줄로", async () => {
+    const user = userEvent.setup();
+    const calls = unmarked(me(), undefined, { providedAt: "2025-12-31T14:30:00.000Z" });
+    renderApp("/records");
+    const panel = await openPanel(user);
+    await user.click(within(panel).getByRole("button", { name: MARK }));
+    // 분기는 오늘이 아니라 제공한 날(한국 시간)로
+    const bar = within(panel).getByRole("group", { name: "김하늘 고객의 이 제공에 생명사랑 표시를 붙일까요?" });
+    expect(bar).toHaveTextContent("2025년 4분기 생명사랑으로 들어가요.");
+    expect(within(bar).getByRole("button", { name: /^취소/ })).toHaveFocus();
+    expect(posts(calls)).toEqual([]);
+    await user.dblClick(within(bar).getByRole("button", { name: "표시하기" }));
+    expect((await screen.findAllByText("2025년 4분기 생명사랑으로 표시했어요.")).length).toBeGreaterThan(0);
+    expect(posts(calls)).toEqual([{ version: 1 }]);
+    await waitFor(() => expect(screen.queryByRole("complementary", { name: "김하늘 고객 제공 내역" })).toBeNull());
+    await waitFor(() => expect(screen.getByRole("row", { name: /김하늘/ })).toHaveFocus());
+    expect(within(screen.getByRole("row", { name: /김하늘/ })).getByText("생명사랑")).toBeInTheDocument();
+  });
+
+  it("Esc로 그만두면 보내지 않고 초점은 단추로. 판은 열려 있다", async () => {
+    const user = userEvent.setup();
+    const calls = unmarked();
+    renderApp("/records");
+    const panel = await openPanel(user);
+    await user.click(within(panel).getByRole("button", { name: MARK }));
+    await user.keyboard("{Escape}");
+    expect(within(panel).getByRole("button", { name: MARK })).toHaveFocus();
+    expect(within(panel).queryByRole("group", { name: /표시를 붙일까요/ })).toBeNull();
+    expect(posts(calls)).toEqual([]);
+  });
+
+  it("그 분기에 이미 받은 고객이면 한 번 더 묻고, 두 번 누른 것으로 이어 넘기지 않는다", async () => {
+    const user = userEvent.setup();
+    const calls = unmarked(me(), (_u, init) =>
+      JSON.parse(String(init!.body)).confirm ? { body: { provision: { id: 7, version: 2 } } } : confirmRequired);
+    renderApp("/records");
+    const panel = await openPanel(user);
+    await user.click(within(panel).getByRole("button", { name: MARK }));
+    await user.click(within(panel).getByRole("button", { name: "표시하기" }));
+    const bar = await within(panel).findByRole("group", { name: "그래도 생명사랑을 표시할까요?" });
+    expect(bar).toHaveTextContent("김하늘 고객은 2026년 4분기에 이미 생명사랑을 받았어요.");
+    expect(within(bar).getByRole("button", { name: /^취소/ })).toHaveFocus();
+    // 앞 단추를 두 번 누른 것의 둘째 누르기
+    fireEvent.click(within(bar).getByRole("button", { name: "그래도 표시하기" }), { detail: 2 });
+    expect(posts(calls)).toHaveLength(1);
+    await user.click(within(bar).getByRole("button", { name: "그래도 표시하기" }));
+    expect((await screen.findAllByText("2026년 4분기 생명사랑으로 표시했어요.")).length).toBeGreaterThan(0);
+    expect(posts(calls)).toEqual([{ version: 1 }, { version: 1, confirm: { lifeloveRepeat: true } }]);
+  });
+
+  it("담당자는 승인 요청이 되고, 고치던 처리자는 버린다고 알린다", async () => {
+    const user = userEvent.setup();
+    const calls = unmarked(staffMe(), () => ({ status: 202, body: { approval: { id: 5 } } }));
+    renderApp("/records");
+    const panel = await openPanel(user);
+    await within(panel).findByRole("option", { name: "박도움" });
+    await user.selectOptions(within(panel).getByLabelText("처리자"), "박도움");
+    await user.click(within(panel).getByRole("button", { name: MARK }));
+    const bar = within(panel).getByRole("group", { name: "김하늘 고객의 이 제공에 생명사랑 표시를 요청할까요?" });
+    expect(bar).toHaveTextContent("고치던 처리자는 함께 저장하지 않고 버려요.");
+    await user.click(within(bar).getByRole("button", { name: "승인 요청" }));
+    expect((await screen.findAllByText(REQUESTED)).length).toBeGreaterThan(0);
+    expect(posts(calls)).toEqual([{ version: 1 }]);
+    expect(calls.some((c) => c.init?.method === "PATCH")).toBe(false);
+    await waitFor(() => expect(screen.queryByRole("complementary", { name: "김하늘 고객 제공 내역" })).toBeNull());
+  });
+
+  it("기다리는 요청이 있으면 단추를 막고, 막 보낸 뒤에 알았으면 판에 알린다", async () => {
+    const user = userEvent.setup();
+    const WAITING = "이 제공에 생명사랑을 표시하는 승인 요청이 이미 기다리고 있어요.";
+    let waiting: string | null = null;
+    unmarked(
+      staffMe(),
+      () => {
+        waiting = WAITING;
+        return { status: 409, body: { error: "ALREADY_REQUESTED", message: WAITING } };
+      },
+      {},
+      () => waiting,
+    );
+    renderApp("/records");
+    const panel = await openPanel(user);
+    await user.click(within(panel).getByRole("button", { name: MARK }));
+    await user.click(within(panel).getByRole("button", { name: "승인 요청" }));
+    expect(await within(panel).findByText(new RegExp(WAITING))).toBeInTheDocument();
+    expect(within(panel).getByRole("button", { name: MARK })).toBeDisabled();
+    expect(panel).toContainElement(document.activeElement as HTMLElement);
+  });
+
+  it("그사이 다른 자리에서 표시했으면 알리고 판을 새 내용으로", async () => {
+    const user = userEvent.setup();
+    let marked = false;
+    base(me(), {
+      "GET /api/stats/provisions/7": () => ({ body: { provision: prov(marked ? { version: 2 } : { lifelove: false }), customer: null, waiting: null } }),
+      "GET /api/stats/provisions": () => ({ body: { provisions: [prov(marked ? { version: 2 } : { lifelove: false })], total: 1, page: 1, pageSize: 20 } }),
+      [`POST ${ADD}`]: () => {
+        marked = true;
+        return { status: 409, body: { error: "STALE", message: "x" } };
+      },
+    });
+    renderApp("/records");
+    const panel = await openPanel(user);
+    await user.click(within(panel).getByRole("button", { name: MARK }));
+    await user.click(within(panel).getByRole("button", { name: "표시하기" }));
+    expect((await screen.findAllByText(/그사이 다른 자리에서 바뀌었어요/)).length).toBeGreaterThan(0);
+    await waitFor(() => expect(within(panel).queryByRole("button", { name: MARK })).toBeNull());
+    expect(within(panel).getByText("생명사랑")).toBeInTheDocument();
+    expect(within(panel).queryByRole("group", { name: /표시를 붙일까요/ })).toBeNull();
+    expect(panel).toContainElement(document.activeElement as HTMLElement);
+  });
+});
+
 describe("새로 찾는 동안", () => {
   it.each([
     ["/records", "provisions", "제공 내역", prov()],

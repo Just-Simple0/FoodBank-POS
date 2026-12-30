@@ -1284,6 +1284,23 @@ describe("승인 요청", () => {
     expect(within(panel).getByRole("button", { name: /^승인/ })).toBeDisabled();
   });
 
+  it("생명사랑 표시 요청은 들어갈 분기와, 이미 받은 것을 확인했는지를 보인다(#110)", async () => {
+    server([
+      approval({
+        id: 22,
+        type: "lifelove_add",
+        targetId: 7,
+        payload: { version: 0, summary: { customerName: "김하늘", providedAt: "2026-12-10T01:00:00.000Z" }, confirm: { lifeloveRepeat: true } },
+        provision: { handledBy: "a", handlerName: "이솔", total: 3, items: [{ name: "김", quantity: 1 }] },
+      }),
+    ]);
+    renderApp("/admin/requests/22");
+    const panel = await screen.findByRole("complementary", { name: "생명사랑 표시 요청" });
+    expect(panel).toHaveTextContent("2026년 4분기 생명사랑으로 표시해요.");
+    expect(panel).toHaveTextContent("이미 생명사랑을 받은 것을, 요청한 사람이 확인하고 보냈어요.");
+    expect(within(panel).getByRole("button", { name: /^승인/ })).toBeEnabled();
+  });
+
   it("목록을 불러오지 못하면 알리고 다시 불러온다", async () => {
     const u = userEvent.setup();
     let ok = false;

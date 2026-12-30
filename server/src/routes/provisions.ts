@@ -13,8 +13,10 @@ import { requestApproval, type ProvisionSummary, type SwapSummary } from "../cus
 import {
   applyDelete,
   applyEdit,
+  applyLifeloveAdd,
   applyLifeloveCancel,
   checkHandler,
+  checkLifeloveAdd,
   checkNewCustomer,
   checkNewCustomerLimits,
   checkSwap,
@@ -95,6 +97,10 @@ const editBody = z.object({
   confirm: z.object({ lifeloveRepeat: z.boolean().default(false) }).default({}),
 }).refine((b) => !(b.customerId !== undefined && b.swapWith), { message: "고객 바꾸기와 맞바꾸기를 함께 보낼 수 없어요.", path: ["swapWith"] });
 const versionBody = z.object({ version: z.number().int().min(0) });
+const lifeloveAddBody = versionBody.extend({
+  /** 그 고객이 그 분기에 이미 생명사랑을 받았다는 경고를 화면에서 확인했는지. */
+  confirm: z.object({ lifeloveRepeat: z.boolean().default(false) }).default({}),
+});
 
 interface Line {
   productId: number | null;
@@ -589,6 +595,38 @@ export function provisionsRouter(pool: Pool, deps: AccessDeps, now: () => Date):
       const result = await applyDelete(c, target, now());
       await audit(c, "provision_delete", me.user.tailscale_login, result);
       return { status: 200, body: { deleted: { id } } };
+    });
+    res.status(out.status).json(out.body);
+  });
+
+  // 창구에서 빠뜨린 생명사랑 표시 붙이기(#110). 제공일시·방문·처리자·품목은 그대로 둔다.
+  r.post("/:id/lifelove-add", async (req, res) => {
+    const { id } = idParam.parse(req.params);
+    const { version, confirm } = lifeloveAddBody.parse(req.body);
+    const me = req.access!;
+    const manager = isManager(me);
+    const out = await withTx(pool, async (c) => {
+      const { target, customers } = await loadTarget(c, id, { lock: manager });
+      checkVisible(manager, target, customers);
+      if (target.version !== version) throw provisionStale();
+      if (!manager) {
+        await refuseSecondRequest(c, id);
+        // 겹치는지는 요청할 때 먼저 보고(바로 물으려고), 승인할 때 다시 본다.
+        const { lifeloveRepeat } = await checkLifeloveAdd(c, target, confirm.lifeloveRepeat);
+        const approvalId = await requestApproval(
+          c,
+          {
+            type: "lifelove_add",
+            targetId: id,
+            payload: { version, summary: summaryOf(target), ...(lifeloveRepeat !== null ? { confirm: { lifeloveRepeat: true as const } } : {}) },
+          },
+          me.user.tailscale_login,
+        );
+        return { status: 202, body: { approval: { id: approvalId } } };
+      }
+      const result = await applyLifeloveAdd(c, target, me.user.tailscale_login, now(), confirm.lifeloveRepeat);
+      await audit(c, "lifelove_add", me.user.tailscale_login, result);
+      return { status: 200, body: { provision: { id, version: result.version } } };
     });
     res.status(out.status).json(out.body);
   });

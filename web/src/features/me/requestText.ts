@@ -2,7 +2,7 @@ import type { Approval } from "../../api/admin";
 import { IMPORT_MODE_TITLE } from "../../api/customers";
 import { formatCount, formatDateTime, formatDay, formatPhone, todayKst } from "../../lib/format";
 import { formatPoints } from "../../lib/points";
-import { approvalChanges, approvalSummary, approvalTarget, approvalTypeLabel, closedByMove, SWAP_OTHER, swapOf, swapText } from "../admin/labels";
+import { addedQuarter, approvalChanges, approvalSummary, approvalTarget, approvalTypeLabel, closedByMove, SWAP_OTHER, swapOf, swapText } from "../admin/labels";
 import { FIELD_LABEL, FIELDS } from "../customers/form";
 
 /** 보낸 승인 요청의 글자들(내 요청 표와 오른쪽 판). 요청에 담긴 것만 쓴다. */
@@ -58,6 +58,7 @@ export function requestTarget(a: Approval): RequestTarget {
       return { name: str(p.name) || "-", meta: [str(p.category), p.price !== undefined ? `${formatPoints(Number(p.price) || 0)}점` : ""].filter(Boolean).join(" · ") };
     case "provision_update":
     case "provision_delete":
+    case "lifelove_add":
     case "lifelove_delete": {
       const s = obj(p.summary);
       return { name: str(s.customerName) || "-", meta: str(s.providedAt) ? `${shortWhen(str(s.providedAt))} 제공` : "" };
@@ -132,8 +133,8 @@ export function uploadRows(a: Approval): (readonly [string, string])[] {
   ];
 }
 
-/** 지우기 요청이 무엇을 지우는지 한 줄. */
-export function removalText(a: Approval): string | null {
+/** 지우기와 생명사랑 표시 요청이 무엇을 해 달라는지 한 줄. */
+export function askedText(a: Approval): string | null {
   switch (a.type) {
     case "customer_delete":
       return "이 고객을 지워 달라고 했어요. 지난 제공·방문 기록은 남아요.";
@@ -143,6 +144,8 @@ export function removalText(a: Approval): string | null {
     }
     case "provision_delete":
       return "이 제공 내역을 지워 달라고 했어요.";
+    case "lifelove_add":
+      return `빠뜨린 생명사랑 표시를 붙여 달라고 했어요. ${addedQuarter(a)}로 들어가요.${obj(obj(a.payload).confirm).lifeloveRepeat === true ? " 그 분기에 이미 받은 것을 확인하고 보냈어요." : ""}`;
     case "lifelove_delete":
       return "제공 내역은 두고 생명사랑 표시만 떼 달라고 했어요.";
     default:
@@ -178,6 +181,8 @@ export function requestSummary(a: Approval): { text: string; sub?: string } {
       return { text: "상품 지우기", sub: str(p.barcode) ? `바코드 ${str(p.barcode)}` : undefined };
     case "provision_delete":
       return { text: "제공 내역 지우기" };
+    case "lifelove_add":
+      return { text: `${addedQuarter(a)} 생명사랑으로 표시` };
     case "lifelove_delete":
       return { text: "생명사랑 표시만 떼기" };
     case "customer_bulk_upload": {

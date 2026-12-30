@@ -54,7 +54,7 @@ const targetCols = (manager: boolean) => {
   return `CASE WHEN a.type = 'customer_add' THEN a.payload->'customer'->>'name'
                WHEN a.type IN ('customer_update', 'customer_delete') THEN CASE WHEN ${visible} THEN tc.name ELSE a.payload->>'name' END
                WHEN a.type = 'product_delete' THEN a.payload->>'name'
-               WHEN a.type IN ('provision_update', 'provision_delete', 'lifelove_delete') THEN a.payload->'summary'->>'customerName' END AS target_name,
+               WHEN a.type IN ('provision_update', 'provision_delete', 'lifelove_add', 'lifelove_delete') THEN a.payload->'summary'->>'customerName' END AS target_name,
           (tc.id IS NOT NULL AND (${visible}) IS NOT TRUE) AS target_hidden,
           CASE WHEN a.type = 'customer_bulk_upload' AND jsonb_typeof(a.payload->'rows') = 'array' THEN jsonb_array_length(a.payload->'rows') END AS row_count`;
 };
