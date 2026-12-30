@@ -1,0 +1,186 @@
+# 옮기는 날 순서표
+
+메인 PC에 FoodBank POS를 깔고 예전 앱의 자료를 옮기는 날, 위에서 아래로 따라 하는 순서입니다. 까닭과 자세한 설명은 [설치 안내](install.md)와 [예전 앱 데이터 옮기기](migration.md)에 있습니다.
+
+- 회색 칸의 명령은 **관리자 권한 PowerShell**에 그대로 붙여 넣습니다. 시작 메뉴에서 PowerShell을 오른쪽 클릭 → **관리자 권한으로 실행**. PowerShell ISE는 쓰지 않습니다.
+- 막히면 화면을 사진으로 찍고 거기서 멈춥니다. **8번(다 맞음)을 보기 전에는 예전 앱이 그대로 있으니** 언제든 예전 앱으로 돌아갈 수 있습니다. 예전 앱에서는 읽기만 합니다.
+
+## 가기 전에
+
+- [ ] 예전 앱의 **승인 대기를 모두 처리**합니다. 남은 것은 옮기면서 "취소됨"이 됩니다.
+- [ ] 예전 앱의 Google Cloud 콘솔에서 이 일에만 쓸 **서비스 계정**을 만듭니다. 역할은 **Cloud Datastore 뷰어** 하나만. 키는 아직 받지 않습니다.
+- [ ] Firebase 콘솔 → Firestore → **사용량**에서 하루 읽기가 보통 몇 회인지 봅니다(5번에서 씁니다).
+- [ ] 챙길 것: 메인 PC의 Windows 관리자 암호, 백업용 외장 디스크(NTFS), 종이와 펜, Tailscale에 쓸 사무실 계정, 예전 앱의 Google 계정(2단계 인증할 휴대폰까지)
+- [ ] 첫 책임자가 그 자리에 있을 수 있는 시간인지 봅니다(PIN을 직접 정합니다).
+
+**무료 요금제의 읽기 한도**: 하루 5만 회이고, 태평양 시각 자정에 풀립니다. 한국 시각으로 겨울(11~3월)에는 **오후 5시**, 여름에는 오후 4시입니다. 다 쓰면 내보내기뿐 아니라 예전 앱도 그때까지 멈출 수 있습니다.
+
+## 1. 메인 PC 보기
+
+- [ ] **관리자 계정으로** Windows에 로그인합니다. 직원 계정에서 관리자 암호만 넣지 마세요(Tailscale이 엇갈립니다).
+- [ ] 외장 디스크를 꽂고 드라이브 글자를 봅니다(아래에서는 `E:`).
+- [ ] Windows 보안 → 앱 및 브라우저 컨트롤 → 스마트 앱 컨트롤 설정 → **끔**. 깐 뒤에도 다시 켜지 않습니다. 켜면 재부팅한 뒤 앱이 안 켜질 수 있습니다.
+
+<!-- step:look -->
+```powershell
+(Get-MpComputerStatus).SmartAppControlState
+Get-NetTCPConnection -State Listen -LocalPort 5432,3000,3001 -ErrorAction SilentlyContinue
+```
+
+- [ ] 첫 줄이 `Off`이고 그 아래에 아무것도 안 나와야 합니다. 무엇이 나오면 다른 프로그램이 그 자리를 쓰는 것이니 사진을 찍고 멈춥니다.
+
+## 2. 설치
+
+- [ ] `https://github.com/Just-Simple0/FoodBank-POS/releases/latest`에서 두 파일을 받습니다: `FoodBankPOS-Setup-<버전>.exe`, `FoodBankPOS-migration-<버전>.zip`
+- [ ] `.exe`를 더블클릭합니다. "Windows의 PC 보호"가 나오면 **추가 정보 → 실행**.
+- [ ] 첫 책임자의 이름과 PIN, 백업 폴더 `E:\FoodBankPOS-backup`을 넣고 설치합니다. 네트워크 폴더(NAS)는 쓰지 않습니다.
+- [ ] 이 PC 준비 → **절전 끄기**, **Tailscale 설치**, **다른 PC에서도 쓰기**를 고릅니다. 화면대로 로그인하고 관리 콘솔에서 켭니다. 여기가 가장 오래 걸립니다. 안 되면 **나중에 할게요**로 넘기고, 옮기기를 끝낸 뒤 `pos prepare`로 이어서 합니다.
+- [ ] **자동 백업 암호를 종이에 적습니다.** 다시 볼 수 없습니다.
+- [ ] **마침**을 누르고 3분 뒤, **새로 연** 관리자 PowerShell에서:
+
+<!-- step:status -->
+```powershell
+pos service status
+```
+
+- [ ] 서비스 둘이 실행 중이고 "마지막 자동 백업"이 성공이면 됩니다.
+
+> **옮기기가 끝날 때까지(8번) 고객, 상품, 창구를 눌러 보지 않습니다.** 하나라도 넣으면 옮기기가 막히고, 화면에서 지워도 풀리지 않습니다. 직원과 다른 PC도 9번에서 만듭니다.
+
+## 3. 옮길 자리 만들기
+
+<!-- step:folder -->
+```powershell
+mkdir C:\pos-move
+icacls C:\pos-move /inheritance:r /grant:r "*S-1-5-32-544:(OI)(CI)F" "*S-1-5-18:(OI)(CI)F"
+tar -xf (Get-Item "$HOME\Downloads\FoodBankPOS-migration-*.zip").FullName -C C:\pos-move
+dir C:\pos-move\tool
+```
+
+- [ ] `export.mjs`가 보이면 됩니다. 이 폴더는 관리자만 열 수 있습니다.
+
+## 4. 키 받기
+
+- [ ] Google Cloud 콘솔 → 서비스 계정 → 키 → 키 추가 → **JSON**. 받은 파일 말고 다른 `.json`이 다운로드 폴더에 없는지 봅니다.
+
+<!-- step:key -->
+```powershell
+Move-Item (Get-Item "$HOME\Downloads\*.json").FullName C:\pos-move\key.json
+icacls C:\pos-move\key.json /reset
+```
+
+## 5. 세어 보기
+
+<!-- step:count -->
+```powershell
+cd C:\pos-move\tool
+$node = "C:\Program Files\FoodBankPOS\node\node.exe"
+$env:GOOGLE_APPLICATION_CREDENTIALS = "C:\pos-move\key.json"
+& $node export.mjs --count
+```
+
+- [ ] 첫 줄의 **Firebase 프로젝트**가 예전 앱의 것인지 봅니다. 고객 수도 예전 앱과 견줍니다.
+- [ ] **합계 + 오늘 이미 쓴 읽기**(Firebase 콘솔 → Firestore → 사용량)가 **5만보다 넉넉히 적은지** 봅니다. 넘을 것 같으면 한도가 풀린 뒤에 6번을 합니다. 합계만으로 5만이 넘으면 내보내지 말고 멈춥니다.
+- [ ] "이 도구가 모르는 컬렉션"이 나오면 사진을 찍고 멈춥니다.
+
+## 6. 내보내기
+
+- [ ] **모두 예전 앱을 닫게 합니다.** 지금부터 예전 앱에 적은 것은 옮겨지지 않습니다.
+
+<!-- step:export -->
+```powershell
+& $node export.mjs --out C:\pos-move\legacy-export
+```
+
+- [ ] "저장한 곳"이 나오면 됩니다. 도중에 끊기면 `Remove-Item -Recurse C:\pos-move\legacy-export`로 지우고 다시 합니다.
+
+## 7. 앱 멈추고 옮기기
+
+<!-- step:backup -->
+```powershell
+Stop-Service FoodBankPOS
+pos backup
+```
+
+- [ ] 화면에 나온 백업 파일 이름(`foodbank-pos-manual-….posbak`)을 적어 둡니다. 되돌릴 때 씁니다.
+
+<!-- step:import -->
+```powershell
+cd C:\pos-move
+pos import-legacy C:\pos-move\legacy-export
+```
+
+- [ ] 몇 분 동안 아무것도 안 나올 수 있습니다. 창을 닫지 마세요. 실패하면 아무것도 들어가지 않으니 까닭을 보고 같은 명령을 다시 합니다.
+- [ ] "확인할 것"은 고치거나 넣지 않은 것의 개수입니다. 사진을 찍어 두고 나중에 봅니다([뜻](migration.md#9-보고서의-확인할-것)).
+
+## 8. 맞춰 보기
+
+<!-- step:verify -->
+```powershell
+pos verify-legacy C:\pos-move\legacy-export
+```
+
+- [ ] **"모두 맞아요"** → 앱을 켜고, 고객 몇 명과 최근 제공 내역을 예전 앱과 눈으로 견줍니다.
+
+<!-- step:start -->
+```powershell
+Start-Service FoodBankPOS
+```
+
+- [ ] **"다름"이 하나라도 있으면** 앱을 켜지 말고 아래 "물러나기"로 갑니다.
+
+## 9. 직원과 다른 PC
+
+- [ ] 관리 → 직원에서 직원마다 이름, 역할, 임시 PIN을 만듭니다. 예전 계정은 목록에 나오지 않습니다.
+- [ ] 관리 → PC에서 PC마다 등록 링크를 만들어 그 PC에서 엽니다. 링크는 10분 동안 한 번만 됩니다. 다른 PC 주소가 아직 꺼져 있으면 `pos prepare`를 먼저 합니다.
+- [ ] 다른 PC에서 직원이 자기 PIN으로 바꾸고 제공 기록을 하나 해 봅니다.
+- [ ] 메인 PC를 한 번 다시 시작해 앱이 저절로 켜지는지 봅니다.
+- [ ] **이제부터 새 앱만 씁니다.** 예전 앱에는 적지 않습니다.
+
+## 10. 지우기
+
+`legacy-export`에는 고객 정보가 암호 없이 들어 있습니다. 눈으로 본 것까지 다 맞으면 그날 지웁니다. 예전 앱의 자료는 그대로 남아 있습니다.
+
+<!-- step:clean -->
+```powershell
+mkdir C:\ProgramData\FoodBankPOS\legacy
+Copy-Item C:\pos-move\legacy-import-report.json, C:\pos-move\legacy-export\stats_daily.jsonl C:\ProgramData\FoodBankPOS\legacy
+cd C:\
+Remove-Item -Recurse -Force C:\pos-move
+```
+
+- [ ] Google Cloud 콘솔에서 **키와 서비스 계정을 지웁니다.**
+- [ ] 다운로드 폴더의 키와 휴지통에 남은 것이 없는지 봅니다.
+- [ ] 백업 암호 종이를 메인 PC와 떨어진 곳에 둡니다.
+
+## 물러나기
+
+"다름"이 나왔거나 그날 끝내지 못하면 **예전 앱을 그대로 계속 씁니다.** 예전 앱의 자료는 바뀐 것이 없습니다. 새 앱은 켜지지 않게만 해 둡니다.
+
+<!-- step:hold -->
+```powershell
+Stop-Service FoodBankPOS
+Set-Service FoodBankPOS -StartupType Manual
+```
+
+- [ ] 맞춰 보기 화면을 사진으로 찍습니다(개수와 번호만 나오고 고객 정보는 없습니다).
+- [ ] 고객 정보가 든 폴더를 지웁니다: `Remove-Item -Recurse -Force C:\pos-move\legacy-export`
+
+급하면 여기까지만 하고 가도 됩니다. 다시 옮기는 날에는 새 앱을 옮기기 전으로 되돌리고 5번부터 다시 합니다.
+
+되돌리기: 아래를 붙여 넣은 **같은 창**에서 [설치 안내의 "백업 되살리기"](install.md#백업-되살리기) 블록을 붙여 넣습니다. `$backup`에는 7번에서 적어 둔 `foodbank-pos-manual-….posbak`을 넣습니다. 그 뒤에 새로 생긴 백업은 옮긴 뒤의 것이라 고르면 안 됩니다.
+
+<!-- step:passwords -->
+```powershell
+$e = Get-Content C:\ProgramData\FoodBankPOS\pos.env -Encoding UTF8
+$env:PGPASSWORD = ([uri](($e -match '^DATABASE_URL=') -replace '^DATABASE_URL=')[0]).UserInfo.Split(':')[1]
+$env:POS_BACKUP_PASSWORD = (($e -match '^BACKUP_PASSWORD=') -replace '^BACKUP_PASSWORD=')[0]
+```
+
+"되살렸어요"가 나오면 창을 닫고, 옛 보고서를 지우고, 다시 저절로 켜지게 합니다.
+
+<!-- step:again -->
+```powershell
+Remove-Item C:\pos-move\legacy-import-report.json -ErrorAction SilentlyContinue
+Set-Service FoodBankPOS -StartupType Automatic
+```

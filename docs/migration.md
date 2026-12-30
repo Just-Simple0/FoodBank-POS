@@ -1,10 +1,10 @@
 # 예전 앱 데이터 옮기기 (개발자용)
 
-예전 앱(Firebase)의 데이터를 메인 PC의 FoodBank POS로 옮기는 순서입니다. 실제 고객 정보를 다루므로 개발자가 직접, 아래 순서대로만 합니다.
+예전 앱(Firebase)의 데이터를 메인 PC의 FoodBank POS로 옮기는 방법을 자세히 적은 것입니다. **그날 현장에서는 [옮기는 날 순서표](move-day.md)를 위에서 아래로 따라 하세요.** 순서표의 명령은 자동 검사가 진짜 Windows에서 가짜 자료로 그대로 돌려 봅니다. 실제 고객 정보를 다루므로 개발자가 직접, 아래 순서대로만 합니다.
 
 - 데이터는 예전 앱에서 **읽기만** 합니다. 내보내기 도구는 Firestore에 아무것도 쓰거나 지우지 않습니다.
 - 내보낸 파일은 메인 PC 안에만 둡니다. 메일·메신저·클라우드 드라이브·이 저장소에 올리지 않습니다.
-- 옮기기는 **비어 있는 DB**(막 `pos setup`을 끝낸 DB)에만 됩니다. 이미 고객·상품·제공 기록이 있으면 멈춥니다.
+- 옮기기는 **비어 있는 DB**(막 `pos setup`을 끝낸 DB)에만 됩니다. 고객·상품·분류 정책·제공·방문·승인 요청이 하나라도 있으면 멈춥니다. 직원과 등록한 PC는 있어도 됩니다.
 - 도중에 하나라도 실패하면 전부 되돌립니다(한 번의 트랜잭션). 고친 뒤 처음부터 다시 하면 됩니다.
 
 ## 1. 현장 동의 받음
@@ -38,28 +38,31 @@ dropdb -h 127.0.0.1 -U postgres pos_legacy_practice
 Firebase 콘솔(또는 Google Cloud 콘솔)에서 이 일에만 쓸 서비스 계정을 만듭니다.
 
 - 역할은 **Cloud Datastore 뷰어**(`roles/datastore.viewer`) 하나만. 편집자·소유자 역할을 주지 마세요.
-- 키(JSON)를 받아 메인 PC의 관리자만 읽는 폴더에 둡니다. 저장소 폴더 안에 두지 마세요.
+- 키(JSON)를 받아 메인 PC의 관리자만 읽는 폴더(`C:\pos-move`)에 둡니다. `C:\` 바로 아래에 만든 폴더는 그냥 두면 직원 계정도 읽으니, 순서표의 명령으로 먼저 막습니다. 저장소 폴더 안에 두지 마세요.
 
 ## 5. 내보내기
 
-내보내기 도구는 앱과 따로 설치합니다(앱에는 Firebase 패키지가 들어가지 않습니다). 메인 PC의 관리자 권한 PowerShell에서:
+내보내기 도구는 앱과 따로 받습니다(앱에는 Firebase 패키지가 들어가지 않습니다). 메인 PC에는 npm이 없으므로, 필요한 것을 모두 넣은 `FoodBankPOS-migration-<버전>.zip`을 앱과 같은 [릴리스](https://github.com/Just-Simple0/FoodBank-POS/releases/latest)에서 받아 풀고, 앱에 든 `node.exe`로 돌립니다. 메인 PC의 관리자 권한 PowerShell에서:
 
 ```powershell
-cd <저장소 또는 내려받은 소스>\tools\migration
-npm install
-$env:GOOGLE_APPLICATION_CREDENTIALS = "C:\관리자만\key.json"
-node export.mjs --count
+tar -xf (Get-Item "$HOME\Downloads\FoodBankPOS-migration-*.zip").FullName -C C:\pos-move
+cd C:\pos-move\tool
+$node = "C:\Program Files\FoodBankPOS\node\node.exe"
+$env:GOOGLE_APPLICATION_CREDENTIALS = "C:\pos-move\key.json"
+& $node export.mjs --count
 ```
 
-`--count`는 문서 수만 셉니다. 합계가 내보내기 때 읽는 횟수와 거의 같으니, 예전 앱이 무료 요금제라면 하루 읽기 한도(5만 회)를 넘지 않는지 봅니다. "이 도구가 모르는 컬렉션"이 나오면 예전 앱에 새로 생긴 것이니, 옮겨야 하는지 확인하고 도구를 고친 뒤 다시 합니다.
+첫 줄에 어느 Firebase 프로젝트에서 읽는지 나옵니다. 고객이 하나도 없는 프로젝트면(다른 프로젝트의 키) 멈춥니다.
+
+`--count`는 문서 수만 셉니다. 합계가 내보내기 때 읽는 횟수와 거의 같으니, 예전 앱이 무료 요금제라면 그날 이미 쓴 것까지 더해 하루 읽기 한도(5만 회)를 넘지 않는지 봅니다. 한도는 [태평양 시각 자정쯤](https://firebase.google.com/docs/firestore/quotas) 풀리고(한국 시각 겨울 오후 5시, 여름 오후 4시), 다 쓰면 예전 앱도 그때까지 멈출 수 있습니다. "이 도구가 모르는 컬렉션"이 나오면 예전 앱에 새로 생긴 것이니, 옮겨야 하는지 확인하고 도구를 고친 뒤 다시 합니다.
 
 예전 앱을 아무도 쓰지 않는 시간에 내보냅니다(내보낸 뒤 예전 앱에 들어온 기록은 옮겨지지 않습니다). 직원에게 이 시간부터는 새 앱만 쓰도록 알려 둡니다.
 
 ```powershell
-node export.mjs --out C:\관리자만\legacy-export
+& $node export.mjs --out C:\pos-move\legacy-export
 ```
 
-`--out`에는 아직 없는 폴더를 줍니다(위 폴더 `C:\관리자만`은 있어야 합니다). 도구가 폴더를 만들고 물려받는 권한을 끊어 지금 계정·SYSTEM·Administrators만 열 수 있게 막은 뒤 씁니다. 막았는지 확인하지 못하면 만든 빈 폴더를 지우고, Firestore 문서를 읽기 전에 멈춥니다. 컬렉션마다 `이름.jsonl`이 생기고, 다 쓴 뒤 마지막에 파일별 건수를 적은 `manifest.json`이 생깁니다. 옮기기와 확인은 파일이 빠졌거나 줄 수가 건수와 다르면(복사가 덜 됐거나 잘림) 멈추니, 그때는 폴더를 처음부터 다시 복사합니다.
+`--out`에는 아직 없는 폴더를 줍니다(위 폴더 `C:\pos-move`은 있어야 합니다). 도구가 폴더를 만들고 물려받는 권한을 끊어 지금 계정·SYSTEM·Administrators만 열 수 있게 막은 뒤 씁니다. 막았는지 확인하지 못하면 만든 빈 폴더를 지우고, Firestore 문서를 읽기 전에 멈춥니다. 컬렉션마다 `이름.jsonl`이 생기고, 다 쓴 뒤 마지막에 파일별 건수를 적은 `manifest.json`이 생깁니다. 옮기기와 확인은 파일이 빠졌거나 줄 수가 건수와 다르면(복사가 덜 됐거나 잘림) 멈추니, 그때는 폴더를 처음부터 다시 복사합니다.
 
 ## 6. 앱 멈추고 백업
 
@@ -72,8 +75,8 @@ pos backup
 ## 7. 옮기기
 
 ```powershell
-cd C:\관리자만
-pos import-legacy C:\관리자만\legacy-export
+cd C:\pos-move
+pos import-legacy C:\pos-move\legacy-export
 ```
 
 - 넣은 개수와 '확인할 것'(아래 9번)을 보여 주고, 같은 내용을 `legacy-import-report.json`에 남깁니다(보고서 파일을 먼저 만들 수 있어야 시작합니다). 보고서에는 개수와 새 DB 번호(또는 파일 줄 번호)만 있고 이름·전화 같은 개인정보는 없습니다. 이미 있는 보고서 파일은 덮어쓰지 않으니, 다시 할 때는 지우거나 `--report`로 다른 이름을 줍니다. 보고서가 빈 파일로 남아 있으면 옮기기가 도중에 멈춘 것이고, DB에 들어갔는지는 그 파일로 알 수 없습니다. 먼저 `pos verify-legacy`로 확인하고, 아무것도 들어가지 않았을 때만 지우고 다시 합니다(이미 들어간 DB에는 넣기가 거부됩니다).
@@ -84,7 +87,7 @@ pos import-legacy C:\관리자만\legacy-export
 ## 8. 맞춰 보기
 
 ```powershell
-pos verify-legacy C:\관리자만\legacy-export
+pos verify-legacy C:\pos-move\legacy-export
 ```
 
 고객·상품·제공·승인 요청 하나하나가 옮겨졌는지, 점수 합과 품목 수량 합, 달마다 제공 건수, 제공한 날의 방문, 고객 몇 명의 이름·생년월일·전화·구분을 내보낸 파일과 견줍니다. `--sample <수>`로 견줄 고객 수를 바꿉니다(기본 30).
@@ -168,4 +171,4 @@ Start-Service FoodBankPOS
 
 - 내보낸 폴더(`legacy-export`)를 지웁니다(10번에서 남긴 파일은 빼고). 고객 정보가 암호 없이 들어 있습니다. 휴지통도 비웁니다.
 - 서비스 계정 키 파일을 지우고, Firebase/Google Cloud 콘솔에서 그 키와 서비스 계정을 지웁니다.
-- `tools\migration\node_modules`를 지웁니다.
+- 도구를 푼 폴더(`C:\pos-move`)를 통째로 지웁니다.
