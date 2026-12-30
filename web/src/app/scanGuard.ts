@@ -7,7 +7,7 @@ const SCAN_DIGITS = 8;
 const TAIL_MS = 100;
 /** PIN의 마지막 숫자 뒤에 이만큼 조용해야 저절로 보낸다. 바코드면 그사이(글자 사이 BURST_MS) 다음 숫자가 온다. */
 export const SETTLE_MS = 100;
-/** 저절로 보낸 뒤 이만큼은 손에 익어 누른 Enter를 받지 않는다. */
+/** 저절로 보낸 뒤와 그래서 들어간 뒤 이만큼은 손에 익어 누른 Enter를 받지 않는다. */
 const HABIT_MS = 1000;
 
 /**
