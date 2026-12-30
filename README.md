@@ -3,7 +3,7 @@
 <h1 align="center">FoodBank POS</h1>
 
 <p align="center">
-  <b>푸드마켓 창구를 위한 POS</b><br>
+  <b>푸드뱅크 창구를 위한 POS</b><br>
   고객 찾기, 물품 담기, 제공 기록을 한곳에서 해요.<br>
   사무실 Windows PC 한 대면 되고, 고객 정보는 그 PC에 저장돼요.
 </p>
