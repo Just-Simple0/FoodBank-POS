@@ -1483,6 +1483,14 @@ describe("프로그램 버전", () => {
     await waitFor(() => expect(document.activeElement).toHaveTextContent(/^0\.2\.0으로 업데이트하는 중이에요/));
   });
 
+  it("1.0.0 전 버전에만 베타라고 붙인다", async () => {
+    base({ "GET /api/admin/update": () => ({ body: info({ latest: "1.0.0" }) }) });
+    renderApp("/admin/alerts");
+    expect(await screen.findByText("1.0.0")).toBeInTheDocument();
+    expect(screen.getAllByText("베타")).toHaveLength(1);
+    expect(screen.getByText("0.1.0").parentElement).toHaveTextContent("0.1.0베타");
+  });
+
   it("설치 파일로 깐 메인 PC가 아니면 안내만 하고 버튼을 두지 않는다", async () => {
     base({ "GET /api/admin/update": () => ({ body: info({ mode: "unavailable" }) }) });
     renderApp("/admin/alerts");

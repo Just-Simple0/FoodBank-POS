@@ -116,7 +116,7 @@ jobs:
             if ($p.ExitCode -ne $case.code) { throw "VCTEST=$($case.t): 종료 코드 $($p.ExitCode), 기대 $($case.code)" }
             if (Test-Path "$env:ProgramFiles\FoodBankPOS\install-layout.json") { throw "VCTEST=$($case.t): 런타임 없이 프로그램 파일을 깔았어요" }
           }
-      - name: 조용히 설치하고 처음 설정(가짜 관리직)
+      - name: 조용히 설치하고 처음 설정(가짜 책임자)
         timeout-minutes: 15
         shell: pwsh
         run: |
