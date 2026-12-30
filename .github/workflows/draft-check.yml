@@ -1,0 +1,33 @@
+name: 공개된 1.0.1 시험
+
+# 임시: 공개된 1.0.0을 깔고, 앱이 GitHub에서 1.0.1을 직접 찾아 받아 올라가는지 본다. main에 넣지 않는다.
+on:
+  push:
+    branches: [chore/check-1.0.1-files]
+
+permissions:
+  contents: read
+
+jobs:
+  public:
+    name: 공개된 1.0.0에서 공개된 1.0.1으로
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - name: 1.0.0을 받아 깔고 화면 단추로 올리기
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $w = Join-Path $env:RUNNER_TEMP 'public'
+          New-Item -ItemType Directory -Force "$w\v1.0.0" | Out-Null
+          foreach ($n in 'FoodBankPOS-Setup-1.0.0.exe', 'FoodBankPOS-Setup-1.0.0.exe.sha256') {
+            Invoke-WebRequest "https://github.com/Just-Simple0/FoodBank-POS/releases/download/v1.0.0/$n" -OutFile "$w\v1.0.0\$n"
+          }
+          node tools/release/update-walk.mjs released $w 1.0.0
+          if ($LASTEXITCODE -ne 0) { throw "올리지 못했어요" }
