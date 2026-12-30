@@ -1181,6 +1181,108 @@ describe("엑셀 올리기", () => {
     ]);
   });
 
+  describe("반영하면 중단될 고객이 있을 때", () => {
+    const stopping = (digest = "d1", stop = 2): ImportPreview => ({
+      summary: summary({ total: 1, new: 1, error: 0, stop, digest }),
+      rows: [newRow],
+      stop: Array.from({ length: stop }, (_, i) => ({ id: 5 + i, name: `가상고객${i + 1}호`, birth: null })),
+    });
+    const commits = (calls: { url: string }[]) => calls.filter((c) => c.url === "/api/customers/import");
+    const ask = (n: number) => screen.findByRole("alertdialog", { name: `지원 고객 ${n}명을 중단할까요?` });
+    const gone = () => waitFor(() => expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument());
+    /** 창이 뜬 직후의 누르기는 받지 않는다(pressGuard). */
+    const readIt = () => act(() => new Promise<void>((ok) => setTimeout(ok, 450)));
+    const open = async (user: ReturnType<typeof userEvent.setup>) => {
+      renderApp("/customers");
+      await screen.findByText("김하늘");
+      await user.click(screen.getByRole("button", { name: "엑셀 올리기" }));
+      await user.click(await screen.findByRole("radio", { name: /명단에 없는 지원 고객은 중단/ }));
+      await pick(user, listFile());
+      return screen.findByRole("button", { name: "1명 반영하기" });
+    };
+
+    it("몇 명인지 한 번 더 묻는다. 커서는 취소에 있고, 취소하면 아무것도 보내지 않고 미리 보기로 돌아온다", async () => {
+      const user = userEvent.setup();
+      const { calls } = routes({ "POST /api/customers/import/preview": () => ({ body: stopping() }) });
+      const button = await open(user);
+      await user.click(button);
+      const dialog = await ask(2);
+      expect(dialog).toHaveTextContent("파일에 없는 지원 고객 2명이 중단으로 바뀌어요. 새로 넣거나 고칠 고객 1명도 함께 반영돼요.");
+      expect(within(dialog).getByRole("button", { name: /취소/ })).toHaveFocus();
+      await user.click(within(dialog).getByRole("button", { name: /취소/ }));
+      await gone();
+      expect(button).toHaveFocus();
+      expect(commits(calls)).toHaveLength(0);
+
+      // 단축키로도 바로 반영하지 않고 묻는다. 이어서 눌린 Enter는 창을 닫거나 실행하지 않는다.
+      await user.keyboard("{Control>}{Enter}{/Control}");
+      await ask(2);
+      await user.keyboard("{Enter}");
+      expect(await ask(2)).toBeInTheDocument();
+      // 읽고 누른 Enter는 커서가 있는 취소다.
+      await readIt();
+      await user.keyboard("{Enter}");
+      await gone();
+      expect(commits(calls)).toHaveLength(0);
+    });
+
+    it("확인하면 본 결과로 한 번만 반영하고 목록으로 돌아간다", async () => {
+      const user = userEvent.setup();
+      let release = () => {};
+      const committed = new Promise<void>((res) => (release = res));
+      const { calls } = routes({
+        "POST /api/customers/import/preview": () => ({ body: stopping() }),
+        "POST /api/customers/import": async () => {
+          await committed;
+          return { body: { result: { created: 1, updated: 0, stopped: 2 } } };
+        },
+      });
+      await user.click(await open(user));
+      const yes = within(await ask(2)).getByRole("button", { name: "2명 중단하고 반영" });
+      await user.dblClick(yes);
+      await user.keyboard("{Escape}");
+      expect(await ask(2)).toBeInTheDocument();
+      release();
+      await toastShown("새 고객 1명, 고친 고객 0명, 중단 2명을 반영했어요.");
+      await gone();
+      expect(commits(calls)).toHaveLength(1);
+      expect(JSON.parse(String(calls.find((c) => c.url === "/api/customers/import")!.init!.body)).expected).toEqual(stopping().summary);
+      await waitFor(() => expect(screen.getByRole("button", { name: "엑셀 올리기" })).toHaveFocus());
+    });
+
+    it("그사이 고객이 바뀌었으면 창을 닫고 새 결과를 보이며, 반영하려면 새 숫자로 다시 묻는다", async () => {
+      const user = userEvent.setup();
+      let n = 0;
+      const { calls } = routes({
+        "POST /api/customers/import/preview": () => ({ body: n ? stopping("d2", 3) : stopping() }),
+        "POST /api/customers/import": () =>
+          ++n === 1 ? { status: 409, body: { error: "PREVIEW_STALE", message: "바뀌었어요." } } : { body: { result: { created: 1, updated: 0, stopped: 3 } } },
+      });
+      await user.click(await open(user));
+      await user.click(within(await ask(2)).getByRole("button", { name: "2명 중단하고 반영" }));
+      expect(await screen.findByText(/결과를 새로 불러왔어요/)).toBeInTheDocument();
+      await gone();
+      const button = screen.getByRole("button", { name: "1명 반영하기" });
+      expect(button).toHaveFocus();
+      expect(commits(calls)).toHaveLength(1);
+      await user.click(button);
+      await user.click(within(await ask(3)).getByRole("button", { name: "3명 중단하고 반영" }));
+      await toastShown("새 고객 1명, 고친 고객 0명, 중단 3명을 반영했어요.");
+      expect(commits(calls)).toHaveLength(2);
+    });
+
+    it("중단될 고객이 없으면 묻지 않고 바로 반영한다", async () => {
+      const user = userEvent.setup();
+      const { calls } = routes({
+        "POST /api/customers/import/preview": () => ({ body: stopping("d1", 0) }),
+        "POST /api/customers/import": () => ({ body: { result: { created: 1, updated: 0, stopped: 0 } } }),
+      });
+      await user.click(await open(user));
+      await waitFor(() => expect(commits(calls)).toHaveLength(1));
+      expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument();
+    });
+  });
+
   it("중단될 고객이 500명을 넘어도 쪽을 넘겨 끝까지 볼 수 있다", async () => {
     const user = userEvent.setup();
     const stop = Array.from({ length: 501 }, (_, i) => ({ id: 1000 + i, name: `가상고객${i + 1}호`, birth: null }));
