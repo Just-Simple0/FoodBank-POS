@@ -295,6 +295,9 @@ async function fromReleased(base) {
   await waitFor("업데이트 결과 남기기", () => status().state === "done", 60);
   const last = await settled(REPO, "올린 뒤");
   eq([last.ok, last.from, last.to], [true, BASE, REPO], "화면에 성공으로 보인다");
+  eq(feed.asked, [], "가짜 서버에는 묻지 않았다");
+  const got = createHash("sha256").update(fs.readFileSync(path.join(updates, setupName(REPO)))).digest("hex");
+  eq(got, "f2d4af1fdcaf6ae09955fe32803de1ec755f33a682dd7186572e598eba2a0333", "공개된 1.0.0 설치 파일을 받아 깔았다");
   await same(base, "자료와 설정이 그대로");
   await enter();
   eq((await api("POST", "/api/admin/update/check", {})).body.newer, false, "최신이라고 나온다");
@@ -303,8 +306,6 @@ async function fromReleased(base) {
 async function walk() {
   const { crt, close } = await serve();
   // 터미널의 pos update와 SYSTEM으로 도는 화면 업데이트가 모두 가짜 서버의 인증서를 믿게.
-  process.env.NODE_EXTRA_CA_CERTS = crt;
-  await ps(`[Environment]::SetEnvironmentVariable('NODE_EXTRA_CA_CERTS', '${crt}', 'Machine')`);
   try {
     say(`\n■ ${BASE} 설치와 가짜 자료`);
     const setup = path.join(work, `v${BASE}`, setupName(BASE));
@@ -321,7 +322,8 @@ async function walk() {
     eq((await pos(["import-legacy", demo, "--demo", "--report", path.join(work, "demo.json")], { input: "foodbank_pos\n", env: { POS_ENV_FILE: testEnv }, quiet: true })).code, 0, "합성 자료 넣기");
     fs.rmSync(testEnv);
     // 앱이 물어볼 곳을 가짜 서버로. 설정 파일은 이제부터 바뀌지 않아야 한다.
-    fs.appendFileSync(envFile, `\nPOS_RELEASES_URL=http://127.0.0.1:${RELEASES}/latest\nPOS_DOWNLOAD_BASE=https://127.0.0.1:${DOWNLOADS}\n`);
+    // 임시: 설정을 건드리지 않아, 앱이 공개된 GitHub 릴리스를 직접 찾고 받는다.
+    must(!/POS_RELEASES_URL|POS_DOWNLOAD_BASE/.test(fs.readFileSync(envFile, "utf8")), "앱이 물어볼 곳은 설치한 그대로(GitHub)다");
     await ps("Restart-Service FoodBankPOS");
     await waitFor("앱이 답하기", healthy);
 
