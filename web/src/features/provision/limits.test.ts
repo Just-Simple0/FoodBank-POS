@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { categoryViolations, type CategoryPolicy } from "../../lib/points";
-import { exchangeParts, limitChips, pointParts, warningTexts } from "./limits";
+import { exchangeParts, limitChips, pointParts, roomText, warningTexts } from "./limits";
 
 const policies: CategoryPolicy[] = [
   { category: "음료", mode: "category", limit: 2, active: true },
@@ -50,5 +50,12 @@ describe("창구 분류 한도", () => {
       "면 2점짜리가 한도보다 2개 많아요(3개 · 한도 1개).",
       "박구름님은 이번 분기(2026년 4분기)에 이미 생명사랑을 받았어요.",
     ]);
+  });
+
+  it("30점이 안 되면 얼마나 더 담을 수 있는지 적는다(#99)", () => {
+    expect(roomText(24)).toBe("합계가 24점이에요. 6점 더 담을 수 있어요.");
+    expect(roomText(29.9)).toBe("합계가 29.9점이에요. 0.1점 더 담을 수 있어요.");
+    expect(roomText(30)).toBeNull();
+    expect(roomText(30.5)).toBeNull();
   });
 });

@@ -1,6 +1,6 @@
 import { sumByCategory, type PointPart } from "../../components/PointBox";
 import { josa } from "../../lib/josa";
-import { formatPoints, fromTenths, toTenths, type CategoryPolicy, type Violation } from "../../lib/points";
+import { formatPoints, fromTenths, POINT_LIMIT, toTenths, type CategoryPolicy, type Violation } from "../../lib/points";
 import type { CartLine } from "./cart";
 
 interface Line {
@@ -92,6 +92,12 @@ export function pointParts(lines: readonly Line[], violations: readonly Violatio
 function quarterText(q: string): string {
   const m = /^(\d{4})-Q([1-4])$/.exec(q);
   return m ? `${m[1]}년 ${m[2]}분기` : q;
+}
+
+/** 30점이 안 되면 얼마나 더 담을 수 있는지(#99). 다 찼으면 null. */
+export function roomText(total: number): string | null {
+  const left = toTenths(POINT_LIMIT) - toTenths(total);
+  return left > 0 ? `합계가 ${formatPoints(total)}점이에요. ${formatPoints(fromTenths(left))}점 더 담을 수 있어요.` : null;
 }
 
 /** 확인 띠에 적을 문장들: 무엇이 얼마나 넘었는지. */

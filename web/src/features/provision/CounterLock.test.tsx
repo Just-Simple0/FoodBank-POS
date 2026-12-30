@@ -101,6 +101,12 @@ function scan(p: Product) {
   fireEvent.change(entry(), { target: { value: p.barcode } });
   fireEvent.keyDown(entry(), { key: "Enter" });
 }
+const confirmButton = () => screen.queryByRole("button", { name: "이대로 기록" });
+/** 기록을 누르고, 30점이 안 돼 묻는 띠(#99)에서 「이대로 기록」까지 누른다. 띠가 이미 떠 있으면 거기서 누른다. */
+function record() {
+  if (!confirmButton()) fireEvent.click(screen.getByRole("button", { name: /^제공 기록/ }));
+  fireEvent.click(confirmButton()!);
+}
 const shown = () => [...document.querySelectorAll<HTMLElement>("tr[data-row]")].map((r) => [r.querySelector("b, s")!.textContent, Number(r.querySelector<HTMLInputElement>("input")?.value ?? 0)]);
 const toasts = () => document.querySelectorAll("[data-sonner-toast]").length;
 const counterCalls = () => calls.filter((c) => c.url.startsWith("/api/counter")).length;
@@ -151,7 +157,7 @@ describe("잠그기 전에 보낼 수 있는 것", () => {
     await choose("김하늘");
     scan(rice);
     await waitFor(() => expect(counter.cart(SKY)).toEqual([["쌀 4kg", 1]]));
-    fireEvent.click(screen.getByRole("button", { name: /^제공 기록/ }));
+    record();
     await u.click(document.querySelector<HTMLElement>('[data-part="lock"]')!);
     await waitFor(() => expect(log.at(-1)).toBe("잠금 2"));
     expect(log.slice(-2)).toEqual(["기록 2", "잠금 2"]);
@@ -184,7 +190,7 @@ describe("잠그기 전에 보낼 수 있는 것", () => {
       if (reached) await real(url, init);
       return new Promise<Response>(() => {});
     });
-    fireEvent.click(screen.getByRole("button", { name: /^제공 기록/ }));
+    record();
     await u.click(document.querySelector<HTMLElement>('[data-part="lock"]')!);
     await act(() => vi.advanceTimersByTimeAsync(4_000));
     await waitFor(() => expect(log.at(-1)).toBe("잠금 2"));
@@ -194,9 +200,8 @@ describe("잠그기 전에 보낼 수 있는 것", () => {
     if (!reached) {
       expect(await screen.findByText(/김하늘님 제공이 기록됐는지 아직 몰라요/)).toBeInTheDocument();
       expect(counter.recorded.size).toBe(0);
-      const save = screen.getByRole("button", { name: /^제공 기록/ });
-      await waitFor(() => expect(save).toBeEnabled());
-      fireEvent.click(save);
+      await waitFor(() => expect(confirmButton()).not.toHaveAttribute("aria-busy"));
+      record();
     }
     await act(() => vi.advanceTimersByTimeAsync(3_000));
     expect(await screen.findByText("김하늘님 제공을 기록했어요(7점).")).toBeInTheDocument();
@@ -229,7 +234,7 @@ describe("잠그기 전에 보낼 수 있는 것", () => {
     for (const pending of [false, true]) {
       if (pending) scan(milk);
       pc.me = pc.door();
-      fireEvent.click(screen.getByRole("button", { name: /^제공 기록/ }));
+      record();
       await door();
       expect(document.body).not.toHaveTextContent("김하늘");
       await enterAs(u, "이사무");
@@ -238,7 +243,7 @@ describe("잠그기 전에 보낼 수 있는 것", () => {
       expect(counter.recorded.size).toBe(0);
       fireEvent.click(screen.getByRole("button", { name: "닫기" }));
       await waitFor(() => expect(toasts()).toBe(0));
-      await waitFor(() => expect(screen.getByRole("button", { name: /^제공 기록/ })).toBeEnabled());
+      await waitFor(() => expect(confirmButton() ?? screen.getByRole("button", { name: /^제공 기록/ })).toBeEnabled());
     }
   });
 
@@ -368,7 +373,7 @@ describe("못 보낸 것", () => {
       await real(url, init);
       return new Promise<Response>(() => {});
     });
-    fireEvent.click(screen.getByRole("button", { name: /^제공 기록/ }));
+    record();
     await u.click(document.querySelector<HTMLElement>('[data-part="lock"]')!);
     await act(() => vi.advanceTimersByTimeAsync(11_000));
     await waitFor(() => expect(log.at(-1)).toBe("잠금 2"));

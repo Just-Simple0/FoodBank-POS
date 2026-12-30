@@ -14,6 +14,12 @@ function isEmptyEntry(t: EventTarget | null) {
   return t instanceof HTMLInputElement && t.dataset.productEntry !== undefined && t.value === "";
 }
 
+/** 스캐너는 숫자를 몇 ms 간격으로 쏟아 내고 곧바로 Enter를 붙인다. 사람은 숫자 뒤에 이렇게 빨리 다른 것을 누르지 못한다. */
+const SCAN_TAIL_MS = 100;
+let lastDigit = -Infinity;
+/** 숫자가 막 들어왔고 Enter는 아직인지. 바코드가 찍히는 중일 수 있어 초점을 옮기지 않는다. */
+export const digitJustTyped = () => performance.now() - lastDigit < SCAN_TAIL_MS;
+
 const dialogOpen = () => !!document.querySelector('[role="dialog"], [role="alertdialog"]');
 
 /** 고른 고객이 없을 때: 글자 칸 밖에서 숫자가 들어오면(바코드 스캐너) focus로 초점을 옮겨 그 칸에 찍히게 한다. */
@@ -38,6 +44,8 @@ export function useCartShortcuts(h: { undo: () => void; redo: () => void; submit
   ref.current = h;
   useEffect(() => {
     function onKey(e: KeyboardEvent) {
+      if (/^[0-9]$/.test(e.key)) lastDigit = performance.now();
+      else if (e.key === "Enter") lastDigit = -Infinity;
       if (e.isComposing || dialogOpen()) return;
       if (!(e.ctrlKey || e.metaKey || e.altKey)) {
         // 초점이 버튼이나 빈 곳에 있을 때 찍힌 바코드를 놓치지 않게. 키를 누르는 순간 초점을 옮기면 글자는 새 칸에 들어간다.
