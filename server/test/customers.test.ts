@@ -186,8 +186,8 @@ describe("정리 함수", () => {
 });
 
 describe("고객 목록", () => {
-  it("담당자는 지원 고객만, 숨기는 칸 없이 본다", async () => {
-    await customer({ name: "김하늘", user_type: "차상위계층" });
+  it("담당자는 지원 고객만, 숨기는 칸 없이 본다. 주소는 보고 이용자분류는 보지 않는다", async () => {
+    await customer({ name: "김하늘", user_type: "차상위계층", category: "독거어르신", address: "가상로 1" });
     await customer({ name: "김바다", status: "중단", birth: "1950-01-01" });
     const s = await as(staff).get("/api/customers").query({ status: "중단" });
     assert.equal(s.status, 200);
@@ -197,11 +197,14 @@ describe("고객 목록", () => {
     );
     assert.equal(s.body.customers[0].status, undefined);
     assert.equal(s.body.customers[0].userType, undefined);
+    assert.equal(s.body.customers[0].category, undefined);
+    assert.equal(s.body.customers[0].address, "가상로 1");
     assert.equal(s.body.total, 1);
 
     const m = await as(manager).get("/api/customers");
     assert.equal(m.body.total, 2);
-    assert.equal(m.body.customers.find((c: { name: string }) => c.name === "김하늘").userType, "차상위계층");
+    const kim = m.body.customers.find((c: { name: string }) => c.name === "김하늘");
+    assert.deepEqual([kim.userType, kim.category, kim.address], ["차상위계층", "독거어르신", "가상로 1"]);
     const stopped = await as(manager).get("/api/customers").query({ status: "중단" });
     assert.deepEqual(
       stopped.body.customers.map((c: { name: string }) => c.name),

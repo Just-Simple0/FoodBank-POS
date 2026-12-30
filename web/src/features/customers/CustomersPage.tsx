@@ -238,10 +238,22 @@ function CustomerList({ target, fromImport }: { target: EditorTarget | null; /**
         cell: ({ row }) => <span className="block truncate">{row.original.region1}</span>,
       },
       !split && {
+        id: "address",
+        header: "주소",
+        enableSorting: false,
+        // 창이 좁아지면 주소, 이용자분류, 비고, 이용자구분 순으로 감춘다. 비고에 늘 110px 넘게 남는 폭만 쓴다.
+        meta: { className: manager ? "w-[150px] min-[1900px]:w-[168px] max-[1699px]:hidden" : "w-[148px] min-[1440px]:w-[200px] min-[1700px]:w-[320px] max-[1279px]:hidden" },
+        cell: ({ row }) => (
+          <span className="block truncate" title={row.original.address || undefined}>
+            {row.original.address}
+          </span>
+        ),
+      },
+      !split && {
         id: "phone",
         header: "전화번호",
         enableSorting: false,
-        meta: { className: "w-[148px] min-[1800px]:w-[170px]" },
+        meta: { className: "w-[148px] min-[1900px]:w-[170px]" },
         cell: ({ row: { original: c } }) => (
           // 보조 번호만 있는 분은 그 번호를 보인다. 연락할 길이 있는데 "없음"이면 다시 묻게 된다.
           <span className="num whitespace-nowrap">{c.phonePrimary || c.phoneSecondary ? formatPhone(c.phonePrimary || c.phoneSecondary) : <span className="text-mut">없음</span>}</span>
@@ -252,8 +264,20 @@ function CustomerList({ target, fromImport }: { target: EditorTarget | null; /**
           id: "type",
           header: "이용자구분",
           enableSorting: false,
-          meta: { className: "w-[194px] min-[1800px]:w-[210px] max-[1279px]:hidden" },
+          meta: { className: "w-[194px] min-[1900px]:w-[210px] max-[1279px]:hidden" },
           cell: ({ row }) => <span className="block truncate">{row.original.userType}</span>,
+        },
+      !split &&
+        manager && {
+          id: "category",
+          header: "이용자분류",
+          enableSorting: false,
+          meta: { className: "w-[128px] max-[1529px]:hidden" },
+          cell: ({ row }) => (
+            <span className="block truncate" title={row.original.category || undefined}>
+              {row.original.category}
+            </span>
+          ),
         },
       !split && {
         id: "note",
@@ -271,7 +295,7 @@ function CustomerList({ target, fromImport }: { target: EditorTarget | null; /**
         accessorKey: "lastVisit",
         header: "최근 방문",
         // 비고가 숨는 좁은 창과 판이 열린 때는 이 열이 남는 자리를 갖는다.
-        meta: { className: split ? "max-[1439px]:hidden" : cn("min-[1800px]:w-[150px]", manager ? "min-[1440px]:w-[132px]" : "min-[1200px]:w-[132px]") },
+        meta: { className: split ? "max-[1439px]:hidden" : cn("min-[1900px]:w-[150px]", manager ? "min-[1440px]:w-[132px]" : "min-[1200px]:w-[132px]") },
         cell: ({ row: { original: c } }) => (
           <span className="num whitespace-nowrap">{c.lastVisit ? formatDay(c.lastVisit) : <span className="text-mut">기록 없음</span>}</span>
         ),

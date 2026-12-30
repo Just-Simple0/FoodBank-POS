@@ -263,6 +263,75 @@ describe("키보드와 주소", () => {
     expect(Object.keys(narrow).filter((k) => narrow[k]!.length === 0)).toEqual(["최근 방문"]);
   });
 
+  it("이용자분류는 책임자에게만 이용자구분 옆에, 주소는 모두에게 행정구역 옆에 보이고, 올리면 다 보인다. 정렬은 하지 않는다", async () => {
+    const long = "가상로 123번길 45-6, 가상아파트 101동 1001호";
+    const heads = async () => {
+      const table = await screen.findByRole("table", { name: "고객 목록" });
+      expect(await within(table).findByTitle(long)).toHaveTextContent(long);
+      expect(within(within(table).getByRole("columnheader", { name: "주소" })).queryByRole("button")).not.toBeInTheDocument();
+      return within(table)
+        .getAllByRole("columnheader")
+        .map((th) => th.textContent!.replace(/[▲▼]/g, ""));
+    };
+    routes({ [`GET ${LIST}`]: () => ({ body: page([cust({ address: long, category: "청장년1인가구" })]) }) });
+    const { unmount } = renderApp("/customers");
+    expect(await heads()).toEqual(["이름", "생년월일", "상태", "행정구역", "주소", "전화번호", "이용자구분", "이용자분류", "비고", "최근 방문"]);
+    expect(screen.getByTitle("청장년1인가구")).toBeInTheDocument();
+    unmount();
+
+    vi.unstubAllGlobals();
+    routes({ [`GET ${STAFF_LIST}`]: () => ({ body: page([staffRow({ address: long })]) }) }, staffMe());
+    renderApp("/customers");
+    expect(await heads()).toEqual(["이름", "생년월일", "행정구역", "주소", "전화번호", "비고", "최근 방문"]);
+  });
+
+  // 창 폭에서 옆 줄(열림 232, 1200보다 좁으면 84), 본문 여백 44, 표 끝의 빈자리 8을 뺀 것이 열의 자리다.
+  it.each([
+    // 글자 크기 '크게'인 FHD는 1707px 창과 같은 배치다.
+    ["책임자", 1920, ["주소", "이용자분류", "비고"], 150],
+    ["책임자", 1900, ["주소", "이용자분류", "비고"], 150],
+    ["책임자", 1800, ["주소", "이용자분류", "비고"], 110],
+    ["책임자", 1707, ["주소", "이용자분류", "비고"], 110],
+    ["책임자", 1536, ["이용자분류", "비고"], 110],
+    ["책임자", 1440, ["비고"], 110],
+    ["책임자", 1280, [], 0],
+    ["책임자", 960, [], 0],
+    ["담당자", 1920, ["주소", "비고"], 300],
+    ["담당자", 1440, ["주소", "비고"], 200],
+    ["담당자", 1280, ["주소", "비고"], 110],
+    ["담당자", 1200, ["비고"], 110],
+    ["담당자", 960, [], 0],
+  ] as const)("%s의 %ipx 창: 좁아지면 주소, 이용자분류, 비고 순으로 감추고 비고 자리는 남는다", async (who, win, shown, least) => {
+    routes({}, who === "담당자" ? staffMe() : me());
+    renderApp("/customers");
+    const table = await screen.findByRole("table", { name: "고객 목록" });
+    await within(table).findByText("김하늘");
+    const cols = within(table)
+      .getAllByRole("columnheader")
+      .map((th) => {
+        let width = 0;
+        let from = -1;
+        let hidden = false;
+        for (const c of th.className.split(" ")) {
+          const m = /^(?:(min|max)-\[(\d+)px\]:)?(?:w-\[(\d+)px\]|(hidden))$/.exec(c);
+          if (!m) continue;
+          const at = Number(m[2] ?? 0);
+          if (m[1] === "max" ? win > at : win < at) continue;
+          if (m[4]) hidden = true;
+          else if (at >= from) [width, from] = [Number(m[3]), at];
+        }
+        return { name: th.textContent!.replace(/[▲▼]/g, ""), width, hidden };
+      })
+      .filter((c) => !c.hidden);
+    expect(cols.map((c) => c.name).filter((n) => ["주소", "이용자분류", "비고"].includes(n))).toEqual(shown);
+    // 폭을 적지 않은 열 하나만 남는 자리를 갖는다.
+    const rest = cols.filter((c) => c.width === 0);
+    expect(rest.map((c) => c.name)).toEqual([shown.length ? "비고" : "최근 방문"]);
+    const left = win - (win < 1200 ? 84 : 232) - 44 - 8 - cols.reduce((n, c) => n + c.width, 0);
+    // 「최근 방문」은 가장 좁아도 날짜가 다 보인다.
+    expect(left).toBeGreaterThanOrEqual(shown.length ? least : 124);
+  });
+
   it("담당자의 안내 띠는 판이 열려도 그대로 있어 목록이 위아래로 움직이지 않는다", async () => {
     const user = userEvent.setup();
     routes({ "GET /api/customers/7": () => ({ body: { customer: detail() } }) }, staffMe());
