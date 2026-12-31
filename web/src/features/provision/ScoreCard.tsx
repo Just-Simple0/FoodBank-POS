@@ -59,8 +59,8 @@ export function ScoreCard({ total, parts, original, ghost = false }: { total: nu
 export const diffText = (diff: number) => `차액 ${diff > 0 ? "+" : ""}${formatPoints(diff)}점`;
 
 /**
- * 분류 한도: 넘으면 빨갛게 바뀌지만 막지 않고, 기록할 때 한 번 묻는다.
- * 몇 개 넘었는지는 위 점수 상자의 분류 글에 있다. 여기에도 적거나 굵게 하면 칩이 넓어져 줄이 늘고 아래 칸들이 밀린다.
+ * 담은 분류의 한도: 넘으면 빨갛게 바뀌지만 막지 않고, 기록할 때 한 번 묻는다. 몇 개 넘었는지는 점수 상자의 분류 글에 있다.
+ * 담고 뺄 때마다 줄이 늘고 줄어, 다른 칸이 밀리지 않게 기둥의 맨 아래(비고 다음)에 둔다.
  */
 export function LimitChips({ chips }: { chips: readonly LimitChip[] }) {
   if (chips.length === 0) return null;

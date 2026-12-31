@@ -681,7 +681,6 @@ function VisitorPanel({
         {/* 창이 낮아도 기록 단추는 늘 보이게, 위쪽만 넘긴다. */}
         <fieldset disabled={sending} className="-m-1 flex min-h-0 min-w-0 flex-1 flex-col gap-3 overflow-y-auto border-0 p-1">
           <ScoreCard total={total} parts={parts} />
-          <LimitChips chips={chips} />
           <div className="flex flex-wrap items-center justify-between gap-2 rounded-toast bg-surface px-3.5 py-3 text-[13px] shadow-card">
             <Checkbox name="lifelove" className="text-[14.5px] font-semibold" checked={visitor.lifelove} onChange={(e) => sync.setLifelove(key, e.target.checked)}>
               생명사랑
@@ -689,6 +688,7 @@ function VisitorPanel({
             {s && !visitor.partial && (s.lifeloveThisQuarter ? <Tag tone="yellow">이번 분기에 이미 받음</Tag> : <span className="text-mut">이번 분기에 아직 안 받음</span>)}
           </div>
           <SharedNote ref={noteRef} sync={sync} visitor={visitor} clash={view.noteClash.get(key)} />
+          <LimitChips chips={chips} />
         </fieldset>
         {ask?.kind === "limits" ? (
           <RecordBar ref={barRef} warnings={ask.w} room={room} customerName={name} changed={ask.changed} pending={sending} onBack={closeAsk} onConfirm={confirmAsk} />

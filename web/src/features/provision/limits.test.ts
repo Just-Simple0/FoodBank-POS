@@ -11,11 +11,9 @@ const soy = { category: "음료", price: 1.5, quantity: 1 };
 const juice = { category: "음료", price: 1, quantity: 2 };
 
 describe("창구 분류 한도", () => {
-  it("켜진 한도만 보이고, 점수별 분류는 담은 점수마다 센다", () => {
-    expect(limitChips([], policies).map((c) => [c.category, c.price, c.count])).toEqual([
-      ["음료", undefined, 0],
-      ["면", undefined, 0],
-    ]);
+  it("담은 분류의 켜진 한도만 보이고, 점수별 분류는 담은 점수마다 센다", () => {
+    expect(limitChips([], policies)).toEqual([]);
+    expect(limitChips([soy], policies).map((c) => [c.category, c.count])).toEqual([["음료", 1]]);
     const lines = [soy, { category: "면", price: 2, quantity: 3 }, { category: "면", price: 1, quantity: 1 }, { category: "곡물", price: 6, quantity: 2 }];
     expect(limitChips(lines, policies).map((c) => [c.category, c.price, c.count, c.limit])).toEqual([
       ["음료", undefined, 1, 2],

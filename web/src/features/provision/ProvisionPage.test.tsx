@@ -1500,9 +1500,12 @@ describe("막혔을 때 알림음(#40)", () => {
       }),
     });
     const user = await addCustomer();
-    // 한도를 아는 화면이 된 뒤에 담는다.
-    await screen.findByRole("list", { name: "분류 한도" });
-    await setQty(user, "3");
+    // 담은 분류의 한도만 보인다. 한도 안에서 하나를 담아, 한도를 아는 화면이 된 뒤에 넘긴다.
+    expect(screen.queryByRole("list", { name: "분류 한도" })).not.toBeInTheDocument();
+    await user.type(entry(), "2000000000015{Enter}");
+    expect(await screen.findByRole("list", { name: "분류 한도" })).toHaveTextContent("라면 1 / 2개");
+    expect(rings()).toBe(0);
+    await setQty(user, "2");
     await user.type(entry(), "2000000000015{Enter}");
     await waitFor(() => expect(rings()).toBe(1));
     await user.click(screen.getByRole("button", { name: /제공 기록/ }));
@@ -1787,8 +1790,11 @@ describe("물품 교환", () => {
     const qty = screen.getByRole("textbox", { name: "수량" });
     await user.clear(qty);
     await user.type(qty, "3");
+    // 원래 제공에 라면이 없으니 담은 뒤에야 한도가 보인다.
+    expect(screen.queryByRole("list", { name: "분류 한도" })).not.toBeInTheDocument();
     await user.type(entry(), "2000000000022{Enter}");
     await screen.findByText("0개 → 3개");
+    expect(screen.getByRole("list", { name: "분류 한도" })).toHaveTextContent("라면 3 / 2개 · 1개 넘음");
     await user.click(screen.getByRole("button", { name: /교환 기록 · 9점 → 12점/ }));
     expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument();
     expect(await recordBar()).toHaveTextContent("라면이 한도보다 1개 많아요(3개 · 한도 2개).");
