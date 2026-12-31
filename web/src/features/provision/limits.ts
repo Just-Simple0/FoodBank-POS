@@ -24,15 +24,16 @@ export interface LimitChip {
   limit: number;
 }
 
-/** 한도가 있는 분류마다 '담은 수 / 한도'. 점수별로 세는 분류는 담은 점수마다 하나씩, 아직 없으면 0개로 하나. */
+/** 담은 분류의 한도만 '담은 수 / 한도'로. 점수별로 세는 분류는 담은 점수마다 하나씩. */
 export function limitChips(lines: readonly Line[], policies: readonly CategoryPolicy[]): LimitChip[] {
   return policies
     .filter((p) => p.active)
     .flatMap((p): LimitChip[] => {
       const category = p.category.trim();
       const mine = lines.filter((l) => l.category.trim() === category);
+      if (mine.length === 0) return [];
       const chip = { key: category, category, limit: p.limit };
-      if (p.mode === "category" || mine.length === 0) return [{ ...chip, count: mine.reduce((n, l) => n + l.quantity, 0) }];
+      if (p.mode === "category") return [{ ...chip, count: mine.reduce((n, l) => n + l.quantity, 0) }];
       const byPrice = new Map<number, number>();
       for (const l of mine) byPrice.set(toTenths(l.price), (byPrice.get(toTenths(l.price)) ?? 0) + l.quantity);
       return [...byPrice]

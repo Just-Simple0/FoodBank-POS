@@ -483,13 +483,13 @@ function ExchangeEditor({
         <aside aria-label="점수와 기록" className="flex min-h-0 min-w-0 flex-col gap-3">
           <fieldset disabled={locked} className="-m-1 flex min-h-0 min-w-0 flex-1 flex-col gap-3 overflow-y-auto border-0 p-1">
             <ScoreCard total={total} parts={parts} original={from} />
-            <LimitChips chips={chips} />
             <NoteField
               id={`exchange-note-${provision.id}`}
               value={note}
               onChange={(v) => !lockedRef.current && setNote(v)}
               help="비고를 고치면 누가 언제 고쳤는지 기록에 남아요."
             />
+            <LimitChips chips={chips} />
           </fieldset>
           {warn ? (
             <RecordBar

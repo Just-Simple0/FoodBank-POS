@@ -264,6 +264,38 @@ describe("다른 PC의 변화", () => {
   });
 });
 
+describe("담은 분류의 한도(#122)", () => {
+  const chips = () => within(screen.queryByRole("list", { name: "분류 한도" }) ?? document.createElement("ul")).queryAllByRole("listitem").map((li) => li.textContent);
+
+  it("담으면 비고 아래에 나타나고 빼면 사라진다. 다른 PC에서 담고 뺀 것도 같다", async () => {
+    counter.products = [{ ...rice, category: "곡류" }, { ...milk, category: "음료" }, { ...soap, category: "세제" }];
+    extra["GET /api/category-policies"] = () => ({
+      body: { policies: ["곡류", "음료", "통조림"].map((category) => ({ category, mode: "category", limit: 2, active: true })) },
+    });
+    counter.wait(SKY);
+    open();
+    await choose("김하늘");
+    expect(chips()).toEqual([]);
+
+    scan(rice.barcode!);
+    await waitFor(() => expect(chips()).toEqual(["곡류 1 / 2개"]));
+    const note = screen.getByRole("textbox", { name: /이번 제공 비고/ });
+    expect(note.compareDocumentPosition(screen.getByRole("list", { name: "분류 한도" })) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    // 한도가 없는 분류를 담아도 나타나지 않는다.
+    scan(soap.barcode!);
+    await waitFor(() => expect(counter.cart(SKY)).toHaveLength(2));
+    expect(chips()).toEqual(["곡류 1 / 2개"]);
+
+    const sky = counter.visitors[0]!.id;
+    lee({ type: "add_line", visitorId: sky, productId: milk.id, delta: 3 });
+    await waitFor(() => expect(chips()).toEqual(["곡류 1 / 2개", "음료 3 / 2개 · 1개 넘음"]));
+    lee({ type: "remove_line", visitorId: sky, key: `p${milk.id}` });
+    await waitFor(() => expect(chips()).toEqual(["곡류 1 / 2개"]));
+    fireEvent.click(screen.getByRole("button", { name: `${rice.name} 빼기` }));
+    await waitFor(() => expect(chips()).toEqual([]));
+  });
+});
+
 describe("내가 연 고객을 남이 끝냈을 때", () => {
   it("누가 기록했는지와 점수를 가운데에 알리고, 초점은 찾기 칸으로 간다", async () => {
     const sky = counter.wait(SKY, [[rice, 2]]);
