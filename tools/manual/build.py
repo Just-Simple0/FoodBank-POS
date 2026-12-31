@@ -14,8 +14,20 @@ SHOT=HERE+'/shot/'; OUT=HERE+'/out'; DOCS=ROOT+'/docs/manual'
 FONT=ROOT+'/web/src/fonts/asta-sans/'   # 화면과 같은 글꼴(저장소에 들어 있음)
 CSS=open(HERE+'/style.css',encoding='utf-8').read()
 BOOKS=((False,'staff'),(True,'manager'))
+MARK=r'\s*\{(새|바뀜) (\d+\.\d+\.\d+)(?:\|(.+?))?\}'   # 바뀐 곳 표시. 뜻은 README.md의 「바뀐 곳 표시하기」
+changes=[]                                              # 이번 버전의 표시: (종류, 짧은 말, 자리 이름)
+num=lambda v:tuple(map(int,v.split('.')))
+def mark(m):
+    """이번 버전의 표시만 꼬리표로 바꾼다. 지난 버전의 것은 저절로 사라진다."""
+    kind,v,text=m[1],m[2],m[3]
+    if num(v)>num(content.VERSION): sys.exit(f'{m[0].strip()}: 이 설명서({content.VERSION})보다 새 버전의 표시예요.')
+    if v!=content.VERSION: return ''
+    at=''
+    if text: changes.append((kind,text,f'c{len(changes)+1}')); at=f' id="{changes[-1][2]}"'
+    return f' <span class="tag {"new" if kind=="새" else "mod"}"{at}>{v} {"새 기능" if kind=="새" else "바뀜"}</span>'
 def inl(t):
-    t=html.escape(t,quote=False)
+    t=re.sub(MARK,mark,html.escape(t,quote=False))
+    if re.search(r'(?<!\{)\{(새|바뀜)',t): sys.exit(f'바뀐 곳 표시를 잘못 적었어요. {{새 1.0.2|짧은 말}}처럼 적으세요: {t}')
     t=re.sub(r'\{\{(.+?)\}\}',lambda m:'<span class="ks">'+'<i>+</i>'.join(f'<kbd>{k}</kbd>' for k in m[1].split('+'))+'</span>',t)
     t=re.sub(r'\[\[(.+?)\]\]',r'<span class="btn">\1</span>',t)
     t=re.sub(r'\*\*(.+?)\*\*',r'<b>\1</b>',t)
@@ -44,7 +56,7 @@ def fig(b,out):
         assert -3<px<103 and -3<py<103,(img,k,px,py)
         ms+=f'<span class="mk" style="left:{px:.2f}%;top:{py:.2f}%">{k}</span>'
         ls+=f'<li><span class="mk">{k}</span><span>{inl(t)}</span></li>'
-    alt=html.escape(re.sub(r'[*\[\]{}]','',cap))
+    alt=html.escape(re.sub(r'[*\[\]{}]','',re.sub(MARK,'',cap)))
     tall=' tall' if h>w*1.05 else ''
     return f'<figure class="{size}{tall}"><div class="fr"><img src="img/{name}" width="{w}" height="{h}" alt="{alt}">{ms}</div><figcaption><b>{inl(cap)}</b>'+(f'<ul class="lg">{ls}</ul>' if ls else '')+'</figcaption></figure>'
 def block(b,out):
@@ -80,11 +92,15 @@ LOGO='<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="2" y="2" width="9.5" 
 def page(M,name):
     """한 권의 HTML. 쓴 글자를 돌려준다(글꼴 고르기)."""
     who,S=content.build(M); out=f'{OUT}/{name}'
-    os.makedirs(out+'/img'); used.clear()
+    os.makedirs(out+'/img'); used.clear(); changes.clear()
     title=f'FoodBank POS 설명서 {who}용'
-    body=''
+    body='';diff=''
     for i,s in enumerate(S,1):
+        seen=len(changes)
         body+=f'<section id="{s["id"]}"><header><h2><span class="no">{i}</span>{inl(s["title"])}</h2><p class="lead">{inl(s["lead"])}</p></header>'+''.join(block(b,out) for b in s['blocks'])+'</section>\n'
+        diff+=''.join(f'<li><a href="#{at}"><span class="tag {"new" if k=="새" else "mod"}">{"새 기능" if k=="새" else "바뀜"}</span><span class="dt">{inl(html.unescape(t))}</span><span class="ds">{i}. {inl(s["nav"])}</span></a></li>' for k,t,at in sorted(changes[seen:],key=lambda c:body.index(f'id="{c[2]}"')))
+    # 달라진 곳이 없으면 이 칸도 없다.
+    if diff: diff=f'<aside class="diff"><div class="wrap"><h2>{content.VERSION}에서 달라진 곳</h2><ul>{diff}</ul></div></aside>\n'
     nav=''.join(f'<a href="#{s["id"]}"><i>{i}</i>{inl(s["nav"])}</a>' for i,s in enumerate(S,1))
     intro=('고객을 맞고 물품을 내주는 <b>담당자</b>를 위한 설명서예요. 처음이면 2번부터 4번까지 읽고 시작하세요.' if not M else
            '승인과 직원, PC까지 맡는 <b>책임자</b>를 위한 설명서예요. 창구와 고객, 상품, 기록도 모두 들어 있어 이 한 권이면 돼요.')
@@ -94,7 +110,7 @@ def page(M,name):
 {CSS}</style></head><body>
 <header class="top"><div class="wrap"><p class="br">{LOGO}FoodBank POS</p><h1>{who}용 설명서</h1><p>{intro}</p></div></header>
 <nav aria-label="차례"><div class="wrap">{nav}</div></nav>
-<main class="wrap">
+{diff}<main class="wrap">
 {body}
 <footer><p>그림 속 이름과 전화번호는 모두 지어낸 것이에요. {content.DATE}, {content.VERSION} 버전 기준이에요.</p></footer>
 </main></body></html>'''

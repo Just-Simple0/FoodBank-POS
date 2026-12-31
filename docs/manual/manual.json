@@ -1,8 +1,8 @@
 {
-  "version": "1.0.1",
-  "source": "901a51f0acb47a908bebb3b6031e2a86bb7de33c9f8885fa28dda93ef8d934f9",
+  "version": "1.0.2",
+  "source": "14095dc0610ea7cc9fbdfb881b6c5de99a2009e49c69632d83a44f9d127d3792",
   "files": {
-    "staff.pdf": "ac64ca4f27241669401ec77e8d29ca4535ea078b1def3de5897e05593a3482f5",
-    "manager.pdf": "a895656417bfc1268aa88ad11589eb482f7988844871ebbc9eecc5ede593c747"
+    "staff.pdf": "ca3add3c6d9094cccd95044d745897a47868740cdf9287864b109e36d71557db",
+    "manager.pdf": "2631e02e7ad2af52fa3eba1a0fa9654714e9068ef565acb8dd1dcae36df04bc3"
   }
 }
