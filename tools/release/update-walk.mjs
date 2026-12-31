@@ -29,6 +29,8 @@ const setupName = (v) => `FoodBankPOS-Setup-${v}.exe`;
 /** 만들 버전들. 앞의 것이 깔리는 첫 버전이고 그대로 이 저장소의 것이다. */
 const REPO = JSON.parse(fs.readFileSync(path.join(repo, "server", "package.json"), "utf8")).version;
 const BASE = mode === "released" ? fromArg : REPO;
+/** a가 b보다 높은 버전인지. */
+const newer = (a, b) => a.localeCompare(b, "en", { numeric: true }) > 0;
 const next = (n) => REPO.replace(/\d+$/, (p) => String(Number(p) + n));
 const V = { good: next(1), badMigration: next(2), noStart: next(3), blocked: next(4), good2: next(5) };
 /** 시험 버전마다 지어낸 바뀐 점. 그 버전의 CHANGELOG에는 앞 버전들의 것까지 들어 있다. */
@@ -329,9 +331,8 @@ async function fromReleased(base) {
   await enter();
   eq((await api("POST", "/api/admin/update/check", {})).body.newer, false, "최신이라고 나온다");
   // 본 버전을 적기 전(1.0.0까지)부터 쓰던 책임자면 그 뒤의 것부터 뜬다.
-  const after = (a, b) => a.localeCompare(b, "en", { numeric: true }) > 0;
   const written = [...fs.readFileSync(path.join(repo, "CHANGELOG.md"), "utf8").matchAll(/^## (\d+\.\d+\.\d+)\s*$/gm)].map((m) => m[1]);
-  const want = written.filter((v) => after(v, BASE) && after(v, "1.0.0") && !after(v, REPO));
+  const want = written.filter((v) => newer(v, BASE) && newer(v, "1.0.0") && !newer(v, REPO));
   if (want.length) await changesOnce(want);
 }
 
@@ -351,9 +352,14 @@ async function walk() {
     // 가짜 자료: 시험 설치 표시를 붙인 설정으로만 들어간다.
     const testEnv = path.join(work, "test.env");
     fs.writeFileSync(testEnv, `${fs.readFileSync(envFile, "utf8")}\nPOS_TEST_INSTALL=1\n`);
-    const demo = path.join(work, "demo");
-    eq((await pos(["legacy-fake", demo, "--demo"], { quiet: true })).code, 0, "합성 자료 만들기");
-    eq((await pos(["import-legacy", demo, "--demo", "--report", path.join(work, "demo.json")], { input: "foodbank_pos\n", env: { POS_ENV_FILE: testEnv }, quiet: true })).code, 0, "합성 자료 넣기");
+    let demo = ["demo-data"];
+    // 공개된 1.0.1까지는 예전 앱의 내보내기 모양으로 만들어 넣던 옛 명령뿐이다.
+    if (mode === "released" && !newer(BASE, "1.0.1")) {
+      const dir = path.join(work, "demo");
+      eq((await pos(["legacy-fake", dir, "--demo"], { quiet: true })).code, 0, "합성 자료 만들기");
+      demo = ["import-legacy", dir, "--demo", "--report", path.join(work, "demo.json")];
+    }
+    eq((await pos(demo, { input: "foodbank_pos\n", env: { POS_ENV_FILE: testEnv }, quiet: true })).code, 0, "합성 자료 넣기");
     fs.rmSync(testEnv);
     // 앱이 물어볼 곳을 가짜 서버로. 설정 파일은 이제부터 바뀌지 않아야 한다.
     fs.appendFileSync(envFile, `\nPOS_RELEASES_URL=http://127.0.0.1:${RELEASES}/latest\nPOS_DOWNLOAD_BASE=https://127.0.0.1:${DOWNLOADS}\nPOS_CHANGELOG_BASE=http://127.0.0.1:${RELEASES}\n`);

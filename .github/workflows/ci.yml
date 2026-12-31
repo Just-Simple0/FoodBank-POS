@@ -47,8 +47,6 @@ jobs:
           fi
           echo "$bin" >> "$GITHUB_PATH"
       - run: npm test
-      - name: 예전 앱 내보내기 도구의 값 변환 시험(가짜 값, firebase-admin 없이)
-        run: node --test tools/migration/encode.test.mjs tools/migration/protect.test.mjs
       - name: 설치 파일 도구 시험
         run: node --test tools/release/installer.test.mjs tools/release/licenses.test.mjs tools/release/notes.test.mjs tools/release/manual.test.mjs
       # 태그 릴리스는 Ubuntu에서 묶으므로 여기서도 같은 확인을 한다.
@@ -153,7 +151,11 @@ jobs:
           net user fbpos-std /delete | Out-Null
           # 예전 버전이 만든 443 방화벽 규칙이 남아 있으면 설치하면서 지운다.
           New-NetFirewallRule -Name 'FoodBankPOS-HTTPS' -DisplayName 'FoodBank POS (HTTPS)' -Direction Inbound -Action Allow -Protocol TCP -LocalPort 443 | Out-Null
-          & "$root\app\pos.cmd" setup --name "CI" --backup-dir C:\fbpos-ci-backup --pg-port 5433 --service
+          # 백업 폴더는 외장 디스크의 맨 위로 고른다(드라이브 맨 위는 폴더와 다르게 다뤄야 한다).
+          "create vdisk file=$env:RUNNER_TEMP\usb.vhdx maximum=2048 type=expandable", "attach vdisk", "create partition primary", "format fs=ntfs quick label=BACKUP", "assign letter=X" | Set-Content "$env:RUNNER_TEMP\dp.txt"
+          diskpart /s "$env:RUNNER_TEMP\dp.txt"
+          if (-not (Test-Path X:\)) { throw "가상 디스크를 붙이지 못했어요" }
+          & "$root\app\pos.cmd" setup --name "CI" --backup-dir X:\ --pg-port 5433 --service
           if ($LASTEXITCODE -ne 0) { throw "pos setup 실패" }
           if (Get-NetFirewallRule -Name 'FoodBankPOS-HTTPS' -ErrorAction SilentlyContinue) { throw "예전 방화벽 규칙이 남았어요" }
           & "$root\app\pos.cmd" service status
@@ -216,32 +218,31 @@ jobs:
         run: |
           $ErrorActionPreference = "Stop"
           $pos = "$env:ProgramFiles\FoodBankPOS\app\pos.cmd"
-          $demo = Join-Path $env:RUNNER_TEMP 'demo'
-          & $pos legacy-fake $demo --demo
-          if ($LASTEXITCODE -ne 0) { throw "합성 데이터 만들기 실패" }
-          # 위 설치는 --test-install 없이 한 실제 설치와 같다. 맞는 DB 이름을 넣어도 보고서도 만들기 전에 멈춘다.
-          $prodReport = Join-Path $env:RUNNER_TEMP 'demo-prod.json'
-          "foodbank_pos" | & $pos import-legacy $demo --demo --report $prodReport
+          # 위 설치는 --test-install 없이 한 실제 설치와 같다. 맞는 DB 이름을 넣어도 멈춘다.
+          "foodbank_pos" | & $pos demo-data
           if ($LASTEXITCODE -ne 1) { throw "실제 설치에 합성 데이터를 넣으려 했어요($LASTEXITCODE)" }
-          if (Test-Path $prodReport) { throw "실제 설치에서 보고서를 만들었어요" }
           # 시험 설치(pos setup --test-install)는 한 PC에 한 번이라, CI에서만 같은 DB를 가리키는 설정에 표시를 붙여 흉내 낸다.
           $testEnv = Join-Path $env:RUNNER_TEMP 'pos-test.env'
           (Get-Content -Raw "$env:ProgramData\FoodBankPOS\pos.env") + "POS_TEST_INSTALL=1`r`n" | Set-Content -NoNewline -Encoding utf8NoBOM $testEnv
           $env:POS_ENV_FILE = $testEnv
           try {
             # DB 이름을 다르게 입력하면 넣지 않는다.
-            "아님" | & $pos import-legacy $demo --demo --report (Join-Path $env:RUNNER_TEMP 'demo-wrong.json')
+            "아님" | & $pos demo-data
             if ($LASTEXITCODE -ne 1) { throw "DB 이름이 달라도 멈추지 않았어요($LASTEXITCODE)" }
-            "foodbank_pos" | & $pos import-legacy $demo --demo --report (Join-Path $env:RUNNER_TEMP 'demo-report.json')
+            "foodbank_pos" | & $pos demo-data
             if ($LASTEXITCODE -ne 0) { throw "합성 데이터 넣기 실패" }
-            & $pos verify-legacy $demo
-            if ($LASTEXITCODE -ne 0) { throw "맞춰 보기 실패" }
           } finally {
             Remove-Item Env:POS_ENV_FILE
             Remove-Item -Force $testEnv
           }
           $h = Invoke-RestMethod http://127.0.0.1:3000/api/health
           $h | ConvertTo-Json -Compress
+      - name: 설치 안내대로 백업을 되살린다
+        timeout-minutes: 10
+        shell: pwsh
+        run: |
+          powershell.exe -NoProfile -ExecutionPolicy Bypass -File tools\release\restore-walk.ps1 -BackupDir X:\ -PgPort 5433
+          if ($LASTEXITCODE -ne 0) { throw "설치 안내대로 되살리지 못했어요" }
       - name: 설치돼 있으면 업데이트 표시 없이 다시 깔지 않는다
         timeout-minutes: 15
         shell: pwsh

@@ -97,6 +97,20 @@ async function prov(customerId: number, at: string) {
 const count = async (table: string) => (await pool.query<{ n: number }>(`SELECT count(*)::int AS n FROM ${table}`)).rows[0]!.n;
 
 describe("관리 화면 권한", () => {
+  it("옮겨 온 예전 계정은 직원 고르기·목록·처리자에 보이지 않고 바꿀 수 없다", async () => {
+    const { rows } = await pool.query<{ id: number }>(
+      "INSERT INTO users(tailscale_login, email, display_name, role, status, legacy_uid) VALUES (NULL, 'old@example.com', '예전 다', 'manager', 'disabled', 'old-1') RETURNING id",
+    );
+    const lists = [
+      (await as(manager).get("/api/admin/users")).body.users,
+      (await as(manager).get("/api/pin/staff")).body.staff,
+      (await as(manager).get("/api/stats/handlers")).body.handlers,
+    ];
+    for (const list of lists) assert.ok(list.length > 0 && !JSON.stringify(list).includes("예전 다"), JSON.stringify(list));
+    assert.equal((await as(manager).patch(`/api/admin/users/${rows[0]!.id}`, { status: "active" })).status, 404);
+    assert.equal((await as(manager).post(`/api/admin/users/${rows[0]!.id}/pin`, { pin: "482915" })).status, 404);
+  });
+
   it("담당자는 관리 API를 못 쓴다", async () => {
     for (const p of ["/api/admin/summary", "/api/admin/audit-logs", "/api/admin/cleanup/records", "/api/admin/cleanup/rows?kind=customers", "/api/admin/notifications", "/api/admin/approvals", "/api/admin/approvals/1"]) {
       assert.equal((await as(staff).get(p)).status, 403, p);

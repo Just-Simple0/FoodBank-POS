@@ -5,10 +5,10 @@ import { text } from "./text.js";
 
 export const NAME_MAX = 60;
 export const CATEGORY_MAX = 30;
-export const PRICE_MAX = 999.5;
+const PRICE_MAX = 999.5;
 
 /** 점수는 0부터 999.5까지 0.5점 단위. */
-export function isPrice(v: number): boolean {
+function isPrice(v: number): boolean {
   return Number.isFinite(v) && v >= 0 && v <= PRICE_MAX && Number.isInteger(v * 2);
 }
 
