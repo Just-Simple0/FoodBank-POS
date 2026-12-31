@@ -65,24 +65,9 @@ jobs:
             release/FoodBankPOS-Setup-*.exe.sha256
           if-no-files-found: error
 
-  migration:
-    name: 예전 앱 자료 내보내기 도구 묶음
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 22
-      - run: node tools/release/migration-zip.mjs
-      - uses: actions/upload-artifact@v4
-        with:
-          name: migration
-          path: release/FoodBankPOS-migration-*
-          if-no-files-found: error
-
   draft:
     name: 초안 릴리스
-    needs: [check, installer, migration]
+    needs: [check, installer]
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -102,5 +87,5 @@ jobs:
           case "$TAG" in v0.*) title="$TAG (베타)" ;; esac
           # 설명은 CHANGELOG.md의 이 버전 글 그대로.
           node tools/release/notes.mjs > "$RUNNER_TEMP/notes.md"
-          gh release create "$TAG" release/FoodBankPOS-Setup-*.exe release/FoodBankPOS-Setup-*.exe.sha256 release/FoodBankPOS-migration-* \
+          gh release create "$TAG" release/FoodBankPOS-Setup-*.exe release/FoodBankPOS-Setup-*.exe.sha256 \
             --draft --verify-tag --title "$title" --notes-file "$RUNNER_TEMP/notes.md"

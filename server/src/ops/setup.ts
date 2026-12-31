@@ -59,7 +59,7 @@ export async function setupThenService(setupCode: number, install: () => Promise
 /** 중간에 멈췄을 때 다시 하는 방법을 알리는 줄의 첫머리. 설치 마법사의 도우미는 이 줄 대신 자기 안내를 쓴다. */
 export const STOPPED_MIDWAY = "설정이 중간에 멈췄어요.";
 
-/** 시험 설치 표시. pos setup --test-install이 pos.env에 1로 쓰고, import-legacy --demo가 본다. */
+/** 시험 설치 표시. pos setup --test-install이 pos.env에 1로 쓰고, demo-data가 본다. */
 export const TEST_INSTALL_KEY = "POS_TEST_INSTALL";
 
 export interface SetupOptions {
@@ -70,7 +70,7 @@ export interface SetupOptions {
   appPort?: number;
   /** 첫 책임자의 PIN(본인이 정한 6자리). 없으면 묻고, 물을 창이 없으면 정하지 않는다. 화면이나 기록에 남기지 않는다. */
   managerPin?: string;
-  /** 개발자가 직접 확인해 보는 시험 설치. pos.env에 POS_TEST_INSTALL=1을 남겨 시험용 합성 데이터(import-legacy --demo)를 넣을 수 있게 한다. */
+  /** 개발자가 직접 확인해 보는 시험 설치. pos.env에 POS_TEST_INSTALL=1을 남겨 시험용 합성 데이터(pos demo-data)를 넣을 수 있게 한다. */
   testInstall?: boolean;
   /** 다른 PC에서도 쓸 수 있게 앱 주소를 열지(pos.env의 PUBLIC_ACCESS). 없으면 config.ts의 기본값. */
   publicAccess?: boolean;

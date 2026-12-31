@@ -132,7 +132,7 @@ export function fieldsOf(r: CustomerDbRow): CustomerFields {
 }
 
 /** 있는 날짜인지(윤년 포함). */
-export function isRealDate(y: number, m: number, d: number): boolean {
+function isRealDate(y: number, m: number, d: number): boolean {
   if (m < 1 || m > 12 || d < 1) return false;
   return d <= new Date(Date.UTC(y, m, 0)).getUTCDate();
 }
@@ -177,7 +177,6 @@ export function extractPhones(textValue: string): string[] {
 
 /**
  * 엑셀 전화 칸에서 앞에 적힌 숫자(지역번호만 적은 것 등)와 그 뒤의 휴대번호·070 번호가 한 번호로 이어 붙지 않게 나눈다.
- * 예전 자료 옮기기는 제 규칙(legacy/data.ts)으로 읽으니 여기를 고쳐도 달라지지 않는다.
  */
 export function splitPhones(textValue: string): string {
   return textValue.replace(/[()]/g, " ").replace(/(?<=\d)[-. ](?=0(?:1[016789]|70)[-. ]?\d{3,4}[-. ]?\d{4}(?!\d))/g, " / ");
