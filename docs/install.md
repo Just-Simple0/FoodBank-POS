@@ -16,6 +16,9 @@
 
 - 절전·최대 절전을 끄고, Windows 업데이트 재부팅은 업무 시간 밖으로 정하세요.
 - 디스크 암호화(BitLocker)를 켜세요.
+- 설정 → 시간 및 언어 → 날짜 및 시간에서 **자동으로 시간 설정**을 켜고 표준 시간대를 **서울**로 두세요. 제공 날짜와 매일 밤 백업이 이 PC의 시계를 씁니다.
+- Windows 보안 → 앱 및 브라우저 컨트롤 → **스마트 앱 컨트롤**을 끄세요. 코드 서명이 없어 켜져 있으면 막힙니다. 깐 뒤에도 다시 켜지 마세요. 재부팅한 뒤 앱이 켜지지 않을 수 있습니다.
+- 관리자 계정으로 Windows에 로그인해서 설치하세요. 직원 계정에서 관리자 암호만 넣고 깔면 Tailscale이 엇갈립니다.
 - 자동 백업을 받을 외장 디스크를 꽂아 두세요. 드라이브 문자가 바뀌지 않게 정해 두면 좋습니다(예: `E:`).
 
 ### 다른 PC에서 쓰려면: Tailscale
@@ -67,7 +70,7 @@ pos setup --name 이름 --backup-dir E:\FoodBankPOS-backup
 ```
 
 - `--name`: 첫 책임자의 이름. 빼면 물어봅니다. PIN은 명령에 적지 않고 물어보면 넣습니다(화면에 보이지 않음). 물어볼 수 없는 창이면 PIN 없이 만들고, 나중에 `pos reset-pin`으로 정합니다.
-- `--backup-dir`: 자동 백업 폴더(외장 디스크 권장). **폴더를 미리 만들어 두세요.** 빼면 메인 PC 안(`%ProgramData%\FoodBankPOS\backups`)에 둡니다. 이름에 따옴표나 `#`은 쓸 수 없습니다.
+- `--backup-dir`: 자동 백업 폴더(외장 디스크 권장, 네트워크 폴더는 안 됨). **폴더를 미리 만들어 두세요.** 빼면 메인 PC 안(`%ProgramData%\FoodBankPOS\backups`)에 둡니다. 이름에 따옴표나 `#`은 쓸 수 없습니다.
   - 다른 폴더(외장 디스크 포함)의 권한은 앱이 바꾸지 않습니다. 직원의 표준 계정이 백업 파일을 지울 수 있는지 폴더 속성 → 보안에서 보고, 지울 수 있으면 Administrators와 SYSTEM만 남기세요. 외장 디스크가 exFAT면 권한을 걸 수 없으니 NTFS로 포맷하거나 디스크를 따로 보관하세요.
 - 포트를 바꿔야 하면 `--pg-port`(PostgreSQL, 기본 5432), `--port`(앱, 기본 3000).
 
@@ -263,7 +266,13 @@ pos update             # 업데이트
 
 - 풀어 낸 `.dump`는 **암호화되지 않은 파일**입니다. 외장 디스크(권한을 걸 수 없는 exFAT일 수 있음)가 아니라 메인 PC의 내 문서에 풀고, 되살린 뒤 바로 지우세요.
 - `decrypt-backup`은 백업 암호를 묻습니다(자동 백업은 `pos setup`에서 적어 둔 암호, 앱 화면에서 내보낸 백업은 그때 정한 암호).
-- `psql`·`pg_restore`는 `pos` 계정 암호를 묻습니다. `pos.env`의 `DATABASE_URL`에 있습니다(`postgres://pos:<암호>@…`).
+- `psql`·`pg_restore`는 `pos` 계정 암호를 묻습니다. `pos.env`의 `DATABASE_URL`에 있습니다(`postgres://pos:<암호>@…`). 자동 백업이나 `pos backup`으로 받은 파일을 되살릴 때는, 되살리기 블록 전에 같은 창에 아래를 붙여 넣으면 두 암호를 묻지 않습니다. 끝나면 창을 닫으세요.
+
+  ```powershell
+  $e = Get-Content C:\ProgramData\FoodBankPOS\pos.env -Encoding UTF8
+  $env:PGPASSWORD = ([uri](($e -match '^DATABASE_URL=') -replace '^DATABASE_URL=')[0]).UserInfo.Split(':')[1]
+  $env:POS_BACKUP_PASSWORD = (($e -match '^BACKUP_PASSWORD=') -replace '^BACKUP_PASSWORD=')[0]
+  ```
 - `DROP SCHEMA`는 지금 DB의 표를 모두 지웁니다. 백업보다 새 버전에서 생긴 표가 남지 않게 하려는 것입니다. 그래서 바로 앞의 `pos backup`을 꼭 하세요.
 - `pg_restore`는 하나라도 실패하면 전부 되돌립니다. 이때는 DB가 빈 상태이고, 블록은 앱을 다시 켜지 않고 `.dump`도 남겨 둡니다. 그 `.dump`를 지운 뒤 앞에서 받은 `pos backup` 파일로 같은 순서를 다시 하세요. 빈 DB는 백업할 수 없으니 이번에는 블록에서 `& $pos backup` 줄과 바로 다음 줄을 빼고 붙여 넣습니다. 그래도 안 되면 앱을 켜지 말고 개발자에게 알려 주세요.
 - 되살리기는 됐는데 앱이 30초 안에 켜지지 않으면 `.dump`를 남기고 "되살렸어요"를 보이지 않습니다. 로그(`C:\ProgramData\FoodBankPOS\logs`)를 보고 개발자에게 알려 주세요.

@@ -52,8 +52,6 @@ npm test
 | `pos reset-pin [--id <번호>]` | 책임자에게 임시 PIN을 만들어 한 번 보여 주기(잊었거나 잠겼을 때) |
 | `pos after-restore` | 백업을 되살린 뒤 앱을 켜기 전에: DB 구조를 맞추고 메인 PC 말고 모든 PC를 중지 |
 | `pos decrypt-backup <백업 파일>` | 백업을 암호로 풀어 `pg_restore`용 파일로 |
-| `pos import-legacy <내보낸 폴더>` | 예전 앱에서 내보낸 데이터를 빈 DB에 옮기기([`migration.md`](migration.md)) |
-| `pos verify-legacy <내보낸 폴더>` | 옮긴 데이터를 내보낸 파일과 맞춰 보기 |
-| `pos legacy-fake <폴더> [--demo]` | 연습용 가짜 내보내기 폴더 만들기(`--demo`: 화면을 두루 볼 시험용 합성 데이터, [`try-on-windows.md`](try-on-windows.md)) |
+| `pos demo-data` | 시험 설치의 빈 DB에 시험용 합성 데이터 넣기([`try-on-windows.md`](try-on-windows.md)) |
 
 메인 PC 설치·백업 되살리기·업데이트는 [`install.md`](install.md)에 있습니다. GitHub Releases의 `.exe` 설치 파일로 깝니다.
