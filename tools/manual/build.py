@@ -14,7 +14,7 @@ SHOT=HERE+'/shot/'; OUT=HERE+'/out'; DOCS=ROOT+'/docs/manual'
 FONT=ROOT+'/web/src/fonts/asta-sans/'   # 화면과 같은 글꼴(저장소에 들어 있음)
 CSS=open(HERE+'/style.css',encoding='utf-8').read()
 BOOKS=((False,'staff'),(True,'manager'))
-MARK=r'\s*\{(새|바뀜) (\d+\.\d+\.\d+)(?:\|(.+?))?\}'   # 바뀐 곳 표시. 뜻은 README.md의 「바뀐 곳 표시하기」
+MARK=r'\s*\{(새|바뀜) (\d+\.\d+\.\d+)(?:\|((?:\{\{.+?\}\}|[^{}])+))?\}'   # 바뀐 곳 표시. 뜻은 README.md의 「바뀐 곳 표시하기」
 changes=[]                                              # 이번 버전의 표시: (종류, 짧은 말, 자리 이름)
 num=lambda v:tuple(map(int,v.split('.')))
 def mark(m):
@@ -27,7 +27,7 @@ def mark(m):
     return f' <span class="tag {"new" if kind=="새" else "mod"}"{at}>{v} {"새 기능" if kind=="새" else "바뀜"}</span>'
 def inl(t):
     t=re.sub(MARK,mark,html.escape(t,quote=False))
-    if re.search(r'(?<!\{)\{(새|바뀜)',t): sys.exit(f'바뀐 곳 표시를 잘못 적었어요. {{새 1.0.2|짧은 말}}처럼 적으세요: {t}')
+    if re.search(r'(?<!\{)\{\s*(새|바뀜)',t): sys.exit(f'바뀐 곳 표시를 잘못 적었어요. {{새 1.0.2|짧은 말}}처럼 적으세요: {t}')
     t=re.sub(r'\{\{(.+?)\}\}',lambda m:'<span class="ks">'+'<i>+</i>'.join(f'<kbd>{k}</kbd>' for k in m[1].split('+'))+'</span>',t)
     t=re.sub(r'\[\[(.+?)\]\]',r'<span class="btn">\1</span>',t)
     t=re.sub(r'\*\*(.+?)\*\*',r'<b>\1</b>',t)
