@@ -29,6 +29,8 @@ test("릴리스 노트가 없거나 모양이 틀리면 어느 파일인지 알�
   bad(NOTE.replace("- 안 되던 문제 (#8)", ""), /고쳤어요」에 적은 것이 없어요/);
   bad(NOTE.replace("고쳤어요", "고친 것"), /정해 둔 묶음/);
   bad(read("docs/releases/template.md").replace("POS 버전", "POS 1.0.2"), /본보기의 글/);
+  bad(NOTE.replace("한 줄 요약이에요.", read("docs/releases/template.md").split(/\r?\n/)[2]), /본보기의 글.*무엇을 좋게/);
+  bad(NOTE.replace("#8", "#번호"), /본보기의 글/);
 });
 
 test("앱의 바뀐 점(CHANGELOG.md)에 그 버전의 글이 없거나 비어 있어도 실패한다", () => {

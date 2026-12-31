@@ -11,6 +11,7 @@ import { fileURLToPath } from "node:url";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..");
 const REPO = "https://github.com/Just-Simple0/FoodBank-POS";
+const TEMPLATE = fs.readFileSync(path.join(root, "docs", "releases", "template.md"), "utf8");
 const GROUPS = ["✨ 새로 생겼어요", "👍 더 편해졌어요", "🛡 실수를 막아 줘요", "🔧 고쳤어요"];
 
 const howTo = (version) => `## 업데이트 방법
@@ -51,7 +52,10 @@ export function releaseNotes(text, version) {
     if (!GROUPS.includes(name.replace(/\uFE0F/g, "").trim())) fail(`「${name.trim()}」은 정해 둔 묶음이 아니에요.`);
     if (!items.some((l) => /^- \S/.test(l))) fail(`「${name.trim()}」에 적은 것이 없어요. 빼거나 채우세요.`);
   }
-  if (/\(#번호\)|^- \*\*이름\*\*/m.test(body)) fail("본보기의 글이 남아 있어요.");
+  // 본보기의 요약이나 줄을 고치지 않고 남겼거나, 이슈 번호 자리를 채우지 않은 것.
+  const sample = new Set(TEMPLATE.split(/\r?\n/).map((l) => l.trim()).filter((l) => l && !l.startsWith("#")));
+  const left = body.split("\n").find((l) => sample.has(l.trim()) || /#번호|^- \*\*이름\*\*/.test(l));
+  if (left) fail(`본보기의 글이 남아 있어요(${left.trim()}).`);
   return `${body}\n\n${howTo(version)}`;
 }
 
