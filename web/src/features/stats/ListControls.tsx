@@ -6,6 +6,7 @@ import { Button, IconButton } from "../../components/Button";
 import { Checkbox } from "../../components/Check";
 import { inputClass, selectClass, smallSelectClass } from "../../components/Field";
 import { Icon } from "../../components/Icon";
+import { searchDelay } from "../../lib/chosung";
 import { cn } from "../../lib/cn";
 import { formatCount } from "../../lib/format";
 import { useChangeEffect } from "../../lib/useChangeEffect";
@@ -36,7 +37,7 @@ export function useListState<S extends string>(list: QueryKey, defaultSort: S, d
         setSearch(next);
         setPage(1);
       },
-      next.q !== search.q ? 250 : 0,
+      next.q !== search.q ? searchDelay(next.q) : 0,
     );
     return () => clearTimeout(t);
   }, [draft, search, fresh]);

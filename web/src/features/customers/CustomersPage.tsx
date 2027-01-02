@@ -16,6 +16,7 @@ import { Segmented } from "../../components/Segmented";
 import { FillPage, SplitView } from "../../components/SidePanel";
 import { toastError } from "../../components/toast";
 import { useJustAdded } from "../../lib/addMany";
+import { searchDelay } from "../../lib/chosung";
 import { cn } from "../../lib/cn";
 import { formatDay, formatPhone, todayKst } from "../../lib/format";
 import { josa } from "../../lib/josa";
@@ -47,6 +48,7 @@ function readParams(sp: URLSearchParams, manager: boolean): ListParams {
   const sorted = sort !== null && SORTS.includes(sort);
   return {
     q: sp.get("q") ?? "",
+    literal: sp.has("literal") || undefined,
     status: !manager || status === "all" ? "" : (STATUSES as readonly string[]).includes(status ?? "") ? (status as CustomerStatus) : "지원",
     sort: sorted ? sort : DEFAULT_SORT.sort,
     dir: sorted ? (sp.get("dir") === "desc" ? "desc" : "asc") : DEFAULT_SORT.dir,
@@ -57,6 +59,7 @@ function readParams(sp: URLSearchParams, manager: boolean): ListParams {
 function writeParams(p: ListParams, manager: boolean): URLSearchParams {
   const s = new URLSearchParams();
   if (p.q) s.set("q", p.q);
+  if (p.q && p.literal) s.set("literal", "1");
   if (manager && p.status !== "지원") s.set("status", p.status || "all");
   if (p.sort !== DEFAULT_SORT.sort || p.dir !== DEFAULT_SORT.dir) {
     s.set("sort", p.sort);
@@ -106,7 +109,9 @@ function CustomerList({ target, fromImport }: { target: EditorTarget | null; /**
   const update = (patch: Partial<ListParams>) => {
     if (patch.page === undefined) added.clear();
     // 판이 열려 있으면 그 판을 연 길(state)을 지킨 채 조건만 바꾼다.
-    setSp(writeParams({ ...params, page: 1, ...patch }, manager), { replace: true, state: location.state });
+    // 여기서 새로 찾는 말은 초성으로도 찾는다.
+    const literal = params.literal && (patch.q ?? params.q) === params.q;
+    setSp(writeParams({ ...params, page: 1, ...patch, literal }, manager), { replace: true, state: location.state });
   };
   // 검색어 타이머가 그사이 바뀐 상태·정렬을 되돌리지 않도록, 늘 마지막 화면의 update를 부른다.
   const latestUpdate = useRef(update);
@@ -131,7 +136,7 @@ function CustomerList({ target, fromImport }: { target: EditorTarget | null; /**
       fresh.forget(q.trim());
       lastUrlQ.current = q.trim();
       latestUpdate.current({ q: q.trim() });
-    }, 250);
+    }, searchDelay(q));
     return () => clearTimeout(t);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [q]);
@@ -320,7 +325,7 @@ function CustomerList({ target, fromImport }: { target: EditorTarget | null; /**
     setExporting(true);
     try {
       const [rows, { downloadBytes, writeSheet }] = await Promise.all([
-        exportCustomers({ q: scope, status: params.status }),
+        exportCustomers({ q: scope, literal: params.literal && scope === params.q, status: params.status }),
         import("../../lib/xlsx"),
       ]);
       const header = manager

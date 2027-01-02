@@ -1,6 +1,7 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { api } from "../../api/client";
 import type { Product } from "../../api/provision";
+import { chosungRegex, plainName } from "../../lib/chosung";
 
 /**
  * 창구가 미리 받아 두는 상품 전체. 바코드와 이름을 이 안에서 바로 찾아, 찍거나 칠 때마다 서버의 답을 기다리지 않는다.
@@ -43,15 +44,17 @@ export function useCatalog(check = false): Catalog | undefined {
 }
 
 const FOUND_MAX = 10;
-/** 이름 어디든 들어 있는 상품 10개까지. 이름이 같은 것, 그 말로 시작하는 것, 나머지 차례이고 그 안에서는 이름 차례(서버의 찾기와 같다). */
+/** 이름 어디든 들어 있는(초성도 됨) 상품 10개까지. 이름이 같은 것, 그 말로 시작하는 것, 나머지 차례이고 그 안에서는 이름 차례(서버의 찾기와 같다). */
 export function searchCatalog(c: Catalog, q: string): Product[] {
   const term = q.trim().toLowerCase();
   if (!term) return [];
-  const rank = (name: string) => (name === term ? 0 : name.startsWith(term) ? 1 : 2);
+  const initials = chosungRegex(term);
+  const starts = chosungRegex(term, "^");
+  const rank = (name: string) => (name === term ? 0 : name.startsWith(term) || starts?.test(plainName(name)) ? 1 : 2);
   const found: { p: Product; r: number }[] = [];
   c.names.forEach((name, i) => {
     const p = c.products[i]!;
-    if (name.includes(term) || (term.length >= 2 && p.barcode?.startsWith(term))) found.push({ p, r: rank(name) });
+    if (name.includes(term) || initials?.test(plainName(name)) || (term.length >= 2 && p.barcode?.startsWith(term))) found.push({ p, r: rank(name) });
   });
   return found
     .sort((a, b) => a.r - b.r || (a.p.name < b.p.name ? -1 : a.p.name > b.p.name ? 1 : a.p.id - b.p.id))

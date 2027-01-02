@@ -1,4 +1,5 @@
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
+import { askChosung } from "../lib/chosung";
 import { api } from "./client";
 
 /** 가짜 데이터로만 시험한다. 실제 고객 정보는 서버에서만 온다. */
@@ -33,6 +34,8 @@ export type SortKey = "name" | "birth" | "region1" | "lastVisit";
 
 export interface ListParams {
   q: string;
+  /** 초성으로는 찾지 않는다: 전체 찾기의 '더 보기'로 연 목록(거기 적힌 수와 같게, #104). */
+  literal?: boolean;
   /** "" = 모든 상태(책임자만). 담당자는 서버가 지원으로 고정한다. */
   status: CustomerStatus | "";
   sort: SortKey;
@@ -114,6 +117,7 @@ export type Applied<T> = { kind: "done"; value: T } | { kind: "requested"; appro
 const listQuery = (p: Partial<ListParams>) => {
   const s = new URLSearchParams();
   if (p.q) s.set("q", p.q);
+  if (p.q && !p.literal) askChosung(s, p.q);
   if (p.status) s.set("status", p.status);
   // 기본값(이름 오름차순)은 빼서 주소를 짧게.
   if (p.sort && p.sort !== "name") s.set("sort", p.sort);
@@ -214,6 +218,6 @@ export async function commitImport(rows: ImportRow[], mode: ImportMode, expected
   return applied(r);
 }
 
-export function exportCustomers(p: Pick<ListParams, "q" | "status">) {
+export function exportCustomers(p: Pick<ListParams, "q" | "literal" | "status">) {
   return api.get<{ customers: CustomerView[] }>(`/api/customers/export${listQuery(p)}`).then((r) => r.customers);
 }

@@ -1650,3 +1650,18 @@ describe("예전 주소", () => {
     await waitFor(() => expect(router.state.location.pathname + router.state.location.search).toBe(to));
   });
 });
+
+describe("기록의 초성 찾기(#104)", () => {
+  it("「ㅎ」을 막 친 동안에는 묻지 않고 앞 목록을 두고, 두 글자부터 찾는다", async () => {
+    const user = userEvent.setup();
+    const calls = base();
+    renderApp("/records/visits");
+    await row(/김하늘/);
+    const asked = () => calls.filter((c) => c.url.pathname === "/api/stats/visits").map((c) => c.url.searchParams.get("q") ?? "");
+    await user.type(search(), "ㅎ");
+    await act(() => new Promise<void>((ok) => setTimeout(ok, 400)));
+    expect(asked()).toEqual([""]);
+    await user.type(search(), "ㄱㄷ");
+    await waitFor(() => expect(asked()).toEqual(["", "ㅎㄱㄷ"]));
+  });
+});

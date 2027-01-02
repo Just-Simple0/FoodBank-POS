@@ -16,6 +16,7 @@ import { SplitView } from "../../components/SidePanel";
 import { Tag } from "../../components/Tag";
 import { toastError, toastSuccess } from "../../components/toast";
 import { useJustAdded } from "../../lib/addMany";
+import { searchDelay } from "../../lib/chosung";
 import { cn } from "../../lib/cn";
 import { formatCount, formatDay, todayKst } from "../../lib/format";
 import { particle } from "../../lib/josa";
@@ -45,6 +46,7 @@ function readParams(sp: URLSearchParams): ProductListParams {
   const validSort = sort !== null && SORTS.includes(sort);
   return {
     q: sp.get("q") ?? "",
+    literal: sp.has("literal") || undefined,
     category: sp.get("category") ?? "",
     uncategorized: sp.get("uncategorized") === "1",
     dup: sp.get("dup") === "1",
@@ -95,6 +97,8 @@ export function ProductListTab({
     const next = { ...params, page: 1, ...patch };
     const s = new URLSearchParams();
     if (next.q) s.set("q", next.q);
+    // 여기서 새로 찾는 말은 초성으로도 찾는다.
+    if (next.q && next.literal && next.q === params.q) s.set("literal", "1");
     if (next.uncategorized) s.set("uncategorized", "1");
     else if (next.category) s.set("category", next.category);
     if (next.dup) s.set("dup", "1");
@@ -192,7 +196,7 @@ export function ProductListTab({
   }
   useEffect(() => {
     if (q.trim() === params.q) return;
-    const t = setTimeout(() => search(q.trim()), 250);
+    const t = setTimeout(() => search(q.trim()), searchDelay(q));
     return () => clearTimeout(t);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [q]);
@@ -311,7 +315,7 @@ export function ProductListTab({
     setExporting(true);
     try {
       const [rows, { downloadBytes, writeSheet }, { PRODUCT_COLUMNS, PRODUCT_WIDTHS }] = await Promise.all([
-        exportProducts({ q: scope, category: params.category, uncategorized: params.uncategorized, dup: params.dup, nobc: params.nobc }),
+        exportProducts({ q: scope, literal: params.literal && scope === params.q, category: params.category, uncategorized: params.uncategorized, dup: params.dup, nobc: params.nobc }),
         import("../../lib/xlsx"),
         import("./importFile"),
       ]);

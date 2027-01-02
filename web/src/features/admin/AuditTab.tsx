@@ -10,6 +10,7 @@ import { Icon } from "../../components/Icon";
 import { Kbd } from "../../components/Kbd";
 import { Note } from "../../components/Note";
 import { Tag } from "../../components/Tag";
+import { searchDelay } from "../../lib/chosung";
 import { useSlashFocus } from "../../lib/useSlashFocus";
 import { StateCard } from "../products/StateCard";
 import { countOf, useClampPage } from "../stats/ListControls";
@@ -96,7 +97,7 @@ export function AuditTab() {
   useEffect(() => {
     const q = draft.trim();
     if (q === query.q) return;
-    const t = setTimeout(() => change({ q }), 250);
+    const t = setTimeout(() => change({ q }), searchDelay(q));
     return () => clearTimeout(t);
   }, [draft, query.q]);
 
