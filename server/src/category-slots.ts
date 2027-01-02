@@ -14,7 +14,7 @@ export function categorySlots(before: readonly string[], names: readonly string[
     if (free < 0) slots.push(c);
     else slots[free] = c;
   };
-  // 아홉을 넘겨 색을 함께 쓰던 분류는 빈 색이 생기면 그리로 옮긴다. 그래서 담긴 분류가 아홉까지면 색이 겹치지 않는다.
+  // 아홉을 넘겨 옅은 색을 쓰던 분류는 빈 색이 생기면 그리로 옮긴다. 그래서 담긴 분류가 아홉까지면 모두 제 색을 쓴다.
   for (let i = COLORS; i < slots.length; i++) {
     const c = slots[i]!;
     if (!c || !slots.slice(0, COLORS).includes("")) continue;

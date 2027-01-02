@@ -14,7 +14,7 @@ export function categorySlots(before: readonly string[], names: readonly string[
     if (free < 0) slots.push(c);
     else slots[free] = c;
   };
-  // 아홉을 넘겨 색을 함께 쓰던 분류는 빈 색이 생기면 그리로 옮긴다. 그래서 담긴 분류가 아홉까지면 색이 겹치지 않는다.
+  // 아홉을 넘겨 옅은 색을 쓰던 분류는 빈 색이 생기면 그리로 옮긴다. 그래서 담긴 분류가 아홉까지면 모두 제 색을 쓴다.
   for (let i = COLORS; i < slots.length; i++) {
     const c = slots[i]!;
     if (!c || !slots.slice(0, COLORS).includes("")) continue;
@@ -27,11 +27,13 @@ export function categorySlots(before: readonly string[], names: readonly string[
 }
 
 /**
- * 분류 색(CSS 값). 이름과 상관없이 담은 차례대로 얻은 자리(slots)의 색이라, 함께 담은 분류끼리 아홉까지 겹치지 않는다. 열째부터는 처음 색으로 돌아간다.
+ * 분류 색(CSS 값). 이름과 상관없이 담은 차례대로 얻은 자리(slots)의 색이라, 함께 담은 분류끼리 겹치지 않는다. 열째부터는 처음 색을 옅게 해서 다시 쓴다.
  * 색은 거들 뿐이라 늘 분류 이름을 글자로 함께 적는다.
  */
 export function categoryColor(name: string, slots: readonly string[]): string {
   const n = name.trim();
   const i = n ? slots.indexOf(n) : -1;
-  return i < 0 ? "var(--cat-none)" : `var(--cat-${(i % COLORS) + 1})`;
+  if (i < 0) return "var(--cat-none)";
+  const color = `var(--cat-${(i % COLORS) + 1})`;
+  return Math.floor(i / COLORS) % 2 ? `color-mix(in srgb, ${color} 50%, var(--surface))` : color;
 }
