@@ -224,7 +224,7 @@ function Test-FirstPages {
   Set-Fields 'TPasswordEdit' @($Name, $Pin, $Pin)
   Save-Picture 'manager' (Get-Wizard).Handle
   Push-Next
-  Wait-Page '매일 밤 백업'
+  Wait-Page '매일 자동 백업'
   # 설정 파일에 쓸 수 없는 이름은 파일을 깔기 전에 막는다. 폴더 칸의 종류는 Inno 판마다 다르다(6.4는 TEdit).
   $folder = 'TNewPathEdit', 'TEdit'
   Set-Fields $folder @("$BackupDir#1")

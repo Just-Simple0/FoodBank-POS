@@ -14,7 +14,7 @@ import { fileURLToPath } from "node:url";
 import express from "express";
 import { AccessHub } from "../src/access-hub.js";
 import { createApp } from "../src/app.js";
-import { dayKey, kstDate, periodKey, quarterKey } from "../src/kst.js";
+import { dayKey, KST_OFFSET_MS, kstDate, periodKey, quarterKey } from "../src/kst.js";
 import { hashPin } from "../src/pin.js";
 import { createTestDb } from "../test/helpers/db.js";
 import { signIn } from "../test/helpers/fake.js";
@@ -178,7 +178,7 @@ await pastProvision(4, lastMonthSameQuarter ? today.day : 0, true, [
   [14, 3],
 ]);
 
-// 오늘 화면의 요청·알림 카드: 이사무가 이어 보낸 고객 등록, 거부된 요청의 소식, 지난밤 백업.
+// 오늘 화면의 요청·알림 카드: 이사무가 이어 보낸 고객 등록, 거부된 요청의 소식, 마지막 자동 백업.
 const demoRequest = async (type: string, payload: object, minutesAgo: number) => {
   const { rows } = await q(
     "INSERT INTO approvals(type, payload, requested_by, requested_at) VALUES ($1, $2, 'lee.staff@example.com', now() - make_interval(mins => $3)) RETURNING id",
@@ -193,11 +193,13 @@ for (const [i, name] of ["문가을", "정하린", "백시온"].entries()) {
 const rejected = await demoRequest("customer_add", { customer: { name: "한여름", birth: "1960-05-06", status: "지원" }, allowDuplicate: false }, 60 * 24);
 await q("UPDATE approvals SET status = 'rejected', decided_by = 'kim.manager@example.com', decided_at = now(), decision_note = '생년월일을 확인해 주세요.' WHERE id = $1", [rejected]);
 await q("INSERT INTO notifications(kind, user_id, detail) VALUES ('request_rejected', $1, $2)", [lee, JSON.stringify({ approvalId: rejected, type: "customer_add", hasNote: true })]);
-await q("INSERT INTO backup_runs(kind, started_at, finished_at, ok, size) VALUES ('nightly', now() - interval '8 hours', now() - interval '8 hours', true, 48000000)");
+const backedUp = new Date(Date.now() - 8 * 3_600_000);
+await q("INSERT INTO backup_runs(kind, started_at, finished_at, ok, size) VALUES ('nightly', $1, $1, true, 48000000)", [backedUp]);
+const autoBackupAt = (Math.floor(backedUp.getTime() / 60_000) + KST_OFFSET_MS / 60_000) % 1440;
 
 const PUBLIC_PORT = PORT + 1;
 const hub = new AccessHub(db.pool, { publicOrigin: `http://localhost:${PUBLIC_PORT}`, log: (m) => console.log(m) });
-const shared = { pool: db.pool, hub, webDir, logError: (err: unknown) => console.error(err) };
+const shared = { pool: db.pool, hub, webDir, autoBackupAt, logError: (err: unknown) => console.error(err) };
 
 const outer = express();
 outer.disable("x-powered-by");

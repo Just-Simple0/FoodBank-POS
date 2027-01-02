@@ -1,7 +1,8 @@
-import { act, cleanup, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { AdminUser, Approval, AuditLog, OldData, UpdateInfo } from "../../api/admin";
+import type { AutoBackup } from "../../api/dashboard";
 import type { ProvisionRow } from "../../api/stats";
 import { me } from "../../test/fixtures";
 import { renderApp } from "../../test/render";
@@ -96,6 +97,8 @@ const zeroCounts = { provisions: 0, visits: 0, approvals: 0, auditLogs: 0, login
 
 const oldData = (over: Partial<OldData> = {}): OldData => ({ cutoff: "2023-12-16", counts: zeroCounts, phrase: "DELETE-DATA", customers: { total: 0, first: [], targets: [] }, ...over });
 
+const autoBackup = (over: Partial<AutoBackup> = {}): AutoBackup => ({ at: "02:00", state: "ok", last: { at: "2025-12-17T17:02:00Z", size: 12.4 * 1024 * 1024 }, fail: null, missed: null, ...over });
+
 function base(extra: Record<string, Route> = {}) {
   return stub({
     "GET /api/me": () => ({ body: me() }),
@@ -105,6 +108,7 @@ function base(extra: Record<string, Route> = {}) {
     "GET /api/admin/audit-logs": () => auditBody([]),
     "GET /api/admin/approvals": () => ({ body: { approvals: [] } }),
     "GET /api/admin/cleanup/records": () => ({ body: oldData() }),
+    "GET /api/admin/backup/schedule": () => ({ body: autoBackup() }),
     ...extra,
   });
 }
@@ -1870,6 +1874,95 @@ describe("데이터 관리", () => {
     await u.keyboard("{Escape}");
     await waitFor(() => expect(screen.getByRole("button", { name: "자세히 보기" })).toHaveFocus());
     expect(calls.some((c) => c.init?.method === "POST")).toBe(false);
+  });
+
+  describe("매일 자동 백업(#106)", () => {
+    const PATH = "/api/admin/backup/schedule";
+    const card = () => screen.findByRole("region", { name: "매일 자동 백업" });
+
+    it("시각과 마지막 결과를 보이고, 바꾸면 다음에 언제 하는지 알린다", async () => {
+      const u = userEvent.setup();
+      let at = "02:00";
+      const calls = base({
+        [`GET ${PATH}`]: () => ({ body: autoBackup({ at }) }),
+        [`PUT ${PATH}`]: () => {
+          at = "17:10";
+          return { body: { ...autoBackup({ at }), next: null } };
+        },
+      });
+      renderApp("/admin/data");
+      const c = await card();
+      const open = await within(c).findByRole("button", { name: "시각 바꾸기" });
+      expect(c).toHaveTextContent("매일 02:00에 메인 PC가 백업해요.");
+      expect(within(c).getByText("마지막 자동 백업 · 2025. 12. 18. 02:02 · 12.4 MB")).toBeInTheDocument();
+      expect(within(c).getByText(/꺼져 있었으면 켠 뒤에 한 번 해요\./)).toHaveTextContent("최근 30일 치를 모두 두고");
+      expect(screen.queryByText(/매일 밤/)).not.toBeInTheDocument();
+
+      // 취소와 Esc는 저장하지 않고, 초점은 연 단추로 돌아온다.
+      await u.click(open);
+      const input = () => within(c).getByLabelText("백업할 시각");
+      expect(input()).toHaveFocus();
+      expect(within(c).getByRole("button", { name: "저장" })).toBeDisabled();
+      fireEvent.change(input(), { target: { value: "17:10" } });
+      await u.keyboard("{Escape}");
+      expect(within(c).getByRole("button", { name: "시각 바꾸기" })).toHaveFocus();
+      await u.keyboard("{Enter}");
+      expect(input()).toHaveValue("02:00");
+      await u.click(within(c).getByRole("button", { name: "취소" }));
+      expect(within(c).getByRole("button", { name: "시각 바꾸기" })).toHaveFocus();
+      expect(sent(calls, "PUT", PATH)).toEqual([]);
+
+      await u.keyboard("{Enter}");
+      fireEvent.change(input(), { target: { value: "" } });
+      expect(within(c).getByRole("button", { name: "저장" })).toBeDisabled();
+      fireEvent.change(input(), { target: { value: "17:10" } });
+      await u.keyboard("{Enter}");
+      expect(await screen.findByText("매일 17:10에 백업해요. 오늘은 10분 안에 한 번 해요.")).toBeInTheDocument();
+      expect(sent(calls, "PUT", PATH)).toEqual([{ from: "02:00", at: "17:10" }]);
+      expect(c).toHaveTextContent("매일 17:10에 메인 PC가 백업해요.");
+      expect(within(c).getByRole("button", { name: "시각 바꾸기" })).toHaveFocus();
+    });
+
+    it("그사이 다른 책임자가 바꿨으면 알리고 바뀐 시각을 보인다", async () => {
+      const u = userEvent.setup();
+      let at = "02:00";
+      base({
+        [`GET ${PATH}`]: () => ({ body: autoBackup({ at }) }),
+        [`PUT ${PATH}`]: () => {
+          at = "18:00";
+          return { status: 409, body: { error: "STALE", message: "다른 책임자가 먼저 시각을 바꿨어요. 바뀐 시각을 보고 다시 하세요." } };
+        },
+      });
+      renderApp("/admin/data");
+      const c = await card();
+      await u.click(await within(c).findByRole("button", { name: "시각 바꾸기" }));
+      fireEvent.change(within(c).getByLabelText("백업할 시각"), { target: { value: "17:10" } });
+      await u.click(within(c).getByRole("button", { name: "저장" }));
+      expect(await screen.findByText("다른 책임자가 먼저 시각을 바꿨어요. 바뀐 시각을 보고 다시 하세요.")).toBeInTheDocument();
+      await waitFor(() => expect(c).toHaveTextContent("매일 18:00에 메인 PC가 백업해요."));
+    });
+
+    it("저장하지 못하면 적던 시각을 그대로 둔다", async () => {
+      const u = userEvent.setup();
+      base({ [`PUT ${PATH}`]: () => ({ status: 500, body: { error: "SERVER_ERROR", message: "서버 오류가 났어요." } }) });
+      renderApp("/admin/data");
+      const c = await card();
+      await u.click(await within(c).findByRole("button", { name: "시각 바꾸기" }));
+      fireEvent.change(within(c).getByLabelText("백업할 시각"), { target: { value: "17:10" } });
+      await u.click(within(c).getByRole("button", { name: "저장" }));
+      expect(await screen.findByText(/시각을 바꾸지 못했어요\./)).toBeInTheDocument();
+      expect(within(c).getByLabelText("백업할 시각")).toHaveValue("17:10");
+    });
+
+    it("자동 백업이 없는 서버에는 시각 대신 꺼져 있다고 하고 켜는 법을 알린다", async () => {
+      base({ [`GET ${PATH}`]: () => ({ body: autoBackup({ at: null, state: "off", last: null }) }) });
+      renderApp("/admin/data");
+      const c = await card();
+      expect(await within(c).findByText("메인 PC에 자동 백업이 설정되어 있지 않아요.")).toBeInTheDocument();
+      expect(within(c).getByText(/BACKUP_DIR/)).toBeInTheDocument();
+      expect(within(c).queryByRole("button")).not.toBeInTheDocument();
+      expect(c).not.toHaveTextContent("에 메인 PC가 백업해요");
+    });
   });
 
   it("전체 백업은 암호를 확인한 뒤 파일로 받는다", async () => {

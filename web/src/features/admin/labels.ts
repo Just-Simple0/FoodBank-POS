@@ -1,10 +1,11 @@
 import type { Approval, AuditGroup, AuditLog, BulkRequest, Notification, RecordCounts, UpdateRun, UserState } from "../../api/admin";
 import { IMPORT_MODE_TITLE } from "../../api/customers";
+import type { AutoBackup } from "../../api/dashboard";
 import { ROLE_LABEL } from "../../api/me";
 import { formatCount, formatDateTime, formatDay, formatPhone, todayKst } from "../../lib/format";
 import { formatPoints } from "../../lib/points";
 import { josa } from "../../lib/josa";
-import { quarterOf, quarterText } from "../stats/periods";
+import { addDays, quarterOf, quarterText } from "../stats/periods";
 import { usersOf } from "./pcText";
 
 /** 관리 화면의 글자들. 서버의 영어 이름을 사람이 읽는 말로 바꾼다. */
@@ -98,6 +99,7 @@ const AUDIT_TYPE_LABEL: Record<string, string> = {
   customers_purged: "오래된 고객 정리",
   backup_exported: "백업 파일 내보내기",
   visit_backup: "방문 기록 백업 내려받기",
+  backup_time_changed: "자동 백업 시각 바꾸기",
   update_started: "프로그램 업데이트 시작",
   db_restored: "백업 되살림",
   // 예전 앱 관리자 작업의 이름(옮겨 온 기록에만 있다).
@@ -536,6 +538,7 @@ export function auditDetail(l: AuditLog): string {
       return `${pcUsers(obj(d.from))} → ${pcUsers(obj(d.to))}`;
     case "user_renamed":
     case "device_renamed":
+    case "backup_time_changed":
       return `${shown(d.from)} → ${shown(d.to)}`;
     case "user_created_main_pc":
       return `역할: ${roleName(d.role)}`;
@@ -622,6 +625,35 @@ const BACKUP_FAIL_TEXT: Record<string, string> = {
   timed_out: "백업이 정해진 시간 안에 끝나지 않아 그만뒀어요. 메인 PC에서 pos backup으로 다시 해 보세요.",
 };
 export const backupFailText = (reason: string) => ownLabel(BACKUP_FAIL_TEXT, reason) ?? "메인 PC에서 pos backup으로 다시 해 보세요.";
+
+/** "오늘 17:10", "어제 17:10", 그 밖은 "12. 15. 17:10". */
+function dayTime(iso: string, today: string): string {
+  const day = todayKst(new Date(iso));
+  const name = day === today ? "오늘" : day === addDays(today, -1) ? "어제" : day === addDays(today, 1) ? "내일" : "";
+  return name ? `${name} ${formatDateTime(iso).slice(-5)}` : shortWhen(iso, today);
+}
+
+/** 마지막 자동 백업 한 줄. 오늘 화면과 데이터 관리에 같은 글로 보인다(#106). */
+export function autoBackupText(b: AutoBackup, today = todayKst()): string {
+  switch (b.state) {
+    case "off":
+      return "메인 PC에 자동 백업이 설정되어 있지 않아요.";
+    case "running":
+      return "자동 백업을 하고 있어요. 메인 PC를 끄지 마세요.";
+    case "missed":
+      return `${dayTime(b.missed!, today)}에 백업하지 못했어요. ${b.last ? `마지막 자동 백업은 ${dayTime(b.last.at, today)}이에요.` : "지금까지 된 자동 백업이 없어요."}`;
+    case "failed":
+      return `${dayTime(b.fail!.at, today)} 자동 백업이 실패했어요. ${backupFailText(b.fail!.reason ?? "").replace(/\. /, ".\n")}`;
+    case "ok":
+      return ["마지막 자동 백업", dayTime(b.last!.at, today), b.last!.size === null ? "" : formatBytes(b.last!.size).replace(/(KB|MB)$/, " $1")].filter(Boolean).join(" · ");
+    default:
+      return "자동 백업 기록이 아직 없어요.";
+  }
+}
+
+/** 시각을 바꾼 뒤의 알림. next는 다음에 백업할 때, 없으면 지금 밀린 것이 있어 곧 한다. */
+export const backupTimeSaved = (at: string, next: string | null, today = todayKst()) =>
+  `매일 ${at}에 백업해요. ${next ? `다음 자동 백업은 ${dayTime(next, today)}이에요.` : "오늘은 10분 안에 한 번 해요."}`;
 
 export type AdminTab = "approvals" | "users" | "devices" | "alerts" | "data" | "audit";
 

@@ -150,7 +150,7 @@ export async function prepareMainPc(d: MainPcDeps): Promise<string[]> {
   // 절전 값을 못 읽으면 켜져 있는 것으로 보고 묻는다.
   if ((await sleepSetting(d.run)) === "off") log("   이미 꺼져 있어요.");
   else {
-    log("   이 PC가 잠들면 다른 PC에서 프로그램을 못 쓰고, 밤에 백업도 못 해요. 화면만 꺼지는 것은 그대로 둬요.");
+    log("   이 PC가 잠들면 다른 PC에서 프로그램을 못 쓰고, 자동 백업도 못 해요. 화면만 꺼지는 것은 그대로 둬요.");
     if (isYes(await d.ask("   전원에 꽂혀 있을 때 잠들지 않게 할까요? (y를 누르고 Enter): "))) {
       if ((await turnSleepOff(d.run)) !== "off") {
         log("   바꾸지 못했어요. 설정 → 시스템 → 전원에서 절전을 '안 함'으로 바꾸세요.");

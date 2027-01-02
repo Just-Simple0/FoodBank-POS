@@ -1,8 +1,9 @@
 import { describe, expect, it } from "vitest";
 import type { Approval, AuditLog, Notification } from "../../api/admin";
+import type { AutoBackup } from "../../api/dashboard";
 import type { ProvisionRow } from "../../api/stats";
 import { firstBackupPreset, lastYearRange, provisionBackupSheet, visitBackupSheet } from "./backupSheets";
-import { approvalBrief, approvalChanges, approvalDiff, approvalEffect, approvalName, approvalSummary, approvalTarget, approvalTone, approvalTypeLabel, approvalWho, auditContent, auditDetail, auditGroupLabel, auditTarget, auditTypeLabel, formatBytes, notificationLabel, notificationText, shortWhen, swapOf, updateRunText } from "./labels";
+import { approvalBrief, approvalChanges, approvalDiff, approvalEffect, approvalName, approvalSummary, approvalTarget, approvalTone, approvalTypeLabel, approvalWho, auditContent, auditDetail, auditGroupLabel, auditTarget, auditTypeLabel, autoBackupText, backupTimeSaved, formatBytes, notificationLabel, notificationText, shortWhen, swapOf, updateRunText } from "./labels";
 import { visitRange } from "../stats/periods";
 import { askedText, changeRows, requestSummary, requestTarget, requestTone } from "../me/requestText";
 
@@ -442,5 +443,41 @@ describe("엑셀 백업", () => {
   it("크기 표시", () => {
     expect(formatBytes(10)).toBe("1KB");
     expect(formatBytes(1536 * 1024)).toBe("1.5MB");
+  });
+});
+
+describe("매일 자동 백업(#106)", () => {
+  const b = (over: Partial<AutoBackup>): AutoBackup => ({ at: "17:10", state: "ok", last: { at: "2026-12-18T08:12:00Z", size: 12.4 * 1024 * 1024 }, fail: null, missed: null, ...over });
+  const say = (over: Partial<AutoBackup>, today = "2026-12-18") => autoBackupText(b(over), today);
+
+  it("날짜는 한국 시간으로 오늘, 어제, 그 전은 날짜로", () => {
+    expect(say({})).toBe("마지막 자동 백업 · 오늘 17:12 · 12.4 MB");
+    expect(say({}, "2026-12-19")).toBe("마지막 자동 백업 · 어제 17:12 · 12.4 MB");
+    expect(say({}, "2026-12-20")).toBe("마지막 자동 백업 · 12. 18. 17:12 · 12.4 MB");
+    // UTC로는 17일이지만 한국 시간으로는 18일 새벽이다.
+    expect(say({ last: { at: "2026-12-17T17:00:00Z", size: null } })).toBe("마지막 자동 백업 · 오늘 02:00");
+  });
+
+  it("하는 중, 실패, 놓쳤을 때, 기록이 없을 때, 꺼져 있을 때", () => {
+    expect(say({ state: "running" })).toBe("자동 백업을 하고 있어요. 메인 PC를 끄지 마세요.");
+    expect(say({ state: "failed", fail: { at: "2026-12-18T08:12:00Z", reason: "folder_missing" } })).toBe(
+      "오늘 17:12 자동 백업이 실패했어요. 백업 폴더를 찾지 못했어요.\n외장 디스크가 꽂혀 있는지 확인하세요.",
+    );
+    const missed = "2026-12-18T08:10:00Z";
+    expect(say({ state: "missed", missed, last: { at: "2026-12-17T08:12:00Z", size: 1 } })).toBe("오늘 17:10에 백업하지 못했어요. 마지막 자동 백업은 어제 17:12이에요.");
+    expect(say({ state: "missed", missed, last: null })).toBe("오늘 17:10에 백업하지 못했어요. 지금까지 된 자동 백업이 없어요.");
+    expect(say({ state: "none", last: null })).toBe("자동 백업 기록이 아직 없어요.");
+    expect(say({ state: "off", at: null, last: null })).toBe("메인 PC에 자동 백업이 설정되어 있지 않아요.");
+  });
+
+  it("바꾼 뒤에는 다음에 언제 하는지 알린다", () => {
+    expect(backupTimeSaved("17:30", "2026-12-18T08:30:00Z", "2026-12-18")).toBe("매일 17:30에 백업해요. 다음 자동 백업은 오늘 17:30이에요.");
+    expect(backupTimeSaved("17:30", "2026-12-19T08:30:00Z", "2026-12-18")).toBe("매일 17:30에 백업해요. 다음 자동 백업은 내일 17:30이에요.");
+    expect(backupTimeSaved("09:00", null, "2026-12-18")).toBe("매일 09:00에 백업해요. 오늘은 10분 안에 한 번 해요.");
+  });
+
+  it("변경 이력", () => {
+    const l = { id: 1, type: "backup_time_changed", group: "data", at: "", actor: null, actorName: null, target: null, subject: null, device: null, via: null, data: { from: "02:00", to: "17:10" }, source: "app" } as AuditLog;
+    expect(auditContent(l)).toBe("자동 백업 시각 바꾸기 · 02:00 → 17:10");
   });
 });

@@ -2,7 +2,6 @@ import { useRef, useState, type ReactNode } from "react";
 import {
   useMyNotices,
   type Dashboard,
-  type NightlyBackup,
   type PendingRequest,
   type RequestTarget,
   type TodayCard,
@@ -15,7 +14,8 @@ import { Tag, type TagTone } from "../../components/Tag";
 import { cn } from "../../lib/cn";
 import { formatCount, formatDay, todayKst } from "../../lib/format";
 import { DUR, EASE_DRAW, play } from "../../lib/motion";
-import { approvalTone, approvalTypeLabel, backupFailText, formatBytes, notificationLabel, notificationText } from "../admin/labels";
+import { BackupLine } from "../admin/BackupLine";
+import { approvalTone, approvalTypeLabel, notificationLabel, notificationText } from "../admin/labels";
 import { addDays, shortDay } from "../stats/periods";
 import { Big, Bone, Card, Chip, Empty, Sub, useCompact, Versus } from "./Card";
 import { FOOD_DAILY_DAYS, SNACK_DRINK_DAYS } from "./ExpiryDialog";
@@ -263,7 +263,7 @@ function NoticeLines({ rows, oneLine = false }: { rows: { id: number; tone: TagT
   );
 }
 
-/** 책임자: 확인 안 한 알림과 지난밤 자동 백업(#48). */
+/** 책임자: 확인 안 한 알림과 마지막 자동 백업(#48). */
 function ManagerNoticeCard({ d }: { d: Dashboard | undefined }) {
   const n = d?.notices;
   // 켠 카드가 있어 자리가 낮으면 아래 백업 줄이 밀리지 않게 한 줄씩만.
@@ -286,7 +286,7 @@ function ManagerNoticeCard({ d }: { d: Dashboard | undefined }) {
               }))}
             />
           </NoticeBody>
-          <BackupLine b={d.backup ?? null} />
+          {d.autoBackup && <BackupLine b={d.autoBackup} className="mt-auto" />}
         </>
       )}
     </Card>
@@ -343,31 +343,6 @@ function NoticeBones() {
       <Bone className="h-10 w-30" label />
       <Bones n={2} className="h-6" />
     </>
-  );
-}
-
-function BackupLine({ b }: { b: NightlyBackup | null }) {
-  let bad = false;
-  let warn = false;
-  let text: string;
-  if (!b) {
-    text = "자동 백업 기록이 아직 없어요.";
-  } else if (!b.lastNight) {
-    // 메인 PC가 밤새 꺼져 있었거나 자동 백업이 멈췄다. 며칠 전 결과를 지난밤 것처럼 보이지 않게.
-    warn = true;
-    text = `지난밤 자동 백업 기록이 없어요. 마지막 자동 백업은 ${kstDayTime(b.at)}이에요.`;
-  } else if (b.ok) {
-    const size = b.size === null ? "" : ` · ${formatBytes(b.size).replace(/(KB|MB)$/, " $1")}`;
-    text = `지난밤 자동 백업 됐어요 · ${kstDayTime(b.at)}${size}`;
-  } else {
-    bad = true;
-    text = `지난밤 자동 백업이 실패했어요. ${backupFailText(b.reason ?? "").replace(/\. /, ".\n")}`;
-  }
-  return (
-    <p className={cn("num mt-auto flex items-start gap-2 rounded-ctl px-3 py-2.5 text-[13.5px] leading-[1.45]", bad ? "bg-redbg text-red" : warn ? "bg-warnbg2 text-warn" : b ? "bg-mint2 text-pine" : "bg-surface2 text-mut")}>
-      <Icon name={bad || warn ? "alert" : b ? "check" : "info"} size={16} className="mt-px" />
-      <span className="keep-lines min-w-0">{text}</span>
-    </p>
   );
 }
 

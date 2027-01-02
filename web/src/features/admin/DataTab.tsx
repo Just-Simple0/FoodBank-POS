@@ -1,6 +1,7 @@
 import { useQueryClient } from "@tanstack/react-query";
 import { useState, type FormEvent } from "react";
-import { backupVisits, exportBackup, purgeOldData, refreshAdmin, useOldData, type OldCustomer, type OldData, type RecordCounts } from "../../api/admin";
+import { backupVisits, changeBackupTime, exportBackup, purgeOldData, refreshAdmin, useAutoBackup, useOldData, type OldCustomer, type OldData, type RecordCounts } from "../../api/admin";
+import { ApiError } from "../../api/client";
 import { myTurn } from "../../api/turn";
 import { exportProvisions, refreshAfterProvisionChange } from "../../api/stats";
 import { Button } from "../../components/Button";
@@ -16,16 +17,20 @@ import { useToday } from "../../lib/useToday";
 import { download } from "../stats/exports";
 import { FISCAL_RANGES, QUICK_RANGES, quickRange, visitRange, type FiscalRange } from "../stats/periods";
 import { firstBackupPreset, lastYearRange, provisionBackupSheet, visitBackupSheet } from "./backupSheets";
+import { BackupLine } from "./BackupLine";
 import { CleanupDetail } from "./CleanupDetail";
-import { formatBytes, RECORD_LABEL, sumCounts } from "./labels";
+import { backupTimeSaved, formatBytes, RECORD_LABEL, sumCounts } from "./labels";
 import { Card, Hint, Quiet, Skeleton, toastFailed, WarnBox } from "./ui";
 import { useChangeEffect } from "../../lib/useChangeEffect";
 
-/** 데이터 관리(AD-14~16): 위는 받는 일(기간 엑셀, 전체 백업 파일), 아래는 지우는 일(3년 지난 기록과 오래된 비활성 고객). */
+/** 데이터 관리(AD-14~16): 위는 백업(기간 엑셀, 매일 자동 백업, 전체 백업 파일), 아래는 지우는 일(3년 지난 기록과 오래된 비활성 고객). */
 export function DataTab() {
   return (
     <div className="-m-1 grid min-h-0 flex-1 content-start gap-4 overflow-y-auto p-1 min-[1680px]:grid-cols-2">
-      <ExcelBackup />
+      <div className="flex min-w-0 flex-col gap-4">
+        <ExcelBackup />
+        <AutoBackupCard />
+      </div>
       <FullBackup />
       <OldDataCard />
     </div>
@@ -113,6 +118,107 @@ function ExcelBackup() {
   );
 }
 
+/** 매일 자동 백업의 시각과 마지막 결과(#106). */
+function AutoBackupCard() {
+  const qc = useQueryClient();
+  const q = useAutoBackup();
+  const b = q.data;
+  /** 고치는 중인 시각. from은 고치기 시작할 때 보던 것이라, 그사이 다른 책임자가 바꿨으면 서버가 막는다. */
+  const [edit, setEdit] = useState<{ from: string; at: string } | null>(null);
+  const [saving, setSaving] = useState(false);
+  /** 고치기를 마치면 초점을 「시각 바꾸기」로 돌려준다. */
+  const [back, setBack] = useState(false);
+  const close = () => {
+    setEdit(null);
+    setBack(true);
+  };
+
+  async function save(e: FormEvent) {
+    e.preventDefault();
+    if (!edit?.at || edit.at === edit.from || saving) return;
+    setSaving(true);
+    try {
+      toastSuccess(backupTimeSaved(edit.at, await changeBackupTime(qc, edit.from, edit.at)));
+      close();
+    } catch (err) {
+      const stale = err instanceof ApiError && err.code === "STALE";
+      toastFailed(err, "시각을 바꾸지 못했어요.", stale);
+      if (stale) {
+        await q.refetch();
+        close();
+      }
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  return (
+    <Card
+      title="매일 자동 백업"
+      aside={
+        b?.at &&
+        !edit && (
+          <Button size="sm" autoFocus={back} onClick={() => setEdit({ from: b.at!, at: b.at! })}>
+            시각 바꾸기
+          </Button>
+        )
+      }
+    >
+      {!b ? (
+        q.isError ? (
+          <ErrorBox title="자동 백업을 불러오지 못했어요" onRetry={() => void q.refetch()} retrying={q.isFetching} />
+        ) : (
+          <Skeleton rows={2} />
+        )
+      ) : (
+        <>
+          {edit ? (
+            <form
+              noValidate
+              className="flex flex-wrap items-end gap-2"
+              onSubmit={(e) => void save(e)}
+              onKeyDown={(e) => {
+                if (e.key === "Escape" && !saving) close();
+              }}
+            >
+              <Field id="backup-at" label="백업할 시각">
+                <input
+                  id="backup-at"
+                  name="backup-at"
+                  type="time"
+                  autoFocus
+                  className={inputClass(false, "num w-[150px]!")}
+                  value={edit.at}
+                  readOnly={saving}
+                  onChange={(e) => setEdit({ ...edit, at: e.target.value })}
+                />
+              </Field>
+              <Button className="h-11.5!" disabled={saving} onClick={close}>
+                취소
+              </Button>
+              <Button type="submit" variant="primary" className="h-11.5!" disabled={!edit.at || edit.at === edit.from} pending={saving}>
+                저장
+              </Button>
+            </form>
+          ) : (
+            b.at && (
+              <p className="num text-[15px]">
+                매일 <b className="text-[26px] tracking-[-0.02em] text-forest">{b.at}</b>에 메인 PC가 백업해요.
+              </p>
+            )
+          )}
+          <BackupLine b={b} />
+          <Hint>
+            {b.at
+              ? "그 시각에 메인 PC가 켜져 있어야 해요. 꺼져 있었으면 켠 뒤에 한 번 해요. \n자동 백업은 최근 30일 치를 모두 두고, 그 전은 1년까지 매달 하나씩만 남겨요. 직접 받은 백업은 지우지 않아요."
+              : "메인 PC의 설정 파일(pos.env)에 백업 폴더(BACKUP_DIR)와 암호(BACKUP_PASSWORD)를 적고 앱을 다시 시작하면 켜져요."}
+          </Hint>
+        </>
+      )}
+    </Card>
+  );
+}
+
 const MIN_PASSWORD = 8;
 
 function FullBackup() {
@@ -184,8 +290,6 @@ function FullBackup() {
             </code>
             으로 푼 뒤 pg_restore로 해요. 앱 화면에는 없어요.
           </li>
-          <li>매일 밤 자동 백업은 메인 PC가 해요(기본 02:00). 실패하면 알림이 와요.</li>
-          <li>자동 백업은 최근 30일 치를 모두 두고, 그 전은 1년까지 매달 하나씩만 남겨요. 직접 받은 백업은 지우지 않아요.</li>
         </ul>
         <div className="flex flex-wrap items-center gap-3">
           <Button type="submit" variant="primary" icon="dl" pending={busy}>
