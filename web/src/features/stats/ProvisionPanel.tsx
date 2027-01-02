@@ -2,7 +2,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import { useEffect, useId, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import { flushSync } from "react-dom";
 import { ApiError } from "../../api/client";
-import { addLifelove, alreadyRequested, editProvision, goneMessage, handlerOf, handlersKey, provisionKey, refreshAfterProvisionChange, useHandlers, type Candidate, type ProvisionRow, type SwapTarget } from "../../api/stats";
+import { addLifelove, alreadyRequested, cancelLifelove, editProvision, goneMessage, handlerOf, handlersKey, provisionKey, refreshAfterProvisionChange, useHandlers, type Candidate, type ProvisionRow, type SwapTarget } from "../../api/stats";
 import { Button } from "../../components/Button";
 import { selectClass } from "../../components/Field";
 import { Note } from "../../components/Note";
@@ -52,7 +52,8 @@ interface Props {
 
 /**
  * 제공 내역 열기·고치기(REC-03). 고칠 수 있는 것은 고객과 처리자뿐이고, 담당자가 저장하면 승인 요청이 된다.
- * 창구에서 빠뜨린 생명사랑 표시는 따로 「생명사랑 표시하기」로 붙인다(#110). 제공한 날의 분기로 들어가고 다른 것은 그대로다.
+ * 고객 찾기 칸은 「고객 변경하기」를 눌러야 나온다(#107).
+ * 생명사랑은 저장과 따로 「추가하기」(#110)·「빼기」로 바로 고친다. 제공한 날의 분기로 들어가고 다른 것은 그대로다.
  * 고객을 바꾸면 서버가 새 고객의 한도를 본다: 그달에 이미 받아 갔으면 막고(찾기 목록에서도 고를 수 없다),
  * 생명사랑 제공인데 새 고객이 그 분기에 생명사랑을 받았으면 판 아래에서 한 번 더 묻는다.
  * 그달에 이미 받은 고객을 고르면 그 제공과 고객을 서로 맞바꾼다(#21).
@@ -72,9 +73,12 @@ export function ProvisionPanel({ provision: latest, customer, manager, waiting: 
   const [released, setReleased] = useState(false);
   /** 서버가 확인을 요청한 생명사랑 겹침(그 분기와 겹치는 고객). 고객을 다시 고르면 거둔다. */
   const [repeat, setRepeat] = useState<{ quarter: string; name: string } | null>(null);
-  /** 생명사랑 표시를 묻는 중. 물을 때 보여 준 제공의 판으로 보낸다. repeat는 그 분기에 이미 받았다고 서버가 알려 다시 묻는 것. */
+  /** 고객 찾기 칸을 열었는지. */
+  const [searching, setSearching] = useState(false);
+  /** 생명사랑을 추가할지, 이미 생명사랑이면 뺄지 묻는 중. 물을 때 보여 준 제공의 판으로 보낸다. repeat는 그 분기에 이미 받았다고 서버가 알려 다시 묻는 것. */
   const [life, setLife] = useState<{ provision: ProvisionRow; repeat: boolean } | null>(null);
   const lifeRef = useRef<HTMLButtonElement>(null);
+  const changeRef = useRef<HTMLButtonElement>(null);
   const searchRef = useRef<HTMLInputElement>(null);
   const undoRef = useRef<HTMLButtonElement>(null);
   const deleteRef = useRef<HTMLButtonElement>(null);
@@ -106,12 +110,20 @@ export function ProvisionPanel({ provision: latest, customer, manager, waiting: 
   }, [blocker, saving, changed]);
   useUnloadAsk(changed);
 
+  /** 고객 칸에서 지금 보이는 것: 되돌리기, 찾기 칸, 「고객 변경하기」 가운데 하나. */
+  const customerSpot = () => undoRef.current ?? searchRef.current ?? changeRef.current;
   const keepEditing = () => {
     blocker.reset?.();
-    requestAnimationFrame(() => (before.current?.isConnected ? before.current : (searchRef.current ?? undoRef.current))?.focus());
+    requestAnimationFrame(() => (before.current?.isConnected ? before.current : customerSpot())?.focus());
   };
+  const stopSearch = () => {
+    flushSync(() => setSearching(false));
+    changeRef.current?.focus();
+  };
+  /** 찾기 칸을 연다. 고른 고객이 있었으면 되돌린다. */
   const pickAgain = () => {
     flushSync(() => {
+      setSearching(true);
       setRepeat(null);
       setPicked(null);
       setSwap(null);
@@ -121,16 +133,16 @@ export function ProvisionPanel({ provision: latest, customer, manager, waiting: 
 
   const stopLife = () => {
     flushSync(() => setLife(null));
-    (lifeRef.current && !lifeRef.current.disabled ? lifeRef.current : (searchRef.current ?? undoRef.current))?.focus();
+    (lifeRef.current?.disabled ? customerSpot() : lifeRef.current)?.focus();
   };
 
-  async function markLife() {
+  async function changeLife() {
     if (saving || life === null) return;
     const { provision: p, repeat: confirmed } = life;
     setSaving(true);
     try {
-      const r = await addLifelove(p.id, { version: p.version, ...(confirmed ? { confirm: { lifeloveRepeat: true } } : {}) });
-      toastSuccess(r.kind === "requested" ? REQUESTED : `${quarterText(quarterOf(p.providedAt))} 생명사랑으로 표시했어요.`);
+      const r = p.lifelove ? await cancelLifelove(p.id, p.version) : await addLifelove(p.id, { version: p.version, ...(confirmed ? { confirm: { lifeloveRepeat: true } } : {}) });
+      toastSuccess(r.kind === "requested" ? REQUESTED : `${quarterText(quarterOf(p.providedAt))} ${p.lifelove ? "생명사랑에서 뺐어요." : "생명사랑으로 추가했어요."}`);
       await refreshAfterProvisionChange(qc);
       leaving.current = true;
       onSaved(r.kind === "done" ? ["name"] : null);
@@ -146,7 +158,7 @@ export function ProvisionPanel({ provision: latest, customer, manager, waiting: 
       }
       const gone = goneMessage(err);
       if (!gone) {
-        toastError(withFallback(err, "표시하지 못했어요. 잠시 뒤 다시 눌러 주세요."));
+        toastError(withFallback(err, `${p.lifelove ? "빼지" : "추가하지"} 못했어요. 잠시 뒤 다시 눌러 주세요.`));
         return;
       }
       toastError(undefined, gone);
@@ -163,7 +175,7 @@ export function ProvisionPanel({ provision: latest, customer, manager, waiting: 
     if (!qc.getQueryData<{ waiting: string | null }>(provisionKey(base.id))?.waiting) toastError(err);
     // 누른 단추가 막히니 초점을 옮겨 둔다.
     flushSync(() => setSaving(false));
-    (undoRef.current ?? searchRef.current)?.focus();
+    customerSpot()?.focus();
   }
 
   async function submit(confirmed = false) {
@@ -228,20 +240,22 @@ export function ProvisionPanel({ provision: latest, customer, manager, waiting: 
       return;
     }
     flushSync(() => {
+      setSearching(false);
       setPicked(null);
       setSwap(null);
       setHandler(null);
       setRepeat(null);
       setLife(null);
-      // 저장하는 동안 막힌 찾기 칸은 초점을 받지 못한다.
+      // 저장하는 동안 막힌 단추는 초점을 받지 못한다.
       setSaving(false);
     });
-    searchRef.current?.focus();
+    customerSpot()?.focus();
   }
 
   const who = base.customerName;
   const when = formatDateTime(base.providedAt);
   const submitLabel = manager ? "저장" : "승인 요청";
+  const lifeLabel = (marked: boolean) => (marked ? (manager ? "빼기" : "빼기 요청") : manager ? "추가하기" : "추가 요청");
 
   let bar: ReactNode;
   if (discarding) {
@@ -258,22 +272,28 @@ export function ProvisionPanel({ provision: latest, customer, manager, waiting: 
       </PanelBar>
     );
   } else if (life !== null) {
-    const whose = `${life.provision.customerName} 고객`;
-    const quarter = quarterText(quarterOf(life.provision.providedAt));
+    const { lifelove, customerName, providedAt } = life.provision;
+    const whose = `${customerName} 고객`;
+    const quarter = quarterText(quarterOf(providedAt));
+    const title = lifelove
+      ? `${whose}의 이 제공에서 생명사랑${manager ? "을 뺄까요?" : " 빼기를 요청할까요?"}`
+      : `${whose}의 이 제공에 생명사랑${manager ? "을 추가할까요?" : " 추가를 요청할까요?"}`;
     bar = (
       <PanelBar
         key={life.repeat ? "life-repeat" : "life"}
-        title={life.repeat ? "그래도 생명사랑을 표시할까요?" : `${whose}의 이 제공에 생명사랑 ${manager ? "표시를 붙일까요?" : "표시를 요청할까요?"}`}
+        title={life.repeat ? "그래도 생명사랑을 추가할까요?" : title}
         items={[
           ...(life.repeat
             ? [`${josa(whose, "은/는")} ${quarter}에 이미 생명사랑을 받았어요.`]
-            : [`${quarter} 생명사랑으로 들어가요.`, "제공일시와 받은 것은 그대로예요."]),
+            : lifelove
+              ? [`${quarter} 생명사랑에서 빠져요.`, "제공 내역은 그대로 남아요."]
+              : [`${quarter} 생명사랑으로 들어가요.`, "제공일시와 받은 것은 그대로예요."]),
           ...(changed ? ["고치던 처리자는 함께 저장하지 않고 버려요."] : []),
         ]}
       >
         {/* 두 번 누른 것의 둘째 누르기가, 같은 자리에 막 바뀐 「그래도」를 읽기도 전에 누르지 않게. */}
-        <Button pending={saving} onClick={(e) => e.detail < 2 && void markLife()}>
-          {`${life.repeat ? "그래도 " : ""}${manager ? "표시하기" : "승인 요청"}`}
+        <Button variant={lifelove ? "danger-soft" : undefined} pending={saving} onClick={(e) => e.detail < 2 && void changeLife()}>
+          {`${life.repeat ? "그래도 " : ""}${lifeLabel(lifelove)}`}
         </Button>
         <Button variant="primary" keys={["Esc"]} autoFocus disabled={saving} onClick={stopLife}>
           취소
@@ -316,12 +336,14 @@ export function ProvisionPanel({ provision: latest, customer, manager, waiting: 
 
   return (
     <SidePanel
-      title={`${who} 고객 제공 내역`}
+      title={`${who} 고객 제공 내역 고치기`}
       description={manager ? undefined : "저장하면 책임자에게 승인 요청이 가요."}
       onClose={close}
+      // 찾기 칸이 열려 있으면 Esc는 그 칸만 닫는다.
+      onEscape={searching && !bar && !saving ? stopSearch : close}
       onSubmit={() => void submit()}
       // 처리자(고르개)에 두면 다음 줄을 보려고 누른 ↓가 처리자를 바꾼다.
-      initialFocus={() => searchRef.current}
+      initialFocus={() => changeRef.current}
       bar={bar}
       footer={
         <>
@@ -339,8 +361,8 @@ export function ProvisionPanel({ provision: latest, customer, manager, waiting: 
                   setReleased(true);
                 },
                 startOver,
-                // 묻는 사이 다른 요청이 기다리게 돼 단추가 막혔으면 찾기 칸으로.
-                back: () => (deleteRef.current?.disabled ? (searchRef.current ?? undoRef.current) : deleteRef.current)?.focus(),
+                // 묻는 사이 다른 요청이 기다리게 돼 단추가 막혔으면 고객 칸으로.
+                back: () => (deleteRef.current?.disabled ? customerSpot() : deleteRef.current)?.focus(),
               })
             }
           >
@@ -415,14 +437,20 @@ export function ProvisionPanel({ provision: latest, customer, manager, waiting: 
         <div className={cn("flex flex-wrap items-center gap-x-2.5 gap-y-1 rounded-ctl bg-surface2 px-3.5 py-2.5 text-[14.5px]", picked && "opacity-60")}>
           {picked && <span className="sr-only">지금 고객</span>}
           <b className={cn("text-[16px] text-forest", picked && "line-through")}>{who}</b>
-          {base.lifelove && <Tag tone="green">생명사랑</Tag>}
           <span className="num text-mut">
             {[contact?.gender, formatDay(base.customerBirth), contact?.phone && formatPhone(contact.phone)].filter(Boolean).join(" · ")}
           </span>
-          {/* 고객을 바꾸는 중에는 누구에게 붙이는지 헷갈려 감춘다. */}
-          {!base.lifelove && !picked && (
-            <Button ref={lifeRef} size="sm" className="-my-1 ml-auto" disabled={saving || waiting !== null} onClick={() => setLife({ provision: base, repeat: false })}>
-              생명사랑 표시하기
+          {!picked && !searching && (
+            <Button
+              ref={changeRef}
+              size="sm"
+              className="-my-1 ml-auto"
+              disabled={saving}
+              // 줄에서 Enter를 누른 채 판이 열리면 이어지는 Enter로 찾기 칸까지 열지 않게.
+              onKeyDown={(e) => e.key === "Enter" && e.repeat && e.preventDefault()}
+              onClick={pickAgain}
+            >
+              고객 변경하기
             </Button>
           )}
         </div>
@@ -444,29 +472,59 @@ export function ProvisionPanel({ provision: latest, customer, manager, waiting: 
             )}
           </div>
         ) : (
-          <CandidateSearch
-            provisionId={base.id}
-            labelledBy={`${id}-cust`}
-            inputRef={searchRef}
-            disabled={saving}
-            onPick={(c, s) => {
-              flushSync(() => {
-                setPicked(c);
-                setSwap(s);
-                setRepeat(null);
-                setLife(null);
-              });
-              undoRef.current?.focus();
-            }}
-          />
+          searching && (
+            <div className="flex items-center gap-2">
+              <CandidateSearch
+                provisionId={base.id}
+                labelledBy={`${id}-cust`}
+                inputRef={searchRef}
+                disabled={saving}
+                onPick={(c, s) => {
+                  flushSync(() => {
+                    setSearching(false);
+                    setPicked(c);
+                    setSwap(s);
+                    setRepeat(null);
+                    setLife(null);
+                  });
+                  undoRef.current?.focus();
+                }}
+              />
+              <Button size="sm" keys={["Esc"]} disabled={saving} onClick={stopSearch}>
+                그만두기
+              </Button>
+            </div>
+          )
         )}
-        <p className="text-[12.5px] whitespace-pre-line text-mut">
-          {swap
-            ? "제공일시와 받은 것은 그대로 두고, 고객과 방문 기록만 서로 바꿔요. \n다시 찾으려면 되돌리기를 누르거나 이름을 바로 쳐요."
-            : picked
-              ? "다시 찾으려면 되돌리기를 누르거나 이름을 바로 쳐요."
-              : "지원 고객만 고를 수 있어요. 방문 기록도 함께 옮겨 가요. \n이 달에 이미 받은 고객을 고르면 두 제공의 고객을 맞바꿔요."}
+        {(picked || searching) && (
+          <p className="text-[12.5px] whitespace-pre-line text-mut">
+            {swap
+              ? "제공일시와 받은 것은 그대로 두고, 고객과 방문 기록만 서로 바꿔요. \n다시 찾으려면 되돌리기를 누르거나 이름을 바로 쳐요."
+              : picked
+                ? "다시 찾으려면 되돌리기를 누르거나 이름을 바로 쳐요."
+                : "지원 고객만 고를 수 있어요. 방문 기록도 함께 옮겨 가요. \n이 달에 이미 받은 고객을 고르면 두 제공의 고객을 맞바꿔요."}
+          </p>
+        )}
+      </div>
+
+      <div role="group" aria-labelledby={`${id}-life`} className="flex flex-col gap-2">
+        <p id={`${id}-life`} className="text-[13px] font-bold text-mut">
+          생명사랑
         </p>
+        <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 rounded-ctl bg-surface2 px-3.5 py-2.5 text-[14.5px]">
+          {base.lifelove ? (
+            <>
+              <Tag tone="green">생명사랑</Tag>
+              <span className="num">{quarterText(quarterOf(base.providedAt))}</span>
+            </>
+          ) : (
+            <span className="text-mut">생명사랑으로 받지 않았어요.</span>
+          )}
+          {/* 고객을 바꾸는 중에는 누구의 생명사랑인지 헷갈려 막는다. */}
+          <Button ref={lifeRef} size="sm" className="-my-1 ml-auto" disabled={saving || waiting !== null || picked !== null} onClick={() => setLife({ provision: base, repeat: false })}>
+            {lifeLabel(base.lifelove)}
+          </Button>
+        </div>
       </div>
 
       <div className="flex flex-col gap-2">

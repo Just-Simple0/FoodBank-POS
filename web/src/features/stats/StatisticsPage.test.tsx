@@ -113,14 +113,24 @@ const search = () => screen.getByRole("searchbox", { name: "기록 검색하기"
 const body = (calls: ReturnType<typeof stub>, path: string) => JSON.parse(String(lastCall(calls, path)!.init!.body));
 const confirmRequired = { status: 409, body: { error: "CONFIRM_REQUIRED", message: "확인이 필요한 내용이 있어요.", details: { violations: [], lifeloveRepeat: { quarter: "2026-Q4" } } } };
 
+const CHANGE = "고객 변경하기";
+
 /** 김하늘의 제공 내역 판을 연다. */
 async function openPanel(user: ReturnType<typeof userEvent.setup>) {
   await user.click(await screen.findByText("김하늘"));
-  return screen.findByRole("complementary", { name: "김하늘 고객 제공 내역" });
+  return screen.findByRole("complementary", { name: "김하늘 고객 제공 내역 고치기" });
+}
+/** 고객 찾기 칸. 아직 닫혀 있으면 「고객 변경하기」로 연다. */
+async function customerBox(user: ReturnType<typeof userEvent.setup>, panel: HTMLElement) {
+  const open = within(panel).queryByRole("button", { name: CHANGE });
+  if (open) await user.click(open);
+  const box = within(panel).getByRole("combobox", { name: "고객" });
+  expect(box).toHaveFocus();
+  return box;
 }
 /** 판에서 바꿀 고객으로 이바다를 고른다. */
 async function pickNew(user: ReturnType<typeof userEvent.setup>, panel: HTMLElement) {
-  await user.type(within(panel).getByRole("combobox", { name: "고객" }), "이바");
+  await user.type(await customerBox(user, panel), "이바");
   await within(panel).findByRole("option", { name: /이바다/ });
   await user.keyboard("{Enter}");
   expect(within(panel).getByText("바꿀 고객")).toBeInTheDocument();
@@ -275,11 +285,14 @@ describe("제공 내역", () => {
     const { router } = renderApp("/records");
     await screen.findByText("김하늘");
     await user.keyboard("{ArrowDown}{ArrowDown}{Enter}");
-    const panel = await screen.findByRole("complementary", { name: "김하늘 고객 제공 내역" });
+    const panel = await screen.findByRole("complementary", { name: "김하늘 고객 제공 내역 고치기" });
     expect(router.state.location.pathname).toBe("/records/7");
-    // 처리자(고르개)가 아니라 고객 찾기 칸에서 시작한다. 이어서 ↓를 눌러도 처리자가 바뀌지 않는다
-    expect(within(panel).getByRole("combobox", { name: "고객" })).toHaveFocus();
+    // 처리자(고르개)가 아니라 「고객 변경하기」에서 시작한다. 이어서 ↓를 눌러도 처리자가 바뀌지 않고, 누른 채인 Enter로 찾기 칸이 열리지 않는다
+    expect(within(panel).getByRole("button", { name: CHANGE })).toHaveFocus();
     await user.keyboard("{ArrowDown}");
+    expect(within(panel).getByLabelText("처리자")).toHaveValue("kim.manager@example.com");
+    expect(fireEvent.keyDown(document.activeElement!, { key: "Enter", repeat: true })).toBe(false);
+    expect(within(panel).queryByRole("combobox", { name: "고객" })).toBeNull();
     expect(within(panel).getByRole("button", { name: "저장" })).toBeDisabled();
     // 이름으로 보이고, 지금 쓰는 직원 모두에서 고른다
     await waitFor(() => expect(within(within(panel).getByLabelText("처리자")).getAllByRole("option").map((o) => o.textContent)).toEqual(["김관리", "박도움", "이수아"]));
@@ -298,7 +311,7 @@ describe("제공 내역", () => {
   it("주소로 바로 열면 그 제공의 날짜 목록을 왼쪽에 보인다", async () => {
     const calls = base();
     renderApp("/records/7");
-    expect(await screen.findByRole("complementary", { name: "김하늘 고객 제공 내역" })).toBeInTheDocument();
+    expect(await screen.findByRole("complementary", { name: "김하늘 고객 제공 내역 고치기" })).toBeInTheDocument();
     await waitFor(() => {
       const p = lastCall(calls, "/api/stats/provisions")!.url.searchParams;
       expect([p.get("from"), p.get("to")]).toEqual(["2026-12-16", "2026-12-16"]);
@@ -340,7 +353,7 @@ describe("제공 내역", () => {
     });
     renderApp("/records");
     const panel = await openPanel(user);
-    const input = within(panel).getByRole("combobox", { name: "고객" });
+    const input = await customerBox(user, panel);
     await user.type(input, "이바");
     expect(await within(panel).findByText("‘이바’로 시작하는 지원 고객 3명")).toBeInTheDocument();
     expect(lastCall(calls, "/api/stats/provisions/7/candidates")!.url.searchParams.get("q")).toBe("이바");
@@ -353,10 +366,58 @@ describe("제공 내역", () => {
     expect(within(panel).getByRole("option", { name: /이바다/ })).toHaveAttribute("aria-selected", "true");
     await user.keyboard("{ArrowDown}");
     expect(within(panel).getByRole("option", { name: /이바위.*전화번호 없음/ })).toHaveAttribute("aria-selected", "true");
-    // Esc는 목록만 닫는다
+    // Esc는 찾기 칸만 닫는다
     await user.keyboard("{Escape}");
     expect(within(panel).queryByRole("listbox")).toBeNull();
     expect(panel).toBeInTheDocument();
+    expect(within(panel).getByRole("button", { name: CHANGE })).toHaveFocus();
+  });
+
+  it("고객 찾기 칸은 「고객 변경하기」를 눌러야 안내와 함께 나오고, 「그만두기」나 Esc로 그 칸만 닫힌다(#107)", async () => {
+    const user = userEvent.setup();
+    base();
+    const { router } = renderApp("/records");
+    const panel = await openPanel(user);
+    const box = () => within(panel).queryByRole("combobox", { name: "고객" });
+    const change = () => within(panel).getByRole("button", { name: CHANGE });
+    expect(box()).toBeNull();
+    expect(panel).not.toHaveTextContent("지원 고객만 고를 수 있어요");
+    expect(change()).toHaveFocus();
+    // 마우스 없이
+    await user.keyboard("{Enter}");
+    expect(box()).toHaveFocus();
+    expect(panel).toHaveTextContent("지원 고객만 고를 수 있어요");
+    expect(within(panel).queryByRole("button", { name: CHANGE })).toBeNull();
+    await user.click(within(panel).getByRole("button", { name: /^그만두기/ }));
+    expect(box()).toBeNull();
+    expect(panel).not.toHaveTextContent("지원 고객만 고를 수 있어요");
+    expect(change()).toHaveFocus();
+    // 찾기 칸 밖(처리자)에 있어도 Esc는 찾기 칸부터
+    await user.click(change());
+    await user.click(within(panel).getByLabelText("처리자"));
+    await user.keyboard("{Escape}");
+    expect(box()).toBeNull();
+    expect(change()).toHaveFocus();
+    expect(router.state.location.pathname).toBe("/records/7");
+    await user.keyboard("{Escape}");
+    await waitFor(() => expect(router.state.location.pathname).toBe("/records"));
+  });
+
+  it("처리자를 고친 채 찾기 칸에서 Esc를 누르면 그 칸만 닫고, 고친 것은 그대로 두고 묻지 않는다(#107)", async () => {
+    const user = userEvent.setup();
+    base();
+    renderApp("/records");
+    const panel = await openPanel(user);
+    await within(panel).findByRole("option", { name: "박도움" });
+    const handler = within(panel).getByLabelText("처리자");
+    await user.selectOptions(handler, "박도움");
+    await user.type(await customerBox(user, panel), "이바");
+    await user.keyboard("{Escape}");
+    expect(within(panel).queryByRole("combobox", { name: "고객" })).toBeNull();
+    expect(within(panel).queryByRole("group", { name: "고친 내용을 버릴까요?" })).toBeNull();
+    expect(handler).toHaveDisplayValue("박도움");
+    await user.keyboard("{Escape}");
+    expect(await within(panel).findByRole("group", { name: "고친 내용을 버릴까요?" })).toBeInTheDocument();
   });
 
   const swapCand = (over: Partial<Candidate> = {}) =>
@@ -370,7 +431,7 @@ describe("제공 내역", () => {
     });
     renderApp("/records");
     const panel = await openPanel(user);
-    await user.type(within(panel).getByRole("combobox", { name: "고객" }), "이바");
+    await user.type(await customerBox(user, panel), "이바");
     const got = await within(panel).findByRole("option", { name: /이바람.*12\. 3\. 10:00에 받음 · 라면 외 1개 · 6점.*맞바꾸기/ });
     // 위에 있어도, 그냥 옮길 수 있는 고객에서 시작한다.
     expect(within(panel).getByRole("option", { name: /이바다/ })).toHaveAttribute("aria-selected", "true");
@@ -394,7 +455,7 @@ describe("제공 내역", () => {
     });
     renderApp("/records");
     const panel = await openPanel(user);
-    const input = within(panel).getByRole("combobox", { name: "고객" });
+    const input = await customerBox(user, panel);
     await user.type(input, "이바");
     const list = () => within(panel).findByRole("listbox", { name: "고객 목록" });
     expect((await within(await list()).findAllByRole("option")).map((o) => /12\. 3\. \d\d:\d\d/.exec(o.textContent)?.[0])).toEqual(["12. 3. 10:00", "12. 3. 14:30"]);
@@ -402,7 +463,7 @@ describe("제공 내역", () => {
     const other = () => within(panel).getByText("맞바꿀 제공").nextElementSibling;
     expect(other()).toHaveTextContent(/^12\. 3\. 10:00 ·/);
     await user.click(within(panel).getByRole("button", { name: "되돌리기" }));
-    await user.type(within(panel).getByRole("combobox", { name: "고객" }), "이바");
+    await user.type(await customerBox(user, panel), "이바");
     await within(await list()).findAllByRole("option");
     await user.keyboard("{ArrowDown}{Enter}");
     expect(other()).toHaveTextContent(/^12\. 3\. 14:30 ·/);
@@ -427,7 +488,7 @@ describe("제공 내역", () => {
     });
     renderApp("/records");
     const panel = await openPanel(user);
-    await user.type(within(panel).getByRole("combobox", { name: "고객" }), "이바람");
+    await user.type(await customerBox(user, panel), "이바람");
     await within(panel).findByRole("option", { name: /맞바꾸기/ });
     await user.keyboard("{Enter}");
     await user.click(within(panel).getByRole("button", { name: "되돌리기" }));
@@ -449,7 +510,7 @@ describe("제공 내역", () => {
     });
     renderApp("/records");
     const panel = await openPanel(user);
-    await user.type(within(panel).getByRole("combobox", { name: "고객" }), "이바");
+    await user.type(await customerBox(user, panel), "이바");
     await within(panel).findByRole("option", { name: /맞바꾸기/ });
     await user.keyboard("{Enter}");
     await user.click(within(panel).getByRole("button", { name: "저장" }));
@@ -577,7 +638,7 @@ describe("제공 내역", () => {
       "PATCH /api/provisions/7": () => ({ body: { provision: { id: 7, version: 2 } } }),
     });
     renderApp("/records/7");
-    const panel = await screen.findByRole("complementary", { name: "김하늘 고객 제공 내역" });
+    const panel = await screen.findByRole("complementary", { name: "김하늘 고객 제공 내역 고치기" });
     const handler = within(panel).getByLabelText("처리자");
     await waitFor(() => expect(within(handler).getAllByRole("option").map((o) => o.textContent)).toEqual(["old.staff@example.com", "김관리", "박도움", "이수아"]));
     expect(handler).toHaveDisplayValue("old.staff@example.com");
@@ -610,7 +671,7 @@ describe("제공 내역", () => {
       "GET /api/stats/provisions/7": () => ({ body: { provision: prov({ handledBy: "old.staff@example.com", handlerName: "박도움" }), customer: null } }),
     });
     renderApp("/records/7");
-    const panel = await screen.findByRole("complementary", { name: "김하늘 고객 제공 내역" });
+    const panel = await screen.findByRole("complementary", { name: "김하늘 고객 제공 내역 고치기" });
     const handler = within(panel).getByLabelText("처리자");
     await waitFor(() => expect(within(handler).getAllByRole("option").map((o) => o.textContent)).toEqual(["박도움 (지금 기록 그대로)", "김관리", "박도움", "이수아"]));
     expect(handler).toHaveValue("old.staff@example.com");
@@ -755,7 +816,7 @@ describe("제공 내역", () => {
     // 옮겨 가는 것이면 닫는다고 하지 않는다
     await user.click(screen.getByText("한가람"));
     await user.click(await within(panel).findByRole("button", { name: "버리고 이동" }));
-    expect(await screen.findByRole("complementary", { name: "한가람 고객 제공 내역" })).toBeInTheDocument();
+    expect(await screen.findByRole("complementary", { name: "한가람 고객 제공 내역 고치기" })).toBeInTheDocument();
     expect(router.state.location.pathname).toBe("/records/5");
   });
 
@@ -1051,7 +1112,7 @@ describe("방문 일자", () => {
     panel = await screen.findByRole("complementary", { name: "김하늘 고객 12. 16.(수) 방문" });
     await within(panel).findByText("10:05");
     await user.keyboard("{Enter}");
-    expect(await screen.findByRole("complementary", { name: "김하늘 고객 제공 내역" })).toBeInTheDocument();
+    expect(await screen.findByRole("complementary", { name: "김하늘 고객 제공 내역 고치기" })).toBeInTheDocument();
     expect(router.state.location.pathname).toBe("/records/7");
     const list = lastCall(calls, "/api/stats/provisions")!.url.searchParams;
     expect([list.get("from"), list.get("to")]).toEqual(["2026-12-16", "2026-12-16"]);
@@ -1392,9 +1453,11 @@ describe("이미 기다리는 승인 요청", () => {
   });
 });
 
-describe("빠뜨린 생명사랑 표시 붙이기(#110)", () => {
+describe("제공 내역 판의 생명사랑 추가하기(#110)와 빼기(#107)", () => {
   const ADD = "/api/provisions/7/lifelove-add";
-  const MARK = "생명사랑 표시하기";
+  const CANCEL = "/api/provisions/7/lifelove-cancel";
+  const MARK = "추가하기";
+  const life = (panel: HTMLElement) => within(panel).getByRole("group", { name: "생명사랑" });
   const posts = (calls: ReturnType<typeof stub>) => calls.filter((c) => c.url.pathname === ADD).map((c) => JSON.parse(String(c.init!.body)));
   /** 표시가 없는 제공. 표시하면 목록과 판이 새 판(version)으로 온다. */
   function unmarked(who = me(), add: Route = () => ({ body: { provision: { id: 7, version: 2 } } }), over: Partial<ProvisionRow> = {}, waiting: () => string | null = () => null) {
@@ -1410,18 +1473,24 @@ describe("빠뜨린 생명사랑 표시 붙이기(#110)", () => {
     });
   }
 
-  it("표시가 있는 제공에는 단추가 없고, 고객을 바꾸는 중에도 감춘다", async () => {
+  it("생명사랑 칸은 표시가 있으면 분기와 「빼기」를, 없으면 「추가하기」를 보이고, 고객을 바꾸는 중에는 막는다", async () => {
     const user = userEvent.setup();
     base();
     const first = renderApp("/records");
-    expect(within(await openPanel(user)).queryByRole("button", { name: MARK })).toBeNull();
+    let panel = await openPanel(user);
+    expect(life(panel)).toHaveTextContent(/^생명사랑생명사랑2026년 4분기빼기$/);
+    await pickNew(user, panel);
+    expect(within(panel).getByRole("button", { name: "빼기" })).toBeDisabled();
+    await user.click(within(panel).getByRole("button", { name: "되돌리기" }));
+    expect(within(panel).getByRole("button", { name: "빼기" })).toBeEnabled();
     first.unmount();
     unmarked();
     renderApp("/records");
-    const panel = await openPanel(user);
+    panel = await openPanel(user);
+    expect(life(panel)).toHaveTextContent(/^생명사랑생명사랑으로 받지 않았어요\.추가하기$/);
     expect(within(panel).getByRole("button", { name: MARK })).toBeEnabled();
     await pickNew(user, panel);
-    expect(within(panel).queryByRole("button", { name: MARK })).toBeNull();
+    expect(within(panel).getByRole("button", { name: MARK })).toBeDisabled();
   });
 
   it("책임자는 들어갈 분기를 보고 바로 표시한다. 두 번 눌러도 한 번만 보내고, 판이 닫혀 초점은 그 줄로", async () => {
@@ -1431,14 +1500,14 @@ describe("빠뜨린 생명사랑 표시 붙이기(#110)", () => {
     const panel = await openPanel(user);
     await user.click(within(panel).getByRole("button", { name: MARK }));
     // 분기는 오늘이 아니라 제공한 날(한국 시간)로
-    const bar = within(panel).getByRole("group", { name: "김하늘 고객의 이 제공에 생명사랑 표시를 붙일까요?" });
+    const bar = within(panel).getByRole("group", { name: "김하늘 고객의 이 제공에 생명사랑을 추가할까요?" });
     expect(bar).toHaveTextContent("2025년 4분기 생명사랑으로 들어가요.");
     expect(within(bar).getByRole("button", { name: /^취소/ })).toHaveFocus();
     expect(posts(calls)).toEqual([]);
-    await user.dblClick(within(bar).getByRole("button", { name: "표시하기" }));
-    expect((await screen.findAllByText("2025년 4분기 생명사랑으로 표시했어요.")).length).toBeGreaterThan(0);
+    await user.dblClick(within(bar).getByRole("button", { name: MARK }));
+    expect((await screen.findAllByText("2025년 4분기 생명사랑으로 추가했어요.")).length).toBeGreaterThan(0);
     expect(posts(calls)).toEqual([{ version: 1 }]);
-    await waitFor(() => expect(screen.queryByRole("complementary", { name: "김하늘 고객 제공 내역" })).toBeNull());
+    await waitFor(() => expect(screen.queryByRole("complementary", { name: "김하늘 고객 제공 내역 고치기" })).toBeNull());
     await waitFor(() => expect(screen.getByRole("row", { name: /김하늘/ })).toHaveFocus());
     expect(within(screen.getByRole("row", { name: /김하늘/ })).getByText("생명사랑")).toBeInTheDocument();
   });
@@ -1451,7 +1520,7 @@ describe("빠뜨린 생명사랑 표시 붙이기(#110)", () => {
     await user.click(within(panel).getByRole("button", { name: MARK }));
     await user.keyboard("{Escape}");
     expect(within(panel).getByRole("button", { name: MARK })).toHaveFocus();
-    expect(within(panel).queryByRole("group", { name: /표시를 붙일까요/ })).toBeNull();
+    expect(within(panel).queryByRole("group", { name: /추가할까요/ })).toBeNull();
     expect(posts(calls)).toEqual([]);
   });
 
@@ -1462,15 +1531,15 @@ describe("빠뜨린 생명사랑 표시 붙이기(#110)", () => {
     renderApp("/records");
     const panel = await openPanel(user);
     await user.click(within(panel).getByRole("button", { name: MARK }));
-    await user.click(within(panel).getByRole("button", { name: "표시하기" }));
-    const bar = await within(panel).findByRole("group", { name: "그래도 생명사랑을 표시할까요?" });
+    await user.click(within(within(panel).getByRole("group", { name: /추가할까요/ })).getByRole("button", { name: MARK }));
+    const bar = await within(panel).findByRole("group", { name: "그래도 생명사랑을 추가할까요?" });
     expect(bar).toHaveTextContent("김하늘 고객은 2026년 4분기에 이미 생명사랑을 받았어요.");
     expect(within(bar).getByRole("button", { name: /^취소/ })).toHaveFocus();
     // 앞 단추를 두 번 누른 것의 둘째 누르기
-    fireEvent.click(within(bar).getByRole("button", { name: "그래도 표시하기" }), { detail: 2 });
+    fireEvent.click(within(bar).getByRole("button", { name: "그래도 추가하기" }), { detail: 2 });
     expect(posts(calls)).toHaveLength(1);
-    await user.click(within(bar).getByRole("button", { name: "그래도 표시하기" }));
-    expect((await screen.findAllByText("2026년 4분기 생명사랑으로 표시했어요.")).length).toBeGreaterThan(0);
+    await user.click(within(bar).getByRole("button", { name: "그래도 추가하기" }));
+    expect((await screen.findAllByText("2026년 4분기 생명사랑으로 추가했어요.")).length).toBeGreaterThan(0);
     expect(posts(calls)).toEqual([{ version: 1 }, { version: 1, confirm: { lifeloveRepeat: true } }]);
   });
 
@@ -1481,14 +1550,14 @@ describe("빠뜨린 생명사랑 표시 붙이기(#110)", () => {
     const panel = await openPanel(user);
     await within(panel).findByRole("option", { name: "박도움" });
     await user.selectOptions(within(panel).getByLabelText("처리자"), "박도움");
-    await user.click(within(panel).getByRole("button", { name: MARK }));
-    const bar = within(panel).getByRole("group", { name: "김하늘 고객의 이 제공에 생명사랑 표시를 요청할까요?" });
+    await user.click(within(panel).getByRole("button", { name: "추가 요청" }));
+    const bar = within(panel).getByRole("group", { name: "김하늘 고객의 이 제공에 생명사랑 추가를 요청할까요?" });
     expect(bar).toHaveTextContent("고치던 처리자는 함께 저장하지 않고 버려요.");
-    await user.click(within(bar).getByRole("button", { name: "승인 요청" }));
+    await user.click(within(bar).getByRole("button", { name: "추가 요청" }));
     expect((await screen.findAllByText(REQUESTED)).length).toBeGreaterThan(0);
     expect(posts(calls)).toEqual([{ version: 1 }]);
     expect(calls.some((c) => c.init?.method === "PATCH")).toBe(false);
-    await waitFor(() => expect(screen.queryByRole("complementary", { name: "김하늘 고객 제공 내역" })).toBeNull());
+    await waitFor(() => expect(screen.queryByRole("complementary", { name: "김하늘 고객 제공 내역 고치기" })).toBeNull());
   });
 
   it("기다리는 요청이 있으면 단추를 막고, 막 보낸 뒤에 알았으면 판에 알린다", async () => {
@@ -1506,10 +1575,10 @@ describe("빠뜨린 생명사랑 표시 붙이기(#110)", () => {
     );
     renderApp("/records");
     const panel = await openPanel(user);
-    await user.click(within(panel).getByRole("button", { name: MARK }));
-    await user.click(within(panel).getByRole("button", { name: "승인 요청" }));
+    await user.click(within(panel).getByRole("button", { name: "추가 요청" }));
+    await user.click(within(within(panel).getByRole("group", { name: /요청할까요/ })).getByRole("button", { name: "추가 요청" }));
     expect(await within(panel).findByText(new RegExp(WAITING))).toBeInTheDocument();
-    expect(within(panel).getByRole("button", { name: MARK })).toBeDisabled();
+    expect(within(panel).getByRole("button", { name: "추가 요청" })).toBeDisabled();
     expect(panel).toContainElement(document.activeElement as HTMLElement);
   });
 
@@ -1527,12 +1596,104 @@ describe("빠뜨린 생명사랑 표시 붙이기(#110)", () => {
     renderApp("/records");
     const panel = await openPanel(user);
     await user.click(within(panel).getByRole("button", { name: MARK }));
-    await user.click(within(panel).getByRole("button", { name: "표시하기" }));
+    await user.click(within(within(panel).getByRole("group", { name: /추가할까요/ })).getByRole("button", { name: MARK }));
     expect((await screen.findAllByText(/그사이 다른 자리에서 바뀌었어요/)).length).toBeGreaterThan(0);
     await waitFor(() => expect(within(panel).queryByRole("button", { name: MARK })).toBeNull());
-    expect(within(panel).getByText("생명사랑")).toBeInTheDocument();
-    expect(within(panel).queryByRole("group", { name: /표시를 붙일까요/ })).toBeNull();
+    expect(within(life(panel)).getByText("2026년 4분기")).toBeInTheDocument();
+    expect(within(panel).queryByRole("group", { name: /추가할까요/ })).toBeNull();
     expect(panel).toContainElement(document.activeElement as HTMLElement);
+  });
+
+  const cancels = (calls: ReturnType<typeof stub>) => calls.filter((c) => c.url.pathname === CANCEL).map((c) => JSON.parse(String(c.init!.body)));
+
+  it("책임자가 빼면 묻고 나서 표시만 떼고, 표를 새로 받아 그 줄로 돌아간다. 그만두면 보내지 않는다", async () => {
+    glow = stubGlow();
+    const user = userEvent.setup();
+    let now = prov();
+    const calls = base(me(), {
+      "GET /api/stats/provisions": () => ({ body: { provisions: [now], total: 1, page: 1, pageSize: 20 } }),
+      "GET /api/stats/provisions/7": () => ({ body: { provision: now, customer: null, waiting: null } }),
+      [`POST ${CANCEL}`]: () => {
+        now = prov({ lifelove: false, version: 2 });
+        return { body: { provision: { id: 7, version: 2 } } };
+      },
+    });
+    renderApp("/records");
+    const panel = await openPanel(user);
+    await user.click(within(panel).getByRole("button", { name: "빼기" }));
+    const ask = () => within(panel).getByRole("group", { name: "김하늘 고객의 이 제공에서 생명사랑을 뺄까요?" });
+    expect(ask()).toHaveTextContent("2026년 4분기 생명사랑에서 빠져요.제공 내역은 그대로 남아요.");
+    expect(within(ask()).getByRole("button", { name: /^취소/ })).toHaveFocus();
+    await user.keyboard("{Escape}");
+    expect(within(panel).getByRole("button", { name: "빼기" })).toHaveFocus();
+    expect(cancels(calls)).toEqual([]);
+    await user.keyboard("{Enter}");
+    await user.dblClick(within(ask()).getByRole("button", { name: "빼기" }));
+    expect((await screen.findAllByText("2026년 4분기 생명사랑에서 뺐어요.")).length).toBeGreaterThan(0);
+    expect(cancels(calls)).toEqual([{ version: 1 }]);
+    await waitFor(() => expect(screen.queryByRole("complementary", { name: "김하늘 고객 제공 내역 고치기" })).toBeNull());
+    await waitFor(() => expect(screen.getByRole("row", { name: /김하늘/ })).toHaveFocus());
+    expect(within(screen.getByRole("row", { name: /김하늘/ })).queryByText("생명사랑")).toBeNull();
+    await waitFor(() => expect(glow!.columns()).toEqual(["name"]));
+  });
+
+  it("담당자가 빼면 승인 요청이 되고, 고치던 처리자는 버린다고 알린다", async () => {
+    const user = userEvent.setup();
+    const calls = base(staffMe(), { [`POST ${CANCEL}`]: () => ({ status: 202, body: { approval: { id: 5 } } }) });
+    renderApp("/records");
+    const panel = await openPanel(user);
+    await within(panel).findByRole("option", { name: "박도움" });
+    await user.selectOptions(within(panel).getByLabelText("처리자"), "박도움");
+    await user.click(within(panel).getByRole("button", { name: "빼기 요청" }));
+    const bar = within(panel).getByRole("group", { name: "김하늘 고객의 이 제공에서 생명사랑 빼기를 요청할까요?" });
+    expect(bar).toHaveTextContent("고치던 처리자는 함께 저장하지 않고 버려요.");
+    await user.click(within(bar).getByRole("button", { name: "빼기 요청" }));
+    expect((await screen.findAllByText(REQUESTED)).length).toBeGreaterThan(0);
+    expect(cancels(calls)).toEqual([{ version: 1 }]);
+    expect(calls.some((c) => c.init?.method === "PATCH")).toBe(false);
+    await waitFor(() => expect(screen.queryByRole("complementary", { name: "김하늘 고객 제공 내역 고치기" })).toBeNull());
+  });
+
+  it("빼기 요청이 이미 기다리면 판에 알리고 단추를 막는다", async () => {
+    const user = userEvent.setup();
+    const WAITING = "이 제공의 생명사랑 표시를 지우는 승인 요청이 이미 기다리고 있어요.";
+    let waiting: string | null = null;
+    base(staffMe(), {
+      "GET /api/stats/provisions/7": () => ({ body: { provision: prov(), customer: null, waiting } }),
+      [`POST ${CANCEL}`]: () => {
+        waiting = WAITING;
+        return { status: 409, body: { error: "ALREADY_REQUESTED", message: WAITING } };
+      },
+    });
+    renderApp("/records");
+    const panel = await openPanel(user);
+    await user.click(within(panel).getByRole("button", { name: "빼기 요청" }));
+    await user.click(within(within(panel).getByRole("group", { name: /빼기를 요청할까요/ })).getByRole("button", { name: "빼기 요청" }));
+    expect(await within(panel).findByText(new RegExp(WAITING))).toBeInTheDocument();
+    expect(within(panel).getByRole("button", { name: "빼기 요청" })).toBeDisabled();
+    expect(within(panel).getByRole("button", { name: CHANGE })).toHaveFocus();
+  });
+
+  it("그사이 다른 자리에서 뺐으면 알리고 판을 새 내용으로. 까닭 모를 실패는 이 화면의 문구로 알리고 물은 것을 둔다", async () => {
+    const user = userEvent.setup();
+    let tries = 0;
+    const now = () => prov(tries > 1 ? { lifelove: false, version: 2 } : {});
+    base(me(), {
+      "GET /api/stats/provisions": () => ({ body: { provisions: [now()], total: 1, page: 1, pageSize: 20 } }),
+      "GET /api/stats/provisions/7": () => ({ body: { provision: now(), customer: null, waiting: null } }),
+      [`POST ${CANCEL}`]: () => (tries++ === 0 ? { status: 500, body: { error: "INTERNAL", message: "x" } } : { status: 409, body: { error: "NOT_LIFELOVE", message: "x" } }),
+    });
+    renderApp("/records");
+    const panel = await openPanel(user);
+    await user.click(within(panel).getByRole("button", { name: "빼기" }));
+    const bar = within(panel).getByRole("group", { name: /뺄까요/ });
+    await user.click(within(bar).getByRole("button", { name: "빼기" }));
+    expect((await screen.findAllByText("빼지 못했어요. 잠시 뒤 다시 눌러 주세요.")).length).toBeGreaterThan(0);
+    await user.click(within(bar).getByRole("button", { name: "빼기" }));
+    expect((await screen.findAllByText("이미 생명사랑 표시가 없는 제공이에요. 목록을 새로 불러왔어요.")).length).toBeGreaterThan(0);
+    await waitFor(() => expect(within(panel).getByRole("button", { name: MARK })).toBeEnabled());
+    expect(within(panel).queryByRole("group", { name: /뺄까요/ })).toBeNull();
+    expect(within(panel).getByRole("button", { name: CHANGE })).toHaveFocus();
   });
 });
 

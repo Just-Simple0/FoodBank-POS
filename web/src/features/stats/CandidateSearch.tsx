@@ -15,7 +15,7 @@ import { useChangeEffect } from "../../lib/useChangeEffect";
 const MAX = 20;
 
 /**
- * 이 제공을 옮겨 줄 고객 찾기: 이름을 치면 칸 아래에 목록. ↑↓ 옮기기, Enter 고르기, Esc 닫기.
+ * 이 제공을 옮겨 줄 고객 찾기: 이름을 치면 칸 아래에 목록. ↑↓ 옮기기, Enter 고르기. Esc로 칸째 닫는 것은 판이 한다.
  * 이 제공의 달에 이미 받은 고객은 옮길 수 없는 대신, 그달에 받은 제공과 고객을 맞바꿀 수 있다(#21). 맞바꿀 제공마다 한 줄.
  * 맞바꿀 제공도 없으면 흐린 줄에 까닭을 적고 고를 수 없다.
  */
@@ -81,10 +81,6 @@ export function CandidateSearch({
       e.preventDefault();
       const r = active === null ? undefined : rows[active];
       if (r) onPick(r.c, r.swap);
-    } else if (e.key === "Escape") {
-      // 판까지 닫히지 않게 여기서 멈춘다.
-      e.preventDefault();
-      setOpen(false);
     }
   };
 
@@ -92,7 +88,7 @@ export function CandidateSearch({
   return (
     <div
       ref={boxRef}
-      className="relative"
+      className="relative min-w-0 flex-1"
       onBlur={(e) => {
         if (!boxRef.current?.contains(e.relatedTarget)) setOpen(false);
       }}
@@ -112,7 +108,7 @@ export function CandidateSearch({
         spellCheck={false}
         maxLength={30}
         disabled={disabled}
-        placeholder="고객 검색하기"
+        placeholder="바꿀 고객 이름"
         value={text}
         onChange={(e) => {
           setText(e.target.value);
@@ -198,10 +194,6 @@ export function CandidateSearch({
             <span className="inline-flex items-center gap-1">
               <Kbd keys={["Enter"]} />
               고르기
-            </span>
-            <span className="inline-flex items-center gap-1">
-              <Kbd keys={["Esc"]} />
-              닫기
             </span>
           </p>
         </div>
