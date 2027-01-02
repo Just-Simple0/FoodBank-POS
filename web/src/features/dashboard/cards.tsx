@@ -177,9 +177,6 @@ function ExpiryCard() {
           </div>
         ))}
       </dl>
-      <Sub>
-        오늘에서 {SNACK_DRINK_DAYS}일, {FOOD_DAILY_DAYS}일 뒤예요.
-      </Sub>
     </Card>
   );
 }
@@ -441,18 +438,14 @@ function IdleCard({ d }: CardProps) {
 
 function LifeCard({ d }: CardProps) {
   const m = d?.extras.life;
-  const q = m ? Number(m.quarter.slice(-1)) : 1;
   return (
     <Card title="이번 분기 생명사랑" to="/records/life" go="기록 탭으로" small busy={!m}>
       {!m ? (
-        <ExtraBones />
+        <Bone className="h-9 w-28" label />
       ) : (
-        <>
-          <Big value={m.customers} unit="명" size="xs">
-            <Chip>{q}분기</Chip>
-          </Big>
-          <Sub>{q * 3 - 2}월 1일부터 생명사랑을 받은 고객</Sub>
-        </>
+        <Big value={m.customers} unit="명" size="xs">
+          <Chip>{m.quarter.slice(-1)}분기</Chip>
+        </Big>
       )}
     </Card>
   );

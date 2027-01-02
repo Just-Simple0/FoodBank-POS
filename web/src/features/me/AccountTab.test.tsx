@@ -75,7 +75,9 @@ describe("이 PC: 막혔을 때 알림음(#40)", () => {
     const u = userEvent.setup();
     open(me());
     await u.click(await screen.findByRole("button", { name: "들어 보기" }));
-    expect(screen.getByRole("region", { name: "이 PC" })).toBeInTheDocument();
+    const pc = screen.getByRole("region", { name: "이 PC" });
+    expect(within(pc).getByText("이 PC에서만 바뀌어요.")).toBeInTheDocument();
+    expect(pc).not.toHaveTextContent("다른 PC는 그대로예요");
   });
 });
 

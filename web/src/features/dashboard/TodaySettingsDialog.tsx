@@ -81,7 +81,7 @@ export function TodaySettingsDialog({
         if (!busy.current) onOpenChange(o);
       }}
       title="오늘 설정"
-      description="내 오늘 화면에 더 보일 카드를 골라요. 다른 직원의 화면은 그대로예요."
+      description="내 오늘 화면에 더 보일 카드를 골라요."
       closeButton
       className="w-[min(92vw,600px)]"
       initialFocus={() => first.current}
