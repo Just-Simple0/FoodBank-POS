@@ -1,6 +1,7 @@
 import { Router, type Request } from "express";
 import { z } from "zod";
 import { audit } from "../access.js";
+import { chosungPattern } from "../chosung.js";
 import { NAME_NORM_SQL, nameNormSql, normalizeName } from "../customer-data.js";
 import { readSnapshot as snapshot, type Pool, type Queryable } from "../db.js";
 import { HttpError } from "../errors.js";
@@ -74,6 +75,8 @@ interface SearchField {
   expr: string;
   array?: boolean;
   date?: boolean;
+  /** 이름 칸(고객·상품·직원). 초성으로도 찾는다(#104). */
+  name?: boolean;
   exact?: string;
 }
 
@@ -83,30 +86,30 @@ interface SearchField {
  */
 function searchWhere(p: SearchParams, fields: Record<string, SearchField>, params: unknown[]): string {
   const parts: string[] = [];
+  // 쓰는 값만, 같은 값은 한 번만 넣는다(쓰지 않는 자리가 있으면 PostgreSQL이 형을 몰라 오류를 낸다).
+  const at = new Map<string, string>();
   const param = (v: string) => {
-    params.push(v);
-    return `$${params.length}`;
+    if (!at.has(v)) at.set(v, `$${params.push(v)}`);
+    return at.get(v)!;
   };
   const onField = (f: SearchField, cond: (e: string) => string) =>
     f.array ? `EXISTS (SELECT 1 FROM unnest(${f.expr}) AS x(v) WHERE ${cond("x.v")})` : cond(f.expr);
-  /** 한 칸이 찾을 말($i)과 맞는지: 정확히 일치 또는 포함. */
-  const match = (f: SearchField, i: string) => {
+  /** 한 칸이 찾을 말과 맞는지: 정확히 일치 또는 포함. 이름 칸은 초성으로도 본다(적힌 글자 그대로도 맞는다). */
+  const match = (f: SearchField, q: string) => {
+    const initials = f.name ? chosungPattern(norm(q)) : null;
+    if (initials) {
+      const re = param(p.exact === "1" ? `^${initials}$` : initials);
+      return onField(f, (e) => `${n(e)} ~ ${re}`);
+    }
     const ne = f.date ? nd : n;
+    const i = param(f.date ? normDate(q) : norm(q));
     return p.exact === "1"
       ? onField(f, (e) => (f.exact ? `(${ne(e)} = ${i} OR ${ne(f.exact)} = ${i})` : `${ne(e)} = ${i}`))
       : onField(f, (e) => `strpos(${ne(e)}, ${i}) > 0`);
   };
-  if (norm(p.q)) {
-    const text = param(norm(p.q));
-    const date = normDate(p.q) === norm(p.q) ? text : param(normDate(p.q));
-    const ors = Object.values(fields).map((f) => match(f, f.date ? date : text));
-    parts.push(`(${ors.join(" OR ")})`);
-  }
+  if (norm(p.q)) parts.push(`(${Object.values(fields).map((f) => match(f, p.q)).join(" OR ")})`);
   const f = Object.hasOwn(fields, p.field) ? fields[p.field] : undefined;
-  const fq = f ? (f.date ? normDate(p.fq) : norm(p.fq)) : "";
-  if (f && fq) {
-    parts.push(match(f, param(fq)));
-  }
+  if (f && (f.date ? normDate(p.fq) : norm(p.fq))) parts.push(match(f, p.fq));
   return parts.length ? parts.join(" AND ") : "true";
 }
 
@@ -151,11 +154,11 @@ function provisionSql(req: Request, qy: z.infer<typeof provisionQuery>, paged: b
     qy,
     {
       date: { expr: "b.at_text", date: true, exact: "b.day_text" },
-      name: { expr: "b.customer_name" },
+      name: { expr: "b.customer_name", name: true },
       birth: { expr: "b.birth_text", date: true },
-      items: { expr: "b.item_names", array: true },
+      items: { expr: "b.item_names", array: true, name: true },
       // 화면에 보이는 이름으로도, 적힌 계정으로도 찾는다.
-      handler: { expr: "ARRAY[b.handler_name, b.handled_by]", array: true },
+      handler: { expr: "ARRAY[b.handler_name, b.handled_by]", array: true, name: true },
     },
     params,
   );
@@ -250,7 +253,7 @@ function visitSql(req: Request, qy: z.infer<typeof visitQuery>, paged: boolean, 
   const params: unknown[] = [qy.from, qy.to];
   // 지워진 고객의 방문은 이름 없이(예전 앱의 '-') 지우기 전 고객 번호(옮겨 온 기록은 예전 앱 고객 번호)별로 묶는다. 담당자에게는 보이지 않는다.
   const join = isManager(req) ? "LEFT JOIN customers c ON c.id = v.customer_id" : "JOIN customers c ON c.id = v.customer_id AND c.status = '지원'";
-  const where = searchWhere(qy, { name: { expr: "g.name" }, birth: { expr: "g.birth_text", date: true }, dates: { expr: "g.date_texts", array: true, date: true } }, params);
+  const where = searchWhere(qy, { name: { expr: "g.name", name: true }, birth: { expr: "g.birth_text", date: true }, dates: { expr: "g.date_texts", array: true, date: true } }, params);
   const order = {
     name: `g.name COLLATE "C" ${qy.dir} NULLS LAST, g.birth, g.key`,
     birth: `g.birth ${qy.dir} NULLS LAST, g.name COLLATE "C", g.key`,
@@ -301,7 +304,7 @@ function lifeSql(req: Request, qy: z.infer<typeof lifeQuery>, paged: boolean, ma
   const params: unknown[] = [qy.quarter];
   const join = manager ? "LEFT JOIN customers c ON c.id = p.customer_id" : "JOIN customers c ON c.id = p.customer_id AND c.status = '지원'";
   // 담당자는 이용자구분·분류를 보지 않는다(설계 3장). 검색에서도 뺀다.
-  const fields: Record<string, SearchField> = { name: { expr: "l.name" }, birth: { expr: "l.birth_text", date: true }, date: { expr: "l.at_text", date: true, exact: "l.day_text" }, gender: { expr: "l.gender" } };
+  const fields: Record<string, SearchField> = { name: { expr: "l.name", name: true }, birth: { expr: "l.birth_text", date: true }, date: { expr: "l.at_text", date: true, exact: "l.day_text" }, gender: { expr: "l.gender" } };
   if (manager) Object.assign(fields, { userType: { expr: "l.user_type" }, category: { expr: "l.category" } });
   const where = searchWhere(qy, fields, params);
   const order = {

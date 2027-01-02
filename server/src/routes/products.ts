@@ -3,6 +3,7 @@ import express, { Router, type Request } from "express";
 import { z } from "zod";
 import { audit, notifyRequester } from "../access.js";
 import { assertNoBlocked, batchDone, batchRequestId, batchRows, parseBatch, type BlockedRow } from "../batch.js";
+import { chosungPattern, chosungSql } from "../chosung.js";
 import { requestApproval } from "../customer-store.js";
 import { tidyName, tidyNameSql } from "../customer-data.js";
 import type { Pool, Queryable } from "../db.js";
@@ -60,7 +61,6 @@ const PRODUCT_PAGE_SIZE = 50;
 /** 내보내기 한 번에 넣는 최대 줄 수. */
 const PRODUCT_EXPORT_LIMIT = 20000;
 
-const searchQuery = z.object({ q: text().pipe(z.string().trim().min(1).max(50)) });
 const barcodeParam = z.object({ code: z.string() });
 const version = z.string().min(1).max(64);
 // 고치기는 이름·분류를 그대로 두면 옛 데이터의 글자(겹친 띄어쓰기, 긴 이름)도 받는다. 바꾼 칸만 새 규칙으로 본다.
@@ -74,6 +74,8 @@ const batchBody = z.object({ requestId: batchRequestId, products: batchRows });
 /** 점검은 덜 적은 줄도 함께 보낸다(빈 칸·형식은 화면이 본다). */
 const batchCheckBody = z.object({ products: batchRows.pipe(z.array(z.object({ name: looseText, barcode: text().pipe(z.string().max(40)) }))) });
 const flag = z.enum(["", "1"]).default("");
+/** chosung이 1이면 이름을 초성으로도 찾는다(창구와 상품 탭의 찾기 칸). 전체 찾기도 같은 주소를 쓰는데 거기서는 초성으로 찾지 않는다(#104). */
+const searchQuery = z.object({ q: text().pipe(z.string().trim().min(1).max(50)), chosung: flag });
 const SORTS = {
   name: 'p.name COLLATE "C"',
   category: 'p.category COLLATE "C"',
@@ -83,6 +85,7 @@ const SORTS = {
 } as const;
 const filterQuery = z.object({
   q: text().pipe(z.string().trim().max(60)).default(""),
+  chosung: flag,
   /** 이 분류만. 빈 값은 모든 분류. */
   category: text().pipe(z.string().max(200)).default(""),
   /** 1이면 분류가 빈 상품만. */
@@ -127,7 +130,7 @@ function listSql(where: string): string {
            WHERE ${where}`;
 }
 
-/** 검색 조건. 낱말마다 이름·분류에 들어 있거나, 숫자면 바코드에 들어 있어야 한다. */
+/** 검색 조건. 낱말마다 이름·분류에 들어 있거나, 숫자면 바코드에 들어 있어야 한다. 초성은 이름에서만 본다. */
 function listFilter(f: z.infer<typeof filterQuery>): { where: string; params: unknown[] } {
   const params: unknown[] = [];
   const conds: string[] = [];
@@ -143,6 +146,11 @@ function listFilter(f: z.infer<typeof filterQuery>): { where: string; params: un
     const p = `$${params.length}`;
     const ors = [`lower(p.name) LIKE '%' || ${p} || '%'`, `lower(p.category) LIKE '%' || ${p} || '%'`];
     if (/^\d{2,}$/.test(t)) ors.push(`p.barcode LIKE '%' || ${p} || '%'`);
+    const initials = f.chosung ? chosungPattern(t) : null;
+    if (initials) {
+      params.push(initials);
+      ors.push(chosungSql("p.name", `$${params.length}`));
+    }
     conds.push(`(${ors.join(" OR ")})`);
   }
   return { where: conds.length ? conds.join(" AND ") : "TRUE", params };
@@ -276,16 +284,17 @@ export function productsRouter(pool: Pool, deps: AccessDeps): Router {
   // 이름(어디든 포함) 또는 바코드(앞부분, 두 자리부터)로 찾는다. 이름이 정확히 같은 것, 이름이 그걸로 시작하는 것 순.
   // total은 같은 말로 상품 탭에서 찾을 때의 수. 전체 찾기에 적힌 수와 '더 보기'로 가서 보는 수가 같게.
   r.get("/search", async (req, res) => {
-    const { q } = searchQuery.parse(req.query);
+    const { q, chosung } = searchQuery.parse(req.query);
+    const initials = chosung ? chosungPattern(q) : null;
     const like = escapeLike(q.toLowerCase());
-    const all = listFilter(filterQuery.parse({ q }));
+    const all = listFilter(filterQuery.parse({ q, chosung }));
     const [{ rows }, count] = await Promise.all([
       pool.query<ProductRow>(
         `SELECT ${PRODUCT_COLS} FROM products
-          WHERE lower(name) LIKE '%' || $1 || '%' OR (length($2) >= 2 AND barcode LIKE $1 || '%')
-          ORDER BY lower(name) = $2 DESC, lower(name) LIKE $1 || '%' DESC, name COLLATE "C", id
+          WHERE lower(name) LIKE '%' || $1 || '%' OR (length($2) >= 2 AND barcode LIKE $1 || '%')${initials ? ` OR ${chosungSql("name", "$3")}` : ""}
+          ORDER BY lower(name) = $2 DESC, lower(name) LIKE $1 || '%'${initials ? ` OR ${chosungSql("name", "('^' || $3)")}` : ""} DESC, name COLLATE "C", id
           LIMIT 10`,
-        [like, q.toLowerCase()],
+        [like, q.toLowerCase(), ...(initials ? [initials] : [])],
       ),
       pool.query<{ n: number }>(`SELECT count(*) AS n FROM products p WHERE ${all.where}`, all.params),
     ]);
