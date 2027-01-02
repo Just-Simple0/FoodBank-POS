@@ -4,9 +4,10 @@ import { useCategories, useCreateProduct, type Product } from "../../api/provisi
 import { Button } from "../../components/Button";
 import { ComboArrow, comboClass, inputClass } from "../../components/Field";
 import { Icon } from "../../components/Icon";
-import { josa } from "../../lib/josa";
+import { tidyCategory } from "../../lib/category";
 import { growIn } from "../../lib/motion";
 import { isEan13 } from "../../lib/points";
+import { NewCategoryAsk } from "../products/ProductFields";
 import { validateProduct, type ProductErrors, type ProductForm } from "../products/validate";
 import { useScanBurst } from "./scanBurst";
 import { useChangeEffect } from "../../lib/useChangeEffect";
@@ -116,7 +117,7 @@ export function NewProductPanel({
       return;
     }
     // 분류를 적다 만 채('통') 누르면 새 분류가 생겨 분류 한도에서 빠진다. 없는 분류는 한 번 묻는다.
-    if (body.category && categories.data && !categories.data.some((c) => c.trim() === body.category) && askedCategory !== body.category) {
+    if (body.category && categories.data && !categories.data.includes(body.category) && askedCategory !== body.category) {
       setAskedCategory(body.category);
       input("category")?.focus();
       return;
@@ -180,9 +181,8 @@ export function NewProductPanel({
     </div>
   );
   const shownErrors = FIELDS.filter((f) => errors[f]);
-  const typedCategory = form.category.trim().replace(/\s+/g, " ");
+  const typedCategory = tidyCategory(form.category);
   const asking = askedCategory !== null && askedCategory === typedCategory;
-  const alike = asking ? (categories.data ?? []).filter((c) => c.includes(typedCategory) || typedCategory.includes(c)).slice(0, 3) : [];
 
   return (
     <div ref={slot} className="flow-root">
@@ -233,12 +233,7 @@ export function NewProductPanel({
           {formError && <p>{formError}</p>}
         </div>
         <div role="status" className="empty:hidden">
-          {asking && (
-            <p className="keep-lines flex items-start gap-[5px] text-[13px] font-semibold text-warn">
-              <Icon name="alert" size={14} className="mt-[3px]" />
-              {`${josa(`‘${typedCategory}’`, "은/는")} 아직 없는 분류예요.${alike.length ? ` 있는 분류: ${alike.join(", ")}.` : ""}\n새 분류로 만들려면 한 번 더 누르고, 아니면 분류를 고쳐 주세요.`}
-            </p>
-          )}
+          {asking && <NewCategoryAsk category={typedCategory} all={categories.data ?? []} />}
         </div>
         <div className="flex flex-wrap items-center justify-between gap-2">
           <span className="num text-[13px] text-mut">{barcode && `바코드 ${barcode}`}</span>

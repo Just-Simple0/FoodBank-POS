@@ -64,6 +64,18 @@ describe("엑셀 읽기", () => {
     expect(() => readFirstSheet(new Uint8Array([0x50, 0x4b, 0x03, 0x04, 1, 2, 3]))).toThrow(/열지 못했어요/);
     expect(() => readFirstSheet(zipSync({ "a.txt": strToU8("x") }))).toThrow(/통합 문서/);
   });
+
+  it("이름만 작성 방법인 보통 시트는 전처럼 읽는다", () => {
+    expect(readFirstSheet(writeSheet({ sheetName: "작성 방법", header: ["이름"], rows: [["홍길동"]] }))).toEqual([
+      { row: 1, cells: ["이름"] },
+      { row: 2, cells: ["홍길동"] },
+    ]);
+  });
+
+  it("양식의 작성 방법 시트만 남았으면 거절한다", () => {
+    const guide = writeSheet({ sheetName: "작성 방법", header: ["한 줄에 한 분씩"], rows: [["칸", "꼭 적나요", "적는 방법", "예시"], ["이름", "꼭 적어요", "40자까지", "홍길동"]] });
+    expect(() => readFirstSheet(guide)).toThrow(/작성 방법 시트만 있어요/);
+  });
 });
 
 describe("엑셀 쓰기", () => {

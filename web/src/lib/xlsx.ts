@@ -30,6 +30,11 @@ export interface SheetRow {
   errors?: number[];
 }
 
+/** 양식에 붙는 안내 시트. 예시가 들어 있어 맨 앞으로 옮겨져도 읽지 않는다. 이름만 같은 보통 시트는 읽게 표의 머리줄까지 본다. */
+export const GUIDE_SHEET = "작성 방법";
+export const GUIDE_HEADER = ["칸", "꼭 적나요", "적는 방법", "예시"];
+const isGuide = (rows: readonly SheetRow[]) => rows.some((r) => GUIDE_HEADER.every((h, i) => r.cells[i] === h));
+
 const NS_ALL = "*";
 
 function parseXml(bytes: Uint8Array | undefined, what: string): Document {
@@ -102,7 +107,7 @@ function numberText(v: string): string {
   return Number.isInteger(n) ? String(n) : String(Number(n.toPrecision(15)));
 }
 
-/** .xlsx의 첫 시트를 줄 단위로 읽는다. 빈 줄은 뺀다. */
+/** .xlsx의 첫 시트(양식의 작성 방법 시트는 건너뜀)를 줄 단위로 읽는다. 빈 줄은 뺀다. */
 export function readFirstSheet(data: Uint8Array): SheetRow[] {
   if (data.byteLength > MAX_XLSX_BYTES) throw new XlsxError("파일이 너무 커요(10MB까지).");
   // xlsx는 zip이다. 옛 .xls(OLE)나 다른 파일이면 머리 글자가 다르다.
@@ -135,20 +140,29 @@ export function readFirstSheet(data: Uint8Array): SheetRow[] {
 
   const wb = parseXml(files["xl/workbook.xml"], "통합 문서");
   const date1904 = byName(wb, "workbookPr").some((p) => ["1", "true"].includes(p.getAttribute("date1904") ?? ""));
-  const sheet = byName(wb, "sheet")[0];
-  if (!sheet) throw new XlsxError("엑셀 파일에 시트가 없어요.");
-  const rid =
-    sheet.getAttributeNS("http://schemas.openxmlformats.org/officeDocument/2006/relationships", "id") ??
-    sheet.getAttribute("r:id");
+  const sheets = byName(wb, "sheet");
+  if (sheets.length === 0) throw new XlsxError("엑셀 파일에 시트가 없어요.");
   const rels = parseXml(files["xl/_rels/workbook.xml.rels"], "연결 정보");
-  const rel = byName(rels, "Relationship").find((r) => r.getAttribute("Id") === rid);
-  const target = rel?.getAttribute("Target") ?? "worksheets/sheet1.xml";
-  const path = target.startsWith("/") ? target.slice(1) : `xl/${target.replace(/^\.\//, "")}`;
-  const ws = parseXml(files[path], "시트");
-
   const shared = files["xl/sharedStrings.xml"] ? byName(parseXml(files["xl/sharedStrings.xml"], "글자 목록"), "si").map((si) => textOf(si)) : [];
   const dates = dateStyles(files["xl/styles.xml"] ? parseXml(files["xl/styles.xml"], "서식") : null);
 
+  const open = (sheet: Element) => {
+    const rid =
+      sheet.getAttributeNS("http://schemas.openxmlformats.org/officeDocument/2006/relationships", "id") ??
+      sheet.getAttribute("r:id");
+    const rel = byName(rels, "Relationship").find((r) => r.getAttribute("Id") === rid);
+    const target = rel?.getAttribute("Target") ?? "worksheets/sheet1.xml";
+    const path = target.startsWith("/") ? target.slice(1) : `xl/${target.replace(/^\.\//, "")}`;
+    return sheetRows(parseXml(files[path], "시트"), { shared, dates, date1904 });
+  };
+  for (const sheet of sheets) {
+    const rows = open(sheet);
+    if (sheet.getAttribute("name") !== GUIDE_SHEET || !isGuide(rows)) return rows;
+  }
+  throw new XlsxError("작성 방법 시트만 있어요. 빈 양식을 다시 받아 첫 시트에 적어 주세요.");
+}
+
+function sheetRows(ws: Document, { shared, dates, date1904 }: { shared: string[]; dates: ReadonlySet<number>; date1904: boolean }): SheetRow[] {
   const out: SheetRow[] = [];
   let lastRow = 0;
   for (const r of byName(ws, "row")) {
@@ -186,7 +200,7 @@ export function readFirstSheet(data: Uint8Array): SheetRow[] {
 
 // ── 쓰기 ──────────────────────────────────────────────
 
-function esc(s: string): string {
+export function esc(s: string): string {
   return s
     // XML 1.0에 쓸 수 없는 제어 문자는 뺀다.
     // eslint-disable-next-line no-control-regex
@@ -197,7 +211,7 @@ function esc(s: string): string {
     .replace(/"/g, "&quot;");
 }
 
-function colName(i: number): string {
+export function colName(i: number): string {
   let s = "";
   for (let n = i + 1; n > 0; n = Math.floor((n - 1) / 26)) s = String.fromCharCode(65 + ((n - 1) % 26)) + s;
   return s;
@@ -205,6 +219,17 @@ function colName(i: number): string {
 
 /** 쓸 칸 값. 숫자는 엑셀에서 더하고 정렬할 수 있게 숫자 칸으로 쓴다. */
 export type SheetCell = string | number;
+
+/** writeSheet의 서식: 0은 보통, 1은 굵게. */
+const STYLES =
+  `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>` +
+  `<styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">` +
+  `<fonts count="2"><font><sz val="11"/><name val="맑은 고딕"/></font><font><b/><sz val="11"/><name val="맑은 고딕"/></font></fonts>` +
+  `<fills count="2"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill></fills>` +
+  `<borders count="1"><border><left/><right/><top/><bottom/><diagonal/></border></borders>` +
+  `<cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs>` +
+  `<cellXfs count="2"><xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/><xf numFmtId="0" fontId="1" fillId="0" borderId="0" xfId="0" applyFont="1"/></cellXfs>` +
+  `</styleSheet>`;
 
 /**
  * 한 시트짜리 표를 만든다. 첫 줄(머리줄)은 굵게. 글자 값은 글자 칸(inlineStr)이라 '='로 시작해도
@@ -229,6 +254,11 @@ export function writeSheet(opts: { sheetName: string; header: string[]; rows: Sh
     `<sheetFormatPr defaultRowHeight="15"/>${cols}` +
     `<sheetData>${rowXml(header, 1, 1)}${rows.map((r, i) => rowXml(r, i + 2, boldRows?.has(i) ? 1 : 0)).join("")}</sheetData></worksheet>`;
 
+  return packBook([{ name: sheetName, xml: sheet }], STYLES);
+}
+
+/** 시트와 서식 XML을 .xlsx 하나로 묶는다. 시트 이름은 esc를 거친 글자로 받는다. */
+export function packBook(sheets: { name: string; xml: string }[], styles: string): Uint8Array {
   const files: Record<string, Uint8Array> = {
     "[Content_Types].xml": strToU8(
       `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>` +
@@ -236,7 +266,7 @@ export function writeSheet(opts: { sheetName: string; header: string[]; rows: Sh
         `<Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>` +
         `<Default Extension="xml" ContentType="application/xml"/>` +
         `<Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/>` +
-        `<Override PartName="/xl/worksheets/sheet1.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>` +
+        sheets.map((_, i) => `<Override PartName="/xl/worksheets/sheet${i + 1}.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>`).join("") +
         `<Override PartName="/xl/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml"/>` +
         `</Types>`,
     ),
@@ -249,27 +279,18 @@ export function writeSheet(opts: { sheetName: string; header: string[]; rows: Sh
     "xl/workbook.xml": strToU8(
       `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>` +
         `<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">` +
-        `<sheets><sheet name="${sheetName}" sheetId="1" r:id="rId1"/></sheets></workbook>`,
+        `<sheets>${sheets.map((s, i) => `<sheet name="${s.name}" sheetId="${i + 1}" r:id="rId${i + 1}"/>`).join("")}</sheets></workbook>`,
     ),
     "xl/_rels/workbook.xml.rels": strToU8(
       `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>` +
         `<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">` +
-        `<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/>` +
-        `<Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/>` +
+        sheets.map((_, i) => `<Relationship Id="rId${i + 1}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet${i + 1}.xml"/>`).join("") +
+        `<Relationship Id="rId${sheets.length + 1}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/>` +
         `</Relationships>`,
     ),
-    "xl/styles.xml": strToU8(
-      `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>` +
-        `<styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">` +
-        `<fonts count="2"><font><sz val="11"/><name val="맑은 고딕"/></font><font><b/><sz val="11"/><name val="맑은 고딕"/></font></fonts>` +
-        `<fills count="2"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill></fills>` +
-        `<borders count="1"><border><left/><right/><top/><bottom/><diagonal/></border></borders>` +
-        `<cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs>` +
-        `<cellXfs count="2"><xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/><xf numFmtId="0" fontId="1" fillId="0" borderId="0" xfId="0" applyFont="1"/></cellXfs>` +
-        `</styleSheet>`,
-    ),
-    "xl/worksheets/sheet1.xml": strToU8(sheet),
+    "xl/styles.xml": strToU8(styles),
   };
+  sheets.forEach((s, i) => (files[`xl/worksheets/sheet${i + 1}.xml`] = strToU8(s.xml)));
   return zipSync(files, { level: 6 });
 }
 

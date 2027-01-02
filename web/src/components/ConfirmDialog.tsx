@@ -79,9 +79,10 @@ export function ConfirmDialog({
     if (open) setError(null);
   }, [open]);
 
-  // 실행 단추를 누른 뒤 막혔으면 초점이 사라지지 않게 닫는 단추로 옮긴다.
+  // 실행 단추를 누른 뒤 막혔으면 초점이 사라지지 않게 닫는 단추로 옮긴다. 막힌 채로 열었거나 칸에 적는 중이면 그대로 둔다.
   useChangeEffect(() => {
-    if (open && confirmDisabled && !pending) cancelRef.current?.focus();
+    const at = document.activeElement;
+    if (open && confirmDisabled && !pending && (at === confirmRef.current || at === document.body)) cancelRef.current?.focus();
   }, [open, confirmDisabled, pending]);
 
   async function confirm() {
