@@ -1,10 +1,12 @@
 import { useEffect, useRef } from "react";
-import { cn } from "../lib/cn";
 import { categoryColor } from "../lib/category";
+import { cn } from "../lib/cn";
 import { formatPoints, POINT_LIMIT } from "../lib/points";
 
 export interface PointPart {
   category: string;
+  /** 분류 색(lib/category.ts). */
+  color: string;
   points: number;
   /** 이 분류에서 한도를 넘긴 물품의 점수와 개수. 그 점수만큼 칸에 빨간 빗금을 긋고 범례에 'n개 넘음'을 붙인다. */
   over?: { points: number; count: number };
@@ -12,20 +14,23 @@ export interface PointPart {
   added?: number;
 }
 
-/** 같은 분류를 모으고 0점은 뺀다(처음 나온 차례대로). */
-export function sumByCategory(lines: readonly { category: string; price: number; quantity: number }[]): PointPart[] {
+/** 같은 분류를 모으고 0점은 뺀다(처음 나온 차례대로). slots는 분류마다 색을 쓸 자리. */
+export function sumByCategory(lines: readonly { category: string; price: number; quantity: number }[], slots: readonly string[]): PointPart[] {
   const m = new Map<string, number>();
   for (const l of lines) m.set(l.category, (m.get(l.category) ?? 0) + l.price * l.quantity);
-  return [...m].filter(([, p]) => p > 0).map(([category, points]) => ({ category, points }));
+  return [...m].filter(([, p]) => p > 0).map(([category, points]) => ({ category, color: categoryColor(category, slots), points }));
 }
 
 /** plain: 그대로, over: 분류 한도를 넘긴 물품, added: 교환으로 원래보다 늘어난 점수 */
 type Kind = "plain" | "over" | "added";
 interface Bit {
+  category: string;
   color: string;
   /** 칸에서 차지하는 폭(0~1) */
   w: number;
   kind: Kind;
+  /** 앞 조각과 분류가 다르다. diff: 한 칸 안에서 색이 바뀜, same: 색이 같아(분류가 아주 많을 때) 칸이 나뉘어도 가려지지 않음. */
+  seam?: "diff" | "same";
 }
 /** 넘은 칸은 한 줄(10칸)까지만 그린다. 점수·수량을 크게 잘못 적어도 화면이 멈추지 않게. 실제 합계는 글자로 읽는다. */
 const MAX_CELLS = POINT_LIMIT + 10;
@@ -44,7 +49,8 @@ function toCells(parts: readonly PointPart[], from?: number): Cell[] {
   const cells: Cell[] = [];
   let room = 0;
   let at = 0;
-  const push = (color: string, points: number, kind: Kind) => {
+  let last: Bit | undefined;
+  const push = ({ category, color }: PointPart, points: number, kind: Kind) => {
     let left = points;
     while (left > 1e-9) {
       if (room <= 1e-9) {
@@ -58,30 +64,37 @@ function toCells(parts: readonly PointPart[], from?: number): Cell[] {
         if (at >= original - 1e-9) k = "added";
         else w = Math.min(w, original - at);
       }
-      cells[cells.length - 1]!.bits.push({ color, w, kind: k });
+      const { bits } = cells[cells.length - 1]!;
+      const seam = !last || last.category === category ? undefined : last.color === color ? "same" : bits.length > 0 ? "diff" : undefined;
+      last = { category, color, w, kind: k, seam };
+      bits.push(last);
       room -= w;
       left -= w;
       at += w;
     }
   };
   for (const p of parts) {
-    const color = categoryColor(p.category);
     const over = Math.min(p.over?.points ?? 0, p.points);
     // 한도를 넘긴 것은 대개 더 담은 것이라, 겹치면 빨간 빗금만 긋는다.
     const added = Math.min(Math.max(0, (p.added ?? 0) - over), p.points - over);
-    push(color, p.points - over - added, "plain");
-    push(color, added, "added");
-    push(color, over, "over");
+    push(p, p.points - over - added, "plain");
+    push(p, added, "added");
+    push(p, over, "over");
   }
   return cells;
 }
 
-function paint(bits: readonly Bit[]): string {
+/** 조각 앞의 금이 차지하는 폭(칸 폭의 비율). 한 칸을 나눠 쓴 다른 색 사이의 흰 금은, 칸이 좁은 한 줄 모양(line)에서는 긋지 않는다. */
+const seamWidth = ({ seam }: Bit, line: boolean) => (seam === "same" ? 0.14 : seam === "diff" && !line ? 0.09 : 0);
+
+function paint(bits: readonly Bit[], line: boolean): string {
   let at = 0;
   const stops: string[] = [];
-  for (const { color, w } of bits) {
-    stops.push(`${color} ${at * 100}% ${(at + w) * 100}%`);
-    at += w;
+  for (const b of bits) {
+    const cut = seamWidth(b, line);
+    if (cut) stops.push(`var(${b.seam === "same" ? "--forest" : "--surface"}) ${at * 100}% ${(at + cut) * 100}%`);
+    stops.push(`${b.color} ${(at + cut) * 100}% ${(at + b.w) * 100}%`);
+    at += b.w;
   }
   if (at < 1 - 1e-9) stops.push(`var(--fillh) ${at * 100}% 100%`);
   return `linear-gradient(90deg, ${stops.join(", ")})`;
@@ -89,17 +102,19 @@ function paint(bits: readonly Bit[]): string {
 
 const hatch = ({ color, kind }: Bit) =>
   kind === "over"
-    ? `repeating-linear-gradient(135deg, var(--red) 0 3px, ${color} 3px 7px)`
+    ? // 초록이나 나무색 위에서도 빨강이 보이게 흰 줄을 곁들인다.
+      `repeating-linear-gradient(135deg, var(--red) 0 3px, var(--surface) 3px 4.5px, ${color} 4.5px 8px)`
     : `repeating-linear-gradient(135deg, ${color} 0 3px, var(--surface) 3px 6px)`;
 
-/** 빗금 조각만 칸 위에 겹쳐 그린다. */
-function Hatched({ bits }: { bits: readonly Bit[] }) {
+/** 빗금 조각만 칸 위에 겹쳐 그린다. 앞 분류와의 금은 덮지 않는다. */
+function Hatched({ bits, line }: { bits: readonly Bit[]; line: boolean }) {
   let at = 0;
   return bits.map((b, i) => {
-    const left = at;
+    const cut = seamWidth(b, line);
+    const left = at + cut;
     at += b.w;
     if (b.kind === "plain") return null;
-    return <span key={i} data-hatch={b.kind} className="absolute inset-y-0" style={{ left: `${left * 100}%`, width: `${b.w * 100}%`, background: hatch(b) }} />;
+    return <span key={i} data-hatch={b.kind} className="absolute inset-y-0" style={{ left: `${left * 100}%`, width: `${(b.w - cut) * 100}%`, background: hatch(b) }} />;
   });
 }
 
@@ -155,9 +170,9 @@ export function PointBox({
             key={i}
             data-lost={lost || undefined}
             className={cn("relative overflow-hidden", line ? "h-1.5 rounded-[2px]" : cn(cellClass, fade, "duration-(--dur-base) starting:opacity-0"), lost && "border-[1.5px] border-dashed border-dis")}
-            style={{ background: lost ? undefined : !c ? "var(--fillh)" : over ? overPaint(c.bits) : paint(c.bits) }}
+            style={{ background: lost ? undefined : !c ? "var(--fillh)" : over ? overPaint(c.bits) : paint(c.bits, line) }}
           >
-            {c && !over && <Hatched bits={c.bits} />}
+            {c && !over && <Hatched bits={c.bits} line={line} />}
           </i>
         );
       })}
@@ -170,7 +185,7 @@ const fade = "transition-opacity ease-out-quick motion-reduce:duration-0";
 
 /** 큰 상자의 한 칸. 색은 빈칸 위에 겹쳐 두어, 차고 빠질 때 서서히 바뀐다(그림 바탕은 CSS로 이어 바꿀 수 없다). */
 function Cell({ bits, lost }: { bits: readonly Bit[] | undefined; lost: boolean }) {
-  const color = bits && paint(bits);
+  const color = bits && paint(bits, false);
   // 빠지는 동안에도 색이 남아 있게 앞의 색을 기억한다.
   const last = useRef(color);
   useEffect(() => {
@@ -179,7 +194,7 @@ function Cell({ bits, lost }: { bits: readonly Bit[] | undefined; lost: boolean 
   return (
     <i data-lost={lost || undefined} className={cn("relative overflow-hidden", cellClass, lost ? "border-[1.5px] border-dashed border-dis" : "bg-fillh")}>
       <span className={cn("absolute inset-0", fade, bits ? "duration-(--dur-base)" : "opacity-0 duration-(--dur-fast)")} style={{ background: color ?? last.current }}>
-        {bits && <Hatched bits={bits} />}
+        {bits && <Hatched bits={bits} line={false} />}
       </span>
     </i>
   );
@@ -192,7 +207,7 @@ export function PointLegend({ parts, className }: { parts: readonly PointPart[];
     <ul className={cn("flex flex-wrap gap-x-3.5 gap-y-1.5 text-[12.5px] text-mut", className)}>
       {parts.map((p) => (
         <li key={p.category} className={cn("num inline-flex items-center gap-1.5", p.over && "font-bold text-red")}>
-          <span aria-hidden className="size-2.5 rounded-[3px]" style={{ background: categoryColor(p.category) }} />
+          <span aria-hidden className="size-2.5 rounded-[3px]" style={{ background: p.color }} />
           {p.category || "분류 없음"} {formatPoints(p.points)}점{p.over && ` · ${p.over.count}개 넘음`}
         </li>
       ))}

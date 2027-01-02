@@ -145,7 +145,7 @@ export function Icon({ name, size = 18, className }: { name: IconName; size?: nu
 
 /** 선물 상자 로고(분류 색 네 칸). outline이면 빈 상태에 쓰는 선 그림. */
 export function GiftBox({ size = 22, outline = false, className }: { size?: number; outline?: boolean; className?: string }) {
-  const fills = outline ? [] : ["var(--cat-can)", "var(--cat-drink)", "var(--cat-grain)", "var(--cat-fresh)"];
+  const fills = outline ? [] : ["var(--cat-3)", "var(--cat-7)", "var(--cat-1)", "var(--cat-2)"];
   const cell = (x: number, y: number, i: number) => (
     <rect
       x={x}

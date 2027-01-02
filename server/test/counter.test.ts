@@ -180,7 +180,7 @@ describe("창구 함께 보기: 보기", () => {
     await look(lee, `?on=${id}`);
     const mine = await look(kim);
     const v = visitorOf(mine, id);
-    assert.deepEqual([v.info, v.lines, v.note], [null, [], ""]);
+    assert.deepEqual([v.info, v.lines, v.categories, v.note], [null, [], [], ""]);
     assert.deepEqual(mine.presence, []);
     assert.equal(visitorOf(await look(boss), id).info.customer.status, "중단");
     assert.deepEqual(cart(await look(boss), id), [["쌀", 1]]);
@@ -296,6 +296,29 @@ describe("창구 함께 보기: 바꾸기", () => {
     // 둘이 동시에 같은 줄을 빼면 한 사람만 뺀 것이라, 되돌려도 두 배가 되지 않는다
     const both = await Promise.all([kim, lee].map((pc) => ops(pc, { type: "remove_line", visitorId: id, key })));
     assert.deepEqual(both.map((x) => x.results[0].delta ?? x.results[0].code).sort(), [-7, "LINE_GONE"].sort());
+  });
+
+  it("분류 색의 자리: 담은 차례대로 얻고, 빠진 분류의 자리는 다음 새 분류가 쓰며, 남은 분류는 그대로다. 모두에게 같다(#112)", async () => {
+    const noodle = await product("라면 5개입", 2.5, "라면");
+    const snack = await product("과자", 1, "간식");
+    const id = await put(kim, await customer("박구름"), [rice, 1], [milk, 1], [noodle, 1]);
+    const slots = async () => {
+      const [a, b] = [visitorOf(await look(kim), id).categories, visitorOf(await look(boss), id).categories];
+      assert.deepEqual(a, b);
+      return a;
+    };
+    assert.deepEqual(await slots(), ["곡류", "음료", "라면"]);
+    await ops(lee, { type: "remove_line", visitorId: id, key: `p${rice}` });
+    assert.deepEqual(await slots(), ["", "음료", "라면"]);
+    await ops(kim, { type: "add_line", visitorId: id, productId: snack, delta: 1 });
+    assert.deepEqual(await slots(), ["간식", "음료", "라면"]);
+    await ops(lee, { type: "restore_line", visitorId: id, key: `p${rice}`, quantity: 1 });
+    assert.deepEqual(await slots(), ["간식", "음료", "라면", "곡류"]);
+    // 담아 둔 사이 상품의 분류를 고치면 지금 분류로 본다.
+    await pool.query("UPDATE products SET category = '유제품' WHERE id = $1", [milk]);
+    assert.deepEqual(await slots(), ["간식", "유제품", "라면", "곡류"]);
+    await ops(kim, { type: "add_line", visitorId: id, productId: noodle, delta: 1 });
+    assert.deepEqual(await slots(), ["간식", "유제품", "라면", "곡류"]);
   });
 
   it("비고: 본 값과 다르면 덮지 않고 지금 값을 돌려준다", async () => {

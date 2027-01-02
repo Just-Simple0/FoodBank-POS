@@ -376,7 +376,7 @@ function QueueItem({
   const [confirm, setConfirm] = useState(false);
   const afterRemove = useRef<(() => void) | null>(null);
   const removeRef = useRef<HTMLButtonElement>(null);
-  const { info, lines } = visitor;
+  const { info, lines, categories } = visitor;
   const name = nameOf(visitor);
   const called = info ? `${info.customer.name}님` : "이 고객";
   const count = cartCount(lines);
@@ -419,7 +419,7 @@ function QueueItem({
             </span>
           )}
         </span>
-        <PointBox line parts={pointParts(lines, [])} className="w-full" />
+        <PointBox line parts={pointParts(lines, [], categories)} className="w-full" />
       </button>
       <IconButton
         ref={removeRef}
@@ -480,7 +480,7 @@ function VisitorPanel({
 }) {
   const qc = useQueryClient();
   const policies = useCategoryPolicies();
-  const { key, info: s, lines } = visitor;
+  const { key, info: s, lines, categories } = visitor;
   // 보내는 중인지, 확인받을 것이 있는지. 다른 고객으로 옮겼다 돌아와도 이어지게 창구 상태에 둔다.
   const { sending, unanswered, ask } = sync.job(key);
   const barRef = useRef<RecordBarHandle>(null);
@@ -493,8 +493,8 @@ function VisitorPanel({
   // 막힌 순간(#40) 3: 합계가 30점을 넘거나(기록이 막힘) violations가 생김(기록할 때 물음). 담는 동안 바로 바뀐다.
   useOverLimitAlert(lines, total, violations, view.mine);
   const pointsOver = total > POINT_LIMIT;
-  const parts = useMemo(() => pointParts(lines, violations), [lines, violations]);
-  const chips = useMemo(() => limitChips(lines, policies.data ?? []), [lines, policies.data]);
+  const parts = useMemo(() => pointParts(lines, violations, categories), [lines, violations, categories]);
+  const chips = useMemo(() => limitChips(lines, policies.data ?? [], categories), [lines, policies.data, categories]);
   const name = s?.customer.name ?? "이 고객";
   const others = view.link === "off" ? "" : othersText(visitor.others, meId);
 
@@ -668,6 +668,7 @@ function VisitorPanel({
             cart={{ lines, ...sync.history(key) }}
             dispatch={edit}
             violations={violations}
+            categories={categories}
             seen={ask?.kind === "changed" ? ask.seen.lines : undefined}
             added={added}
             remote={view.remote}

@@ -20,6 +20,7 @@ import { Kbd } from "../../components/Kbd";
 import { PointBox } from "../../components/PointBox";
 import { Tag } from "../../components/Tag";
 import { dismissToast, toastError, toastInfo, toastSuccess } from "../../components/toast";
+import { categorySlots } from "../../lib/category";
 import { formatDateTime, formatDay } from "../../lib/format";
 import { categoryViolations, formatPoints, fromTenths, POINT_LIMIT, toTenths } from "../../lib/points";
 import { CartTable, sameLines } from "./CartTable";
@@ -297,8 +298,12 @@ function ExchangeEditor({
   const diff = fromTenths(toTenths(total) - toTenths(from));
   const violations = useMemo(() => categoryViolations(lines, policies.data ?? []), [lines, policies.data]);
   useOverLimitAlert(lines, total, violations);
-  const parts = useMemo(() => exchangeParts(lines, violations, original), [lines, violations, original]);
-  const chips = useMemo(() => limitChips(lines, policies.data ?? []), [lines, policies.data]);
+  // 뺀 원래 물품도 그은 채 보이니 자리를 지킨다.
+  const [slots, setSlots] = useState<readonly string[]>([]);
+  const categories = categorySlots(slots, [...original, ...lines].map((l) => l.category));
+  if (categories !== slots) setSlots(categories);
+  const parts = useMemo(() => exchangeParts(lines, violations, original, categories), [lines, violations, original, categories]);
+  const chips = useMemo(() => limitChips(lines, policies.data ?? [], categories), [lines, policies.data, categories]);
   const unchanged = sameLines(original, lines);
   const nextNote = normalizeNote(note);
   const noteChanged = nextNote !== provision.note;
@@ -475,6 +480,7 @@ function ExchangeEditor({
             dispatch={edit}
             violations={violations}
             original={original}
+            categories={categories}
             added={added}
             onBarcode={(code) => entryRef.current?.scan(code)}
             onLostFocus={focusEntry}

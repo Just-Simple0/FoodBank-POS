@@ -2,7 +2,6 @@ import type { ReactNode } from "react";
 import { PointBox, PointLegend, type PointPart } from "../../components/PointBox";
 import { RollingNumber } from "../../components/RollingNumber";
 import { Tag } from "../../components/Tag";
-import { categoryColor } from "../../lib/category";
 import { cn } from "../../lib/cn";
 import { formatCount } from "../../lib/format";
 import { formatPoints, fromTenths, POINT_LIMIT, toTenths } from "../../lib/points";
@@ -76,7 +75,7 @@ export function LimitChips({ chips }: { chips: readonly LimitChip[] }) {
               over > 0 ? "bg-redbg text-red" : "bg-surface shadow-card",
             )}
           >
-            <span aria-hidden className="size-[9px] rounded-[3px]" style={{ background: categoryColor(c.category) }} />
+            <span aria-hidden className="size-[9px] rounded-[3px]" style={{ background: c.color }} />
             <span>
               {c.category}
               {c.price !== undefined && ` ${formatPoints(c.price)}점짜리`} <b>{formatCount(c.count)}</b> / {c.limit}개

@@ -1,4 +1,5 @@
 import type { Confirm, ProvisionStatus } from "../../api/provision";
+import { categorySlots } from "../../lib/category";
 import { todayKst } from "../../lib/format";
 import type { CartLine } from "./cart";
 import type { OldVisitor } from "./draft";
@@ -34,6 +35,8 @@ export interface ServerVisitor {
   /** 담당자가 볼 수 없게 된 고객(지원이 멈춤)이면 null. 빼기만 된다. */
   info: ProvisionStatus | null;
   lines: CartLine[];
+  /** 분류마다 색을 쓸 자리(lib/category.ts). 서버가 적어 두어 어느 PC에서나 같다. */
+  categories: readonly string[];
 }
 interface EndedView {
   visitorId: number;
@@ -141,6 +144,8 @@ export interface CounterVisitor {
   /** 찾기 목록에서 본 것만 안다(지난 제공, 생명사랑은 아직 모름). */
   partial: boolean;
   lines: CartLine[];
+  /** 분류마다 색을 쓸 자리. */
+  categories: readonly string[];
   /** 지금 이 고객을 연 다른 PC. */
   others: Presence[];
 }
@@ -1100,7 +1105,9 @@ export class CounterSync {
       if (this.closed.has(v.id)) continue;
       const key = this.keyOf.get(v.id) ?? v.id;
       const { id, customerId, version, lifelove, note, info, lines } = v;
-      const seen = { key, id, customerId, version, lifelove, note, info, partial: false, lines, others: this.base.presence.filter((p) => p.visitorId === id) };
+      // 기록하려다 새 줄만 받았을 때(patch)도 자리가 줄과 맞게 한다.
+      const categories = slotsOf(v);
+      const seen = { key, id, customerId, version, lifelove, note, info, partial: false, lines, categories, others: this.base.presence.filter((p) => p.visitorId === id) };
       out.push(seen);
       at.set(key, seen);
     }
@@ -1133,7 +1140,7 @@ export class CounterSync {
     if (op.type === "add_visitor") {
       // 그사이 다른 PC에서 먼저 넣었으면 그 고객이다(accept가 번호를 이어 놓았다).
       if (at.has(p.visitor)) return;
-      const v: CounterVisitor = { key: p.visitor, id: null, customerId: op.customerId, version: 0, lifelove: op.lifelove, note: "", info: op.info, partial: op.partial, lines: [], others: [] };
+      const v: CounterVisitor = { key: p.visitor, id: null, customerId: op.customerId, version: 0, lifelove: op.lifelove, note: "", info: op.info, partial: op.partial, lines: [], categories: [], others: [] };
       out.push(v);
       at.set(p.visitor, v);
       return;
@@ -1157,6 +1164,7 @@ export class CounterSync {
         return addTo(v, null, 0, op.delta, op.key);
       case "remove_line":
         v.lines = v.lines.filter((l) => l.key !== op.key);
+        v.categories = slotsOf(v);
         return;
       case "reverse":
         return addTo(v, op.of.delta < 0 ? op.of.line : null, op.of.index, -op.of.delta, op.of.line.key);
@@ -1169,6 +1177,8 @@ function strip(l: CartLine): LineInfo {
   return info;
 }
 
+const slotsOf = (v: Pick<CounterVisitor, "categories" | "lines">) => categorySlots(v.categories, v.lines.map((l) => l.category));
+
 /** 줄의 수량을 더하거나 뺀다(배열과 줄은 새로 만든다: 서버가 준 것을 고치지 않게). line이 있으면 없는 줄을 새로 넣는다. */
 function addTo(v: CounterVisitor, line: LineInfo | null, index: number, delta: number, key = line!.key) {
   const i = v.lines.findIndex((l) => l.key === key);
@@ -1179,6 +1189,7 @@ function addTo(v: CounterVisitor, line: LineInfo | null, index: number, delta: n
     else lines.splice(i, 1);
   } else if (line && delta > 0) lines.splice(Math.min(index, lines.length), 0, { key: line.key, productId: line.productId, name: line.name, category: line.category, price: line.price, quantity: delta });
   v.lines = lines;
+  v.categories = slotsOf(v);
 }
 
 const planned = (line: LineInfo, index: number, delta: number): Change => ({ line, index, delta, planned: delta, settled: false });
@@ -1207,6 +1218,7 @@ const sameList = <T>(a: readonly T[], b: readonly T[], same: (x: T, y: T) => boo
 function reuse(prev: CounterVisitor | undefined, now: CounterVisitor): CounterVisitor {
   if (!prev) return now;
   if (sameList(prev.lines, now.lines, sameLine)) now.lines = prev.lines;
+  if (sameList(prev.categories, now.categories, Object.is)) now.categories = prev.categories;
   if (sameList(prev.others, now.others, samePresence)) now.others = prev.others;
   if (prev.info !== now.info && JSON.stringify(prev.info) === JSON.stringify(now.info)) now.info = prev.info;
   return (Object.keys(now) as (keyof CounterVisitor)[]).every((k) => Object.is(prev[k], now[k])) ? prev : now;

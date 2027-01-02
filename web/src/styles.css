@@ -72,12 +72,16 @@
   --redline: #f3b9a3; /* 오류 테두리 */
   --info: #2b59c3; /* 설계서 번호 표시 */
   /* 분류(창구 점수 상자·분류 꼬리표). 화면은 창구·상품 탭 PR에서 쓴다. */
-  --cat-grain: #ffdd00;
-  --cat-drink: #40ad49;
-  --cat-can: #f7941c;
-  --cat-noodle: #9bc53d;
-  --cat-fresh: #2e8a3c;
-  --cat-daily: #f6ab00;
+  /* 분류 색. 담은 차례대로 쓰고, 열째부터는 처음부터 옅게 쓴다(lib/category.ts). 비슷한 색은 차례에서 떨어뜨려 놓았다. */
+  --cat-1: #ffdd00;
+  --cat-2: #2e8a3c;
+  --cat-3: #f7941c;
+  --cat-4: #4a9fb0;
+  --cat-5: #9bc53d;
+  --cat-6: #7a5c34;
+  --cat-7: #40ad49;
+  --cat-8: #a9d9dc;
+  --cat-9: #f6ab00;
   --cat-none: #c9d2c2;
   --print-ink: #111111; /* 바코드 인쇄 미리보기 막대(종이라 다크 모드에서도 그대로) */
   /* 그림자 */
