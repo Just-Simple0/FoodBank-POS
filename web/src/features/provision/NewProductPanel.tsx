@@ -117,7 +117,7 @@ export function NewProductPanel({
       return;
     }
     // 분류를 적다 만 채('통') 누르면 새 분류가 생겨 분류 한도에서 빠진다. 없는 분류는 한 번 묻는다.
-    if (body.category && categories.data && !categories.data.some((c) => c.trim() === body.category) && askedCategory !== body.category) {
+    if (body.category && categories.data && !categories.data.includes(body.category) && askedCategory !== body.category) {
       setAskedCategory(body.category);
       input("category")?.focus();
       return;

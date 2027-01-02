@@ -14,6 +14,7 @@ import { Tag } from "../../components/Tag";
 import { toastError, toastInfo, toastSuccess } from "../../components/toast";
 import { cn } from "../../lib/cn";
 import { formatCount } from "../../lib/format";
+import { markSpaces, tidyCategory } from "../../lib/category";
 import { josa } from "../../lib/josa";
 import type { CategoryPolicy } from "../../lib/points";
 import { inputClass } from "../../components/Field";
@@ -351,7 +352,7 @@ export function PoliciesTab({ manager, onProducts }: { manager: boolean; onProdu
                     {manager && (
                       <td className={cn(td, "pr-0!")} title={dirty ? "고친 내용을 저장하거나 버린 뒤에 고를 수 있어요." : undefined}>
                         <Checkbox
-                          aria-label={`${c.category} 고르기`}
+                          aria-label={`${c.category === tidyCategory(c.category) ? c.category : `${tidyCategory(c.category)}(빈칸이 더 있는 이름)`} 고르기`}
                           checked={ticked.has(c.category)}
                           disabled={dirty || pending}
                           onChange={(e) => {
@@ -364,7 +365,7 @@ export function PoliciesTab({ manager, onProducts }: { manager: boolean; onProdu
                       </td>
                     )}
                     <th scope="row" className={cn(td, "text-left font-normal", dim)}>
-                      <CategoryTag name={c.category} />
+                      <CategoryTag name={markSpaces(c.category)} />
                     </th>
                     <td className={cn(td, "num text-right whitespace-nowrap", dim)}>
                       {c.products === 0 ? <Tag tone="yellow">상품 없음</Tag> : `${formatCount(c.products)}개`}

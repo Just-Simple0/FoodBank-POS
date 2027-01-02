@@ -816,6 +816,14 @@ describe("분류 합치기·이름 바꾸기(#113)", () => {
     expect(within(table).getByRole("checkbox", { name: "라면 고르기" })).not.toBeChecked();
   });
 
+  it("빈칸만 다른 이름을 표에서도 가려 보고 고를 수 있다", async () => {
+    const two = board([{ category: "곡류", products: 3, policy: null }, { category: "라면", products: 2, policy: null }, { category: "라면 ", products: 1, policy: null }]);
+    const { user, table } = await open({ "GET /api/category-policies/board": () => ({ body: two }) });
+    expect(within(table).getByText("라면␣")).toBeInTheDocument();
+    await user.click(within(table).getByRole("checkbox", { name: "라면(빈칸이 더 있는 이름) 고르기" }));
+    expect(within(table).getByRole("checkbox", { name: "라면 고르기" })).not.toBeChecked();
+  });
+
   it("담당자에게는 지금처럼 표만 보인다", async () => {
     const { table } = await open({}, staffMe());
     expect(screen.queryByRole("region", { name: "정리할 분류" })).not.toBeInTheDocument();
@@ -845,6 +853,20 @@ describe("비슷한 분류가 있는 새 분류(#113)", () => {
     await user.keyboard("{Backspace}{Control>}{Enter}{/Control}");
     await waitFor(() => expect(posted()).toHaveLength(1));
     expect(JSON.parse(String(posted()[0]!.init!.body)).category).toBe("면");
+  });
+
+  it("상품 추가: 있는 이름에 빈칸이 더 들어 있으면 새 이름이 된다고 묻는다", async () => {
+    const user = userEvent.setup();
+    const { calls } = routes({ "GET /api/products/categories": () => ({ body: { categories: ["라면 "] } }) });
+    renderApp("/products/new");
+    const side = within(await panel("상품 추가"));
+    await user.type(side.getByLabelText("상품 이름"), "컵라면");
+    await user.type(side.getByLabelText("점수"), "1");
+    await user.type(side.getByLabelText("바코드"), B2);
+    await user.type(side.getByLabelText(/^분류/), "라면");
+    await user.keyboard("{Control>}{Enter}{/Control}");
+    expect(await side.findByText(/‘라면’은 아직 없는 분류예요. 있는 분류: 라면␣\./)).toBeInTheDocument();
+    expect(calls.some((c) => c.init?.method === "POST" && c.url === "/api/products")).toBe(false);
   });
 
   it("상품 고치기: 분류를 그대로 두거나 비슷한 것이 없으면 묻지 않는다", async () => {

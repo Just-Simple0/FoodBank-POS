@@ -41,10 +41,13 @@ function readHidden(): string[] {
 /** 정리할 분류: 비슷한 이름끼리 모은 묶음과, 상품이 없는 분류. */
 export function useTidy(rows: readonly Row[]) {
   const [hidden, setHidden] = useState(readHidden);
-  const groups = alikeGroups(rows.map((c) => c.category))
+  // 모두 상품이 없으면 합칠 것이 아니라 뺄 것이라 묶지 않는다.
+  const groups = alikeGroups(
+    rows.map((c) => c.category),
+    (name) => rows.some((c) => c.category === name && c.products > 0),
+  )
     .map((names) => names.map((n) => rows.find((c) => c.category === n)!))
-    // 모두 상품이 없으면 합칠 것이 아니라 뺄 것이다.
-    .filter((g) => g.some((c) => c.products > 0) && !hidden.includes(groupKey(g.map((c) => c.category))));
+    .filter((g) => !hidden.includes(groupKey(g.map((c) => c.category))));
   // 한도는 '라면'에 걸려 있는데 상품은 모두 '라 면'일 수 있다. 묶음에 든 분류는 빼지 말고 합치게 한다.
   const empty = rows.filter((c) => c.products === 0 && !groups.some((g) => g.includes(c)));
   function hide(group: readonly Row[]) {

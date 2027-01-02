@@ -20,5 +20,8 @@ describe("비슷한 분류", () => {
     expect(alikeGroups(["과일", "과일통조림", "통조림"])).toEqual([["과일", "과일통조림"]]);
     expect(alikeGroups(["면", "라면", "냉면", "면 ", "쌀", "찹쌀"])).toEqual([["면", "면 "]]);
     expect(alikeGroups(["통조림", "조미료"])).toEqual([]);
+    // 상품이 없는 것끼리 먼저 묶여, 상품이 있는 묶음을 놓치지 않는다.
+    expect(alikeGroups(["과일", "과일통조림", "통조림"], (n) => n === "통조림")).toEqual([["통조림", "과일통조림"]]);
+    expect(alikeGroups(["과일", "과일통조림"], () => false)).toEqual([]);
   });
 });

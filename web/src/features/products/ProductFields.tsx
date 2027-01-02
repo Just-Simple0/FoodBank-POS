@@ -6,7 +6,7 @@ import { Button } from "../../components/Button";
 import { ComboArrow, comboClass, Field, inputClass } from "../../components/Field";
 import { Icon } from "../../components/Icon";
 import { toastError } from "../../components/toast";
-import { alikeCategories, tidyCategory } from "../../lib/category";
+import { alikeCategories, markSpaces, tidyCategory } from "../../lib/category";
 import { josa } from "../../lib/josa";
 import { isEan13 } from "../../lib/points";
 import { tidyBarcode, type ProductErrors, type ProductForm } from "./validate";
@@ -24,7 +24,7 @@ export function NewCategoryAsk({ category, all }: { category: string; all: reado
   return (
     <p className="keep-lines flex items-start gap-[5px] text-[13px] font-semibold text-warn">
       <Icon name="alert" size={14} className="mt-[3px]" />
-      {`${josa(`‘${category}’`, "은/는")} 아직 없는 분류예요.${alike.length ? ` 있는 분류: ${alike.join(", ")}.` : ""}\n새 분류로 만들려면 한 번 더 누르고, 아니면 분류를 고쳐 주세요.`}
+      {`${josa(`‘${category}’`, "은/는")} 아직 없는 분류예요.${alike.length ? ` 있는 분류: ${alike.map(markSpaces).join(", ")}.` : ""}\n새 분류로 만들려면 한 번 더 누르고, 아니면 분류를 고쳐 주세요.`}
     </p>
   );
 }
@@ -41,7 +41,7 @@ export function useCategoryAsk() {
     /** 물었으면 true. base는 불러온 분류(그대로 두면 묻지 않는다). */
     ask(typed: string, base?: string): boolean {
       const category = tidyCategory(typed);
-      if (!category || typed === base || category === asked || !categories || categories.some((c) => c.trim() === category) || alikeCategories(category, categories).length === 0) return false;
+      if (!category || typed === base || category === asked || !categories || categories.includes(category) || alikeCategories(category, categories).length === 0) return false;
       setAsked(category);
       return true;
     },
