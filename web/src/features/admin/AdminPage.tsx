@@ -5,6 +5,7 @@ import { TabPanel } from "../../components/Curtain";
 import { PageHeader } from "../../components/PageHeader";
 import { CountBadge, PageTab, PageTabList } from "../../components/PageTabs";
 import { FillPage } from "../../components/SidePanel";
+import { useFindKey } from "../../lib/useFind";
 import { NotFound } from "../../pages/NotFound";
 import { ApprovalsTab } from "./ApprovalsTab";
 import { AuditTab } from "./AuditTab";
@@ -65,6 +66,7 @@ export function AdminPage() {
 function Admin({ sub }: { sub: Sub }) {
   const navigate = useNavigate();
   const summary = useSummary();
+  const findKey = useFindKey();
   const tab = TABS.find((t) => t.id === sub.tab)!;
   /** open: 그 탭에서 바로 열 요청, 직원, PC. */
   const go = (id: AdminTab, open?: number) =>
@@ -91,7 +93,7 @@ function Admin({ sub }: { sub: Sub }) {
           {tab.id === "approvals" ? (
             <ApprovalsTab openId={sub.request ?? null} />
           ) : tab.id === "users" ? (
-            <UsersTab target={sub.user ?? null} />
+            <UsersTab key={findKey} target={sub.user ?? null} />
           ) : tab.id === "devices" ? (
             <DevicesTab target={sub.pc ?? null} base={tab.to} />
           ) : tab.id === "alerts" ? (
@@ -99,7 +101,7 @@ function Admin({ sub }: { sub: Sub }) {
           ) : tab.id === "data" ? (
             <DataTab />
           ) : (
-            <AuditTab />
+            <AuditTab key={findKey} />
           )}
         </TabPanel>
       </Tabs.Root>

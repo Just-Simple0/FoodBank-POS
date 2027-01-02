@@ -5,6 +5,7 @@ import { TabPanel } from "../../components/Curtain";
 import { PageHeader } from "../../components/PageHeader";
 import { PageTab, PageTabList } from "../../components/PageTabs";
 import { FillPage } from "../../components/SidePanel";
+import { useFindKey } from "../../lib/useFind";
 import { NotFound } from "../../pages/NotFound";
 import { LifeloveTab } from "./LifeloveTab";
 import { ProvisionsTab } from "./ProvisionsTab";
@@ -19,11 +20,12 @@ const TABS = [
 
 /**
  * 기록(예전 앱의 통계 및 제공 이력). 탭과 열린 제공은 주소에 남는다: /records, /records/:id, /records/visits, /records/life.
- * 탭을 바꾸면 그 탭의 검색은 비워진다(안 보이는 탭은 내려 둔다).
+ * 탭을 바꾸면 그 탭의 검색은 비워진다(안 보이는 탭은 내려 둔다). 전체 찾기에서 찾을 말을 들고 오면 그 말로 찾은 채 새로 연다.
  */
 export function StatisticsPage() {
   const manager = useActiveMe().user.role === "manager";
   const navigate = useNavigate();
+  const findKey = useFindKey();
   const sub = useMatch("/records/:sub")?.params.sub;
   const tab = TABS.find((t) => t.id === sub) ?? TABS[0];
   const openId = sub !== undefined && /^[1-9]\d{0,14}$/.test(sub) ? Number(sub) : null;
@@ -53,7 +55,7 @@ export function StatisticsPage() {
         <div className="flex min-h-0 flex-1 flex-col gap-3.5">
           <StatCards />
           <TabPanel value={tab.id} shape={manager ? (`records/${tab.id}` as const) : (`records/${tab.id}/staff` as const)} className="flex min-h-0 flex-1 flex-col">
-            {tab.id === "provisions" ? <ProvisionsTab manager={manager} openId={openId} /> : tab.id === "visits" ? <VisitsTab manager={manager} /> : <LifeloveTab manager={manager} />}
+            {tab.id === "provisions" ? <ProvisionsTab key={findKey} manager={manager} openId={openId} /> : tab.id === "visits" ? <VisitsTab key={findKey} manager={manager} /> : <LifeloveTab key={findKey} manager={manager} />}
           </TabPanel>
         </div>
       </Tabs.Root>

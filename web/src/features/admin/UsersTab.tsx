@@ -32,6 +32,7 @@ import { cn } from "../../lib/cn";
 import { formatCount } from "../../lib/format";
 import { josa } from "../../lib/josa";
 import { usePressGuard } from "../../lib/pressGuard";
+import { useFindText } from "../../lib/useFind";
 import { useSlashFocus } from "../../lib/useSlashFocus";
 import { markSaved, useKeepSaved } from "../../lib/savedRows";
 import { StateCard } from "../products/StateCard";
@@ -82,7 +83,8 @@ export function UsersTab({ target, lead }: { target: UserTarget | null; lead?: R
   const meClient = useMeClient();
   const users = useUsers();
   useKeepSaved("users", !users.isSuccess);
-  const [q, setQ] = useState("");
+  // 전체 찾기에서 왔으면 그 말로 찾은 채 연다(#103).
+  const [q, setQ] = useState(useFindText());
   const [role, setRole] = useState<RoleFilter>("");
   const [state, setState] = useState<StateFilter>("");
   const [selected, setSelected] = useState<ReadonlySet<number>>(new Set());

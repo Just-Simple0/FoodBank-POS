@@ -388,6 +388,123 @@ describe("전체 찾기(Ctrl+K)", () => {
     await waitFor(() => expect(router.state.location.search).toBe("?q=%EB%B0%95%EA%B5%AC&status=all"));
   });
 
+  const none = { "GET /api/customers?q=*": () => ({ body: page([]) }), "GET /api/products/search?q=*": () => ({ body: { products: [], total: 0 } }) };
+  const visits = (names: string[]) => ({ body: { visits: names.map((name, i) => ({ key: `c${i}`, customerId: i, name, birth: null, dates: ["2026-12-01"] })), total: names.length, page: 1, pageSize: 20 } });
+
+  it("「찾을 말 + 탭 이름」이면 그 탭에서 찾는 줄이 나오고, 기다리던 Enter로 찾은 채 연다(#103)", async () => {
+    const { calls } = mockFetch({
+      "GET /api/me": () => ({ body: staff() }),
+      ...none,
+      "GET /api/stats/visits?*": (_i, url) => visits(new URL(url, "http://x").searchParams.get("q") === "홍길동" ? ["홍길동", "홍길동"] : ["이바다"]),
+    });
+    const { router } = renderApp();
+    await screen.findByRole("navigation", { name: "메뉴" });
+    ctrlK();
+    await userEvent.type(await finder(), "홍길동 방문일자");
+    expect(options()).toEqual(["방문 일자에서 ‘홍길동’ 찾기"]);
+    await userEvent.keyboard("{Enter}");
+    await waitFor(() => expect(router.state.location.pathname).toBe("/records/visits"));
+    // 이름이 같은 고객은 그 탭에서 모두 보인다. 거르지 않은 목록을 먼저 받지 않는다.
+    expect(await screen.findAllByText("홍길동")).toHaveLength(2);
+    expect(screen.getByRole("searchbox", { name: "기록 검색하기" })).toHaveValue("홍길동");
+    expect(calls.filter((c) => c.url.startsWith("/api/stats/visits?")).every((c) => c.url.includes(encodeURIComponent("홍길동")))).toBe(true);
+    // 찾던 말은 주소에 드러나지 않는다.
+    expect(router.state.location.search).toBe("");
+  });
+
+  it("이미 그 탭이면 걸어 둔 거르기를 처음 상태로 돌리고 새 말로 연다. 다른 탭에 다녀오면 전처럼 비어 있다", async () => {
+    mockFetch({ "GET /api/me": () => ({ body: staff() }), ...none, "GET /api/stats/visits?*": () => visits(["홍길동"]), "GET /api/stats/lifelove?*": () => ({ body: { lifelove: [], total: 0, page: 1, pageSize: 20 } }) });
+    const { router } = renderApp("/records/visits");
+    const box = () => screen.getByRole("searchbox", { name: "기록 검색하기" });
+    await screen.findAllByText("홍길동");
+    await userEvent.click(screen.getByRole("radio", { name: "지난 회계연도" }));
+    await userEvent.type(box(), "김");
+    await userEvent.click(screen.getByRole("checkbox", { name: "정확히 일치" }));
+    ctrlK();
+    await userEvent.type(await finder(), "방문 일자 홍길동");
+    await userEvent.click(screen.getByRole("option", { name: "방문 일자에서 ‘홍길동’ 찾기" }));
+    await waitFor(() => expect(box()).toHaveValue("홍길동"));
+    expect(screen.getByRole("radio", { name: "올해 회계연도" })).toBeChecked();
+    expect(screen.getByRole("checkbox", { name: "정확히 일치" })).not.toBeChecked();
+    await userEvent.type(box(), "이");
+    await userEvent.click(screen.getByRole("tab", { name: "생명사랑" }));
+    await waitFor(() => expect(router.state.location.pathname).toBe("/records/life"));
+    expect(box()).toHaveValue("");
+    await userEvent.click(screen.getByRole("tab", { name: "방문 일자" }));
+    await waitFor(() => expect(router.state.location.pathname).toBe("/records/visits"));
+    expect(box()).toHaveValue("");
+  });
+
+  it("고객과 상품 탭은 거르기 없이 그 말로, 관리의 탭은 찾기 칸에 넣어 연다. 담당자에게는 관리의 탭이 나오지 않는다", async () => {
+    const routes = { ...none, "GET /api/admin/audit-logs*": () => ({ body: { logs: [], total: 0, page: 1, pageSize: 20 } }), "GET /api/admin/users": () => ({ body: { users: [] } }) };
+    mockFetch({ "GET /api/me": () => ({ body: me() }), ...routes });
+    const { router, unmount } = renderApp("/customers?status=all&sort=birth");
+    await screen.findByRole("navigation", { name: "메뉴" });
+    for (const [typed, to, label] of [
+      ["홍길동 고객", "/customers?q=%ED%99%8D%EA%B8%B8%EB%8F%99", "고객 찾기"],
+      ["상품 두유", "/products?q=%EB%91%90%EC%9C%A0", "상품 찾기"],
+      ["직원 이사무", "/admin/users", "직원 검색하기"],
+      ["이사무 감사기록", "/admin/audit", "감사 기록 검색하기"],
+    ] as const) {
+      ctrlK();
+      await userEvent.type(await finder(), `${typed}{Enter}`);
+      await waitFor(() => expect(router.state.location.pathname + router.state.location.search).toBe(to));
+      await waitFor(() => expect(screen.getByRole("searchbox", { name: label })).toHaveValue(typed.replace(/고객|상품|직원|감사기록/, "").trim()));
+    }
+    unmount();
+    mockFetch({ "GET /api/me": () => ({ body: staff() }), ...routes });
+    renderApp();
+    await screen.findByRole("navigation", { name: "메뉴" });
+    ctrlK();
+    await userEvent.type(await finder(), "이사무 감사기록");
+    expect(await screen.findByText(/그 탭은 책임자만 볼 수 있어요/)).toBeInTheDocument();
+    expect(screen.queryByRole("option")).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "고객 등록하기" })).not.toBeInTheDocument();
+  });
+
+  it("탭 이름이 섞인 말로는 고객 등록을 권하지 않고, Enter로도 등록하지 않는다", async () => {
+    mockFetch({ "GET /api/me": () => ({ body: me() }), ...none });
+    renderApp();
+    await screen.findByRole("navigation", { name: "메뉴" });
+    ctrlK();
+    await userEvent.type(await finder(), "홍길동 창구{Enter}");
+    expect(await screen.findByText(/탭 이름이 섞여 있어요/)).toBeInTheDocument();
+    await userEvent.keyboard("{Enter}");
+    expect(screen.queryByRole("button", { name: "고객 등록하기" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("dialog", { name: "고객 추가" })).not.toBeInTheDocument();
+  });
+
+  it("적은 말이 통째로 든 이름이 있으면 그것을 먼저, 탭에서 찾는 줄은 그 아래에 함께 보인다", async () => {
+    mockFetch({
+      "GET /api/me": () => ({ body: staff() }),
+      ...none,
+      "GET /api/products/search?q=*": () => ({ body: { products: [{ id: 5, name: "상품권 지갑", category: "", price: 1, barcode: null }], total: 1 } }),
+    });
+    renderApp();
+    await screen.findByRole("navigation", { name: "메뉴" });
+    ctrlK();
+    await userEvent.type(await finder(), "상품권");
+    await waitFor(() => expect(options()).toHaveLength(2));
+    expect(options()[0]).toContain("상품권 지갑");
+    expect(options()[1]).toBe("상품에서 ‘권’ 찾기");
+  });
+
+  it("초성은 여기서 찾지 않는다. 더 보기로 연 목록도 같다(#104)", async () => {
+    const { calls } = mockFetch({
+      "GET /api/me": () => ({ body: staff() }),
+      ...none,
+      "GET /api/customers?q=*": () => ({ body: page(Array.from({ length: 6 }, (_, i) => cust({ id: i + 1, name: `가나${i}`, note: "ㅇㅇ" }))) }),
+    });
+    const { router } = renderApp();
+    await screen.findByRole("navigation", { name: "메뉴" });
+    ctrlK();
+    await userEvent.type(await finder(), "ㅇㅇ");
+    await userEvent.click(await screen.findByRole("option", { name: /고객 탭에서 더 보기/ }));
+    await waitFor(() => expect(router.state.location.search).toBe(`?q=${encodeURIComponent("ㅇㅇ")}&literal=1`));
+    await screen.findByRole("table", { name: "고객 목록" });
+    expect(calls.some((c) => c.url.includes("chosung"))).toBe(false);
+  });
+
   it("다른 창이 떠 있으면 Ctrl+K로 겹쳐 열지 않는다", async () => {
     mockFetch({
       "GET /api/me": () => ({ body: staff() }),

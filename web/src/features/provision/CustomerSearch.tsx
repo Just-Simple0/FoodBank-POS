@@ -183,8 +183,7 @@ export const CustomerSearch = forwardRef<
         setOpen(true);
         setActive(0);
         choseAt.current = performance.now();
-      }
-      else if (failed) void search.refetch();
+      } else if (failed) void search.refetch();
       else {
         // 잠깐 멈추기를 기다리지 않고 바로 찾는다. 결과가 오면 보고 한 번 더 눌러 넣는다.
         setOpen(true);

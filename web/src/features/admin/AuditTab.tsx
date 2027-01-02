@@ -11,6 +11,7 @@ import { Kbd } from "../../components/Kbd";
 import { Note } from "../../components/Note";
 import { Tag } from "../../components/Tag";
 import { searchDelay } from "../../lib/chosung";
+import { useFindText } from "../../lib/useFind";
 import { useSlashFocus } from "../../lib/useSlashFocus";
 import { StateCard } from "../products/StateCard";
 import { countOf, useClampPage } from "../stats/ListControls";
@@ -78,8 +79,9 @@ const WHO: { value: AuditWho; label: string }[] = [
 
 /** 감사 기록(AD-17): 누가 언제 무엇을 했는지. 적는 대로 찾고 20개씩 넘긴다. */
 export function AuditTab() {
-  const [draft, setDraft] = useState("");
-  const [query, setQuery] = useState<AuditQuery>(EMPTY);
+  // 전체 찾기에서 왔으면 그 말로 찾은 채 연다(#103).
+  const [draft, setDraft] = useState(useFindText());
+  const [query, setQuery] = useState<AuditQuery>({ ...EMPTY, q: draft });
   const [page, setPage] = useState(1);
   const logs = useAuditLogs(query, page);
   useClampPage(logs.isPlaceholderData ? undefined : logs.data, page, setPage);

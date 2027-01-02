@@ -10,18 +10,20 @@ import { searchDelay } from "../../lib/chosung";
 import { cn } from "../../lib/cn";
 import { formatCount } from "../../lib/format";
 import { useChangeEffect } from "../../lib/useChangeEffect";
+import { useFindText } from "../../lib/useFind";
 import { useSearchAgain } from "../../lib/useSearchAgain";
 
 const EMPTY_SEARCH: SearchParams = { q: "", field: "", exact: false };
 
 /**
  * 표 하나의 검색·정렬·쪽 상태. 검색어는 잠깐 멈췄을 때 반영한다.
- * 조건이 바뀌면 첫 쪽으로. 기간을 바꿀 때는 resetSearch로 검색도 비운다(예전 앱과 같음).
- * list는 그 표의 이름(queryKey). 같은 말로 다시 찾으면 새로 받는다.
+ * 조건이 바뀌면 첫 쪽으로. 기간을 바꿀 때는 resetForPeriod로 검색도 비운다(예전 앱과 같음).
+ * list는 그 표의 이름(queryKey). 같은 말로 다시 찾으면 새로 받는다. 전체 찾기에서 왔으면 그 말로 찾은 채 연다(#103).
  */
 export function useListState<S extends string>(list: QueryKey, defaultSort: S, defaultDir: "asc" | "desc" = "asc") {
-  const [draft, setDraft] = useState<SearchParams>(EMPTY_SEARCH);
-  const [search, setSearch] = useState<SearchParams>(EMPTY_SEARCH);
+  const [find] = useState(useFindText());
+  const [draft, setDraft] = useState<SearchParams>({ ...EMPTY_SEARCH, q: find });
+  const [search, setSearch] = useState<SearchParams>(draft);
   const [sort, setSort] = useState<{ id: S; dir: "asc" | "desc" }>({ id: defaultSort, dir: defaultDir });
   const [page, setPage] = useState(1);
   const [pageSize, setPageSize] = useState<number>(20);
@@ -68,6 +70,13 @@ export function useListState<S extends string>(list: QueryKey, defaultSort: S, d
     resetSearch: () => {
       setDraft(EMPTY_SEARCH);
       setSearch(EMPTY_SEARCH);
+      setPage(1);
+    },
+    /** 기간을 바꿀 때. 전체 찾기에서 들고 온 말은 둔다: 처음 기간에 없으면 기간을 바꿔 그 말을 찾는 것이다. */
+    resetForPeriod: () => {
+      const keep = (s: SearchParams): SearchParams => (s.q === find ? { ...EMPTY_SEARCH, q: find } : EMPTY_SEARCH);
+      setDraft(keep);
+      setSearch(keep);
       setPage(1);
     },
     sort,

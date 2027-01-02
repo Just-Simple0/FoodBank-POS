@@ -1665,3 +1665,46 @@ describe("기록의 초성 찾기(#104)", () => {
     await waitFor(() => expect(asked()).toEqual(["", "ㅎㄱㄷ"]));
   });
 });
+
+describe("전체 찾기에서 찾을 말을 들고 왔을 때(#103)", () => {
+  /** 전체 찾기가 하는 대로 옮겨 간다(찾기 창은 QuickFind.test.tsx에서 본다). */
+  const arrive = async (calls: ReturnType<typeof base>, to: string) => {
+    const { router } = renderApp("/customers");
+    await waitFor(() => expect(calls.some((c) => c.url.pathname === "/api/customers")).toBe(true));
+    await act(() => router.navigate(to, { state: { find: "홍길동" } }));
+    await waitFor(() => expect(search()).toHaveValue("홍길동"));
+    return router;
+  };
+  const none = { body: { provisions: [], total: 0, page: 1, pageSize: 20 } };
+
+  it("처음 기간에 없으면 기간을 바꾸라고 알리고, 바꿔도 그 말로 이어 찾는다. 새로 친 말은 전처럼 비운다", async () => {
+    const user = userEvent.setup();
+    const calls = base(staffMe(), { "GET /api/stats/provisions": (u) => (u.searchParams.get("from") === todayKst() ? none : { body: { provisions: [prov({ customerName: "홍길동" })], total: 1, page: 1, pageSize: 20 } }) });
+    await arrive(calls, "/records");
+    expect(await screen.findByText("‘홍길동’으로 찾은 제공 내역이 없어요")).toBeInTheDocument();
+    expect(screen.getByText("검색어를 바꾸거나 기간을 다시 골라 보세요.")).toBeInTheDocument();
+    await user.click(screen.getByRole("radio", { name: "이번 달" }));
+    await row(/홍길동/);
+    expect(search()).toHaveValue("홍길동");
+    expect(lastCall(calls, "/api/stats/provisions")!.url.searchParams.get("q")).toBe("홍길동");
+    await user.type(search(), "이");
+    await user.click(screen.getByRole("radio", { name: "지난 달" }));
+    expect(search()).toHaveValue("");
+  });
+
+  it("판을 여닫아도 그사이 바꾼 말을 되돌리지 않고, 뒤로 가기로 돌아오면 들고 온 말로 다시 연다", async () => {
+    const user = userEvent.setup();
+    const calls = base(staffMe());
+    const router = await arrive(calls, "/records");
+    await user.clear(search());
+    await user.type(search(), "김하늘");
+    await openPanel(user);
+    await user.keyboard("{Escape}");
+    await waitFor(() => expect(router.state.location.pathname).toBe("/records"));
+    expect(search()).toHaveValue("김하늘");
+    await act(() => router.navigate("/customers"));
+    await waitFor(() => expect(screen.queryByRole("searchbox", { name: "기록 검색하기" })).not.toBeInTheDocument());
+    await act(() => router.navigate(-1));
+    await waitFor(() => expect(search()).toHaveValue("홍길동"));
+  });
+});
