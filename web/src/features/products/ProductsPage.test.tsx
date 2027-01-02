@@ -871,6 +871,27 @@ describe("비슷한 분류가 있는 새 분류(#113)", () => {
     expect(calls.some((c) => c.init?.method === "POST" && c.url === "/api/products")).toBe(false);
   });
 
+  it("상품 추가: 분류 목록을 받지 못했으면 견줄 수 없다고 알리고 묻는다. 그사이 받으면 물음도 바뀐다", async () => {
+    const user = userEvent.setup();
+    let down = true;
+    const { calls } = routes({ "GET /api/products/categories": () => (down ? { status: 500, body: { error: "SERVER_ERROR", message: "서버 오류" } } : { body: { categories: ["라면류"] } }) });
+    const { qc } = renderApp("/products/new");
+    const side = within(await panel("상품 추가"));
+    await user.type(side.getByLabelText("상품 이름"), "컵라면");
+    await user.type(side.getByLabelText("점수"), "1");
+    await user.type(side.getByLabelText("바코드"), B2);
+    await user.type(side.getByLabelText(/^분류/), "라면");
+    await user.keyboard("{Control>}{Enter}{/Control}");
+    expect(await side.findByText(/분류 목록을 받지 못해, ‘라면’이 이미 있는 분류인지 확인하지 못했어요\./)).toBeInTheDocument();
+    const posted = () => calls.filter((c) => c.init?.method === "POST" && c.url === "/api/products");
+    expect(posted()).toHaveLength(0);
+    down = false;
+    await act(() => qc.refetchQueries());
+    expect(await side.findByText(/‘라면’은 아직 없는 분류예요. 있는 분류: 라면류\./)).toBeInTheDocument();
+    await user.keyboard("{Control>}{Enter}{/Control}");
+    await waitFor(() => expect(posted()).toHaveLength(1));
+  });
+
   it("상품 고치기: 분류를 그대로 두거나 비슷한 것이 없으면 묻지 않는다", async () => {
     const user = userEvent.setup();
     const old = prod({ category: "면  류" });

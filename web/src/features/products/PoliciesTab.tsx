@@ -505,7 +505,7 @@ export function PoliciesTab({ manager, onProducts }: { manager: boolean; onProdu
         open={clearing !== null}
         onOpenChange={(o) => !o && setClearing(null)}
         title="상품이 없는 분류의 정책을 뺄까요?"
-        description={`${clearing?.names.join(", ")} 정책이 사라져요. 뺀 정책은 되돌릴 수 없어요.`}
+        description={`${clearing?.names.map(markSpaces).join(", ")} 정책이 사라져요. 뺀 정책은 되돌릴 수 없어요.`}
         confirmLabel="정책 빼기"
         destructive
         restoreFocus={backToOpener}
