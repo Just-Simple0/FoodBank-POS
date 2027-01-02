@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { readFirstSheet, writeSheet } from "../../lib/xlsx";
+import { fillTemplate, guideFirst, guideRows } from "../../test/template";
 import { birthGenderFromRrn, rowsFromSheet, templateFile } from "./importFile";
 
 // 모두 지어낸 값. 주민번호 모양도 앞 6자리와 뒤 첫 자리만 의미 있게 지어냈다.
@@ -139,9 +140,23 @@ describe("칸 맞추기", () => {
     expect(() => rowsFromSheet(sheet(["가", "나"], [["1", "2"]]))).toThrow(/이름 칸/);
   });
 
-  it("양식을 그대로 읽을 수 있다", () => {
+  it("손대지 않은 양식은 칸은 모두 알아보고 줄은 없다", () => {
     const p = rowsFromSheet(readFirstSheet(templateFile()));
     expect(p.rows).toEqual([]);
-    expect(p.columns.recognized).toEqual(["이름", "생년월일", "성별", "상태", "행정구역", "주소", "전화번호", "보조 전화번호", "이용자구분", "이용자분류", "비고"]);
+    expect(p.columns.recognized).toEqual(["이름 *", "생년월일 *", "성별", "상태", "행정구역", "주소", "전화번호", "보조 전화번호", "이용자구분", "이용자분류", "비고"]);
+  });
+
+  // 작성 방법의 예시를 첫 시트에 그대로 적어 올린다.
+  const example = { row: 2, name: "홍길동", birth: "1950-03-12", gender: "남", status: "지원", region1: "가나동", address: "가상로 12, 101호", mobile: "", tel: "", phone1: "010-0000-0000", phone2: "02-000-0000", userType: "기초생활", category: "독거", note: "오전 방문", broken: [] };
+
+  it("첫 시트에 적은 줄만 읽고 작성 방법의 예시는 읽지 않는다", () => {
+    const filled = fillTemplate(templateFile(), [guideRows(templateFile()).map((r) => r[3]!), ["", "", ""]]);
+    expect(rowsFromSheet(readFirstSheet(filled)).rows).toEqual([example]);
+  });
+
+  it("작성 방법 시트를 맨 앞으로 옮겨도 고객 시트를 읽는다", () => {
+    expect(rowsFromSheet(readFirstSheet(guideFirst(templateFile()))).rows).toEqual([]);
+    const filled = fillTemplate(templateFile(), [["김하늘", "19480312"]]);
+    expect(rowsFromSheet(readFirstSheet(guideFirst(filled))).rows).toMatchObject([{ row: 2, name: "김하늘", birth: "19480312" }]);
   });
 });
