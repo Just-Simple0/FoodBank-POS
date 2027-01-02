@@ -85,5 +85,10 @@ describe("점수 상자", () => {
     const cell = (line: boolean) => render(<PointBox parts={parts} line={line} />).container.querySelector<HTMLElement>(line ? "i" : "i > span")!.style.background;
     expect(cell(false)).toContain("var(--surface) 50% 59%");
     expect(cell(true)).not.toContain("var(--surface)");
+    // 분류가 열을 넘어 색이 같아도 긋고, 뒤 조각이 빗금이면 금을 덮지 않는다.
+    const same = render(<PointBox parts={[part("면류", 0.5), part("김치", 0.5, { over: { points: 0.5, count: 1 } })]} />).container;
+    expect(same.querySelector<HTMLElement>("i > span")!.style.background).toContain("var(--surface) 50% 59%");
+    const hatched = same.querySelector<HTMLElement>('[data-hatch="over"]')!;
+    expect([hatched.style.left, hatched.style.width]).toEqual(["59%", "41%"]);
   });
 });

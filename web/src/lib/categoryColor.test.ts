@@ -14,6 +14,16 @@ describe("분류 색", () => {
     expect(categorySlots(three, ["쌀", "음료", "라면"])).toBe(three);
   });
 
+  it("열 분류가 넘게 담았다 빼면, 새 분류는 남은 분류가 쓰지 않는 색부터 쓴다", () => {
+    const ten = categorySlots([], [..."가나다라마바사아자차"]);
+    const left = categorySlots(ten, ["차"]);
+    expect(left.indexOf("차")).toBe(9);
+    const next = categorySlots(left, ["차", "카", "타"]);
+    expect(new Set(["차", "카", "타"].map((c) => categoryColor(c, next))).size).toBe(3);
+    // 아홉 색을 다 쓰고 있으면 앞의 빈 자리부터.
+    expect(categorySlots(ten, [..."가나다라마바사아자", "카"]).indexOf("카")).toBe(9);
+  });
+
   it("아홉 분류까지 모두 다른 색이고, 열째는 처음 색이다. 분류 없음과 모르는 분류는 회색", () => {
     const names = Array.from({ length: 10 }, (_, i) => `분류${i}`);
     const colors = names.map((n) => categoryColor(n, names));

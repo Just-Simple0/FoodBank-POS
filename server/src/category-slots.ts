@@ -1,6 +1,9 @@
+/** 분류 색의 수(web/src/styles.css의 --cat-1~9). */
+const COLORS = 9;
+
 /**
  * 분류마다 색을 쓸 자리. 이미 자리가 있는 분류는 그대로 두고, 빠진 분류의 자리는 비워(""), 새 분류가 앞의 빈 자리부터 쓴다.
- * 그래서 물품을 빼도 남은 분류의 색이 바뀌지 않는다. 달라진 것이 없으면 받은 것을 그대로 돌려준다.
+ * 물품을 빼도 남은 분류의 색이 바뀌지 않는 것이 먼저다. 그래서 열 분류가 넘게 담았던 고객은 그 뒤 몇 개만 남아도 같은 색이 둘일 수 있다(점수 상자는 색이 같아도 분류 사이에 금을 긋는다). 달라진 것이 없으면 받은 것을 그대로 돌려준다.
  * 화면도 답을 기다리지 않고 같은 셈을 한다(web/src/lib/category.ts). 둘은 늘 같아야 한다(category-slots.test.ts).
  */
 export function categorySlots(before: readonly string[], names: readonly string[]): readonly string[] {
@@ -8,9 +11,12 @@ export function categorySlots(before: readonly string[], names: readonly string[
   const slots = before.map((c) => (held.has(c) ? c : ""));
   for (const c of held) {
     if (slots.includes(c)) continue;
-    const free = slots.indexOf("");
-    if (free < 0) slots.push(c);
-    else slots[free] = c;
+    // 열 분류가 넘게 담았다 빼면 빈 자리의 색을 뒤의 분류가 쓰고 있을 수 있다. 아무도 쓰지 않는 색의 자리부터 준다.
+    const used = new Set(slots.flatMap((s, i) => (s ? [i % COLORS] : [])));
+    let at = 0;
+    while (slots[at] || (used.size < COLORS && used.has(at % COLORS))) at++;
+    while (slots.length < at) slots.push("");
+    slots[at] = c;
   }
   while (slots.at(-1) === "") slots.pop();
   return slots.length === before.length && slots.every((c, i) => c === before[i]) ? before : slots;

@@ -16,6 +16,10 @@ it("분류 색의 자리를 서버와 화면이 똑같이 셈한다", async () =
     assert.deepEqual(next.filter(Boolean).sort(), held.map((n) => n.trim()).filter(Boolean).sort());
     // 남은 분류는 자리를 옮기지 않는다.
     for (const [at, c] of slots.entries()) if (c && next.includes(c)) assert.equal(next[at], c);
+    // 이미 겹친 것이 없으면, 아홉까지는 새로 온 것도 겹치지 않는다.
+    const colors = (s: readonly string[]) => s.flatMap((c, at) => (c ? [at % 9] : []));
+    const kept = colors(slots.map((c) => (next.includes(c) ? c : "")));
+    if (new Set(kept).size === kept.length && colors(next).length <= 9) assert.equal(new Set(colors(next)).size, colors(next).length);
     slots = next;
   }
 });
