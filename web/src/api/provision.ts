@@ -1,5 +1,6 @@
 import { keepPreviousData, useMutation, useQuery, useQueryClient, type QueryClient } from "@tanstack/react-query";
 import type { RecordBody } from "../features/provision/counterSync";
+import { askChosung } from "../lib/chosung";
 import type { CategoryPolicy, Violation } from "../lib/points";
 import { api, limited } from "./client";
 import { createProduct, type ProductInput } from "./products";
@@ -74,7 +75,7 @@ const exchangeableKey = (customerId: number) => ["provisions", "exchangeable", c
 /** 한 번에 찾아 주는 고객 수(서버와 같다). 이만큼 나오면 더 있을 수 있다. */
 export const CUSTOMER_SEARCH_MAX = 20;
 
-/** 창구의 고객 찾기: 지원 중인 고객을 이름 앞부분으로. */
+/** 창구의 고객 찾기: 지원 중인 고객을 이름 앞부분으로(초성도 됨). */
 export function useCustomerSearch(q: string) {
   return useQuery({
     queryKey: ["customers", "search", q],
@@ -104,7 +105,11 @@ export function useProductSearch(q: string) {
   const term = q.trim();
   return useQuery({
     queryKey: ["products", "search", term],
-    queryFn: () => api.get<{ products: Product[] }>(`/api/products/search?q=${encodeURIComponent(term)}`).then((r) => r.products),
+    queryFn: () => {
+      const s = new URLSearchParams({ q: term });
+      askChosung(s, term);
+      return api.get<{ products: Product[] }>(`/api/products/search?${s}`).then((r) => r.products);
+    },
     enabled: term.length >= 1 && !/^\d+$/.test(term),
     placeholderData: keepPreviousData,
   });

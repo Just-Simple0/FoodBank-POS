@@ -176,7 +176,6 @@ function Body({ a, preview, loaded, error, onRetry, retrying }: Pick<Props, "pre
           </Block>
           <Block label="바뀌는 것">
             <ApprovalTable a={a} />
-            {pending && <Hint>승인하면 이 칸만 바뀌어요.</Hint>}
             {pending && stopsCustomer(a) && <Hint>{`상태를 ${josa(stopsCustomer(a)!, "(으)로")} 바꾸면 담당자 화면과 창구 찾기에서 이 고객이 빠져요.`}</Hint>}
           </Block>
           {a.savedNote !== undefined && (

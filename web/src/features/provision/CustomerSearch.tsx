@@ -8,9 +8,11 @@ import { Icon } from "../../components/Icon";
 import { Kbd } from "../../components/Kbd";
 import { Mark } from "../../components/Mark";
 import { Note } from "../../components/Note";
+import { chosungRegex, plainName } from "../../lib/chosung";
 import { cn } from "../../lib/cn";
 import { formatDay, formatPhone } from "../../lib/format";
 import { josa } from "../../lib/josa";
+import { GUARD_MS } from "../../lib/pressGuard";
 import { useChangeEffect } from "../../lib/useChangeEffect";
 
 export interface CustomerSearchHandle {
@@ -30,8 +32,12 @@ export interface Refusal {
 }
 
 const DEBOUNCE_MS = 150;
-/** 한글을 조합하는 중에 끝에 홀로 붙은 자음·모음('박ㄱ')은 빼고 찾는다. 치는 동안 '없어요'가 깜빡이지 않게. */
-const searchTerm = (q: string) => q.trim().replace(/[ㄱ-ㅎㅏ-ㅣ]+$/, "").trim();
+/** 두 글자부터는 홀로 쓴 자음을 초성으로 찾는다('박ㄱ', 'ㅂㄱㄹ', #104). 한글을 조합하는 중에 홀로 남은 그 밖의 자음·모음('ㅂ')은 빼고 찾는다. 치는 동안 '없어요'가 깜빡이지 않게. */
+function searchTerm(q: string) {
+  const t = q.trim().replace(/[ㅏ-ㅣ]+$/, "").trim();
+  return chosungRegex(t) ? t : t.replace(/[ㄱ-ㅎㅏ-ㅣ]+$/, "").trim();
+}
+const startsWith = (name: string, term: string) => plainName(name).startsWith(plainName(term)) || !!chosungRegex(term, "^")?.test(plainName(name));
 
 /**
  * 여기서는 지원 중인 고객만 찾는다. 전에 오셨다가 지원이 멈춘 분을 새로 등록하지 않게 알린다.
@@ -42,11 +48,10 @@ const NOT_ACTIVE = {
   manager: "전에 오셨던 분이면 고객 탭에서 ‘전체’로 먼저 찾아보세요.",
 } as const;
 
-const plain = (name: string) => name.replace(/[\s-]+/g, "").toLowerCase();
-
 /**
  * 고객 찾기 칸(PRV-02): 이름 앞부분을 치면 칸 바로 아래에 목록이 펼쳐진다. 지원 중인 고객만 나온다.
  * ↑↓로 고르고 Enter로 넣는다. 이름이 같은 분을 잘못 넣지 않게, 한 명이어도 목록에서 한 번 확인한다.
+ * 초성으로 찾아 여러 명이면 이름이 다른 분이 섞여 있으니 미리 골라 두지 않는다. Enter는 첫 줄을 고르기만 하고, 한 번 더 눌러야 넣는다.
  */
 export const CustomerSearch = forwardRef<
   CustomerSearchHandle,
@@ -108,11 +113,15 @@ export const CustomerSearch = forwardRef<
   // 지금 친 이름의 결과인지. 아니면 앞 결과에서 아직 맞는 분만 흐리게 보이고 고를 수 없다.
   const fresh = term !== "" && asked === term && search.isSuccess && !search.isPlaceholderData;
   const failed = term !== "" && asked === term && search.isError && !search.isFetching;
-  const shown = fresh ? search.data : term && !failed ? (search.data ?? []).filter((c) => plain(c.name).startsWith(plain(term))) : [];
+  const shown = fresh ? search.data : term && !failed ? (search.data ?? []).filter((c) => startsWith(c.name, term)) : [];
   const none = fresh && shown.length === 0;
   const showList = !refusal && (shown.length > 0 || none);
-  useChangeEffect(() => setActive(0), [asked]);
-  const current = fresh ? shown[Math.min(active, shown.length - 1)] : undefined;
+  const byInitials = chosungRegex(asked) !== null;
+  useChangeEffect(() => setActive(byInitials ? -1 : 0), [asked]);
+  const at = Math.min(shown.length > 1 ? active : Math.max(active, 0), shown.length - 1);
+  const current = fresh ? shown[at] : undefined;
+  /** Enter로 첫 줄을 고른 때. 이어진 누르기가 보기도 전에 넣지 않게. */
+  const choseAt = useRef(-GUARD_MS);
 
   useChangeEffect(() => {
     if (current) document.getElementById(`${id}-o${current.id}`)?.scrollIntoView?.({ block: "nearest" });
@@ -168,8 +177,13 @@ export const CustomerSearch = forwardRef<
         setRefusal(null);
         setOpen(true);
       } else if (barcode) takeScan(barcode);
-      else if (current) void pick(current);
-      else if (failed) void search.refetch();
+      else if (current) {
+        if (performance.now() - choseAt.current >= GUARD_MS) void pick(current);
+      } else if (fresh && shown.length > 0) {
+        setOpen(true);
+        setActive(0);
+        choseAt.current = performance.now();
+      } else if (failed) void search.refetch();
       else {
         // 잠깐 멈추기를 기다리지 않고 바로 찾는다. 결과가 오면 보고 한 번 더 눌러 넣는다.
         setOpen(true);
@@ -185,7 +199,7 @@ export const CustomerSearch = forwardRef<
       if (!shown.length) return;
       e.preventDefault();
       const d = e.key === "ArrowDown" ? 1 : -1;
-      if (fresh) setActive((a) => (Math.min(a, shown.length - 1) + d + shown.length) % shown.length);
+      if (fresh) setActive(at < 0 && d < 0 ? shown.length - 1 : (at + d + shown.length) % shown.length);
     } else if (e.key === "Escape" && (showList || refusal || busy)) {
       e.preventDefault();
       close();
@@ -294,7 +308,7 @@ export const CustomerSearch = forwardRef<
               {none ? (
                 <>
                   <KeyHint keys={["Esc"]}>닫기</KeyHint>
-                  <Button size="sm" icon="plus" className="ml-auto" onClick={() => void navigate("/customers/new", { state: { name: term } })}>
+                  <Button size="sm" icon="plus" className="ml-auto" onClick={() => void navigate("/customers/new", { state: { name: byInitials ? "" : term } })}>
                     새 고객 추가
                   </Button>
                 </>

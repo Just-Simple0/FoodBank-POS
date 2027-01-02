@@ -1,8 +1,9 @@
 import { describe, expect, it } from "vitest";
 import type { Approval, AuditLog, Notification } from "../../api/admin";
 import type { ProvisionRow } from "../../api/stats";
-import { defaultBackupRange, lastYearRange, provisionBackupSheet, visitBackupSheet } from "./backupSheets";
+import { firstBackupPreset, lastYearRange, provisionBackupSheet, visitBackupSheet } from "./backupSheets";
 import { approvalBrief, approvalChanges, approvalDiff, approvalEffect, approvalName, approvalSummary, approvalTarget, approvalTone, approvalTypeLabel, approvalWho, auditContent, auditDetail, auditGroupLabel, auditTarget, auditTypeLabel, formatBytes, notificationLabel, notificationText, shortWhen, swapOf, updateRunText } from "./labels";
+import { visitRange } from "../stats/periods";
 import { askedText, changeRows, requestSummary, requestTarget, requestTone } from "../me/requestText";
 
 // 모두 지어낸 가짜 데이터.
@@ -428,9 +429,14 @@ describe("엑셀 백업", () => {
     ]);
   });
 
-  it("처음 기간은 작년 3월 1일부터 올해 2월 말일까지(예전 앱과 같음)", () => {
-    expect(defaultBackupRange("2026-12-16")).toEqual({ from: "2025-03-01", to: "2026-02-28" });
-    expect(defaultBackupRange("2028-01-05")).toEqual({ from: "2027-03-01", to: "2028-02-29" });
+  it("처음 기간은 작년 3월에 시작한 회계연도: 1월과 2월에는 올해, 3월부터는 지난 회계연도(#105)", () => {
+    const first = (today: string) => [firstBackupPreset(today), visitRange(firstBackupPreset(today), today)];
+    expect(first("2027-01-02")).toEqual(["thisFiscal", { from: "2026-03-01", to: "2027-01-02" }]);
+    expect(first("2027-02-28")).toEqual(["thisFiscal", { from: "2026-03-01", to: "2027-02-28" }]);
+    expect(first("2028-02-29")).toEqual(["thisFiscal", { from: "2027-03-01", to: "2028-02-29" }]);
+    expect(first("2027-03-01")).toEqual(["lastFiscal", { from: "2026-03-01", to: "2027-02-28" }]);
+    expect(first("2028-03-01")).toEqual(["lastFiscal", { from: "2027-03-01", to: "2028-02-29" }]);
+    expect(first("2026-12-31")).toEqual(["lastFiscal", { from: "2025-03-01", to: "2026-02-28" }]);
   });
 
   it("바로 고르기의 1년은 최근 7일처럼 오늘을 넣어 센다. 하루가 더 들어가지 않는다", () => {

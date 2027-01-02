@@ -78,7 +78,7 @@ export function VisitsTab({ manager }: { manager: boolean }) {
     setRange(r);
     setOpen(null);
     setCursor(null);
-    s.resetSearch();
+    s.resetForPeriod();
   };
 
   /** 그 줄에서 n칸 옮긴 날짜. 아직 고른 조각이 없으면 →는 첫 날짜, ←는 끝 날짜. */

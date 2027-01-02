@@ -67,6 +67,9 @@ describe("기간 계산", () => {
     expect(visitRange("lastFiscal", "2026-02-28")).toEqual({ from: "2024-03-01", to: "2025-02-28" });
     // 윤년의 2월 29일까지
     expect(visitRange("lastFiscal", "2028-12-01")).toEqual({ from: "2027-03-01", to: "2028-02-29" });
+    // 윤년의 1월과 2월은 아직 앞 해에 시작한 회계연도다
+    expect(visitRange("thisFiscal", "2028-02-29")).toEqual({ from: "2027-03-01", to: "2028-02-29" });
+    expect(visitRange("lastFiscal", "2028-02-29")).toEqual({ from: "2026-03-01", to: "2027-02-28" });
     expect(visitRange("lastMonth", "2026-01-10")).toEqual({ from: "2025-12-01", to: "2025-12-31" });
     expect(currentQuarter("2026-12-16")).toEqual({ year: 2026, q: 4 });
     expect(dayWithWeekday("2026-12-16")).toBe("12월 16일 (수)");

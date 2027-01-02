@@ -9,6 +9,7 @@ import { ErrorBox } from "../../components/ErrorBox";
 import { inputClass } from "../../components/Field";
 import { Icon } from "../../components/Icon";
 import { Note } from "../../components/Note";
+import { chosungRegex, plainName, useSettledQuery } from "../../lib/chosung";
 import { cn } from "../../lib/cn";
 import { formatCount } from "../../lib/format";
 import { useHoldRenew } from "../../lib/useHoldRenew";
@@ -47,10 +48,13 @@ export function BarcodePrintPage({ onClose, onAdd }: { onClose: () => void; onAd
   // 그사이 지워진 상품은 고른 것에서도 빠진다.
   const chosen = useMemo(() => (picked === null ? products : picked.flatMap((id) => byId.get(id) ?? [])), [picked, products, byId]);
   const chosenIds = useMemo(() => new Set(chosen.map((p) => p.id)), [chosen]);
+  const asked = useSettledQuery(q);
   const shown = useMemo(() => {
-    const words = q.toLowerCase().split(/\s+/).filter(Boolean);
-    return products.filter((p) => words.every((w) => p.name.toLowerCase().includes(w) || p.category.toLowerCase().includes(w) || p.barcode!.includes(w)));
-  }, [products, q]);
+    const words = asked.toLowerCase().split(/\s+/).filter(Boolean).map((w) => ({ w, initials: chosungRegex(w) }));
+    return products.filter((p) =>
+      words.every(({ w, initials }) => p.name.toLowerCase().includes(w) || initials?.test(plainName(p.name)) || p.category.toLowerCase().includes(w) || p.barcode!.includes(w)),
+    );
+  }, [products, asked]);
   const allShown = shown.length > 0 && shown.every((p) => chosenIds.has(p.id));
 
   const toggle = (ids: number[], on: boolean) => {

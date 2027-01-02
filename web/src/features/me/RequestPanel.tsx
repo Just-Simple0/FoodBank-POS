@@ -70,9 +70,10 @@ function Rows({ heads, rows }: { heads: readonly string[]; rows: readonly (reado
 function Result({ a }: { a: Approval }) {
   const when = decidedText(a, shortWhen);
   // 꼬리표보다 한 단계 옅은 바탕(같은 색이면 꼬리표가 묻힌다).
-  const box = { pending: "bg-warnbg2", approved: "bg-mint2", rejected: "bg-redbg2", cancelled: "bg-surface2" }[a.status];
+  const box = { approved: "bg-mint2", rejected: "bg-redbg2", cancelled: "bg-surface2" };
   const text = {
-    pending: "책임자가 아직 처리하지 않았어요. 이 요청의 내용은 승인하면 반영돼요.",
+    // 꼬리표가 곧 할 말이라 글과 바탕을 두지 않는다.
+    pending: null,
     approved: `${when}에 승인해서 반영됐어요.`,
     rejected: `${when}에 거부했어요.`,
     cancelled: closedByMove(a) ? a.note : when,
@@ -80,9 +81,9 @@ function Result({ a }: { a: Approval }) {
   return (
     // 판을 연 채로 책임자가 처리하면 바뀐 결과를 읽어 준다.
     <div role="status" className="flex flex-col gap-2">
-      <div className={cn("flex items-center gap-2.5 rounded-ctl px-3.5 py-[11px] text-[14.5px]", box)}>
+      <div className={cn("flex items-center gap-2.5 text-[14.5px]", a.status !== "pending" && `rounded-ctl px-3.5 py-[11px] ${box[a.status]}`)}>
         <Tag tone={STATUS_TONE[a.status]}>{APPROVAL_STATUS_LABEL[a.status]}</Tag>
-        <span className="num min-w-0">{text}</span>
+        {text && <span className="num min-w-0">{text}</span>}
       </div>
       {a.status === "rejected" && (
         <div className="flex flex-col gap-1 rounded-ctl px-3.5 py-3 text-[15px] leading-normal text-ink2 shadow-[inset_0_0_0_1.5px_var(--redline)]">

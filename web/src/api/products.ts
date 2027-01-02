@@ -1,5 +1,6 @@
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import type { CategoryPolicy } from "../lib/points";
+import { askChosung } from "../lib/chosung";
 import { api } from "./client";
 import type { Product } from "./provision";
 
@@ -17,6 +18,8 @@ export type ProductSort = "name" | "category" | "price" | "barcode" | "created";
 
 export interface ProductListParams {
   q: string;
+  /** 초성으로는 찾지 않는다: 전체 찾기의 '더 보기'로 연 목록(거기 적힌 수와 같게, #104). */
+  literal?: boolean;
   /** 빈 값은 모든 분류. */
   category: string;
   /** 분류가 빈 상품만. category보다 먼저. */
@@ -100,6 +103,7 @@ export interface PolicyBoard {
 
 function filterQuery(p: Partial<ProductListParams>, s = new URLSearchParams()) {
   if (p.q) s.set("q", p.q);
+  if (p.q && !p.literal) askChosung(s, p.q);
   if (p.uncategorized) s.set("uncategorized", "1");
   else if (p.category) s.set("category", p.category);
   if (p.dup) s.set("dup", "1");
@@ -202,7 +206,7 @@ export async function deleteProduct(id: number, version: string): Promise<{ kind
   return "approval" in r ? { kind: "requested", approvalId: r.approval.id } : { kind: "done" };
 }
 
-export function exportProducts(p: Pick<ProductListParams, "q" | "category" | "uncategorized" | "dup" | "nobc">) {
+export function exportProducts(p: Pick<ProductListParams, "q" | "literal" | "category" | "uncategorized" | "dup" | "nobc">) {
   const qs = filterQuery(p).toString();
   return api.get<{ products: Product[] }>(`/api/products/export${qs ? `?${qs}` : ""}`).then((r) => r.products);
 }

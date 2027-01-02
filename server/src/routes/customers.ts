@@ -2,6 +2,7 @@ import express, { Router, type Request } from "express";
 import { z } from "zod";
 import { audit } from "../access.js";
 import { assertNoBlocked, batchDone, batchRequestId, batchRows, MAX_BATCH, parseBatch, type BlockedRow } from "../batch.js";
+import { chosungPattern, chosungSql } from "../chosung.js";
 import {
   customerInput,
   diffFields,
@@ -50,6 +51,8 @@ const SORTS = { name: 'c.name COLLATE "C"', birth: "c.birth", region1: 'c.region
 
 const listQuery = z.object({
   q: text().pipe(z.string().trim().max(60)).default(""),
+  /** 1이면 이름을 초성으로도 찾는다(고객 탭의 찾기 칸). 전체 찾기도 이 주소를 쓰는데 거기서는 초성으로 찾지 않는다(#104). */
+  chosung: z.enum(["", "1"]).default(""),
   /** 책임자만. 빈 값은 모든 상태. 담당자는 늘 '지원'. */
   status: z.enum(["", ...STATUSES]).default(""),
   sort: z.enum(["name", "birth", "region1", "lastVisit"]).default("name"),
@@ -170,7 +173,7 @@ export function customersRouter(pool: Pool, deps: AccessDeps, now: () => Date): 
   const r = Router();
   r.use(requireAccess(deps));
 
-  // 물품 제공용 고객 찾기: 지원 중인 고객만, 이름 앞부분으로. 동명이인은 화면에서 생년월일·전화로 고른다.
+  // 물품 제공용 고객 찾기: 지원 중인 고객만, 이름 앞부분으로(초성도 됨). 동명이인은 화면에서 생년월일·전화로 고른다.
   r.get("/search", async (req, res) => {
     const { q } = searchQuery.parse(req.query);
     const norm = normalizeName(q);
@@ -178,13 +181,14 @@ export function customersRouter(pool: Pool, deps: AccessDeps, now: () => Date): 
       res.json({ customers: [] });
       return;
     }
+    const initials = chosungPattern(q);
     const { rows } = await pool.query<CustomerRow>(
       `SELECT id, name, birth, gender, status, region1, phone_primary, note
          FROM customers
-        WHERE status = '지원' AND ${NAME_NORM_SQL} LIKE $1 || '%'
+        WHERE status = '지원' AND (${NAME_NORM_SQL} LIKE $1 || '%'${initials ? ` OR ${chosungSql("name", "$3")}` : ""})
         ORDER BY ${NAME_NORM_SQL} = $2 DESC, name COLLATE "C", birth NULLS LAST, id
         LIMIT 20`,
-      [escapeLike(norm), norm],
+      [escapeLike(norm), norm, ...(initials ? [`^${initials}`] : [])],
     );
     res.json({ customers: rows.map(searchView) });
   });
@@ -205,7 +209,7 @@ export function customersRouter(pool: Pool, deps: AccessDeps, now: () => Date): 
   // 고객 목록. 검색어는 띄어쓰기로 나눠 모두 맞는 고객만(이름·행정구역·주소·비고, 숫자는 전화번호·생년월일).
   r.get("/", async (req, res) => {
     const qy = listQuery.parse(req.query);
-    const { where, params } = listFilter(qy.q, manager(req) ? qy.status : "지원", manager(req));
+    const { where, params } = listFilter(qy, manager(req) ? qy.status : "지원", manager(req));
     const order = `${SORTS[qy.sort]} ${qy.dir === "asc" ? "ASC" : "DESC"} NULLS LAST, c.name COLLATE "C", c.id`;
     params.push(LIST_PAGE_SIZE, (qy.page - 1) * LIST_PAGE_SIZE);
     const paging = `LIMIT $${params.length - 1} OFFSET $${params.length}`;
@@ -221,7 +225,7 @@ export function customersRouter(pool: Pool, deps: AccessDeps, now: () => Date): 
   // 엑셀 내보내기용 전체 목록(화면이 파일을 만든다). 담당자는 숨기는 칸 없이. 감사 기록에는 건수만.
   r.get("/export", async (req, res) => {
     const qy = listQuery.parse(req.query);
-    const { where, params } = listFilter(qy.q, manager(req) ? qy.status : "지원", manager(req));
+    const { where, params } = listFilter(qy, manager(req) ? qy.status : "지원", manager(req));
     params.push(EXPORT_LIMIT + 1);
     const { rows } = await pool.query<ListRow>(`${listSql(where)} ORDER BY c.name COLLATE "C", c.birth NULLS LAST, c.id LIMIT $${params.length}`, params);
     if (rows.length > EXPORT_LIMIT) {
@@ -452,8 +456,8 @@ async function countList(db: Queryable, where: string, params: unknown[]): Promi
   return rows[0]?.n ?? 0;
 }
 
-/** 검색 조건. 낱말마다 이름·행정구역·주소·비고(책임자는 구분·분류도)에 들어 있거나, 숫자면 전화·생년월일에 들어 있어야 한다. */
-function listFilter(q: string, status: string, isManager: boolean): { where: string; params: unknown[] } {
+/** 검색 조건. 낱말마다 이름·행정구역·주소·비고(책임자는 구분·분류도)에 들어 있거나, 숫자면 전화·생년월일에 들어 있어야 한다. 초성은 이름에서만 본다. */
+function listFilter({ q, chosung }: { q: string; chosung: string }, status: string, isManager: boolean): { where: string; params: unknown[] } {
   const params: unknown[] = [];
   const conds: string[] = [];
   if (status) {
@@ -467,6 +471,11 @@ function listFilter(q: string, status: string, isManager: boolean): { where: str
     if (nameNorm) {
       params.push(escapeLike(nameNorm));
       ors.push(`${C_NAME_NORM} LIKE '%' || $${params.length} || '%'`);
+    }
+    const initials = chosung ? chosungPattern(t) : null;
+    if (initials) {
+      params.push(initials);
+      ors.push(chosungSql("c.name", `$${params.length}`));
     }
     params.push(escapeLike(t.toLowerCase()));
     const p = `$${params.length}`;

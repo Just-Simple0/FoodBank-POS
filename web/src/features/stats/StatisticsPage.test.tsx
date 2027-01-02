@@ -2,7 +2,7 @@ import { act, fireEvent, screen, waitFor, within } from "@testing-library/react"
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { Candidate, Handler, LifeRow, Overview, ProvisionRow, SwapTarget, VisitRow } from "../../api/stats";
-import { todayKst } from "../../lib/format";
+import { formatDateTime, todayKst } from "../../lib/format";
 import { me } from "../../test/fixtures";
 import { stubGlow } from "../../test/motion";
 import { renderApp } from "../../test/render";
@@ -284,7 +284,9 @@ describe("제공 내역", () => {
     // 이름으로 보이고, 지금 쓰는 직원 모두에서 고른다
     await waitFor(() => expect(within(within(panel).getByLabelText("처리자")).getAllByRole("option").map((o) => o.textContent)).toEqual(["김관리", "박도움", "이수아"]));
     expect(within(panel).getByLabelText("처리자")).toHaveDisplayValue("김관리");
-    expect(within(panel).getByText(/^처리 김관리 · /)).toBeInTheDocument();
+    // 처리자와 제공일시는 아래 칸에만 있다(#108)
+    expect(panel).not.toHaveTextContent("처리 김관리");
+    expect(within(panel).getByText("제공일시").nextElementSibling).toHaveTextContent(formatDateTime(prov().providedAt));
     expect(await within(panel).findByText("여 · 1950. 1. 2. · 010-0000-2817")).toBeInTheDocument();
     await user.keyboard("{Escape}");
     await waitFor(() => expect(router.state.location.pathname).toBe("/records"));
@@ -589,6 +591,20 @@ describe("제공 내역", () => {
     await waitFor(() => expect(body(calls, "/api/provisions/7")).toEqual({ version: 1, customerId: 9 }));
   });
 
+  it("처리자를 바꾸면 바꾸기 전 이름을 옆에 보이고, 되돌리면 지운다", async () => {
+    const user = userEvent.setup();
+    base();
+    renderApp("/records");
+    const panel = await openPanel(user);
+    await within(panel).findByRole("option", { name: "박도움" });
+    const handler = within(panel).getByLabelText("처리자");
+    expect(within(panel).queryByText(/바꾸기 전/)).toBeNull();
+    await user.selectOptions(handler, "박도움");
+    expect(within(panel).getByText("바꾸기 전 김관리")).toBeInTheDocument();
+    await user.selectOptions(handler, "김관리");
+    expect(within(panel).queryByText(/바꾸기 전/)).toBeNull();
+  });
+
   it("명단에 없는 처리자의 이름이 직원과 같으면, 그대로 두는 것이 어느 쪽인지 적는다", async () => {
     base(me(), {
       "GET /api/stats/provisions/7": () => ({ body: { provision: prov({ handledBy: "old.staff@example.com", handlerName: "박도움" }), customer: null } }),
@@ -888,7 +904,7 @@ describe("제공 내역", () => {
     const dialog = await screen.findByRole("alertdialog", { name: "김하늘 고객의 제공 내역을 지울까요?" });
     now = prov({ version: 2, handledBy: "main-pc:12", handlerName: "이수아" });
     act(() => void window.dispatchEvent(new Event("visibilitychange")));
-    await waitFor(() => expect(panel).toHaveTextContent("처리 이수아"));
+    await waitFor(() => expect(within(panel).getByLabelText("처리자")).toHaveValue("main-pc:12"));
     await user.click(within(dialog).getByRole("button", { name: "제공 내역 지우기" }));
     await waitFor(() => expect(body(calls, "/api/provisions/7/delete")).toEqual({ version: 1 }));
   });
@@ -1648,5 +1664,94 @@ describe("예전 주소", () => {
     base();
     const { router } = renderApp(from);
     await waitFor(() => expect(router.state.location.pathname + router.state.location.search).toBe(to));
+  });
+});
+
+describe("기록의 초성 찾기(#104)", () => {
+  it("「ㅎ」을 막 친 동안에는 묻지 않고 앞 목록을 두고, 두 글자부터 찾는다", async () => {
+    const user = userEvent.setup();
+    const calls = base();
+    renderApp("/records/visits");
+    await row(/김하늘/);
+    const asked = () => calls.filter((c) => c.url.pathname === "/api/stats/visits").map((c) => c.url.searchParams.get("q") ?? "");
+    await user.type(search(), "ㅎ");
+    await act(() => new Promise<void>((ok) => setTimeout(ok, 400)));
+    expect(asked()).toEqual([""]);
+    await user.type(search(), "ㄱㄷ");
+    await waitFor(() => expect(asked()).toEqual(["", "ㅎㄱㄷ"]));
+  });
+});
+
+describe("전체 찾기에서 찾을 말을 들고 왔을 때(#103)", () => {
+  /** 전체 찾기가 하는 대로 옮겨 간다(찾기 창은 QuickFind.test.tsx에서 본다). */
+  const arrive = async (calls: ReturnType<typeof base>, to: string) => {
+    const { router } = renderApp("/customers");
+    await waitFor(() => expect(calls.some((c) => c.url.pathname === "/api/customers")).toBe(true));
+    await act(() => router.navigate(to, { state: { find: "홍길동" } }));
+    await waitFor(() => expect(search()).toHaveValue("홍길동"));
+    return router;
+  };
+  const none = { body: { provisions: [], total: 0, page: 1, pageSize: 20 } };
+
+  it("처음 기간에 없으면 기간을 바꾸라고 알리고, 바꿔도 그 말로 이어 찾는다. 새로 친 말은 전처럼 비운다", async () => {
+    const user = userEvent.setup();
+    const calls = base(staffMe(), { "GET /api/stats/provisions": (u) => (u.searchParams.get("from") === todayKst() ? none : { body: { provisions: [prov({ customerName: "홍길동" })], total: 1, page: 1, pageSize: 20 } }) });
+    await arrive(calls, "/records");
+    expect(await screen.findByText("‘홍길동’으로 찾은 제공 내역이 없어요")).toBeInTheDocument();
+    expect(screen.getByText("검색어를 바꾸거나 기간을 다시 골라 보세요.")).toBeInTheDocument();
+    await user.click(screen.getByRole("radio", { name: "이번 달" }));
+    await row(/홍길동/);
+    expect(search()).toHaveValue("홍길동");
+    expect(lastCall(calls, "/api/stats/provisions")!.url.searchParams.get("q")).toBe("홍길동");
+    await user.type(search(), "이");
+    await user.click(screen.getByRole("radio", { name: "지난 달" }));
+    expect(search()).toHaveValue("");
+  });
+
+  it("판을 본 뒤 다른 말로 찾았다가 뒤로 가면, 그때 찾던 말과 목록이 돌아온다", async () => {
+    const user = userEvent.setup();
+    const calls = base(staffMe());
+    const router = await arrive(calls, "/records");
+    await openPanel(user);
+    await act(() => router.navigate("/records", { state: { find: "김하늘" } }));
+    await waitFor(() => expect(search()).toHaveValue("김하늘"));
+    await act(() => router.navigate(-1));
+    expect(router.state.location.pathname).toBe("/records/7");
+    await waitFor(() => expect(search()).toHaveValue("홍길동"));
+    await act(() => router.navigate(-1));
+    expect(router.state.location.pathname).toBe("/records");
+    await waitFor(() => expect(lastCall(calls, "/api/stats/provisions")!.url.searchParams.get("q")).toBe("홍길동"));
+    expect(search()).toHaveValue("홍길동");
+  });
+
+  it("막 바꿔 친 말이 아직 반영되기 전에 기간을 바꿔도, 칸에 없는 말로 묻지 않는다", async () => {
+    const user = userEvent.setup();
+    const calls = base(staffMe());
+    await arrive(calls, "/records/visits");
+    await user.clear(search());
+    await user.type(search(), "김");
+    await user.click(screen.getByRole("radio", { name: "지난 달" }));
+    expect(search()).toHaveValue("");
+    await act(() => new Promise<void>((ok) => setTimeout(ok, 400)));
+    const moved = calls.filter((c) => c.url.pathname === "/api/stats/visits").map((c) => [c.url.searchParams.get("from"), c.url.searchParams.get("q") ?? ""]);
+    const from = moved.at(-1)![0];
+    expect(from).not.toBe(moved[0]![0]);
+    expect(moved.filter(([f]) => f === from).map(([, q]) => q)).toEqual([""]);
+  });
+
+  it("판을 여닫아도 그사이 바꾼 말을 되돌리지 않고, 뒤로 가기로 돌아오면 들고 온 말로 다시 연다", async () => {
+    const user = userEvent.setup();
+    const calls = base(staffMe());
+    const router = await arrive(calls, "/records");
+    await user.clear(search());
+    await user.type(search(), "김하늘");
+    await openPanel(user);
+    await user.keyboard("{Escape}");
+    await waitFor(() => expect(router.state.location.pathname).toBe("/records"));
+    expect(search()).toHaveValue("김하늘");
+    await act(() => router.navigate("/customers"));
+    await waitFor(() => expect(screen.queryByRole("searchbox", { name: "기록 검색하기" })).not.toBeInTheDocument());
+    await act(() => router.navigate(-1));
+    await waitFor(() => expect(search()).toHaveValue("홍길동"));
   });
 });
