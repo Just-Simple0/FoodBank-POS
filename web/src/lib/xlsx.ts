@@ -30,8 +30,10 @@ export interface SheetRow {
   errors?: number[];
 }
 
-/** 양식에 붙는 안내 시트. 예시가 들어 있어 맨 앞으로 옮겨져도 읽지 않는다. */
+/** 양식에 붙는 안내 시트. 예시가 들어 있어 맨 앞으로 옮겨져도 읽지 않는다. 이름만 같은 보통 시트는 읽게 표의 머리줄까지 본다. */
 export const GUIDE_SHEET = "작성 방법";
+export const GUIDE_HEADER = ["칸", "꼭 적나요", "적는 방법", "예시"];
+const isGuide = (rows: readonly SheetRow[]) => rows.some((r) => GUIDE_HEADER.every((h, i) => r.cells[i] === h));
 
 const NS_ALL = "*";
 
@@ -140,20 +142,27 @@ export function readFirstSheet(data: Uint8Array): SheetRow[] {
   const date1904 = byName(wb, "workbookPr").some((p) => ["1", "true"].includes(p.getAttribute("date1904") ?? ""));
   const sheets = byName(wb, "sheet");
   if (sheets.length === 0) throw new XlsxError("엑셀 파일에 시트가 없어요.");
-  const sheet = sheets.find((s) => s.getAttribute("name") !== GUIDE_SHEET);
-  if (!sheet) throw new XlsxError("작성 방법 시트만 있어요. 빈 양식을 다시 받아 첫 시트에 적어 주세요.");
-  const rid =
-    sheet.getAttributeNS("http://schemas.openxmlformats.org/officeDocument/2006/relationships", "id") ??
-    sheet.getAttribute("r:id");
   const rels = parseXml(files["xl/_rels/workbook.xml.rels"], "연결 정보");
-  const rel = byName(rels, "Relationship").find((r) => r.getAttribute("Id") === rid);
-  const target = rel?.getAttribute("Target") ?? "worksheets/sheet1.xml";
-  const path = target.startsWith("/") ? target.slice(1) : `xl/${target.replace(/^\.\//, "")}`;
-  const ws = parseXml(files[path], "시트");
-
   const shared = files["xl/sharedStrings.xml"] ? byName(parseXml(files["xl/sharedStrings.xml"], "글자 목록"), "si").map((si) => textOf(si)) : [];
   const dates = dateStyles(files["xl/styles.xml"] ? parseXml(files["xl/styles.xml"], "서식") : null);
 
+  const open = (sheet: Element) => {
+    const rid =
+      sheet.getAttributeNS("http://schemas.openxmlformats.org/officeDocument/2006/relationships", "id") ??
+      sheet.getAttribute("r:id");
+    const rel = byName(rels, "Relationship").find((r) => r.getAttribute("Id") === rid);
+    const target = rel?.getAttribute("Target") ?? "worksheets/sheet1.xml";
+    const path = target.startsWith("/") ? target.slice(1) : `xl/${target.replace(/^\.\//, "")}`;
+    return sheetRows(parseXml(files[path], "시트"), { shared, dates, date1904 });
+  };
+  for (const sheet of sheets) {
+    const rows = open(sheet);
+    if (sheet.getAttribute("name") !== GUIDE_SHEET || !isGuide(rows)) return rows;
+  }
+  throw new XlsxError("작성 방법 시트만 있어요. 빈 양식을 다시 받아 첫 시트에 적어 주세요.");
+}
+
+function sheetRows(ws: Document, { shared, dates, date1904 }: { shared: string[]; dates: ReadonlySet<number>; date1904: boolean }): SheetRow[] {
   const out: SheetRow[] = [];
   let lastRow = 0;
   for (const r of byName(ws, "row")) {

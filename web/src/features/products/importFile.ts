@@ -98,7 +98,7 @@ const TEMPLATE: TemplateColumn[] = [
     how: "앱에 있는 분류와 똑같이 30자까지 적어요. 다르게 적으면 새 분류가 돼요. 비우면 분류가 없어지고, 있던 상품의 분류도 지워져요.",
     example: "라면",
   },
-  { name: "점수", must: true, width: 9, how: "0부터 999.5까지 0.5점 단위로 숫자만 적어요. 있던 상품은 비우면 점수가 그대로예요.", example: "2.5", number: true },
+  { name: "점수", must: true, mustText: "새 상품만 꼭 적어요", width: 9, how: "0부터 999.5까지 0.5점 단위로 숫자만 적어요. 있던 상품은 비우면 점수가 그대로예요.", example: "2.5", number: true },
   {
     name: "바코드",
     must: true,

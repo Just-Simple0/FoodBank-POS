@@ -1,4 +1,4 @@
-import { colName, esc, GUIDE_SHEET, packBook } from "./xlsx";
+import { colName, esc, GUIDE_HEADER, GUIDE_SHEET, packBook } from "./xlsx";
 
 /** 엑셀 올리기의 빈 양식. 첫 시트에 적고, 둘째 시트에 적는 방법과 예시가 있다(올릴 때는 첫 시트만 읽는다). */
 
@@ -6,6 +6,8 @@ export interface TemplateColumn {
   name: string;
   /** 꼭 적는 칸. 머리줄이 진한 초록이고 이름 뒤에 *가 붙는다. */
   must?: boolean;
+  /** 늘 꼭 적는 것은 아닐 때, 안내의 「꼭 적어요」 자리에 적을 말. */
+  mustText?: string;
   width: number;
   how: string;
   example: string;
@@ -80,11 +82,11 @@ function inputSheet(columns: readonly TemplateColumn[]): string {
 function guideSheet(columns: readonly TemplateColumn[], intro: string, note: string): string {
   return worksheet(
     `<sheetView workbookViewId="0"/>`,
-    cols([{ width: 16 }, { width: 14 }, { width: 74 }, { width: 22 }]) +
+    cols([{ width: 16 }, { width: 20 }, { width: 74 }, { width: 22 }]) +
       `<sheetData>${row(1, [[intro, S.title]], 28)}${row(2, [[note, S.plain]], 22)}` +
-      row(3, ["칸", "꼭 적나요", "적는 방법", "예시"].map((h) => [h, S.must]), 22) +
+      row(3, GUIDE_HEADER.map((h) => [h, S.must]), 22) +
       columns
-        .map((c, i) => row(i + 4, [[c.name, S.name], c.must ? ["꼭 적어요", S.mustCell] : ["비워도 돼요", S.cell], [c.how, S.cell], [c.example, S.cell]]))
+        .map((c, i) => row(i + 4, [[c.name, S.name], c.must ? [c.mustText ?? "꼭 적어요", S.mustCell] : ["비워도 돼요", S.cell], [c.how, S.cell], [c.example, S.cell]]))
         .join("") +
       `</sheetData>` +
       noMarks(`D4:D${columns.length + 3}`),
