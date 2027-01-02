@@ -63,6 +63,7 @@ describe("엑셀 읽기", () => {
     expect(() => readFirstSheet(new Uint8Array([0xd0, 0xcf, 0x11, 0xe0]))).toThrow(XlsxError);
     expect(() => readFirstSheet(new Uint8Array([0x50, 0x4b, 0x03, 0x04, 1, 2, 3]))).toThrow(/열지 못했어요/);
     expect(() => readFirstSheet(zipSync({ "a.txt": strToU8("x") }))).toThrow(/통합 문서/);
+    expect(() => readFirstSheet(writeSheet({ sheetName: "작성 방법", header: ["이름"], rows: [["홍길동"]] }))).toThrow(/작성 방법 시트만 있어요/);
   });
 });
 

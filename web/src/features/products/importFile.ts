@@ -1,6 +1,7 @@
 import type { ProductImportRow } from "../../api/products";
+import { writeTemplate, type TemplateColumn } from "../../lib/importTemplate";
 import { matchAliases, normHeader } from "../../lib/sheetHeader";
-import { readFirstSheet, XlsxError, writeSheet, type SheetRow } from "../../lib/xlsx";
+import { readFirstSheet, XlsxError, type SheetRow } from "../../lib/xlsx";
 
 /** 상품 목록 엑셀을 서버에 보낼 줄로 바꾼다. 내보내기·양식과 같은 칸 이름을 먼저 본다. */
 
@@ -88,7 +89,31 @@ export async function parseProductFile(file: File): Promise<ParsedProducts> {
 export const PRODUCT_COLUMNS = ["상품명", "분류", "점수", "바코드"];
 export const PRODUCT_WIDTHS = [30, 14, 8, 16];
 
-/** 빈 양식. 내보낸 파일과 같은 칸이라 내보낸 파일을 고쳐 다시 올려도 된다. */
+/** 내보낸 파일과 같은 칸이라 내보낸 파일을 고쳐 다시 올려도 된다. 적는 방법은 서버의 검사(product-import.ts)와 맞춘다. */
+const TEMPLATE: TemplateColumn[] = [
+  { name: "상품명", must: true, width: 30, how: "60자까지 적어요.", example: "라면 5개입" },
+  {
+    name: "분류",
+    width: 16,
+    how: "앱에 있는 분류와 똑같이 30자까지 적어요. 다르게 적으면 새 분류가 돼요. 비우면 분류가 없어지고, 있던 상품의 분류도 지워져요.",
+    example: "라면",
+  },
+  { name: "점수", must: true, width: 9, how: "0부터 999.5까지 0.5점 단위로 숫자만 적어요. 있던 상품은 비우면 점수가 그대로예요.", example: "2.5", number: true },
+  {
+    name: "바코드",
+    must: true,
+    width: 19,
+    how: "상품에 적힌 숫자 13자리를 그대로 적어요. 이 칸은 글자로 되어 있어 0이 빠지지 않아요. 바코드가 없는 상품은 앱의 상품 추가에서 바코드를 만들어 넣어 주세요.",
+    example: "8800000000015",
+  },
+];
+
+/** 빈 양식. */
 export function templateFile(): Uint8Array {
-  return writeSheet({ sheetName: "상품", header: PRODUCT_COLUMNS, rows: [], widths: PRODUCT_WIDTHS });
+  return writeTemplate({
+    sheetName: "상품",
+    columns: TEMPLATE,
+    intro: "상품 시트에 한 줄에 상품 하나씩 적어 주세요. 이 시트는 읽지 않으니 지우지 않아도 돼요.",
+    note: "바코드가 같은 상품이 앱에 있으면 그 상품을 적은 대로 고쳐요.",
+  });
 }
