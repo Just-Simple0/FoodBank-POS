@@ -41,6 +41,8 @@ export function finalSound(word: string): "none" | "rieul" | "other" | "unknown"
       const jong = (code - 0xac00) % 28;
       return jong === 0 ? "none" : jong === 8 ? "rieul" : "other";
     }
+    // 초성 찾기의 자음은 이름(기역, 니은, 리을…)으로 읽는다.
+    if (/[ㄱ-ㅎ]/.test(ch)) return ch === "ㄹ" ? "rieul" : "other";
     // 이 앱에서 이름 끝에 오는 영문은 거의 "창구 1번 PC"다(피시).
     if (/pc$/i.test(chars.slice(0, i + 1).join(""))) return "none";
     return DIGIT[ch] ?? "unknown";

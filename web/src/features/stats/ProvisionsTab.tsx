@@ -167,9 +167,9 @@ export function ProvisionsTab({ manager, openId }: { manager: boolean; openId: n
   const changeRange = useCallback(
     (r: DateRange) => {
       setRange(r);
-      s.resetSearch();
+      s.resetForPeriod();
     },
-    // resetSearch는 상태 설정 함수만 쓴다.
+    // resetForPeriod는 상태 설정 함수만 쓴다.
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [],
   );

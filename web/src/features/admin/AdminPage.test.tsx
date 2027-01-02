@@ -160,6 +160,20 @@ describe("직원", () => {
     return screen.findByRole("complementary", { name });
   };
 
+  it("이름을 초성으로도 찾고, 「ㅇ」을 막 친 동안에는 목록을 비우지 않는다(#104)", async () => {
+    const u = userEvent.setup();
+    base();
+    renderApp("/admin/users");
+    const table = await screen.findByRole("table", { name: "직원 목록" });
+    await within(table).findByText("이사무");
+    const box = screen.getByRole("searchbox", { name: "직원 검색하기" });
+    await u.type(box, "ㅇ");
+    expect(screen.getByText("정중지")).toBeInTheDocument();
+    await u.type(box, "ㅅㅁ");
+    expect(screen.getByText("이사무")).toBeInTheDocument();
+    expect(screen.queryByText("박사무")).not.toBeInTheDocument();
+  });
+
   it("판에서 역할을 고르면 저장 단추가 나오고, 본인을 담당자로 내리면 한 번 더 묻는다", async () => {
     const u = userEvent.setup();
     let raised = false;

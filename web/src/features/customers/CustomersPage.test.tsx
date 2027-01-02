@@ -91,6 +91,41 @@ describe("고객 목록", () => {
     expect(calls.some((c) => c.url === STAFF_LIST)).toBe(true);
   });
 
+  it("초성이 든 말은 서버에 초성으로도 묻고, 「ㅎ」을 막 친 동안에는 묻지 않고 앞 목록을 둔다(#104)", async () => {
+    const user = userEvent.setup();
+    const { calls } = routes({
+      [`GET /api/customers?q=${encodeURIComponent("ㅎㄱㄷ")}&chosung=1&status=${encodeURIComponent("지원")}`]: () => ({ body: page([cust({ id: 9, name: "홍가다" })]) }),
+      [`GET /api/customers?q=${encodeURIComponent("홍가")}&status=${encodeURIComponent("지원")}`]: () => ({ body: page([cust({ id: 9, name: "홍가다" })]) }),
+    });
+    renderApp("/customers");
+    await screen.findByText("이바다");
+    const box = screen.getByRole("searchbox", { name: "고객 찾기" });
+    await user.type(box, "ㅎ");
+    await act(() => new Promise<void>((ok) => setTimeout(ok, 400)));
+    expect(calls.some((c) => c.url.includes("q="))).toBe(false);
+    expect(screen.getByText("이바다")).toBeInTheDocument();
+    await user.type(box, "ㄱㄷ");
+    expect(await screen.findByText("홍가다")).toBeInTheDocument();
+    expect(calls.filter((c) => c.url.includes("q="))).toHaveLength(1);
+    await user.clear(box);
+    await user.type(box, "홍가");
+    await waitFor(() => expect(calls.some((c) => c.url.includes(`q=${encodeURIComponent("홍가")}&status`))).toBe(true));
+  });
+
+  it("전체 찾기의 더 보기로 열었으면 초성으로 묻지 않고, 여기서 새로 찾으면 묻는다(#104)", async () => {
+    const user = userEvent.setup();
+    const { calls } = routes({ "GET /api/customers?q=*": () => ({ body: page([cust()]) }) });
+    const { router } = renderApp(`/customers?q=${encodeURIComponent("ㅇㅇ")}&literal=1&status=all`);
+    await screen.findByText("김하늘");
+    expect(calls.map((c) => c.url)).toContain(`/api/customers?q=${encodeURIComponent("ㅇㅇ")}`);
+    await user.click(screen.getByRole("columnheader", { name: /생년월일/ }).querySelector("button")!);
+    await waitFor(() => expect(router.state.location.search).toContain("sort=birth"));
+    expect(router.state.location.search).toContain("literal=1");
+    await user.type(screen.getByRole("searchbox", { name: "고객 찾기" }), "ㄱ");
+    await waitFor(() => expect(calls.some((c) => c.url.includes("chosung=1"))).toBe(true));
+    expect(router.state.location.search).not.toContain("literal");
+  });
+
   it("담당자는 상태 거르기와 숨기는 칸이 없고, 무엇이 바로 되는지 안내를 본다", async () => {
     routes({}, staffMe());
     renderApp("/customers");

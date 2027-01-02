@@ -1,3 +1,4 @@
+import { chosungPattern, chosungSql } from "./chosung.js";
 import type { Queryable } from "./db.js";
 
 /** 감사 기록 종류 묶음(화면의 '종류' 고르기). 옮겨 온 예전 기록은 종류 이름이 정해져 있지 않아 따로 가른다(LEGACY_LOG). */
@@ -29,24 +30,28 @@ const likeEscape = (s: string) => s.replace(/[\\%_]/g, (c) => `\\${c}`);
  */
 export function auditSearch(q: string, who: "all" | "actor" | "target", p: (v: unknown) => string): string {
   const like = p(`%${likeEscape(q)}%`);
-  const actor = `(l.actor ILIKE ${like} OR l.actor_name ILIKE ${like} OR l.actor IN (SELECT tailscale_login FROM users WHERE display_name ILIKE ${like}))`;
+  const re = chosungPattern(q);
+  const initials = re && p(re);
+  /** 이름 칸. 초성으로도 찾는다(#104, 적힌 글자 그대로도 맞는다). 로그인·PC·파일 이름은 그대로 들어 있을 때만. */
+  const name = (col: string) => (initials ? chosungSql(col, initials) : `${col} ILIKE ${like}`);
+  const actor = `(l.actor ILIKE ${like} OR ${name("l.actor_name")} OR l.actor IN (SELECT tailscale_login FROM users WHERE ${name("display_name")}))`;
   const id = (keys: string[], from: string) => keys.map((k) => `l.data->>'${k}' IN (SELECT id::text FROM ${from})`).join(" OR ");
   const target = `(${[
-    `l.target_name ILIKE ${like}`,
+    name("l.target_name"),
     // 책임자만 쓰는 PC의 기록은 고른 책임자로도 찾는다.
-    `EXISTS (SELECT 1 FROM users u WHERE u.display_name ILIKE ${like} AND l.data->'manager_ids' @> to_jsonb(u.id))`,
-    id(["user_id"], `users WHERE tailscale_login ILIKE ${like} OR display_name ILIKE ${like}`),
+    `EXISTS (SELECT 1 FROM users u WHERE ${name("u.display_name")} AND l.data->'manager_ids' @> to_jsonb(u.id))`,
+    id(["user_id"], `users WHERE tailscale_login ILIKE ${like} OR ${name("display_name")}`),
     // 제공의 고객을 바꾼 기록은 옛 고객과 새 고객 어느 쪽으로도 찾는다.
-    id(["customerId", "customer_id", "fromCustomerId", "toCustomerId"], `customers WHERE name ILIKE ${like}`),
-    id(["productId", "product_id"], `products WHERE name ILIKE ${like}`),
+    id(["customerId", "customer_id", "fromCustomerId", "toCustomerId"], `customers WHERE ${name("name")}`),
+    id(["productId", "product_id"], `products WHERE ${name("name")}`),
     // 고객을 맞바꾼 기록은 상대 제공의 지금 고객으로도 찾는다(#21).
-    id(["provisionId", "provision_id", "swappedProvisionId"], `provisions WHERE customer_name ILIKE ${like}`),
+    id(["provisionId", "provision_id", "swappedProvisionId"], `provisions WHERE ${name("customer_name")}`),
     id(["device_id"], `devices WHERE name ILIKE ${like}`),
     id(
       ["approvalId"],
-      `approvals WHERE payload->'customer'->>'name' ILIKE ${like} OR payload->'summary'->>'customerName' ILIKE ${like} OR payload->>'name' ILIKE ${like} OR payload->>'fileName' ILIKE ${like}`,
+      `approvals WHERE ${name("payload->'customer'->>'name'")} OR ${name("payload->'summary'->>'customerName'")} OR ${name("payload->>'name'")} OR payload->>'fileName' ILIKE ${like}`,
     ),
-    `(l.type = 'product_deleted' AND l.data->>'name' ILIKE ${like})`,
+    `(l.type = 'product_deleted' AND ${name("l.data->>'name'")})`,
   ].join(" OR ")})`;
   return who === "actor" ? actor : who === "target" ? target : `(${actor} OR ${target})`;
 }

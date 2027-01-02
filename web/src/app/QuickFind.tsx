@@ -1,7 +1,7 @@
 import { useQuery } from "@tanstack/react-query";
 import { Dialog } from "radix-ui";
 import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react";
-import { useNavigate } from "react-router";
+import { useLocation, useNavigate } from "react-router";
 import { api } from "../api/client";
 import type { CustomerPage, CustomerView } from "../api/customers";
 import type { Product } from "../api/products";
@@ -16,7 +16,8 @@ import { formatDay, formatPhone } from "../lib/format";
 import { josa } from "../lib/josa";
 import { formatPoints, isEan13 } from "../lib/points";
 import { rem } from "../lib/textSize";
-import { hiddenScreen, matchScreens, type Screen } from "./screens";
+import type { FindState } from "../lib/useFind";
+import { canSee, hiddenScreen, matchScreens, matchTabFinds, mixedScreen, squash, tabName, type Screen, type TabFind } from "./screens";
 import { useChangeEffect } from "../lib/useChangeEffect";
 import { usePortalHost, usePutAway } from "../components/PortalHost";
 
@@ -33,6 +34,7 @@ type Item =
   | { kind: "customer"; key: string; customer: CustomerView }
   | { kind: "product"; key: string; product: Product }
   | { kind: "screen"; key: string; screen: Screen }
+  | ({ kind: "find"; key: string } & TabFind)
   | { kind: "more"; key: string; what: "customers" | "products"; label: string };
 
 /** 고객 추가 판을 연다. 찾던 이름을 이름 칸에 옮겨 적는다. */
@@ -42,6 +44,7 @@ const ENTER_LABEL: Record<Item["kind"], string> = {
   customer: "고객 정보 열기",
   product: "상품 고치기",
   screen: "그 화면으로 가기",
+  find: "그 탭에서 찾기",
   more: "그 탭에서 더 보기",
 };
 
@@ -69,7 +72,7 @@ function Mark({ text, q }: { text: string; q: string }) {
 }
 
 /**
- * 전체 찾기(C안의 Ctrl+K). 고객 · 상품 · 화면을 한 칸에서 찾아 바로 간다.
+ * 전체 찾기(C안의 Ctrl+K). 고객 · 상품 · 화면을 한 칸에서 찾아 바로 간다. 찾을 말에 탭 이름을 붙이면 그 탭에서 찾는다(#103).
  * 고객·상품을 고르면 지금 화면 위에 그 고치기 판을 열고, 닫으면 찾기를 열기 전 칸으로 초점이 돌아간다.
  */
 export function QuickFind({
@@ -85,6 +88,7 @@ export function QuickFind({
   returnTo: () => HTMLElement | null;
 }) {
   const navigate = useNavigate();
+  const { pathname } = useLocation();
   const [customerTarget, setCustomerTarget] = useState<EditorTarget | null>(null);
   const [productTarget, setProductTarget] = useState<ProductTarget | null>(null);
   /** 고른 뒤 창이 닫힐 때 원래 칸으로 돌아가지 않게(고치기 창이나 새 화면이 초점을 가져간다). */
@@ -119,10 +123,19 @@ export function QuickFind({
       case "screen":
         navigate(item.screen.to);
         break;
-      case "more":
-        // 책임자의 고객 탭은 평소 지원 고객만 보이니, 여기서 찾은 것과 같게 모든 상태로 연다.
-        navigate(item.what === "customers" ? `/customers?q=${encodeURIComponent(item.label)}${manager ? "&status=all" : ""}` : `/products?q=${encodeURIComponent(item.label)}`);
+      case "find":
+        // 그 탭의 거르기·정렬·쪽은 처음 상태로 연다.
+        if (item.screen.find === "q") navigate(`${item.screen.to}?q=${encodeURIComponent(item.q)}`);
+        // 이미 그 탭이면 방문 기록을 쌓지 않는다. 앞에 찾던 말은 기록에 남지 않아, 뒤로 가기를 한 번 헛되이 누르게 된다.
+        else navigate(item.screen.to, { state: { find: item.q } satisfies FindState, replace: pathname === item.screen.to });
         break;
+      case "more": {
+        // 여기서는 초성으로 찾지 않는다(#104). 더 보기로 연 목록도 같게, 자음이 든 말이면 그렇게 적어 준다.
+        const literal = /[ㄱ-ㅎ]/.test(item.label) ? "&literal=1" : "";
+        // 책임자의 고객 탭은 평소 지원 고객만 보이니, 여기서 찾은 것과 같게 모든 상태로 연다.
+        navigate(item.what === "customers" ? `/customers?q=${encodeURIComponent(item.label)}${literal}${manager ? "&status=all" : ""}` : `/products?q=${encodeURIComponent(item.label)}${literal}`);
+        break;
+      }
     }
   };
 
@@ -218,6 +231,7 @@ function Finder({ manager, onChoose }: { manager: boolean; onChoose: (item: Item
   });
 
   const screens = useMemo(() => matchScreens(typed, manager), [typed, manager]);
+  const finds = useMemo(() => matchTabFinds(typed, manager), [typed, manager]);
   const showData = typed !== "";
   // 지금 친 글자로 받은 답만 쓴다. 치는 중(디바운스)이거나 앞 글자의 답이면 고를 수 없게 비워 둔다(Enter로 앞 사람 창이 열리지 않게).
   const custData = asked && customers.isSuccess ? customers.data : undefined;
@@ -232,8 +246,11 @@ function Finder({ manager, onChoose }: { manager: boolean; onChoose: (item: Item
 
   const groups = useMemo(() => {
     const out: { name: string; count: number | null; items: Item[]; empty?: string; loading?: boolean; failed?: boolean }[] = [];
+    /** 적은 말이 통째로 든 이름. 탭에서 찾기와 겹칠 수 있는 말(‘상품권’ 등)이면 이런 결과가 늘 맨 앞이다. */
+    const isNamed = (x: { name: string }) => squash(x.name).includes(squash(typed));
+    const namedFirst = <T extends { name: string }>(xs: T[]) => (finds.length ? [...xs.filter(isNamed), ...xs.filter((x) => !isNamed(x))] : xs);
     if (showData) {
-      const ci: Item[] = custList.slice(0, PER_GROUP).map((c) => ({ kind: "customer", key: `c${c.id}`, customer: c }));
+      const ci: Item[] = namedFirst(custList).slice(0, PER_GROUP).map((c) => ({ kind: "customer", key: `c${c.id}`, customer: c }));
       if (custTotal > PER_GROUP) ci.push({ kind: "more", key: "more-c", what: "customers", label: typed });
       out.push({
         name: "고객",
@@ -244,7 +261,7 @@ function Finder({ manager, onChoose }: { manager: boolean; onChoose: (item: Item
         loading: !custData && !custFailed,
         failed: custFailed,
       });
-      const pi: Item[] = prodList.slice(0, PER_GROUP).map((p) => ({ kind: "product", key: `p${p.id}`, product: p }));
+      const pi: Item[] = namedFirst(prodList).slice(0, PER_GROUP).map((p) => ({ kind: "product", key: `p${p.id}`, product: p }));
       if (prodTotal > pi.length) pi.push({ kind: "more", key: "more-p", what: "products", label: typed });
       out.push({
         name: "상품",
@@ -256,9 +273,17 @@ function Finder({ manager, onChoose }: { manager: boolean; onChoose: (item: Item
       });
     }
     out.push({ name: "화면", count: showData ? screens.length : null, items: screens.map((s) => ({ kind: "screen", key: `s${s.to}`, screen: s })) });
+    if (!showData) return out;
     // 결과가 있는 묶음을 먼저, 없는 묶음은 뒤로(순서는 고객 → 상품 → 화면).
-    return showData ? [...out.filter((g) => g.items.length), ...out.filter((g) => !g.items.length && g.name !== "화면")] : out;
-  }, [showData, custData, custList, custTotal, prodData, prodList, prodTotal, screens, custFailed, prodFailed, typed, manager]);
+    const found = out.filter((g) => g.items.length);
+    const none = out.filter((g) => !g.items.length && g.name !== "화면");
+    if (finds.length) {
+      const g: (typeof out)[number] = { name: "탭에서 찾기", count: null, items: finds.map((f): Item => ({ kind: "find", key: `f${f.screen.to}`, ...f })) };
+      const named = found.filter((f) => (f.name === "고객" && custList.some(isNamed)) || (f.name === "상품" && prodList.some(isNamed)));
+      return named.length ? [...named, ...found.filter((f) => !named.includes(f)), g, ...none] : [g, ...found, ...none];
+    }
+    return [...found, ...none];
+  }, [showData, custData, custList, custTotal, prodData, prodList, prodTotal, screens, finds, custFailed, prodFailed, typed, manager]);
 
   const items = useMemo(() => groups.flatMap((g) => g.items), [groups]);
   /** 두 검색이 모두 잘 끝났다. */
@@ -270,7 +295,9 @@ function Finder({ manager, onChoose }: { manager: boolean; onChoose: (item: Item
   const digits = /^\d+$/.test(typed);
   /** 화면 이름을 쳤는데 이 사람에게는 없는 화면이면 고객으로 등록하라고 하지 않는다. */
   const hidden = nothing ? hiddenScreen(typed, manager) : undefined;
-  const canRegister = nothing && !digits && !hidden;
+  /** ‘홍길동 창구’처럼 탭 이름이 섞인 말도 고객 이름이 아니다. */
+  const mixed = nothing && !hidden ? mixedScreen(typed) : undefined;
+  const canRegister = nothing && !digits && !hidden && !mixed;
   /**
    * Enter로 바로 등록하는 것은 책임자만. 담당자의 찾기에는 지원이 멈춘 고객이 나오지 않고, 있는지도 알려 주지 않는다(설계 3장).
    * 전에 오신 분을 무심코 새로 등록하지 않게, 담당자는 안내를 읽고 단추를 직접 누른다.
@@ -378,6 +405,10 @@ function Finder({ manager, onChoose }: { manager: boolean; onChoose: (item: Item
                 <p className="keep-lines text-[14px] text-mut">
                   {`그 이름의 화면은 ${hidden.managerOnly ? "책임자" : "담당자"}만 볼 수 있어요.\n고객이나 상품을 찾는 중이면 이름을 더 적어 주세요.`}
                 </p>
+              ) : mixed ? (
+                <p className="keep-lines text-[14px] text-mut">
+                  {`${canSee(mixed, manager) ? "탭 이름이 섞여 있어요." : `그 탭은 ${mixed.managerOnly ? "책임자" : "담당자"}만 볼 수 있어요.`}\n이름만 적어 다시 찾아 주세요.`}
+                </p>
               ) : (
                 <p className="keep-lines text-[14px] text-mut">
                   {isEan13(typed)
@@ -391,9 +422,9 @@ function Finder({ manager, onChoose }: { manager: boolean; onChoose: (item: Item
           )}
           <div id={`${id}-list`} role="listbox" aria-label="찾은 것" className={cn("min-h-0 flex-1 overflow-y-auto overscroll-contain", nothing && "hidden")}>
             {!nothing &&
-              groups.map((g) => (
-                <div key={g.name} role="group" aria-labelledby={`${id}-g-${g.name}`}>
-                  <p id={`${id}-g-${g.name}`} className="px-3 pt-2.5 pb-1 text-[12.5px] font-bold text-mut">
+              groups.map((g, n) => (
+                <div key={g.name} role="group" aria-labelledby={`${id}-g${n}`}>
+                  <p id={`${id}-g${n}`} className="px-3 pt-2.5 pb-1 text-[12.5px] font-bold text-mut">
                     {g.name}
                     {g.count !== null && <span className="num"> {g.count > 99 ? "99+" : g.count}</span>}
                   </p>
@@ -448,6 +479,7 @@ function iconOf(it: Item): IconName {
   if (it.kind === "customer") return "user";
   if (it.kind === "product") return "box";
   if (it.kind === "screen") return it.screen.icon;
+  if (it.kind === "find") return "search";
   return "right";
 }
 
@@ -504,6 +536,12 @@ function ItemBody({ item, q, manager }: { item: Item; q: string; manager: boolea
       return (
         <span className="min-w-0 flex-1 truncate font-semibold">
           <Mark text={item.screen.label} q={q} />
+        </span>
+      );
+    case "find":
+      return (
+        <span className="min-w-0 flex-1 truncate">
+          <span className="font-semibold">{tabName(item.screen)}</span>에서 ‘{item.q}’ 찾기
         </span>
       );
     case "more":

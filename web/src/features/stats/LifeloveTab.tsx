@@ -201,7 +201,7 @@ export function LifeloveTab({ manager }: { manager: boolean }) {
               value={year}
               onChange={(e) => {
                 setYear(Number(e.target.value));
-                s.resetSearch();
+                s.resetForPeriod();
               }}
               className={selectClass("w-[120px]")}
             >
@@ -218,7 +218,7 @@ export function LifeloveTab({ manager }: { manager: boolean }) {
               options={QUARTERS}
               onChange={(v) => {
                 setQ(Number(v));
-                s.resetSearch();
+                s.resetForPeriod();
               }}
               className="ml-1"
             />

@@ -665,3 +665,17 @@ describe("분류 정책", () => {
     expect(calls.some((c) => c.init?.method === "PUT")).toBe(false);
   });
 });
+
+describe("상품 탭의 초성 찾기(#104)", () => {
+  it("초성이 든 말은 서버에 초성으로도 묻는다. 전체 찾기의 더 보기로 열었으면 묻지 않는다", async () => {
+    const user = userEvent.setup();
+    const { calls } = routes({ "GET /api/products?q=*": () => ({ body: page([prod({ name: "신 라면" })]) }) });
+    renderApp(`/products?q=${encodeURIComponent("ㅇㅇ")}&literal=1`);
+    await screen.findByText("신 라면");
+    expect(calls.map((c) => c.url)).toContain(`/api/products?q=${encodeURIComponent("ㅇㅇ")}`);
+    const box = screen.getByRole("searchbox", { name: "상품 찾기" });
+    await user.clear(box);
+    await user.type(box, "ㅅㄹㅁ{Enter}");
+    await waitFor(() => expect(calls.map((c) => c.url)).toContain(`/api/products?q=${encodeURIComponent("ㅅㄹㅁ")}&chosung=1`));
+  });
+});

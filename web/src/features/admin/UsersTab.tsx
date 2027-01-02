@@ -27,10 +27,12 @@ import { Icon } from "../../components/Icon";
 import { Kbd } from "../../components/Kbd";
 import { SidePanel, SplitView } from "../../components/SidePanel";
 import { toastError, toastInfo, toastSuccess } from "../../components/toast";
+import { chosungRegex, plainName, useSettledQuery } from "../../lib/chosung";
 import { cn } from "../../lib/cn";
 import { formatCount } from "../../lib/format";
 import { josa } from "../../lib/josa";
 import { usePressGuard } from "../../lib/pressGuard";
+import { useFindText } from "../../lib/useFind";
 import { useSlashFocus } from "../../lib/useSlashFocus";
 import { markSaved, useKeepSaved } from "../../lib/savedRows";
 import { StateCard } from "../products/StateCard";
@@ -81,7 +83,8 @@ export function UsersTab({ target, lead }: { target: UserTarget | null; lead?: R
   const meClient = useMeClient();
   const users = useUsers();
   useKeepSaved("users", !users.isSuccess);
-  const [q, setQ] = useState("");
+  // 전체 찾기에서 왔으면 그 말로 찾은 채 연다(#103).
+  const [q, setQ] = useState(useFindText());
   const [role, setRole] = useState<RoleFilter>("");
   const [state, setState] = useState<StateFilter>("");
   const [selected, setSelected] = useState<ReadonlySet<number>>(new Set());
@@ -138,15 +141,17 @@ export function UsersTab({ target, lead }: { target: UserTarget | null; lead?: R
   }, [adding, target]);
 
   const all = users.data;
+  const asked = useSettledQuery(q);
   const shown = useMemo(() => {
-    const term = q.trim().toLowerCase();
+    const term = asked.trim().toLowerCase();
+    const initials = chosungRegex(term);
     return (all ?? []).filter(
       (u) =>
         (!role || u.role === role) &&
         (!state || u.state === state) &&
-        (!term || nameOf(u).toLowerCase().includes(term)),
+        (!term || nameOf(u).toLowerCase().includes(term) || initials?.test(plainName(nameOf(u)))),
     );
-  }, [all, q, role, state]);
+  }, [all, asked, role, state]);
   // 고른 것은 지금 보이는 것뿐이다. 찾기 조건을 바꾸면 고른 것을 푼다.
   const picked = shown.filter((u) => selected.has(u.id));
   // 앞에서 고른 역할이 남아 있으면 다음에 고른 사람을 잘못 올리기 쉽다.
