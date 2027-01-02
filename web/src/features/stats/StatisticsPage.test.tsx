@@ -1692,6 +1692,37 @@ describe("전체 찾기에서 찾을 말을 들고 왔을 때(#103)", () => {
     expect(search()).toHaveValue("");
   });
 
+  it("판을 본 뒤 다른 말로 찾았다가 뒤로 가면, 그때 찾던 말과 목록이 돌아온다", async () => {
+    const user = userEvent.setup();
+    const calls = base(staffMe());
+    const router = await arrive(calls, "/records");
+    await openPanel(user);
+    await act(() => router.navigate("/records", { state: { find: "김하늘" } }));
+    await waitFor(() => expect(search()).toHaveValue("김하늘"));
+    await act(() => router.navigate(-1));
+    expect(router.state.location.pathname).toBe("/records/7");
+    await waitFor(() => expect(search()).toHaveValue("홍길동"));
+    await act(() => router.navigate(-1));
+    expect(router.state.location.pathname).toBe("/records");
+    await waitFor(() => expect(lastCall(calls, "/api/stats/provisions")!.url.searchParams.get("q")).toBe("홍길동"));
+    expect(search()).toHaveValue("홍길동");
+  });
+
+  it("막 바꿔 친 말이 아직 반영되기 전에 기간을 바꿔도, 칸에 없는 말로 묻지 않는다", async () => {
+    const user = userEvent.setup();
+    const calls = base(staffMe());
+    await arrive(calls, "/records/visits");
+    await user.clear(search());
+    await user.type(search(), "김");
+    await user.click(screen.getByRole("radio", { name: "지난 달" }));
+    expect(search()).toHaveValue("");
+    await act(() => new Promise<void>((ok) => setTimeout(ok, 400)));
+    const moved = calls.filter((c) => c.url.pathname === "/api/stats/visits").map((c) => [c.url.searchParams.get("from"), c.url.searchParams.get("q") ?? ""]);
+    const from = moved.at(-1)![0];
+    expect(from).not.toBe(moved[0]![0]);
+    expect(moved.filter(([f]) => f === from).map(([, q]) => q)).toEqual([""]);
+  });
+
   it("판을 여닫아도 그사이 바꾼 말을 되돌리지 않고, 뒤로 가기로 돌아오면 들고 온 말로 다시 연다", async () => {
     const user = userEvent.setup();
     const calls = base(staffMe());

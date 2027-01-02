@@ -489,6 +489,28 @@ describe("전체 찾기(Ctrl+K)", () => {
     expect(options()[1]).toBe("상품에서 ‘권’ 찾기");
   });
 
+  it("이름이 맞는 상품이 있으면, 다른 칸이 맞아 나온 고객보다 먼저다. Enter도 그 상품을 연다", async () => {
+    const { calls } = mockFetch({
+      "GET /api/me": () => ({ body: staff() }),
+      ...none,
+      "GET /api/customers?q=*": () => ({ body: { customers: [cust({ id: 3, name: "가람" })], total: 1, page: 1, pageSize: 20 } }),
+      "GET /api/products/6": () => ({ status: 404, body: { error: "NOT_FOUND", message: "없는 상품이에요." } }),
+      "GET /api/products/search?q=*": () => ({
+        body: { products: ["문화 상품", "도서 상품", "생활 상품", "간식 상품", "행사 상품", "상품권 지갑"].map((name, i) => ({ id: i + 1, name, category: "", price: 1, barcode: null })), total: 6 },
+      }),
+    });
+    renderApp();
+    await screen.findByRole("navigation", { name: "메뉴" });
+    ctrlK();
+    await userEvent.type(await finder(), "상품권");
+    await waitFor(() => expect(options().length).toBeGreaterThan(6));
+    expect(options()[0]).toContain("상품권 지갑");
+    expect(options().findIndex((o) => o.includes("가람"))).toBeGreaterThan(4);
+    expect(screen.getByRole("group", { name: "탭에서 찾기" })).toBeInTheDocument();
+    await userEvent.keyboard("{Enter}");
+    await waitFor(() => expect(calls.some((c) => c.url === "/api/products/6")).toBe(true));
+  });
+
   it("초성은 여기서 찾지 않는다. 더 보기로 연 목록도 같다(#104)", async () => {
     const { calls } = mockFetch({
       "GET /api/me": () => ({ body: staff() }),

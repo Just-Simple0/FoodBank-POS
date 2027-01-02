@@ -246,8 +246,11 @@ function Finder({ manager, onChoose }: { manager: boolean; onChoose: (item: Item
 
   const groups = useMemo(() => {
     const out: { name: string; count: number | null; items: Item[]; empty?: string; loading?: boolean; failed?: boolean }[] = [];
+    /** 적은 말이 통째로 든 이름. 탭에서 찾기와 겹칠 수 있는 말(‘상품권’ 등)이면 이런 결과가 늘 맨 앞이다. */
+    const isNamed = (x: { name: string }) => squash(x.name).includes(squash(typed));
+    const namedFirst = <T extends { name: string }>(xs: T[]) => (finds.length ? [...xs.filter(isNamed), ...xs.filter((x) => !isNamed(x))] : xs);
     if (showData) {
-      const ci: Item[] = custList.slice(0, PER_GROUP).map((c) => ({ kind: "customer", key: `c${c.id}`, customer: c }));
+      const ci: Item[] = namedFirst(custList).slice(0, PER_GROUP).map((c) => ({ kind: "customer", key: `c${c.id}`, customer: c }));
       if (custTotal > PER_GROUP) ci.push({ kind: "more", key: "more-c", what: "customers", label: typed });
       out.push({
         name: "고객",
@@ -258,7 +261,7 @@ function Finder({ manager, onChoose }: { manager: boolean; onChoose: (item: Item
         loading: !custData && !custFailed,
         failed: custFailed,
       });
-      const pi: Item[] = prodList.slice(0, PER_GROUP).map((p) => ({ kind: "product", key: `p${p.id}`, product: p }));
+      const pi: Item[] = namedFirst(prodList).slice(0, PER_GROUP).map((p) => ({ kind: "product", key: `p${p.id}`, product: p }));
       if (prodTotal > pi.length) pi.push({ kind: "more", key: "more-p", what: "products", label: typed });
       out.push({
         name: "상품",
@@ -273,14 +276,13 @@ function Finder({ manager, onChoose }: { manager: boolean; onChoose: (item: Item
     if (!showData) return out;
     // 결과가 있는 묶음을 먼저, 없는 묶음은 뒤로(순서는 고객 → 상품 → 화면).
     const found = out.filter((g) => g.items.length);
+    const none = out.filter((g) => !g.items.length && g.name !== "화면");
     if (finds.length) {
-      const g = { name: "탭에서 찾기", count: null, items: finds.map((f): Item => ({ kind: "find", key: `f${f.screen.to}`, ...f })) };
-      // 적은 말이 통째로 든 이름이 있으면(‘상품권’ 등) 그것을 찾는 것이 먼저다.
-      const named = [...custList, ...prodList].some((x) => squash(x.name).includes(squash(typed)));
-      if (named) found.push(g);
-      else found.unshift(g);
+      const g: (typeof out)[number] = { name: "탭에서 찾기", count: null, items: finds.map((f): Item => ({ kind: "find", key: `f${f.screen.to}`, ...f })) };
+      const named = found.filter((f) => (f.name === "고객" && custList.some(isNamed)) || (f.name === "상품" && prodList.some(isNamed)));
+      return named.length ? [...named, ...found.filter((f) => !named.includes(f)), g, ...none] : [g, ...found, ...none];
     }
-    return [...found, ...out.filter((g) => !g.items.length && g.name !== "화면")];
+    return [...found, ...none];
   }, [showData, custData, custList, custTotal, prodData, prodList, prodTotal, screens, finds, custFailed, prodFailed, typed, manager]);
 
   const items = useMemo(() => groups.flatMap((g) => g.items), [groups]);
@@ -420,9 +422,9 @@ function Finder({ manager, onChoose }: { manager: boolean; onChoose: (item: Item
           )}
           <div id={`${id}-list`} role="listbox" aria-label="찾은 것" className={cn("min-h-0 flex-1 overflow-y-auto overscroll-contain", nothing && "hidden")}>
             {!nothing &&
-              groups.map((g) => (
-                <div key={g.name} role="group" aria-labelledby={`${id}-g-${g.name}`}>
-                  <p id={`${id}-g-${g.name}`} className="px-3 pt-2.5 pb-1 text-[12.5px] font-bold text-mut">
+              groups.map((g, n) => (
+                <div key={g.name} role="group" aria-labelledby={`${id}-g${n}`}>
+                  <p id={`${id}-g${n}`} className="px-3 pt-2.5 pb-1 text-[12.5px] font-bold text-mut">
                     {g.name}
                     {g.count !== null && <span className="num"> {g.count > 99 ? "99+" : g.count}</span>}
                   </p>

@@ -15,6 +15,8 @@ import { useSearchAgain } from "../../lib/useSearchAgain";
 
 const EMPTY_SEARCH: SearchParams = { q: "", field: "", exact: false };
 
+const both = (s: SearchParams) => ({ draft: s, search: s });
+
 /**
  * 표 하나의 검색·정렬·쪽 상태. 검색어는 잠깐 멈췄을 때 반영한다.
  * 조건이 바뀌면 첫 쪽으로. 기간을 바꿀 때는 resetForPeriod로 검색도 비운다(예전 앱과 같음).
@@ -22,8 +24,9 @@ const EMPTY_SEARCH: SearchParams = { q: "", field: "", exact: false };
  */
 export function useListState<S extends string>(list: QueryKey, defaultSort: S, defaultDir: "asc" | "desc" = "asc") {
   const [find] = useState(useFindText());
-  const [draft, setDraft] = useState<SearchParams>({ ...EMPTY_SEARCH, q: find });
-  const [search, setSearch] = useState<SearchParams>(draft);
+  /** draft는 칸에 적힌 것, search는 지금 찾는 것. 한꺼번에 비울 때 둘이 어긋나지 않게 함께 둔다. */
+  const [{ draft, search }, setTerms] = useState<{ draft: SearchParams; search: SearchParams }>(() => both({ ...EMPTY_SEARCH, q: find }));
+  const setSearch = (next: SearchParams) => setTerms((t) => ({ ...t, search: next }));
   const [sort, setSort] = useState<{ id: S; dir: "asc" | "desc" }>({ id: defaultSort, dir: defaultDir });
   const [page, setPage] = useState(1);
   const [pageSize, setPageSize] = useState<number>(20);
@@ -36,7 +39,7 @@ export function useListState<S extends string>(list: QueryKey, defaultSort: S, d
     const t = setTimeout(
       () => {
         fresh.forget(next.q);
-        setSearch(next);
+        setTerms((t) => ({ ...t, search: next }));
         setPage(1);
       },
       next.q !== search.q ? searchDelay(next.q) : 0,
@@ -59,7 +62,7 @@ export function useListState<S extends string>(list: QueryKey, defaultSort: S, d
   const sorting: SortingState = [{ id: sort.id, desc: sort.dir === "desc" }];
   return {
     draft,
-    setDraft: (patch: Partial<SearchParams>) => setDraft((d) => ({ ...d, ...patch })),
+    setDraft: (patch: Partial<SearchParams>) => setTerms((t) => ({ ...t, draft: { ...t.draft, ...patch } })),
     search,
     /** 내려받기 등에서 아직 반영 전인 검색어까지 쓰려고. */
     flush: () => flush().next,
@@ -68,15 +71,12 @@ export function useListState<S extends string>(list: QueryKey, defaultSort: S, d
       if (!flush().changed) fresh.again();
     },
     resetSearch: () => {
-      setDraft(EMPTY_SEARCH);
-      setSearch(EMPTY_SEARCH);
+      setTerms(both(EMPTY_SEARCH));
       setPage(1);
     },
     /** 기간을 바꿀 때. 전체 찾기에서 들고 온 말은 둔다: 처음 기간에 없으면 기간을 바꿔 그 말을 찾는 것이다. */
     resetForPeriod: () => {
-      const keep = (s: SearchParams): SearchParams => (s.q === find ? { ...EMPTY_SEARCH, q: find } : EMPTY_SEARCH);
-      setDraft(keep);
-      setSearch(keep);
+      setTerms((t) => both(t.draft.q.trim() === find ? { ...EMPTY_SEARCH, q: find } : EMPTY_SEARCH));
       setPage(1);
     },
     sort,

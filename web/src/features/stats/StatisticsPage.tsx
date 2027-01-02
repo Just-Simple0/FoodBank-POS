@@ -5,7 +5,7 @@ import { TabPanel } from "../../components/Curtain";
 import { PageHeader } from "../../components/PageHeader";
 import { PageTab, PageTabList } from "../../components/PageTabs";
 import { FillPage } from "../../components/SidePanel";
-import { useFindKey } from "../../lib/useFind";
+import { FindText, useFindVisit } from "../../lib/useFind";
 import { NotFound } from "../../pages/NotFound";
 import { LifeloveTab } from "./LifeloveTab";
 import { ProvisionsTab } from "./ProvisionsTab";
@@ -25,9 +25,9 @@ const TABS = [
 export function StatisticsPage() {
   const manager = useActiveMe().user.role === "manager";
   const navigate = useNavigate();
-  const findKey = useFindKey();
   const sub = useMatch("/records/:sub")?.params.sub;
   const tab = TABS.find((t) => t.id === sub) ?? TABS[0];
+  const find = useFindVisit(tab.id);
   const openId = sub !== undefined && /^[1-9]\d{0,14}$/.test(sub) ? Number(sub) : null;
   if (sub !== undefined && tab.id !== sub && openId === null) return <NotFound />;
 
@@ -55,7 +55,9 @@ export function StatisticsPage() {
         <div className="flex min-h-0 flex-1 flex-col gap-3.5">
           <StatCards />
           <TabPanel value={tab.id} shape={manager ? (`records/${tab.id}` as const) : (`records/${tab.id}/staff` as const)} className="flex min-h-0 flex-1 flex-col">
-            {tab.id === "provisions" ? <ProvisionsTab key={findKey} manager={manager} openId={openId} /> : tab.id === "visits" ? <VisitsTab key={findKey} manager={manager} /> : <LifeloveTab key={findKey} manager={manager} />}
+            <FindText value={find.text}>
+              {tab.id === "provisions" ? <ProvisionsTab key={find.id} manager={manager} openId={openId} /> : tab.id === "visits" ? <VisitsTab key={find.id} manager={manager} /> : <LifeloveTab key={find.id} manager={manager} />}
+            </FindText>
           </TabPanel>
         </div>
       </Tabs.Root>
