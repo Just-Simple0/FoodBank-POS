@@ -114,6 +114,12 @@ describe("초성 찾기 API", () => {
     const found = await get("/api/products/search", { q: "ㄹㅁ", chosung: 1 });
     assert.deepEqual([names(found.products), found.total], [["소라맛", "신 라면", "쌀라면"], 3]);
     assert.deepEqual(await get("/api/products/search", { q: "ㄹㅁ" }), { products: [], total: 0 });
+    // 띄어 적어도 이름 찾기에 나온 상품과 상품 탭의 수가 같다.
+    for (const q of ["ㅅㄹ ㅁ", "ㅅ ㄹㅁ", "신 ㄹㅁ", "신 라"]) {
+      const some = await get("/api/products/search", { q, chosung: 1 });
+      assert.ok(some.total > 0, q);
+      assert.deepEqual([names(some.products), some.total], [names((await get("/api/products", { q, chosung: 1 })).products), some.products.length], q);
+    }
   });
 
   it("기록의 세 표는 고객·품목·처리자 이름에서. 정확히 일치면 이름 전체가 맞을 때만", async () => {

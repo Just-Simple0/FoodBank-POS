@@ -141,7 +141,9 @@ function listFilter(f: z.infer<typeof filterQuery>): { where: string; params: un
   }
   if (f.dup === "1") conds.push(DUP_SQL);
   if (f.nobc === "1") conds.push(NO_BARCODE_SQL);
-  for (const t of f.q.split(/\s+/).filter(Boolean).slice(0, 5)) {
+  const words: string[] = [];
+  const terms = f.q.split(/\s+/).filter(Boolean);
+  for (const t of terms.slice(0, 5)) {
     params.push(escapeLike(t.toLowerCase()));
     const p = `$${params.length}`;
     const ors = [`lower(p.name) LIKE '%' || ${p} || '%'`, `lower(p.category) LIKE '%' || ${p} || '%'`];
@@ -151,8 +153,12 @@ function listFilter(f: z.infer<typeof filterQuery>): { where: string; params: un
       params.push(initials);
       ors.push(chosungSql("p.name", `$${params.length}`));
     }
-    conds.push(`(${ors.join(" OR ")})`);
+    words.push(`(${ors.join(" OR ")})`);
   }
+  // ‘ㅅㄹ ㅂ’처럼 띄어 적은 초성은 이어 붙여서도 본다. 이름 찾기(/search)에 나온 상품이 여기에도 늘 있게.
+  const whole = f.chosung && terms.length > 1 ? chosungPattern(f.q) : null;
+  if (whole) params.push(whole);
+  if (words.length) conds.push(whole ? `((${words.join(" AND ")}) OR ${chosungSql("p.name", `$${params.length}`)})` : words.join(" AND "));
   return { where: conds.length ? conds.join(" AND ") : "TRUE", params };
 }
 
