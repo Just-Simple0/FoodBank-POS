@@ -84,6 +84,8 @@ const AUDIT_TYPE_LABEL: Record<string, string> = {
   product_deleted: "상품 삭제",
   product_import: "상품 엑셀 올리기",
   category_policies_updated: "분류 정책 변경",
+  category_merged: "분류 합치기",
+  category_renamed: "분류 이름 바꾸기",
   provision_created: "물품 제공",
   provision_exchanged: "교환",
   provision_note_changed: "제공 비고 수정",
@@ -573,6 +575,11 @@ export function auditDetail(l: AuditLog): string {
       return (Array.isArray(d.fields) ? d.fields : [])
         .map((f) => `${ownLabel(PRODUCT_FIELD_LABEL, f) ?? str(f)} ${shown(obj(d.before)[str(f)])} → ${shown(obj(d.after)[str(f)])}`)
         .join(", ");
+    case "category_merged":
+    case "category_renamed": {
+      const from = (Array.isArray(d.from) ? d.from : []).map((f) => str(obj(f).category)).filter((c) => c !== d.to);
+      return `${from.join(", ")} → ${str(d.to)} · 상품 ${formatCount(Number(d.products) || 0)}개`;
+    }
     case "product_deleted":
       return str(d.name);
     case "records_purged":

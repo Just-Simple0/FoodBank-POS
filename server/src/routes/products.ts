@@ -9,7 +9,7 @@ import { tidyName, tidyNameSql } from "../customer-data.js";
 import type { Pool, Queryable } from "../db.js";
 import { readSnapshot, withTx } from "../db.js";
 import { HttpError } from "../errors.js";
-import { requireAccess, type AccessDeps } from "../gate.js";
+import { requireAccess, requireManager, type AccessDeps } from "../gate.js";
 import { idParam, list } from "../input.js";
 import { CATEGORY_MAX, COLUMN, diffProduct, productInput, tidyBarcode, type ProductFields } from "../product-data.js";
 import { text } from "../text.js";
@@ -23,6 +23,7 @@ import {
   sameProductSummary,
 } from "../product-import.js";
 import { isEan13 } from "../points.js";
+import { stillManager } from "../still-manager.js";
 import { storeBarcodeMaker } from "../store-barcode.js";
 
 interface ProductRow {
@@ -583,15 +584,24 @@ export function productsRouter(pool: Pool, deps: AccessDeps): Router {
 
 /** 새 분류 이름은 정리하고 30자까지. 이미 있는 분류(상품이나 정책에 있는 글자)는 그대로 받는다. */
 const newCategory = text().pipe(z.string().transform(tidyName).pipe(z.string().min(1, "분류가 비어 있어요.").max(CATEGORY_MAX)));
-const policyInput = z.object({
-  category: text().pipe(z.string().min(1).max(200)),
+const knownCategory = text().pipe(z.string().min(1).max(200));
+const policyRule = z.object({
   mode: z.enum(["category", "price"]),
   limit: z.number().int().min(1).max(999),
   active: z.boolean(),
 });
+const policyInput = policyRule.extend({ category: knownCategory });
 const policiesBody = z.object({
   version,
   policies: list(policyInput, 0, 500),
+});
+const mergeBody = z.object({
+  version,
+  /** 합칠 분류(남길 이름이 이미 있는 분류면 그것도)와 화면이 본 상품 수. 하나면 이름 바꾸기다. */
+  from: list(z.object({ category: knownCategory, products: z.number().int().min(0) }), 1, 500),
+  to: newCategory,
+  /** 남길 한도. 합칠 분류 가운데 하나의 것이거나 null(한도 없음). */
+  policy: policyRule.nullable(),
 });
 
 interface PolicyDbRow {
@@ -602,19 +612,23 @@ interface PolicyDbRow {
   updated_at: string;
 }
 
-/** 정책 관리 화면용: 상품에 쓰인 분류와 정책이 있는 분류를 모두, 상품 수와 함께. version은 정책 전체의 판. */
+/**
+ * 정책 관리 화면용: 상품에 쓰인 분류와 정책이 있는 분류를 모두, 상품 수와 함께. version은 정책 전체의 판.
+ * 정책이 없는 분류끼리 합치거나 이름을 바꿔도 판이 달라지게 마지막 합치기의 번호를 넣는다(없어진 분류에 정책을 새로 저장하지 않게).
+ */
 async function policyBoard(db: Queryable) {
-  const [{ rows: policies }, { rows: cats }] = await Promise.all([
+  const [{ rows: policies }, { rows: cats }, { rows: merged }] = await Promise.all([
     db.query<PolicyDbRow>(
       'SELECT category, mode, limit_qty, active, updated_at::text AS updated_at FROM category_policies ORDER BY category COLLATE "C"',
     ),
     db.query<{ category: string; n: number }>("SELECT category, count(*) AS n FROM products WHERE category <> '' GROUP BY category"),
+    db.query<{ id: number | null }>("SELECT max(id) AS id FROM audit_logs WHERE type IN ('category_merged', 'category_renamed')"),
   ]);
   const counts = new Map(cats.map((c) => [c.category, c.n]));
   const byCat = new Map(policies.map((p) => [p.category, p]));
   const all = [...new Set([...counts.keys(), ...byCat.keys()])].sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
   const version = createHash("sha256")
-    .update(JSON.stringify(policies.map((p) => [p.category, p.mode, p.limit_qty, p.active, p.updated_at])))
+    .update(JSON.stringify([merged[0]!.id, ...policies.map((p) => [p.category, p.mode, p.limit_qty, p.active, p.updated_at])]))
     .digest("base64url");
   return {
     version,
@@ -630,7 +644,11 @@ async function policyBoard(db: Queryable) {
   };
 }
 
-export function categoryPoliciesRouter(pool: Pool, deps: AccessDeps): Router {
+/** 같은 한도인지. null은 한도 없음. */
+const samePolicy = (a: z.infer<typeof policyRule> | null, b: z.infer<typeof policyRule> | null) =>
+  a === b || (a !== null && b !== null && a.mode === b.mode && a.limit === b.limit && a.active === b.active);
+
+export function categoryPoliciesRouter(pool: Pool, deps: AccessDeps, now: () => Date): Router {
   const r = Router();
   r.use(requireAccess(deps));
   r.get("/", async (_req, res) => {
@@ -674,6 +692,50 @@ export function categoryPoliciesRouter(pool: Pool, deps: AccessDeps): Router {
       await audit(c, "category_policies_updated", actor, {
         changed: changed.map((p) => ({ category: p.category, mode: p.mode, limit: p.limit, active: p.active })),
         removed,
+      });
+      return policyBoard(c);
+    });
+    res.json(board);
+  });
+
+  // 분류를 하나로 합치거나 이름을 바꾼다(#113, 책임자만). 상품의 분류와 정책을 한 트랜잭션으로 옮기고, 지난 제공 기록은 그대로 둔다.
+  // 화면이 본 판(version)과 상품 수가 지금과 다르면 막는다. 이미 있는 이름인데 from에 없으면 화면이 그 분류를 못 본 것이라 역시 막는다.
+  r.post("/merge", requireManager(), async (req, res) => {
+    const body = mergeBody.parse(req.body);
+    const board = await withTx(pool, async (c) => {
+      await stillManager(c, req.access!, now());
+      // 정책 표를 먼저(정책 저장과 같음). 상품 표는 엑셀 반영처럼 잠가, 세고 옮기는 사이에 상품이 끼어들지 않게 한다.
+      await c.query("LOCK TABLE category_policies IN SHARE ROW EXCLUSIVE MODE");
+      await c.query("LOCK TABLE products IN SHARE ROW EXCLUSIVE MODE");
+      const cur = await policyBoard(c);
+      const sent = new Map(body.from.map((f) => [f.category, f.products]));
+      const from = cur.categories.filter((x) => sent.has(x.category));
+      if (
+        cur.version !== body.version ||
+        from.length !== sent.size ||
+        from.some((x) => x.products !== sent.get(x.category)) ||
+        cur.categories.some((x) => x.category === body.to && !sent.has(x.category)) ||
+        !from.some((x) => samePolicy(x.policy, body.policy))
+      ) {
+        throw stale();
+      }
+      const names = [...sent.keys()];
+      if (names.length === 1 && names[0] === body.to) throw new HttpError(400, "NO_CHANGES", "바뀐 내용이 없어요.");
+      const { rows: moved } = await c.query<{ id: number }>(
+        "UPDATE products SET category = $1, updated_at = now() WHERE category = ANY($2::text[]) AND category <> $1 RETURNING id",
+        [body.to, names],
+      );
+      await c.query("DELETE FROM category_policies WHERE category = ANY($1::text[])", [names]);
+      if (body.policy) {
+        await c.query("INSERT INTO category_policies(category, mode, limit_qty, active) VALUES ($1, $2, $3, $4)", [body.to, body.policy.mode, body.policy.limit, body.policy.active]);
+      }
+      // 잘못 합쳤을 때 어느 상품이었는지 찾을 수 있게 번호를 남긴다.
+      await audit(c, names.length === 1 ? "category_renamed" : "category_merged", req.access!.user.tailscale_login, {
+        from,
+        to: body.to,
+        policy: body.policy,
+        products: moved.length,
+        product_ids: moved.map((p) => p.id).sort((a, b) => a - b),
       });
       return policyBoard(c);
     });

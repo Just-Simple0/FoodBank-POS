@@ -6,6 +6,8 @@ import { Button } from "../../components/Button";
 import { ComboArrow, comboClass, Field, inputClass } from "../../components/Field";
 import { Icon } from "../../components/Icon";
 import { toastError } from "../../components/toast";
+import { alikeCategories, markSpaces, tidyCategory } from "../../lib/category";
+import { josa } from "../../lib/josa";
 import { isEan13 } from "../../lib/points";
 import { tidyBarcode, type ProductErrors, type ProductForm } from "./validate";
 
@@ -15,6 +17,42 @@ export const productFieldId = (uid: string, k: keyof ProductForm) => `${uid}-${k
 
 /** 비어 있는 꼭 적는 칸(이름 → 점수 → 바코드). */
 const firstEmpty = (f: ProductForm) => (["name", "price", "barcode"] as const).find((k) => f[k].trim() === "");
+
+/** 지금 없는 분류를 적었을 때의 물음. 물품 제공의 새 상품 등록 칸과 같이 쓴다. all이 없으면 분류 목록을 아직 받지 못한 것이다. */
+export function NewCategoryAsk({ category, all }: { category: string; all: readonly string[] | undefined }) {
+  // 묻는 사이 목록을 받아 보니 있는 분류면 더 물을 것이 없다.
+  if (all?.includes(category)) return null;
+  const alike = alikeCategories(category, all ?? []).slice(0, 3);
+  return (
+    <p className="keep-lines flex items-start gap-[5px] text-[13px] font-semibold text-warn">
+      <Icon name="alert" size={14} className="mt-[3px]" />
+      {all
+        ? `${josa(`‘${category}’`, "은/는")} 아직 없는 분류예요.${alike.length ? ` 있는 분류: ${alike.map(markSpaces).join(", ")}.` : ""}\n새 분류로 만들려면 한 번 더 누르고, 아니면 분류를 고쳐 주세요.`
+        : `분류 목록을 받지 못해, ${josa(`‘${category}’`, "이/가")} 이미 있는 분류인지 확인하지 못했어요.\n이대로 저장하려면 한 번 더 누르고, 아니면 분류를 고쳐 주세요.`}
+    </p>
+  );
+}
+
+/**
+ * 비슷한 분류가 있는데 새 분류를 적었으면 저장하기 전에 한 번 묻는다(#113). 그대로 한 번 더 누르면 지나간다.
+ * 비슷한 것이 없으면 묻지 않는다: 상품 탭에서는 새 분류를 만드는 일이 흔하다. 분류 목록을 아직 받지 못했으면 견줄 수 없으니 묻고, 다시 받아 본다.
+ */
+export function useCategoryAsk() {
+  const { data: categories, refetch } = useCategories();
+  const [asked, setAsked] = useState<string | null>(null);
+  return {
+    asked,
+    /** 물었으면 true. base는 불러온 분류(그대로 두면 묻지 않는다). */
+    ask(typed: string, base?: string): boolean {
+      const category = tidyCategory(typed);
+      if (!category || typed === base || category === asked) return false;
+      if (!categories) void refetch();
+      else if (categories.includes(category) || alikeCategories(category, categories).length === 0) return false;
+      setAsked(category);
+      return true;
+    },
+  };
+}
 
 /** 상품 칸 넷과 「바코드 만들기」. 상품 추가·정보 판과 저장 전 점검의 펼친 줄이 같이 쓴다. */
 export function ProductFields({
@@ -28,6 +66,7 @@ export function ProductFields({
   onScanFirst,
   onScan,
   kept = false,
+  askedCategory = null,
 }: {
   uid: string;
   form: ProductForm;
@@ -44,6 +83,8 @@ export function ProductFields({
   onScan?: () => void;
   /** 분류가 앞 건의 값을 이어 쓴 것인지. */
   kept?: boolean;
+  /** 새로 만들지 물은 분류(useCategoryAsk). 칸이 그대로인 동안 물음을 보여 준다. */
+  askedCategory?: string | null;
 }) {
   const categories = useCategories();
   const [making, setMaking] = useState(false);
@@ -150,6 +191,9 @@ export function ProductFields({
             className={inputClass(!!errors.price, "num")}
           />
         </Field>
+      </div>
+      <div role="status" className="empty:hidden">
+        {askedCategory !== null && askedCategory === tidyCategory(form.category) && <NewCategoryAsk category={askedCategory} all={categories.data} />}
       </div>
       <div className="flex items-start gap-3.5">
         <div className="min-w-0 flex-1">

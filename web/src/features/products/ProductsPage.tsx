@@ -79,7 +79,7 @@ function Products({ sub }: { sub: NonNullable<Sub> }) {
         />
         <TabPanel value={page === "policies" ? "policies" : "list"} shape={page === "policies" ? "policies" : "products"} className="flex min-h-0 flex-1 flex-col gap-3.5">
           {page === "policies" ? (
-            <PoliciesTab onProducts={() => go("list")} />
+            <PoliciesTab manager={manager} onProducts={() => go("list")} />
           ) : sub.kind === "import" ? (
             <ProductImportPage onClose={backToList} />
           ) : sub.kind === "print-barcodes" ? (

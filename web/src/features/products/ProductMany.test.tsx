@@ -91,6 +91,10 @@ describe("상품 여러 개 이어서 추가(#38)", () => {
     expect(screen.queryByText("앞과 같게")).not.toBeInTheDocument();
     await user.type(input("바코드"), B);
     await user.keyboard(CTRL_ENTER);
+    // 비슷한 분류가 있는 새 분류라 한 번 묻는다. 그대로 한 번 더 누르면 지나간다
+    expect(screen.getByText(/‘신선!’은\(는\) 아직 없는 분류예요. 있는 분류: 신선\./)).toBeInTheDocument();
+    expect(input("분류")).toHaveFocus();
+    await user.keyboard(CTRL_ENTER);
 
     // 점검: 지금 적던 것까지. 처음 커서는 주 단추
     await screen.findByRole("complementary", { name: "추가할 상품 점검" });
