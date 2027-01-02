@@ -376,6 +376,12 @@ export async function nightlyDue(pool: Pool, now: Date, envAt: number): Promise<
 /** 예정에서 이만큼 지나도 시도가 없으면 놓친 것이다: 확인하는 간격 10분에, 다른 백업이 끝나기를 기다리는 시간까지 넉넉히. */
 const MISSED_AFTER_MS = 30 * 60_000;
 
+/** 이 서버의 DB를 처음 만든 때. */
+async function installedAt(db: Queryable): Promise<number> {
+  const { rows } = await db.query<{ at: Date }>("SELECT min(applied_at) AS at FROM schema_migrations");
+  return rows[0]!.at.getTime();
+}
+
 /** 오늘 화면과 데이터 관리가 함께 쓰는 마지막 자동 백업의 결과. */
 export interface AutoBackupStatus {
   /** 매일 백업하는 시각 "HH:MM"(한국 시간). 이 서버에 자동 백업을 설정하지 않았으면 null. */
@@ -404,14 +410,14 @@ export async function autoBackupStatus(db: Queryable, now: Date, envAt: number |
   const lastOk = rows.find((r) => r.ok);
   if (lastOk) out.last = { at: lastOk.started_at.toISOString(), size: lastOk.size };
   const owed = owedSlot(now, time, { last: last?.started_at ?? null, lastOk: lastOk?.started_at ?? null });
-  // 막 바꾼 시각이 이미 지난 때면, 바꾼 때부터 다음 확인을 기다린다.
-  const since = owed && Math.max(owed.getTime(), time.changedAt?.getTime() ?? 0);
+  // 막 바꾼 시각이 이미 지난 때면, 바꾼 때부터 다음 확인을 기다린다. 한 번도 한 적이 없으면 설치한 때부터 센다(막 설치하고 놓쳤다고 하지 않게).
+  const since = owed && Math.max(owed.getTime(), time.changedAt?.getTime() ?? 0, last ? 0 : await installedAt(db));
   if (await runningSince(db)) out.state = "running";
-  else if (!last) out.state = "none";
   else if (since && now.getTime() - since >= MISSED_AFTER_MS) {
     out.state = "missed";
     out.missed = owed.toISOString();
-  } else if (last.ok) out.state = "ok";
+  } else if (!last) out.state = "none";
+  else if (last.ok) out.state = "ok";
   else {
     out.state = "failed";
     out.fail = { at: last.started_at.toISOString(), reason: last.reason };

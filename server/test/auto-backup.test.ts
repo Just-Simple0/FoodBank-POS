@@ -464,6 +464,18 @@ describe("화면에서 정한 시각과 마지막 결과(#106)", () => {
     assert.deepEqual(await state("12-17 09:00"), ["missed", kst("12-16 17:10").toISOString(), ok]);
   });
 
+  it("한 번도 백업하지 못했으면, 설치한 뒤로 30분이 지나야 놓쳤다고 한다", async () => {
+    const was = (await pool.query<{ version: string; applied_at: Date }>("SELECT version, applied_at FROM schema_migrations")).rows;
+    const state = async (now: string) => (await autoBackupStatus(pool, kst(now), 1030)).state;
+    try {
+      await pool.query("UPDATE schema_migrations SET applied_at = $1", [kst("12-16 10:00")]);
+      assert.deepEqual([await state("12-16 10:29"), await state("12-16 10:30")], ["none", "missed"]);
+      assert.deepEqual([await state("12-16 17:30"), await state("12-16 17:40")], ["none", "missed"]);
+    } finally {
+      for (const m of was) await pool.query("UPDATE schema_migrations SET applied_at = $2 WHERE version = $1", [m.version, m.applied_at]);
+    }
+  });
+
   it("이미 지난 시각으로 막 바꿨을 때는 다음 확인을 기다리는 동안 놓쳤다고 하지 않는다", async () => {
     await add(kst("12-15 17:12"), true, { size: 100 });
     await set("09:00", kst("12-16 10:00"));
