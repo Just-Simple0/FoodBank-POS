@@ -731,6 +731,208 @@ describe("분류 정책", () => {
   });
 });
 
+describe("분류 합치기·이름 바꾸기(#113)", () => {
+  type Policy = { mode: "category" | "price"; limit: number; active: boolean } | null;
+  type Board = { version: string; categories: { category: string; products: number; policy: Policy }[] };
+  const policy = (category: string, limit: number, mode = "category", active = true) =>
+    pool.query("INSERT INTO category_policies(category, mode, limit_qty, active) VALUES ($1, $2, $3, $4)", [category, mode, limit, active]);
+  const boardNow = async (): Promise<Board> => (await as(staff).get("/api/category-policies/board")).body;
+  /** 화면처럼, 본 판과 상품 수를 그대로 보낸다. policy를 주지 않으면 남길 분류의 것. */
+  const body = (b: Board, from: string[], to: string, pick?: Policy) => {
+    const rows = from.map((f) => b.categories.find((c) => c.category === f)!);
+    return { version: b.version, from: rows.map((c) => ({ category: c.category, products: c.products })), to, policy: pick === undefined ? (rows.find((c) => c.category === to) ?? rows[0]!).policy : pick };
+  };
+  const merge = (b: object, who = manager) => as(who).post("/api/category-policies/merge", b);
+  const categoriesOf = async () => (await pool.query<{ category: string }>("SELECT category FROM products ORDER BY id")).rows.map((x) => x.category);
+
+  it("상품과 정책을 한 번에 옮기고, 판과 감사 기록을 남긴다. 담당자는 못 한다", async () => {
+    const a = await product("매운 라면", 1, "라면");
+    const b = await product("순한 라면", 1, "라면류");
+    const c = await product("컵라면", 1, "라 면");
+    const other = await product("두유", 1, "음료");
+    await policy("라면", 2);
+    await policy("라 면", 3, "price");
+    const before = new Map(await Promise.all([a, b, c, other].map(async (id) => [id, await versionOf(id)] as const)));
+    const board = await boardNow();
+    const req = body(board, ["라면", "라면류", "라 면"], "라면");
+
+    const denied = await merge(req, staff);
+    assert.equal(denied.status, 403);
+    assert.equal(denied.body.error, "MANAGER_ONLY");
+    assert.deepEqual(await categoriesOf(), ["라면", "라면류", "라 면", "음료"]);
+
+    const r = await merge(req);
+    assert.equal(r.status, 200, JSON.stringify(r.body));
+    assert.deepEqual(r.body.categories, [
+      { category: "라면", products: 3, policy: { mode: "category", limit: 2, active: true } },
+      { category: "음료", products: 1, policy: null },
+    ]);
+    assert.notEqual(r.body.version, board.version);
+    // 바뀐 상품만 판이 달라진다. 다른 PC에서 그 상품을 고치던 사람은 보통 때처럼 STALE
+    assert.equal(await versionOf(a), before.get(a));
+    assert.equal(await versionOf(other), before.get(other));
+    assert.notEqual(await versionOf(b), before.get(b));
+    const late = await as(staff).patch(`/api/products/${b}`, { version: before.get(b), product: { name: "순한 라면 큰 것", category: "라면류", price: 1, barcode: B1 } });
+    assert.equal(late.status, 409);
+    assert.equal(late.body.error, "STALE");
+
+    const { rows } = await pool.query(`SELECT actor, ${AUDIT_DATA} FROM audit_logs WHERE type = 'category_merged'`);
+    assert.equal(rows.length, 1);
+    assert.equal(rows[0].actor, manager.login);
+    assert.deepEqual(rows[0].data, {
+      from: [
+        { category: "라 면", products: 1, policy: { mode: "price", limit: 3, active: true } },
+        { category: "라면", products: 1, policy: { mode: "category", limit: 2, active: true } },
+        { category: "라면류", products: 1, policy: null },
+      ],
+      to: "라면",
+      policy: { mode: "category", limit: 2, active: true },
+      products: 2,
+      product_ids: [b, c],
+    });
+    const logs = (await as(manager).get("/api/admin/audit-logs?group=products")).body.logs as { type: string; group: string }[];
+    assert.ok(logs.some((l) => l.type === "category_merged" && l.group === "products"), "변경 이력의 상품 묶음에 보인다");
+  });
+
+  it("이름 바꾸기는 정책째 옮기고 새 이름을 정리한다. 이미 있는 이름이면 그 분류까지 보고 보낸 것만 받는다", async () => {
+    await product("김", 1, "반찬  류");
+    await product("나물", 1, "신선");
+    await policy("반찬  류", 4, "price", false);
+    const board = await boardNow();
+    const r = await merge(body(board, ["반찬  류"], "  반찬   류 "));
+    assert.equal(r.status, 200, JSON.stringify(r.body));
+    assert.deepEqual(r.body.categories, [
+      { category: "반찬 류", products: 1, policy: { mode: "price", limit: 4, active: false } },
+      { category: "신선", products: 1, policy: null },
+    ]);
+    const { rows } = await pool.query(`SELECT ${AUDIT_DATA} FROM audit_logs WHERE type = 'category_renamed'`);
+    assert.equal(rows[0].data.to, "반찬 류");
+    assert.equal(rows[0].data.products, 1);
+
+    // 있는 이름으로 바꾸는 것은 합치기다. 화면이 그 분류를 못 보고 보냈으면 다시 보게 한다
+    const blind = await merge(body(r.body, ["반찬 류"], "신선"));
+    assert.equal(blind.status, 409);
+    assert.equal(blind.body.error, "STALE");
+    assert.deepEqual(await categoriesOf(), ["반찬 류", "신선"]);
+    const seen = await merge(body(r.body, ["반찬 류", "신선"], "신선", null));
+    assert.equal(seen.status, 200);
+    assert.deepEqual(seen.body.categories, [{ category: "신선", products: 2, policy: null }]);
+    assert.equal(await count("SELECT count(*) AS n FROM category_policies"), 0, "한도 없음을 고르면 정책도 없다");
+  });
+
+  it("상품 없는 분류의 정책을 살려 옮기고, 대소문자·띄어쓰기만 다른 이름도 합친다", async () => {
+    await product("콩", 1, "abc");
+    await product("팥", 1, "ABC");
+    await policy("a bc", 5);
+    const board = await boardNow();
+    const r = await merge(body(board, ["abc", "ABC", "a bc"], "ABC", { mode: "category", limit: 5, active: true }));
+    assert.equal(r.status, 200, JSON.stringify(r.body));
+    assert.deepEqual(r.body.categories, [{ category: "ABC", products: 2, policy: { mode: "category", limit: 5, active: true } }]);
+  });
+
+  it("본 뒤에 정책·상품 수가 바뀌었거나, 없는 분류거나, 고른 한도가 그 분류들의 것이 아니면 아무것도 바꾸지 않는다", async () => {
+    await product("매운 라면", 1, "라면");
+    await product("순한 라면", 1, "라면류");
+    await policy("라면", 2);
+    const board = await boardNow();
+    const ok = body(board, ["라면", "라면류"], "라면");
+    const unchanged = async (b: object, status: number, error?: string) => {
+      const r = await merge(b);
+      assert.equal(r.status, status, JSON.stringify(r.body));
+      if (error) assert.equal(r.body.error, error);
+      assert.equal(await count("SELECT count(*) AS n FROM products WHERE category = '라면류'"), 1);
+    };
+    await unchanged({ ...ok, version: "x" }, 409, "STALE");
+    await unchanged({ ...ok, from: [{ category: "라면", products: 1 }, { category: "국수", products: 1 }] }, 409, "STALE");
+    await unchanged({ ...ok, policy: { mode: "category", limit: 9, active: true } }, 409, "STALE");
+    await unchanged({ ...ok, to: "  " }, 400);
+    await unchanged({ ...ok, to: "가".repeat(31) }, 400);
+    await unchanged({ ...ok, from: [] }, 400);
+    await unchanged(body(board, ["라면류"], "라면류"), 400, "NO_CHANGES");
+    // 화면을 연 뒤 다른 PC에서 그 분류의 상품을 더 넣었다
+    await as(staff).post("/api/products", { name: "비빔 라면", category: "라면류", price: 1, barcode: B1 });
+    const late = await merge(ok);
+    assert.equal(late.body.error, "STALE");
+    assert.equal(await count("SELECT count(*) AS n FROM products WHERE category = '라면류'"), 2);
+    assert.equal(await count("SELECT count(*) AS n FROM audit_logs WHERE type IN ('category_merged', 'category_renamed')"), 0);
+  });
+
+  it("두 PC가 같은 분류를 엇갈려 합치거나, 합치기와 정책 저장이 동시에 와도 하나만 된다(정책이 하나도 없어도)", async () => {
+    for (let i = 0; i < 6; i++) {
+      await pool.query("TRUNCATE products, category_policies CASCADE");
+      await product("매운 라면", 1, "라면");
+      await product("순한 라면", 1, "라면류");
+      const board = await boardNow();
+      const r = await Promise.all([
+        merge(body(board, ["라면", "라면류"], "라면")),
+        merge(body(board, ["라면류", "라면"], "라면류")),
+        as(staff).put("/api/category-policies", { version: board.version, policies: [{ category: "라면류", mode: "category", limit: 1, active: true }] }),
+      ]);
+      assert.deepEqual(r.map((x) => x.status).sort(), [200, 409, 409], r.map((x) => JSON.stringify(x.body)).join("\n"));
+      const now = await boardNow();
+      assert.equal(now.categories.length, r[2]!.status === 200 ? 2 : 1);
+      assert.ok(now.categories.every((c) => c.products > 0), "없어진 분류에 정책만 남지 않는다");
+    }
+  });
+
+  it("상품 200개가 넘어도 한 번에, 그사이 온 상품 추가·고치기·지우기와 겹쳐도 멈추지 않는다", async () => {
+    await pool.query("INSERT INTO products(name, price, category) SELECT '상품' || i, 1, CASE WHEN i <= 30 THEN '통조림' ELSE '통조림류' END FROM generate_series(1, 260) i");
+    const ids = (await pool.query<{ id: number }>("SELECT id FROM products WHERE category = '통조림류' ORDER BY id LIMIT 6")).rows.map((x) => x.id);
+    const versions = await Promise.all(ids.map(versionOf));
+    const board = await boardNow();
+    const [r, ...rest] = await Promise.all([
+      merge(body(board, ["통조림", "통조림류"], "통조림")),
+      ...ids.slice(0, 3).map((id, i) => as(staff).patch(`/api/products/${id}`, { version: versions[i], product: { name: `고친 상품${i}`, category: "통조림류", price: 2, barcode: [B1, B2, B3][i] } })),
+      ...ids.slice(3).map((id, i) => as(staff).post(`/api/products/${id}/delete`, { version: versions[i + 3] })),
+    ]);
+    assert.equal(r!.status, 200, JSON.stringify(r!.body));
+    // 먼저 저장한 고치기는 남고(분류는 합쳐진다), 늦은 것은 STALE
+    for (const x of rest) assert.ok([200, 202, 409].includes(x.status), JSON.stringify(x.body));
+    assert.equal(await count("SELECT count(*) AS n FROM products WHERE category = '통조림'"), 260);
+  });
+
+  it("지난 제공 기록의 분류 이름은 그대로고, 담아 둔 물품은 새 분류로 보이며, 기다리는 삭제 요청은 승인해도 지우지 않는다", async () => {
+    const noodle = await product("순한 라면", 1, "라면류", B1);
+    const spicy = await product("매운 라면", 1, "라면", B2);
+    await policy("라면", 2);
+    const { rows: cs } = await pool.query<{ id: number }>("INSERT INTO customers(name, status, birth) VALUES ('가짜하나', '지원', '1950-01-02'), ('가짜둘', '지원', '1950-01-03') RETURNING id");
+    const given = await as(staff).post("/api/provisions", { requestId: randomUUID(), customerId: cs[0]!.id, items: [{ productId: noodle, quantity: 2 }], lifelove: false, note: "", confirm: {} });
+    assert.equal(given.status, 201, JSON.stringify(given.body));
+    const op = (o: object) => as(staff).post("/api/counter/ops", { ops: [{ opId: randomUUID(), ...o }] });
+    const visitorId = (await op({ type: "add_visitor", customerId: cs[1]!.id })).body.results[0].visitorId;
+    await op({ type: "add_line", visitorId, productId: noodle, delta: 2 });
+    await op({ type: "add_line", visitorId, productId: spicy, delta: 1 });
+    const seen = (await as(staff).get("/api/counter")).body;
+    const asked = await as(staff).post(`/api/products/${noodle}/delete`, { version: await versionOf(noodle) });
+    assert.equal(asked.status, 202);
+
+    assert.equal((await merge(body(await boardNow(), ["라면", "라면류"], "라면"))).status, 200);
+
+    assert.deepEqual((await pool.query("SELECT name, category FROM provision_items")).rows, [{ name: "순한 라면", category: "라면류" }]);
+    // 다른 PC의 창구: 지문이 달라져 목록과 담은 줄을 새로 받는다
+    const now = (await as(staff).get(`/api/counter?seen=${seen.seen}`)).body;
+    assert.notEqual(now.products, seen.products);
+    assert.deepEqual(now.visitors[0].lines.map((l: { category: string }) => l.category), ["라면", "라면"]);
+    // 합친 분류의 한도로 센다(라면 2 + 1 > 2)
+    const items = [{ productId: noodle, quantity: 2 }, { productId: spicy, quantity: 1 }];
+    const over = await as(staff).post("/api/provisions", { requestId: randomUUID(), customerId: cs[1]!.id, items, lifelove: false, note: "", confirm: {} });
+    assert.equal(over.status, 409);
+    assert.deepEqual(over.body.details.violations, [{ category: "라면", mode: "category", limit: 2, quantity: 3 }]);
+    // 교환: 그대로 둔 물품은 받을 때의 분류로, 새로 넣은 물품은 지금 분류로 남는다
+    const swap = await as(staff).post(`/api/provisions/${given.body.provision.id}/exchange`, { version: given.body.provision.version, items: [{ productId: noodle, quantity: 2 }, { productId: spicy, quantity: 1 }], confirm: {} });
+    assert.equal(swap.status, 200, JSON.stringify(swap.body));
+    assert.deepEqual((await pool.query("SELECT name, category FROM provision_items ORDER BY id")).rows, [
+      { name: "순한 라면", category: "라면류" },
+      { name: "매운 라면", category: "라면" },
+    ]);
+    const late = await as(manager).post(`/api/admin/approvals/${asked.body.approval.id}/approve`);
+    assert.equal(late.status, 409);
+    assert.equal(late.body.error, "STALE");
+    assert.equal(await count("SELECT count(*) AS n FROM products WHERE id = $1", [noodle]), 1);
+    assert.equal((await as(manager).post(`/api/admin/approvals/${asked.body.approval.id}/reject`, { note: "분류가 바뀜" })).status, 200);
+  });
+});
+
 describe("상품 여러 개 한 번에 추가(#38)", () => {
   const item = (name: string, barcode: string | null, over: Record<string, unknown> = {}) => ({ name, category: "신선", price: 1, barcode, ...over });
 
