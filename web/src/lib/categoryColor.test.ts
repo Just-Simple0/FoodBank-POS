@@ -14,13 +14,16 @@ describe("분류 색", () => {
     expect(categorySlots(three, ["쌀", "음료", "라면"])).toBe(three);
   });
 
-  it("열 분류가 넘게 담았다 빼면, 새 분류는 남은 분류가 쓰지 않는 색부터 쓴다", () => {
+  it("열 분류가 넘게 담았다 빼서 아홉 아래로 줄면 색이 겹치지 않는다. 앞의 아홉은 색을 지킨다", () => {
     const ten = categorySlots([], [..."가나다라마바사아자차"]);
-    const left = categorySlots(ten, ["차"]);
-    expect(left.indexOf("차")).toBe(9);
-    const next = categorySlots(left, ["차", "카", "타"]);
-    expect(new Set(["차", "카", "타"].map((c) => categoryColor(c, next))).size).toBe(3);
-    // 아홉 색을 다 쓰고 있으면 앞의 빈 자리부터.
+    expect(categoryColor("차", ten)).toBe(categoryColor("가", ten));
+    const left = categorySlots(ten, ["가", "자", "차"]);
+    expect(categoryColor("가", left)).toBe(categoryColor("가", ten));
+    expect(categoryColor("자", left)).toBe(categoryColor("자", ten));
+    expect(new Set(["가", "자", "차"].map((c) => categoryColor(c, left))).size).toBe(3);
+    const next = categorySlots(left, ["가", "자", "차", "카", "타"]);
+    expect(new Set(["가", "자", "차", "카", "타"].map((c) => categoryColor(c, next))).size).toBe(5);
+    // 아홉이 그대로 차 있으면 열째 자리를 이어 쓴다.
     expect(categorySlots(ten, [..."가나다라마바사아자", "카"]).indexOf("카")).toBe(9);
   });
 
