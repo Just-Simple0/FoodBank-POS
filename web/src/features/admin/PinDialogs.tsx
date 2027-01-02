@@ -28,42 +28,35 @@ export const isPin = (v: string) => /^\d{6}$/.test(v);
 export function TempPinField({ value, onChange, error, inputRef }: { value: string; onChange: (v: string) => void; error?: string; inputRef?: Ref<HTMLInputElement> }) {
   const id = useId();
   return (
-    <div className="flex flex-col gap-1.5">
-      <Field id={id} label="임시 PIN" error={error}>
-        <div className="flex items-center gap-2">
-          <input
-            ref={inputRef}
-            id={id}
-            name="temp-pin"
-            inputMode="numeric"
-            autoComplete="off"
-            spellCheck={false}
-            maxLength={6}
-            placeholder="숫자 6자리"
-            value={value}
-            onChange={(e) => onChange(e.target.value.replace(/\D/g, "").slice(0, 6))}
-            aria-invalid={!!error || undefined}
-            aria-describedby={error ? `${id}-error` : `${id}-hint`}
-            className={inputClass(!!error, value ? "num tracking-[0.2em]" : "num")}
-          />
-          <Button
-            icon="refresh"
-            onClick={() => {
-              onChange(randomPin());
-              // 이어서 누른 Enter가 번호를 또 바꾸지 않고 칸에서 하던 대로 저장으로 가게.
-              document.getElementById(id)?.focus();
-            }}
-          >
-            무작위로
-          </Button>
-        </div>
-      </Field>
-      {!error && (
-        <div id={`${id}-hint`}>
-          <Hint>직원에게 직접 알려 주세요. 처음 쓸 때 자기 PIN으로 바꿔요.</Hint>
-        </div>
-      )}
-    </div>
+    <Field id={id} label="임시 PIN" error={error}>
+      <div className="flex items-center gap-2">
+        <input
+          ref={inputRef}
+          id={id}
+          name="temp-pin"
+          inputMode="numeric"
+          autoComplete="off"
+          spellCheck={false}
+          maxLength={6}
+          placeholder="숫자 6자리"
+          value={value}
+          onChange={(e) => onChange(e.target.value.replace(/\D/g, "").slice(0, 6))}
+          aria-invalid={!!error || undefined}
+          aria-describedby={error ? `${id}-error` : undefined}
+          className={inputClass(!!error, value ? "num tracking-[0.2em]" : "num")}
+        />
+        <Button
+          icon="refresh"
+          onClick={() => {
+            onChange(randomPin());
+            // 이어서 누른 Enter가 번호를 또 바꾸지 않고 칸에서 하던 대로 저장으로 가게.
+            document.getElementById(id)?.focus();
+          }}
+        >
+          무작위로
+        </Button>
+      </div>
+    </Field>
   );
 }
 

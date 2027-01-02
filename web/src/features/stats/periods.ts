@@ -56,11 +56,17 @@ export function quickRange(id: QuickRange, today = todayKst()): { from: string; 
   }
 }
 
-type VisitRange = "thisFiscal" | "lastFiscal" | "month" | "lastMonth";
-/** 방문 일자의 바로 고르기. 회계연도는 3월에 시작한다. */
-export const VISIT_RANGES: { id: VisitRange; label: string }[] = [
+export type FiscalRange = "thisFiscal" | "lastFiscal";
+/** 3월에 시작하는 회계연도. 방문 일자와 기간 엑셀 백업이 같은 이름과 같은 계산(visitRange)을 쓴다. */
+export const FISCAL_RANGES: { id: FiscalRange; label: string }[] = [
   { id: "thisFiscal", label: "올해 회계연도" },
   { id: "lastFiscal", label: "지난 회계연도" },
+];
+
+type VisitRange = FiscalRange | "month" | "lastMonth";
+/** 방문 일자의 바로 고르기. */
+export const VISIT_RANGES: { id: VisitRange; label: string }[] = [
+  ...FISCAL_RANGES,
   { id: "month", label: "이번 달" },
   { id: "lastMonth", label: "지난 달" },
 ];

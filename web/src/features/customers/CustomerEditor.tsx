@@ -469,9 +469,9 @@ export function CustomerEditor({
   let description: string;
   if (many.loaded) description = `${many.loadedIndex + 1}번째 분이에요. 고치면 같은 자리로 돌아가요.`;
   else if (isNew && many.jots.length > 0)
-    description = manager ? "다 적었으면 점검하기로 한 번에 살펴보고 추가해요." : "다 적었으면 점검하기로 살펴봐요. 추가는 책임자가 승인하면 반영돼요.";
-  else if (isNew) description = `${manager ? "" : "추가는 책임자가 승인하면 반영돼요. "}이름과 생년월일만 꼭 적어요.`;
-  else description = [lastVisit, manager ? null : "비고는 바로 저장되고, 다른 칸은 책임자가 승인하면 반영돼요."].filter(Boolean).join(" · ") || "\u00a0";
+    description = manager ? "다 적었으면 점검하기로 한 번에 살펴보고 추가해요." : "다 적었으면 점검하기로 살펴봐요.";
+  else if (isNew) description = "이름과 생년월일만 꼭 적어요.";
+  else description = lastVisit ?? "\u00a0";
 
   const staffEdit = !manager && !isNew;
   const noteChanged = changed.includes("note");
@@ -601,11 +601,6 @@ export function CustomerEditor({
                 </Button>
               </>
             )
-          }
-          info={
-            staffEdit && noteChanged && others.length > 0 ? (
-              <Note role="status">{`비고는 바로 저장돼요. ${josa(nameFields(others), "은/는")} 책임자가 승인하면 반영돼요.`}</Note>
-            ) : undefined
           }
           bar={bar}
           footer={

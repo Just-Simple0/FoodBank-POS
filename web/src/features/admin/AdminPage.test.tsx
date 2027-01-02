@@ -8,6 +8,7 @@ import { renderApp } from "../../test/render";
 
 // 모두 지어낸 가짜 데이터.
 afterEach(() => {
+  vi.useRealTimers();
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
 });
@@ -159,6 +160,20 @@ describe("직원", () => {
     await userEvent.click(await within(table).findByText(name));
     return screen.findByRole("complementary", { name });
   };
+
+  it("이름을 초성으로도 찾고, 「ㅇ」을 막 친 동안에는 목록을 비우지 않는다(#104)", async () => {
+    const u = userEvent.setup();
+    base();
+    renderApp("/admin/users");
+    const table = await screen.findByRole("table", { name: "직원 목록" });
+    await within(table).findByText("이사무");
+    const box = screen.getByRole("searchbox", { name: "직원 검색하기" });
+    await u.type(box, "ㅇ");
+    expect(screen.getByText("정중지")).toBeInTheDocument();
+    await u.type(box, "ㅅㅁ");
+    expect(screen.getByText("이사무")).toBeInTheDocument();
+    expect(screen.queryByText("박사무")).not.toBeInTheDocument();
+  });
 
   it("판에서 역할을 고르면 저장 단추가 나오고, 본인을 담당자로 내리면 한 번 더 묻는다", async () => {
     const u = userEvent.setup();
@@ -624,6 +639,7 @@ describe("직원 추가와 PIN", () => {
     // 직원에게 불러 줄 번호는 이 창에서 한 번만 보인다. 이어 누른 Enter로는 닫히지 않는다
     const given = await screen.findByRole("dialog", { name: "박전용의 임시 PIN" });
     expect(given).toHaveTextContent("333333");
+    expect(given).toHaveAccessibleDescription(/^직원에게 직접 알려 주세요\./);
     await u.keyboard("{Enter}");
     expect(given).toBeInTheDocument();
     for (const toast of document.querySelectorAll("[data-sonner-toast]")) expect(toast).not.toHaveTextContent("333333");
@@ -689,8 +705,11 @@ describe("직원 추가와 PIN", () => {
     await u.click(await within(park).findByRole("button", { name: "박전용에게 임시 PIN 주기" }));
     const dialog = await screen.findByRole("dialog", { name: "박전용에게 임시 PIN 주기" });
     expect(within(dialog).getByLabelText("임시 PIN")).toHaveFocus();
+    // 직원에게 알려 주라는 안내는 번호가 정해진 뒤에 한 번만(#108). 없는 글을 가리키지도 않는다
+    expect(dialog).not.toHaveTextContent("직접 알려 주세요");
+    expect(within(dialog).getByLabelText("임시 PIN")).not.toHaveAttribute("aria-describedby");
     await u.keyboard("12{Enter}");
-    expect(within(dialog).getByText("숫자 6자리를 넣거나 ‘무작위로’를 누르세요.")).toBeInTheDocument();
+    expect(within(dialog).getByLabelText("임시 PIN")).toHaveAccessibleDescription("숫자 6자리를 넣거나 ‘무작위로’를 누르세요.");
     await u.click(within(dialog).getByRole("button", { name: "무작위로" }));
     const value = (within(dialog).getByLabelText("임시 PIN") as HTMLInputElement).value;
     expect(value).toMatch(/^\d{6}$/);
@@ -701,6 +720,8 @@ describe("직원 추가와 PIN", () => {
     // 저장한 뒤 같은 창이 그 번호를 보인다. 닫으면 어디에도 없다
     const shown = await screen.findByRole("dialog", { name: "박전용의 임시 PIN" });
     expect(shown).toHaveTextContent(value);
+    expect(shown).toHaveTextContent("직원에게 직접 알려 주세요.");
+    expect(shown).toHaveTextContent("처음 쓸 때 자기 PIN으로 바꿔요.");
     expect(within(shown).queryByRole("textbox")).toBeNull();
     await u.keyboard("{Enter}");
     expect(shown).toBeInTheDocument();
@@ -1150,6 +1171,7 @@ describe("승인 요청", () => {
       expect(rows).toContain("이용자분류예전 category새 category");
     };
     shows(panel);
+    expect(within(panel).getByRole("region", { name: "바뀌는 것" }).querySelector("p")).toBeNull();
     await u.click(within(panel).getByRole("button", { name: /^승인/ }));
     shows(await screen.findByRole("alertdialog", { name: "고객 수정(김하늘) 요청을 승인할까요?" }));
   });
@@ -1489,8 +1511,11 @@ describe("프로그램 버전", () => {
     });
     renderApp("/admin/alerts");
     expect(await screen.findByText("새 버전 있음")).toBeInTheDocument();
+    // 앱이 멈춘다는 안내는 묻는 창에만(#108)
+    expect(screen.queryByText(/앱을 쓸 수 없어요/)).toBeNull();
     await u.click(screen.getByRole("button", { name: "0.2.0으로 업데이트" }));
     const dialog = await screen.findByRole("alertdialog");
+    expect(dialog).toHaveAccessibleDescription(/^업데이트하는 동안\(보통 몇 분\) 모든 PC에서 앱을 쓸 수 없어요\. 응대하는 고객이 없을 때 하세요\./);
     expect(calls.some((c) => c.init?.method === "POST" && c.url.pathname === "/api/admin/update")).toBe(false);
     await u.click(within(dialog).getByRole("button", { name: "업데이트 시작" }));
     expect(await screen.findByText(/0\.2\.0으로 업데이트하는 중이에요/)).toBeInTheDocument();
@@ -1639,7 +1664,58 @@ describe("데이터 관리", () => {
     return vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => {});
   }
 
-  it("기본 기간으로 제공 내역과 방문 기록을 엑셀로 받는다", async () => {
+  // 한국 시간으로 2월의 마지막 밤과 3월 1일 새벽. UTC로는 둘 다 2월이다.
+  it.each([
+    ["2월 29일", "2028-02-29T14:30:00Z", "올해 회계연도", ["2027. 3. 1.", "2028. 2. 29."], ["지난 회계연도", "2026. 3. 1.", "2027. 2. 28."]],
+    ["3월 1일", "2028-02-29T15:30:00Z", "지난 회계연도", ["2027. 3. 1.", "2028. 2. 29."], ["올해 회계연도", "2028. 3. 1.", "2028. 3. 1."]],
+  ] as const)("%s에는 작년 3월에 시작한 회계연도가 골라져 있고, 다른 회계연도로 바꿀 수 있다(#105)", async (_, now, picked, range, [other, from, to]) => {
+    vi.useFakeTimers({ now: new Date(now), toFake: ["Date"] });
+    const u = userEvent.setup();
+    base();
+    renderApp("/admin/data");
+    const pick = await screen.findByRole("radiogroup", { name: "기간 바로 고르기" });
+    expect(within(pick).getAllByRole("radio").map((r) => r.closest("label")!.textContent)).toEqual(["오늘", "어제", "최근 7일", "이번 달", "지난 달", "1년", "올해 회계연도", "지난 회계연도"]);
+    const dates = () => ["시작일", "끝일"].map((l) => (screen.getByLabelText(l) as HTMLInputElement).value);
+    expect(within(pick).getByRole("radio", { name: picked })).toBeChecked();
+    expect(dates()).toEqual(range);
+    await u.click(within(pick).getByRole("radio", { name: other }));
+    expect(dates()).toEqual([from, to]);
+  });
+
+  it("연 채 3월 1일이 되면 고른 날짜는 두고 이름 고르기만 비워, 새 회계연도를 다시 고를 수 있다", async () => {
+    vi.useFakeTimers({ now: new Date("2027-02-28T14:59:00Z"), toFake: ["Date", "setInterval", "clearInterval"] });
+    const u = userEvent.setup();
+    base();
+    renderApp("/admin/data");
+    const pick = await screen.findByRole("radiogroup", { name: "기간 바로 고르기" });
+    const dates = () => ["시작일", "끝일"].map((l) => (screen.getByLabelText(l) as HTMLInputElement).value);
+    const year = within(pick).getByRole("radio", { name: "올해 회계연도" });
+    expect(year).toBeChecked();
+    act(() => void vi.advanceTimersByTime(120_000));
+    expect(year).not.toBeChecked();
+    expect(dates()).toEqual(["2026. 3. 1.", "2027. 2. 28."]);
+    await u.click(year);
+    expect(year).toBeChecked();
+    expect(dates()).toEqual(["2027. 3. 1.", "2027. 3. 1."]);
+  });
+
+  it("자정이 막 지났을 때 누른 것도 새 날짜로 고른다", async () => {
+    vi.useFakeTimers({ now: new Date("2027-02-28T14:59:45Z"), toFake: ["Date", "setInterval", "clearInterval"] });
+    const u = userEvent.setup();
+    base();
+    renderApp("/admin/data");
+    const pick = await screen.findByRole("radiogroup", { name: "기간 바로 고르기" });
+    act(() => void vi.advanceTimersByTime(20_000));
+    const last = within(pick).getByRole("radio", { name: "지난 회계연도" });
+    await u.click(last);
+    const dates = () => ["시작일", "끝일"].map((l) => (screen.getByLabelText(l) as HTMLInputElement).value);
+    expect(dates()).toEqual(["2026. 3. 1.", "2027. 2. 28."]);
+    act(() => void vi.advanceTimersByTime(60_000));
+    expect(last).toBeChecked();
+  });
+
+  it("처음 기간으로 제공 내역과 방문 기록을 엑셀로 받는다", async () => {
+    vi.useFakeTimers({ now: new Date("2026-12-18T03:00:00Z"), toFake: ["Date"] });
     const u = userEvent.setup();
     const click = downloads();
     const calls = base({
@@ -1649,13 +1725,11 @@ describe("데이터 관리", () => {
     renderApp("/admin/data");
     const from = (await screen.findByLabelText("시작일")) as HTMLInputElement;
     const to = screen.getByLabelText("끝일") as HTMLInputElement;
-    expect(from.value).toMatch(/^\d{4}\. 3\. 1\.$/);
-    expect(to.value).toMatch(/^\d{4}\. 2\. 2[89]\.$/);
+    expect([from.value, to.value]).toEqual(["2025. 3. 1.", "2026. 2. 28."]);
     await u.click(screen.getByRole("button", { name: "제공 내역 백업" }));
     await waitFor(() => expect(click).toHaveBeenCalledTimes(1));
     const exp = calls.find((c) => c.url.pathname === "/api/stats/provisions/export")!;
-    expect(exp.url.searchParams.get("from")).toMatch(/^\d{4}-03-01$/);
-    expect(exp.url.searchParams.get("to")).toMatch(/^\d{4}-02-2[89]$/);
+    expect([exp.url.searchParams.get("from"), exp.url.searchParams.get("to")]).toEqual(["2025-03-01", "2026-02-28"]);
     expect(exp.url.searchParams.get("dir")).toBe("asc");
     expect(await screen.findByText("제공 내역 1건을 엑셀로 내려받았어요.")).toBeInTheDocument();
 
@@ -1665,13 +1739,14 @@ describe("데이터 관리", () => {
   });
 
   it("시작일이 끝일보다 늦으면 받지 않는다", async () => {
+    vi.useFakeTimers({ now: new Date("2026-12-18T03:00:00Z"), toFake: ["Date"] });
     const u = userEvent.setup();
     base();
     renderApp("/admin/data");
     const from = await screen.findByLabelText("시작일");
     await u.clear(from);
     // 끝일(올해 2월 말일)보다 늦고 오늘보다는 이른 날
-    await u.type(from, `${new Date().toISOString().slice(0, 4)}. 3. 1.{Enter}`);
+    await u.type(from, "2026. 3. 1.{Enter}");
     expect(await screen.findByText(/시작일이 끝일보다 늦을 수 없어요/)).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "제공 내역 백업" })).toBeDisabled();
     // 오류는 단추 옆 안내 자리에 나와 단추를 밀지 않는다
@@ -1698,6 +1773,8 @@ describe("데이터 관리", () => {
     const button = screen.getByRole("button", { name: "기록 정리" });
     expect(button).toBeDisabled();
     const phrase = screen.getByLabelText("확인 문구");
+    expect(phrase).not.toHaveAttribute("placeholder");
+    expect(phrase).toHaveAccessibleDescription("칸에 DELETE-DATA를 적어야 단추가 눌려요.");
     // 다르게 적으면 단추가 눌리지 않는다
     await u.type(phrase, "delete data{Enter}");
     expect(button).toBeDisabled();

@@ -2,7 +2,7 @@ import type { VisitBackupRow } from "../../api/admin";
 import { handlerOf, type ProvisionRow } from "../../api/stats";
 import { todayKst } from "../../lib/format";
 import { kstDateTime } from "../stats/exports";
-import { addDays, dotted, monthEnd } from "../stats/periods";
+import { addDays, dotted, type FiscalRange } from "../stats/periods";
 
 /** 데이터 관리의 엑셀 백업. 칸·시트·파일 이름은 예전 앱과 같다(끝일은 예전과 달리 그날까지 포함). */
 
@@ -29,13 +29,9 @@ export function visitBackupSheet(rows: VisitBackupRow[], from: string, to: strin
   return { sheetName: "방문기록", header, rows: body, widths: [8, 18, 25, 20], filename: `방문기록_${from}_${to}.xlsx` };
 }
 
-/**
- * 처음 보이는 기간(예전 앱과 같음): 작년 3월 1일부터 올해 2월 말일까지.
- * 예전 앱은 끝일을 빼고 셌으므로(올해 3월 1일 전까지) 같은 기간이다.
- */
-export function defaultBackupRange(today = todayKst()): { from: string; to: string } {
-  const y = Number(today.slice(0, 4));
-  return { from: `${y - 1}-03-01`, to: monthEnd(`${y}-02-01`) };
+/** 처음 골라 두는 기간: 예전 앱처럼 작년 3월에 시작한 회계연도. 1월과 2월에는 그것이 아직 끝나지 않은 올해 회계연도다. */
+export function firstBackupPreset(today = todayKst()): FiscalRange {
+  return Number(today.slice(5, 7)) >= 3 ? "lastFiscal" : "thisFiscal";
 }
 
 /** 바로 고르기의 1년: 오늘을 넣어 꼭 1년. ‘최근 7일’이 오늘을 넣어 이레인 것과 같다(예전 앱은 하루가 더 들어갔다). */

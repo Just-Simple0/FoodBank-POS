@@ -115,7 +115,6 @@ export function UpdateCard({ info: d, failed, retrying, onRetry }: Props) {
                     {!!d.notes?.length && <Button onClick={() => setReading(true)}>바뀌는 점</Button>}
                   </div>
                   {d.notes === null && <Hint>바뀌는 점은 아직 받지 못했어요. 그래도 업데이트할 수 있어요.</Hint>}
-                  <Hint>업데이트하는 동안(보통 몇 분) 모든 PC에서 앱을 쓸 수 없어요. 응대하는 고객이 없을 때 하세요.</Hint>
                 </>
               ) : (
                 <Quiet>이 PC는 설치 파일(.exe)로 깐 메인 PC가 아니라서 여기서 업데이트할 수 없어요.</Quiet>

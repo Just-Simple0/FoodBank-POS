@@ -563,6 +563,20 @@ describe("바코드 인쇄", () => {
     expect(document.querySelector(".print-sheets")).toBeNull();
   });
 
+  it("초성으로도 찾고, 「ㅅ」을 막 친 동안에는 목록을 비우지 않는다(#104)", async () => {
+    const user = userEvent.setup();
+    const two = [{ ...many[0]!, name: "신 라면" }, { ...many[1]!, name: "두유" }];
+    routes({ "GET /api/products/store-barcodes": () => ({ body: { products: two } }) });
+    renderApp("/products/print-barcodes");
+    const box = await screen.findByLabelText("상품 찾기");
+    await screen.findByRole("checkbox", { name: /신 라면/ });
+    await user.type(box, "ㅅ");
+    expect(screen.getAllByRole("checkbox", { name: /신 라면|두유/ })).toHaveLength(2);
+    await user.type(box, "ㄹㅁ");
+    expect(screen.getByRole("checkbox", { name: /신 라면/ })).toBeInTheDocument();
+    expect(screen.queryByRole("checkbox", { name: /두유/ })).not.toBeInTheDocument();
+  });
+
   it("번호가 겹치는 상품은 빼고, 정리하는 곳을 알려 준다", async () => {
     routes({ "GET /api/products/store-barcodes": () => ({ body: { products: many.slice(0, 1), duplicates: 2 } }) });
     renderApp("/products/print-barcodes");

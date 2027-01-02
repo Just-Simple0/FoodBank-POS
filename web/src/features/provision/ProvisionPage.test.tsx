@@ -2156,3 +2156,96 @@ describe("교환에서 손이 미끄러질 때", () => {
     expect(posts).toBe(0);
   });
 });
+
+describe("창구의 초성 찾기(#104)", () => {
+  const q = (s: string) => `GET /api/customers/search?q=${encodeURIComponent(s)}`;
+  const many = [hit({ name: "김가람" }), hit({ id: 8, name: "김고운", birth: "1950-01-02" })];
+  const people = Object.fromEntries(many.map((c) => [`GET /api/customers/${c.id}/provision-status`, () => ({ body: status({ customer: { ...c, status: "지원", address: "", note: "" } }) })]));
+  /** 안내를 보고 다시 누르는 사람처럼 잠깐 기다린다(막 고른 줄에는 이어진 Enter가 먹지 않는다). */
+  const look = () => act(() => new Promise<void>((ok) => setTimeout(ok, 450)));
+
+  it("고객이 여럿이면 미리 골라 두지 않고, Enter는 첫 줄을 고르기만 한다. 이어 눌러도 넣지 않는다", async () => {
+    routes({ ...people, [q("ㄱㄱ")]: () => ({ body: { customers: many } }) });
+    const user = userEvent.setup();
+    renderApp("/provision");
+    const box = await customerBox();
+    await user.type(box, "ㄱㄱ");
+    expect(await screen.findByText(/‘ㄱㄱ’으로 시작하는 지원 고객 2명/)).toBeInTheDocument();
+    expect(screen.queryByRole("option", { selected: true })).not.toBeInTheDocument();
+    await user.keyboard("{Enter}{Enter}");
+    expect(screen.getByRole("option", { name: /김가람/, selected: true })).toBeInTheDocument();
+    expectNoQueue();
+    await look();
+    await user.keyboard("{ArrowDown}{Enter}");
+    expect(await card("김고운")).toBeInTheDocument();
+    expect(within(screen.getByRole("list", { name: "대기 고객" })).getAllByRole("listitem")).toHaveLength(1);
+  });
+
+  it("고르기 전 ↑는 맨 아래 줄, ↓는 첫 줄이고, 한 명이면 전처럼 그 줄이 골라져 있다", async () => {
+    routes({ ...people, [q("ㄱㄱ")]: () => ({ body: { customers: many } }), [q("김ㄱㄹ")]: () => ({ body: { customers: [many[0]] } }) });
+    const user = userEvent.setup();
+    renderApp("/provision");
+    const box = await customerBox();
+    await user.type(box, "ㄱㄱ");
+    await screen.findByRole("option", { name: /김가람/ });
+    await user.keyboard("{ArrowUp}");
+    expect(screen.getByRole("option", { name: /김고운/, selected: true })).toBeInTheDocument();
+    await user.keyboard("{ArrowDown}");
+    expect(screen.getByRole("option", { name: /김가람/, selected: true })).toBeInTheDocument();
+    await user.clear(box);
+    await user.type(box, "김ㄱㄹ");
+    await screen.findByText(/‘김ㄱㄹ’로 시작하는 지원 고객 1명/);
+    expect(await screen.findByRole("option", { name: /김가람/, selected: true })).toBeInTheDocument();
+    await user.keyboard("{Enter}");
+    expect(await card("김가람")).toBeInTheDocument();
+  });
+
+  it("「ㅎ」 하나로는 묻지 않고, 없을 때 고객 추가에 초성을 이름으로 넘기지 않는다", async () => {
+    const { calls } = routes({ [q("ㅎㅎ")]: () => ({ body: { customers: [] } }) });
+    const user = userEvent.setup();
+    const { router } = renderApp("/provision");
+    const box = await customerBox();
+    await user.type(box, "ㅎ");
+    await act(() => new Promise<void>((ok) => setTimeout(ok, 250)));
+    expect(calls.some((c) => c.url.startsWith("/api/customers/search"))).toBe(false);
+    expect(screen.queryByText(/시작하는 지원 고객이 없어요/)).not.toBeInTheDocument();
+    await user.type(box, "ㅎ");
+    await user.click(await screen.findByRole("button", { name: "새 고객 추가" }));
+    await waitFor(() => expect(router.state.location.pathname).toBe("/customers/new"));
+    expect(router.state.location.state).toEqual({ name: "" });
+  });
+
+  it("상품은 초성에 맞는 것이 하나뿐이어도 골라 두기만 하고, 보고 한 번 더 눌러야 담는다", async () => {
+    routes();
+    const user = await addCustomer();
+    await user.type(entry(), "ㅋㄹㅁ{Enter}{Enter}");
+    expect(await screen.findByText("1개가 맞아요. 맞으면 Enter를 한 번 더 눌러 주세요.")).toBeInTheDocument();
+    expect(screen.getByRole("option", { name: /컵라면/, selected: true })).toBeInTheDocument();
+    expect(screen.queryByRole("table", { name: "담은 물품" })).not.toBeInTheDocument();
+    await look();
+    await user.keyboard("{Enter}");
+    expect(within(await screen.findByRole("table", { name: "담은 물품" })).getByText("컵라면")).toBeInTheDocument();
+  });
+
+  it("상품이 여럿이면 골라야 담기고, 없으면 등록 칸의 이름을 비워 둔다", async () => {
+    routes();
+    const user = await addCustomer();
+    await user.type(entry(), "ㄹㅁ{Enter}{Enter}");
+    expect(await screen.findByText("2개가 맞아요. ↑↓로 고르고 Enter를 눌러 주세요.")).toBeInTheDocument();
+    expect(screen.queryByRole("table", { name: "담은 물품" })).not.toBeInTheDocument();
+    await look();
+    await user.keyboard("{ArrowDown}{Enter}");
+    expect(await screen.findByRole("table", { name: "담은 물품" })).toBeInTheDocument();
+    await user.type(entry(), "ㅎㅎㅎ{Enter}");
+    await user.click(await screen.findByRole("button", { name: "새 상품으로 등록" }));
+    expect(screen.getByRole("textbox", { name: "상품 이름" })).toHaveValue("");
+  });
+
+  it("상품 목록을 아직 못 받았으면 서버에도 초성으로 묻는다", async () => {
+    const { calls } = routes({ "GET /api/products/search*": () => ({ body: { products: [ramen, cupRamen] } }) });
+    const user = await addCustomer();
+    await user.type(entry(), "ㄹㅁ");
+    await screen.findByRole("option", { name: /봉지라면/ });
+    expect(calls.map((c) => c.url)).toContain(`/api/products/search?q=${encodeURIComponent("ㄹㅁ")}&chosung=1`);
+  });
+});

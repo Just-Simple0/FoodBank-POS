@@ -2,9 +2,11 @@ import { forwardRef, useEffect, useId, useImperativeHandle, useLayoutEffect, use
 import { ApiError } from "../../api/client";
 import { lookupBarcode, useProductSearch, type Product } from "../../api/provision";
 import { Spinner } from "../../components/Button";
+import { chosungRegex } from "../../lib/chosung";
 import { cn } from "../../lib/cn";
 import { alertBlocked } from "../../lib/alertSound";
 import { formatPoints, isEan13 } from "../../lib/points";
+import { GUARD_MS } from "../../lib/pressGuard";
 import { isTouch } from "../../lib/touch";
 import { MAX_QTY } from "./cart";
 import { CategoryTag } from "../../components/CategoryTag";
@@ -80,6 +82,7 @@ function readQty(s: string): number | null {
  * - 바코드(13자리)를 찍고 Enter → 칸을 바로 비우고 찾아서 담는다(찾는 동안 다음 바코드를 찍어도 된다).
  *   처음 보는 바코드면 칸 아래에 등록 칸이 열린다(창을 띄우지 않아 이어 찍을 수 있다).
  * - 이름 2글자 이상 → 아래 목록에서 ↑↓로 고르고 Enter. 후보가 여럿이면 저절로 첫 번째를 담지 않는다.
+ *   초성으로 찾았으면 하나뿐이어도 다른 상품일 수 있어, 골라 두기만 하고 한 번 더 눌러야 담는다.
  */
 export const ProductEntry = forwardRef<
   ProductEntryHandle,
@@ -284,15 +287,19 @@ export const ProductEntry = forwardRef<
   // eslint-disable-next-line react-hooks/exhaustive-deps
   useImperativeHandle(ref, () => ({ focus: () => inputRef.current?.focus(), scan: (code: string) => scan(code) }), []);
 
+  /** 초성으로 찾은 것 가운데 첫 줄을 골라 둔 때. 이어진 누르기가 보기도 전에 담지 않게. */
+  const choseAt = useRef(-GUARD_MS);
   function pickFrom(list: readonly Product[], q: number, t: string) {
-    if (list.length === 1) {
+    const byInitials = chosungRegex(t) !== null;
+    if (list.length === 1 && !byInitials) {
       add(list[0]!, q);
-    } else if (list.length > 1) {
+    } else if (list.length > 0) {
       setOpen(true);
       setActive(0);
-      setMessage({ tone: "info", text: `${list.length}개가 맞아요. ${isTouch() ? "목록에서 골라 주세요." : "↑↓로 고르고 Enter를 눌러 주세요."}` });
+      if (byInitials) choseAt.current = performance.now();
+      setMessage({ tone: "info", text: `${list.length}개가 맞아요. ${isTouch() ? "목록에서 골라 주세요." : list.length === 1 ? "맞으면 Enter를 한 번 더 눌러 주세요." : "↑↓로 고르고 Enter를 눌러 주세요."}` });
     } else {
-      setMessage({ tone: "info", text: `‘${t}’ 상품이 없어요.`, create: { name: t, quantity: q } });
+      setMessage({ tone: "info", text: `‘${t}’ 상품이 없어요.`, create: { name: byInitials ? "" : t, quantity: q } });
     }
   }
 
@@ -333,7 +340,7 @@ export const ProductEntry = forwardRef<
     if (!term) return;
     const picked = showList && fresh && active >= 0 ? results[active] : undefined;
     if (picked) {
-      add(picked, q);
+      if (performance.now() - choseAt.current >= GUARD_MS) add(picked, q);
       return;
     }
     if (!fresh) {
