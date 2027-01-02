@@ -14,7 +14,8 @@ const MAX_CELL = 200;
 const ALIASES: Record<Field, string[]> = {
   name: ["상품명", "상품이름", "품명", "품목", "상품", "이름", "name"],
   category: ["분류", "카테고리", "category"],
-  price: ["점수", "가격", "단가", "price"],
+  // 「점수새상품만」은 양식의 「점수 (새 상품만 *)」.
+  price: ["점수", "점수새상품만", "가격", "단가", "price"],
   barcode: ["바코드", "barcode", "ean", "ean13"],
 };
 
@@ -98,7 +99,7 @@ const TEMPLATE: TemplateColumn[] = [
     how: "앱에 있는 분류와 똑같이 30자까지 적어요. 다르게 적으면 새 분류가 돼요. 비우면 분류가 없어지고, 있던 상품의 분류도 지워져요.",
     example: "라면",
   },
-  { name: "점수", must: true, mustText: "새 상품만 꼭 적어요", width: 9, how: "0부터 999.5까지 0.5점 단위로 숫자만 적어요. 있던 상품은 비우면 점수가 그대로예요.", example: "2.5", number: true },
+  { name: "점수", must: true, mustFor: "새 상품만", width: 19, how: "0부터 999.5까지 0.5점 단위로 숫자만 적어요. 있던 상품은 비우면 점수가 그대로예요.", example: "2.5", number: true },
   {
     name: "바코드",
     must: true,

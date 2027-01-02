@@ -55,7 +55,9 @@ describe("상품 엑셀 칸 맞추기", () => {
 
   it("빈 양식은 내보내기와 같은 칸이라 그대로 읽힌다", () => {
     const s = readFirstSheet(templateFile());
-    expect(s[0]!.cells.map((h) => h.replace(" *", ""))).toEqual(PRODUCT_COLUMNS);
+    // 있던 상품은 점수를 비워도 그대로라, 첫 시트에서도 늘 꼭 적는 칸과 가려 적는다.
+    expect(s[0]!.cells).toEqual(["상품명 *", "분류", "점수 (새 상품만 *)", "바코드 *"]);
+    expect(s[0]!.cells.map((h) => h.replace(/ .*/, ""))).toEqual(PRODUCT_COLUMNS);
     const { columns, rows } = rowsFromSheet(s);
     expect(columns.fields).toEqual({ name: 0, category: 1, price: 2, barcode: 3 });
     expect(rows).toEqual([]);

@@ -6,8 +6,8 @@ export interface TemplateColumn {
   name: string;
   /** 꼭 적는 칸. 머리줄이 진한 초록이고 이름 뒤에 *가 붙는다. */
   must?: boolean;
-  /** 늘 꼭 적는 것은 아닐 때, 안내의 「꼭 적어요」 자리에 적을 말. */
-  mustText?: string;
+  /** 늘 꼭 적는 것은 아닐 때, 머리줄의 * 앞과 안내의 「꼭 적어요」 앞에 적을 말(예: 새 상품만). */
+  mustFor?: string;
   width: number;
   how: string;
   example: string;
@@ -73,7 +73,7 @@ function inputSheet(columns: readonly TemplateColumn[]): string {
   return worksheet(
     `<sheetView tabSelected="1" workbookViewId="0"><pane ySplit="1" topLeftCell="A2" activePane="bottomLeft" state="frozen"/><selection pane="bottomLeft" activeCell="A2" sqref="A2"/></sheetView>`,
     cols(columns.map(({ width, number }) => ({ width, style: number ? S.plain : S.input }))) +
-      `<sheetData>${row(1, columns.map((c) => (c.must ? [`${c.name} *`, S.must] : [c.name, S.optional])), 24)}</sheetData>` +
+      `<sheetData>${row(1, columns.map((c) => (c.must ? [c.mustFor ? `${c.name} (${c.mustFor} *)` : `${c.name} *`, S.must] : [c.name, S.optional])), 24)}</sheetData>` +
       (lists.length ? `<dataValidations count="${lists.length}">${lists.join("")}</dataValidations>` : "") +
       noMarks(`A2:${colName(columns.length - 1)}${LAST_ROW}`),
   );
@@ -86,7 +86,7 @@ function guideSheet(columns: readonly TemplateColumn[], intro: string, note: str
       `<sheetData>${row(1, [[intro, S.title]], 28)}${row(2, [[note, S.plain]], 22)}` +
       row(3, GUIDE_HEADER.map((h) => [h, S.must]), 22) +
       columns
-        .map((c, i) => row(i + 4, [[c.name, S.name], c.must ? [c.mustText ?? "꼭 적어요", S.mustCell] : ["비워도 돼요", S.cell], [c.how, S.cell], [c.example, S.cell]]))
+        .map((c, i) => row(i + 4, [[c.name, S.name], c.must ? [c.mustFor ? `${c.mustFor} 꼭 적어요` : "꼭 적어요", S.mustCell] : ["비워도 돼요", S.cell], [c.how, S.cell], [c.example, S.cell]]))
         .join("") +
       `</sheetData>` +
       noMarks(`D4:D${columns.length + 3}`),
