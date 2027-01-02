@@ -1,6 +1,7 @@
 import { keepPreviousData, useQuery, type QueryClient } from "@tanstack/react-query";
 import type { ChangeNote } from "../features/changes/useChanges";
 import { api, ApiError, connectionLost, send } from "./client";
+import type { AutoBackup } from "./dashboard";
 import { counted } from "./http";
 import { SCREEN_ID } from "./screen";
 import { errorOf, jsonInit } from "./http";
@@ -470,6 +471,26 @@ export interface OldData {
   phrase: string;
   /** total: 이번에 지울 수. more: 한 번에 다 못 지워 다음에 이어서 지울 수. */
   customers: { total: number; more?: number; first: OldCustomer[]; targets: PurgeTarget[] };
+}
+
+// ── 매일 자동 백업(#106) ──
+
+const autoBackupKey = [...adminKey, "backup", "schedule"] as const;
+
+export function useAutoBackup() {
+  return useQuery({
+    queryKey: autoBackupKey,
+    queryFn: () => api.get<AutoBackup>("/api/admin/backup/schedule"),
+    refetchInterval: (q) => (q.state.data?.state === "running" ? 10_000 : 60_000),
+  });
+}
+
+/** 시각을 바꾼다. from은 보고 있던 시각(그사이 바뀌었으면 STALE). next는 다음에 백업할 때이고, null이면 10분 안에 한다. */
+export async function changeBackupTime(qc: QueryClient, from: string, at: string): Promise<string | null> {
+  const { next, ...now } = await api.put<AutoBackup & { next: string | null }>("/api/admin/backup/schedule", { from, at });
+  qc.setQueryData<AutoBackup>(autoBackupKey, now);
+  void qc.invalidateQueries({ queryKey: ["dashboard"] });
+  return next;
 }
 
 export function useOldData() {

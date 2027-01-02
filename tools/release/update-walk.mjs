@@ -227,7 +227,8 @@ async function snapshot() {
 }
 const same = async (before, m) => {
   const now = await snapshot();
-  const diff = Object.keys({ ...before, ...now }).filter((k) => before[k] !== now[k]);
+  // 새 버전이 만든 빈 표는 달라진 것이 아니다(#106의 backup_time).
+  const diff = Object.keys({ ...before, ...now }).filter((k) => before[k] !== now[k] && !(before[k] === undefined && now[k].startsWith("0건 ")));
   if (diff.length) throw new Error(`${m}: 달라진 것 ${diff.map((k) => `${k}(${before[k]} → ${now[k]})`).join(", ")}`);
   say(`  확인: ${m}(표 ${Object.keys(now).length - 2}개)`);
 };

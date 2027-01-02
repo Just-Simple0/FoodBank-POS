@@ -39,13 +39,18 @@ export interface ManagerNotice {
   who: string | null;
 }
 
-export interface NightlyBackup {
-  at: string;
-  ok: boolean;
-  size: number | null;
-  reason: string | null;
-  /** 지난밤에 한 것인지. 아니면 메인 PC가 꺼져 있었거나 자동 백업이 멈춘 것. */
-  lastNight: boolean;
+/** 매일 자동 백업의 시각과 마지막 결과(#106). 오늘 화면의 알림 카드와 데이터 관리가 함께 쓴다. */
+export interface AutoBackup {
+  /** 매일 백업하는 시각 "HH:MM"(한국 시간). 이 서버에 자동 백업을 설정하지 않았으면 null. */
+  at: string | null;
+  /** missed: 예정 시각이 지났는데 하지 못했다(메인 PC가 꺼져 있었거나 자동 백업이 멈춘 것). */
+  state: "off" | "none" | "running" | "ok" | "failed" | "missed";
+  /** 마지막으로 된 것. */
+  last: { at: string; size: number | null } | null;
+  /** failed일 때. */
+  fail: { at: string; reason: string | null } | null;
+  /** missed일 때 놓친 예정 시각. */
+  missed: string | null;
 }
 
 /** 오늘 화면. 가짜 데이터로만 시험한다. */
@@ -77,7 +82,7 @@ export interface Dashboard {
   requests: { count: number; oldest: PendingRequest[] };
   /** 책임자에게만: 확인 안 한 알림과 마지막 자동 백업. */
   notices?: { count: number; recent: ManagerNotice[] };
-  backup?: NightlyBackup | null;
+  autoBackup?: AutoBackup;
 }
 
 const dashboardKey = ["dashboard"] as const;

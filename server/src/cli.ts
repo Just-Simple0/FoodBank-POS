@@ -902,7 +902,7 @@ async function main(argv: string[]): Promise<number> {
         store: addresses,
         log: (m) => console.log(m),
       });
-      const shared = { pool, hub, updates, webDir: config.webDir ?? defaultWebDir, dump: pgDumpSource(config.databaseUrl, config.pgDumpBin) };
+      const shared = { pool, hub, updates, webDir: config.webDir ?? defaultWebDir, dump: pgDumpSource(config.databaseUrl, config.pgDumpBin), autoBackupAt: config.backup?.at };
       const listen = (s: http.Server, port: number, host: string) =>
         new Promise<http.Server>((resolve, reject) => {
           s.once("error", reject);
@@ -940,12 +940,12 @@ async function main(argv: string[]): Promise<number> {
       };
       const first = setTimeout(check, RETENTION_FIRST_MS);
       const every = setInterval(check, RETENTION_EVERY_MS);
-      // 매일 밤 자동 백업(설계 5장). 실패하면 책임자 알림.
+      // 매일 자동 백업(설계 5장). 실패하면 책임자 알림.
       const target = backupTarget(config);
       const schedule = target
         ? startBackupSchedule({ pool, dump: pgDumpSource(config.databaseUrl, config.pgDumpBin), target, at: config.backup!.at })
         : null;
-      if (!schedule) console.log("매일 밤 자동 백업이 꺼져 있어요(BACKUP_DIR이 없음).");
+      if (!schedule) console.log("매일 자동 백업이 꺼져 있어요(BACKUP_DIR이 없음).");
       // 하루 한 번 새 버전 확인(설계 6장). 자동으로 업데이트하지 않고 책임자 알림만 남긴다.
       const stopUpdateCheck = config.updateCheck ? updates.schedule() : null;
       if (!stopUpdateCheck) console.log("새 버전 확인이 꺼져 있어요(UPDATE_CHECK=off). 책임자 화면의 '지금 확인'은 그대로 돼요.");

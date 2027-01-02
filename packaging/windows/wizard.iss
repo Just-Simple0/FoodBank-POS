@@ -5,7 +5,7 @@
     PIN: 환경 변수 POS_SETUP_PIN으로 finish에만 건네고 바로 지운다(명령줄, 기록, 파일에 남지 않게).
     백업 암호: 설정 파일(pos.env)에서 직접 읽어 화면에만 보인다.
 
-  설치 전: 첫 책임자 → 매일 밤 백업 → 설치
+  설치 전: 첫 책임자 → 매일 자동 백업 → 설치
   설치 뒤: 이 PC 준비(ready) → Tailscale 로그인(signin) → 관리 콘솔에서 켤 것(console) → 마무리(finish) → 자동 백업 암호 → 끝
   Tailscale은 다른 PC에서 쓸 때만 필요하다. 건너뛰거나 실패해도 설치는 끝나고, 메인 PC에서는 바로 쓸 수 있다.
   다시 설치(데이터가 남아 있음): 마무리 화면에서 repair만 돌린다. 업데이트와 조용한 실행은 화면을 만들지 않는다. }
@@ -1104,7 +1104,7 @@ var
   T: TNewStaticText;
 begin
   PasswordPage := CreateCustomPage(AfterID, '자동 백업 암호', '지금 종이에 적으세요. 이 화면은 다시 나오지 않아요.');
-  T := AddText(PasswordPage, 0, '매일 밤 백업 파일은 이 암호로 잠겨요. 큰 글자와 작은 글자를 구별해서 적으세요.');
+  T := AddText(PasswordPage, 0, '자동 백업 파일은 이 암호로 잠겨요. 큰 글자와 작은 글자를 구별해서 적으세요.');
   PasswordEdit := TNewEdit.Create(PasswordPage);
   PasswordEdit.Parent := PasswordPage.Surface;
   PasswordEdit.Left := 0;
@@ -1283,8 +1283,8 @@ begin
   ManagerPage.Edits[0].MaxLength := 40;
   ManagerPage.Edits[1].MaxLength := 6;
   ManagerPage.Edits[2].MaxLength := 6;
-  BackupPage := CreateInputDirPage(ManagerPage.ID, '매일 밤 백업', '백업 파일을 둘 폴더',
-    Fit('매일 밤 DB를 암호를 건 백업 파일로 남겨요. 메인 PC가 고장 나도 남도록 외장 디스크를 권해요. 나중에 바꿀 수 있어요.', WizardForm.Font, PrepPage.SurfaceWidth),
+  BackupPage := CreateInputDirPage(ManagerPage.ID, '매일 자동 백업', '백업 파일을 둘 폴더',
+    Fit('매일 DB를 암호를 건 백업 파일로 남겨요. 메인 PC가 고장 나도 남도록 외장 디스크를 권해요. 나중에 바꿀 수 있어요.', WizardForm.Font, PrepPage.SurfaceWidth),
     False, '');
   BackupPage.Add('');
   BackupPage.Values[0] := DataDir + '\backups';

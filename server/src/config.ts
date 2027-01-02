@@ -25,7 +25,7 @@ export interface Config {
   webDir?: string;
   /** 백업 내보내기에 쓸 pg_dump 경로. */
   pgDumpBin: string;
-  /** 매일 밤 자동 백업. BACKUP_DIR을 비우면 꺼진다. */
+  /** 매일 자동 백업. BACKUP_DIR을 비우면 꺼진다. at은 화면에서 시각을 정하기 전까지 쓴다. */
   backup: BackupConfig | null;
   /** 하루 한 번 새 버전 확인(책임자 화면 안내). UPDATE_CHECK=off면 끈다(화면의 "지금 확인"은 그대로). */
   updateCheck: boolean;

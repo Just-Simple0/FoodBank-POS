@@ -1,9 +1,10 @@
 import { Router } from "express";
+import { autoBackupStatus } from "../auto-backup.js";
 import { readSnapshot, type Pool } from "../db.js";
 import { requireAccess, type AccessDeps } from "../gate.js";
 import { addDays, businessDays, recentBusinessDays, type HolidayCalendar } from "../holidays.js";
 import { dayKey, kstDate, kstStartSql } from "../kst.js";
-import { extraCards, lastNightlyBackup, managerNotices, pendingRequests, todaySettings } from "../today.js";
+import { extraCards, managerNotices, pendingRequests, todaySettings } from "../today.js";
 
 /**
  * 대시보드(8단계). 예전 앱의 첫 화면 카드 넷 가운데 서버가 세는 셋을 한 번에 준다.
@@ -23,7 +24,7 @@ const RECENT_PRODUCTS = 6;
 const ITEMS_SQL = `SELECT sum(i.quantity) FROM provisions p JOIN provision_items i ON i.provision_id = p.id
                     WHERE p.provided_at >= ${kstStartSql(1)} AND p.provided_at < ${kstStartSql(2)}`;
 
-export function dashboardRouter(pool: Pool, deps: AccessDeps, now: () => Date, holidays: HolidayCalendar): Router {
+export function dashboardRouter(pool: Pool, deps: AccessDeps, now: () => Date, holidays: HolidayCalendar, autoBackupAt?: number): Router {
   const r = Router();
   r.use(requireAccess(deps));
 
@@ -56,7 +57,7 @@ export function dashboardRouter(pool: Pool, deps: AccessDeps, now: () => Date, h
         settings,
         extras: await extraCards(c, settings.extras, { refDay, today }, at),
         requests: await pendingRequests(c, user),
-        ...(user.role === "manager" ? { notices: await managerNotices(c), backup: await lastNightlyBackup(c, at) } : {}),
+        ...(user.role === "manager" ? { notices: await managerNotices(c), autoBackup: await autoBackupStatus(c, at, autoBackupAt) } : {}),
         visits: days.map((d) => ({ day: d, visitors: byDay.get(d) ?? 0 })),
         visitors: byDay.get(refDay) ?? 0,
         prevVisitors: byDay.get(prevDay) ?? 0,

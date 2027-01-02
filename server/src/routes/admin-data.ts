@@ -14,8 +14,9 @@ import {
 import { AUDIT_GROUPS, auditLogsByIds, auditSearch, LEGACY_LOG } from "../audit-view.js";
 import { CLEANUP_KINDS, CLEANUP_PAGE, cleanupRows } from "../cleanup-rows.js";
 import { clearPastCounter } from "../counter-store.js";
+import { autoBackupStatus, changeBackupTime } from "../auto-backup.js";
 import type { Pool } from "../db.js";
-import { readSnapshot } from "../db.js";
+import { readSnapshot, withTx } from "../db.js";
 import { HttpError } from "../errors.js";
 import { requireAccess, requireManager, type AccessDeps } from "../gate.js";
 import { list, rowId } from "../input.js";
@@ -58,10 +59,15 @@ const purgeBody = z.object({
 });
 const cleanupRowsQuery = z.object({ kind: z.enum(CLEANUP_KINDS), page: z.coerce.number().int().min(1).max(100_000).default(1) });
 const backupBody = z.object({ password: z.string().min(MIN_PASSWORD, `암호는 ${MIN_PASSWORD}자 이상이어야 해요.`).max(200) });
+const clock = z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/);
+/** from은 화면이 보던 시각. 그사이 다른 책임자가 바꿨으면 막는다. */
+const backupTimeBody = z.object({ from: clock, at: clock });
 
 export interface AdminDataOptions {
   /** 백업 내보내기에 쓸 pg_dump. 없으면 백업 내보내기는 503. */
   dump?: DumpSource;
+  /** pos.env에 적힌 자동 백업 시각. 자동 백업을 설정하지 않은 서버면 없다. */
+  autoBackupAt?: number | undefined;
   exportMax?: number;
   /** 내려받는 쪽이 이만큼 아무것도 받지 않으면 백업을 끊는다(멈춘 내려받기가 pg_dump를 붙잡지 않게). */
   backupStallMs?: number;
@@ -69,7 +75,7 @@ export interface AdminDataOptions {
 }
 
 /**
- * 관리 화면(7단계): 탭 배지, 감사 기록, 방문 기록 백업, 오래된 기록·고객 정리, 백업 내보내기.
+ * 관리 화면(7단계): 탭 배지, 감사 기록, 방문 기록 백업, 오래된 기록·고객 정리, 자동 백업 시각, 백업 내보내기.
  * 책임자만.
  */
 export function adminDataRouter(pool: Pool, deps: AccessDeps, now: () => Date, opts: AdminDataOptions = {}): Router {
@@ -159,6 +165,24 @@ export function adminDataRouter(pool: Pool, deps: AccessDeps, now: () => Date, o
     const me = req.access!.user;
     const out = await purgeOldData(pool, body.cutoff, body.customers, now(), { id: me.id, login: me.tailscale_login }, (c) => stillManager(c, req.access!, now()));
     res.json({ cutoff: body.cutoff, deleted: out.records, customers: out.customers });
+  });
+
+  // 매일 자동 백업(#106): 시각과 마지막 결과. 바꾼 시각은 다음 확인(10분 안)부터 쓴다.
+  r.get("/backup/schedule", async (_req, res) => {
+    res.json(await readSnapshot(pool, (c) => autoBackupStatus(c, now(), opts.autoBackupAt)));
+  });
+
+  r.put("/backup/schedule", async (req, res) => {
+    const body = backupTimeBody.parse(req.body);
+    const envAt = opts.autoBackupAt;
+    if (envAt === undefined) throw new HttpError(503, "BACKUP_UNAVAILABLE", "메인 PC에 자동 백업이 설정되어 있지 않아요.");
+    const out = await withTx(pool, async (c) => {
+      const at = now();
+      await stillManager(c, req.access!, at);
+      const next = await changeBackupTime(c, req.access!.user.tailscale_login, body, at, envAt);
+      return { ...(await autoBackupStatus(c, at, envAt)), next: next?.toISOString() ?? null };
+    });
+    res.json(out);
   });
 
   // 백업 내보내기: 전체 DB를 정한 암호로 암호화한 한 파일. 한 번에 하나만.

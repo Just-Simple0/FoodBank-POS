@@ -52,6 +52,8 @@ interface AppOptions {
   exportMax?: number;
   /** 백업 내보내기에 쓸 pg_dump(pos start가 넣는다). 없으면 백업 내보내기는 503. */
   dump?: DumpSource;
+  /** pos.env에 적힌 자동 백업 시각(한국 시간 하루 중 분, pos start가 넣는다). 자동 백업을 설정하지 않았으면 없다. */
+  autoBackupAt?: number | undefined;
   /** 백업 내려받기가 이만큼 멈추면 끊는다(시험용). */
   backupStallMs?: number;
   /** 등록에 쓰는 세 주소가 본문을 기다리는 시간(시험용). 기본은 10초. */
@@ -175,7 +177,7 @@ export function createApp(opts: AppOptions) {
   if (opts.updates) app.use("/api/admin", adminUpdateRouter(opts.pool, deps, opts.updates, now));
   app.use("/api/admin", adminDevicesRouter(opts.pool, deps, now, opts.publicAddress));
   app.use("/api/admin", adminRouter(opts.pool, deps, now, changes.current));
-  app.use("/api/admin", adminDataRouter(opts.pool, deps, now, { dump: opts.dump, exportMax: opts.exportMax, backupStallMs: opts.backupStallMs, logError }));
+  app.use("/api/admin", adminDataRouter(opts.pool, deps, now, { dump: opts.dump, autoBackupAt: opts.autoBackupAt, exportMax: opts.exportMax, backupStallMs: opts.backupStallMs, logError }));
   app.use("/api/customers", customersRouter(opts.pool, deps, now));
   app.use("/api/products", productsRouter(opts.pool, deps));
   app.use("/api/category-policies", categoryPoliciesRouter(opts.pool, deps, now));
@@ -184,7 +186,7 @@ export function createApp(opts: AppOptions) {
   // 통계와 대시보드가 같은 공휴일 목록을 함께 기억한다.
   const holidays = new HolidayCalendar(opts.holidays ?? nagerHolidays(), now);
   app.use("/api/stats", statsRouter(opts.pool, deps, now, holidays, opts.exportMax));
-  app.use("/api/dashboard", dashboardRouter(opts.pool, deps, now, holidays));
+  app.use("/api/dashboard", dashboardRouter(opts.pool, deps, now, holidays, opts.autoBackupAt));
 
   app.use("/api", (_req, _res, next) => next(new HttpError(404, "NOT_FOUND", "없는 주소예요.")));
 
