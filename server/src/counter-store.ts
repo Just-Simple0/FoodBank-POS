@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
 import { z } from "zod";
+import { categorySlots } from "./category-slots.js";
 import type { Client, Pool, Queryable } from "./db.js";
 import { readSnapshot, withTx } from "./db.js";
 import { HttpError } from "./errors.js";
@@ -136,6 +137,8 @@ interface VisitorView {
   /** GET /api/customers/:id/provision-status와 같은 모양. 담당자가 볼 수 없게 된 고객이면 null이고 물품과 비고도 비어 있다. */
   info: ProvisionStatus | null;
   lines: LineView[];
+  /** 분류마다 색을 쓸 자리(category-slots.ts). 비어 있는 자리는 "". */
+  categories: readonly string[];
 }
 
 interface CounterState {
@@ -151,8 +154,8 @@ export async function readCounter(pool: Pool, manager: boolean, at: Date): Promi
   const day = dayKey(kstDate(at));
   return readSnapshot(pool, async (c) => {
     const { rows: days } = await c.query<{ rev: number }>("SELECT rev FROM counter_days WHERE day = $1", [day]);
-    const { rows } = await c.query<{ id: number; customer_id: number; version: number; lifelove: boolean; note: string; added_by: number; added_name: string; added_at: Date }>(
-      `SELECT v.id, v.customer_id, v.version, v.lifelove, v.note, v.added_by, ${nameSql("u")} AS added_name, v.added_at
+    const { rows } = await c.query<{ id: number; customer_id: number; version: number; lifelove: boolean; note: string; category_slots: string[]; added_by: number; added_name: string; added_at: Date }>(
+      `SELECT v.id, v.customer_id, v.version, v.lifelove, v.note, v.category_slots, v.added_by, ${nameSql("u")} AS added_name, v.added_at
          FROM counter_visitors v JOIN users u ON u.id = v.added_by
         WHERE v.day = $1 AND v.state = 'waiting' ORDER BY v.id`,
       [day],
@@ -183,6 +186,8 @@ export async function readCounter(pool: Pool, manager: boolean, at: Date): Promi
           addedAt: v.added_at.toISOString(),
           info: seen ? s : null,
           lines: seen ? lines.get(v.id)! : [],
+          // 담아 둔 사이 상품의 분류가 바뀌었을 수 있어 지금 분류로 맞춘다.
+          categories: seen ? categorySlots(v.category_slots, lines.get(v.id)!.map((l) => l.category)) : [],
         };
       }),
       ended: ended.map((v) => ({ visitorId: v.id, state: v.state, by: { id: v.ended_by, name: v.ended_name }, at: v.ended_at.toISOString(), provisionId: v.provision_id, total: v.total === null ? null : Number(v.total), count: v.count })),
@@ -253,6 +258,7 @@ interface VisitorRow {
   version: number;
   lifelove: boolean;
   note: string;
+  category_slots: readonly string[];
   state: "waiting" | "recorded" | "removed";
   ended_by: number | null;
   ended_name: string;
@@ -261,7 +267,7 @@ interface VisitorRow {
 async function loadVisitors(c: Client, day: string, ids: readonly number[]): Promise<Map<number, VisitorRow>> {
   if (!ids.length) return new Map();
   const { rows } = await c.query<VisitorRow>(
-    `SELECT v.id, v.customer_id, v.version, v.lifelove, v.note, v.state, v.ended_by, ${nameSql("u")} AS ended_name, v.ended_at
+    `SELECT v.id, v.customer_id, v.version, v.lifelove, v.note, v.category_slots, v.state, v.ended_by, ${nameSql("u")} AS ended_name, v.ended_at
        FROM counter_visitors v LEFT JOIN users u ON u.id = v.ended_by WHERE v.day = $1 AND v.id = ANY($2::bigint[])`,
     [day, ids],
   );
@@ -370,6 +376,8 @@ export async function applyCounterOps(pool: Pool, me: CounterActor, ops: readonl
       const delta = quantity - l.quantity;
       l.quantity = quantity;
       l.dirty = true;
+      const held = [...v.lines.values()].filter((x) => x.quantity > 0).sort((a, b) => a.seq - b.seq);
+      v.row.category_slots = categorySlots(v.row.category_slots, held.map((x) => products.get(x.productId ?? 0)?.category ?? x.category));
       touch(v);
       return applied({ key: k, delta });
     }
@@ -471,7 +479,7 @@ export async function applyCounterOps(pool: Pool, me: CounterActor, ops: readonl
 }
 
 async function saveVisitor(c: Client, v: Working) {
-  await c.query("UPDATE counter_visitors SET version = $2, lifelove = $3, note = $4 WHERE id = $1", [v.row.id, v.row.version, v.row.lifelove, v.row.note]);
+  await c.query("UPDATE counter_visitors SET version = $2, lifelove = $3, note = $4, category_slots = $5 WHERE id = $1", [v.row.id, v.row.version, v.row.lifelove, v.row.note, v.row.category_slots]);
   const lines = [...v.lines].filter(([, l]) => l.dirty);
   if (!lines.length) return;
   await c.query(

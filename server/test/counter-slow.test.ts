@@ -70,6 +70,7 @@ interface Visitor {
   version: number;
   note: string;
   lines: Line[];
+  categories: string[];
   others: { user: { name: string } }[];
 }
 
@@ -131,8 +132,8 @@ async function pc(name: string, lag: Pc["lag"] = RELAY, today?: () => string): P
   return out;
 }
 const customer = async (name: string) => (await pool.query<{ id: number }>("INSERT INTO customers(name, status) VALUES ($1, '지원') RETURNING id", [name])).rows[0]!.id;
-const products = async (n: number) =>
-  (await pool.query<{ id: number; name: string }>("INSERT INTO products(name, category, price) SELECT '물품' || g, '곡류', 0.5 FROM generate_series(1, $1) g RETURNING id, name", [n])).rows.map((p) => ({ ...p, category: "곡류", price: 0.5 }));
+const products = async (n: number, categories = ["곡류"]) =>
+  (await pool.query<{ id: number; name: string; category: string }>("INSERT INTO products(name, category, price) SELECT '물품' || g, ($2::text[])[1 + (g - 1) % cardinality($2::text[])], 0.5 FROM generate_series(1, $1) g RETURNING id, name, category", [n, categories])).rows.map((p) => ({ ...p, price: 0.5 }));
 const stored = async (customerId: number) =>
   (
     await pool.query<{ name: string; quantity: number }>(
@@ -317,7 +318,7 @@ describe("창구 함께 보기: 느린 연결", () => {
   it("세 PC가 담고 되돌리고 다시 하는 사이 요청과 답을 아무렇게나 잃어도, 모두가 같은 모습이고 한 것의 합과 같다", async () => {
     let seed = 7;
     const rnd = (n: number) => ((seed = (seed * 48271) % 2147483647), seed % n);
-    const all = await products(6);
+    const all = await products(6, ["곡류", "라면", "음료", "간식"]);
     const customers = [await customer("박구름"), await customer("한바다")];
     const three = [await pc("김담당", () => 20 + rnd(120)), await pc("이담당", () => 20 + rnd(200)), await pc("최담당", () => 10 + rnd(60))];
     for (const c of customers) three[0]!.sync.addVisitor(c);
@@ -364,6 +365,13 @@ describe("창구 함께 보기: 느린 연결", () => {
     const sorted = (x: (string | number)[][]) => [...x].sort((l, r) => String(l[0]).localeCompare(String(r[0])));
     await until(() => three.every((p) => customers.every((c, i) => JSON.stringify(sorted(p.cart(c))) === JSON.stringify(want[i]))), `모두가 같은 모습 ${JSON.stringify(want)} / ${JSON.stringify(three.map((p) => customers.map((c) => sorted(p.cart(c)))))}`);
     for (const [i, c] of customers.entries()) assert.deepEqual(sorted(await stored(c)), want[i]);
+    // 분류 색의 자리도 모두 같고, 담겨 있는 분류만 하나씩 들어 있다.
+    for (const [i, c] of customers.entries()) {
+      const slots = three.map((p) => p.of(c)!.categories);
+      for (const s of slots) assert.deepEqual(s, slots[0]);
+      const held = new Set(want[i]!.map(([name]) => all.find((p) => p.name === name)!.category));
+      assert.deepEqual(slots[0]!.filter(Boolean).sort(), [...held].sort());
+    }
     assert.deepEqual(errors, []);
   });
 });

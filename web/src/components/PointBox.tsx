@@ -1,10 +1,12 @@
 import { useEffect, useRef } from "react";
-import { cn } from "../lib/cn";
 import { categoryColor } from "../lib/category";
+import { cn } from "../lib/cn";
 import { formatPoints, POINT_LIMIT } from "../lib/points";
 
 export interface PointPart {
   category: string;
+  /** 분류 색(lib/category.ts). */
+  color: string;
   points: number;
   /** 이 분류에서 한도를 넘긴 물품의 점수와 개수. 그 점수만큼 칸에 빨간 빗금을 긋고 범례에 'n개 넘음'을 붙인다. */
   over?: { points: number; count: number };
@@ -12,11 +14,11 @@ export interface PointPart {
   added?: number;
 }
 
-/** 같은 분류를 모으고 0점은 뺀다(처음 나온 차례대로). */
-export function sumByCategory(lines: readonly { category: string; price: number; quantity: number }[]): PointPart[] {
+/** 같은 분류를 모으고 0점은 뺀다(처음 나온 차례대로). slots는 분류마다 색을 쓸 자리. */
+export function sumByCategory(lines: readonly { category: string; price: number; quantity: number }[], slots: readonly string[]): PointPart[] {
   const m = new Map<string, number>();
   for (const l of lines) m.set(l.category, (m.get(l.category) ?? 0) + l.price * l.quantity);
-  return [...m].filter(([, p]) => p > 0).map(([category, points]) => ({ category, points }));
+  return [...m].filter(([, p]) => p > 0).map(([category, points]) => ({ category, color: categoryColor(category, slots), points }));
 }
 
 /** plain: 그대로, over: 분류 한도를 넘긴 물품, added: 교환으로 원래보다 늘어난 점수 */
@@ -65,7 +67,7 @@ function toCells(parts: readonly PointPart[], from?: number): Cell[] {
     }
   };
   for (const p of parts) {
-    const color = categoryColor(p.category);
+    const { color } = p;
     const over = Math.min(p.over?.points ?? 0, p.points);
     // 한도를 넘긴 것은 대개 더 담은 것이라, 겹치면 빨간 빗금만 긋는다.
     const added = Math.min(Math.max(0, (p.added ?? 0) - over), p.points - over);
@@ -76,20 +78,26 @@ function toCells(parts: readonly PointPart[], from?: number): Cell[] {
   return cells;
 }
 
-function paint(bits: readonly Bit[]): string {
+/** 한 칸을 나눠 쓴 분류 사이의 흰 금(칸 폭의 비율). 가는 한 줄 모양에서는 칸이 좁아 긋지 않는다. */
+const GAP = 0.09;
+
+function paint(bits: readonly Bit[], gap = 0): string {
   let at = 0;
   const stops: string[] = [];
-  for (const { color, w } of bits) {
-    stops.push(`${color} ${at * 100}% ${(at + w) * 100}%`);
+  bits.forEach(({ color, w }, i) => {
+    const cut = i > 0 && bits[i - 1]!.color !== color ? gap : 0;
+    if (cut) stops.push(`var(--surface) ${at * 100}% ${(at + cut) * 100}%`);
+    stops.push(`${color} ${(at + cut) * 100}% ${(at + w) * 100}%`);
     at += w;
-  }
+  });
   if (at < 1 - 1e-9) stops.push(`var(--fillh) ${at * 100}% 100%`);
   return `linear-gradient(90deg, ${stops.join(", ")})`;
 }
 
 const hatch = ({ color, kind }: Bit) =>
   kind === "over"
-    ? `repeating-linear-gradient(135deg, var(--red) 0 3px, ${color} 3px 7px)`
+    ? // 초록이나 나무색 위에서도 빨강이 보이게 흰 줄을 곁들인다.
+      `repeating-linear-gradient(135deg, var(--red) 0 3px, var(--surface) 3px 4.5px, ${color} 4.5px 8px)`
     : `repeating-linear-gradient(135deg, ${color} 0 3px, var(--surface) 3px 6px)`;
 
 /** 빗금 조각만 칸 위에 겹쳐 그린다. */
@@ -170,7 +178,7 @@ const fade = "transition-opacity ease-out-quick motion-reduce:duration-0";
 
 /** 큰 상자의 한 칸. 색은 빈칸 위에 겹쳐 두어, 차고 빠질 때 서서히 바뀐다(그림 바탕은 CSS로 이어 바꿀 수 없다). */
 function Cell({ bits, lost }: { bits: readonly Bit[] | undefined; lost: boolean }) {
-  const color = bits && paint(bits);
+  const color = bits && paint(bits, GAP);
   // 빠지는 동안에도 색이 남아 있게 앞의 색을 기억한다.
   const last = useRef(color);
   useEffect(() => {
@@ -192,7 +200,7 @@ export function PointLegend({ parts, className }: { parts: readonly PointPart[];
     <ul className={cn("flex flex-wrap gap-x-3.5 gap-y-1.5 text-[12.5px] text-mut", className)}>
       {parts.map((p) => (
         <li key={p.category} className={cn("num inline-flex items-center gap-1.5", p.over && "font-bold text-red")}>
-          <span aria-hidden className="size-2.5 rounded-[3px]" style={{ background: categoryColor(p.category) }} />
+          <span aria-hidden className="size-2.5 rounded-[3px]" style={{ background: p.color }} />
           {p.category || "분류 없음"} {formatPoints(p.points)}점{p.over && ` · ${p.over.count}개 넘음`}
         </li>
       ))}

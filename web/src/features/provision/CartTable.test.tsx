@@ -23,7 +23,7 @@ afterEach(() => {
 const line = (id: number, name: string) => ({ key: `p${id}`, productId: id, name, category: "라면", price: 1, quantity: 1 });
 function Cart({ added = null }: { added?: { key: string } | null }) {
   const [cart, dispatch] = useReducer(cartReducer, emptyCart([line(1, "컵라면"), line(2, "봉지라면"), line(3, "비빔면")]));
-  return <CartTable cart={cart} dispatch={dispatch} violations={[]} added={added} onBarcode={() => {}} onLostFocus={() => {}} />;
+  return <CartTable cart={cart} dispatch={dispatch} violations={[]} categories={["라면"]} added={added} onBarcode={() => {}} onLostFocus={() => {}} />;
 }
 const names = () => stub.played.map((p) => p.el.querySelector("b")?.textContent);
 

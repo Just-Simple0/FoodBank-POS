@@ -4,6 +4,7 @@ import { CategoryTag } from "../../components/CategoryTag";
 import { EmptyState } from "../../components/EmptyState";
 import { Icon } from "../../components/Icon";
 import { Tag } from "../../components/Tag";
+import { categoryColor } from "../../lib/category";
 import { cn } from "../../lib/cn";
 import { DUR, EASE_MOVE, leaveRow, play, TINT } from "../../lib/motion";
 import { formatPoints, fromTenths, isEan13, toTenths, type Violation } from "../../lib/points";
@@ -30,6 +31,7 @@ export function CartTable({
   violations,
   original,
   seen,
+  categories,
   added,
   remote,
   onBarcode,
@@ -41,6 +43,8 @@ export function CartTable({
   original?: readonly CartLine[];
   /** 기록을 누를 때 보던 줄(그사이 남이 바꿔 다시 물을 때). 달라진 줄에 '원래 → 지금' 개수를 붙이고, 빠진 줄은 그은 채 보인다. */
   seen?: readonly CartLine[];
+  /** 분류마다 색을 쓸 자리. 점수 상자와 같은 것을 준다. */
+  categories: readonly string[];
   /** 다른 PC에서 담은 줄. 담을 때마다 n이 커진다. 물들기만 하고, 보던 자리(스크롤)와 초점은 그대로 둔다. */
   remote?: { n: number; lines: readonly string[] };
   /** 방금 담은 줄. 담을 때마다 새 객체로 준다(같은 상품을 또 담아도 다시 번쩍인다). */
@@ -172,7 +176,7 @@ export function CartTable({
                       <span className="flex flex-wrap items-center gap-x-[9px] gap-y-1">
                         {gone ? <s>{l.name}</s> : <b className="font-semibold">{l.name}</b>}
                         <span className="num hidden text-[13px] text-mut touch:@max-[474px]:inline">{formatPoints(fromTenths(toTenths(l.price) * now))}점</span>
-                        <CategoryTag name={l.category} />
+                        <CategoryTag name={l.category} color={categoryColor(l.category, categories)} />
                         {over && <Tag tone="red">한도 넘음</Tag>}
                         {was !== undefined && was !== now && (
                           <Tag tone={gone ? "neutral" : was === 0 ? "green" : "yellow"} className="num">

@@ -1,6 +1,7 @@
 import type { Product, ProvisionStatus } from "../api/provision";
 import type { CartLine } from "../features/provision/cart";
 import type { CounterReply, Person, ServerVisitor } from "../features/provision/counterSync";
+import { categorySlots } from "../lib/category";
 import type { Handler } from "./fetchMock";
 
 /**
@@ -9,6 +10,7 @@ import type { Handler } from "./fetchMock";
  */
 type Op = { opId: string; type: string; visitorId?: number; [k: string]: unknown };
 type Reply = { status?: number; body?: unknown };
+const slotsOf = (v: ServerVisitor) => categorySlots(v.categories, v.lines.map((l) => l.category));
 export const LEE: Person = { id: 9, name: "이담당" };
 
 export class FakeCounter {
@@ -42,6 +44,7 @@ export class FakeCounter {
         const p = this.products.find((x) => `p${x.id}` === l.key);
         return p ? { ...l, name: p.name, category: p.category, price: p.price } : { ...l, productId: null };
       });
+      v.categories = slotsOf(v);
     }
     const now = structuredClone({ visitors: this.visitors, ended: this.ended });
     const seen = JSON.stringify([this.day, now]);
@@ -69,7 +72,7 @@ export class FakeCounter {
       const there = this.visitors.find((v) => v.customerId === op.customerId);
       if (there) return { status: "applied", visitorId: there.id, existed: true };
       const id = ++this.seq;
-      this.visitors.push({ id, customerId: op.customerId as number, version: 0, lifelove: op.lifelove === true, note: "", addedBy: by, addedAt: "2026-12-23T03:00:00.000Z", info: null, lines: [] });
+      this.visitors.push({ id, customerId: op.customerId as number, version: 0, lifelove: op.lifelove === true, note: "", addedBy: by, addedAt: "2026-12-23T03:00:00.000Z", info: null, lines: [], categories: [] });
       return { status: "applied", visitorId: id };
     }
     const v = this.visitors.find((x) => x.id === op.visitorId);
@@ -86,6 +89,7 @@ export class FakeCounter {
         this.removed.set(`${v.id}:${line.key}`, line);
         v.lines = v.lines.filter((x) => x !== line);
       }
+      v.categories = slotsOf(v);
       v.version++;
       return { status: "applied", key: line.key, delta };
     };

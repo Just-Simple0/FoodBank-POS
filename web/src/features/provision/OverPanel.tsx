@@ -2,6 +2,7 @@ import type { ReactNode } from "react";
 import { Button } from "../../components/Button";
 import { CategoryTag } from "../../components/CategoryTag";
 import { EmptyState } from "../../components/EmptyState";
+import { categoryColor } from "../../lib/category";
 import { formatCount } from "../../lib/format";
 import { formatPoints, fromTenths, toTenths } from "../../lib/points";
 import type { Over } from "./counterSync";
@@ -54,7 +55,7 @@ export function OverPanel({ over, meId, next, onPutBack, onExchange, onClose }: 
           {left.map((l) => (
             <li key={l.key} className="flex items-center gap-[9px] rounded-ctl-sm bg-surface px-3 py-2 text-ink">
               <b className="min-w-0 truncate font-semibold">{l.name}</b>
-              <CategoryTag name={l.category} />
+              <CategoryTag name={l.category} color={categoryColor(l.category, visitor.categories)} />
               <span className="num ml-auto whitespace-nowrap">
                 {l.quantity}개 · <b className="font-bold">{formatPoints(fromTenths(toTenths(l.price) * l.quantity))}점</b>
               </span>
