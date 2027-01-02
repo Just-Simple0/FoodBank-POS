@@ -29,7 +29,11 @@ begin
   Log('font added: ' + IntToStr(AddFontResourceEx(ExpandConstant('{tmp}\asta.ttf'), $10, 0)));
   WizardForm.Font.Name := 'Asta Sans';
   WizardForm.PageNameLabel.Font.Name := 'Asta Sans';
-  WizardForm.PageNameLabel.Font.Size := 13;
+  WizardForm.PageNameLabel.Font.Size := 14;
+  WizardForm.PageNameLabel.Font.Style := [];
+  WizardForm.PageNameLabel.Height := ScaleY(26);
+  WizardForm.PageDescriptionLabel.Top := WizardForm.PageNameLabel.Top + ScaleY(28);
+  WizardForm.PageDescriptionLabel.Left := WizardForm.PageNameLabel.Left;
   WizardForm.PageNameLabel.Font.Color := $203D16;
   P := CreateInputQueryPage(wpWelcome, '앱을 처음 관리할 사람', '다른 직원과 책임자는 설치한 뒤 앱에서 더해요.', '');
   P.Add('이름', False); P.Add('PIN 6자리', True); P.Add('PIN 한 번 더', True);

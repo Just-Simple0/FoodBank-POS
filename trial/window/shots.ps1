@@ -18,6 +18,9 @@ function Snap($name, [string[]]$a, $title) {
   if (Test-Path $log) { Get-Content $log | ForEach-Object { Say "  $_" } }
 }
 $tool = 'FoodBank POS 관리 도구'; $setup = 'FoodBank POS 설치'
+# 갓 만든 윈도우 11 러너는 첫 로그인 안내가 화면을 덮고 있다. 쓰고 버리는 러너라 그 안내만 닫는다.
+Get-Process | Where-Object { $_.ProcessName -in 'WWAHost', 'CloudExperienceHost', 'CloudExperienceHostBroker', 'UserOOBEBroker' } | ForEach-Object { Say "close $($_.ProcessName)"; Stop-Process -Id $_.Id -Force }
+Start-Sleep 3
 Snap 'warm' @('--view=tool') $tool
 foreach ($s in 100, 125, 150) {
   & $shot scale $s | ForEach-Object { Say "scale $s $_" }
@@ -44,7 +47,7 @@ function Mixed($name, $extra) {
   $p = Start-Process "$out\trial-mixed-setup.exe" -ArgumentList (@("/LOG=$Dir\$name.log", '"/QUERY=view=setup&engine=1&auto=1"') + $extra) -PassThru
   Start-Sleep 7; & $shot shot $setup "$Dir\$name-a.png" | ForEach-Object { Say "[$name] $_" }
   Start-Sleep 12; & $shot shot $setup "$Dir\$name-b.png" | ForEach-Object { Say "[$name] $_" }
-  Say "[$name] files $((Get-ChildItem -Recurse $env:ProgramFiles\FoodBankPOS-WindowTrial, ${env:ProgramFiles(x86)}\FoodBankPOS-WindowTrial -File -ErrorAction SilentlyContinue).Count)"
+  Say "[$name] files $(($env:ProgramFiles, ${env:ProgramFiles(x86)} | ForEach-Object { "$_\FoodBankPOS-WindowTrial" } | Where-Object { Test-Path $_ } | ForEach-Object { Get-ChildItem -Recurse -File $_ }).Count)"
   Get-Process | Where-Object { $_.ProcessName -eq 'FoodBankPOS-Window' } | ForEach-Object { $_.CloseMainWindow() | Out-Null }
   if (!$p.WaitForExit(15000)) { Say "[$name] setup still open" }
 }

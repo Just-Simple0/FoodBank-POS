@@ -59,7 +59,8 @@ namespace Trial {
     protected override void OnHandleCreated(EventArgs e) {
       base.OnHandleCreated(e);
       // 윈도우 11에서는 제목 줄을 옆 메뉴와 같은 색으로. 윈도우 10은 이 설정을 몰라서 흰 제목 줄이 된다.
-      int color = 0xF1F7F4, text = 0x1A1F1B;
+      int color = 0xF1F7F4, text = 0x1A1F1B, round = 2;
+      DwmSetWindowAttribute(Handle, 33, ref round, 4);
       Program.Log("caption hr=0x" + DwmSetWindowAttribute(Handle, 35, ref color, 4).ToString("x") + " text hr=0x" + DwmSetWindowAttribute(Handle, 36, ref text, 4).ToString("x"));
     }
 
