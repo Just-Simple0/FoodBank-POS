@@ -40,7 +40,7 @@ const PRESETS: { value: Preset; label: string; get: (today: string) => { from: s
 ];
 
 function ExcelBackup() {
-  const today = useToday();
+  const [today, look] = useToday();
   const [{ range, preset }, setPicked] = useState<{ range: { from: string; to: string }; preset: Preset | "" }>(() => {
     const first = firstBackupPreset(today);
     return { range: visitRange(first, today), preset: first };
@@ -86,7 +86,7 @@ function ExcelBackup() {
           hideLabel
           value={shown}
           options={PRESETS}
-          onChange={(v) => v && setPicked({ range: PRESETS.find((p) => p.value === v)!.get(today), preset: v })}
+          onChange={(v) => v && setPicked({ range: PRESETS.find((p) => p.value === v)!.get(look()), preset: v })}
         />
       </div>
       <DateRangePicker
