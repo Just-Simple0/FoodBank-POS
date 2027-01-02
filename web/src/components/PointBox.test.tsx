@@ -85,10 +85,20 @@ describe("점수 상자", () => {
     const cell = (line: boolean) => render(<PointBox parts={parts} line={line} />).container.querySelector<HTMLElement>(line ? "i" : "i > span")!.style.background;
     expect(cell(false)).toContain("var(--surface) 50% 59%");
     expect(cell(true)).not.toContain("var(--surface)");
-    // 분류가 열을 넘어 색이 같아도 긋고, 뒤 조각이 빗금이면 금을 덮지 않는다.
-    const same = render(<PointBox parts={[part("면류", 0.5), part("김치", 0.5, { over: { points: 0.5, count: 1 } })]} />).container;
-    expect(same.querySelector<HTMLElement>("i > span")!.style.background).toContain("var(--surface) 50% 59%");
-    const hatched = same.querySelector<HTMLElement>('[data-hatch="over"]')!;
+    // 뒤 조각이 빗금이면 금을 덮지 않는다.
+    const over = render(<PointBox parts={[part("면류", 0.5), part("음료", 0.5, { color: "var(--cat-2)", over: { points: 0.5, count: 1 } })]} />).container;
+    const hatched = over.querySelector<HTMLElement>('[data-hatch="over"]')!;
     expect([hatched.style.left, hatched.style.width]).toEqual(["59%", "41%"]);
+  });
+
+  it("색이 같은 다른 분류가 이어지면(분류가 아주 많을 때) 칸이 나뉘어도, 한 줄 모양에서도 진한 금으로 가린다", () => {
+    const marks = (parts: PointPart[], line: boolean) =>
+      [...render(<PointBox parts={parts} line={line} />).container.querySelectorAll<HTMLElement>(line ? "i" : "i > span")].map((e) => e.style.background).flatMap((b, i) => (b.includes("var(--forest)") ? [i] : []));
+    for (const line of [false, true]) {
+      expect(marks([part("가", 2), part("차", 3)], line)).toEqual([2]);
+      expect(marks([part("가", 0.5), part("차", 0.5)], line)).toEqual([0]);
+      expect(marks([part("가", 5)], line)).toEqual([]);
+      expect(marks([part("가", 2), part("나", 3, { color: "var(--cat-2)" })], line)).toEqual([]);
+    }
   });
 });

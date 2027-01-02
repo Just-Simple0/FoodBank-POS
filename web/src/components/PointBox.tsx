@@ -29,6 +29,8 @@ interface Bit {
   /** 칸에서 차지하는 폭(0~1) */
   w: number;
   kind: Kind;
+  /** 앞 조각과 분류가 다르다. diff: 한 칸 안에서 색이 바뀜, same: 색이 같아(분류가 아주 많을 때) 칸이 나뉘어도 가려지지 않음. */
+  seam?: "diff" | "same";
 }
 /** 넘은 칸은 한 줄(10칸)까지만 그린다. 점수·수량을 크게 잘못 적어도 화면이 멈추지 않게. 실제 합계는 글자로 읽는다. */
 const MAX_CELLS = POINT_LIMIT + 10;
@@ -47,6 +49,7 @@ function toCells(parts: readonly PointPart[], from?: number): Cell[] {
   const cells: Cell[] = [];
   let room = 0;
   let at = 0;
+  let last: Bit | undefined;
   const push = ({ category, color }: PointPart, points: number, kind: Kind) => {
     let left = points;
     while (left > 1e-9) {
@@ -61,7 +64,10 @@ function toCells(parts: readonly PointPart[], from?: number): Cell[] {
         if (at >= original - 1e-9) k = "added";
         else w = Math.min(w, original - at);
       }
-      cells[cells.length - 1]!.bits.push({ category, color, w, kind: k });
+      const { bits } = cells[cells.length - 1]!;
+      const seam = !last || last.category === category ? undefined : last.color === color ? "same" : bits.length > 0 ? "diff" : undefined;
+      last = { category, color, w, kind: k, seam };
+      bits.push(last);
       room -= w;
       left -= w;
       at += w;
@@ -78,20 +84,18 @@ function toCells(parts: readonly PointPart[], from?: number): Cell[] {
   return cells;
 }
 
-/** 한 칸을 나눠 쓴 분류 사이의 흰 금(칸 폭의 비율). 가는 한 줄 모양에서는 칸이 좁아 긋지 않는다. */
-const GAP = 0.09;
-/** 앞 조각과 다른 분류라 금을 그을 곳인지. 열 분류가 넘으면 색이 같을 수도 있어 이름으로 본다. */
-const cutAt = (bits: readonly Bit[], i: number) => i > 0 && bits[i - 1]!.category !== bits[i]!.category;
+/** 조각 앞의 금이 차지하는 폭(칸 폭의 비율). 한 칸을 나눠 쓴 다른 색 사이의 흰 금은, 칸이 좁은 한 줄 모양(line)에서는 긋지 않는다. */
+const seamWidth = ({ seam }: Bit, line: boolean) => (seam === "same" ? 0.14 : seam === "diff" && !line ? 0.09 : 0);
 
-function paint(bits: readonly Bit[], gap = 0): string {
+function paint(bits: readonly Bit[], line: boolean): string {
   let at = 0;
   const stops: string[] = [];
-  bits.forEach(({ color, w }, i) => {
-    const cut = cutAt(bits, i) ? gap : 0;
-    if (cut) stops.push(`var(--surface) ${at * 100}% ${(at + cut) * 100}%`);
-    stops.push(`${color} ${(at + cut) * 100}% ${(at + w) * 100}%`);
-    at += w;
-  });
+  for (const b of bits) {
+    const cut = seamWidth(b, line);
+    if (cut) stops.push(`var(${b.seam === "same" ? "--forest" : "--surface"}) ${at * 100}% ${(at + cut) * 100}%`);
+    stops.push(`${b.color} ${(at + cut) * 100}% ${(at + b.w) * 100}%`);
+    at += b.w;
+  }
   if (at < 1 - 1e-9) stops.push(`var(--fillh) ${at * 100}% 100%`);
   return `linear-gradient(90deg, ${stops.join(", ")})`;
 }
@@ -102,11 +106,11 @@ const hatch = ({ color, kind }: Bit) =>
       `repeating-linear-gradient(135deg, var(--red) 0 3px, var(--surface) 3px 4.5px, ${color} 4.5px 8px)`
     : `repeating-linear-gradient(135deg, ${color} 0 3px, var(--surface) 3px 6px)`;
 
-/** 빗금 조각만 칸 위에 겹쳐 그린다. 앞 분류와의 금(gap)은 덮지 않는다. */
-function Hatched({ bits, gap = 0 }: { bits: readonly Bit[]; gap?: number }) {
+/** 빗금 조각만 칸 위에 겹쳐 그린다. 앞 분류와의 금은 덮지 않는다. */
+function Hatched({ bits, line }: { bits: readonly Bit[]; line: boolean }) {
   let at = 0;
   return bits.map((b, i) => {
-    const cut = cutAt(bits, i) ? gap : 0;
+    const cut = seamWidth(b, line);
     const left = at + cut;
     at += b.w;
     if (b.kind === "plain") return null;
@@ -166,9 +170,9 @@ export function PointBox({
             key={i}
             data-lost={lost || undefined}
             className={cn("relative overflow-hidden", line ? "h-1.5 rounded-[2px]" : cn(cellClass, fade, "duration-(--dur-base) starting:opacity-0"), lost && "border-[1.5px] border-dashed border-dis")}
-            style={{ background: lost ? undefined : !c ? "var(--fillh)" : over ? overPaint(c.bits) : paint(c.bits) }}
+            style={{ background: lost ? undefined : !c ? "var(--fillh)" : over ? overPaint(c.bits) : paint(c.bits, line) }}
           >
-            {c && !over && <Hatched bits={c.bits} />}
+            {c && !over && <Hatched bits={c.bits} line={line} />}
           </i>
         );
       })}
@@ -181,7 +185,7 @@ const fade = "transition-opacity ease-out-quick motion-reduce:duration-0";
 
 /** 큰 상자의 한 칸. 색은 빈칸 위에 겹쳐 두어, 차고 빠질 때 서서히 바뀐다(그림 바탕은 CSS로 이어 바꿀 수 없다). */
 function Cell({ bits, lost }: { bits: readonly Bit[] | undefined; lost: boolean }) {
-  const color = bits && paint(bits, GAP);
+  const color = bits && paint(bits, false);
   // 빠지는 동안에도 색이 남아 있게 앞의 색을 기억한다.
   const last = useRef(color);
   useEffect(() => {
@@ -190,7 +194,7 @@ function Cell({ bits, lost }: { bits: readonly Bit[] | undefined; lost: boolean 
   return (
     <i data-lost={lost || undefined} className={cn("relative overflow-hidden", cellClass, lost ? "border-[1.5px] border-dashed border-dis" : "bg-fillh")}>
       <span className={cn("absolute inset-0", fade, bits ? "duration-(--dur-base)" : "opacity-0 duration-(--dur-fast)")} style={{ background: color ?? last.current }}>
-        {bits && <Hatched bits={bits} gap={GAP} />}
+        {bits && <Hatched bits={bits} line={false} />}
       </span>
     </i>
   );
