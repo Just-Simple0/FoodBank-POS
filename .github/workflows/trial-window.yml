@@ -1,0 +1,53 @@
+# 시험용: 설치 화면과 관리 도구 창이 윈도우에서 시안처럼 보이는지 찍어 본다. 이 브랜치에서만 돌고, 배포하지 않는다.
+name: 창 시험
+on:
+  push:
+    branches: [trial/setup-window]
+    paths: ["trial/window/**", ".github/workflows/trial-window.yml"]
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: 창 만들기
+        shell: pwsh
+        working-directory: trial/window
+        run: |
+          dotnet build host -c Release -o out/win; if ($LASTEXITCODE) { exit 1 }
+          dotnet build shot -c Release -o out/shot; if ($LASTEXITCODE) { exit 1 }
+          Remove-Item out/win/Microsoft.Web.WebView2.Wpf.dll, out/win/*.xml -ErrorAction SilentlyContinue
+          Copy-Item -Recurse ui out/win/ui
+          Copy-Item -Recurse ../../web/src/fonts/asta-sans out/win/ui/fonts
+          New-Item -ItemType Directory out/payload | Out-Null
+          $r = [Random]::new(1); 1..40 | ForEach-Object { $b = [byte[]]::new(1MB); $r.NextBytes($b); [IO.File]::WriteAllBytes("$PWD/out/payload/f$($_.ToString('00')).bin", $b) }
+      - name: 설치 파일 만들기
+        shell: pwsh
+        working-directory: trial/window
+        run: |
+          $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
+          (Get-Item $iscc).VersionInfo.ProductVersion
+          & $iscc inno/styled.iss; if ($LASTEXITCODE) { exit 1 }
+          & $iscc inno/engine.iss; if ($LASTEXITCODE) { exit 1 }
+          Get-ChildItem -Recurse -File out/win | Group-Object { if ($_.FullName -like '*\fonts\*') { 'fonts' } else { $_.FullName.Substring((Resolve-Path out/win).Path.Length + 1) } } | ForEach-Object { "$($_.Name) $(($_.Group | Measure-Object Length -Sum).Sum)" }
+          Compress-Archive out/win/* out/win-only.zip; Get-ChildItem out -File | ForEach-Object { "$($_.Name) $($_.Length)" }
+      - uses: actions/upload-artifact@v4
+        with: { name: out, path: trial/window/out, retention-days: 7 }
+  shots:
+    needs: build
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, windows-11-arm]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with: { name: out, path: trial/window/out }
+      - shell: pwsh
+        run: trial/window/shots.ps1 -Dir "$env:GITHUB_WORKSPACE\shots"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: "shots-${{ matrix.os }}", path: shots, retention-days: 7 }

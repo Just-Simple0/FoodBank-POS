@@ -1,0 +1,78 @@
+/* 시안 페이지와 실제 창이 똑같이 쓴다. 나온 이름과 숫자는 모두 지어낸 것이고, 단추는 진짜 데이터를 건드리지 않는다.
+   bridge: 실제 창에서만 온다. install(cb)는 숨은 설치 엔진을 돌리고 cb({pct,text,done,fail})로 진행을 알린다. */
+(()=>{
+const esc=s=>String(s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+let uid=0;
+const LOGO=()=>`<div class="brand"><img src="${window.FW_ICON||'icon.svg'}" alt="">FoodBank POS</div>`;
+const COUNT=[['고객','214명','213명'],['제공 내역','4,212건','4,198건'],['상품','96개','96개'],['직원','5명','5명']];
+const cmp=(now=1)=>`<table><thead><tr><th></th>${now?'<th>지금</th>':''}<th>되살린 뒤</th></tr></thead><tbody>${COUNT.map(r=>`<tr><th>${r[0]}</th>${now?`<td>${r[1]}</td>`:''}<td class="${now&&r[1]!==r[2]?'ch':''}">${r[2]}</td></tr>`).join('')}</tbody></table>`;
+
+/* ───── 메인 PC 관리 도구 ───── */
+window.mountTool=(el,o={})=>{
+  const u='t'+(++uid);let at=o.at||0;
+  const jobs=['백업에서 되살리기','책임자 임시 PIN','앱 상태와 다시 켜기','백업 폴더와 암호','다른 PC에서 쓰기 준비'];
+  const pane=[
+  ()=>[`<h2 tabindex="-1">백업에서 되살리기</h2><p class="sub">USB나 외장 디스크에 둔 파일도 돼요. 앱이 꺼져 있어도 할 수 있어요.</p>
+<div class="f"><label for="${u}f">백업 파일</label><div class="row"><input type="text" id="${u}f" readonly value="E:\\FoodBankPOS-backup\\foodbank-pos-nightly-20270102-1710.posbak"><button type="button" data-noop>찾아보기</button></div></div>
+<p class="good">2027. 1. 2. 17:10에 받은 백업이에요. 이 PC의 자동 백업이라 암호를 묻지 않아요.</p>${cmp()}
+<p class="hint">되살리기 전에 지금 데이터를 먼저 백업해요.</p>`,'<button type="button" class="p" data-noop>되살리기</button>'],
+  ()=>[`<h2 tabindex="-1">책임자 임시 PIN</h2><p class="sub">책임자가 혼자인데 PIN을 잊었거나 잠겼을 때 써요.</p><div class="opts" role="radiogroup" aria-label="책임자">${[['김가람','PIN이 잠겼어요'],['이나래','']].map((m,i)=>`<label class="it line"><input type="radio" name="${u}m" ${i?'':'checked'}><span><b>${m[0]}</b><small>${m[1]}</small></span></label>`).join('')}</div>`,'<button type="button" class="p" data-noop>임시 PIN 만들기</button>'],
+  ()=>[`<h2 tabindex="-1">앱 상태와 다시 켜기</h2><ul class="stat"><li><i></i><b>앱</b><span>켜져 있어요. 1.1.0</span></li><li><i></i><b>데이터베이스</b><span>켜져 있어요</span></li><li><i class="y"></i><b>다른 PC에서 쓰는 주소</b><span>열려 있지만 답이 늦어요</span></li><li><i></i><b>마지막 자동 백업</b><span>2027. 1. 2. 17:10, 성공</span></li></ul>`,'<button type="button" data-noop>문의용 파일 만들기</button><button type="button" class="p" data-noop>앱 다시 켜기</button>'],
+  ()=>[`<h2 tabindex="-1">백업 폴더와 암호</h2><div class="f"><label for="${u}b">백업 폴더</label><div class="row"><input type="text" id="${u}b" readonly value="E:\\FoodBankPOS-backup"><button type="button" data-noop>바꾸기</button></div></div><div class="f"><span class="lab">백업 암호</span><div class="row"><input type="text" readonly aria-label="백업 암호, 가려짐" value="••••••••••••••••"><button type="button" data-noop>보기</button><button type="button" data-noop>새로 정하기</button></div></div>`,''],
+  ()=>[`<h2 tabindex="-1">다른 PC에서 쓰기 준비</h2><p class="sub">설치할 때 건너뛴 것만 이어서 해요.</p><ul class="stat"><li><i></i><b>절전 끄기</b><span>됐어요</span></li><li><i></i><b>Tailscale 로그인</b><span>됐어요</span></li><li><i class="y"></i><b>앱 주소 허용</b><span>아직이에요</span></li></ul>`,'<button type="button" class="p" data-noop>이어서 하기</button>']];
+  const draw=f=>{const [body,foot]=pane[at]();el.innerHTML=`<div class="side" role="group" aria-label="할 일">${LOGO()}${jobs.map((j,i)=>`<button type="button" class="${i===at?'on':''}" aria-pressed="${i===at}" data-j="${i}">${j}</button>`).join('')}</div><div class="main"><div class="pane">${body}</div>${foot?`<div class="foot">${foot}</div>`:''}</div>`;if(f)el.querySelector('.side .on').focus()};
+  el.onclick=e=>{const j=e.target.closest('[data-j]');if(j){at=+j.dataset.j;draw(true)}};
+  draw();return{el};
+};
+
+/* ───── 설치 화면 ───── */
+const FILES=[['2026. 12. 30. 17:10','매일 자동'],['2026. 12. 29. 17:10','매일 자동'],['2026. 12. 28. 17:10','매일 자동'],['2026. 11. 30. 17:10','매달 하나']];
+// 이 PC에서 찾은 것에 따라: 글, 고를 수 있는 것, 처음 골라 둔 것
+const CASES={
+ none:{t:'이 PC에서는 처음 쓰시네요',s:'쓰던 데이터나 백업 파일을 찾지 못했어요.',ways:['new','pick'],way:'new'},
+ left:{t:'이 PC에 쓰던 데이터가 있어요',s:'앱만 지워졌고 데이터는 그대로 남아 있어요.',data:1,ways:['keep','pick','new'],way:'keep'},
+ backup:{t:'백업 파일을 찾았어요',s:'이 PC에 데이터는 없지만, 꽂혀 있는 외장 디스크에 백업이 있어요.',found:1,ways:['pick','new'],way:'pick'},
+ newer:{t:'더 새 버전에서 쓰던 데이터예요',s:'이 설치 파일은 1.1.0이라 그 데이터를 열 수 없어요. 새 설치 파일을 받으면 그대로 이어 쓸 수 있어요.',warn:'데이터는 건드리지 않았어요.',ways:['get','pick','new'],way:'get'},
+ broken:{t:'쓰던 데이터를 열지 못했어요',s:'데이터 폴더는 있지만 상해서 읽히지 않아요.',warn:'상한 데이터도 지우지 않고 따로 옮겨 둬요.',ways:['pick','new'],way:'pick'},
+ installed:{t:'이미 쓰고 있는 PC예요',s:'FoodBank POS 1.1.0이 켜져 있어서 새로 깔 것이 없어요.',ways:[],way:''}};
+const WAY={keep:['그대로 이어 쓰기','직원과 PIN, 등록한 PC, 백업 암호까지 모두 그대로예요.'],pick:['백업에서 되살리기','고른 백업을 받은 때로 돌아가요.'],new:['처음부터 시작하기','빈 데이터로 시작하고 첫 책임자를 만들어요.'],get:['새 설치 파일 받기','받는 페이지를 열고 이 창은 닫아요.']};
+const STEP={look:'데이터 확인',choose:'데이터 확인',files:'데이터 확인',aside:'데이터 확인',admin:'첫 책임자',folder:'백업 폴더',prep:'이 PC 준비',install:'설치',link:'다른 PC 연결',pw:'백업 암호',end:'끝'};
+window.mountSetup=(el,o={})=>{
+  const b=o.bridge;let c=o.case||'none',way,at,pick,opened,pc,prog,timer,link,failed,name;
+  const u='s'+(++uid),has=()=>!!CASES[c].data||c==='broken'||c==='newer';
+  const flow=()=>({keep:['look','choose','install','end'],pick:has()?['look','choose','files','install','end']:['look','choose','files','folder','prep','install','link','pw','end'],new:['look','choose',...(has()?['aside']:[]),'admin','folder','prep','install','link','pw','end'],get:['look','choose'],'':['look','choose']})[way];
+  function start(k){clearTimeout(timer);c=k||c;way=CASES[c].way;at='look';pick=0;opened=false;pc=true;prog={pct:0,i:0};link=0;failed=false;name='';draw();timer=setTimeout(()=>{if(at==='look'){at='choose';draw()}},o.fast||1300)}
+  const INST=()=>[...(way==='keep'?[]:has()?['있던 데이터 따로 옮겨 두기']:[]),'프로그램 파일 깔기',way==='keep'?'데이터를 이 버전에 맞추기 (먼저 백업해요)':way==='pick'?'고른 백업으로 되살리기':'빈 데이터 만들기','앱을 윈도우에 등록하고 켜기'];
+  const S={
+  look:()=>[`<h2 tabindex="-1">쓰던 데이터가 있는지 보고 있어요</h2><p class="sub">보기만 하고 아무것도 바꾸지 않아요.</p><ul class="steps"><li class="ok"><i>✓</i>깔린 앱</li><li class="on"><i></i>남아 있는 데이터</li><li><i></i>백업 파일</li></ul>`,''],
+  choose:()=>{const k=CASES[c];if(c==='installed')return[`<h2 tabindex="-1">${k.t}</h2><p class="sub">${k.s}</p><ul class="stat"><li><i></i><b>마지막 기록</b><span>2026. 12. 30. 16:42</span></li><li><i></i><b>새 버전</b><span>앱의 「관리」에서 업데이트해요.</span></li><li><i class="o"></i><b>되살리기나 다시 켜기</b><span>관리 도구에서 해요.</span></li></ul>`,`<button type="button" data-noop>관리 도구 열기</button><button type="button" class="p" data-noop>앱 열기</button>`];
+   const sub={keep:WAY.keep[1],pick:k.data||k.found?`백업 파일 ${FILES.length}개를 찾았어요. 가장 최근 것은 ${FILES[0][0]}이에요.`:c==='none'?'전에 쓰던 메인 PC의 백업 파일이 있으면 이어 쓸 수 있어요.':`백업 파일 ${FILES.length}개를 찾았어요. 가장 최근 것은 ${FILES[0][0]}이에요.`,new:WAY.new[1]+(has()?' 있던 데이터는 지우지 않고 따로 옮겨 둬요.':''),get:WAY.get[1]};
+   return[`<h2 tabindex="-1">${k.t}</h2><p class="sub">${k.s}</p>${k.data?`<dl class="found"><dt>마지막 기록</dt><dd>2026. 12. 30. 16:42</dd><dt>들어 있는 것</dt><dd>고객 213명, 제공 내역 4,198건, 상품 96개, 직원 5명</dd><dt>쓰던 버전</dt><dd>1.0.2</dd></dl>`:''}${k.warn?`<p class="warn">${k.warn}</p>`:''}
+<div class="opts" role="radiogroup" aria-label="어떻게 할지">${k.ways.map(w=>`<label class="it"><input type="radio" name="${u}w" value="${w}" ${w===way?'checked':''}><span><b>${WAY[w][0]}</b><small>${sub[w]}</small></span></label>`).join('')}</div>`,`<button type="button" class="p" data-go="next">${way==='get'?'받는 페이지 열기':'다음'}</button>`]},
+  files:()=>{const auto=c==='left',list=c!=='none';return[`<h2 tabindex="-1">어느 백업으로 되살릴까요?</h2>${list?`<div class="opts" role="radiogroup" aria-label="백업">${FILES.map((f,i)=>`<label class="it line"><input type="radio" name="${u}b" value="${i}" ${i===pick?'checked':''}><span><b>${f[0]}</b></span><em>${f[1]}</em></label>`).join('')}</div>`:''}
+<div class="row"><button type="button" class="sm" data-go="browse">${list?'다른 파일 찾아보기':'백업 파일 찾아보기'}</button><span class="hint">${list?'':'USB나 외장 디스크를 꽂고 골라 주세요.'}</span></div>
+${auto?'<p class="hint">이 PC에 백업 암호가 남아 있어서 묻지 않아요.</p>':`<div class="f"><label for="${u}pw">백업 암호</label><div class="row"><input type="text" id="${u}pw" autocomplete="off" placeholder="설치할 때 종이에 적어 둔 암호"><button type="button" data-go="open">열어 보기</button></div></div>`}
+${auto||opened?`<p class="good">맞아요. 고객 213명, 제공 내역 4,198건, 상품 96개, 직원 5명이 들어 있어요.</p>`:'<p class="hint">열어 봐야 무엇이 들어 있는지 알 수 있어요. 되살리기 전에 먼저 보여 드려요.</p>'}`,`<button type="button" data-go="back">뒤로</button><button type="button" class="p" data-go="next" ${auto||opened?'':'disabled'}>다음</button>`]},
+  aside:()=>[`<h2 tabindex="-1">있던 데이터는 따로 옮겨 둬요</h2><p class="sub">지우지 않으니 나중에 관리 도구에서 다시 꺼낼 수 있어요.</p><dl class="found"><dt>옮길 것</dt><dd>${c==='left'?'고객 213명, 제공 내역 4,198건':'데이터 폴더 통째로'}</dd><dt>둘 곳</dt><dd class="path">C:\\ProgramData\\FoodBankPOS\\옛 데이터\\2027-01-03</dd></dl><p class="warn">앱에는 고객과 상품이 하나도 없는 채로 시작해요.</p><label class="chk"><input type="checkbox" data-c="aside"><span>빈 데이터로 시작하는 것을 알았어요</span></label>`,`<button type="button" data-go="back">뒤로</button><button type="button" class="p" data-go="next" disabled>다음</button>`],
+  admin:()=>[`<h2 tabindex="-1">앱을 처음 관리할 사람</h2><p class="sub">다른 직원과 책임자는 설치한 뒤 앱에서 더해요.</p><div class="f"><label for="${u}n">이름</label><input type="text" id="${u}n" autocomplete="off" value="${esc(name)}" placeholder="예: 김가람"></div><div class="row" style="align-items:flex-start"><div class="f" style="flex:1"><label for="${u}p1">PIN 6자리</label><input type="password" id="${u}p1" inputmode="numeric" maxlength="6" autocomplete="off"></div><div class="f" style="flex:1"><label for="${u}p2">PIN 한 번 더</label><input type="password" id="${u}p2" inputmode="numeric" maxlength="6" autocomplete="off"></div></div><p class="hint">시안이라 비워 두고 넘어가도 돼요.</p>`,`<button type="button" data-go="back">뒤로</button><button type="button" class="p" data-go="next">다음</button>`],
+  folder:()=>[`<h2 tabindex="-1">매일 자동 백업을 둘 곳</h2><p class="sub">메인 PC가 고장 나도 남게 외장 디스크를 권해요.</p><div class="opts" role="radiogroup" aria-label="백업 폴더">${[['E:\\FoodBankPOS-backup','외장 디스크, 412GB 남음'],['C:\\ProgramData\\FoodBankPOS\\backups','이 PC 안, 88GB 남음']].map((d,i)=>`<label class="it"><input type="radio" name="${u}d" ${i?'':'checked'}><span><b class="path">${d[0]}</b><small>${d[1]}</small></span></label>`).join('')}</div><div class="row"><button type="button" class="sm" data-noop>다른 폴더 고르기</button></div>`,`<button type="button" data-go="back">뒤로</button><button type="button" class="p" data-go="next">다음</button>`],
+  prep:()=>[`<h2 tabindex="-1">이 PC를 준비할게요</h2><label class="chk"><input type="checkbox" checked><span>전원에 꽂혀 있을 때 잠들지 않게 하기<small>이 PC가 잠들면 다른 PC에서 못 써요. 화면만 꺼지는 것은 그대로예요.</small></span></label><label class="chk"><input type="checkbox" data-c="pc" ${pc?'checked':''}><span>다른 PC에서도 쓰기<small>Tailscale을 함께 깔고, 설치한 뒤에 로그인해요.</small></span></label>`,`<button type="button" data-go="back">뒤로</button><button type="button" class="p" data-go="next">설치</button>`],
+  install:()=>{if(failed)return[`<h2 tabindex="-1">설치를 마치지 못했어요</h2><p class="warn">${failed===true?'앱이 켜지지 않아 깔기 전으로 되돌렸어요.':esc(failed)} 있던 데이터는 그대로예요.</p><p class="hint">PC를 다시 시작하고 한 번 더 해 보세요. 또 안 되면 문의용 파일을 만들어 개발자에게 보내 주세요.</p>`,`<button type="button" data-noop>문의용 파일 만들기</button><button type="button" class="p" data-go="retry">다시 하기</button>`];
+   const L=INST(),done=prog.pct>=100;return[`<h2 tabindex="-1">${done?'다 깔았어요':'깔고 있어요'}</h2><p class="sub">${done?'다음으로 넘어갈게요.':'몇 분 걸려요. PC를 끄지 말고 그대로 두세요.'}</p><div class="prog" role="progressbar" aria-label="설치" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${prog.pct}"><i style="transform:scaleX(${prog.pct/100})"></i></div><ol class="steps">${L.map((s,i)=>`<li class="${done||i<prog.i?'ok':i===prog.i?'on':''}"><i>${done||i<prog.i?'✓':''}</i>${s}</li>`).join('')}</ol>${prog.text?`<p class="hint path">${esc(prog.text)}</p>`:''}`,'']},
+  link:()=>{const R=[['Tailscale 로그인','로그인'],['앱 주소와 HTTPS 켜기','페이지 열기'],['로그인 만료 끄기','페이지 열기'],['밖에서 오는 주소 허용','페이지 열기']];return[`<h2 tabindex="-1">다른 PC를 이을 준비예요</h2><p class="sub">이 PC에서는 벌써 쓸 수 있어요. 위에서부터 하나씩 눌러 주세요.</p><ul class="stat">${R.map((r,i)=>`<li><i class="${i<link?'':'o'}"></i><b>${r[0]}</b><span>${i<link?'됐어요':''}</span>${i===link?`<button type="button" class="sm p" data-go="link">${r[1]}</button>`:''}</li>`).join('')}</ul><p class="hint">누르면 브라우저가 열리고, 다 되면 저절로 「됐어요」로 바뀌어요.</p>`,`<button type="button" class="${link<4?'':'p'}" data-go="next">${link<4?'나중에 하기':'다음'}</button>`]},
+  pw:()=>[`<h2 tabindex="-1">백업 암호를 종이에 적어 주세요</h2><p class="sub">PC를 바꿨을 때 이 암호가 있어야 백업을 열 수 있어요.</p><p class="code">GAJI-0000-MOYANG-0000</p><p class="hint">시안이라 모양만 보여 드려요.</p><label class="chk"><input type="checkbox" data-c="pw"><span>종이에 적었어요</span></label>`,`<button type="button" class="p" data-go="next" disabled>다음</button>`],
+  end:()=>[`<h2 tabindex="-1">FoodBank POS를 쓸 수 있어요</h2><p class="sub">${way==='keep'?'2026. 12. 30. 16:42까지 적은 기록이 그대로 있어요.':way==='pick'?`${FILES[pick][0]}에 받은 백업으로 돌아왔어요.`:'바탕화면의 「FoodBank POS」로 열어요.'}</p>${way==='keep'?'':`<ul class="stat">${way==='pick'&&!has()?'<li><i class="y"></i><b>다른 PC</b><span>모두 중지돼 있어요. 「관리」의 PC에서 다시 이어 주세요.</span></li>':''}${way!=='keep'&&has()?'<li><i></i><b>있던 데이터</b><span>따로 옮겨 뒀어요. 관리 도구에서 다시 꺼낼 수 있어요.</span></li>':''}${flow().includes('link')&&pc&&link<4?'<li><i class="y"></i><b>다른 PC 연결</b><span>아직 남았어요. 관리 도구에서 이어서 해요.</span></li>':''}</ul>`}`,`<button type="button" data-noop>닫기</button><button type="button" class="p" data-noop>앱 열기</button>`]};
+  function draw(f){const F=flow().filter(s=>s!=='link'||pc),[body,foot]=S[at]();const names=[];for(const s of F){if(names.at(-1)!==STEP[s])names.push(STEP[s])}const now=names.indexOf(STEP[at]);
+    el.innerHTML=`<div class="side">${LOGO()}<ol class="way" aria-label="설치 차례">${names.map((n,i)=>`<li class="${i<now||at==='end'?'ok':i===now?'on':''}" ${i===now?'aria-current="step"':''}><i>${i<now||at==='end'?'✓':''}</i>${n}</li>`).join('')}</ol></div><div class="main"><div class="pane">${body}</div>${foot?`<div class="foot">${foot}</div>`:''}</div>`;if(f)el.querySelector('h2').focus({preventScroll:true})}
+  const go=d=>{const F=flow().filter(s=>s!=='link'||pc);at=F[F.indexOf(at)+d]||at;draw(true);if(at==='install')run()};
+  function run(){failed=false;prog={pct:0,i:0};draw();const n=INST().length,tick=p=>{if(at!=='install')return;if(p.fail){failed=p.fail;return draw(true)}prog={pct:p.pct,text:p.text,i:Math.min(n-1,Math.floor(p.pct/100*n))};draw();if(p.done)timer=setTimeout(()=>at==='install'&&go(1),900)};
+    if(b&&b.install)return b.install(tick);
+    let k=0;const step=()=>{k+=5;if(o.fail&&k>=80){o.fail=false;return tick({fail:true})}tick({pct:k,done:k>=100});if(k<100)timer=setTimeout(step,o.fast?1:170)};step()}
+  el.onclick=e=>{const g=e.target.closest('[data-go]');if(!g)return;const a=g.dataset.go;
+    if(a==='next'){if(way==='get'&&at==='choose')return;if(at==='admin')name=el.querySelector('input').value;go(1)}if(a==='back')go(-1);if(a==='retry')run();
+    if(a==='open'||a==='browse'){if(a==='open')opened=true;draw()}if(a==='link'){link++;draw();const n=el.querySelector('[data-go=link],.foot button');n&&n.focus()}};
+  el.onchange=e=>{const t=e.target;if(t.name===u+'w'){way=t.value;draw();el.querySelector(`[value=${way}]`).focus()}if(t.name===u+'b'){pick=+t.value;opened=false;draw();el.querySelector(`[name=${u}b]:checked`).focus()}if(t.dataset.c==='pc'){pc=t.checked;draw();el.querySelector('[data-c=pc]').focus()}if(t.dataset.c==='aside'||t.dataset.c==='pw')el.querySelector('.foot .p').disabled=!t.checked};
+  start();
+  return{start,fail(v){o.fail=v},jump(s,w,x={}){clearTimeout(timer);if(w)way=w;if(x.link!==undefined)link=x.link;if(x.prog)prog=x.prog;if(x.opened)opened=true;at=s;draw()},state:()=>({c,way,at})};
+};
+})();
