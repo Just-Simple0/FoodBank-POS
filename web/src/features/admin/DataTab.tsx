@@ -13,8 +13,8 @@ import { toastError, toastInfo, toastSuccess } from "../../components/toast";
 import { formatCount, formatDay } from "../../lib/format";
 import { saveBlob } from "../../lib/saveBlob";
 import { download } from "../stats/exports";
-import { QUICK_RANGES, quickRange } from "../stats/periods";
-import { defaultBackupRange, lastYearRange, provisionBackupSheet, visitBackupSheet } from "./backupSheets";
+import { FISCAL_RANGES, QUICK_RANGES, quickRange, visitRange, type FiscalRange } from "../stats/periods";
+import { firstBackupPreset, lastYearRange, provisionBackupSheet, visitBackupSheet } from "./backupSheets";
 import { CleanupDetail } from "./CleanupDetail";
 import { formatBytes, RECORD_LABEL, sumCounts } from "./labels";
 import { Card, Hint, Quiet, Skeleton, toastFailed, WarnBox } from "./ui";
@@ -31,17 +31,18 @@ export function DataTab() {
   );
 }
 
-type Preset = (typeof QUICK_RANGES)[number]["id"] | "year" | "default";
+type Preset = (typeof QUICK_RANGES)[number]["id"] | "year" | FiscalRange;
 const PRESETS: { value: Preset; label: string; get: () => { from: string; to: string } }[] = [
   ...QUICK_RANGES.map((r) => ({ value: r.id, label: r.label, get: () => quickRange(r.id) })),
   { value: "year", label: "1년", get: () => lastYearRange() },
-  { value: "default", label: "기본(작년 3월~올해 2월)", get: () => defaultBackupRange() },
+  ...FISCAL_RANGES.map((r) => ({ value: r.id, label: r.label, get: () => visitRange(r.id) })),
 ];
 
 function ExcelBackup() {
-  const [range, setRange] = useState(() => defaultBackupRange());
+  const [first] = useState(() => firstBackupPreset());
+  const [range, setRange] = useState(() => visitRange(first));
   /** 바로 고르기에서 고른 것. 날짜를 직접 바꾸면 비운다. */
-  const [preset, setPreset] = useState<Preset | "">("default");
+  const [preset, setPreset] = useState<Preset | "">(first);
   const [busy, setBusy] = useState<"provisions" | "visits" | null>(null);
   const invalid = range.from > range.to;
   async function run(kind: "provisions" | "visits") {

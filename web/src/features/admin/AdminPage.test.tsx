@@ -8,6 +8,7 @@ import { renderApp } from "../../test/render";
 
 // 모두 지어낸 가짜 데이터.
 afterEach(() => {
+  vi.useRealTimers();
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
 });
@@ -1639,7 +1640,26 @@ describe("데이터 관리", () => {
     return vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => {});
   }
 
-  it("기본 기간으로 제공 내역과 방문 기록을 엑셀로 받는다", async () => {
+  // 한국 시간으로 2월의 마지막 밤과 3월 1일 새벽. UTC로는 둘 다 2월이다.
+  it.each([
+    ["2월 29일", "2028-02-29T14:30:00Z", "올해 회계연도", ["2027. 3. 1.", "2028. 2. 29."], ["지난 회계연도", "2026. 3. 1.", "2027. 2. 28."]],
+    ["3월 1일", "2028-02-29T15:30:00Z", "지난 회계연도", ["2027. 3. 1.", "2028. 2. 29."], ["올해 회계연도", "2028. 3. 1.", "2028. 3. 1."]],
+  ] as const)("%s에는 작년 3월에 시작한 회계연도가 골라져 있고, 다른 회계연도로 바꿀 수 있다(#105)", async (_, now, picked, range, [other, from, to]) => {
+    vi.useFakeTimers({ now: new Date(now), toFake: ["Date"] });
+    const u = userEvent.setup();
+    base();
+    renderApp("/admin/data");
+    const pick = await screen.findByRole("radiogroup", { name: "기간 바로 고르기" });
+    expect(within(pick).getAllByRole("radio").map((r) => r.closest("label")!.textContent)).toEqual(["오늘", "어제", "최근 7일", "이번 달", "지난 달", "1년", "올해 회계연도", "지난 회계연도"]);
+    const dates = () => ["시작일", "끝일"].map((l) => (screen.getByLabelText(l) as HTMLInputElement).value);
+    expect(within(pick).getByRole("radio", { name: picked })).toBeChecked();
+    expect(dates()).toEqual(range);
+    await u.click(within(pick).getByRole("radio", { name: other }));
+    expect(dates()).toEqual([from, to]);
+  });
+
+  it("처음 기간으로 제공 내역과 방문 기록을 엑셀로 받는다", async () => {
+    vi.useFakeTimers({ now: new Date("2026-12-18T03:00:00Z"), toFake: ["Date"] });
     const u = userEvent.setup();
     const click = downloads();
     const calls = base({
@@ -1649,13 +1669,11 @@ describe("데이터 관리", () => {
     renderApp("/admin/data");
     const from = (await screen.findByLabelText("시작일")) as HTMLInputElement;
     const to = screen.getByLabelText("끝일") as HTMLInputElement;
-    expect(from.value).toMatch(/^\d{4}\. 3\. 1\.$/);
-    expect(to.value).toMatch(/^\d{4}\. 2\. 2[89]\.$/);
+    expect([from.value, to.value]).toEqual(["2025. 3. 1.", "2026. 2. 28."]);
     await u.click(screen.getByRole("button", { name: "제공 내역 백업" }));
     await waitFor(() => expect(click).toHaveBeenCalledTimes(1));
     const exp = calls.find((c) => c.url.pathname === "/api/stats/provisions/export")!;
-    expect(exp.url.searchParams.get("from")).toMatch(/^\d{4}-03-01$/);
-    expect(exp.url.searchParams.get("to")).toMatch(/^\d{4}-02-2[89]$/);
+    expect([exp.url.searchParams.get("from"), exp.url.searchParams.get("to")]).toEqual(["2025-03-01", "2026-02-28"]);
     expect(exp.url.searchParams.get("dir")).toBe("asc");
     expect(await screen.findByText("제공 내역 1건을 엑셀로 내려받았어요.")).toBeInTheDocument();
 
@@ -1665,13 +1683,14 @@ describe("데이터 관리", () => {
   });
 
   it("시작일이 끝일보다 늦으면 받지 않는다", async () => {
+    vi.useFakeTimers({ now: new Date("2026-12-18T03:00:00Z"), toFake: ["Date"] });
     const u = userEvent.setup();
     base();
     renderApp("/admin/data");
     const from = await screen.findByLabelText("시작일");
     await u.clear(from);
     // 끝일(올해 2월 말일)보다 늦고 오늘보다는 이른 날
-    await u.type(from, `${new Date().toISOString().slice(0, 4)}. 3. 1.{Enter}`);
+    await u.type(from, "2026. 3. 1.{Enter}");
     expect(await screen.findByText(/시작일이 끝일보다 늦을 수 없어요/)).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "제공 내역 백업" })).toBeDisabled();
     // 오류는 단추 옆 안내 자리에 나와 단추를 밀지 않는다
