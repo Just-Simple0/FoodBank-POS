@@ -1,4 +1,4 @@
-import { act, createEvent, fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, createEvent, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { PolicyBoard, ProductImportPreview, ProductPage, ProductView } from "../../api/products";
@@ -663,5 +663,212 @@ describe("분류 정책", () => {
     expect(await screen.findByText(/다른 자리에서 분류 정책을 먼저 바꿨어요/)).toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: "저장" }));
     expect(calls.some((c) => c.init?.method === "PUT")).toBe(false);
+  });
+});
+
+describe("분류 합치기·이름 바꾸기(#113)", () => {
+  const rule = (limit: number, mode: "category" | "price" = "category", active = true) => ({ mode, limit, active });
+  const board = (categories: PolicyBoard["categories"], version = "pv1"): PolicyBoard => ({ version, categories });
+  const messy = () =>
+    board([
+      { category: "곡류", products: 3, policy: rule(1) },
+      { category: "라 면", products: 1, policy: rule(3, "price") },
+      { category: "라면", products: 14, policy: rule(2) },
+      { category: "라면류", products: 3, policy: null },
+      { category: "명절 선물", products: 0, policy: rule(1) },
+      { category: "분유", products: 0, policy: rule(1, "category", false) },
+    ]);
+  const open = async (extra: Parameters<typeof mockFetch>[0] = {}, who = me()) => {
+    const user = userEvent.setup();
+    const r = routes({ "GET /api/category-policies/board": () => ({ body: messy() }), ...extra }, who);
+    renderApp("/products?tab=policies");
+    const table = await screen.findByRole("table", { name: "분류 정책" });
+    await within(table).findByText("곡류");
+    return { user, table, ...r };
+  };
+  const card = () => screen.getByRole("region", { name: "정리할 분류" });
+  const sent = (calls: { url: string; init: RequestInit | undefined }[], method: string) => calls.filter((c) => c.init?.method === method && c.url.startsWith("/api/category-policies")).map((c) => JSON.parse(String(c.init!.body)));
+
+  it("비슷한 분류를 한도까지 골라야 합칠 수 있고, 본 상품 수를 함께 보낸다", async () => {
+    const { user, table, calls } = await open({
+      "POST /api/category-policies/merge": () => ({ body: board([{ category: "곡류", products: 3, policy: rule(1) }, { category: "라면", products: 18, policy: rule(3, "price") }], "pv2") }),
+    });
+    expect(within(card()).getByText("라␣면")).toBeInTheDocument();
+    expect(within(card()).getByText("명절␣선물")).toBeInTheDocument();
+    await user.click(within(card()).getByRole("button", { name: /라면류.* 합치기$/ }));
+    const ask = await screen.findByRole("alertdialog", { name: "3개 분류를 하나로 합칠까요?" });
+    const name = within(ask).getByLabelText("남길 이름");
+    expect(name).toHaveValue("라면");
+    await waitFor(() => expect(name).toHaveFocus());
+    expect(ask).toHaveTextContent("상품 4개의 분류가 바뀌어요. 이미 끝난 제공 기록의 분류 이름은 그대로예요.");
+    const go = within(ask).getByRole("button", { name: "합치기" });
+    expect(go).toBeDisabled();
+    expect(within(ask).getAllByRole("radio").map((r) => r.closest("label")!.textContent)).toEqual(["점수당 3개까지", "분류당 2개까지", "한도 없음"]);
+    await user.click(within(ask).getByRole("button", { name: "라면류" }));
+    expect(name).toHaveValue("라면류");
+    expect(ask).toHaveTextContent("상품 15개의 분류가 바뀌어요.");
+    // 이름을 모두 지워도 적던 칸에 초점이 남는다
+    await user.click(within(ask).getByRole("radio", { name: "점수당 3개까지" }));
+    await user.clear(name);
+    expect(go).toBeDisabled();
+    expect(name).toHaveFocus();
+    await user.type(name, " 라면 ");
+    await user.keyboard("{Control>}{Enter}{/Control}");
+
+    await toastShown("분류 3개를 ‘라면’ 하나로 합쳤어요.");
+    expect(sent(calls, "POST")).toEqual([
+      {
+        version: "pv1",
+        from: [
+          { category: "라 면", products: 1 },
+          { category: "라면", products: 14 },
+          { category: "라면류", products: 3 },
+        ],
+        to: "라면",
+        policy: rule(3, "price"),
+      },
+    ]);
+    await waitFor(() => expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument());
+    expect(within(table).queryByText("라면류")).not.toBeInTheDocument();
+    // 정리할 것이 없으면 칸도 없다
+    expect(screen.queryByRole("region", { name: "정리할 분류" })).not.toBeInTheDocument();
+  });
+
+  it("표에서 하나를 고르면 이름 바꾸기. 이미 있는 이름을 적으면 합치기라고 알리고 한도도 고르게 한다", async () => {
+    const { user, table, calls } = await open({ "POST /api/category-policies/merge": () => ({ body: messy() }) });
+    const places = table.closest(".rounded-panel")!.parentElement!.childElementCount;
+    await user.click(within(table).getByRole("checkbox", { name: "곡류 고르기" }));
+    expect(table.closest(".rounded-panel")!.parentElement!.childElementCount).toBe(places);
+    await user.click(screen.getByRole("button", { name: "이름 바꾸기" }));
+    let ask = await screen.findByRole("alertdialog", { name: "분류 이름을 바꿀까요?" });
+    expect(within(ask).getByRole("button", { name: "이름 바꾸기" })).toBeDisabled();
+    const name = within(ask).getByLabelText("새 이름");
+    await user.clear(name);
+    await user.type(name, "라면류");
+    ask = await screen.findByRole("alertdialog", { name: "2개 분류를 하나로 합칠까요?" });
+    expect(within(ask).getByText("‘라면류’는 이미 있는 분류예요. 그 분류까지 하나로 합쳐져요.")).toBeInTheDocument();
+    expect(within(ask).getByRole("button", { name: "합치기" })).toBeDisabled();
+    await user.clear(name);
+    await user.type(name, "쌀  잡곡");
+    expect(within(ask).queryByText(/이미 있는 분류예요/)).not.toBeInTheDocument();
+    await user.click(within(ask).getByRole("button", { name: "이름 바꾸기" }));
+    await toastShown("분류 이름을 ‘쌀 잡곡’으로 바꿨어요.");
+    expect(sent(calls, "POST")).toEqual([{ version: "pv1", from: [{ category: "곡류", products: 3 }], to: "쌀 잡곡", policy: rule(1) }]);
+    expect(within(table).getByRole("checkbox", { name: "곡류 고르기" })).not.toBeChecked();
+  });
+
+  it("그사이 다른 PC에서 바꿨으면 창을 닫고 새로 불러온다", async () => {
+    let n = 0;
+    const { user, table } = await open({
+      "GET /api/category-policies/board": () => ({ body: ++n === 1 ? messy() : board([{ category: "곡류", products: 3, policy: null }], "pv2") }),
+      "POST /api/category-policies/merge": () => ({ status: 409, body: { error: "STALE", message: "다른 자리에서 먼저 고쳤어요." } }),
+    });
+    await user.click(within(table).getByRole("checkbox", { name: "라면 고르기" }));
+    await user.click(within(table).getByRole("checkbox", { name: "라면류 고르기" }));
+    await user.click(screen.getByRole("button", { name: "하나로 합치기" }));
+    const ask = await screen.findByRole("alertdialog");
+    await user.click(within(ask).getByRole("radio", { name: "한도 없음" }));
+    await user.click(within(ask).getByRole("button", { name: "합치기" }));
+    await toastShown("그사이 분류가 바뀌어 새로 불러왔어요. 다시 골라 주세요.");
+    await waitFor(() => expect(within(table).queryByText("라면")).not.toBeInTheDocument());
+    expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument();
+  });
+
+  it("상품 없는 분류는 한 번 묻고 모두 뺀다. 취소하면 초점이 누른 단추로 돌아온다", async () => {
+    const { user, calls } = await open({ "PUT /api/category-policies": () => ({ body: board([{ category: "곡류", products: 3, policy: rule(1) }], "pv2") }) });
+    const all = within(card()).getByRole("button", { name: "2개 모두 빼기" });
+    await user.click(all);
+    await screen.findByRole("alertdialog", { name: "상품이 없는 분류의 정책을 뺄까요?" });
+    await user.keyboard("{Escape}");
+    await waitFor(() => expect(all).toHaveFocus());
+    expect(sent(calls, "PUT")).toEqual([]);
+    await user.click(all);
+    const ask = await screen.findByRole("alertdialog");
+    expect(ask).toHaveTextContent("명절 선물, 분유 정책이 사라져요.");
+    await user.click(within(ask).getByRole("button", { name: "정책 빼기" }));
+    await toastShown("상품이 없는 분류 2개의 정책을 뺐어요.");
+    expect(sent(calls, "PUT")[0].policies.map((p: { category: string }) => p.category)).toEqual(["곡류", "라 면", "라면"]);
+  });
+
+  it("「다른 분류예요」는 이 브라우저에 기억하고, 새 이름이 더해지면 다시 보인다", async () => {
+    const { user } = await open();
+    await user.click(within(card()).getByRole("button", { name: /다른 분류예요$/ }));
+    expect(within(card()).queryByText("라면류")).not.toBeInTheDocument();
+    cleanup();
+    await open();
+    expect(within(card()).queryByText("라면류")).not.toBeInTheDocument();
+    cleanup();
+    await open({ "GET /api/category-policies/board": () => ({ body: board([...messy().categories, { category: "컵라면", products: 1, policy: null }]) }) });
+    expect(within(card()).getByText("컵라면")).toBeInTheDocument();
+  });
+
+  it("정책을 고치는 동안에는 정리할 수 없다", async () => {
+    const { user, table } = await open();
+    await user.click(within(table).getByRole("checkbox", { name: "라면 고르기" }));
+    await user.click(within(table).getByRole("switch", { name: "곡류 정책 사용" }));
+    expect(within(card()).getByText("고친 내용을 저장하거나 버린 뒤에 정리할 수 있어요.")).toBeInTheDocument();
+    expect(within(card()).getByRole("button", { name: "2개 모두 빼기" })).toBeDisabled();
+    expect(within(table).getByRole("checkbox", { name: "곡류 고르기" })).toBeDisabled();
+    expect(screen.queryByRole("button", { name: "이름 바꾸기" })).not.toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "고친 내용 버리기" }));
+    expect(screen.getByRole("button", { name: "이름 바꾸기" })).toBeEnabled();
+    await user.keyboard("{Escape}");
+    expect(within(table).getByRole("checkbox", { name: "라면 고르기" })).not.toBeChecked();
+  });
+
+  it("담당자에게는 지금처럼 표만 보인다", async () => {
+    const { table } = await open({}, staffMe());
+    expect(screen.queryByRole("region", { name: "정리할 분류" })).not.toBeInTheDocument();
+    expect(within(table).queryByRole("checkbox")).not.toBeInTheDocument();
+    expect(within(table).getAllByRole("button", { name: /정책 빼기$/ })).toHaveLength(2);
+  });
+});
+
+describe("비슷한 분류가 있는 새 분류(#113)", () => {
+  it("상품 추가: 저장하기 전에 한 번 묻고, 그대로 한 번 더 누르면 추가한다", async () => {
+    const user = userEvent.setup();
+    const { calls } = routes({ "POST /api/products": () => ({ status: 201, body: { product: prod({ id: 9 }) } }) });
+    renderApp("/products/new");
+    const side = within(await panel("상품 추가"));
+    await user.type(side.getByLabelText("상품 이름"), "메밀면");
+    await user.type(side.getByLabelText("점수"), "1");
+    await user.type(side.getByLabelText("바코드"), B2);
+    await user.type(side.getByLabelText(/^분류/), "면");
+    const posted = () => calls.filter((c) => c.url === "/api/products" && c.init?.method === "POST");
+    await user.keyboard("{Control>}{Enter}{/Control}");
+    expect(side.getByText(/‘면’은 아직 없는 분류예요. 있는 분류: 면류\./)).toBeInTheDocument();
+    expect(side.getByLabelText(/^분류/)).toHaveFocus();
+    expect(posted()).toHaveLength(0);
+    // 고치면 물음이 사라진다
+    await user.type(side.getByLabelText(/^분류/), "류");
+    expect(side.queryByText(/아직 없는 분류예요/)).not.toBeInTheDocument();
+    await user.keyboard("{Backspace}{Control>}{Enter}{/Control}");
+    await waitFor(() => expect(posted()).toHaveLength(1));
+    expect(JSON.parse(String(posted()[0]!.init!.body)).category).toBe("면");
+  });
+
+  it("상품 고치기: 분류를 그대로 두거나 비슷한 것이 없으면 묻지 않는다", async () => {
+    const user = userEvent.setup();
+    const old = prod({ category: "면  류" });
+    const { calls } = routes({
+      "GET /api/products": () => ({ body: page([old]) }),
+      "GET /api/products/1": () => ({ body: { product: old } }),
+      "PATCH /api/products/1": () => ({ body: { product: old, version: "v2" } }),
+    });
+    renderApp("/products/1");
+    let side = within(await panel("상품 정보"));
+    const patched = () => calls.filter((c) => c.init?.method === "PATCH").map((c) => JSON.parse(String(c.init!.body)).product);
+    await user.type(await side.findByLabelText("점수"), ".5");
+    await user.keyboard("{Control>}{Enter}{/Control}");
+    await waitFor(() => expect(patched()).toHaveLength(1));
+    expect(patched()[0].category).toBe("면  류");
+
+    await openRow(user, "쌀 10kg");
+    side = within(await panel("상품 정보"));
+    await user.clear(await side.findByLabelText(/^분류/));
+    await user.type(side.getByLabelText(/^분류/), "간식");
+    await user.keyboard("{Control>}{Enter}{/Control}");
+    await waitFor(() => expect(patched()).toHaveLength(2));
+    expect(patched()[1].category).toBe("간식");
   });
 });

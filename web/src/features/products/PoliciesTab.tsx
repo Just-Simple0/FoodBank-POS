@@ -1,10 +1,10 @@
 import { useQueryClient } from "@tanstack/react-query";
 import { useEffect, useRef, useState } from "react";
 import { ApiError } from "../../api/client";
-import { policiesKey, policyBoardKey, savePolicies, usePolicyBoard, type PolicyBoard } from "../../api/products";
+import { mergeCategories, policiesKey, policyBoardKey, productsKey, savePolicies, usePolicyBoard, type PolicyBoard } from "../../api/products";
 import { Button } from "../../components/Button";
 import { CategoryTag } from "../../components/CategoryTag";
-import { Switch } from "../../components/Check";
+import { Checkbox, Switch } from "../../components/Check";
 import { ConfirmDialog } from "../../components/ConfirmDialog";
 import { EmptyState } from "../../components/EmptyState";
 import { Kbd } from "../../components/Kbd";
@@ -14,9 +14,11 @@ import { Tag } from "../../components/Tag";
 import { toastError, toastInfo, toastSuccess } from "../../components/toast";
 import { cn } from "../../lib/cn";
 import { formatCount } from "../../lib/format";
+import { josa } from "../../lib/josa";
 import type { CategoryPolicy } from "../../lib/points";
 import { inputClass } from "../../components/Field";
 import { ErrorBox } from "../../components/ErrorBox";
+import { MergeDialog, TidyCard, useTidy } from "./CategoryTidy";
 import { StateCard } from "./StateCard";
 import { usePageKeys } from "./usePageKeys";
 import { useLeaveBlocker } from "../../lib/useLeaveBlocker";
@@ -51,9 +53,9 @@ const limitError = (r: Row) => {
 
 /**
  * 분류마다 한 번에 줄 수 있는 개수. 예전 앱처럼 담당자도 고칠 수 있고, 누가 바꿨는지 기록이 남는다.
- * 고친 내용은 저장을 누를 때 한꺼번에 반영한다.
+ * 고친 내용은 저장을 누를 때 한꺼번에 반영한다. 책임자는 분류를 합치거나 이름을 바꿀 수도 있다(#113, CategoryTidy.tsx).
  */
-export function PoliciesTab({ onProducts }: { onProducts: () => void }) {
+export function PoliciesTab({ manager, onProducts }: { manager: boolean; onProducts: () => void }) {
   const qc = useQueryClient();
   const board = usePolicyBoard();
   const [edits, setEdits] = useState<Map<string, Draft>>(new Map());
@@ -84,6 +86,42 @@ export function PoliciesTab({ onProducts }: { onProducts: () => void }) {
     const d = edits.get(c.category);
     return d && d !== "removed" && d.active && limitError(d) !== null;
   });
+
+  // ── 분류 정리(책임자) ──
+  const tidy = useTidy(categories);
+  const [ticked, setTicked] = useState<ReadonlySet<string>>(new Set());
+  const picked = categories.filter((c) => ticked.has(c.category)).map((c) => c.category);
+  /** 합치거나 이름을 바꿀 분류와, 창을 열 때의 판. */
+  const [merge, setMerge] = useState<{ from: string[]; board: PolicyBoard } | null>(null);
+  /** 한꺼번에 뺄 상품 없는 분류와, 창을 열 때의 판. */
+  const [clearing, setClearing] = useState<{ names: string[]; board: PolicyBoard } | null>(null);
+  const opener = useRef<HTMLElement | null>(null);
+  const seeOpener = () => (opener.current = document.activeElement as HTMLElement | null);
+  /** 창을 연 단추로. 정리하고 나서 그 단추가 사라졌으면 설명 글로. */
+  const backToOpener = () => (opener.current?.isConnected ? opener.current : introRef.current)?.focus();
+  const unpick = () => {
+    setTicked(new Set());
+    introRef.current?.focus();
+  };
+
+  /** 정리하고 새 판을 그린다. 그사이 바뀌었으면 창을 닫고 새로 불러온다. */
+  async function tidyUp(run: () => Promise<PolicyBoard>, done: string) {
+    let next: PolicyBoard;
+    try {
+      next = await run();
+    } catch (err) {
+      if (!(err instanceof ApiError && err.code === "STALE")) throw err;
+      setTicked(new Set());
+      toastInfo("그사이 분류가 바뀌어 새로 불러왔어요. 다시 골라 주세요.");
+      void board.refetch();
+      return;
+    }
+    qc.setQueryData(policyBoardKey, next);
+    setTicked(new Set());
+    void qc.invalidateQueries({ queryKey: policiesKey, exact: true });
+    void qc.invalidateQueries({ queryKey: productsKey });
+    toastSuccess(done);
+  }
 
   const blocker = useLeaveBlocker(({ currentLocation: a, nextLocation: b }) => dirty && (a.pathname !== b.pathname || a.search !== b.search));
   useUnloadAsk(dirty);
@@ -187,7 +225,7 @@ export function PoliciesTab({ onProducts }: { onProducts: () => void }) {
     introRef.current?.focus();
   }
 
-  usePageKeys({ onSubmit: dirty ? () => void save() : undefined });
+  usePageKeys({ onSubmit: dirty ? () => void save() : undefined, onEscape: !dirty && picked.length > 0 ? unpick : undefined });
 
   const intro = (
     <div ref={introRef} tabIndex={-1} className="shrink-0 rounded-note outline-none">
@@ -232,6 +270,21 @@ export function PoliciesTab({ onProducts }: { onProducts: () => void }) {
   const td = "h-[54px] border-t border-line2 px-4 py-1.5 max-[1199px]:px-3";
   return (
     <>
+      {manager && board.data && (
+        <TidyCard
+          tidy={tidy}
+          blocked={dirty || pending}
+          onMerge={(from) => {
+            seeOpener();
+            setMerge({ from, board: board.data });
+          }}
+          onClear={() => {
+            seeOpener();
+            setClearing({ names: tidy.empty.map((c) => c.category), board: board.data });
+          }}
+          onHidden={() => introRef.current?.focus()}
+        />
+      )}
       {intro}
       {(stale || outdated) && (
         <Note tone="yellow" role="alert" className="shrink-0">
@@ -249,6 +302,11 @@ export function PoliciesTab({ onProducts }: { onProducts: () => void }) {
           <table className="w-full border-collapse text-[14.5px]" aria-label={board.isPending ? "분류 정책 불러오는 중" : "분류 정책"} aria-busy={board.isPending || undefined}>
             <thead className="sticky top-0 z-10">
               <tr className="bg-surface2">
+                {manager && (
+                  <th scope="col" className={cn(th, "w-10 pr-0!")}>
+                    <span className="sr-only">고르기</span>
+                  </th>
+                )}
                 <th scope="col" className={cn(th, "text-left")}>
                   분류
                 </th>
@@ -274,7 +332,7 @@ export function PoliciesTab({ onProducts }: { onProducts: () => void }) {
               {board.isPending &&
                 Array.from({ length: 5 }, (_, i) => (
                   <tr key={i}>
-                    <td colSpan={6} className={td}>
+                    <td colSpan={manager ? 7 : 6} className={td}>
                       <span className="block h-3 w-2/3 animate-pulse rounded-key bg-fillh" />
                     </td>
                   </tr>
@@ -289,7 +347,22 @@ export function PoliciesTab({ onProducts }: { onProducts: () => void }) {
                 const off = !row.active || removed;
                 const dim = removed && "opacity-40";
                 return (
-                  <tr key={c.category} className={cn(isChanged ? "bg-mint2" : "hover:bg-off")}>
+                  <tr key={c.category} className={cn(isChanged || (manager && ticked.has(c.category)) ? "bg-mint2" : "hover:bg-off")}>
+                    {manager && (
+                      <td className={cn(td, "pr-0!")} title={dirty ? "고친 내용을 저장하거나 버린 뒤에 고를 수 있어요." : undefined}>
+                        <Checkbox
+                          aria-label={`${c.category} 고르기`}
+                          checked={ticked.has(c.category)}
+                          disabled={dirty || pending}
+                          onChange={(e) => {
+                            const next = new Set(ticked);
+                            if (e.target.checked) next.add(c.category);
+                            else next.delete(c.category);
+                            setTicked(next);
+                          }}
+                        />
+                      </td>
+                    )}
                     <th scope="row" className={cn(td, "text-left font-normal", dim)}>
                       <CategoryTag name={c.category} />
                     </th>
@@ -355,7 +428,7 @@ export function PoliciesTab({ onProducts }: { onProducts: () => void }) {
             </tbody>
           </table>
         </div>
-        {/* 고치면 이 줄이 저장 줄로 바뀐다. 단추가 들어갈 높이를 늘 두어, 고치기 시작해도 표가 줄거나 밀리지 않는다. */}
+        {/* 고치면 이 줄이 저장 줄로, 고르면 정리 줄로 바뀐다. 단추가 들어갈 높이를 늘 두어, 고치기 시작해도 표가 줄거나 밀리지 않는다. */}
         <div className="flex min-h-[59px] shrink-0 flex-wrap items-center justify-between gap-x-4 gap-y-2 border-t border-line px-4 py-2 text-[13.5px] text-mut">
           {dirty ? (
             <>
@@ -381,6 +454,26 @@ export function PoliciesTab({ onProducts }: { onProducts: () => void }) {
                 </Button>
               </span>
             </>
+          ) : picked.length > 0 && board.data ? (
+            <>
+              <b role="status" className="text-[15px] font-bold text-forest">
+                <span className="num">{formatCount(picked.length)}</span>개 고름
+              </b>
+              <span className="flex gap-2">
+                <Button keys={["Esc"]} onClick={unpick}>
+                  고르기 풀기
+                </Button>
+                <Button
+                  variant="primary"
+                  onClick={() => {
+                    seeOpener();
+                    setMerge({ from: picked, board: board.data });
+                  }}
+                >
+                  {picked.length === 1 ? "이름 바꾸기" : "하나로 합치기"}
+                </Button>
+              </span>
+            </>
           ) : (
             <>
               <span className="max-xl:hidden touch:hidden">
@@ -392,6 +485,34 @@ export function PoliciesTab({ onProducts }: { onProducts: () => void }) {
         </div>
       </div>
 
+      {merge && (
+        <MergeDialog
+          from={merge.from}
+          board={merge.board}
+          onClose={() => setMerge(null)}
+          restoreFocus={backToOpener}
+          onConfirm={(rows, to, policy) =>
+            tidyUp(
+              () => mergeCategories({ version: merge.board.version, from: rows.map(({ category, products }) => ({ category, products })), to, policy }),
+              rows.length > 1 ? `분류 ${formatCount(rows.length)}개를 ‘${to}’ 하나로 합쳤어요.` : `분류 이름을 ${josa(`‘${to}’`, "(으)로")} 바꿨어요.`,
+            )
+          }
+        />
+      )}
+      <ConfirmDialog
+        open={clearing !== null}
+        onOpenChange={(o) => !o && setClearing(null)}
+        title="상품이 없는 분류의 정책을 뺄까요?"
+        description={`${clearing?.names.join(", ")} 정책이 사라져요. 뺀 정책은 되돌릴 수 없어요.`}
+        confirmLabel="정책 빼기"
+        destructive
+        restoreFocus={backToOpener}
+        onConfirm={() => {
+          const { names, board } = clearing!;
+          const rest = board.categories.flatMap((c) => (c.policy && !names.includes(c.category) ? [{ category: c.category, ...c.policy }] : []));
+          return tidyUp(() => savePolicies(board.version, rest), `상품이 없는 분류 ${formatCount(names.length)}개의 정책을 뺐어요.`);
+        }}
+      />
       <ConfirmDialog
         open={blocker.state === "blocked"}
         onOpenChange={(o) => {

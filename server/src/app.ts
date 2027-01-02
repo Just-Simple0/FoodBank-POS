@@ -178,7 +178,7 @@ export function createApp(opts: AppOptions) {
   app.use("/api/admin", adminDataRouter(opts.pool, deps, now, { dump: opts.dump, exportMax: opts.exportMax, backupStallMs: opts.backupStallMs, logError }));
   app.use("/api/customers", customersRouter(opts.pool, deps, now));
   app.use("/api/products", productsRouter(opts.pool, deps));
-  app.use("/api/category-policies", categoryPoliciesRouter(opts.pool, deps));
+  app.use("/api/category-policies", categoryPoliciesRouter(opts.pool, deps, now));
   app.use("/api/provisions", provisionsRouter(opts.pool, deps, now));
   app.use("/api/counter", counterRouter(opts.pool, deps, now));
   // 통계와 대시보드가 같은 공휴일 목록을 함께 기억한다.

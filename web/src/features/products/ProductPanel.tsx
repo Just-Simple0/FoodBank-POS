@@ -29,7 +29,7 @@ import { josa } from "../../lib/josa";
 import { formatPoints } from "../../lib/points";
 import { markSaved } from "../../lib/savedRows";
 import { askKey, askOf, checkProducts, ownedBy } from "./check";
-import { FIELDS, LABEL, productFieldId, ProductFields } from "./ProductFields";
+import { FIELDS, LABEL, productFieldId, ProductFields, useCategoryAsk } from "./ProductFields";
 import { BARCODE_REQUIRED, tidyBarcode, validateProduct, type ProductErrors, type ProductForm } from "./validate";
 import { useChangeEffect } from "../../lib/useChangeEffect";
 import { useLeaveBlocker } from "../../lib/useLeaveBlocker";
@@ -139,6 +139,7 @@ function PanelFor({ target, manager, onClose, onOpen, onCreated, onDeleted, take
     focusFirst: () => focusField("name"),
   });
   const batch = useBatchSave(many.jots);
+  const newCategory = useCategoryAsk();
 
   const dirty = base !== null && changedFields(form, base.form).length > 0;
   /** 저장하거나 새 정보를 받는 동안에는 칸을 받지 않는다(늦게 온 답이 적은 값을 덮지 않게). */
@@ -252,6 +253,7 @@ function PanelFor({ target, manager, onClose, onOpen, onCreated, onDeleted, take
       if (first) focusField(first);
       return;
     }
+    if (asksCategory()) return;
     locked.current = true;
     setPending(true);
     try {
@@ -289,13 +291,20 @@ function PanelFor({ target, manager, onClose, onOpen, onCreated, onDeleted, take
     }
   }
 
+  /** 비슷한 분류가 있는데 새 분류를 적었으면 한 번 묻고 분류 칸으로. */
+  function asksCategory(): boolean {
+    const asks = newCategory.ask(form.category, isNew ? undefined : base?.form.category);
+    if (asks) focusField("category");
+    return asks;
+  }
+
   /** 지금 칸의 빈 칸·형식만 본다. 틀렸으면 첫 틀린 칸으로. 바코드 겹침과 같은 이름은 점검에서 한 번에 본다. */
   function formOk(): boolean {
     const v = validateProduct(form);
     setErrors(v.errors);
     const first = FIELDS.find((k) => v.errors[k]);
     if (first) focusField(first);
-    return !first;
+    return !first && !asksCategory();
   }
   /** 「하나 더」(Alt+Enter). */
   function more() {
@@ -307,7 +316,9 @@ function PanelFor({ target, manager, onClose, onOpen, onCreated, onDeleted, take
     if (locked.current) return;
     if (many.loaded) {
       if (formOk()) many.putBack();
-    } else if (many.jots.length > 0) many.toCheck();
+    } else if (many.jots.length > 0) {
+      if (!asksCategory()) many.toCheck();
+    }
     else void save();
   }
   function loadJot(key: number) {
@@ -590,11 +601,12 @@ function PanelFor({ target, manager, onClose, onOpen, onCreated, onDeleted, take
                     {many.loaded ? "고치지 않기" : "취소"}
                   </Button>
                   {isNew && !many.loaded && (
-                    <Button keys={["Alt", "Enter"]} onClick={more}>
+                    <Button keys={["Alt", "Enter"]} onClick={(e) => e.detail < 2 && more()}>
                       하나 더
                     </Button>
                   )}
-                  <Button type="submit" variant="primary" keys={["Ctrl", "Enter"]} pending={pending} disabled={saveBlocked}>
+                  {/* 두 번 누르기의 둘째가 방금 물은 것에 답하지 않게. */}
+                  <Button type="submit" variant="primary" keys={["Ctrl", "Enter"]} pending={pending} disabled={saveBlocked} onClick={(e) => e.detail > 1 && e.preventDefault()}>
                     {many.loaded ? "고쳐서 넣기" : many.jots.length > 0 ? `${formatCount(many.count)}건 점검하기` : isNew ? "추가" : "저장"}
                   </Button>
                 </span>
@@ -633,6 +645,7 @@ function PanelFor({ target, manager, onClose, onOpen, onCreated, onDeleted, take
                 onScanFirst={isNew && !many.loaded ? scanFirst : undefined}
                 onScan={isNew ? () => setScannedFirst(true) : undefined}
                 kept={many.kept.includes("category")}
+                askedCategory={newCategory.asked}
               />
             </fieldset>
           )}
@@ -704,6 +717,7 @@ function RowEditor({ form: from, barcodeProblem, taken, finish, onSave }: { form
   };
   const [errors, setErrors] = useState<ProductErrors>(() => check(from, barcodeProblem));
   const [madeCode, setMadeCode] = useState<string | null>(null);
+  const newCategory = useCategoryAsk();
   const focusFirst = (e: ProductErrors) => document.getElementById(productFieldId(uid, FIELDS.find((k) => e[k]) ?? "name"))?.focus();
   useChangeEffect(() => {
     focusFirst(errors);
@@ -717,6 +731,10 @@ function RowEditor({ form: from, barcodeProblem, taken, finish, onSave }: { form
       if (Object.keys(e).length > 0) {
         setErrors(e);
         focusFirst(e);
+        return false;
+      }
+      if (newCategory.ask(form.category, from.category)) {
+        document.getElementById(productFieldId(uid, "category"))?.focus();
         return false;
       }
       onSave(form);
@@ -738,6 +756,7 @@ function RowEditor({ form: from, barcodeProblem, taken, finish, onSave }: { form
         }}
         madeCode={madeCode}
         onMade={setMadeCode}
+        askedCategory={newCategory.asked}
       />
     </div>
   );

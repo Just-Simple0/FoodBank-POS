@@ -90,9 +90,12 @@ export interface ProductImportPreview {
   }[];
 }
 
+/** 한 번에 줄 수 있는 개수의 규칙. null이면 한도 없음. */
+export type PolicyRule = Omit<CategoryPolicy, "category">;
+
 export interface PolicyBoard {
   version: string;
-  categories: { category: string; products: number; policy: Omit<CategoryPolicy, "category"> | null }[];
+  categories: { category: string; products: number; policy: PolicyRule | null }[];
 }
 
 function filterQuery(p: Partial<ProductListParams>, s = new URLSearchParams()) {
@@ -223,4 +226,9 @@ export function usePolicyBoard() {
 
 export function savePolicies(version: string, policies: CategoryPolicy[]) {
   return api.put<PolicyBoard>("/api/category-policies", { version, policies });
+}
+
+/** 분류를 하나로 합치거나(from이 둘 이상) 이름을 바꾼다(하나). 책임자만. from의 상품 수는 화면이 본 수다. */
+export function mergeCategories(body: { version: string; from: { category: string; products: number }[]; to: string; policy: PolicyRule | null }) {
+  return api.post<PolicyBoard>("/api/category-policies/merge", body);
 }

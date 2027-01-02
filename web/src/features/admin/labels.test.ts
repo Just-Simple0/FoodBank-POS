@@ -204,6 +204,12 @@ describe("감사 로그 내용", () => {
     expect(auditGroupLabel(null)).toBe("그 밖");
   });
 
+  it("분류 합치기·이름 바꾸기는 어느 분류가 무엇이 됐는지와 바뀐 상품 수", () => {
+    const from = ["라 면", "라면", "라면류"].map((category) => ({ category, products: 1, policy: null }));
+    expect(auditContent(log({ type: "category_merged", data: { from, to: "라면", policy: null, products: 4, product_ids: [1, 2, 3, 4] } }))).toBe("분류 합치기 · 라 면, 라면류 → 라면 · 상품 4개");
+    expect(auditContent(log({ type: "category_renamed", data: { from: [from[2]], to: "면류", policy: null, products: 0, product_ids: [] } }))).toBe("분류 이름 바꾸기 · 라면류 → 면류 · 상품 0개");
+  });
+
   it("계정 변경은 바뀐 것만", () => {
     expect(auditDetail(log({ data: { user_id: 2, role: ["staff", "manager"], status: ["active", "active"] } }))).toBe("역할 담당자 → 책임자");
     expect(auditDetail(log({ data: { user_id: 2, role: ["staff", "staff"], status: ["active", "disabled"] } }))).toBe("사용 중 → 사용 중지");
