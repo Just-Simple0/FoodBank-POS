@@ -388,7 +388,11 @@ describe("제공 내역", () => {
     expect(box()).toHaveFocus();
     expect(panel).toHaveTextContent("지원 고객만 고를 수 있어요");
     expect(within(panel).queryByRole("button", { name: CHANGE })).toBeNull();
+    // Esc는 그것이 닫는 단추 하나에만 적는다
+    const esc = () => within(panel).getAllByRole("button").filter((b) => b.textContent?.includes("Esc")).map((b) => b.textContent);
+    expect(esc()).toEqual(["그만두기Esc"]);
     await user.click(within(panel).getByRole("button", { name: /^그만두기/ }));
+    expect(esc()).toEqual(["취소Esc"]);
     expect(box()).toBeNull();
     expect(panel).not.toHaveTextContent("지원 고객만 고를 수 있어요");
     expect(change()).toHaveFocus();

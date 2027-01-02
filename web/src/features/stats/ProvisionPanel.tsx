@@ -369,7 +369,8 @@ export function ProvisionPanel({ provision: latest, customer, manager, waiting: 
             {manager ? "제공 내역 지우기" : "삭제 요청"}
           </Button>
           <span className="flex items-center gap-2">
-            <Button keys={["Esc"]} disabled={saving} onClick={close}>
+            {/* 찾는 동안 Esc는 찾기 칸만 닫으니, 판을 닫는 이 단추에는 Esc를 적지 않는다. */}
+            <Button keys={searching ? undefined : ["Esc"]} disabled={saving} onClick={close}>
               취소
             </Button>
             <Button type="submit" variant="primary" keys={["Ctrl", "Enter"]} pending={saving} disabled={!changed || waiting !== null}>
