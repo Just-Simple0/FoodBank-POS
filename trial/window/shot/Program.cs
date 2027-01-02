@@ -34,6 +34,8 @@ static class P {
   [DllImport("user32", CharSet = CharSet.Unicode)] static extern bool EnumDisplaySettings(string d, int i, byte[] m);
   [DllImport("user32", CharSet = CharSet.Unicode)] static extern int ChangeDisplaySettingsEx(string d, byte[] m, IntPtr h, uint f, IntPtr l);
 
+  [DllImport("user32")] static extern IntPtr GetForegroundWindow();
+  [DllImport("user32")] static extern void keybd_event(byte k, byte s, uint f, IntPtr e);
   static string Title(IntPtr h) { var s = new StringBuilder(512); GetWindowText(h, s, 512); return s.ToString(); }
   static IntPtr Find(string t, int wait = 30000) {
     for (var end = Environment.TickCount + wait; Environment.TickCount < end; Thread.Sleep(200)) {
@@ -49,6 +51,14 @@ static class P {
     try { return Run(a); } catch (Exception e) { Console.WriteLine("ERR " + e.Message); return 1; }
   }
   static int Run(string[] a) {
+    // 갓 로그인한 윈도우 11은 시작 메뉴를 열어 둔다. 앞에 있는 것이 시작 메뉴나 찾기일 때만 Esc로 닫는다.
+    for (var i = 0; i < 4; i++) {
+      var s = new StringBuilder(99); var f = GetForegroundWindow(); GetClassName(f, s, 99); var t = Title(f);
+      if (a[0] == "esc") Console.WriteLine("front " + s + " / " + t);
+      if (s.ToString() != "Windows.UI.Core.CoreWindow") break;
+      keybd_event(0x1B, 0, 0, IntPtr.Zero); keybd_event(0x1B, 0, 2, IntPtr.Zero); Thread.Sleep(900);
+    }
+    if (a[0] == "esc") return 0;
     switch (a[0]) {
       case "res": {
         int w = int.Parse(a[1]), h = int.Parse(a[2]); var sizes = new List<string>(); byte[] want = null;

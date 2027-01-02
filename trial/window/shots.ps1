@@ -20,7 +20,8 @@ function Snap($name, [string[]]$a, $title) {
 $tool = 'FoodBank POS 관리 도구'; $setup = 'FoodBank POS 설치'
 # 갓 만든 윈도우 11 러너는 첫 로그인 안내가 화면을 덮고 있다. 쓰고 버리는 러너라 그 안내만 닫는다.
 Get-Process | Where-Object { $_.ProcessName -in 'WWAHost', 'CloudExperienceHost', 'CloudExperienceHostBroker', 'UserOOBEBroker' } | ForEach-Object { Say "close $($_.ProcessName)"; Stop-Process -Id $_.Id -Force }
-Start-Sleep 3
+Start-Sleep 5
+& $shot esc | ForEach-Object { Say $_ }
 Snap 'warm' @('--view=tool') $tool
 foreach ($s in 100, 125, 150) {
   & $shot scale $s | ForEach-Object { Say "scale $s $_" }
