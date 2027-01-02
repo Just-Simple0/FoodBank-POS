@@ -208,6 +208,15 @@ function AutoBackupCard() {
             )
           )}
           <BackupLine b={b} />
+          {/* 새로 받지 못했으면 위의 줄은 지난번에 본 것이다. 오늘 화면처럼 그대로 두고 알린다. */}
+          {q.isError && (
+            <p role="alert" className="-mt-1 flex flex-wrap items-center gap-1 text-[13.5px] text-red">
+              지금 상태를 불러오지 못했어요. 위는 지난번에 본 것이에요.
+              <Button size="sm" variant="quiet" icon="refresh" pending={q.isFetching} onClick={() => void q.refetch()}>
+                다시 불러오기
+              </Button>
+            </p>
+          )}
           <Hint>
             {b.at
               ? "그 시각에 메인 PC가 켜져 있어야 해요. 꺼져 있었으면 켠 뒤에 한 번 해요. \n자동 백업은 최근 30일 치를 모두 두고, 그 전은 1년까지 매달 하나씩만 남겨요. 직접 받은 백업은 지우지 않아요."

@@ -1923,6 +1923,23 @@ describe("데이터 관리", () => {
       expect(within(c).getByRole("button", { name: "시각 바꾸기" })).toHaveFocus();
     });
 
+    it("상태를 새로 받지 못하면 지난번에 본 것이라고 알리고, 다시 불러올 수 있다", async () => {
+      const u = userEvent.setup();
+      let down = false;
+      base({ [`GET ${PATH}`]: () => (down ? { status: 500, body: { error: "SERVER_ERROR", message: "서버 오류가 났어요." } } : { body: autoBackup({ state: "running" }) }) });
+      const { qc } = renderApp("/admin/data");
+      const c = await card();
+      await within(c).findByText("자동 백업을 하고 있어요. 메인 PC를 끄지 마세요.");
+      expect(within(c).queryByRole("alert")).not.toBeInTheDocument();
+      down = true;
+      await act(() => qc.refetchQueries({ queryKey: ["admin", "backup", "schedule"] }));
+      expect(await within(c).findByRole("alert")).toHaveTextContent("지금 상태를 불러오지 못했어요. 위는 지난번에 본 것이에요.");
+      expect(within(c).getByText("자동 백업을 하고 있어요. 메인 PC를 끄지 마세요.")).toBeInTheDocument();
+      down = false;
+      await u.click(within(c).getByRole("button", { name: "다시 불러오기" }));
+      await waitFor(() => expect(within(c).queryByRole("alert")).not.toBeInTheDocument());
+    });
+
     it("그사이 다른 책임자가 바꿨으면 알리고 바뀐 시각을 보인다", async () => {
       const u = userEvent.setup();
       let at = "02:00";
