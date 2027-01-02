@@ -155,20 +155,6 @@ export async function myNotices(db: Queryable, user: UserRow) {
   };
 }
 
-/** 마지막 자동 백업이 이보다 오래됐으면 '지난밤' 것이 아니다(하루에 한 번이라 조금 넉넉히). */
-const LAST_NIGHT_MS = 25 * 60 * 60_000;
-
-/** 결과가 나온 마지막 자동 백업. 한 번도 없으면 null. */
-export async function lastNightlyBackup(db: Queryable, now: Date) {
-  const { rows } = await db.query<{ started_at: Date; ok: boolean; size: number | null; reason: string | null }>(
-    "SELECT started_at, ok, size, reason FROM backup_runs WHERE kind = 'nightly' AND ok IS NOT NULL ORDER BY started_at DESC, id DESC LIMIT 1",
-  );
-  const b = rows[0];
-  return b
-    ? { at: b.started_at.toISOString(), ok: b.ok, size: b.size, reason: b.reason, lastNight: now.getTime() - b.started_at.getTime() < LAST_NIGHT_MS }
-    : null;
-}
-
 // ── 더 볼 카드 ──
 
 /** 기준일이 든 달의 방문 수와 지원 고객 수(방문률의 분모). 기록 탭의 월간 카드와 같은 숫자. */

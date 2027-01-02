@@ -28,7 +28,7 @@ after(async () => {
 
 beforeEach(async () => {
   await pool.query(
-    `TRUNCATE today_settings, backup_runs, notifications, audit_logs, approvals, devices, login_events, users, provision_exchanges, provision_items, provisions, visits,
+    `TRUNCATE today_settings, backup_runs, backup_time, notifications, audit_logs, approvals, devices, login_events, users, provision_exchanges, provision_items, provisions, visits,
               customers, products, category_policies RESTART IDENTITY CASCADE`,
   );
   app = createApp({
@@ -37,6 +37,7 @@ beforeEach(async () => {
     logError: () => undefined,
     now: () => NOW,
     holidays: async (y) => [`${y}-01-01`],
+    autoBackupAt: 120,
   });
   staff = await makeUser("staff@example.com", "이담당", "staff");
   other = await makeUser("other@example.com", "정다솜", "staff");
@@ -281,16 +282,12 @@ describe("요청 카드와 알림 카드(#48)", () => {
     assert.deepEqual(n.recent.map((x: { kind: string; who: string }) => [x.kind, x.who]), [["pin_locked", "정다솜"], ["idle_device", "이담당"]]);
   });
 
-  it("지난밤 자동 백업 결과. 끝나지 않은 시도와 다른 백업은 보지 않는다", async () => {
-    assert.equal((await today(manager)).backup, null);
-    await pool.query(
-      `INSERT INTO backup_runs(kind, started_at, ok, size, reason) VALUES
-        ('nightly', '2026-12-16T17:00:00Z', true, 100, NULL), ('nightly', '2026-12-17T17:00:00Z', false, NULL, 'folder_missing'),
-        ('nightly', '2026-12-18T00:00:00Z', NULL, NULL, NULL), ('update', '2026-12-18T00:30:00Z', true, 5, NULL)`,
-    );
-    assert.deepEqual((await today(manager)).backup, { at: "2026-12-17T17:00:00.000Z", ok: false, size: null, reason: "folder_missing", lastNight: true });
-    await pool.query("DELETE FROM backup_runs WHERE ok = false");
-    assert.deepEqual((await today(manager)).backup, { at: "2026-12-16T17:00:00.000Z", ok: true, size: 100, reason: null, lastNight: false });
+  it("마지막 자동 백업은 데이터 관리의 카드와 같은 것을 책임자에게만(#106)", async () => {
+    await pool.query("INSERT INTO backup_runs(kind, started_at, ok, size) VALUES ('nightly', '2026-12-17T17:00:00Z', true, 100)");
+    const card = (await as(manager).get("/api/admin/backup/schedule")).body;
+    assert.deepEqual(card, { at: "02:00", state: "ok", last: { at: "2026-12-17T17:00:00.000Z", size: 100 }, fail: null, missed: null });
+    assert.deepEqual((await today(manager)).autoBackup, card);
+    assert.equal("autoBackup" in (await today(staff)), false);
   });
 });
 

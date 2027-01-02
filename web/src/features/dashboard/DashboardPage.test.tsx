@@ -70,7 +70,7 @@ const dash = (over: Partial<Dashboard> = {}): Dashboard => ({
   extras: {},
   requests: { count: 0, oldest: [] },
   notices: { count: 0, recent: [] },
-  backup: null,
+  autoBackup: { at: "02:00", state: "none", last: null, fail: null, missed: null },
   ...over,
 });
 /** 저장하면 기억하는 서버. */
@@ -206,7 +206,7 @@ describe("오늘 화면", () => {
 describe("요청 카드와 알림 카드(#48)", () => {
   const req = (id: number, over: Partial<PendingRequest>): PendingRequest => ({ id, type: "customer_add", requestedAt: "2026-12-18T05:20:00Z", target: null, targetHidden: false, rowCount: null, more: 0, ...over });
 
-  it("책임자: 처리할 요청 세 건과 확인 안 한 알림, 지난밤 백업. 누르면 관리 탭으로", async () => {
+  it("책임자: 처리할 요청 세 건과 확인 안 한 알림, 마지막 자동 백업. 누르면 관리 탭으로", async () => {
     const user = userEvent.setup();
     stub(() => ({
       body: dash({
@@ -225,7 +225,7 @@ describe("요청 카드와 알림 카드(#48)", () => {
             { id: 8, kind: "pin_locked", detail: { user_id: 8 }, createdAt: "2026-12-17T00:00:00Z", who: "최도윤" },
           ],
         },
-        backup: { at: "2026-12-17T17:00:00Z", ok: true, size: 48 * 1024 * 1024, reason: null, lastNight: true },
+        autoBackup: { at: "02:00", state: "ok", last: { at: "2025-12-17T17:00:00Z", size: 48 * 1024 * 1024 }, fail: null, missed: null },
       }),
     }));
     const { router } = renderApp("/");
@@ -241,27 +241,31 @@ describe("요청 카드와 알림 카드(#48)", () => {
     expect(within(n).getByText("15")).toBeInTheDocument();
     expect(within(n).getByText("창고 PC를 90일 넘게 쓰지 않았어요. 필요 없으면 삭제하세요.")).toBeInTheDocument();
     expect(within(n).getByText(/^최도윤/)).toBeInTheDocument();
-    expect(within(n).getByText("지난밤 자동 백업 됐어요 · 12. 18. 02:00 · 48 MB")).toBeInTheDocument();
+    expect(within(n).getByText("마지막 자동 백업 · 2025. 12. 18. 02:00 · 48 MB")).toBeInTheDocument();
     await user.click(within(r).getByRole("link", { name: "승인 요청" }));
     await waitFor(() => expect(router.state.location.pathname).toMatch(/^\/admin/));
   });
 
-  it("백업이 실패했으면 다음 할 일까지, 며칠째 없으면 지난밤 것이라고 하지 않는다", async () => {
-    let backup: Dashboard["backup"] = { at: "2026-12-17T17:00:00Z", ok: false, size: null, reason: "folder_missing", lastNight: true };
-    stub(() => ({ body: dash({ backup }) }));
+  it("백업이 실패했으면 다음 할 일까지, 기록이 없거나 꺼져 있으면 그렇다고 한다", async () => {
+    const none = { at: "02:00", last: null, fail: null, missed: null };
+    let autoBackup: Dashboard["autoBackup"] = { ...none, state: "failed", fail: { at: "2025-12-17T17:00:00Z", reason: "folder_missing" } };
+    stub(() => ({ body: dash({ autoBackup }) }));
     const { qc } = renderApp("/");
     const n = await card("알림");
-    expect(await within(n).findByText(/지난밤 자동 백업이 실패했어요\. 백업 폴더를 찾지 못했어요\.\s외장 디스크가 꽂혀 있는지 확인하세요\./)).toBeInTheDocument();
-    backup = { at: "2026-12-14T17:00:00Z", ok: true, size: 1, reason: null, lastNight: false };
+    expect(await within(n).findByText(/2025\. 12\. 18\. 02:00 자동 백업이 실패했어요\. 백업 폴더를 찾지 못했어요\.\s외장 디스크가 꽂혀 있는지 확인하세요\./)).toBeInTheDocument();
+    autoBackup = { ...none, state: "none" };
     await qc.refetchQueries({ queryKey: ["dashboard"] });
-    expect(await within(n).findByText("지난밤 자동 백업 기록이 없어요. 마지막 자동 백업은 12. 15. 02:00이에요.")).toBeInTheDocument();
+    expect(await within(n).findByText("자동 백업 기록이 아직 없어요.")).toBeInTheDocument();
+    autoBackup = { ...none, at: null, state: "off" };
+    await qc.refetchQueries({ queryKey: ["dashboard"] });
+    expect(await within(n).findByText("메인 PC에 자동 백업이 설정되어 있지 않아요.")).toBeInTheDocument();
   });
 
   it("담당자: 내 요청과 승인·거부 소식. 백업 줄은 없고 누르면 내 정보로", async () => {
     const user = userEvent.setup();
     const d = dash({ requests: { count: 5, oldest: [req(1, { target: "문가을", more: 2 }), req(2, { type: "customer_update", targetHidden: true })] } });
     delete d.notices;
-    delete d.backup;
+    delete d.autoBackup;
     const calls = stub(() => ({ body: d }), {
       "GET /api/me": () => ({ body: staffMe }),
       "GET /api/me/notifications": () => ({

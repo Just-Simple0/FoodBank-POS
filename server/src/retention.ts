@@ -248,7 +248,7 @@ export async function syncOldBackupsNotice(pool: Pool, count: number, day: strin
   });
 }
 
-/** 오래된 매일 밤 백업 가운데 지우지 못한 파일 수에 알림을 맞춘다. 다음에 다 지우면 닫는다. */
+/** 오래된 자동 백업 가운데 지우지 못한 파일 수에 알림을 맞춘다. 다음에 다 지우면 닫는다. */
 export async function syncBackupPruneNotice(pool: Pool, failed: number): Promise<void> {
   await withTx(pool, async (c) => {
     await c.query(RETENTION_LOCK);

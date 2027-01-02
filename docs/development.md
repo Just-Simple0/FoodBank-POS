@@ -45,8 +45,8 @@ npm test
 | `pos public-access on\|off` | 다른 PC에서 쓰는 앱 주소를 열거나 닫기 |
 | `pos service install\|status\|uninstall` | PostgreSQL과 앱을 Windows 서비스로 등록·상태 보기·등록 지우기 |
 | `pos update [--check]` | 새 버전 확인 → 설치 파일 받기 → 앱 멈춤 → 백업 → 새 버전 설치 파일 실행 → DB 구조 변경 → 다시 시작 |
-| `pos backup` | 지금 바로 백업(매일 밤 백업과 같은 폴더·암호) |
-| `pos start` | API 서버 시작(DB 변경이 남아 있으면 시작하지 않음), 매일 밤 백업 예약 |
+| `pos backup` | 지금 바로 백업(자동 백업과 같은 폴더·암호) |
+| `pos start` | API 서버 시작(DB 변경이 남아 있으면 시작하지 않음), 매일 자동 백업 예약 |
 | `pos migrate` | DB 구조 변경 적용 |
 | `pos create-manager --name <이름>` | 책임자 만들기(PIN은 물어봄) |
 | `pos reset-pin [--id <번호>]` | 책임자에게 임시 PIN을 만들어 한 번 보여 주기(잊었거나 잠겼을 때) |

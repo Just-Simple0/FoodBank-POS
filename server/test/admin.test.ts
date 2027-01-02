@@ -28,7 +28,7 @@ after(async () => {
   await db.drop();
 });
 
-function makeApp(opts: { exportMax?: number; backupStallMs?: number } = {}) {
+function makeApp(opts: { exportMax?: number; backupStallMs?: number; autoBackupAt?: number } = {}) {
   app = createApp({
     pool,
     origin: "local",
@@ -62,6 +62,7 @@ function as(u: { cookie: string }) {
     get: (p: string, q: object = {}) => wrap(agent.get(p)).query(q),
     post: (p: string, body?: object) => wrap(agent.post(p)).send(body ?? {}),
     patch: (p: string, body?: object) => wrap(agent.patch(p)).send(body ?? {}),
+    put: (p: string, body?: object) => wrap(agent.put(p)).send(body ?? {}),
   };
 }
 
@@ -112,12 +113,13 @@ describe("관리 화면 권한", () => {
   });
 
   it("담당자는 관리 API를 못 쓴다", async () => {
-    for (const p of ["/api/admin/summary", "/api/admin/audit-logs", "/api/admin/cleanup/records", "/api/admin/cleanup/rows?kind=customers", "/api/admin/notifications", "/api/admin/approvals", "/api/admin/approvals/1"]) {
+    for (const p of ["/api/admin/summary", "/api/admin/audit-logs", "/api/admin/cleanup/records", "/api/admin/cleanup/rows?kind=customers", "/api/admin/backup/schedule", "/api/admin/notifications", "/api/admin/approvals", "/api/admin/approvals/1"]) {
       assert.equal((await as(staff).get(p)).status, 403, p);
     }
     assert.equal((await as(staff).get("/api/admin/backup/visits", { from: "2026-12-01", to: "2026-12-16" })).status, 403);
     assert.equal((await as(staff).post("/api/admin/cleanup/records", { cutoff: "2023-12-16", confirm: "DELETE-DATA" })).status, 403);
     assert.equal((await as(staff).post("/api/admin/backup/export", { password: "long enough" })).status, 403);
+    assert.equal((await as(staff).put("/api/admin/backup/schedule", { from: "02:00", at: "17:10" })).status, 403);
   });
 });
 
@@ -763,6 +765,60 @@ describe("정리 알림 확인", () => {
     const r = await runRetentionChecks(pool, clock);
     assert.deepEqual(r, { oldRecords: 0, oldCustomers: 0, idleDevices: 0 });
     assert.equal(await count("notifications"), 0);
+  });
+});
+
+describe("자동 백업 시각(#106)", () => {
+  const PATH = "/api/admin/backup/schedule";
+  const logged = async () => (await pool.query(`SELECT type, actor, ${AUDIT_DATA} FROM audit_logs WHERE type = 'backup_time_changed' ORDER BY id`)).rows;
+  beforeEach(async () => {
+    await pool.query("TRUNCATE backup_time, backup_runs");
+    makeApp({ autoBackupAt: 120 });
+  });
+
+  it("화면에서 바꾸면 pos.env의 시각보다 먼저이고, 누가 무엇을 무엇으로 바꿨는지 남는다", async () => {
+    assert.equal((await as(manager).get(PATH)).body.at, "02:00");
+    await pool.query("INSERT INTO backup_runs(kind, started_at, ok, size) VALUES ('nightly', '2026-12-15T17:02:00Z', true, 100)");
+    const r = await as(manager).put(PATH, { from: "02:00", at: "17:10" });
+    assert.equal(r.status, 200, JSON.stringify(r.body));
+    assert.equal(r.body.at, "17:10");
+    // 지금은 16일 10:00 KST. 오늘 02:02에 했지만 반나절이 넘게 떨어져 있어 오늘 17:10에 또 한다.
+    assert.equal(r.body.next, "2026-12-16T08:10:00.000Z");
+    // 다시 켠 앱도, pos.env의 시각이 달라져도 화면에서 정한 것을 쓴다.
+    makeApp({ autoBackupAt: 300 });
+    assert.equal((await as(manager).get(PATH)).body.at, "17:10");
+    assert.deepEqual(await logged(), [{ type: "backup_time_changed", actor: manager.login, data: { from: "02:00", to: "17:10" } }]);
+    const logs = (await as(manager).get("/api/admin/audit-logs", { group: "data" })).body.logs;
+    assert.deepEqual([logs[0].type, logs[0].group, logs[0].actorName], ["backup_time_changed", "data", "관리 나"]);
+  });
+
+  it("그사이 다른 책임자가 바꿨으면 막고, 동시에 바꾸면 하나만 된다", async () => {
+    assert.equal((await as(manager).put(PATH, { from: "02:00", at: "17:10" })).status, 200);
+    const late = await as(manager).put(PATH, { from: "02:00", at: "18:00" });
+    assert.deepEqual([late.status, late.body.error], [409, "STALE"]);
+    const both = await Promise.all(["19:00", "20:00"].map((at) => as(manager).put(PATH, { from: "17:10", at })));
+    assert.deepEqual(both.map((r) => r.status).sort(), [200, 409]);
+    assert.equal((await as(manager).get(PATH)).body.at, both[0]!.status === 200 ? "19:00" : "20:00");
+    assert.equal((await logged()).length, 2);
+  });
+
+  it("시각이 아닌 값과 바뀌지 않은 값은 400이고, 저장한 것은 그대로다", async () => {
+    for (const at of ["24:00", "9:00", "17:60", "", " 17:10", "17:10:00", 1030, null, undefined, ["17:10"]]) {
+      const r = await as(manager).put(PATH, { from: "02:00", at });
+      assert.deepEqual([r.status, r.body.error], [400, "BAD_REQUEST"], JSON.stringify(at));
+    }
+    const same = await as(manager).put(PATH, { from: "02:00", at: "02:00" });
+    assert.deepEqual([same.status, same.body.error], [400, "NO_CHANGES"]);
+    assert.equal((await as(manager).get(PATH)).body.at, "02:00");
+    assert.deepEqual(await logged(), []);
+  });
+
+  it("자동 백업이 없는 서버는 꺼져 있다고 하고 시각을 받지 않는다", async () => {
+    makeApp();
+    assert.deepEqual((await as(manager).get(PATH)).body, { at: null, state: "off", last: null, fail: null, missed: null });
+    assert.equal((await as(manager).get("/api/dashboard")).body.autoBackup.state, "off");
+    const r = await as(manager).put(PATH, { from: "02:00", at: "17:10" });
+    assert.deepEqual([r.status, r.body.error], [503, "BACKUP_UNAVAILABLE"]);
   });
 });
 

@@ -232,7 +232,7 @@ export async function runSetup(o: SetupOptions, d: SetupDeps): Promise<number> {
   // 백업 폴더
   let backupDir = o.backupDir?.trim() ?? "";
   if (!backupDir && d.ask) {
-    backupDir = (await d.ask(`매일 밤 백업 폴더(외장 디스크 권장, 비우면 ${L.backups}): `)).trim();
+    backupDir = (await d.ask(`자동 백업 폴더(외장 디스크 권장, 비우면 ${L.backups}): `)).trim();
   }
   if (!backupDir) backupDir = L.backups;
   if (!(process.platform === "win32" ? isWinAbsolute(backupDir) : path.isAbsolute(backupDir))) {
@@ -254,7 +254,7 @@ export async function runSetup(o: SetupOptions, d: SetupDeps): Promise<number> {
       { key: "PUBLIC_PORT", value: String(defaultPublicPort(appPort, pgPort)) },
       { key: "PG_DUMP_BIN", value: path.join(bin, exe(d.platform, "pg_dump")) },
       { comment: "" },
-      { comment: "매일 밤 자동 백업(한국 시간). 암호를 잃으면 백업을 풀 수 없어요." },
+      { comment: "매일 자동 백업. 암호를 잃으면 백업을 풀 수 없어요. 시각(한국 시간)은 관리 화면에서 바꾸면 그쪽을 써요." },
       { key: "BACKUP_DIR", value: backupDir },
       { key: "BACKUP_PASSWORD", value: backupPassword },
       { key: "BACKUP_AT", value: "02:00" },
