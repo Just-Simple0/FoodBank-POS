@@ -12,6 +12,7 @@ Say "net48 release $((Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\NET Framework S
 function Snap($name, [string[]]$a, $title) {
   $log = "$Dir\$name.log"
   $p = Start-Process $exe -ArgumentList ($a + "--log=$log") -PassThru
+  for ($i = 0; $i -lt 60 -and !((Test-Path $log) -and (Select-String -Quiet -Path $log -Pattern 'page ready|missing shown')); $i++) { Start-Sleep -Milliseconds 300 }
   & $shot shot $title "$Dir\$name.png" | ForEach-Object { Say "[$name] $_" }
   if (!$p.HasExited) { $p.CloseMainWindow() | Out-Null; if (!$p.WaitForExit(5000)) { $p.Kill() } }
   if (Test-Path $log) { Get-Content $log | ForEach-Object { Say "  $_" } }
@@ -29,8 +30,9 @@ New-Item -ItemType Directory -Force "$Dir\none" | Out-Null
 Snap 'tool-no-webview2' @('--view=tool', "--runtime=$Dir\none") $tool
 # 꾸민 Inno 마법사
 foreach ($n in 1, 2) {
-  if ($n -eq 1) { $p = Start-Process "$out\trial-styled-setup.exe" -ArgumentList "/LOG=$Dir\styled.log" -PassThru; & $shot type $setup '김가람' '000000' '000000'; if ($LASTEXITCODE -ne 0) { Say 'styled title?' ; Get-Process | Where-Object MainWindowTitle | ForEach-Object { Say "  win $($_.MainWindowTitle)" } } }
+  if ($n -eq 1) { $p = Start-Process "$out\trial-styled-setup.exe" -ArgumentList "/LOG=$Dir\styled.log" -PassThru; Start-Sleep 4 }
   $t = (Get-Process | Where-Object { $_.MainWindowTitle -like '*FoodBank POS*' } | Select-Object -First 1).MainWindowTitle
+  if ($n -eq 1) { & $shot type $t '김가람' '000000' '000000' }
   Say "styled title: $t"
   & $shot shot $t "$Dir\styled-$n.png" | ForEach-Object { Say "[styled-$n] $_" }
   & $shot click $t '다음' | ForEach-Object { Say $_ }
@@ -48,7 +50,7 @@ function Mixed($name, $extra) {
 }
 Mixed 'mixed-fail' @("`"/WINARGS=--log=$Dir\mixed-fail-win.log --engine-args=/FAIL=1`"")
 Mixed 'mixed-ok' @("`"/WINARGS=--log=$Dir\mixed-ok-win.log`"")
-foreach ($f in 'mixed-fail-win.log', 'mixed-ok-win.log') { if (Test-Path "$Dir\$f") { Say $f; Get-Content "$Dir\$f" | ForEach-Object { Say "  $_" } } }
+foreach ($f in 'mixed-fail-win.log', 'mixed-ok-win.log') { if (Test-Path "$Dir\$f") { Say $f; Get-Content "$Dir\$f.engine.txt" -ErrorAction SilentlyContinue | Select-String 'Rolling|rollback|exit code|error|not exist|찾을 수|Deinit' | Select-Object -First 12 | ForEach-Object { Say "    $_" }; Get-Content "$Dir\$f" | ForEach-Object { Say "  $_" } } }
 $un = Get-ChildItem $env:ProgramFiles\FoodBankPOS-WindowTrial, ${env:ProgramFiles(x86)}\FoodBankPOS-WindowTrial -Filter 'unins*.exe' -ErrorAction SilentlyContinue | Select-Object -First 1
 if ($un) { $d = $un.DirectoryName; $u = Start-Process $un.FullName -ArgumentList '/VERYSILENT', '/SUPPRESSMSGBOXES' -PassThru -Wait; Start-Sleep 2; Say "uninstall exit $($u.ExitCode) left $(Test-Path $d)" }
 # 창을 못 띄우면 보통 마법사가 이어받는지

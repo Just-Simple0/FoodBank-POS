@@ -85,7 +85,7 @@ namespace Trial {
     /// 숨은 설치 엔진(Inno)을 조용히 돌리고 진행을 화면에 전한다. 실패하면 엔진이 깔던 것을 스스로 되돌린다.
     void Install() {
       var status = Path.Combine(Path.GetTempPath(), "foodbank-trial-" + Guid.NewGuid().ToString("N") + ".txt");
-      var p = Process.Start(new ProcessStartInfo(Program.Arg("engine"), "/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /STATUS=\"" + status + "\" " + Program.Arg("engine-args", "")) { UseShellExecute = false });
+      var p = Process.Start(new ProcessStartInfo(Program.Arg("engine"), "/VERYSILENT /SUPPRESSMSGBOXES /NORESTART " + (Program.Arg("log") is string l ? "\"/LOG=" + l + ".engine.txt\" " : "") + "/STATUS=\"" + status + "\" " + Program.Arg("engine-args", "")) { UseShellExecute = false });
       var t = new Timer { Interval = 120 };
       t.Tick += (_, __) => {
         var pct = 0;

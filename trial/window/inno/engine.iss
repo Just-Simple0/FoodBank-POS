@@ -20,7 +20,9 @@ Name: "ko"; MessagesFile: "compiler:Languages\Korean.isl"
 [Files]
 Source: "{#Out}\win\*"; DestDir: "{tmp}\win"; Flags: dontcopy recursesubdirs
 Source: "{#Out}\payload\*"; DestDir: "{app}\payload"; Flags: ignoreversion
-Source: "{#Out}\payload\f01.bin"; DestDir: "{app}"; DestName: "last.bin"; Flags: ignoreversion; BeforeInstall: MaybeFail
+Source: "{#Out}\payload\f01.bin"; DestDir: "{app}"; DestName: "last.bin"; Flags: ignoreversion
+; 일부러 실패: 없는 파일을 깔게 해서, 도중에 막혔을 때 깔던 것을 되돌리는지 본다.
+Source: "{app}\no-such-file.bin"; DestDir: "{app}\late"; Flags: external; Check: Failing
 [Code]
 var Status: String;
 function InitializeSetup: Boolean;
@@ -43,7 +45,7 @@ procedure CurInstallProgressChanged(Cur, Max: Integer);
 begin
   if (Status <> '') and (Max > 0) then SaveStringToFile(Status, IntToStr(Cur * 100 / Max), False);
 end;
-procedure MaybeFail;
+function Failing: Boolean;
 begin
-  if ExpandConstant('{param:FAIL|0}') = '1' then RaiseException('일부러 실패');
+  Result := ExpandConstant('{param:FAIL|0}') = '1';
 end;

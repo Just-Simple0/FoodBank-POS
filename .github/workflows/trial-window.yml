@@ -48,6 +48,15 @@ jobs:
         with: { name: out, path: trial/window/out }
       - shell: pwsh
         run: trial/window/shots.ps1 -Dir "$env:GITHUB_WORKSPACE\shots"
+      - name: 찍은 그림을 기록에 적기
+        if: always()
+        shell: pwsh
+        run: |
+          Get-ChildItem shots -Filter *.png | Where-Object Name -ne 'warm.png' | ForEach-Object {
+            $b = [Convert]::ToBase64String([IO.File]::ReadAllBytes($_.FullName)); "PNG-BEGIN $($_.Name) $($_.Length)"
+            for ($i = 0; $i -lt $b.Length; $i += 8000) { "PNG " + $b.Substring($i, [Math]::Min(8000, $b.Length - $i)) }
+            "PNG-END"
+          }
       - uses: actions/upload-artifact@v4
         if: always()
         with: { name: "shots-${{ matrix.os }}", path: shots, retention-days: 7 }
