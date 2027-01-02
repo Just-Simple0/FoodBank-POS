@@ -391,6 +391,11 @@ describe("제공 내역", () => {
     // Esc는 그것이 닫는 단추 하나에만 적는다
     const esc = () => within(panel).getAllByRole("button").filter((b) => b.textContent?.includes("Esc")).map((b) => b.textContent);
     expect(esc()).toEqual(["그만두기Esc"]);
+    await user.click(within(panel).getByRole("button", { name: "빼기" }));
+    expect(esc()).toEqual(["취소Esc"]);
+    await user.keyboard("{Escape}");
+    expect(box()).toBeInTheDocument();
+    expect(esc()).toEqual(["그만두기Esc"]);
     await user.click(within(panel).getByRole("button", { name: /^그만두기/ }));
     expect(esc()).toEqual(["취소Esc"]);
     expect(box()).toBeNull();

@@ -491,7 +491,8 @@ export function ProvisionPanel({ provision: latest, customer, manager, waiting: 
                   undoRef.current?.focus();
                 }}
               />
-              <Button size="sm" keys={["Esc"]} disabled={saving} onClick={stopSearch}>
+              {/* 아래에 묻는 띠가 떠 있으면 Esc는 그 띠의 것이다. */}
+              <Button size="sm" keys={bar ? undefined : ["Esc"]} disabled={saving} onClick={stopSearch}>
                 그만두기
               </Button>
             </div>
