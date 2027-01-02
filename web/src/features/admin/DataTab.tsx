@@ -12,6 +12,7 @@ import { Segmented } from "../../components/Segmented";
 import { toastError, toastInfo, toastSuccess } from "../../components/toast";
 import { formatCount, formatDay } from "../../lib/format";
 import { saveBlob } from "../../lib/saveBlob";
+import { useToday } from "../../lib/useToday";
 import { download } from "../stats/exports";
 import { FISCAL_RANGES, QUICK_RANGES, quickRange, visitRange, type FiscalRange } from "../stats/periods";
 import { firstBackupPreset, lastYearRange, provisionBackupSheet, visitBackupSheet } from "./backupSheets";
@@ -32,17 +33,21 @@ export function DataTab() {
 }
 
 type Preset = (typeof QUICK_RANGES)[number]["id"] | "year" | FiscalRange;
-const PRESETS: { value: Preset; label: string; get: () => { from: string; to: string } }[] = [
-  ...QUICK_RANGES.map((r) => ({ value: r.id, label: r.label, get: () => quickRange(r.id) })),
-  { value: "year", label: "1년", get: () => lastYearRange() },
-  ...FISCAL_RANGES.map((r) => ({ value: r.id, label: r.label, get: () => visitRange(r.id) })),
+const PRESETS: { value: Preset; label: string; get: (today: string) => { from: string; to: string } }[] = [
+  ...QUICK_RANGES.map((r) => ({ value: r.id, label: r.label, get: (today: string) => quickRange(r.id, today) })),
+  { value: "year", label: "1년", get: lastYearRange },
+  ...FISCAL_RANGES.map((r) => ({ value: r.id, label: r.label, get: (today: string) => visitRange(r.id, today) })),
 ];
 
 function ExcelBackup() {
-  const [first] = useState(() => firstBackupPreset());
-  const [range, setRange] = useState(() => visitRange(first));
-  /** 바로 고르기에서 고른 것. 날짜를 직접 바꾸면 비운다. */
-  const [preset, setPreset] = useState<Preset | "">(first);
+  const today = useToday();
+  const [{ range, preset }, setPicked] = useState<{ range: { from: string; to: string }; preset: Preset | "" }>(() => {
+    const first = firstBackupPreset(today);
+    return { range: visitRange(first, today), preset: first };
+  });
+  /** 바로 고르기에서 고른 것. 날짜를 직접 바꾸거나, 자정을 넘겨 그 이름의 날짜가 달라지면 비워 다시 고를 수 있게 한다. 고른 날짜는 그대로다. */
+  const live = preset && PRESETS.find((p) => p.value === preset)!.get(today);
+  const shown = live && live.from === range.from && live.to === range.to ? preset : "";
   const [busy, setBusy] = useState<"provisions" | "visits" | null>(null);
   const invalid = range.from > range.to;
   async function run(kind: "provisions" | "visits") {
@@ -79,20 +84,14 @@ function ExcelBackup() {
         <Segmented<Preset | "">
           label="기간 바로 고르기"
           hideLabel
-          value={preset}
+          value={shown}
           options={PRESETS}
-          onChange={(v) => {
-            setPreset(v);
-            setRange(PRESETS.find((p) => p.value === v)!.get());
-          }}
+          onChange={(v) => v && setPicked({ range: PRESETS.find((p) => p.value === v)!.get(today), preset: v })}
         />
       </div>
       <DateRangePicker
         value={range}
-        onChange={(r) => {
-          setPreset("");
-          setRange(r);
-        }}
+        onChange={(r) => setPicked({ range: r, preset: "" })}
       />
       <div className="flex flex-wrap items-center gap-2.5">
         <Button icon="dl" pending={busy === "provisions"} disabled={invalid || busy === "visits"} onClick={() => void run("provisions")}>

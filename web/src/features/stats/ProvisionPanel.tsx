@@ -375,9 +375,10 @@ export function ProvisionPanel({ provision: latest, customer, manager, waiting: 
           <p className="num flex h-11.5 items-center rounded-ctl bg-surface2 px-3.5 text-[15px] text-mut">{when}</p>
         </div>
         <div className="flex min-w-0 flex-1 flex-col gap-1.5">
-          <label htmlFor={`${id}-handler`} className="text-[13.5px] font-bold">
-            처리자
-          </label>
+          <p className="flex items-baseline gap-1.5 text-[13.5px] font-bold">
+            <label htmlFor={`${id}-handler`}>처리자</label>
+            {handler !== null && handler !== now && <span className="min-w-0 truncate text-[12.5px] font-medium text-mut">바꾸기 전 {was ?? "처리자 없음"}</span>}
+          </p>
           <select
             id={`${id}-handler`}
             name="handledBy"

@@ -1668,6 +1668,23 @@ describe("데이터 관리", () => {
     expect(dates()).toEqual([from, to]);
   });
 
+  it("연 채 3월 1일이 되면 고른 날짜는 두고 이름 고르기만 비워, 새 회계연도를 다시 고를 수 있다", async () => {
+    vi.useFakeTimers({ now: new Date("2027-02-28T14:59:00Z"), toFake: ["Date", "setInterval", "clearInterval"] });
+    const u = userEvent.setup();
+    base();
+    renderApp("/admin/data");
+    const pick = await screen.findByRole("radiogroup", { name: "기간 바로 고르기" });
+    const dates = () => ["시작일", "끝일"].map((l) => (screen.getByLabelText(l) as HTMLInputElement).value);
+    const year = within(pick).getByRole("radio", { name: "올해 회계연도" });
+    expect(year).toBeChecked();
+    act(() => void vi.advanceTimersByTime(120_000));
+    expect(year).not.toBeChecked();
+    expect(dates()).toEqual(["2026. 3. 1.", "2027. 2. 28."]);
+    await u.click(year);
+    expect(year).toBeChecked();
+    expect(dates()).toEqual(["2027. 3. 1.", "2027. 3. 1."]);
+  });
+
   it("처음 기간으로 제공 내역과 방문 기록을 엑셀로 받는다", async () => {
     vi.useFakeTimers({ now: new Date("2026-12-18T03:00:00Z"), toFake: ["Date"] });
     const u = userEvent.setup();

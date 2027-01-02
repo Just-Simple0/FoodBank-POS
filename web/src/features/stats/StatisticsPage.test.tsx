@@ -591,6 +591,20 @@ describe("제공 내역", () => {
     await waitFor(() => expect(body(calls, "/api/provisions/7")).toEqual({ version: 1, customerId: 9 }));
   });
 
+  it("처리자를 바꾸면 바꾸기 전 이름을 옆에 보이고, 되돌리면 지운다", async () => {
+    const user = userEvent.setup();
+    base();
+    renderApp("/records");
+    const panel = await openPanel(user);
+    await within(panel).findByRole("option", { name: "박도움" });
+    const handler = within(panel).getByLabelText("처리자");
+    expect(within(panel).queryByText(/바꾸기 전/)).toBeNull();
+    await user.selectOptions(handler, "박도움");
+    expect(within(panel).getByText("바꾸기 전 김관리")).toBeInTheDocument();
+    await user.selectOptions(handler, "김관리");
+    expect(within(panel).queryByText(/바꾸기 전/)).toBeNull();
+  });
+
   it("명단에 없는 처리자의 이름이 직원과 같으면, 그대로 두는 것이 어느 쪽인지 적는다", async () => {
     base(me(), {
       "GET /api/stats/provisions/7": () => ({ body: { provision: prov({ handledBy: "old.staff@example.com", handlerName: "박도움" }), customer: null } }),
