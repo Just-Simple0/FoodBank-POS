@@ -1,6 +1,7 @@
 import type { ImportRow } from "../../api/customers";
+import { writeTemplate, type TemplateColumn } from "../../lib/importTemplate";
 import { matchAliases, normHeader } from "../../lib/sheetHeader";
-import { readFirstSheet, XlsxError, writeSheet, type SheetRow } from "../../lib/xlsx";
+import { readFirstSheet, XlsxError, type SheetRow } from "../../lib/xlsx";
 
 /**
  * 고객 명단 엑셀을 서버에 보낼 줄로 바꾼다.
@@ -208,14 +209,39 @@ export async function parseCustomerFile(file: File): Promise<ParsedFile> {
 }
 
 // 내보내기와 같은 칸 이름(대표·보조 전화). 내보낸 파일을 고쳐 다시 올려도 순서가 바뀌지 않는다.
-const TEMPLATE = ["이름", "생년월일", "성별", "상태", "행정구역", "주소", "전화번호", "보조 전화번호", "이용자구분", "이용자분류", "비고"];
+// 적는 방법은 서버의 검사(customer-import.ts)와 맞춘다.
+const TEMPLATE: TemplateColumn[] = [
+  { name: "이름", must: true, width: 14, how: "40자까지 적어요.", example: "홍길동" },
+  { name: "생년월일", must: true, width: 14, how: "19500312나 1950-03-12처럼 적어요. 이름과 생년월일이 같으면 있던 고객을 고쳐요.", example: "1950-03-12" },
+  {
+    name: "성별",
+    width: 9,
+    how: "남, 여 가운데 골라요.",
+    example: "남",
+    list: { values: ["남", "여"], other: "남이나 여로 골라 주세요. 남자, 여자처럼 적어도 읽어요." },
+  },
+  {
+    name: "상태",
+    width: 9,
+    how: "목록에서 골라요. 비우면 새 고객은 지원, 있던 고객은 그대로예요. 올릴 때 「모두 지원으로」를 고르면 여기 적은 것과 상관없이 지원이 돼요.",
+    example: "지원",
+    list: { values: ["지원", "중단", "제외", "사망"] },
+  },
+  { name: "행정구역", width: 14, how: "동 이름을 40자까지 적어요.", example: "가나동" },
+  { name: "주소", width: 36, how: "도로명으로 200자까지 적어요.", example: "가상로 12, 101호" },
+  { name: "전화번호", width: 17, how: "번호 하나를 맨 앞 0까지 적어요. 이 칸은 글자로 되어 있어 0이 빠지지 않아요.", example: "010-0000-0000" },
+  { name: "보조 전화번호", width: 17, how: "번호가 하나 더 있을 때만 적어요.", example: "02-000-0000" },
+  { name: "이용자구분", width: 14, how: "지원 자격을 40자까지 적어요.", example: "기초생활" },
+  { name: "이용자분류", width: 14, how: "세대 유형을 40자까지 적어요.", example: "독거" },
+  { name: "비고", width: 28, how: "남길 말을 500자까지 적어요. 주민번호는 적지 마세요.", example: "오전 방문" },
+];
 
-/** 빈 양식. 예시 줄을 두면 지우지 않고 올리는 일이 생겨 머리줄만 둔다. */
+/** 빈 양식. 예시 줄을 두면 지우지 않고 올리는 일이 생겨, 예시는 읽지 않는 작성 방법 시트에 둔다. */
 export function templateFile(): Uint8Array {
-  return writeSheet({
+  return writeTemplate({
     sheetName: "고객",
-    header: TEMPLATE,
-    rows: [],
-    widths: TEMPLATE.map((h) => (h === "주소" ? 36 : h === "비고" ? 28 : 14)),
+    columns: TEMPLATE,
+    intro: "고객 시트에 한 줄에 한 분씩 적어 주세요. 이 시트는 읽지 않으니 지우지 않아도 돼요.",
+    note: "있던 고객은 비워 둔 칸의 내용이 지워지지 않고 그대로 남아요.",
   });
 }
