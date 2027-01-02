@@ -332,7 +332,6 @@ function OldDataCard() {
                     autoComplete="off"
                     spellCheck={false}
                     translate="no"
-                    placeholder={`${data.phrase}를 그대로 적기`}
                     className={inputClass(false)}
                     value={phrase}
                     aria-describedby={`${PHRASE_ID}-hint`}

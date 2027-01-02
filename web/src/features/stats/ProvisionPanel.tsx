@@ -317,7 +317,7 @@ export function ProvisionPanel({ provision: latest, customer, manager, waiting: 
   return (
     <SidePanel
       title={`${who} 고객 제공 내역`}
-      description={manager ? `처리 ${handlerOf(base) ?? "-"} · ${when}` : "저장하면 책임자에게 승인 요청이 가요."}
+      description={manager ? undefined : "저장하면 책임자에게 승인 요청이 가요."}
       onClose={close}
       onSubmit={() => void submit()}
       // 처리자(고르개)에 두면 다음 줄을 보려고 누른 ↓가 처리자를 바꾼다.

@@ -328,8 +328,6 @@ interface SidePanelProps {
   children: ReactNode;
   /** 본문이 무엇을 보여 주는지. 받아 와서 채워지거나 바뀌면 본문이 스며 나온다(받는 중이면 비운다). */
   shown?: string | number | null;
-  /** 단추 줄 바로 위 안내. */
-  info?: ReactNode;
   /** 아래 단추 줄. 왼쪽 단추, 오른쪽 묶음 둘을 준다. */
   footer?: ReactNode;
   /** 있으면 단추 줄 대신 보이는 확인 띠(PanelBar). */
@@ -549,13 +547,12 @@ function useKeptPanel(ref: RefObject<HTMLElement | null>, shown: string | number
   };
 }
 
-function PanelBody({ title, description, onClose, onSubmit, top, children, info, footer, bar, titleId, titleTag }: SidePanelProps & { titleId: string; titleTag: "h2" | "dialog" }) {
+function PanelBody({ title, description, onClose, onSubmit, top, children, footer, bar, titleId, titleTag }: SidePanelProps & { titleId: string; titleTag: "h2" | "dialog" }) {
   const titleClass = "text-[20px] leading-snug font-extrabold tracking-[-0.02em] text-forest";
   const inner = (
     <>
       {top && <div className="mx-6 mt-2 flex shrink-0 flex-col items-stretch gap-2">{top}</div>}
       <div data-panel-content className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto overscroll-contain px-6 pt-3 pb-3">{children}</div>
-      {info && <div className="mr-5 mb-2.5 ml-6 shrink-0">{info}</div>}
       {bar ? (
         <div className="shrink-0 pt-1.5 pr-5 pb-[18px] pl-6">{bar}</div>
       ) : (

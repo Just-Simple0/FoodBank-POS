@@ -153,7 +153,7 @@ describe("고객 여러 명 이어서 추가(#38)", () => {
     const { user, router } = await open();
     await user.keyboard("한가람{Enter}19520403");
     await user.keyboard(ALT_ENTER);
-    expect(side().getByText("다 적었으면 점검하기로 살펴봐요. 추가는 책임자가 승인하면 반영돼요.")).toBeInTheDocument();
+    expect(side().getByText("다 적었으면 점검하기로 살펴봐요.")).toBeInTheDocument();
     await user.keyboard("한 가람{Enter}1952-04-03");
     await user.keyboard(CTRL_ENTER);
     expect(await screen.findByText("적어 둔 2번째 분과 이름·생년월일이 같아요. 다른 분이면 그대로 둬요.")).toBeInTheDocument();

@@ -625,6 +625,7 @@ describe("직원 추가와 PIN", () => {
     // 직원에게 불러 줄 번호는 이 창에서 한 번만 보인다. 이어 누른 Enter로는 닫히지 않는다
     const given = await screen.findByRole("dialog", { name: "박전용의 임시 PIN" });
     expect(given).toHaveTextContent("333333");
+    expect(given).toHaveAccessibleDescription(/^직원에게 직접 알려 주세요\./);
     await u.keyboard("{Enter}");
     expect(given).toBeInTheDocument();
     for (const toast of document.querySelectorAll("[data-sonner-toast]")) expect(toast).not.toHaveTextContent("333333");
@@ -690,8 +691,11 @@ describe("직원 추가와 PIN", () => {
     await u.click(await within(park).findByRole("button", { name: "박전용에게 임시 PIN 주기" }));
     const dialog = await screen.findByRole("dialog", { name: "박전용에게 임시 PIN 주기" });
     expect(within(dialog).getByLabelText("임시 PIN")).toHaveFocus();
+    // 직원에게 알려 주라는 안내는 번호가 정해진 뒤에 한 번만(#108). 없는 글을 가리키지도 않는다
+    expect(dialog).not.toHaveTextContent("직접 알려 주세요");
+    expect(within(dialog).getByLabelText("임시 PIN")).not.toHaveAttribute("aria-describedby");
     await u.keyboard("12{Enter}");
-    expect(within(dialog).getByText("숫자 6자리를 넣거나 ‘무작위로’를 누르세요.")).toBeInTheDocument();
+    expect(within(dialog).getByLabelText("임시 PIN")).toHaveAccessibleDescription("숫자 6자리를 넣거나 ‘무작위로’를 누르세요.");
     await u.click(within(dialog).getByRole("button", { name: "무작위로" }));
     const value = (within(dialog).getByLabelText("임시 PIN") as HTMLInputElement).value;
     expect(value).toMatch(/^\d{6}$/);
@@ -702,6 +706,8 @@ describe("직원 추가와 PIN", () => {
     // 저장한 뒤 같은 창이 그 번호를 보인다. 닫으면 어디에도 없다
     const shown = await screen.findByRole("dialog", { name: "박전용의 임시 PIN" });
     expect(shown).toHaveTextContent(value);
+    expect(shown).toHaveTextContent("직원에게 직접 알려 주세요.");
+    expect(shown).toHaveTextContent("처음 쓸 때 자기 PIN으로 바꿔요.");
     expect(within(shown).queryByRole("textbox")).toBeNull();
     await u.keyboard("{Enter}");
     expect(shown).toBeInTheDocument();
@@ -1151,6 +1157,7 @@ describe("승인 요청", () => {
       expect(rows).toContain("이용자분류예전 category새 category");
     };
     shows(panel);
+    expect(within(panel).getByRole("region", { name: "바뀌는 것" }).querySelector("p")).toBeNull();
     await u.click(within(panel).getByRole("button", { name: /^승인/ }));
     shows(await screen.findByRole("alertdialog", { name: "고객 수정(김하늘) 요청을 승인할까요?" }));
   });
@@ -1490,8 +1497,11 @@ describe("프로그램 버전", () => {
     });
     renderApp("/admin/alerts");
     expect(await screen.findByText("새 버전 있음")).toBeInTheDocument();
+    // 앱이 멈춘다는 안내는 묻는 창에만(#108)
+    expect(screen.queryByText(/앱을 쓸 수 없어요/)).toBeNull();
     await u.click(screen.getByRole("button", { name: "0.2.0으로 업데이트" }));
     const dialog = await screen.findByRole("alertdialog");
+    expect(dialog).toHaveAccessibleDescription(/^업데이트하는 동안\(보통 몇 분\) 모든 PC에서 앱을 쓸 수 없어요\. 응대하는 고객이 없을 때 하세요\./);
     expect(calls.some((c) => c.init?.method === "POST" && c.url.pathname === "/api/admin/update")).toBe(false);
     await u.click(within(dialog).getByRole("button", { name: "업데이트 시작" }));
     expect(await screen.findByText(/0\.2\.0으로 업데이트하는 중이에요/)).toBeInTheDocument();
@@ -1717,6 +1727,8 @@ describe("데이터 관리", () => {
     const button = screen.getByRole("button", { name: "기록 정리" });
     expect(button).toBeDisabled();
     const phrase = screen.getByLabelText("확인 문구");
+    expect(phrase).not.toHaveAttribute("placeholder");
+    expect(phrase).toHaveAccessibleDescription("칸에 DELETE-DATA를 적어야 단추가 눌려요.");
     // 다르게 적으면 단추가 눌리지 않는다
     await u.type(phrase, "delete data{Enter}");
     expect(button).toBeDisabled();

@@ -2,7 +2,7 @@ import { act, fireEvent, screen, waitFor, within } from "@testing-library/react"
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { Candidate, Handler, LifeRow, Overview, ProvisionRow, SwapTarget, VisitRow } from "../../api/stats";
-import { todayKst } from "../../lib/format";
+import { formatDateTime, todayKst } from "../../lib/format";
 import { me } from "../../test/fixtures";
 import { stubGlow } from "../../test/motion";
 import { renderApp } from "../../test/render";
@@ -284,7 +284,9 @@ describe("제공 내역", () => {
     // 이름으로 보이고, 지금 쓰는 직원 모두에서 고른다
     await waitFor(() => expect(within(within(panel).getByLabelText("처리자")).getAllByRole("option").map((o) => o.textContent)).toEqual(["김관리", "박도움", "이수아"]));
     expect(within(panel).getByLabelText("처리자")).toHaveDisplayValue("김관리");
-    expect(within(panel).getByText(/^처리 김관리 · /)).toBeInTheDocument();
+    // 처리자와 제공일시는 아래 칸에만 있다(#108)
+    expect(panel).not.toHaveTextContent("처리 김관리");
+    expect(within(panel).getByText("제공일시").nextElementSibling).toHaveTextContent(formatDateTime(prov().providedAt));
     expect(await within(panel).findByText("여 · 1950. 1. 2. · 010-0000-2817")).toBeInTheDocument();
     await user.keyboard("{Escape}");
     await waitFor(() => expect(router.state.location.pathname).toBe("/records"));
@@ -888,7 +890,7 @@ describe("제공 내역", () => {
     const dialog = await screen.findByRole("alertdialog", { name: "김하늘 고객의 제공 내역을 지울까요?" });
     now = prov({ version: 2, handledBy: "main-pc:12", handlerName: "이수아" });
     act(() => void window.dispatchEvent(new Event("visibilitychange")));
-    await waitFor(() => expect(panel).toHaveTextContent("처리 이수아"));
+    await waitFor(() => expect(within(panel).getByLabelText("처리자")).toHaveValue("main-pc:12"));
     await user.click(within(dialog).getByRole("button", { name: "제공 내역 지우기" }));
     await waitFor(() => expect(body(calls, "/api/provisions/7/delete")).toEqual({ version: 1 }));
   });

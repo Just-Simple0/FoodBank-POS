@@ -737,7 +737,7 @@ describe("고객 추가·고치기", () => {
     ]);
   });
 
-  it("담당자가 비고만 고치면 바로 저장하고, 함께 고치면 나눠 처리한다고 미리 알린다", async () => {
+  it("담당자가 비고만 고치면 바로 저장하고, 함께 고치면 무엇이 어떻게 될지 칸마다 알린다", async () => {
     const user = userEvent.setup();
     let saved = detail();
     routes(
@@ -772,7 +772,11 @@ describe("고객 추가·고치기", () => {
     await user.click(within(p).getByRole("button", { name: "전화번호 추가" }));
     await waitFor(() => expect(within(p).getByLabelText("보조 전화번호")).toHaveFocus());
     await user.type(within(p).getByLabelText("보조 전화번호"), "010-0000-0005");
-    expect(within(p).getByText("비고는 바로 저장돼요. 보조 전화번호는 책임자가 승인하면 반영돼요.")).toBeInTheDocument();
+    expect(within(p).getByLabelText("비고")).toHaveAccessibleDescription("바로 저장");
+    expect(within(p).getByLabelText("보조 전화번호")).toHaveAccessibleDescription("승인 요청");
+    // 승인하면 반영된다는 말은 목록 위 안내에만 있다(#108)
+    expect(screen.getByText(/^지원 중인 고객만 보여요\. .*책임자가 승인하면 반영돼요\.$/)).toBeInTheDocument();
+    expect(p).not.toHaveTextContent("승인하면 반영돼요");
     await user.click(within(p).getByRole("button", { name: "저장하고 승인 요청" }));
     await toastShown("비고를 저장했어요. 보조 전화번호는 승인 요청을 보냈어요.");
     await noPanel();
@@ -786,7 +790,9 @@ describe("고객 추가·고치기", () => {
     await screen.findByText("김하늘");
     await user.click(screen.getByRole("button", { name: "고객 추가" }));
     const p = await panel("고객 추가");
-    expect(within(p).getByText(/추가는 책임자가 승인하면 반영돼요/)).toBeInTheDocument();
+    expect(within(p).getByText("이름과 생년월일만 꼭 적어요.")).toBeInTheDocument();
+    expect(p).not.toHaveTextContent("승인하면 반영돼요");
+    expect(within(p).getByRole("button", { name: "승인 요청" })).toBeInTheDocument();
     await waitFor(() => expect(within(p).getByLabelText("이름")).toHaveFocus());
     // Enter는 다음 칸으로만
     await user.keyboard("박구름{Enter}1950.7.1");

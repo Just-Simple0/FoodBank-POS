@@ -172,6 +172,9 @@ describe("오늘 화면", () => {
     expect(within(card).getByText(new RegExp(formatDay(today)))).toBeInTheDocument();
     expect(within(card).getByText(new RegExp(formatDay(addDays(today, 20))))).toBeInTheDocument();
     expect(within(card).getByText(new RegExp(formatDay(addDays(today, 30))))).toBeInTheDocument();
+    // 며칠 뒤인지는 줄마다 한 번만(#108)
+    expect([...card.querySelectorAll("dt")].map((x) => x.textContent)).toEqual(["오늘", "제과류 · 음료수+20일", "식료품 · 생필품+30일"]);
+    expect(card.querySelector("p")).toBeNull();
     // 날짜 계산기(#28로 숨김): 살리면 아래 줄을 지운다.
     expect(within(card).queryByRole("button")).not.toBeInTheDocument();
   });
@@ -327,6 +330,7 @@ describe("오늘 설정(#49)", () => {
     const open = screen.getByRole("button", { name: "오늘 설정" });
     await user.click(open);
     const dialog = await screen.findByRole("dialog", { name: "오늘 설정" });
+    expect(dialog).toHaveAccessibleDescription("내 오늘 화면에 더 보일 카드를 골라요.");
     expect(within(dialog).getByText(/이용 고객 수 · 오늘 제공된 물품 · 승인 요청 ·/, { selector: "p" })).toBeInTheDocument();
     const sw = within(dialog).getAllByRole("switch");
     expect(sw.map((x) => x.getAttribute("aria-checked"))).toEqual(["false", "false", "false"]);
@@ -353,7 +357,8 @@ describe("오늘 설정(#49)", () => {
     const calls = stub(s.dashboard, { "GET /api/me": () => ({ body: staffMe }) });
     renderApp("/");
     const life = await card("이번 분기 생명사랑");
-    expect(await within(life).findByText("10월 1일부터 생명사랑을 받은 고객")).toBeInTheDocument();
+    expect(await within(life).findByText("4분기")).toBeInTheDocument();
+    expect(within(life).queryByText(/생명사랑을 받은 고객/)).toBeNull();
     expect(within(life).getByRole("link")).toHaveAttribute("href", "/records/life");
     await user.click(screen.getByRole("button", { name: "오늘 설정" }));
     let dialog = await screen.findByRole("dialog");

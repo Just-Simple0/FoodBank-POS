@@ -18,7 +18,7 @@ export function PcCard() {
   const [on, setOn] = useAlertSound();
   const [size, setSize] = useTextSize();
   return (
-    <Card title="이 PC" description="이 PC에서만 바뀌어요. 다른 PC는 그대로예요.">
+    <Card title="이 PC" description="이 PC에서만 바뀌어요.">
       <div className="flex flex-col gap-1.5">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <Switch
