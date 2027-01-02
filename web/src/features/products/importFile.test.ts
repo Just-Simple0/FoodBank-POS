@@ -1,5 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { readFirstSheet, writeSheet, XlsxError } from "../../lib/xlsx";
+import { isEan13 } from "../../lib/points";
+import { fillTemplate, guideFirst, guideRows } from "../../test/template";
 import { PRODUCT_COLUMNS, rowsFromSheet, templateFile } from "./importFile";
 
 // 모두 지어낸 값. 바코드는 200으로 시작하는 매장 내부용 번호.
@@ -53,8 +55,20 @@ describe("상품 엑셀 칸 맞추기", () => {
 
   it("빈 양식은 내보내기와 같은 칸이라 그대로 읽힌다", () => {
     const s = readFirstSheet(templateFile());
-    expect(s[0]!.cells).toEqual(PRODUCT_COLUMNS);
-    const { columns } = rowsFromSheet(s);
+    // 있던 상품은 점수를 비워도 그대로라, 첫 시트에서도 늘 꼭 적는 칸과 가려 적는다.
+    expect(s[0]!.cells).toEqual(["상품명 *", "분류", "점수 (새 상품만 *)", "바코드 *"]);
+    expect(s[0]!.cells.map((h) => h.replace(/ .*/, ""))).toEqual(PRODUCT_COLUMNS);
+    const { columns, rows } = rowsFromSheet(s);
     expect(columns.fields).toEqual({ name: 0, category: 1, price: 2, barcode: 3 });
+    expect(rows).toEqual([]);
+  });
+
+  it("양식의 첫 시트에 적은 줄만 읽고 작성 방법의 예시는 읽지 않는다", () => {
+    const example = guideRows(templateFile()).map((r) => r[3]!);
+    const filled = fillTemplate(templateFile(), [example]);
+    const want = [{ row: 2, name: "라면 5개입", category: "라면", price: "2.5", barcode: "8800000000015", broken: [] }];
+    expect(rowsFromSheet(readFirstSheet(filled)).rows).toEqual(want);
+    expect(rowsFromSheet(readFirstSheet(guideFirst(filled))).rows).toEqual(want);
+    expect(isEan13(want[0]!.barcode)).toBe(true);
   });
 });
