@@ -14,7 +14,7 @@ import { Tag } from "../../components/Tag";
 import { toastError, toastInfo, toastSuccess } from "../../components/toast";
 import { cn } from "../../lib/cn";
 import { formatCount } from "../../lib/format";
-import { markSpaces, tidyCategory } from "../../lib/category";
+import { markSpaces, saySpaces } from "../../lib/category";
 import { josa } from "../../lib/josa";
 import type { CategoryPolicy } from "../../lib/points";
 import { inputClass } from "../../components/Field";
@@ -347,12 +347,13 @@ export function PoliciesTab({ manager, onProducts }: { manager: boolean; onProdu
                 const err = row.active && !removed ? limitError(row) : null;
                 const off = !row.active || removed;
                 const dim = removed && "opacity-40";
+                const said = saySpaces(c.category);
                 return (
                   <tr key={c.category} className={cn(isChanged || (manager && ticked.has(c.category)) ? "bg-mint2" : "hover:bg-off")}>
                     {manager && (
                       <td className={cn(td, "pr-0!")} title={dirty ? "고친 내용을 저장하거나 버린 뒤에 고를 수 있어요." : undefined}>
                         <Checkbox
-                          aria-label={`${c.category === tidyCategory(c.category) ? c.category : `${tidyCategory(c.category)}(빈칸이 더 있는 이름)`} 고르기`}
+                          aria-label={`${said} 고르기`}
                           checked={ticked.has(c.category)}
                           disabled={dirty || pending}
                           onChange={(e) => {
@@ -372,7 +373,7 @@ export function PoliciesTab({ manager, onProducts }: { manager: boolean; onProdu
                     </td>
                     <td className={cn(td, dim)}>
                       <Switch checked={row.active} disabled={removed || pending} onChange={(on) => edit(c.category, { active: on })}>
-                        <span className="sr-only">{c.category} 정책 사용</span>
+                        <span className="sr-only">{said} 정책 사용</span>
                         <span aria-hidden className="text-[14px] font-semibold">
                           {row.active ? "켬" : "끔"}
                         </span>
@@ -380,7 +381,7 @@ export function PoliciesTab({ manager, onProducts }: { manager: boolean; onProdu
                     </td>
                     <td className={cn(td, dim)}>
                       <Segmented
-                        label={`${c.category} 세는 방법`}
+                        label={`${said} 세는 방법`}
                         hideLabel
                         value={row.mode}
                         options={MODES}
@@ -395,7 +396,7 @@ export function PoliciesTab({ manager, onProducts }: { manager: boolean; onProdu
                           data-policy-limit
                           inputMode="numeric"
                           autoComplete="off"
-                          aria-label={`${c.category} 한 번에 줄 수 있는 개수`}
+                          aria-label={`${said} 한 번에 줄 수 있는 개수`}
                           aria-invalid={!!err || undefined}
                           aria-describedby={err ? "policy-limit-error" : undefined}
                           disabled={off}
@@ -415,7 +416,7 @@ export function PoliciesTab({ manager, onProducts }: { manager: boolean; onProdu
                             size="sm"
                             variant={removed ? "quiet" : "secondary"}
                             onClick={() => remove(c.category, !removed)}
-                            aria-label={removed ? `${c.category} 정책 되돌리기` : `${c.category} 정책 빼기`}
+                            aria-label={removed ? `${said} 정책 되돌리기` : `${said} 정책 빼기`}
                           >
                             {removed ? "되돌리기" : "빼기"}
                           </Button>

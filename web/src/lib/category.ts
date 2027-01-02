@@ -25,6 +25,8 @@ export const tidyCategory = (s: string) => s.trim().replace(/\s+/g, " ");
 
 /** 앞뒤나 가운데에 빈칸이 더 든 이름('라면 ')은 화면에서 '라면'과 똑같이 보인다. 그런 이름만 빈칸을 ␣로 드러낸다. */
 export const markSpaces = (s: string) => (s === tidyCategory(s) ? s : s.replace(/\s/g, "␣"));
+/** 화면 읽기용: 그런 이름의 빈칸을 자리마다 '빈칸'으로 읽어 준다('라면 ' → '라면 빈칸'). */
+export const saySpaces = (s: string) => (s === tidyCategory(s) ? s : s.replace(/\s/g, " 빈칸 ").replace(/ +/g, " ").trim());
 
 /** 견줄 때의 글자. 띄어쓰기와 대소문자는 보지 않는다. */
 const plain = (s: string) => s.replace(/\s+/g, "").toLowerCase();

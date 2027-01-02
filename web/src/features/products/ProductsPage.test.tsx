@@ -817,10 +817,12 @@ describe("분류 합치기·이름 바꾸기(#113)", () => {
   });
 
   it("빈칸만 다른 이름을 표에서도 가려 보고 고를 수 있다", async () => {
-    const two = board([{ category: "곡류", products: 3, policy: null }, { category: "라면", products: 2, policy: null }, { category: "라면 ", products: 1, policy: null }]);
+    const two = board([{ category: "곡류", products: 3, policy: null }, { category: "라면", products: 2, policy: null }, { category: "라면 ", products: 1, policy: null }, { category: " 라면", products: 1, policy: null }, { category: "라면  ", products: 1, policy: null }]);
     const { user, table } = await open({ "GET /api/category-policies/board": () => ({ body: two }) });
-    expect(within(table).getByText("라면␣")).toBeInTheDocument();
-    await user.click(within(table).getByRole("checkbox", { name: "라면(빈칸이 더 있는 이름) 고르기" }));
+    expect(["라면␣", "␣라면", "라면␣␣"].every((t) => within(table).getByText(t))).toBe(true);
+    await user.click(within(table).getByRole("checkbox", { name: "라면 빈칸 고르기" }));
+    expect(within(table).getByRole("checkbox", { name: "빈칸 라면 고르기" })).not.toBeChecked();
+    expect(within(table).getByRole("checkbox", { name: "라면 빈칸 빈칸 고르기" })).not.toBeChecked();
     expect(within(table).getByRole("checkbox", { name: "라면 고르기" })).not.toBeChecked();
   });
 
